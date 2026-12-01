@@ -321,6 +321,45 @@
 /* Streamdown's code block names its language in the block's header, which is chrome. */
 [data-streamdown="code-block-header"] { @apply text-meta; }
 
+/* Continuous squircle corners (n = 4 superellipse, matching CSS `corner-shape: squircle` at 26px).
+   Uses native `corner-shape` where supported and a 4-corner SVG cutout mask everywhere else. */
+.squircle {
+  border-radius: 1rem;
+}
+
+@supports (mask-composite: subtract) and (not (corner-shape: squircle)) {
+  .squircle {
+    border-radius: 0;
+    -webkit-mask-image:
+      linear-gradient(#000 0 0),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M0 0H26C2.36 0 0 2.36 0 26Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M26 0H0C23.64 0 26 2.36 26 26Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M26 26H0C23.64 26 26 23.64 26 0Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M0 26H26C2.36 26 0 23.64 0 0Z'/%3E%3C/svg%3E");
+    mask-image:
+      linear-gradient(#000 0 0),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M0 0H26C2.36 0 0 2.36 0 26Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M26 0H0C23.64 0 26 2.36 26 26Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M26 26H0C23.64 26 26 23.64 26 0Z'/%3E%3C/svg%3E"),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cpath d='M0 26H26C2.36 26 0 23.64 0 0Z'/%3E%3C/svg%3E");
+    -webkit-mask-position: center, top left, top right, bottom right, bottom left;
+    mask-position: center, top left, top right, bottom right, bottom left;
+    -webkit-mask-size: 100% 100%, 26px 26px, 26px 26px, 26px 26px, 26px 26px;
+    mask-size: 100% 100%, 26px 26px, 26px 26px, 26px 26px, 26px 26px;
+    -webkit-mask-repeat: no-repeat;
+    mask-repeat: no-repeat;
+    -webkit-mask-composite: source-out, source-over, source-over, source-over;
+    mask-composite: subtract, add, add, add;
+  }
+}
+
+@supports (corner-shape: squircle) {
+  .squircle {
+    border-radius: 1.625rem;
+    corner-shape: squircle;
+  }
+}
+
 /* Touch-sized rows and actions on the phone. */
 html[data-device-idiom="phone"] [data-sidebar="menu-button"],
 html[data-device-idiom="phone"] [role="menuitem"] { min-height: 44px; }

@@ -60,9 +60,10 @@ describe('ChatPane', () => {
     const userBubbleContent = userBubble?.querySelector('[data-slot="bubble-content"]');
 
     expect(userBubbleGroup).toHaveClass('w-full');
-    expect(userBubble).toHaveClass('w-max', 'max-w-[90%]');
+    expect(userBubble).toHaveAttribute('data-variant', 'sidebar');
+    expect(userBubble).toHaveClass('w-max', 'max-w-[90%]', '*:data-[slot=bubble-content]:bg-sidebar-selected');
     expect(userBubble).not.toHaveClass('w-fit');
-    expect(userBubbleContent).toHaveClass('w-max', 'max-w-full');
+    expect(userBubbleContent).toHaveClass('squircle', 'w-max', 'max-w-full');
     expect(userBubbleContent).not.toHaveClass('w-fit');
   });
 

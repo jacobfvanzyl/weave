@@ -137,10 +137,10 @@ function MessageEntryView({
               <Bubble
                 key={`${chunk.messageId ?? 'message'}-${index}`}
                 align={isUser ? 'end' : 'start'}
-                variant={isUser ? 'outline' : 'ghost'}
+                variant={isUser ? 'sidebar' : 'ghost'}
                 className={cn(isUser && 'w-max max-w-[90%]')}
               >
-                <BubbleContent className={cn(isUser && 'w-max')}>
+                <BubbleContent className={cn(isUser && 'squircle min-h-10.5 min-w-11 w-max border-0 px-3.5 py-2.5')}>
                   <ContentBlocksView blocks={chunk.content} isStreaming={isStreaming && index === message.chunks.length - 1} />
                 </BubbleContent>
               </Bubble>
