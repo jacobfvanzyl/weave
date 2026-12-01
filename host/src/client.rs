@@ -2579,7 +2579,7 @@ pub(crate) fn cancel_turn(
 /// listen on in `WEAVE_NVIM` (WVE-233). Made here, where the id is, so every owner's terminals
 /// have them.
 fn terminal_environment(shared: &Shared, id: &str) -> BTreeMap<String, String> {
-    let mut env = shared.config.environment.vars.clone();
+    let mut env = shared.config.environment.vars();
     env.insert(terminals::TERMINAL_VARIABLE.to_owned(), id.to_owned());
     if let Some(dir) = &shared.config.nvim_sockets {
         match (nvim::prepare(dir), nvim::socket(dir, id)) {

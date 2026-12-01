@@ -66,7 +66,8 @@ fn daemon(dir: &Path, owner: Option<Arc<dyn Owner>>) -> Daemon {
         environment: Environment {
             vars,
             ..Environment::default()
-        },
+        }
+        .into(),
         traces: dir.join("traces"),
         terminals: owner,
         nvim_sockets: Some(dir.join("nvim")),

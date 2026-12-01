@@ -1639,6 +1639,11 @@ export interface HostStatus {
   service: Service;
   environment: EnvironmentSource;
   /**
+   * While agents get the Host's own environment because the login shell's couldn't be
+   * captured at startup, how the Host's tries to capture it again go (WVE-244).
+   */
+  environmentRetry?: EnvironmentRetry | null;
+  /**
    * The open threads.
    */
   threads: ThreadListing[];
@@ -1651,6 +1656,27 @@ export interface HostStatus {
    * The Dispatcher the Host joined, and its connection to it (ADR 0030).
    */
   dispatcher?: JoinedDispatcher | null;
+}
+/**
+ * How a Host keeps trying to capture the login shell's environment after it couldn't at
+ * startup.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "EnvironmentRetry".
+ */
+export interface EnvironmentRetry {
+  /**
+   * When the capture at startup failed.
+   */
+  since: number;
+  /**
+   * The tries since then.
+   */
+  attempts: number;
+  /**
+   * Why the last one failed.
+   */
+  error: string;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema

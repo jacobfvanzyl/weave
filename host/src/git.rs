@@ -7,7 +7,6 @@
 //! remote's identity, the URL git would use, its rewrites applied, with an SSH host resolved
 //! as [`crate::remotes`] says (WVE-213).
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -15,6 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::Error;
+use weave_agents::environment::LiveEnvironment;
 use weave_host_protocol::errors;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
 use weave_host_protocol::worktrees::Divergence;
@@ -45,7 +45,8 @@ const REPOSITORY_VARIABLES: &[&str] = &[
 
 #[derive(Clone, Debug)]
 pub(crate) struct Git {
-    environment: BTreeMap<String, String>,
+    /// The agents' environment, as it is now (WVE-244).
+    environment: LiveEnvironment,
     /// Remotes' identities, with the SSH lookups kept for the Host's life.
     remotes: Arc<Remotes>,
 }
@@ -97,9 +98,22 @@ pub(crate) struct LocalDotfilesInfo {
 
 impl Git {
     /// Git with `environment`, resolving SSH remotes' hosts with `ssh`.
-    pub(crate) fn new(environment: &BTreeMap<String, String>, ssh: Arc<dyn SshHosts>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn new(
+        environment: &std::collections::BTreeMap<String, String>,
+        ssh: Arc<dyn SshHosts>,
+    ) -> Self {
+        let environment = weave_agents::environment::Environment {
+            vars: environment.clone(),
+            ..weave_agents::environment::Environment::default()
+        };
+        Self::live(environment.into(), ssh)
+    }
+
+    /// Git with the agents' environment as it is each time it runs.
+    pub(crate) fn live(environment: LiveEnvironment, ssh: Arc<dyn SshHosts>) -> Self {
         Self {
-            environment: environment.clone(),
+            environment,
             remotes: Arc::new(Remotes::new(ssh)),
         }
     }
@@ -111,7 +125,7 @@ impl Git {
             .arg("-C")
             .arg(dir)
             .args(args)
-            .envs(&self.environment)
+            .envs(self.environment.vars())
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .stdin(Stdio::null())
@@ -819,7 +833,7 @@ mod tests {
             );
         }
         // Without the alias, a clone through it is known as it's written, as before.
-        let as_written = Git::new(&git.environment, Arc::new(AsWritten));
+        let as_written = Git::new(&git.environment.vars(), Arc::new(AsWritten));
         assert_eq!(
             remote_of(&as_written, &alias).await.as_deref(),
             Some("github.com-kp/owner/name")

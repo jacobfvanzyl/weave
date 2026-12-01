@@ -308,7 +308,8 @@ pub fn config_with(dir: PathBuf, journals: bool) -> DaemonConfig {
                 .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                 .collect(),
             ..Environment::default()
-        },
+        }
+        .into(),
         service: Service::InProcess,
         traces: dir.join("traces"),
         devices: Some(dir.join("devices.json")),

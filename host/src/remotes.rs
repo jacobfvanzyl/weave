@@ -12,7 +12,6 @@
 //! Lookups go through [`SshHosts`], so tests give their own and never read the person's SSH
 //! configuration.
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -21,6 +20,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
+
+use weave_agents::environment::LiveEnvironment;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -96,14 +97,13 @@ fn plain(text: &str) -> bool {
 
 /// OpenSSH's own client, `ssh -G`, run with the agents' environment, as git runs it.
 pub struct OpenSsh {
-    environment: BTreeMap<String, String>,
+    /// The agents' environment, as it is now (WVE-244).
+    environment: LiveEnvironment,
 }
 
 impl OpenSsh {
-    pub fn new(environment: &BTreeMap<String, String>) -> Self {
-        Self {
-            environment: environment.clone(),
-        }
+    pub fn new(environment: LiveEnvironment) -> Self {
+        Self { environment }
     }
 }
 
@@ -121,7 +121,7 @@ impl SshHosts for OpenSsh {
             command
                 .arg("--")
                 .arg(target.host())
-                .envs(&self.environment)
+                .envs(self.environment.vars())
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -331,6 +331,7 @@ pub(crate) fn as_written(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 

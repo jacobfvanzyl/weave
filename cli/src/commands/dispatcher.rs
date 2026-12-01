@@ -21,7 +21,7 @@ use anyhow::bail;
 use clap::Args;
 use clap::Subcommand;
 use weave_agents::environment::CAPTURE_TIMEOUT;
-use weave_agents::environment::Environment;
+use weave_agents::environment::LiveEnvironment;
 use weave_dispatcher::DEFAULT_LISTEN;
 use weave_dispatcher::Dispatcher;
 use weave_dispatcher::DispatcherConfig;
@@ -179,8 +179,10 @@ async fn run(paths: DispatcherPaths, args: RunArgs) -> anyhow::Result<()> {
     let remote = remote_settings(&args)?;
     let listening = socket::listen(&paths)
         .with_context(|| format!("listening on {}", paths.socket().display()))?;
-    let environment = Environment::capture(CAPTURE_TIMEOUT).await;
-    let mut config = DispatcherConfig::new(paths.clone()).with_environment(environment.vars);
+    // Kept trying in the background when the login shell is too slow at startup (WVE-244).
+    let environment = LiveEnvironment::capture(CAPTURE_TIMEOUT).await;
+    let mut config =
+        DispatcherConfig::new(paths.clone()).with_environment(move || environment.vars());
     config.remote = Some(remote);
     let dispatcher = Dispatcher::open(config)
         .map_err(anyhow::Error::msg)

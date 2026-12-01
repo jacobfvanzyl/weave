@@ -21,6 +21,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -130,12 +131,16 @@ pub trait Renewer: Send + Sync {
 /// private temporary directory inside `work_root` (never `/tmp`, and removed on drop).
 pub struct VendorRenewer {
     work_root: PathBuf,
-    environment: BTreeMap<String, String>,
+    /// The environment the programs run in, as it is each time (WVE-244).
+    environment: Environment,
     timeout: Duration,
 }
 
+/// Gives the environment vendor programs run in, as it is now.
+pub type Environment = Arc<dyn Fn() -> BTreeMap<String, String> + Send + Sync>;
+
 impl VendorRenewer {
-    pub fn new(work_root: PathBuf, environment: BTreeMap<String, String>) -> Self {
+    pub fn new(work_root: PathBuf, environment: Environment) -> Self {
         Self {
             work_root,
             environment,
@@ -150,7 +155,7 @@ impl VendorRenewer {
     }
 
     fn base_env(&self, stripped: &[&str]) -> BTreeMap<String, String> {
-        let mut env = self.environment.clone();
+        let mut env = (self.environment)();
         for name in stripped {
             env.remove(*name);
         }
@@ -870,7 +875,8 @@ done
                 std::env::var("PATH").unwrap_or_default()
             ),
         );
-        let renewer = VendorRenewer::new(work.clone(), env).with_timeout(Duration::from_secs(5));
+        let renewer = VendorRenewer::new(work.clone(), Arc::new(move || env.clone()))
+            .with_timeout(Duration::from_secs(5));
 
         let claude_old = json!({"claudeAiOauth": {
             "accessToken": "claude-old",

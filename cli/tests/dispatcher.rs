@@ -1096,6 +1096,7 @@ fn projects_name_directories_on_your_hosts() {
 /// the tests, as `Test`, and takes SSH hosts as written, never reading their SSH configuration.
 fn isolate_git(config: &mut DaemonConfig) {
     config.ssh = Some(std::sync::Arc::new(weave_host::remotes::AsWritten));
+    let mut environment = config.environment.get();
     for (name, value) in [
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
         ("GIT_CONFIG_NOSYSTEM", "1"),
@@ -1104,11 +1105,9 @@ fn isolate_git(config: &mut DaemonConfig) {
         ("GIT_COMMITTER_NAME", "Test"),
         ("GIT_COMMITTER_EMAIL", "test@example.com"),
     ] {
-        config
-            .environment
-            .vars
-            .insert(name.to_owned(), value.to_owned());
+        environment.vars.insert(name.to_owned(), value.to_owned());
     }
+    config.environment = environment.into();
 }
 
 fn as_person(mut command: Command, home: &std::path::Path, identity: bool) -> Command {

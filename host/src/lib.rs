@@ -80,6 +80,7 @@ use weave_acp_core::AgentSpec;
 use weave_acp_core::ClientOptions;
 use weave_acp_core::schema::InitializeResponse;
 use weave_agents::environment::Environment;
+use weave_agents::environment::LiveEnvironment;
 use weave_agents::update::Upstream;
 use weave_host_protocol::Host;
 use weave_host_protocol::HostClient;
@@ -87,6 +88,7 @@ use weave_host_protocol::PROTOCOL_VERSION;
 use weave_host_protocol::agents::AgentRelease;
 use weave_host_protocol::agents::AgentSource;
 use weave_host_protocol::errors;
+use weave_host_protocol::host::EnvironmentRetry;
 use weave_host_protocol::host::EnvironmentSource;
 use weave_host_protocol::host::HostStatus;
 use weave_host_protocol::host::Service;
@@ -165,8 +167,9 @@ pub struct DaemonConfig {
     /// Client services every agent goes without, as `--no-fs` and `--no-terminal` ask of an
     /// in-process Host.
     pub withheld: Withheld,
-    /// What agents start with, under their own settings.
-    pub environment: Environment,
+    /// What agents start with, under their own settings, as it is now: a Host that couldn't
+    /// capture the login shell's at startup keeps trying (WVE-244).
+    pub environment: LiveEnvironment,
     pub service: Service,
     /// Where protocol traces are written.
     pub traces: PathBuf,
@@ -230,7 +233,7 @@ impl DaemonConfig {
             registry_cache: None,
             agents: BTreeMap::new(),
             withheld: Withheld::default(),
-            environment: Environment::process(),
+            environment: Environment::process().into(),
             service: Service::InProcess,
             traces: std::env::temp_dir().join("weave-traces"),
             devices: None,
@@ -250,7 +253,7 @@ impl DaemonConfig {
     }
 
     /// The per-user Host, with journals and traces in its directory.
-    pub fn persistent(paths: &DaemonPaths, service: Service, environment: Environment) -> Self {
+    pub fn persistent(paths: &DaemonPaths, service: Service, environment: LiveEnvironment) -> Self {
         Self {
             journals: Some(paths.journals()),
             sessions: Some(paths.sessions()),
@@ -556,7 +559,7 @@ impl Shared {
             environment: {
                 // Over the Host's own environment, and never part of what is journaled.
                 let now = journal::now_ms();
-                let mut environment = self.config.environment.vars.clone();
+                let mut environment = self.config.environment.vars();
                 environment.extend(self.credentials.environment(&agent.id, now));
                 if let (Some(socket), Some(helper)) = (
                     &self.config.git_credentials_socket,
@@ -1166,10 +1169,17 @@ impl Shared {
             pid: std::process::id(),
             started_at: self.started_ms,
             service: self.config.service,
-            environment: match self.config.environment.source {
+            environment: match self.config.environment.source() {
                 weave_agents::environment::Source::LoginShell => EnvironmentSource::LoginShell,
                 weave_agents::environment::Source::Process => EnvironmentSource::Process,
             },
+            environment_retry: self.config.environment.retrying().map(|retrying| {
+                EnvironmentRetry {
+                    since: retrying.since_ms,
+                    attempts: retrying.attempts,
+                    error: retrying.error,
+                }
+            }),
             threads: threads.iter().map(thread::Summary::listing).collect(),
             serve_entry: self.serve_entry.left(),
             dispatcher: self.dispatcher.status(),
@@ -1323,10 +1333,10 @@ impl Daemon {
             shared: Arc::new_cyclic(|shared| Shared {
                 admissions,
                 mcp: Arc::new(mcp::Mcp::new(shared.clone())),
-                git: git::Git::new(
-                    &config.environment.vars,
+                git: git::Git::live(
+                    config.environment.clone(),
                     config.ssh.clone().unwrap_or_else(|| {
-                        Arc::new(remotes::OpenSsh::new(&config.environment.vars))
+                        Arc::new(remotes::OpenSsh::new(config.environment.clone()))
                     }),
                 ),
                 devices,

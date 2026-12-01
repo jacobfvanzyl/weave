@@ -138,7 +138,7 @@ impl World {
             registry_cache: Some(self.dir.path().join("cache")),
             agents: Default::default(),
             withheld: Withheld::default(),
-            environment: Environment::default(),
+            environment: Environment::default().into(),
             service: Service::InProcess,
             traces: self.dir.path().join("traces"),
             devices: Some(self.devices()),

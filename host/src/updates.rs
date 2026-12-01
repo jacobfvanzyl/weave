@@ -241,7 +241,7 @@ impl Check for Starts<'_> {
                 agent_id: "update".to_owned(),
                 spec: spec.clone(),
                 cwd: crate::client::home(),
-                environment: self.shared.config.environment.vars.clone(),
+                environment: self.shared.config.environment.vars(),
                 process: Launch::new_process(),
             };
             let started = tokio::time::timeout(

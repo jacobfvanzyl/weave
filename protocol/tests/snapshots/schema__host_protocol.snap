@@ -1026,6 +1026,17 @@ expression: schema()
         "environment": {
           "$ref": "#/$defs/EnvironmentSource"
         },
+        "environmentRetry": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EnvironmentRetry"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "While agents get the Host's own environment because the login shell's couldn't be\ncaptured at startup, how the Host's tries to capture it again go (WVE-244)."
+        },
         "threads": {
           "type": "array",
           "items": {
@@ -1105,6 +1116,33 @@ expression: schema()
         }
       ],
       "description": "Where agents' environment comes from."
+    },
+    "EnvironmentRetry": {
+      "type": "object",
+      "properties": {
+        "since": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the capture at startup failed."
+        },
+        "attempts": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The tries since then."
+        },
+        "error": {
+          "type": "string",
+          "description": "Why the last one failed."
+        }
+      },
+      "required": [
+        "since",
+        "attempts",
+        "error"
+      ],
+      "description": "How a Host keeps trying to capture the login shell's environment after it couldn't at\nstartup."
     },
     "ThreadListing": {
       "type": "object",

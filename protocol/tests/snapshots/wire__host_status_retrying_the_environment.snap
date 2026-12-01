@@ -1,0 +1,18 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&HostStatus\n{\n    protocol: PROTOCOL_VERSION, version: \"0.1.0\".to_owned(), pid: 4242,\n    started_at: 1_760_180_000_000, service: Service::Launchd, environment:\n    EnvironmentSource::Process, environment_retry:\n    Some(weave_host_protocol::host::EnvironmentRetry\n    {\n        since: 1_760_180_000_100, attempts: 3, error:\n        \"it took longer than 30s: deadline has elapsed\".to_owned(),\n    }), threads: Vec::new(), serve_entry: None, dispatcher: None,\n})"
+---
+{
+  "protocol": 3,
+  "version": "0.1.0",
+  "pid": 4242,
+  "startedAt": 1760180000000,
+  "service": "launchd",
+  "environment": "process",
+  "environmentRetry": {
+    "since": 1760180000100,
+    "attempts": 3,
+    "error": "it took longer than 30s: deadline has elapsed"
+  },
+  "threads": []
+}

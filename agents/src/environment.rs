@@ -6,13 +6,40 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::PoisonError;
+use std::sync::RwLock;
+use std::sync::Weak;
 use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 use anyhow::bail;
 
-/// How long the login shell may take to start.
+/// How long the login shell may take to start, when the Host starts.
 pub const CAPTURE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How a Host that couldn't capture the login shell's environment at startup keeps trying
+/// (WVE-244): each try may take `timeout`, and they're `delays` apart, then `every` apart.
+#[derive(Clone, Debug)]
+pub struct Retry {
+    pub timeout: Duration,
+    pub delays: Vec<Duration>,
+    pub every: Duration,
+}
+
+impl Default for Retry {
+    /// 30 s a try, 5, 10, 20 and 40 s apart, then a minute apart until one succeeds: right
+    /// after login the disk or network the shell's startup files wait on may not be ready.
+    fn default() -> Self {
+        Self {
+            timeout: Duration::from_secs(30),
+            delays: [5, 10, 20, 40].map(Duration::from_secs).to_vec(),
+            every: Duration::from_secs(60),
+        }
+    }
+}
 
 /// Printed before the environment, so whatever the shell's startup files print comes first
 /// and is skipped.
@@ -46,22 +73,178 @@ impl Environment {
     }
 
     /// This process's environment with the login shell's over it, or this process's alone
-    /// when the shell can't be captured within `timeout`, logging why.
+    /// when the shell can't be captured within `timeout`, logging why. [`LiveEnvironment`]
+    /// keeps trying.
     pub async fn capture(timeout: Duration) -> Self {
-        let mut environment = Self::process();
         let shell = user_shell();
-        match login_shell(&shell, timeout).await {
-            Ok(vars) => {
-                environment.vars.extend(vars);
-                environment.source = Source::LoginShell;
+        match Self::login(&shell, timeout).await {
+            Ok(environment) => environment,
+            Err(error) => {
+                tracing::warn!(
+                    shell = %shell.display(),
+                    "couldn't capture the login shell's environment; agents get the Host's: \
+                     {error:#}"
+                );
+                Self::process()
             }
-            Err(error) => tracing::warn!(
-                shell = %shell.display(),
-                "couldn't capture the login shell's environment; agents get the Host's: {error:#}"
-            ),
         }
-        environment
     }
+
+    /// This process's environment with `shell`'s over it.
+    async fn login(shell: &Path, timeout: Duration) -> anyhow::Result<Self> {
+        let mut environment = Self::process();
+        environment.vars.extend(login_shell(shell, timeout).await?);
+        environment.source = Source::LoginShell;
+        Ok(environment)
+    }
+}
+
+/// The environment agents start in, as it is now: a Host that couldn't capture the login
+/// shell's when it started keeps trying in the background, and agents started after a try
+/// succeeds get it, with no restart (WVE-244). Clones share it.
+#[derive(Clone, Debug)]
+pub struct LiveEnvironment(Arc<RwLock<Live>>);
+
+#[derive(Debug)]
+struct Live {
+    environment: Environment,
+    retrying: Option<Retrying>,
+}
+
+/// A capture that keeps being tried after the one at startup failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Retrying {
+    /// When the capture at startup failed, in milliseconds since the Unix epoch.
+    pub since_ms: u64,
+    /// The tries since then.
+    pub attempts: u32,
+    /// Why the last one failed.
+    pub error: String,
+}
+
+impl LiveEnvironment {
+    /// `environment`, which nothing changes.
+    pub fn fixed(environment: Environment) -> Self {
+        Self(Arc::new(RwLock::new(Live {
+            environment,
+            retrying: None,
+        })))
+    }
+
+    /// The login shell's environment over this process's, as [`Environment::capture`] takes
+    /// it within `timeout`; when that fails, this process's, while a task keeps trying as
+    /// [`Retry::default`] says. Needs a Tokio runtime.
+    pub async fn capture(timeout: Duration) -> Self {
+        Self::capture_with(user_shell(), timeout, Retry::default()).await
+    }
+
+    /// [`Self::capture`] with `shell`, retrying as `retry` says.
+    pub async fn capture_with(shell: PathBuf, timeout: Duration, retry: Retry) -> Self {
+        let error = match Environment::login(&shell, timeout).await {
+            Ok(environment) => return Self::fixed(environment),
+            Err(error) => error,
+        };
+        tracing::warn!(
+            shell = %shell.display(),
+            "couldn't capture the login shell's environment; agents get the Host's until a \
+             try succeeds: {error:#}"
+        );
+        let live = Self(Arc::new(RwLock::new(Live {
+            environment: Environment::process(),
+            retrying: Some(Retrying {
+                since_ms: now_ms(),
+                attempts: 0,
+                error: format!("{error:#}"),
+            }),
+        })));
+        tokio::spawn(keep_trying(Arc::downgrade(&live.0), shell, retry));
+        live
+    }
+
+    /// The environment as it is now.
+    pub fn get(&self) -> Environment {
+        self.read(|live| live.environment.clone())
+    }
+
+    /// Its variables, as they are now.
+    pub fn vars(&self) -> BTreeMap<String, String> {
+        self.read(|live| live.environment.vars.clone())
+    }
+
+    pub fn source(&self) -> Source {
+        self.read(|live| live.environment.source)
+    }
+
+    /// While the login shell's environment couldn't be captured yet, how the tries go.
+    pub fn retrying(&self) -> Option<Retrying> {
+        self.read(|live| live.retrying.clone())
+    }
+
+    fn read<T>(&self, read: impl FnOnce(&Live) -> T) -> T {
+        read(&self.0.read().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+impl From<Environment> for LiveEnvironment {
+    fn from(environment: Environment) -> Self {
+        Self::fixed(environment)
+    }
+}
+
+/// Try `shell` again as `retry` says until it gives an environment, then put it in `live`;
+/// stop early once nothing holds `live`.
+async fn keep_trying(live: Weak<RwLock<Live>>, shell: PathBuf, retry: Retry) {
+    let delays = retry
+        .delays
+        .iter()
+        .copied()
+        .chain(std::iter::repeat(retry.every));
+    for delay in delays {
+        tokio::time::sleep(delay).await;
+        let Some(held) = live.upgrade() else {
+            return;
+        };
+        drop(held);
+        let tried = Environment::login(&shell, retry.timeout).await;
+        let Some(held) = live.upgrade() else {
+            return;
+        };
+        let mut live = held.write().unwrap_or_else(PoisonError::into_inner);
+        match tried {
+            Ok(environment) => {
+                let attempts = live
+                    .retrying
+                    .as_ref()
+                    .map_or(1, |retrying| retrying.attempts + 1);
+                tracing::info!(
+                    shell = %shell.display(),
+                    attempts,
+                    "captured the login shell's environment; agents started from now on get it"
+                );
+                live.environment = environment;
+                live.retrying = None;
+                return;
+            }
+            Err(error) => {
+                if let Some(retrying) = live.retrying.as_mut() {
+                    retrying.attempts += 1;
+                    retrying.error = format!("{error:#}");
+                    tracing::debug!(
+                        attempts = retrying.attempts,
+                        "still couldn't capture the login shell's environment: {error:#}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn process_vars() -> BTreeMap<String, String> {
@@ -216,5 +399,58 @@ mod tests {
 
         let fails = shell(dir.path(), "exit 3");
         assert!(login_shell(&fails, CAPTURE_TIMEOUT).await.is_err());
+    }
+
+    /// A login shell too slow at startup, as right after login, is tried again until it
+    /// answers, and its environment replaces the process's (WVE-244).
+    #[tokio::test]
+    async fn a_capture_that_timed_out_at_startup_is_tried_again_until_it_succeeds() {
+        let _shells = SHELLS.lock().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        // Slow the first two times it runs, quick after.
+        let runs = dir.path().join("runs");
+        let shell = shell(
+            dir.path(),
+            &format!(
+                "echo run >> '{runs}'\n\
+                 [ \"$(wc -l < '{runs}')\" -le 2 ] && sleep 5\n\
+                 export PATH=/opt/login/bin:/usr/bin:/bin",
+                runs = runs.display()
+            ),
+        );
+        let retry = Retry {
+            timeout: Duration::from_millis(300),
+            delays: vec![Duration::from_millis(10)],
+            every: Duration::from_millis(10),
+        };
+        let live = LiveEnvironment::capture_with(shell, Duration::from_millis(300), retry).await;
+        assert_eq!(live.source(), Source::Process);
+        let retrying = live.retrying().expect("retrying");
+        assert!(retrying.error.contains("longer than"), "{retrying:?}");
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while live.source() != Source::LoginShell {
+            assert!(tokio::time::Instant::now() < deadline, "never captured");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(live.retrying(), None);
+        assert_eq!(
+            live.vars().get("PATH").map(String::as_str),
+            Some("/opt/login/bin:/usr/bin:/bin")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_capture_that_succeeds_at_startup_isnt_retried() {
+        let _shells = SHELLS.lock().await;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let shell = shell(dir.path(), "export WEAVE_TEST_LIVE=yes");
+        let live = LiveEnvironment::capture_with(shell, CAPTURE_TIMEOUT, Retry::default()).await;
+        assert_eq!(live.source(), Source::LoginShell);
+        assert_eq!(live.retrying(), None);
+        assert_eq!(
+            live.vars().get("WEAVE_TEST_LIVE").map(String::as_str),
+            Some("yes")
+        );
     }
 }

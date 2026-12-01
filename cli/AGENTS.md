@@ -254,7 +254,9 @@ weave (`service::ssh_note`). With no terminal nothing prompts: `weave agents log
 `--method`, and names the methods, and a sign-in that runs in a terminal says to use `ssh -t`. `weave daemon restart` picks up a rebuilt binary (the TUI needs no restart, as long as
 `weave_host_protocol::PROTOCOL_VERSION` is one it speaks); threads it had open resume when
 reattached. The Host captures the login shell's environment when it starts, so restart it
-after changing your shell's. It runs that shell, an interactive one, in a session of its own
+after changing your shell's. When the shell is too slow then, as right after login, the Host
+keeps trying in the background and agents started after a try succeeds get it
+(`LiveEnvironment`, WVE-244); `weave daemon status` says it's retrying, with the last error. It runs that shell, an interactive one, in a session of its own
 without a terminal, and a Host started in the background has a session of its own too: an
 interactive shell's job control otherwise takes over the terminal that started the Host
 (WVE-154). Set `WEAVE_DAEMON_DIR` to run a dev Host (socket, lock, log,
@@ -309,7 +311,7 @@ default `list` (showing expiry and any renewal error). A passphrase or a value i
 `ask::secret`, with nothing echoed at a terminal and one line of standard input otherwise, or
 from `--file`; none is ever an argument, and nothing prints one. `weave dispatcher run`
 captures the login shell's environment so the Dispatcher finds `claude` and `codex` on `PATH`
-when run as a service. `weave projects add --git-credential <name>` and `weave projects update
+when run as a service, and keeps trying as the Host does when it couldn't at startup (WVE-244). `weave projects add --git-credential <name>` and `weave projects update
 <project> --git-credential <name>` / `--clear-git-credential` attach or detach a token
 credential on a git Project; `weave daemon run` serves `git-credentials.sock`, and the hidden
 `weave git-credential` subcommand answers git's credential helper protocol from it.

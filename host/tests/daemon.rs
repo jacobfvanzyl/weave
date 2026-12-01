@@ -57,6 +57,7 @@ use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::hello::HelloRequest;
 use weave_host_protocol::host::DRAIN_FEATURE;
 use weave_host_protocol::host::DrainRequest;
+use weave_host_protocol::host::EnvironmentSource;
 use weave_host_protocol::host::Service;
 use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::mcp::McpServerSource;
@@ -356,7 +357,8 @@ impl World {
                     .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
                     .collect(),
                 ..Environment::default()
-            },
+            }
+            .into(),
             service: Service::InProcess,
             traces: self.dir.path().join("traces"),
             devices: Some(self.dir.path().join("devices.json")),
@@ -2066,10 +2068,12 @@ async fn host_run_terminals_start_in_the_agents_environment() {
         Duration::from_secs(60),
         false,
     );
-    config.environment.vars.insert(
+    let mut environment = config.environment.get();
+    environment.vars.insert(
         "PATH".to_owned(),
         format!("{}:/usr/bin:/bin", bin.display()),
     );
+    config.environment = environment.into();
     let daemon = Daemon::new(config);
     let mut client = world.client(&daemon).await;
     let thread_id = client.create(&world).await;
@@ -2082,6 +2086,88 @@ async fn host_run_terminals_start_in_the_agents_environment() {
         "{:?}",
         seen.terminal
     );
+}
+
+/// A Host whose login shell was too slow at startup, as right after login, gives agents its own
+/// environment while it tries again, says so in its status, and gives agents started once a
+/// try succeeds the login shell's, with no restart (WVE-244).
+#[cfg(unix)]
+#[tokio::test]
+async fn agents_get_the_login_shells_environment_once_a_retried_capture_succeeds() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use weave_agents::environment::LiveEnvironment;
+    use weave_agents::environment::Retry;
+
+    let world = World::new();
+    let bin = world.dir.path().join("login-bin");
+    std::fs::create_dir(&bin).expect("bin");
+    let tool = bin.join("weave-login-tool");
+    std::fs::write(&tool, "#!/bin/sh\necho found\n").expect("tool");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    // A stand-in login shell, slow the first time it runs: it runs its `-c` script after.
+    let runs = world.dir.path().join("shell-runs");
+    let shell = world.dir.path().join("login-shell");
+    std::fs::write(
+        &shell,
+        format!(
+            "#!/bin/sh\necho run >> '{runs}'\n[ \"$(wc -l < '{runs}')\" -le 1 ] && sleep 5\n\
+             export PATH={bin}:/usr/bin:/bin\nshift 3\neval \"$1\"\n",
+            runs = runs.display(),
+            bin = bin.display()
+        ),
+    )
+    .expect("shell");
+    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let retry = Retry {
+        timeout: Duration::from_secs(5),
+        delays: vec![Duration::from_millis(1_500)],
+        every: Duration::from_millis(200),
+    };
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    config.environment =
+        LiveEnvironment::capture_with(shell, Duration::from_millis(200), retry).await;
+    let daemon = Daemon::new(config);
+    let mut client = world.client(&daemon).await;
+
+    let status = client
+        .connection
+        .send(StatusRequest {})
+        .await
+        .expect("status");
+    assert_eq!(status.environment, EnvironmentSource::Process);
+    let retry = status.environment_retry.expect("retrying");
+    assert!(retry.error.contains("longer than"), "{retry:?}");
+    let before = client.create(&world).await;
+    client.prompt(&before, "run weave-login-tool").await;
+    let mut seen = Seen::default();
+    client.until_turn_ends(&mut seen, None).await;
+    assert!(!seen.terminal.starts_with("found"), "{:?}", seen.terminal);
+
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        let status = client
+            .connection
+            .send(StatusRequest {})
+            .await
+            .expect("status");
+        if status.environment == EnvironmentSource::LoginShell {
+            assert_eq!(status.environment_retry, None);
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "never captured");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let after = client.create(&world).await;
+    client.prompt(&after, "run weave-login-tool").await;
+    let mut seen = Seen::default();
+    client.until_turn_ends(&mut seen, None).await;
+    assert!(seen.terminal.starts_with("found"), "{:?}", seen.terminal);
 }
 
 #[tokio::test]
@@ -6091,9 +6177,11 @@ mod repos {
             Duration::from_secs(60),
             false,
         );
-        config.environment.vars.retain(|name, _| {
+        let mut environment = config.environment.get();
+        environment.vars.retain(|name, _| {
             !name.starts_with("GIT_AUTHOR") && !name.starts_with("GIT_COMMITTER")
         });
+        config.environment = environment.into();
         let daemon = Daemon::new(config);
         let client = world.client(&daemon).await;
         let home = world.cwd().join("odin");

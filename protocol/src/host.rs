@@ -26,6 +26,10 @@ pub struct HostStatus {
     pub started_at: Timestamp,
     pub service: Service,
     pub environment: EnvironmentSource,
+    /// While agents get the Host's own environment because the login shell's couldn't be
+    /// captured at startup, how the Host's tries to capture it again go (WVE-244).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment_retry: Option<EnvironmentRetry>,
     /// The open threads.
     pub threads: Vec<ThreadListing>,
     /// The Tailscale Serve entry the Host made for remote clients before they reached it through
@@ -76,6 +80,20 @@ pub enum EnvironmentSource {
     LoginShell,
     /// The Host's own only: capturing the login shell's failed.
     Process,
+}
+
+/// How a Host keeps trying to capture the login shell's environment after it couldn't at
+/// startup.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EnvironmentRetry {
+    /// When the capture at startup failed.
+    pub since: Timestamp,
+    /// The tries since then.
+    pub attempts: u32,
+    /// Why the last one failed.
+    pub error: String,
 }
 
 /// The `features` entry for `host/drain`.

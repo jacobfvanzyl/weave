@@ -12,7 +12,7 @@ use anyhow::Context;
 use clap::Args;
 use clap::Subcommand;
 use weave_agents::environment::CAPTURE_TIMEOUT;
-use weave_agents::environment::Environment;
+use weave_agents::environment::LiveEnvironment;
 use weave_host::DaemonConfig;
 use weave_host::DaemonPaths;
 use weave_host::socket;
@@ -130,7 +130,8 @@ pub async fn command(args: DaemonArgs) -> anyhow::Result<ExitCode> {
 async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     let listening = socket::listen(paths)
         .with_context(|| format!("listening on {}", paths.socket.display()))?;
-    let environment = Environment::capture(CAPTURE_TIMEOUT).await;
+    // Kept trying in the background when the login shell is too slow at startup (WVE-244).
+    let environment = LiveEnvironment::capture(CAPTURE_TIMEOUT).await;
     let service = if run.launchd {
         Service::Launchd
     } else if run.systemd {
@@ -138,7 +139,7 @@ async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     } else {
         Service::OnDemand
     };
-    let login_path = environment.vars.get("PATH").cloned();
+    let login_path = environment.vars().get("PATH").cloned();
     let open_threads = open_threads(run.config.as_deref());
     let mut config = DaemonConfig::persistent(paths, service, environment);
     config.former_serve = former_serve(run.config.as_deref());
@@ -379,10 +380,20 @@ fn describe(status: &HostStatus, paths: &DaemonPaths, now_ms: u64) -> String {
         Service::OnDemand => "on demand",
         Service::InProcess => "in-process",
     };
-    let environment = match status.environment {
-        weave_host_protocol::host::EnvironmentSource::LoginShell => "your login shell's",
-        weave_host_protocol::host::EnvironmentSource::Process => {
-            "its own (the login shell's couldn't be read)"
+    let environment = match (status.environment, &status.environment_retry) {
+        (weave_host_protocol::host::EnvironmentSource::LoginShell, _) => {
+            "your login shell's environment".to_owned()
+        }
+        (weave_host_protocol::host::EnvironmentSource::Process, Some(retry)) => format!(
+            "its own environment: it couldn't read your login shell's {} ago, and is trying \
+             again ({} {} so far; the last: {})",
+            ago(now_ms, retry.since),
+            retry.attempts,
+            if retry.attempts == 1 { "try" } else { "tries" },
+            retry.error
+        ),
+        (weave_host_protocol::host::EnvironmentSource::Process, None) => {
+            "its own environment (the login shell's couldn't be read)".to_owned()
         }
     };
     let serve_entry = status
@@ -414,7 +425,7 @@ fn describe(status: &HostStatus, paths: &DaemonPaths, now_ms: u64) -> String {
         })
         .unwrap_or_default();
     format!(
-        "weave Host {} (pid {}), up {}, run {service}\n  socket   {}\n  journals {}\n{dispatcher}  agents get {environment} environment\n\n{threads}\n{serve_entry}",
+        "weave Host {} (pid {}), up {}, run {service}\n  socket   {}\n  journals {}\n{dispatcher}  agents get {environment}\n\n{threads}\n{serve_entry}",
         status.version,
         status.pid,
         ago(now_ms, status.started_at),
@@ -452,6 +463,7 @@ mod tests {
             started_at: 0,
             service: Service::OnDemand,
             environment: EnvironmentSource::LoginShell,
+            environment_retry: None,
             threads: Vec::new(),
             serve_entry: None,
             dispatcher: None,
@@ -504,6 +516,19 @@ mod tests {
         assert!(describe(&status, &paths, 7_230_000).contains(
             "\n  joined   the Dispatcher on homelab-1 at wss://homelab-1.example.ts.net:7342, as \
              studio; connected for 1m\n"
+        ));
+        // A Host that couldn't read the login shell's environment at startup and keeps trying
+        // (WVE-244).
+        status.environment = EnvironmentSource::Process;
+        status.environment_retry = Some(weave_host_protocol::host::EnvironmentRetry {
+            since: 7_110_000,
+            attempts: 3,
+            error: "it took longer than 30s: deadline has elapsed".to_owned(),
+        });
+        assert!(describe(&status, &paths, 7_230_000).contains(
+            "\n  agents get its own environment: it couldn't read your login shell's 2m ago, and \
+             is trying again (3 tries so far; the last: it took longer than 30s: deadline has \
+             elapsed)\n"
         ));
     }
 }

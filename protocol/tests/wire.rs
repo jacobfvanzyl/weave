@@ -2754,6 +2754,26 @@ fn host() {
                     .to_owned(),
             }),
             dispatcher: Some(joined()),
+            environment_retry: None,
+        })
+    );
+    insta::assert_json_snapshot!(
+        "host_status_retrying_the_environment",
+        round_trip(&HostStatus {
+            protocol: PROTOCOL_VERSION,
+            version: "0.1.0".to_owned(),
+            pid: 4242,
+            started_at: 1_760_180_000_000,
+            service: Service::Launchd,
+            environment: EnvironmentSource::Process,
+            environment_retry: Some(weave_host_protocol::host::EnvironmentRetry {
+                since: 1_760_180_000_100,
+                attempts: 3,
+                error: "it took longer than 30s: deadline has elapsed".to_owned(),
+            }),
+            threads: Vec::new(),
+            serve_entry: None,
+            dispatcher: None,
         })
     );
     insta::assert_json_snapshot!("shutdown_request", message(&ShutdownRequest {}));

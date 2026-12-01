@@ -49,7 +49,6 @@ pub mod socket;
 mod store;
 mod tools;
 
-use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -149,7 +148,7 @@ impl DispatcherConfig {
     pub fn new(paths: DispatcherPaths) -> Self {
         let renewer = Arc::new(signins::VendorRenewer::new(
             paths.dir.join("renew"),
-            std::env::vars().collect(),
+            Arc::new(|| std::env::vars().collect()),
         ));
         Self {
             paths,
@@ -165,12 +164,16 @@ impl DispatcherConfig {
         }
     }
 
-    /// Use `environment` when running vendor programs to renew sign-ins, such as the login
-    /// shell's captured when the Dispatcher starts as a service.
-    pub fn with_environment(mut self, environment: BTreeMap<String, String>) -> Self {
+    /// Use `environment`, as it is each time, when running vendor programs to renew sign-ins:
+    /// the login shell's, which the Dispatcher started as a service keeps trying to capture
+    /// when it couldn't at startup (WVE-244).
+    pub fn with_environment(
+        mut self,
+        environment: impl Fn() -> std::collections::BTreeMap<String, String> + Send + Sync + 'static,
+    ) -> Self {
         self.renewer = Arc::new(signins::VendorRenewer::new(
             self.paths.dir.join("renew"),
-            environment,
+            Arc::new(environment),
         ));
         self
     }

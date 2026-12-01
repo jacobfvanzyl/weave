@@ -281,7 +281,11 @@ environment built from three layers, later layers winning:
 1. the Host process's own environment;
 2. the user's login shell environment, captured when the Host starts by running
    `$SHELL` as an interactive login shell and reading its environment. Capture must time
-   out (10 seconds) and fall back to layer 1 alone, logging why;
+   out (10 seconds) and fall back to layer 1 alone, logging why. A Host that fell back
+   keeps trying in the background (WVE-244), 30 seconds a try, 5, 10, 20 and 40 seconds
+   apart and then once a minute, and agents started once a try succeeds get layer 2, with
+   no restart; `host/status`'s `environmentRetry` says how the tries go meanwhile. Agents
+   started before that don't wait for it;
 3. the agent's `env` from the config.
 
 A Host started by launchd or systemd has almost no environment of its own, so layer 2 gives
@@ -2047,7 +2051,7 @@ otherwise close its terminals along with its threads.
 ## Host management
 
 **`host/status`** `{}` →
-`{protocol, version, pid, startedAt, service: "launchd" | "systemd" | "onDemand" | "inProcess", environment: "loginShell" | "process", threads: ThreadListing[], dispatcher?: JoinedDispatcher, serveEntry?: {port, command, why}}`
+`{protocol, version, pid, startedAt, service: "launchd" | "systemd" | "onDemand" | "inProcess", environment: "loginShell" | "process", environmentRetry?: {since, attempts, error}, threads: ThreadListing[], dispatcher?: JoinedDispatcher, serveEntry?: {port, command, why}}`
 
 `threads` lists the open threads. `dispatcher` is the Dispatcher the Host joined and how its
 connection stands. `serveEntry` is the Tailscale Serve entry the Host made for remote clients
