@@ -96,7 +96,8 @@ describe('ChatPane', () => {
 
     expect(screen.getByText('Inspect the protocol')).toBeInTheDocument();
     expect(screen.getByText('Render every block')).toBeInTheDocument();
-    expect(screen.getByText('Earlier context was compacted safely.')).toBeInTheDocument();
+    expect(screen.getByText('Context compacted')).toBeInTheDocument();
+    expect(screen.queryByText('Earlier context was compacted safely.')).not.toBeInTheDocument();
     expect(screen.getByText('Unsupported future interaction')).toBeInTheDocument();
     expect(screen.getByText('Unsupported ACP update — session/update')).toBeInTheDocument();
   });

@@ -12,6 +12,7 @@ import type {
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AiBrainIcon,
+  AlertCircleIcon,
   ArrowDown01Icon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -154,19 +155,42 @@ function MessageEntryView({
   );
 }
 
+function compactionLabel(status: TranscriptCompaction['status']) {
+  switch (status) {
+    case 'completed':
+      return 'Context compacted';
+    case 'in_progress':
+      return 'Compacting context';
+    case 'failed':
+      return 'Context compaction failed';
+    case 'cancelled':
+      return 'Context compaction cancelled';
+    default:
+      return `Context compaction: ${status.replaceAll('_', ' ')}`;
+  }
+}
+
 function CompactionView({ entry }: { entry: TranscriptCompaction }) {
+  const isRunning = entry.status === 'in_progress';
+  const isFailed = entry.status === 'failed';
   return (
-    <Marker variant="separator">
+    <Marker
+      variant="separator"
+      data-slot="compaction"
+      className={cn(isFailed && 'text-destructive')}
+    >
       <MarkerIcon>
-        {entry.status === 'completed'
-          ? <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.75} />
-          : <HugeiconsIcon icon={Loading03Icon} strokeWidth={1.75} />}
+        {isRunning
+          ? <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} className="animate-spin motion-reduce:animate-none" />
+          : isFailed
+            ? <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} />
+            : entry.status === 'cancelled'
+              ? <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
+              : <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.75} />}
       </MarkerIcon>
       <MarkerContent>
-        {entry.summary.length > 0
-          ? <ContentBlocksView blocks={entry.summary} />
-          : `Context compaction ${entry.status.replace('_', ' ')}`}
-        {entry.error && <span className="text-destructive">{entry.error}</span>}
+        {compactionLabel(entry.status)}
+        {entry.error ? ` — ${entry.error}` : null}
       </MarkerContent>
     </Marker>
   );

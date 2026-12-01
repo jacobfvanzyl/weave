@@ -98,6 +98,30 @@ describe('the transcript', () => {
     render(<ChatPane model={transcript({ type: 'turn/ended', stopReason: 'max_tokens' })} actions={actions()} />);
     expect(screen.getByText('Stopped: the agent reached its token limit')).toBeInTheDocument();
   });
+
+  it('shows context compaction as a divider without its raw summary', () => {
+    const { rerender } = render(<ChatPane model={transcript(
+      { type: 'session/update', update: { sessionUpdate: 'compaction_update', compactionId: 'c-1', status: 'in_progress' } },
+      { type: 'session/update', update: { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c-1', content: { type: 'text', text: '1. Primary Request and Intent' } } },
+    )} actions={actions()} />);
+    expect(screen.getByText('Compacting context')).toBeInTheDocument();
+    expect(screen.queryByText('1. Primary Request and Intent')).not.toBeInTheDocument();
+
+    rerender(<ChatPane model={transcript(
+      { type: 'session/update', update: { sessionUpdate: 'compaction_update', compactionId: 'c-1', status: 'in_progress' } },
+      { type: 'session/update', update: { sessionUpdate: 'compaction_summary_chunk', compactionId: 'c-1', content: { type: 'text', text: '1. Primary Request and Intent' } } },
+      { type: 'session/update', update: { sessionUpdate: 'compaction_update', compactionId: 'c-1', status: 'completed' } },
+    )} actions={actions()} />);
+    expect(screen.getByText('Context compacted')).toBeInTheDocument();
+    expect(screen.queryByText('1. Primary Request and Intent')).not.toBeInTheDocument();
+
+    rerender(<ChatPane model={transcript(
+      { type: 'session/update', update: { sessionUpdate: 'compaction_update', compactionId: 'c-2', status: 'failed', error: 'model refused' } },
+      { type: 'session/update', update: { sessionUpdate: 'compaction_update', compactionId: 'c-3', status: 'cancelled' } },
+    )} actions={actions()} />);
+    expect(screen.getByText('Context compaction failed — model refused')).toBeInTheDocument();
+    expect(screen.getByText('Context compaction cancelled')).toBeInTheDocument();
+  });
 });
 
 const permission = (toolCallId: string) => ({
