@@ -2153,6 +2153,7 @@ returns the agent's error unchanged.
 | -32083 | `no_session` | the directory has no Session (see [Sessions](#sessions)) |
 | -32084 | `revision_conflict` | `sessions/set`'s `ifRevision` isn't the Session's revision; `data: {revision}` |
 | -32085 | `session_busy` | a thread in the Session runs a turn or waits on a request, or a terminal in it runs a command; `data: {threads, terminals}` |
+| -32087 | `agent_did_not_start` | the agent's process exited, or closed its connection, before it answered `initialize`, `session/new`, `session/load` or `session/resume`, so `thread/create`, reopening a thread or a headless run failed. The message reads like "claude exited before starting (exit 127): …", ending with its last line of stderr; `data: {agentId, status?, stderr, error?}`, `status` such as `exit 127` or `signal 9`, `stderr` its last 20 lines or 4 KB, `error` why its process couldn't be started at all. Never journaled (WVE-245) |
 
 ## Versioning
 
