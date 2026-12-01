@@ -205,10 +205,12 @@ impl Instance {
     }
 }
 
-/// Whether a request failed because the agent closed its connection: its process exited, or
-/// closed its output, before answering.
+/// Whether a request failed because the agent went before answering. Which error says so
+/// depends on what the SDK notices first: its output closing (incoming transport closed), or
+/// its process exiting, which ends the connection (connection terminated).
 fn went(error: &Error) -> bool {
     agent_client_protocol::is_incoming_transport_closed(error)
+        || agent_client_protocol::is_connection_terminated(error)
 }
 
 /// [`errors::AGENT_DID_NOT_START`] for `agent_id`, which ended as `exit` says.

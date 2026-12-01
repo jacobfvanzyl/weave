@@ -584,7 +584,8 @@ impl AgentConnection {
     }
 
     /// [`Self::shutdown`] a connection the agent closed, as when a request failed with
-    /// [`agent_client_protocol::is_incoming_transport_closed`], and say how its process ended:
+    /// [`agent_client_protocol::is_incoming_transport_closed`] or
+    /// [`agent_client_protocol::is_connection_terminated`], and say how its process ended:
     /// the exit status from the connection's last event in `events`, and its last stderr lines.
     pub async fn exited(self, events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> AgentExit {
         let stderr = self.stderr.clone();
