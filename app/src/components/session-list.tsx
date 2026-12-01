@@ -3,8 +3,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, FolderAddIcon, GitBranchIcon, LaptopIcon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostStatus, HostSummary, ProjectSummary, SessionSummary, ThreadActivity } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
-import { type SidebarViewName, hostGroup, projectGroup, toggleGroup, useSidebarView } from '@/app/sidebar-view';
-import { type GroupFold, GroupHeading } from '@/components/group-heading';
+import { type SidebarViewName, hostGroup, projectGroup, sectionGroup, toggleGroup, useSidebarView } from '@/app/sidebar-view';
+import { type GroupFold, GroupHeading, SectionHeading } from '@/components/group-heading';
 import { ActivityIndicator } from '@/components/activity-indicator';
 import { BotList } from '@/components/bots/bot-list';
 import { RemoveWorktreeDialog } from '@/components/remove-worktree-dialog';
@@ -313,6 +313,14 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
     onToggle: () => changeSidebar((current) => toggleGroup(current, group)),
     ...sessionsActivity(under),
   });
+  const botsFold = {
+    open: Boolean(query) || !sidebar.collapsed.includes(sectionGroup('bots')),
+    onToggle: () => changeSidebar((current) => toggleGroup(current, sectionGroup('bots'))),
+  };
+  const projectsFold = view.projects.length > 0
+    ? fold(sectionGroup('projects'), view.projects.flatMap(({ sessions: under }) => under.map(({ session }) => session)))
+    : undefined;
+  const hostsFold = fold(sectionGroup('hosts'), view.hosts.flatMap(({ sessions: under }) => under));
   const canStart = model.hosts.some(({ status }) => status === 'connected');
   const canAddProject = Boolean(model.canManageProjects && onAddProject && model.hosts.length > 0);
   const projectsHeading = view.projects.length > 0 || (canAddProject && !query);
@@ -402,23 +410,23 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         )}
         {model.bots && (
           <BotList bots={model.bots} unread={model.unread} canAdd={Boolean(model.canAddBots && onNewBot)} canStart={canStart} query={query}
-            selected={selectedBot} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
+            selected={selectedBot} fold={botsFold} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
         )}
         {/* What's the person's own to arrange, apart from their Bots: the Projects, under a heading
             that adds one, where the first is added too. */}
         {model.bots && !query && model.hosts.length > 0 && <SidebarSeparator className='my-1' />}
         {!threadsView && projectsHeading && (
-          <div data-slot='projects-heading' className='relative flex h-8 items-center px-4 pt-1'>
-            <h2 className='text-meta font-medium tracking-wide text-muted-foreground'>Projects</h2>
+          <div data-slot='projects-heading' className='relative px-2 pt-1'>
+            <SectionHeading name='Projects' fold={projectsFold} />
             {canAddProject && (
-              <Button size='icon' variant='ghost' aria-label='Add Project' title='Add Project' className='absolute top-1 right-2.5 size-7 text-muted-foreground'
+              <Button size='icon' variant='ghost' aria-label='Add Project' title='Add Project' className='absolute top-1.5 right-2.5 size-7 text-muted-foreground'
                 disabled={!canStart} onClick={() => onAddProject?.()}>
                 <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.75} />
               </Button>
             )}
           </div>
         )}
-        {!threadsView && view.projects.map(({ project, sessions: under }) => {
+        {!threadsView && projectsFold?.open && view.projects.map(({ project, sessions: under }) => {
           const folded = fold(projectGroup(project.id), under.map(({ session }) => session));
           return (
             <SidebarGroup key={project.id} role='group' aria-label={project.name} className='py-1.5'>
@@ -431,11 +439,11 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           );
         })}
         {!threadsView && view.hosts.length > 0 && (
-          <div data-slot='hosts-heading' className='flex h-8 items-center px-4 pt-1'>
-            <h2 className='text-meta font-medium tracking-wide text-muted-foreground'>Hosts</h2>
+          <div data-slot='hosts-heading' className='relative px-2 pt-1'>
+            <SectionHeading name='Hosts' fold={hostsFold} />
           </div>
         )}
-        {!threadsView && view.hosts.map(({ host, sessions: under }) => {
+        {!threadsView && hostsFold.open && view.hosts.map(({ host, sessions: under }) => {
           // A Host with no Session of its own to show has nothing to fold, and no chevron.
           const folded = under.length > 0 ? fold(hostGroup(host.id), under) : undefined;
           return (

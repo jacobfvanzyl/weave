@@ -97,6 +97,64 @@ describe('the list of Sessions', () => {
     expect(within(within(weave()).getByRole('button', { name: /^weave/, expanded: true })).queryByRole('img')).not.toBeInTheDocument();
   });
 
+  it('collapses the Bots, Projects, and Hosts sections, remembers them, and aligns their chevrons with Project headings', async () => {
+    setIdiom('phone');
+    const user = userEvent.setup();
+    const { unmount } = render(<MockApp />);
+    const botsButton = () => within(screen.getByRole('group', { name: 'Bots' })).getByRole('button', { name: /^Bots/ });
+    const projectsButton = () => within(document.querySelector('[data-slot="projects-heading"]') as HTMLElement).getByRole('button', { name: /^Projects/ });
+    const hostsButton = () => within(document.querySelector('[data-slot="hosts-heading"]') as HTMLElement).getByRole('button', { name: /^Hosts/ });
+    const projectItemButton = () => within(screen.getByRole('group', { name: 'weave' })).getByRole('button', { name: /^weave/, expanded: true });
+
+    // Every section heading and Project item heading uses the same px-2 container + pr-9 label inset so chevrons line up.
+    for (const button of [botsButton(), projectsButton(), hostsButton(), projectItemButton()]) {
+      expect(button).toHaveClass('pr-9');
+      expect(button.closest('[data-slot="bot-list"], [data-slot="projects-heading"], [data-slot="hosts-heading"], [data-slot="sidebar-group"]')).toHaveClass('px-2');
+    }
+
+    // Collapse all three sections.
+    await user.click(botsButton());
+    expect(botsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(within(botsButton()).getByRole('img', { name: 'needs you' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\bScout\b/ })).not.toBeInTheDocument();
+
+    await user.click(projectsButton());
+    expect(projectsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(within(projectsButton()).getByRole('img', { name: 'Waiting for you' })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'weave' })).not.toBeInTheDocument();
+
+    await user.click(hostsButton());
+    expect(hostsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('group', { name: 'build' })).not.toBeInTheDocument();
+
+    // Filtering looks inside collapsed sections without losing the remembered state.
+    await user.click(screen.getByRole('button', { name: 'Filter Sessions' }));
+    await user.type(screen.getByRole('searchbox', { name: 'Filter Sessions' }), 'odin');
+    expect(screen.getByRole('group', { name: 'build' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filter Sessions' }));
+    expect(screen.queryByRole('group', { name: 'build' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'weave' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /\bScout\b/ })).not.toBeInTheDocument();
+
+    // State is remembered across reloads.
+    unmount();
+    render(<MockApp />);
+    expect(botsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(projectsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(hostsButton()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: /\bScout\b/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'weave' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'build' })).not.toBeInTheDocument();
+
+    // Reopening brings them back.
+    await user.click(botsButton());
+    await user.click(projectsButton());
+    await user.click(hostsButton());
+    expect(screen.getByRole('button', { name: /\bScout\b/ })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'weave' })).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'build' })).toBeInTheDocument();
+  });
+
   it('switches to Threads, a tile for each tab with a thread under no Project or Host, and remembers the view', async () => {
     setIdiom('phone');
     const user = userEvent.setup();

@@ -4,7 +4,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon } from '@hugeicons/core-free-icons';
 import type { BotSummary } from '@/app/app-controller';
 import { BotAvatar } from '@/components/bots/bot-avatar';
-import { SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
+import { type GroupFold, SectionHeading } from '@/components/group-heading';
+import { SidebarGroup, SidebarGroupAction, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import { type BotRowState, botRowState, botStateLabel } from '@/session/bots';
 
@@ -53,11 +54,19 @@ function BotRow({ bot, unread, selected, onOpen }: { bot: BotSummary; unread: Re
   );
 }
 
+const foldPriority: readonly BotRowState[] = ['needsYou', 'working', 'unread'];
+
+/** The most pressing Bot state to surface on a collapsed Bots heading. */
+function botsFoldState(bots: readonly BotSummary[], unread: ReadonlySet<string>): BotRowState | undefined {
+  const states = bots.map((bot) => botRowState(bot, unread));
+  return foldPriority.find((state) => states.includes(state));
+}
+
 /**
  * The Bots, by name, above the Projects: shown whenever the Dispatcher keeps Bots, with New Bot
  * where it makes their homes (`bots_home`). Filtered with the Sessions, by name and Host.
  */
-export function BotList({ bots, unread, canAdd, canStart, query, selected, onOpen, onNewBot }: {
+export function BotList({ bots, unread, canAdd, canStart, query, selected, fold, onOpen, onNewBot }: {
   bots: readonly BotSummary[];
   unread: ReadonlySet<string>;
   /** The Dispatcher makes a new Bot's home. */
@@ -67,30 +76,35 @@ export function BotList({ bots, unread, canAdd, canStart, query, selected, onOpe
   query: string;
   /** The Bot on screen, by id. */
   selected?: string;
+  fold?: Pick<GroupFold, 'open' | 'onToggle'>;
   onOpen(id: string): void;
   onNewBot(): void;
 }) {
   const filter = query.trim().toLocaleLowerCase();
   const shown = filter ? bots.filter((bot) => [bot.name, bot.hostName].some((value) => value.toLocaleLowerCase().includes(filter))) : bots;
   if (filter && shown.length === 0) return null;
+  const open = fold?.open ?? true;
+  const state = !open ? botsFoldState(bots, unread) : undefined;
   return (
     <SidebarGroup role='group' aria-label='Bots' data-slot='bot-list' className='py-1.5'>
-      {/* A section's title, as Projects' is (WVE-223). */}
-      <SidebarGroupLabel className='h-8 px-2 text-meta font-medium tracking-wide text-muted-foreground'>
-        <span className='min-w-0 truncate'>Bots</span>
-      </SidebarGroupLabel>
+      {/* A section's title, as Projects' and Hosts' are, with its chevron aligned with Project headings. */}
+      <SectionHeading name='Bots' fold={fold} indicator={state ? <BotStateDot state={state} /> : undefined} />
       {canAdd && (
         <SidebarGroupAction aria-label='New Bot' title='New Bot' className='top-3 right-2.5 text-muted-foreground' disabled={!canStart} onClick={onNewBot}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
         </SidebarGroupAction>
       )}
-      <SidebarMenu className='gap-0.5'>
-        {shown.map((bot) => <BotRow key={bot.id} bot={bot} unread={unread} selected={bot.id === selected} onOpen={() => onOpen(bot.id)} />)}
-      </SidebarMenu>
-      {bots.length === 0 && (
-        <p className='px-2 pb-1 text-meta text-muted-foreground'>
-          {canAdd ? 'No Bots yet. A Bot is an assistant you come back to by name, with a home on one of your Hosts.' : 'No Bots yet.'}
-        </p>
+      {open && (
+        <>
+          <SidebarMenu className='gap-0.5'>
+            {shown.map((bot) => <BotRow key={bot.id} bot={bot} unread={unread} selected={bot.id === selected} onOpen={() => onOpen(bot.id)} />)}
+          </SidebarMenu>
+          {bots.length === 0 && (
+            <p className='px-2 pb-1 text-meta text-muted-foreground'>
+              {canAdd ? 'No Bots yet. A Bot is an assistant you come back to by name, with a home on one of your Hosts.' : 'No Bots yet.'}
+            </p>
+          )}
+        </>
       )}
     </SidebarGroup>
   );

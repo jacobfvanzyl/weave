@@ -10,10 +10,13 @@ export type SidebarViewName = 'sessions' | 'threads';
 
 export type SidebarView = {
   view: SidebarViewName;
-  /** The headings collapsed, by `projectGroup` or `hostGroup`. Everything else is open. */
+  /** The headings collapsed, by `sectionGroup`, `projectGroup`, or `hostGroup`. Everything else is open. */
   collapsed: string[];
 };
 
+export type SidebarSection = 'bots' | 'projects' | 'hosts';
+
+export const sectionGroup = (section: SidebarSection) => `section:${section}`;
 export const projectGroup = (id: string) => `project:${id}`;
 export const hostGroup = (id: string) => `host:${id}`;
 

@@ -16,6 +16,38 @@ export type GroupFold = {
   unread?: boolean;
 };
 
+function FoldChevron({ open }: { open: boolean }) {
+  return (
+    <span aria-hidden='true' className='ml-auto grid size-4 shrink-0 place-items-center text-muted-foreground'>
+      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+    </span>
+  );
+}
+
+/**
+ * A top-level section heading in the sidebar (Bots, Projects, Hosts): sits in a `px-2` container
+ * with the same `pr-9` label inset as `GroupHeading`, so its chevron lines up with every Project
+ * and Host heading beneath it.
+ */
+export function SectionHeading({ name, fold, indicator }: {
+  name: string;
+  fold?: GroupFold;
+  /** Custom dot shown while collapsed (e.g. a Bot state dot), instead of `ActivityIndicator`. */
+  indicator?: ReactNode;
+}) {
+  return (
+    <h2 className='w-full'>
+      <SidebarGroupLabel
+        {...(fold ? { render: <button type='button' />, 'aria-expanded': fold.open, onClick: fold.onToggle } : {})}
+        className='h-8 w-full cursor-default gap-2 pr-9 text-left text-meta font-medium tracking-wide text-muted-foreground'>
+        <span className='min-w-0 truncate'>{name}</span>
+        {fold && !fold.open && (indicator ?? <ActivityIndicator activity={fold.activity} unread={fold.unread} className='size-2 shrink-0' />)}
+        {fold && <FoldChevron open={fold.open} />}
+      </SidebarGroupLabel>
+    </h2>
+  );
+}
+
 export function GroupHeading({ name, icon, iconClassName, fold, title, children }: {
   name: string;
   icon: IconSvgElement;
@@ -34,11 +66,7 @@ export function GroupHeading({ name, icon, iconClassName, fold, title, children 
       <span className='min-w-0 truncate'>{name}</span>
       {children}
       {fold && !fold.open && <ActivityIndicator activity={fold.activity} unread={fold.unread} className='size-2 shrink-0' />}
-      {fold && (
-        <span aria-hidden='true' className='ml-auto grid size-4 shrink-0 place-items-center text-muted-foreground'>
-          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} className={cn('size-3.5 transition-transform', fold.open && 'rotate-90')} />
-        </span>
-      )}
+      {fold && <FoldChevron open={fold.open} />}
     </SidebarGroupLabel>
   );
 }
