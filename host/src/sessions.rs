@@ -470,11 +470,12 @@ fn layout_has_thread(value: &serde_json::Value, thread_id: &str) -> bool {
             {
                 return true;
             }
-            map.values().any(|child| layout_has_thread(child, thread_id))
+            map.values()
+                .any(|child| layout_has_thread(child, thread_id))
         }
-        serde_json::Value::Array(items) => {
-            items.iter().any(|child| layout_has_thread(child, thread_id))
-        }
+        serde_json::Value::Array(items) => items
+            .iter()
+            .any(|child| layout_has_thread(child, thread_id)),
         _ => false,
     }
 }
@@ -627,10 +628,7 @@ mod tests {
         assert_eq!(sessions.members(&directory), None);
 
         let made = sessions.add(&directory, std::slice::from_ref(&own), &[], None, &all);
-        assert_eq!(
-            (made.revision, made.threads),
-            (0, vec![own.clone()])
-        );
+        assert_eq!((made.revision, made.threads), (0, vec![own.clone()]));
         sessions.add_started(&directory, &other, Some(&ThreadId::new("s-3")), None, &all);
         assert_eq!(
             sessions.members(&directory),
