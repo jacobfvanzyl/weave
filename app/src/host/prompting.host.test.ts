@@ -266,6 +266,11 @@ describe.skipIf(!devHostAvailable())('prompting from the app with a dev Host', (
       .rejects.toThrow(/needs signing in\. Run `weave agents login --agent fake-auth` on the Host's computer/);
   });
 
+  it('says why an agent that exits before it starts went (WVE-245)', async () => {
+    await expect(store.actions.createThread({ hostId, cwd: host.cwd, agentId: 'gone' }))
+      .rejects.toThrow(/^\S+ exited before starting \(exit 127\): weave-agent: line 0: exec: npx: not found\n\nloading$/);
+  });
+
   it('lists the Host\'s directories, and starts a thread in one picked there', async () => {
     expect(model().hosts[0].canBrowse).toBe(true);
     await mkdir(join(host.cwd, 'picked', 'deeper'), { recursive: true });

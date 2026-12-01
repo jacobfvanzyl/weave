@@ -300,7 +300,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
               {canTerminal && <option value={TERMINAL}>Terminal</option>}
             </NativeSelect>
           </div>
-          {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
+          {error && <Alert variant='destructive'><AlertDescription className='whitespace-pre-wrap break-words'>{error}</AlertDescription></Alert>}
           <DialogFooter>
             <Button type='submit' disabled={!hostId || !cwd || !start || starting}>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />

@@ -1777,8 +1777,13 @@ impl Connection {
         let response = match instance.connection.new_session(&setup).await {
             Ok(response) => response,
             Err(error) => {
-                self.shared.keep_spare(instance);
-                return Err(error);
+                return Err(match instance.setup_failed(error).await {
+                    Ok(went) => went,
+                    Err((instance, error)) => {
+                        self.shared.keep_spare(instance);
+                        error
+                    }
+                });
             }
         };
         let mut snapshot = Snapshot {
@@ -3285,8 +3290,13 @@ async fn run_now(
             let response = match instance.connection.new_session(&setup).await {
                 Ok(response) => response,
                 Err(error) => {
-                    instance.connection.shutdown().await;
-                    return Err(error);
+                    return Err(match instance.setup_failed(error).await {
+                        Ok(went) => went,
+                        Err((instance, error)) => {
+                            instance.connection.shutdown().await;
+                            error
+                        }
+                    });
                 }
             };
             let mut snapshot = Snapshot {
@@ -3421,7 +3431,12 @@ async fn reopen(
     };
     let (modes, config_options) = match opened {
         Ok(opened) => opened,
-        Err(error) => return Err((error, Some(instance))),
+        Err(error) => {
+            return Err(match instance.setup_failed(error).await {
+                Ok(went) => (went, None),
+                Err((instance, error)) => (error, Some(instance)),
+            });
+        }
     };
     if load && !wants_replay {
         instance.discard_queued_events();

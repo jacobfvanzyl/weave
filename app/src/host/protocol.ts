@@ -9486,6 +9486,29 @@ export interface HostUnavailable {
   why: string;
 }
 /**
+ * [`AGENT_DID_NOT_START`]'s data: which agent, how its process ended as far as the Host knows,
+ * and the last lines it wrote to stderr, oldest first, which usually say why. Never journaled.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "AgentDidNotStart".
+ */
+export interface AgentDidNotStart {
+  agentId: string;
+  /**
+   * Such as `exit 127` or `signal 9`; absent when the Host didn't learn it, as when the
+   * process exited cleanly or only closed its output.
+   */
+  status?: string | null;
+  /**
+   * At most 20 lines and 4 KB.
+   */
+  stderr?: string[];
+  /**
+   * Why the Host couldn't start its process at all, as when its command doesn't exist.
+   */
+  error?: string | null;
+}
+/**
  * The client's first text frame.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9595,7 +9618,8 @@ export const HOST_PROTOCOL = {
     "noSession": -32083,
     "revisionConflict": -32084,
     "sessionBusy": -32085,
-    "credentialsLocked": -32086
+    "credentialsLocked": -32086,
+    "agentDidNotStart": -32087
   },
   "features": {
     "steer": "turn/steer",

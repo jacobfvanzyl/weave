@@ -48,6 +48,7 @@ import { type Routes, hostCredentials, webRoutes } from './routes';
 import { HostSessions } from './sessions';
 import {
   HOST_PROTOCOL,
+  type AgentDidNotStart,
   type AgentSummary,
   type AnswerPendingRequest,
   type Bot,
@@ -219,6 +220,21 @@ const describe = (error: unknown) => {
   if (error instanceof HostError && typeof error.data === 'string' && error.data.trim()) return error.data.trim();
   return error instanceof Error ? error.message : String(error);
 };
+
+/**
+ * Why an agent didn't start (WVE-245): the Host's message, which ends with the agent's last line
+ * of stderr, under the agent's own name, and the lines it wrote before that beneath it.
+ */
+export function didNotStart(error: HostError, entry?: HostEntry): string {
+  const why = (typeof error.data === 'object' && error.data !== null ? error.data : {}) as Partial<AgentDidNotStart>;
+  const name = entry?.agents.find(({ id }) => id === why.agentId)?.name;
+  const message = name && why.agentId && error.message.startsWith(`${why.agentId} `)
+    ? `${name}${error.message.slice(why.agentId.length)}`
+    : error.message;
+  const stderr = (why.stderr ?? []).filter((line) => line.trim());
+  const earlier = stderr.slice(Math.max(0, stderr.length - 8), -1);
+  return earlier.length ? `${message}\n\n${earlier.join('\n')}` : message;
+}
 
 /** `text` as a sentence of its own: the Host writes its reasons to follow a colon. */
 const sentence = (text: string) => {
@@ -2357,6 +2373,9 @@ export class HostStore {
     }
     if (error instanceof HostError && error.code === HOST_PROTOCOL.errors.forbidden) {
       return new Error(`${error.message}. That's done on the Host's computer.`);
+    }
+    if (error instanceof HostError && error.code === HOST_PROTOCOL.errors.agentDidNotStart) {
+      return new Error(didNotStart(error, entry));
     }
     return error instanceof Error ? error : new Error(String(error));
   }

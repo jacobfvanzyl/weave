@@ -1024,7 +1024,9 @@ impl ChatWidget {
                 view.restore_thread(stashed.cells);
             }
         }
-        self.push_error(&format!("Couldn't open the thread: {error}"));
+        let why = weave_host_protocol::errors::describe_agent_did_not_start(error)
+            .unwrap_or_else(|| error.to_string());
+        self.push_error(&format!("Couldn't open the thread: {why}"));
         self.active_thread = previous;
         if self.active_thread.is_none() && self.abilities.list {
             return self.open_thread_picker(true);

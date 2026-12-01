@@ -62,6 +62,8 @@ use crate::ProtocolTrace;
 use crate::RequestKey;
 use crate::SteerOutcome;
 use crate::Traces;
+use crate::exit::AgentExit;
+use crate::exit::StderrTail;
 use crate::fs;
 use crate::mcp::McpCall;
 use crate::mcp::McpNotifier;
@@ -200,6 +202,8 @@ pub struct AgentConnection {
     handle: AgentHandle,
     shutdown: oneshot::Sender<()>,
     driver: JoinHandle<()>,
+    /// The last lines the agent's process wrote to stderr; empty for other transports.
+    stderr: StderrTail,
 }
 
 /// Report a user-facing request as withdrawn if the agent cancels it before it is answered.
@@ -253,14 +257,19 @@ impl AgentConnection {
         traces: Arc<Traces>,
         options: ClientOptions,
     ) -> Result<(Self, mpsc::UnboundedReceiver<AgentEvent>), SpawnError> {
+        let stderr = StderrTail::default();
+        let tail = stderr.clone();
         let agent = AcpAgent::new(spec.to_config()).with_debug(move |line, direction| {
             if matches!(direction, LineDirection::Stderr) {
                 tracing::debug!(target: "agent_stderr", "{line}");
+                tail.push(line);
             }
             traces.record(direction, line);
         });
         // Its terminals start in the environment it does.
-        Self::connect_in(agent, options, spec.env.clone()).await
+        let (mut connection, events) = Self::connect_in(agent, options, spec.env.clone()).await?;
+        connection.stderr = stderr;
+        Ok((connection, events))
     }
 
     /// Connect over any transport, such as an in-process agent in tests.
@@ -552,6 +561,7 @@ impl AgentConnection {
                     handle: AgentHandle::new(cx, options, events, session_dirs, providers),
                     shutdown,
                     driver,
+                    stderr: StderrTail::default(),
                 },
                 event_rx,
             )),
@@ -571,5 +581,23 @@ impl AgentConnection {
     pub async fn shutdown(self) {
         let _ = self.shutdown.send(());
         let _ = self.driver.await;
+    }
+
+    /// [`Self::shutdown`] a connection the agent closed, as when a request failed with
+    /// [`agent_client_protocol::is_incoming_transport_closed`], and say how its process ended:
+    /// the exit status from the connection's last event in `events`, and its last stderr lines.
+    pub async fn exited(self, events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> AgentExit {
+        let stderr = self.stderr.clone();
+        self.shutdown().await;
+        let mut status = None;
+        while let Ok(event) = events.try_recv() {
+            if let AgentEvent::Disconnected(Some(error)) = event {
+                status = crate::exit::status_of(&error);
+            }
+        }
+        AgentExit {
+            status,
+            stderr: stderr.lines(),
+        }
     }
 }

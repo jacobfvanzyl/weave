@@ -343,7 +343,7 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
         {host && host.status !== 'connected' && <ConnectionNotice host={host} dispatcher={model.dispatcher} />}
         {failure && (
           <Alert variant='destructive' className='m-2 w-auto has-data-[slot=alert-action]:pr-8'>
-            <AlertDescription>{failure}</AlertDescription>
+            <AlertDescription className='whitespace-pre-wrap break-words'>{failure}</AlertDescription>
             {actions.dismissError && (
               <AlertAction>
                 <Button size='icon-xs' variant='ghost' aria-label='Dismiss error' onClick={() => actions.dismissError?.()}>

@@ -5,6 +5,7 @@
 
 mod agent;
 mod connection;
+mod exit;
 mod fs;
 mod handle;
 pub mod mcp;
@@ -23,6 +24,7 @@ pub use connection::AgentConnection;
 pub use connection::AgentEvent;
 pub use connection::ClientOptions;
 pub use connection::SpawnError;
+pub use exit::AgentExit;
 pub use handle::AgentHandle;
 pub use handle::InitializeError;
 pub use handle::SessionSetup;

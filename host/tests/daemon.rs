@@ -6982,3 +6982,77 @@ mod sessions {
         ));
     }
 }
+
+/// Agents that go before they start, run as processes: `gone` writes to stderr and exits 127
+/// at once, as a missing `npx` does; `dies` answers `initialize`, then writes to stderr and
+/// exits 3 on `session/new`.
+fn agents_that_go(world: &World) -> Daemon {
+    std::fs::write(
+        world.dir.path().join("config.toml"),
+        "[agents.gone]\ncommand = \"/bin/sh\"\n\
+         args = [\"-c\", \"echo starting >&2; echo 'weave-agent: line 0: exec: npx: not found' >&2; exit 127\"]\n\n\
+         [agents.dies]\ncommand = \"/bin/sh\"\n\
+         args = [\"-c\", \"read line; id=$(printf '%s' \\\"$line\\\" | sed -n 's/.*\\\"id\\\":\\\\([^,}]*\\\\).*/\\\\1/p'); \
+         printf '{\\\"jsonrpc\\\":\\\"2.0\\\",\\\"id\\\":%s,\\\"result\\\":{\\\"protocolVersion\\\":1}}\\\\n' \\\"$id\\\"; \
+         read line; echo 'no space left on device' >&2; exit 3\"]\n",
+    )
+    .expect("config");
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    config.launcher = weave_host::process_launcher();
+    Daemon::new(config)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_that_exits_before_initialize_says_why() {
+    let world = World::new();
+    let daemon = agents_that_go(&world);
+    let client = world.client(&daemon).await;
+    let error = client
+        .connection
+        .send(TestClient::create_request(&world, "gone"))
+        .await
+        .expect_err("the agent went");
+    assert!(errors::is(&error, errors::AGENT_DID_NOT_START), "{error:?}");
+    assert_eq!(
+        error.message,
+        "gone exited before starting (exit 127): weave-agent: line 0: exec: npx: not found"
+    );
+    let why: errors::AgentDidNotStart =
+        serde_json::from_value(error.data.expect("data")).expect("AgentDidNotStart");
+    assert_eq!(
+        why,
+        errors::AgentDidNotStart {
+            agent_id: "gone".to_owned(),
+            status: Some("exit 127".to_owned()),
+            stderr: vec![
+                "starting".to_owned(),
+                "weave-agent: line 0: exec: npx: not found".to_owned()
+            ],
+            error: None,
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_agent_that_exits_on_session_new_says_why() {
+    let world = World::new();
+    let daemon = agents_that_go(&world);
+    let client = world.client(&daemon).await;
+    let error = client
+        .connection
+        .send(TestClient::create_request(&world, "dies"))
+        .await
+        .expect_err("the agent went");
+    assert!(errors::is(&error, errors::AGENT_DID_NOT_START), "{error:?}");
+    assert_eq!(
+        error.message,
+        "dies exited before starting (exit 3): no space left on device"
+    );
+}

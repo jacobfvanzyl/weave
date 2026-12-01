@@ -573,7 +573,8 @@ expression: schema()
       "noSession": -32083,
       "revisionConflict": -32084,
       "sessionBusy": -32085,
-      "credentialsLocked": -32086
+      "credentialsLocked": -32086,
+      "agentDidNotStart": -32087
     },
     "features": {
       "steer": "turn/steer",
@@ -14277,6 +14278,40 @@ expression: schema()
         "why"
       ],
       "description": "Why the Dispatcher can't carry a connection to a Host: the `data` of the\n[`crate::errors::HOST_UNAVAILABLE`] that `hosts/open` answers, as `hosts/list` says it."
+    },
+    "AgentDidNotStart": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Such as `exit 127` or `signal 9`; absent when the Host didn't learn it, as when the\nprocess exited cleanly or only closed its output."
+        },
+        "stderr": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "At most 20 lines and 4 KB.",
+          "default": []
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the Host couldn't start its process at all, as when its command doesn't exist."
+        }
+      },
+      "required": [
+        "agentId"
+      ],
+      "description": "[`AGENT_DID_NOT_START`]'s data: which agent, how its process ended as far as the Host knows,\nand the last lines it wrote to stderr, oldest first, which usually say why. Never journaled."
     },
     "TerminalStreamOpen": {
       "type": "object",

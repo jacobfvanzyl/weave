@@ -245,6 +245,8 @@ fn schema() -> Value {
     };
     // Why `hosts/open` answered `host_unavailable`, in its data.
     define::<dispatcher::HostUnavailable>(&mut generator, &mut inlined);
+    // Why an agent didn't start, in `agent_did_not_start`'s data.
+    define::<errors::AgentDidNotStart>(&mut generator, &mut inlined);
     // A terminal's stream speaks frames of its own, not JSON-RPC (`terminals::stream`).
     let stream = json!({
         "open": define::<terminals::stream::Open>(&mut generator, &mut inlined),
@@ -336,6 +338,7 @@ fn schema() -> Value {
                 "revisionConflict": errors::REVISION_CONFLICT,
                 "sessionBusy": errors::SESSION_BUSY,
                 "credentialsLocked": errors::CREDENTIALS_LOCKED,
+                "agentDidNotStart": errors::AGENT_DID_NOT_START,
             },
             "features": {
                 "steer": turns::STEER_FEATURE,

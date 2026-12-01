@@ -10,11 +10,15 @@ use futures::future::BoxFuture;
 use tokio::sync::mpsc::UnboundedReceiver;
 use weave_acp_core::AgentConnection;
 use weave_acp_core::AgentEvent;
+use weave_acp_core::AgentExit;
 use weave_acp_core::AgentSpec;
 use weave_acp_core::ClientOptions;
 use weave_acp_core::InitializeError;
+use weave_acp_core::SpawnError;
 use weave_acp_core::Traces;
 use weave_acp_core::schema::InitializeResponse;
+use weave_host_protocol::errors;
+use weave_host_protocol::errors::AgentDidNotStart;
 
 /// The variable naming an agent process in its environment, so a `weave` it runs can tell
 /// the Host which turn is its own, as `weave daemon restart` does to leave that turn out of
@@ -76,10 +80,20 @@ pub fn process_launcher() -> Launcher {
     Arc::new(
         |launch: &Launch, options: ClientOptions, traces: Arc<Traces>| {
             let spec = in_directory(launch);
+            let agent_id = launch.agent_id.clone();
             Box::pin(async move {
                 AgentConnection::spawn_exactly(&spec, traces, options)
                     .await
-                    .map_err(|error| Error::internal_error().data(error.to_string()))
+                    .map_err(|error| {
+                        errors::agent_did_not_start(&AgentDidNotStart {
+                            agent_id,
+                            error: match error {
+                                SpawnError::Start(error) => Some(crate::updates::describe(&error)),
+                                SpawnError::Exited => None,
+                            },
+                            ..AgentDidNotStart::default()
+                        })
+                    })
             })
         },
     )
@@ -142,12 +156,20 @@ impl Instance {
         options: ClientOptions,
         traces: Arc<Traces>,
     ) -> Result<Self, Error> {
-        let (connection, events) = launcher(launch, options, Arc::clone(&traces)).await?;
+        let (connection, mut events) = launcher(launch, options, Arc::clone(&traces)).await?;
         if let Err(error) = connection.initialize().await {
-            connection.shutdown().await;
             return Err(match error {
-                InitializeError::Protocol(error) => error,
-                other => Error::internal_error().data(other.to_string()),
+                InitializeError::Protocol(error) if went(&error) => {
+                    did_not_start(&launch.agent_id, connection.exited(&mut events).await)
+                }
+                InitializeError::Protocol(error) => {
+                    connection.shutdown().await;
+                    error
+                }
+                other => {
+                    connection.shutdown().await;
+                    Error::internal_error().data(other.to_string())
+                }
             });
         }
         Ok(Self {
@@ -169,6 +191,34 @@ impl Instance {
     pub(crate) fn discard_queued_events(&mut self) {
         while self.events.try_recv().is_ok() {}
     }
+
+    /// What to answer when a request setting up a thread (`session/new`, `session/load`,
+    /// `session/resume`) failed with `error`: when it failed because the agent went, the
+    /// agent is shut down and [`errors::AGENT_DID_NOT_START`] says how it ended; otherwise
+    /// `error` itself, with the instance back.
+    pub(crate) async fn setup_failed(mut self, error: Error) -> Result<Error, (Self, Error)> {
+        if !went(&error) {
+            return Err((self, error));
+        }
+        let exit = self.connection.exited(&mut self.events).await;
+        Ok(did_not_start(&self.agent_id, exit))
+    }
+}
+
+/// Whether a request failed because the agent closed its connection: its process exited, or
+/// closed its output, before answering.
+fn went(error: &Error) -> bool {
+    agent_client_protocol::is_incoming_transport_closed(error)
+}
+
+/// [`errors::AGENT_DID_NOT_START`] for `agent_id`, which ended as `exit` says.
+fn did_not_start(agent_id: &str, exit: AgentExit) -> Error {
+    errors::agent_did_not_start(&AgentDidNotStart {
+        agent_id: agent_id.to_owned(),
+        status: exit.status,
+        stderr: exit.stderr,
+        error: None,
+    })
 }
 
 /// `launch`'s command, started in its directory with the Host's agent environment under the

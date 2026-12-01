@@ -2194,6 +2194,17 @@ fn carrying_a_devices_connection() {
         })
     );
     insta::assert_json_snapshot!(
+        "agent_did_not_start",
+        round_trip(&weave_host_protocol::errors::agent_did_not_start(
+            &weave_host_protocol::errors::AgentDidNotStart {
+                agent_id: "claude".to_owned(),
+                status: Some("exit 127".to_owned()),
+                stderr: vec!["weave-agent: line 0: exec: npx: not found".to_owned()],
+                error: None,
+            }
+        ))
+    );
+    insta::assert_json_snapshot!(
         "host_unavailable",
         round_trip(&HostUnavailable {
             status: Reachability::Unreachable,

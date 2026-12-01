@@ -2,7 +2,8 @@
 // A dev weave Host for integration tests: the repository's debug `weave`, in a directory of its own
 // (`WEAVE_DAEMON_DIR`), so it never touches an installed Host, with the fake agent as `fake`.
 // `fake-minimal` is the fake agent advertising nothing optional, steering included, and
-// `fake-auth` one that needs signing in. With the debug holder beside `weave`, it has terminals
+// `fake-auth` one that needs signing in, and `gone` a command that exits 127 before it starts,
+// as a missing `npx` does (WVE-245). With the debug holder beside `weave`, it has terminals
 // too. The app reaches it through a dev Dispatcher it joins (`dev-dispatcher.ts`), and tests on
 // its computer through its Unix socket (`unixConnector`): a Host listens for nothing else
 // (WVE-197). Its directory is new, so it never touches Tailscale Serve, which only a Host that
@@ -75,6 +76,10 @@ export async function startDevHost(): Promise<DevHost> {
     '[agents.fake-auth]',
     `command = ${JSON.stringify(fakeAgent)}`,
     `env = { WEAVE_FAKE_AGENT_REQUIRE_AUTH = "1", WEAVE_FAKE_AGENT_STATE = ${JSON.stringify(join(root, 'fake-auth.json'))} }`,
+    '',
+    '[agents.gone]',
+    'command = "/bin/sh"',
+    `args = ["-c", ${JSON.stringify("echo 'loading' >&2; echo 'weave-agent: line 0: exec: npx: not found' >&2; exit 127")}]`,
     '',
   ].join('\n'));
   const daemon = join(root, 'daemon');

@@ -1,0 +1,15 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&weave_host_protocol::errors::agent_did_not_start(&weave_host_protocol::errors::AgentDidNotStart\n{\n    agent_id: \"claude\".to_owned(), status: Some(\"exit 127\".to_owned()),\n    stderr: vec![\"weave-agent: line 0: exec: npx: not found\".to_owned()],\n    error: None,\n}))"
+---
+{
+  "code": -32087,
+  "message": "claude exited before starting (exit 127): weave-agent: line 0: exec: npx: not found",
+  "data": {
+    "agentId": "claude",
+    "status": "exit 127",
+    "stderr": [
+      "weave-agent: line 0: exec: npx: not found"
+    ]
+  }
+}

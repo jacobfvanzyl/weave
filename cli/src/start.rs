@@ -27,6 +27,7 @@ use weave_host_client::OpenedThread;
 use weave_host_protocol::agents::AuthenticateAgentRequest;
 use weave_host_protocol::agents::GetAgentRequest;
 use weave_host_protocol::agents::TerminalSignInRequest;
+use weave_host_protocol::errors;
 use weave_host_protocol::threads::AttachThreadRequest;
 use weave_host_protocol::threads::CreateThreadRequest;
 use weave_host_protocol::threads::GetThreadRequest;
@@ -248,6 +249,9 @@ pub async fn start(launch: &HostLaunch, host: &Host, mode: &StartMode) -> anyhow
             }
             Err(error) => {
                 connection.shutdown().await;
+                if let Some(why) = errors::describe_agent_did_not_start(&error) {
+                    bail!(why);
+                }
                 return Err(error.into());
             }
         }
