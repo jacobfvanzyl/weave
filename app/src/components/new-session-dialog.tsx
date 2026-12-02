@@ -6,6 +6,7 @@ import { Add01Icon, Folder01Icon, FolderAddIcon, FolderOpenIcon, GitBranchIcon }
 import type { AppController, CreatedThread, ProjectSummary, SessionSummary, StartedTerminal } from '@/app/app-controller';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
 import { knownDirectories } from '@/app/thread-list';
+import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-project-dialog';
 import { DirectoryPicker } from '@/components/directory-picker';
 import { NativeSelect, PickerField, parentOf } from '@/components/fields';
 import { useWorktreeChoice } from '@/components/use-worktree-choice';
@@ -27,7 +28,7 @@ const TERMINAL = '\u0000terminal';
 
 type Row = { id: string; kind: 'project'; project: ProjectSummary } | { id: 'add' | 'other'; kind: 'add' | 'other' };
 
-export function NewSessionDialog({ controller, sessions, target, onClose, onCreated, onStarted, onAddProject }: {
+export function NewSessionDialog({ controller, sessions, target, onClose, onCreated, onStarted, onAddProject, onCloneProject }: {
   controller: AppController;
   /** The Sessions there are, which say which Projects were worked in last. */
   sessions: readonly SessionSummary[];
@@ -39,6 +40,8 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   onStarted?(started: StartedTerminal): void;
   /** Asks for a Project to be added, which New Session then opens with. */
   onAddProject?(): void;
+  /** Clones a git Project onto a connected Host that doesn't have it yet, then returns here. */
+  onCloneProject?(target: CloneProjectTarget): void;
 }) {
   const { model, actions } = controller;
   const connected = model.hosts.filter(({ status }) => status === 'connected');
@@ -75,8 +78,10 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     setDirectory(at ?? knownDirectories(model.threads, on)[0] ?? '');
     setStart(startOn(on));
   };
-  const chooseProject = (chosen: ProjectSummary) => {
-    const location = chosen.locations.find((there) => isConnected(there.hostId));
+  const chooseProject = (chosen: ProjectSummary, preferredHostId?: string) => {
+    const location = (preferredHostId
+      ? chosen.locations.find((there) => there.hostId === preferredHostId && isConnected(there.hostId))
+      : undefined) ?? chosen.locations.find((there) => isConnected(there.hostId));
     setProjectId(chosen.id);
     onHost(location?.hostId ?? '', location?.path);
     setError(undefined);
@@ -97,7 +102,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     setError(undefined);
     setStarting(false);
     const named = target.projectId ? projects.find(({ id }) => id === target.projectId) : undefined;
-    if (named) chooseProject(named);
+    if (named) chooseProject(named, target.hostId);
     else if (target.hostId || !lists) chooseOther(target.hostId);
     else setView('projects');
     // Choices reset only when the dialog opens for a new target, not as the lists change.
@@ -157,6 +162,15 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   // A Project's Hosts that are connected: more than one, and the person says which.
   const places = project?.locations.filter((there) => isConnected(there.hostId)) ?? [];
   const hostChoices = project ? connected.filter(({ id }) => places.some((there) => there.hostId === id)) : connected;
+  const cloneTargets = project && model.canCloneProjects && actions.cloneProject && onCloneProject
+    ? cloneableHosts(model.hosts, project)
+    : [];
+  const cloneLabel = cloneTargets.length === 1 ? `Clone to ${cloneTargets[0].name}…` : 'Clone to another Host…';
+  const startClone = () => {
+    if (!project || !onCloneProject) return;
+    onClose();
+    onCloneProject({ project });
+  };
   const list = view === 'projects';
 
   return (
@@ -242,17 +256,35 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
             </div>
           )}
           {project && places.length === 0 && (
-            <Alert><AlertDescription>{hostNames(project) ? `${project.name} is on ${hostNames(project)}, which isn't connected.` : `${project.name} has no location on a Host.`}</AlertDescription></Alert>
+            <div className='grid gap-2'>
+              <Alert><AlertDescription>{hostNames(project) ? `${project.name} is on ${hostNames(project)}, which isn't connected.` : `${project.name} has no location on a Host.`}</AlertDescription></Alert>
+              {cloneTargets.length > 0 && (
+                <Button type='button' variant='outline' onClick={startClone}>
+                  <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} />
+                  {cloneLabel}
+                </Button>
+              )}
+            </div>
           )}
-          {hostChoices.length > 1 && (
+          {(hostChoices.length > 1 || (project && places.length > 0 && cloneTargets.length > 0)) && (
             <div className='grid gap-1.5'>
-              <Label htmlFor='new-session-host'>Host</Label>
-              <NativeSelect id='new-session-host' value={hostId} onChange={(event) => {
-                const on = event.target.value;
-                onHost(on, project?.locations.find((there) => there.hostId === on)?.path);
-              }}>
-                {hostChoices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-              </NativeSelect>
+              <div className='flex items-center justify-between gap-2'>
+                <Label htmlFor='new-session-host'>Host</Label>
+                {project && cloneTargets.length > 0 && (
+                  <Button type='button' variant='ghost' size='sm' className='h-6 px-2 text-meta text-muted-foreground' onClick={startClone}>
+                    <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} className='size-3.5' />
+                    {cloneLabel}
+                  </Button>
+                )}
+              </div>
+              {hostChoices.length > 1 && (
+                <NativeSelect id='new-session-host' value={hostId} onChange={(event) => {
+                  const on = event.target.value;
+                  onHost(on, project?.locations.find((there) => there.hostId === on)?.path);
+                }}>
+                  {hostChoices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                </NativeSelect>
+              )}
             </div>
           )}
           {!project && (

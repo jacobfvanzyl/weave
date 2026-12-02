@@ -1571,6 +1571,27 @@ file path outside the directory or named twice, files without a message, a direc
 another repository, and one that can't be made or isn't a directory; `git_failed` when `git
 init` fails.
 
+### Cloning a repository
+
+Feature `repos_clone`, WVE-217. Clones a git repository onto the Host's computer, generically (the
+Host knows nothing of Projects or Bots).
+
+- **`repos/clone`** `{cloneId?, url, path, credential?: {username, password}}` → `{path, remote?, branch?}`
+  - `path` is whole or under `~`, must not lie inside an existing repository, and if it already
+    exists must be an empty directory.
+  - Runs `git clone --progress` with `GIT_TERMINAL_PROMPT=0` and non-interactive SSH
+    (`BatchMode=yes` by default). Partial directories created by the clone are removed on failure
+    or cancellation.
+  - One-shot HTTPS `credential` is accepted only from the Dispatcher this Host joined or a local
+    client (`forbidden` otherwise), only for `https://` URLs, and passed via a temporary private
+    `GIT_ASKPASS` helper (never written to `.git/config` or logged).
+  - `host/hello` `host.projectsRoot` carries the Host's configured `[host] projects_root`
+    (expanded against the Host's home) when set.
+- **`repos/cloneCancel`** `{cloneId}` → `{}` — cancels an in-flight clone cleanly (also cancelled
+  automatically if the calling client disconnects).
+- **`repos/cloneProgress`** `{cloneId, phase?, percent?, message}` (notification) — streamed while
+  `repos/clone` runs when `cloneId` was supplied.
+
 ## Credentials
 
 Feature `credentials`, ADR 0036, WVE-239. The Dispatcher keeps the person's credentials and

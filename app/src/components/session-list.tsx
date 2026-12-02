@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import type { AddProjectTarget } from '@/components/add-project-dialog';
+import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-project-dialog';
 import type { NewSessionTarget } from '@/components/new-session-dialog';
 import { ProjectHeading } from '@/components/project-heading';
 import { type ListedSession, type ThreadTab, sessionLabel, sessionListView, sessionsActivity, threadTabs } from '@/session/sessions';
@@ -260,7 +261,7 @@ function ViewToggle({ view, onChange }: { view: SidebarViewName; onChange(view: 
  * a Thread Block, under no heading. While the Dispatcher can't be reached, a banner says so, and
  * the Sessions of the Hosts it last listed stay, greyed out unless their Host is still connected.
  */
-export function SessionList({ controller, sessions, selected, selectedBot, frontTab, leading, onOpen, onOpenTab, onOpenBot, onNewBot, onOpenHosts, onNewSession, onAddProject, onEndSession }: {
+export function SessionList({ controller, sessions, selected, selectedBot, frontTab, leading, onOpen, onOpenTab, onOpenBot, onNewBot, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession }: {
   controller: AppController;
   /** First in its top rail: the toggle that hides it, beside a Session. */
   leading?: ReactNode;
@@ -281,6 +282,8 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
   onNewSession(target?: NewSessionTarget): void;
   /** Adds a Project, or a location on another Host to one there is (WVE-220). */
   onAddProject?(target?: AddProjectTarget): void;
+  /** Clones a git Project onto a connected Host that doesn't have it yet (WVE-217). */
+  onCloneProject?(target: CloneProjectTarget): void;
   /** Asks to end a Session. */
   onEndSession(session: SessionSummary): void;
 }) {
@@ -347,8 +350,10 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
       </div>
     );
   };
-  /** Whether a Session can start in a Project now: one of its Hosts is connected. */
-  const startable = (project: ProjectSummary) => project.locations.some(({ hostId }) => model.hosts.some(({ id, status }) => id === hostId && status === 'connected'));
+  /** Whether a Session can start in a Project now: one of its Hosts is connected, or another can clone it. */
+  const startable = (project: ProjectSummary) =>
+    project.locations.some(({ hostId }) => model.hosts.some(({ id, status }) => id === hostId && status === 'connected'))
+    || Boolean(model.canCloneProjects && actions.cloneProject && onCloneProject && cloneableHosts(model.hosts, project).length > 0);
 
   return (
     <div data-slot='session-list' className='flex h-full min-h-0 w-full flex-col bg-sidebar text-sidebar-foreground'>
@@ -432,7 +437,8 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
             <SidebarGroup key={project.id} role='group' aria-label={project.name} className='py-1.5'>
               <ProjectHeading controller={controller} project={project} fold={folded}
                 onNewSession={startable(project) ? () => onNewSession({ projectId: project.id }) : undefined}
-                onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined} />
+                onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined}
+                onClone={onCloneProject ? () => onCloneProject({ project }) : undefined} />
               {folded.open && <SidebarMenu className='gap-0.5'>{under.map((listedSession) => row(listedSession, true))}</SidebarMenu>}
               {folded.open && under.length === 0 && <p className='px-2 pb-1 text-meta text-muted-foreground'>No Sessions yet</p>}
             </SidebarGroup>

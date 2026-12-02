@@ -382,6 +382,9 @@ async fn follow(
                     lock(seen).threads.remove(&removed.thread_id);
                     shared.bots_changed();
                 }
+                Some(HostEvent::CloneProgress(progress)) => {
+                    shared.clone_progress(&host.host_id, progress);
+                }
                 Some(HostEvent::Disconnected(_)) | None => break None,
                 Some(_) => {}
             },

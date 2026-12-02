@@ -50,6 +50,7 @@ async fn a_client_reaches_a_hosts_handlers() {
                             version: "test".to_owned(),
                             pid: 1,
                             started_at: 0,
+                            projects_root: None,
                         },
                         features: Vec::new(),
                         acp: AcpInfo {

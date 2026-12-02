@@ -59,6 +59,7 @@ use weave_host_protocol::threads::ThreadUpdatedNotification;
 use weave_host_protocol::tools::HostCallNotification;
 use weave_host_protocol::tools::ToolCallCancelledNotification;
 use weave_host_protocol::tools::ToolCallNotification;
+use weave_host_protocol::worktrees::CloneRepositoryProgressNotification;
 
 pub use crate::remote::Credentials;
 
@@ -95,6 +96,8 @@ pub enum HostEvent {
     HostCall(Box<HostCallNotification>),
     /// The agent stopped waiting for a call to this service.
     ToolCallCancelled(ToolCallCancelledNotification),
+    /// Progress while a `repos/clone` request is running on the Host.
+    CloneProgress(CloneRepositoryProgressNotification),
     /// The answer to [`HostHandle::open`], ahead of the events that follow it.
     Opened {
         tag: u64,
@@ -194,6 +197,7 @@ impl HostConnection {
         let on_tool_call = events.clone();
         let on_tool_call_cancelled = events.clone();
         let on_host_call = events.clone();
+        let on_clone_progress = events.clone();
         // Handlers run inside the dispatch loop, in the order messages arrived; each only
         // passes its message on.
         let builder = Builder::new(HostClient)
@@ -309,6 +313,13 @@ impl HostConnection {
             .on_receive_notification(
                 async move |notification: ToolCallCancelledNotification, _cx| {
                     let _ = on_tool_call_cancelled.send(HostEvent::ToolCallCancelled(notification));
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_notification(
+                async move |notification: CloneRepositoryProgressNotification, _cx| {
+                    let _ = on_clone_progress.send(HostEvent::CloneProgress(notification));
                     Ok(())
                 },
                 agent_client_protocol::on_receive_notification!(),

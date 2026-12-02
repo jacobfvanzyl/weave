@@ -1330,6 +1330,13 @@ export type OccurrenceState = "skipped" | "waiting" | "started" | "finished" | "
  */
 export type ProjectKind = "git" | "directory";
 /**
+ * Which transport protocol to derive a clone URL with from a Project's remote identity.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneProtocol".
+ */
+export type CloneProtocol = "https" | "ssh";
+/**
  * The colours a Bot's avatar is drawn on (WVE-223), by name: each client draws them in its own
  * theme's.
  *
@@ -1566,6 +1573,10 @@ export interface HostInfo {
   version: string;
   pid: number;
   startedAt: number;
+  /**
+   * Configured default root directory for cloning Projects (`[host] projects_root`), if set.
+   */
+  projectsRoot?: string | null;
 }
 /**
  * Which ACP payloads to expect.
@@ -5669,6 +5680,74 @@ export interface InitRepositoryResponse {
   files?: FilesMade | null;
 }
 /**
+ * `repos/clone`: clone a git repository onto this Host's computer (WVE-217). Generic — the Host
+ * knows nothing of Projects or Bots. Runs `git clone --progress` without terminal or SSH prompts,
+ * cleans up any directory it created if the clone fails or is cancelled, and reports progress via
+ * [`CloneRepositoryProgressNotification`] when `cloneId` is given.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneRepositoryRequest".
+ */
+export interface CloneRepositoryRequest {
+  /**
+   * Client-chosen id used on [`CloneRepositoryProgressNotification`] and
+   * [`CancelCloneRepositoryRequest`].
+   */
+  cloneId?: string | null;
+  /**
+   * Clone URL (for example `https://github.com/owner/repo.git` or `git@github.com:owner/repo.git`).
+   */
+  url: string;
+  /**
+   * Destination directory on this Host, absolute or under `~`. Must not be inside another
+   * repository or already contain files.
+   */
+  path: string;
+  /**
+   * Optional one-shot HTTPS credentials; accepted only from the Dispatcher this Host joined
+   * or a local client, and only for `https://` URLs.
+   */
+  credential?: CloneCredential | null;
+}
+/**
+ * One-shot HTTPS credentials for [`CloneRepositoryRequest`], supplied by the Dispatcher from
+ * its credential store for that clone alone and never written to disk or logged.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneCredential".
+ */
+export interface CloneCredential {
+  username: string;
+  password: string;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneRepositoryResponse".
+ */
+export interface CloneRepositoryResponse {
+  /**
+   * The cloned repository's primary worktree, absolute with symlinks resolved.
+   */
+  path: string;
+  /**
+   * The repository's resolved remote identity, as [`GitLocation::remote`].
+   */
+  remote?: string | null;
+  /**
+   * The branch checked out after cloning; absent if detached.
+   */
+  branch?: string | null;
+}
+/**
+ * `repos/cloneCancel`: cancel an in-flight [`CloneRepositoryRequest`] on this Host.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CancelCloneRepositoryRequest".
+ */
+export interface CancelCloneRepositoryRequest {
+  cloneId: string;
+}
+/**
  * `credentials/sync`: every credential the Host is to hold, in place of those it held. One
  * left out is dropped, and a file it was kept in removed. Refused for any client but the
  * Dispatcher the Host joined ([`crate::errors::FORBIDDEN`]).
@@ -7728,6 +7807,27 @@ export interface ToolCallCancelledNotification {
   callId: string;
 }
 /**
+ * `repos/cloneProgress`: progress update while a [`CloneRepositoryRequest`] is running.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneRepositoryProgressNotification".
+ */
+export interface CloneRepositoryProgressNotification {
+  cloneId: string;
+  /**
+   * Parsed git phase (for example `counting`, `compressing`, `receiving`, `resolving`, `updating`).
+   */
+  phase?: string | null;
+  /**
+   * Completion percentage `0..=100` when git reports one.
+   */
+  percent?: number | null;
+  /**
+   * Human-readable progress line from git.
+   */
+  message: string;
+}
+/**
  * `dispatcher/challenge`: what a paired device signs in its `dispatcher/hello`. Only on the
  * WebSocket, before hello.
  *
@@ -8585,6 +8685,60 @@ export interface UpdateProjectRequest {
  */
 export interface RemoveProjectRequest {
   project: string;
+}
+/**
+ * `projects/clone`: clone a git Project onto a connected Host that has no location for it yet,
+ * supply the Project's `gitCredential` for the clone when unlocked (ADR 0036), register the new
+ * location, and sync credentials to that Host (WVE-217).
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneProjectRequest".
+ */
+export interface CloneProjectRequest {
+  /**
+   * Project id or name, ignoring case.
+   */
+  project: string;
+  /**
+   * Target Host id or name, ignoring case.
+   */
+  host: string;
+  /**
+   * Client-chosen id used on [`ProjectCloneProgressNotification`] and
+   * [`CancelCloneProjectRequest`].
+   */
+  cloneId?: string | null;
+  /**
+   * Destination directory on the target Host (absolute or under `~`). When absent, the
+   * Dispatcher picks a default from the Host's `projectsRoot`, the common parent of its
+   * existing git Projects, or `~/repos/<name>`.
+   */
+  path?: string | null;
+  /**
+   * Override derived URL protocol (`https` or `ssh`); ignored if `url` is given.
+   */
+  protocol?: CloneProtocol | null;
+  /**
+   * Explicit clone URL override.
+   */
+  url?: string | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CloneProjectResponse".
+ */
+export interface CloneProjectResponse {
+  project: Project;
+  location: ProjectLocation;
+}
+/**
+ * `projects/cloneCancel`: cancel an in-flight [`CloneProjectRequest`].
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CancelCloneProjectRequest".
+ */
+export interface CancelCloneProjectRequest {
+  cloneId: string;
 }
 /**
  * `bots/list`: the Bots, by name.
@@ -9501,6 +9655,21 @@ export interface BotRemovedNotification {
   bot: string;
 }
 /**
+ * `projects/cloneProgress`: progress update forwarded from the target Host while a
+ * [`CloneProjectRequest`] is running.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ProjectCloneProgressNotification".
+ */
+export interface ProjectCloneProgressNotification {
+  cloneId: string;
+  projectId: string;
+  hostId: string;
+  phase?: string | null;
+  percent?: number | null;
+  message: string;
+}
+/**
  * Why the Dispatcher can't carry a connection to a Host: the `data` of the
  * [`crate::errors::HOST_UNAVAILABLE`] that `hosts/open` answers, as `hosts/list` says it.
  *
@@ -9599,6 +9768,7 @@ export const HOST_PROTOCOL = {
     "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
     "features": {
       "projects": "projects",
+      "projectsClone": "projects_clone",
       "bots": "bots",
       "botsHome": "bots_home",
       "botsWatch": "bots_watch",
@@ -9656,6 +9826,7 @@ export const HOST_PROTOCOL = {
     "rename": "thread/rename",
     "worktrees": "worktrees",
     "reposInit": "repos_init",
+    "reposClone": "repos_clone",
     "credentials": "credentials",
     "dotfiles": "dotfiles",
     "queue": "queue",
@@ -9750,6 +9921,8 @@ export interface HostRequests {
   "worktrees/remove": { params: RemoveWorktreeRequest; result: RemoveWorktreeResponse };
   "worktrees/release": { params: ReleaseWorktreeRequest; result: ReleaseWorktreeResponse };
   "repos/init": { params: InitRepositoryRequest; result: InitRepositoryResponse };
+  "repos/clone": { params: CloneRepositoryRequest; result: CloneRepositoryResponse };
+  "repos/cloneCancel": { params: CancelCloneRepositoryRequest; result: Empty };
   "credentials/sync": { params: SyncCredentialsRequest; result: Empty };
   "dotfiles/plan": { params: PlanDotfilesRequest; result: PlanDotfilesResponse };
   "dotfiles/put": { params: PutDotfilesBlobsRequest; result: Empty };
@@ -9793,6 +9966,7 @@ export interface HostNotifications {
   "service/toolCall": ToolCallNotification;
   "service/hostCall": HostCallNotification;
   "service/toolCallCancelled": ToolCallCancelledNotification;
+  "repos/cloneProgress": CloneRepositoryProgressNotification;
 }
 
 export type HostMethod = keyof HostRequests;
@@ -9824,6 +9998,8 @@ export interface DispatcherRequests {
   "projects/add": { params: AddProjectRequest; result: ProjectResponse };
   "projects/update": { params: UpdateProjectRequest; result: ProjectResponse };
   "projects/remove": { params: RemoveProjectRequest; result: Empty };
+  "projects/clone": { params: CloneProjectRequest; result: CloneProjectResponse };
+  "projects/cloneCancel": { params: CancelCloneProjectRequest; result: Empty };
   "bots/list": { params: ListBotsRequest; result: ListBotsResponse };
   "bots/get": { params: GetBotRequest; result: BotResponse };
   "bots/add": { params: AddBotRequest; result: AddBotResponse };
@@ -9858,6 +10034,7 @@ export interface DispatcherNotifications {
   "devices/paired": DevicePairedNotification;
   "bots/updated": BotUpdatedNotification;
   "bots/removed": BotRemovedNotification;
+  "projects/cloneProgress": ProjectCloneProgressNotification;
 }
 
 export type DispatcherMethod = keyof DispatcherRequests;

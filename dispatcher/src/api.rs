@@ -54,7 +54,9 @@ use weave_host_protocol::dispatcher::BOTS_HOME_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_WATCH_FEATURE;
 use weave_host_protocol::dispatcher::BotResponse;
 use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
+use weave_host_protocol::dispatcher::CancelCloneProjectRequest;
 use weave_host_protocol::dispatcher::ClearDotfilesRequest;
+use weave_host_protocol::dispatcher::CloneProjectRequest;
 use weave_host_protocol::dispatcher::CredentialResponse;
 use weave_host_protocol::dispatcher::CredentialsStatusRequest;
 use weave_host_protocol::dispatcher::DISPATCHER_CARRY_SUBPROTOCOL;
@@ -96,6 +98,7 @@ use weave_host_protocol::dispatcher::OccurrenceResponse;
 use weave_host_protocol::dispatcher::OfferHostRequest;
 use weave_host_protocol::dispatcher::OfferHostResponse;
 use weave_host_protocol::dispatcher::OpenHostRequest;
+use weave_host_protocol::dispatcher::PROJECTS_CLONE_FEATURE;
 use weave_host_protocol::dispatcher::PROJECTS_FEATURE;
 use weave_host_protocol::dispatcher::PauseScheduleRequest;
 use weave_host_protocol::dispatcher::ProjectResponse;
@@ -239,6 +242,7 @@ fn local_hello(shared: &Shared, request: DispatcherHelloRequest) -> Result<Dispa
 pub(crate) fn features() -> Vec<String> {
     vec![
         PROJECTS_FEATURE.to_owned(),
+        PROJECTS_CLONE_FEATURE.to_owned(),
         BOTS_FEATURE.to_owned(),
         BOTS_HOME_FEATURE.to_owned(),
         BOTS_WATCH_FEATURE.to_owned(),
@@ -746,6 +750,27 @@ async fn handlers(
         shared.update_project(request).map(|project| ProjectResponse { project }));
     handle!(builder, connection, shared, request: RemoveProjectRequest =>
         shared.remove_project(&request.project).map(|()| Empty {}));
+    let builder = {
+        let connection = Arc::clone(connection);
+        builder.on_receive_request(
+            async move |request: CloneProjectRequest,
+                        responder: Responder<_>,
+                        cx: ConnectionTo<DispatcherClient>| {
+                let connection = Arc::clone(&connection);
+                let client = cx.clone();
+                cx.spawn(async move {
+                    let answer = match connection.greeted_first() {
+                        Ok(()) => connection.shared.clone_project(request, client).await,
+                        Err(error) => Err(error),
+                    };
+                    responder.respond_with_result(answer)
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+    };
+    handle!(builder, connection, shared, request: CancelCloneProjectRequest =>
+        shared.cancel_project_clone(&request.clone_id).await.map(|()| Empty {}));
     handle!(builder, connection, shared, _request: CredentialsStatusRequest =>
         shared.credentials.status(&shared.store));
     handle!(builder, connection, shared, request: UnlockCredentialsRequest =>

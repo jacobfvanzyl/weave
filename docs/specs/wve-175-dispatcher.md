@@ -1027,6 +1027,20 @@ anything changed, and connected Hosts' credentials are synced.
 
 Forgets it and its locations; what's in its directories stays.
 
+**`projects/clone`** `{project, host, cloneId?, path?, protocol?: "https" | "ssh", url?}` → `{project, location}` (feature `projects_clone`, WVE-217)
+
+Clones a git Project (with a `remote`) onto a connected Host that supports `repos_clone` and does
+not yet have a location for it. Derives `https://<remote>.git` when the Project has a
+`gitCredential` (or `git@<host>:<path>.git` otherwise) unless `protocol` or `url` overrides it;
+defaults `path` from the Host's `projectsRoot`, the common parent of its existing git Projects, or
+`~/repos/<name>`. When cloning over `https://` for a Project with `gitCredential`, requires
+unlocked credentials (`credentialsLocked` otherwise) and forwards a one-shot credential to
+`repos/clone` without exposing it to the client. Forwards `repos/cloneProgress` as
+`projects/cloneProgress` `{cloneId, projectId, hostId, phase?, percent?, message}`, registers the
+new location on completion, and syncs credentials to connected Hosts.
+
+**`projects/cloneCancel`** `{cloneId}` → `{}` — cancels an in-flight `projects/clone` on its Host.
+
 **`credentials/status`** `{}` → `{state, count}`
 
 `state` is `unset`, `locked` or `unlocked`; `count`, how many it keeps.
@@ -1215,6 +1229,7 @@ come before it, and is newer than it.
 | `weave schedules occurrences [<schedule>] [--limit] [--json]` | what they did, newest first |
 | `weave projects [list] [--json]` | the Projects and where each is, Hosts by the names `hosts/list` gives; while the Dispatcher doesn't answer, the list it gave last, which the CLI keeps in `$XDG_STATE_HOME/weave/client/projects.json`, saying how old it is on stderr (none is kept for a Dispatcher named with `$WEAVE_DISPATCHER_DIR`) |
 | `weave projects add [DIR] [--name N] [--to P] [--host H] [--json]` | registers DIR, this directory by default, on this computer's Host or with `--host` another's (a `~/` path there under the home there, as `--cwd` takes it): asks that Host where it lies in git (`worktrees/list`, and `files/list` for the home there), then the Dispatcher. A new Project is called `--name`, or after its directory. `--to` adds it to a Project as that Host's location. A clone whose remote a Project with no location on that Host has is offered to it, "odin has this repository on homelab; add this clone to odin? [Y/n]"; with no terminal, or with `--json`, it's refused, saying to give `--to` or `--name`. A plain directory joins only with `--to`. A location registered already is said to be so |
+| `weave projects clone <project> [--host H] [--dir PATH] [--protocol https\|ssh] [--url URL] [--json]` | clones a git Project onto this computer's Host or `--host` via `projects/clone`, streaming progress to stderr, cancelling on Ctrl+C, and registering its new location |
 | `weave projects show <project> [--json]` | one, and its id |
 | `weave projects rename <project> <name> [--json]` | `projects/update` with `name` |
 | `weave projects update <project> --remove-host <host> [--json]` | removes its location on one Host |

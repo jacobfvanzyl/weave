@@ -149,6 +149,7 @@ impl World {
             terminals: None,
             nvim_sockets: None,
             home: None,
+            projects_root: None,
             retired: Vec::new(),
             dispatcher: Some(DispatcherSettings {
                 secure_enclave: false,

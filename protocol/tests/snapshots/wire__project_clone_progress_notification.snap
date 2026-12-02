@@ -1,0 +1,15 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&ProjectCloneProgressNotification\n{\n    clone_id: \"cl-1\".to_owned(), project_id:\n    \"p-0123456789abcdef0123\".to_owned(), host_id:\n    \"GlxtiEVNrCbuXvYsuvFtbA\".to_owned(), phase: Some(\"receiving\".to_owned()),\n    percent: Some(42), message: \"Receiving objects: 42% (120/285)\".to_owned(),\n})"
+---
+{
+  "method": "projects/cloneProgress",
+  "params": {
+    "cloneId": "cl-1",
+    "projectId": "p-0123456789abcdef0123",
+    "hostId": "GlxtiEVNrCbuXvYsuvFtbA",
+    "phase": "receiving",
+    "percent": 42,
+    "message": "Receiving objects: 42% (120/285)"
+  }
+}

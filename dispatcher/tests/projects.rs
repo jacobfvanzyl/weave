@@ -615,3 +615,191 @@ async fn clones_through_an_ssh_alias_and_the_plain_host_are_one_project() {
     cli.shutdown().await;
     setup.dispatcher.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn projects_clone_clones_registers_location_and_enforces_rules() {
+    use weave_host_protocol::dispatcher::CloneProjectRequest;
+    use weave_host_protocol::dispatcher::CloneProtocol;
+    use weave_host_protocol::dispatcher::CredentialKind;
+    use weave_host_protocol::dispatcher::LockCredentialsRequest;
+    use weave_host_protocol::dispatcher::PROJECTS_CLONE_FEATURE;
+    use weave_host_protocol::dispatcher::SetCredentialRequest;
+    use weave_host_protocol::dispatcher::UnlockCredentialsRequest;
+    use weave_host_protocol::errors;
+
+    let setup = Setup::new().await;
+    let (studio, mini) = (setup.studio.host_id().await, setup.mini.host_id().await);
+    let mut cli = ask(setup.dir.path()).await;
+    assert!(
+        cli.hello()
+            .features
+            .iter()
+            .any(|feature| feature == PROJECTS_CLONE_FEATURE)
+    );
+
+    // Prepare a real bare git repository with one commit.
+    let origin = setup.dir.path().join("origin.git");
+    let seed = setup.dir.path().join("seed");
+    let git_ok = |dir: &std::path::Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::create_dir_all(&origin).expect("origin");
+    git_ok(&origin, &["init", "--bare", "-b", "main"]);
+    std::fs::create_dir_all(&seed).expect("seed");
+    git_ok(&seed, &["init", "-b", "main"]);
+    git_ok(&seed, &["config", "user.name", "Test"]);
+    git_ok(&seed, &["config", "user.email", "test@example.com"]);
+    std::fs::write(seed.join("README.md"), "weave clone test\n").expect("readme");
+    git_ok(&seed, &["add", "README.md"]);
+    git_ok(&seed, &["commit", "-m", "init"]);
+    git_ok(
+        &seed,
+        &["remote", "add", "origin", origin.to_str().expect("utf8")],
+    );
+    git_ok(&seed, &["push", "origin", "main"]);
+
+    // Unlock credentials and add a git token to test locked-store enforcement.
+    cli.send(UnlockCredentialsRequest {
+        passphrase: "test-passphrase-123".to_owned(),
+        create: true,
+    })
+    .await
+    .expect("unlock");
+    cli.send(SetCredentialRequest {
+        name: "personal-git".to_owned(),
+        kind: CredentialKind::Token,
+        agent: None,
+        value: "ghp_test_token".to_owned(),
+    })
+    .await
+    .expect("set cred");
+
+    // Add a directory Project and a git Project on studio only.
+    cli.send(AddProjectRequest {
+        name: "Notes".to_owned(),
+        location: NewLocation {
+            host_id: studio.clone(),
+            path: "/code/notes".into(),
+            kind: ProjectKind::Directory,
+            remote: None,
+        },
+        git_credential: None,
+    })
+    .await
+    .expect("add directory project");
+
+    cli.send(AddProjectRequest {
+        name: "Weave".to_owned(),
+        location: git(&studio, "/code/weave", "github.com/jacobfvanzyl/weave"),
+        git_credential: Some("personal-git".to_owned()),
+    })
+    .await
+    .expect("add git project");
+
+    // Directory Project can't be cloned.
+    let err = cli
+        .send(CloneProjectRequest {
+            project: "Notes".to_owned(),
+            host: "mini".to_owned(),
+            clone_id: None,
+            path: None,
+            protocol: None,
+            url: None,
+        })
+        .await
+        .expect_err("directory project refused");
+    assert!(err.message.contains("directory Project"));
+
+    // Already on studio -> refused.
+    let err = cli
+        .send(CloneProjectRequest {
+            project: "Weave".to_owned(),
+            host: "studio".to_owned(),
+            clone_id: None,
+            path: None,
+            protocol: None,
+            url: None,
+        })
+        .await
+        .expect_err("existing host refused");
+    assert!(err.message.contains("already has a location"));
+
+    // Locked credentials refuse HTTPS clone of a Project with git_credential.
+    cli.send(LockCredentialsRequest {}).await.expect("lock");
+    let err = cli
+        .send(CloneProjectRequest {
+            project: "Weave".to_owned(),
+            host: "mini".to_owned(),
+            clone_id: None,
+            path: None,
+            protocol: Some(CloneProtocol::Https),
+            url: None,
+        })
+        .await
+        .expect_err("locked credentials refused");
+    assert!(errors::is(&err, errors::CREDENTIALS_LOCKED), "{err:?}");
+
+    // Clone Weave onto mini using local file:// URL override and default path (~/repos/weave).
+    let mut progress_rx = cli.take_clone_progress().expect("progress rx");
+    let cloned = cli
+        .send(CloneProjectRequest {
+            project: "Weave".to_owned(),
+            host: "mini".to_owned(),
+            clone_id: Some("d-cl-1".to_owned()),
+            path: None,
+            protocol: None,
+            url: Some(format!("file://{}", origin.display())),
+        })
+        .await
+        .expect("projects/clone");
+
+    let expected = setup
+        .mini
+        .home()
+        .join("repos/weave")
+        .canonicalize()
+        .expect("canonical cloned path");
+    assert_eq!(cloned.location.host_id, mini);
+    assert_eq!(cloned.location.path, expected);
+    assert_eq!(
+        located(&cloned.project),
+        vec![
+            (studio.clone(), "/code/weave".to_owned()),
+            (mini.clone(), expected.display().to_string()),
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(expected.join("README.md")).expect("cloned file"),
+        "weave clone test\n"
+    );
+
+    let mut saw_progress = false;
+    while let Ok(progress) = progress_rx.try_recv() {
+        if progress.clone_id == "d-cl-1"
+            && progress.project_id == cloned.project.id
+            && progress.host_id == mini
+        {
+            saw_progress = true;
+        }
+    }
+    assert!(
+        saw_progress,
+        "expected projects/cloneProgress notifications"
+    );
+
+    cli.shutdown().await;
+    setup.dispatcher.stop().await;
+}

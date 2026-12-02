@@ -23,6 +23,7 @@ use weave_host_protocol::dispatcher::DISPATCHER_PROTOCOL;
 use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
 use weave_host_protocol::dispatcher::DispatcherHello;
 use weave_host_protocol::dispatcher::DispatcherHelloRequest;
+use weave_host_protocol::dispatcher::ProjectCloneProgressNotification;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
@@ -35,6 +36,8 @@ pub struct DispatcherConnection {
     paired: mpsc::UnboundedReceiver<Device>,
     /// What `bots/watch` tells it, in order.
     bots: mpsc::UnboundedReceiver<BotChange>,
+    /// Progress notifications for in-flight `projects/clone` calls on this connection.
+    clone_progress: Option<mpsc::UnboundedReceiver<ProjectCloneProgressNotification>>,
     shutdown: oneshot::Sender<()>,
     driver: JoinHandle<()>,
 }
@@ -71,6 +74,7 @@ impl DispatcherConnection {
         let (paired_tx, paired) = mpsc::unbounded_channel();
         let (bots_tx, bots) = mpsc::unbounded_channel();
         let removed_tx = bots_tx.clone();
+        let (clone_tx, clone_progress) = mpsc::unbounded_channel();
         let driver = tokio::spawn(async move {
             let result = Builder::new(DispatcherClient)
                 .name("weave-dispatcher-client")
@@ -91,6 +95,13 @@ impl DispatcherConnection {
                 .on_receive_notification(
                     async move |notification: BotRemovedNotification, _cx| {
                         let _ = removed_tx.send(BotChange::Removed(notification.bot));
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_notification(
+                    async move |notification: ProjectCloneProgressNotification, _cx| {
+                        let _ = clone_tx.send(notification);
                         Ok(())
                     },
                     agent_client_protocol::on_receive_notification!(),
@@ -139,6 +150,7 @@ impl DispatcherConnection {
             hello,
             paired,
             bots,
+            clone_progress: Some(clone_progress),
             shutdown,
             driver,
         })
@@ -158,6 +170,14 @@ impl DispatcherConnection {
     /// the connection ends.
     pub async fn bot_change(&mut self) -> Option<BotChange> {
         self.bots.recv().await
+    }
+
+    /// Take the receiver for `projects/cloneProgress` notifications on this connection so it
+    /// can be polled concurrently with [`Self::send`].
+    pub fn take_clone_progress(
+        &mut self,
+    ) -> Option<mpsc::UnboundedReceiver<ProjectCloneProgressNotification>> {
+        self.clone_progress.take()
     }
 
     /// Any request, answered when the Dispatcher answers.

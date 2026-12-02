@@ -13,13 +13,16 @@
 //! [`InitRepositoryRequest`], with its first files committed, as the Dispatcher makes a Bot's
 //! home (WVE-178). The Host knows nothing of what the repository is for.
 
+use std::fmt;
 use std::path::PathBuf;
 
+use agent_client_protocol::JsonRpcNotification;
 use agent_client_protocol::JsonRpcRequest;
 use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::Empty;
 use crate::threads::ThreadId;
 
 /// The Host offers the `worktrees/*` methods, in `features`.
@@ -27,6 +30,9 @@ pub const FEATURE: &str = "worktrees";
 
 /// The Host offers [`InitRepositoryRequest`], in `features`.
 pub const REPOS_INIT_FEATURE: &str = "repos_init";
+
+/// The Host offers [`CloneRepositoryRequest`] and [`CancelCloneRepositoryRequest`], in `features`.
+pub const REPOS_CLONE_FEATURE: &str = "repos_clone";
 
 /// The Host's remotes are the URL git would use, its `insteadOf` rewrites applied, with an SSH
 /// remote's host the one SSH's configuration connects to and every host lowercase, so one
@@ -277,4 +283,87 @@ pub enum FilesMade {
     Committed,
     /// Written, but not committed, for this reason.
     Uncommitted { why: String },
+}
+
+/// One-shot HTTPS credentials for [`CloneRepositoryRequest`], supplied by the Dispatcher from
+/// its credential store for that clone alone and never written to disk or logged.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CloneCredential {
+    pub username: String,
+    pub password: String,
+}
+
+impl fmt::Debug for CloneCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CloneCredential")
+            .field("username", &self.username)
+            .field("password", &"[redacted]")
+            .finish()
+    }
+}
+
+/// `repos/clone`: clone a git repository onto this Host's computer (WVE-217). Generic — the Host
+/// knows nothing of Projects or Bots. Runs `git clone --progress` without terminal or SSH prompts,
+/// cleans up any directory it created if the clone fails or is cancelled, and reports progress via
+/// [`CloneRepositoryProgressNotification`] when `cloneId` is given.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "repos/clone", response = CloneRepositoryResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneRepositoryRequest {
+    /// Client-chosen id used on [`CloneRepositoryProgressNotification`] and
+    /// [`CancelCloneRepositoryRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone_id: Option<String>,
+    /// Clone URL (for example `https://github.com/owner/repo.git` or `git@github.com:owner/repo.git`).
+    pub url: String,
+    /// Destination directory on this Host, absolute or under `~`. Must not be inside another
+    /// repository or already contain files.
+    pub path: PathBuf,
+    /// Optional one-shot HTTPS credentials; accepted only from the Dispatcher this Host joined
+    /// or a local client, and only for `https://` URLs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub credential: Option<CloneCredential>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CloneRepositoryResponse {
+    /// The cloned repository's primary worktree, absolute with symlinks resolved.
+    pub path: PathBuf,
+    /// The repository's resolved remote identity, as [`GitLocation::remote`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The branch checked out after cloning; absent if detached.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+}
+
+/// `repos/cloneCancel`: cancel an in-flight [`CloneRepositoryRequest`] on this Host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "repos/cloneCancel", response = Empty)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelCloneRepositoryRequest {
+    pub clone_id: String,
+}
+
+/// `repos/cloneProgress`: progress update while a [`CloneRepositoryRequest`] is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[notification(method = "repos/cloneProgress")]
+#[serde(rename_all = "camelCase")]
+pub struct CloneRepositoryProgressNotification {
+    pub clone_id: String,
+    /// Parsed git phase (for example `counting`, `compressing`, `receiving`, `resolving`, `updating`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    /// Completion percentage `0..=100` when git reports one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    /// Human-readable progress line from git.
+    pub message: String,
 }

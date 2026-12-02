@@ -4,6 +4,7 @@
 #![allow(clippy::expect_used)]
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use agent_client_protocol::JsonRpcMessage;
 use agent_client_protocol::schema::ProtocolVersion;
@@ -442,6 +443,7 @@ fn host_info() -> HostInfo {
         version: "0.1.0".to_owned(),
         pid: 4242,
         started_at: 1_760_180_000_000,
+        projects_root: None,
     }
 }
 
@@ -3549,6 +3551,110 @@ fn dotfiles_messages() {
                 synced_at: Some(1_795_400_005_000),
                 error: None,
             }],
+        })
+    );
+}
+
+#[test]
+fn clone_messages_match_the_wire_format() {
+    use weave_host_protocol::dispatcher::CancelCloneProjectRequest;
+    use weave_host_protocol::dispatcher::CloneProjectRequest;
+    use weave_host_protocol::dispatcher::CloneProjectResponse;
+    use weave_host_protocol::dispatcher::CloneProtocol;
+    use weave_host_protocol::dispatcher::Project;
+    use weave_host_protocol::dispatcher::ProjectCloneProgressNotification;
+    use weave_host_protocol::dispatcher::ProjectKind;
+    use weave_host_protocol::dispatcher::ProjectLocation;
+    use weave_host_protocol::worktrees::CancelCloneRepositoryRequest;
+    use weave_host_protocol::worktrees::CloneCredential;
+    use weave_host_protocol::worktrees::CloneRepositoryProgressNotification;
+    use weave_host_protocol::worktrees::CloneRepositoryRequest;
+    use weave_host_protocol::worktrees::CloneRepositoryResponse;
+
+    let credential = CloneCredential {
+        username: "x-access-token".to_owned(),
+        password: "secret-token".to_owned(),
+    };
+    assert!(!format!("{credential:?}").contains("secret-token"));
+
+    insta::assert_json_snapshot!(
+        "clone_repository_request",
+        message(&CloneRepositoryRequest {
+            clone_id: Some("cl-1".to_owned()),
+            url: "https://github.com/jacobfvanzyl/weave.git".to_owned(),
+            path: PathBuf::from("~/repos/weave"),
+            credential: Some(credential),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "clone_repository_response",
+        round_trip(&CloneRepositoryResponse {
+            path: PathBuf::from("/data/home/repos/weave"),
+            remote: Some("github.com/jacobfvanzyl/weave".to_owned()),
+            branch: Some("main".to_owned()),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "cancel_clone_repository_request",
+        message(&CancelCloneRepositoryRequest {
+            clone_id: "cl-1".to_owned(),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "clone_repository_progress_notification",
+        message(&CloneRepositoryProgressNotification {
+            clone_id: "cl-1".to_owned(),
+            phase: Some("receiving".to_owned()),
+            percent: Some(42),
+            message: "Receiving objects: 42% (120/285)".to_owned(),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "clone_project_request",
+        message(&CloneProjectRequest {
+            project: "Weave".to_owned(),
+            host: "cloud-1".to_owned(),
+            clone_id: Some("cl-1".to_owned()),
+            path: Some(PathBuf::from("~/repos/weave")),
+            protocol: Some(CloneProtocol::Https),
+            url: None,
+        })
+    );
+    let location = ProjectLocation {
+        host_id: "GlxtiEVNrCbuXvYsuvFtbA".to_owned(),
+        path: PathBuf::from("/data/home/repos/weave"),
+    };
+    insta::assert_json_snapshot!(
+        "clone_project_response",
+        round_trip(&CloneProjectResponse {
+            project: Project {
+                id: "p-0123456789abcdef0123".to_owned(),
+                name: "Weave".to_owned(),
+                kind: ProjectKind::Git,
+                remote: Some("github.com/jacobfvanzyl/weave".to_owned()),
+                git_credential: Some("personal-git".to_owned()),
+                locations: vec![location.clone()],
+                created_at: 1_795_400_000_000,
+                updated_at: 1_795_400_005_000,
+            },
+            location,
+        })
+    );
+    insta::assert_json_snapshot!(
+        "cancel_clone_project_request",
+        message(&CancelCloneProjectRequest {
+            clone_id: "cl-1".to_owned(),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "project_clone_progress_notification",
+        message(&ProjectCloneProgressNotification {
+            clone_id: "cl-1".to_owned(),
+            project_id: "p-0123456789abcdef0123".to_owned(),
+            host_id: "GlxtiEVNrCbuXvYsuvFtbA".to_owned(),
+            phase: Some("receiving".to_owned()),
+            percent: Some(42),
+            message: "Receiving objects: 42% (120/285)".to_owned(),
         })
     );
 }

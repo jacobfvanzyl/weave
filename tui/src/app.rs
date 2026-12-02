@@ -661,6 +661,7 @@ impl App {
                 };
                 self.opened(chat, kind, result)
             }
+            HostEvent::CloneProgress(_) => Vec::new(),
             HostEvent::Disconnected(error) => self.disconnected(chat, error),
         }
     }

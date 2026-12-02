@@ -176,6 +176,7 @@ impl World {
             terminals: None,
             nvim_sockets: None,
             home: None,
+            projects_root: None,
             retired: Vec::new(),
             dispatcher: None,
             ssh: Some(Arc::new(weave_host::remotes::AsWritten)),

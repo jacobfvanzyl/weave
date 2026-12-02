@@ -1,0 +1,14 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CloneProjectRequest\n{\n    project: \"Weave\".to_owned(), host: \"cloud-1\".to_owned(), clone_id:\n    Some(\"cl-1\".to_owned()), path: Some(PathBuf::from(\"~/repos/weave\")),\n    protocol: Some(CloneProtocol::Https), url: None,\n})"
+---
+{
+  "method": "projects/clone",
+  "params": {
+    "project": "Weave",
+    "host": "cloud-1",
+    "cloneId": "cl-1",
+    "path": "~/repos/weave",
+    "protocol": "https"
+  }
+}

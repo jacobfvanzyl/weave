@@ -94,6 +94,10 @@ pub const CARRY_FEATURE: &str = "carry";
 /// WVE-189): it answers `projects/*`.
 pub const PROJECTS_FEATURE: &str = "projects";
 
+/// The [`DispatcherHello::features`] entry of a Dispatcher that clones git Projects onto Hosts
+/// without a location yet (WVE-217): it answers `projects/clone` and `projects/cloneCancel`.
+pub const PROJECTS_CLONE_FEATURE: &str = "projects_clone";
+
 /// The [`DispatcherHello::features`] entry of a Dispatcher that keeps the person's credentials
 /// (ADR 0036, WVE-239): it answers `credentials/*`.
 pub const CREDENTIALS_FEATURE: &str = "credentials";
@@ -920,6 +924,78 @@ pub struct UpdateProjectRequest {
 #[request(method = "projects/remove", response = Empty)]
 pub struct RemoveProjectRequest {
     pub project: String,
+}
+
+/// Which transport protocol to derive a clone URL with from a Project's remote identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum CloneProtocol {
+    Https,
+    Ssh,
+}
+
+/// `projects/clone`: clone a git Project onto a connected Host that has no location for it yet,
+/// supply the Project's `gitCredential` for the clone when unlocked (ADR 0036), register the new
+/// location, and sync credentials to that Host (WVE-217).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "projects/clone", response = CloneProjectResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneProjectRequest {
+    /// Project id or name, ignoring case.
+    pub project: String,
+    /// Target Host id or name, ignoring case.
+    pub host: String,
+    /// Client-chosen id used on [`ProjectCloneProgressNotification`] and
+    /// [`CancelCloneProjectRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clone_id: Option<String>,
+    /// Destination directory on the target Host (absolute or under `~`). When absent, the
+    /// Dispatcher picks a default from the Host's `projectsRoot`, the common parent of its
+    /// existing git Projects, or `~/repos/<name>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// Override derived URL protocol (`https` or `ssh`); ignored if `url` is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol: Option<CloneProtocol>,
+    /// Explicit clone URL override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct CloneProjectResponse {
+    pub project: Project,
+    pub location: ProjectLocation,
+}
+
+/// `projects/cloneCancel`: cancel an in-flight [`CloneProjectRequest`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "projects/cloneCancel", response = Empty)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelCloneProjectRequest {
+    pub clone_id: String,
+}
+
+/// `projects/cloneProgress`: progress update forwarded from the target Host while a
+/// [`CloneProjectRequest`] is running.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[notification(method = "projects/cloneProgress")]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectCloneProgressNotification {
+    pub clone_id: String,
+    pub project_id: String,
+    pub host_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    pub message: String,
 }
 
 /// What a credential is, which decides how a Host is given it (ADR 0036).

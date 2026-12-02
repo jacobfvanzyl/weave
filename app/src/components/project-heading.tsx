@@ -3,8 +3,9 @@
 // opens the menu, as on a Session's tile.
 import { useEffect, useState, type FormEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, Folder01Icon, FolderAddIcon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, Folder01Icon, FolderAddIcon, GitBranchIcon } from '@hugeicons/core-free-icons';
 import type { AppController, ProjectSummary } from '@/app/app-controller';
+import { cloneableHosts } from '@/components/clone-project-dialog';
 import { type GroupFold, GroupHeading } from '@/components/group-heading';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -97,19 +98,22 @@ function ProjectDialog({ controller, project, asking, onClose }: {
  * A Project's heading: its name, over its Sessions on every Host, which a click collapses
  * (WVE-231), a Session to start in it, and its menu.
  */
-export function ProjectHeading({ controller, project, fold, onNewSession, onAddLocation }: {
+export function ProjectHeading({ controller, project, fold, onNewSession, onAddLocation, onClone }: {
   controller: AppController;
   project: ProjectSummary;
   fold?: GroupFold;
-  /** None while none of its Hosts is connected. */
+  /** None while none of its Hosts is connected and no Host can clone it. */
   onNewSession?(): void;
   /** Asks for a location of it on another Host. */
   onAddLocation?(): void;
+  /** Clones this git Project onto another connected Host that doesn't have it yet. */
+  onClone?(): void;
 }) {
   const { model, actions } = controller;
   const [asking, setAsking] = useState<Asking>();
   const manages = Boolean(model.canManageProjects && actions.updateProject && actions.removeProject);
   const elsewhere = model.hosts.some(({ id, status }) => status === 'connected' && !project.locations.some(({ hostId }) => hostId === id));
+  const cloneTargets = model.canCloneProjects && actions.cloneProject ? cloneableHosts(model.hosts, project) : [];
   const hostName = (hostId: string) => model.hosts.find(({ id }) => id === hostId)?.name ?? hostId;
   const label = <GroupHeading name={project.name} icon={Folder01Icon} iconClassName='text-green' fold={fold} />;
   return (
@@ -123,6 +127,12 @@ export function ProjectHeading({ controller, project, fold, onNewSession, onAddL
                 <HugeiconsIcon icon={Edit02Icon} strokeWidth={2} />
                 Rename…
               </ContextMenuItem>
+              {cloneTargets.length > 0 && onClone && (
+                <ContextMenuItem onClick={onClone}>
+                  <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} />
+                  {cloneTargets.length === 1 ? `Clone to ${cloneTargets[0].name}…` : 'Clone to another Host…'}
+                </ContextMenuItem>
+              )}
               {elsewhere && onAddLocation && (
                 <ContextMenuItem onClick={onAddLocation}>
                   <HugeiconsIcon icon={FolderAddIcon} strokeWidth={2} />

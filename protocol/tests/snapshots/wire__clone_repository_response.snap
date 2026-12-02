@@ -1,0 +1,9 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&CloneRepositoryResponse\n{\n    path: PathBuf::from(\"/data/home/repos/weave\"), remote:\n    Some(\"github.com/jacobfvanzyl/weave\".to_owned()), branch:\n    Some(\"main\".to_owned()),\n})"
+---
+{
+  "path": "/data/home/repos/weave",
+  "remote": "github.com/jacobfvanzyl/weave",
+  "branch": "main"
+}

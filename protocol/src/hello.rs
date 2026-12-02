@@ -1,6 +1,8 @@
 //! `host/hello`: the first request on every connection. Until it succeeds, the Host answers
 //! every other request with [`crate::errors::UNAUTHENTICATED`].
 
+use std::path::PathBuf;
+
 use agent_client_protocol::JsonRpcRequest;
 use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
@@ -112,6 +114,9 @@ pub struct HostInfo {
     pub version: String,
     pub pid: u32,
     pub started_at: Timestamp,
+    /// Configured default root directory for cloning Projects (`[host] projects_root`), if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub projects_root: Option<PathBuf>,
 }
 
 /// Which ACP payloads to expect.

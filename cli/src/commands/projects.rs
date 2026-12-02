@@ -20,11 +20,16 @@ use anyhow::anyhow;
 use anyhow::bail;
 use clap::Args;
 use clap::Subcommand;
+use clap::ValueEnum;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_host_client::HostConnection;
 use weave_host_protocol::Empty;
 use weave_host_protocol::dispatcher::AddProjectRequest;
+use weave_host_protocol::dispatcher::CancelCloneProjectRequest;
+use weave_host_protocol::dispatcher::CloneProjectRequest;
+use weave_host_protocol::dispatcher::CloneProtocol;
 use weave_host_protocol::dispatcher::NewLocation;
+use weave_host_protocol::dispatcher::PROJECTS_CLONE_FEATURE;
 use weave_host_protocol::dispatcher::Project;
 use weave_host_protocol::dispatcher::ProjectKind;
 use weave_host_protocol::dispatcher::RemoveProjectRequest;
@@ -62,6 +67,8 @@ enum ProjectsCommand {
     /// Register a directory as a Project, or as its location on another Host: a repository by
     /// its primary worktree, so all its worktrees are in it, or a directory outside one.
     Add(AddArgs),
+    /// Clone a git Project onto a Host that doesn't have a location for it yet, and register it.
+    Clone(CloneArgs),
     /// A Project and where it is on your Hosts.
     Show(ProjectArgs),
     /// Rename a Project.
@@ -119,6 +126,49 @@ struct AddArgs {
     json: bool,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum ProtocolArg {
+    Https,
+    Ssh,
+}
+
+impl From<ProtocolArg> for CloneProtocol {
+    fn from(value: ProtocolArg) -> Self {
+        match value {
+            ProtocolArg::Https => Self::Https,
+            ProtocolArg::Ssh => Self::Ssh,
+        }
+    }
+}
+
+#[derive(Args)]
+struct CloneArgs {
+    /// The git Project to clone, by its name or id.
+    project: String,
+
+    /// The Host to clone onto, by its id or name as `weave hosts` lists them; this computer's
+    /// Host when omitted.
+    #[arg(long, value_name = "HOST")]
+    host: Option<String>,
+
+    /// Destination directory on that Host (absolute or under `~`). Uses the Host's configured
+    /// `projects_root`, the common parent of its git Projects, or `~/repos/<name>` when omitted.
+    #[arg(long, value_name = "PATH")]
+    dir: Option<PathBuf>,
+
+    /// Override the derived clone protocol (`https` or `ssh`). Ignored when `--url` is given.
+    #[arg(long, value_enum, conflicts_with = "url")]
+    protocol: Option<ProtocolArg>,
+
+    /// Explicit clone URL override.
+    #[arg(long, value_name = "URL")]
+    url: Option<String>,
+
+    /// Print the result as JSON without progress output.
+    #[arg(long)]
+    json: bool,
+}
+
 #[derive(Args)]
 struct RenameArgs {
     /// The Project's name or id.
@@ -161,6 +211,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
     {
         ProjectsCommand::List(JsonArgs { json }) => list(json).await,
         ProjectsCommand::Add(args) => add(args).await,
+        ProjectsCommand::Clone(args) => clone(args).await,
         ProjectsCommand::Show(args) => show(args).await,
         ProjectsCommand::Rename(RenameArgs {
             project,
@@ -311,6 +362,117 @@ async fn remove(args: ProjectArgs) -> anyhow::Result<()> {
         println!(
             "Removed the Project {}. What's in its directories stays as it was.",
             args.project
+        );
+    }
+    Ok(())
+}
+
+async fn clone(args: CloneArgs) -> anyhow::Result<()> {
+    let host_target = match args.host {
+        Some(host) => host,
+        None => {
+            let (connection, _events) = HostConnection::connect(
+                host::open(&host::paths()?).await?,
+                host::client_info(CLIENT),
+                host::capabilities(CLIENT),
+            )
+            .await
+            .map_err(anyhow::Error::from)?;
+            let id = connection.hello().host.id.clone();
+            connection.shutdown().await;
+            id
+        }
+    };
+
+    let mut dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
+    let mut progress_rx = dispatcher.take_clone_progress();
+    let clone_id = format!("cli-{}", now_ms());
+
+    let outcome = async {
+        projects::offered(&dispatcher)?;
+        if !dispatcher
+            .hello()
+            .features
+            .iter()
+            .any(|feature| feature == PROJECTS_CLONE_FEATURE)
+        {
+            bail!(
+                "the Dispatcher runs weave {}, which can't clone Projects yet: update it",
+                dispatcher.hello().version
+            );
+        }
+
+        let request = CloneProjectRequest {
+            project: args.project.clone(),
+            host: host_target.clone(),
+            clone_id: Some(clone_id.clone()),
+            path: args.dir,
+            protocol: args.protocol.map(CloneProtocol::from),
+            url: args.url,
+        };
+
+        let clone_fut = dispatcher.send(request);
+        tokio::pin!(clone_fut);
+        let mut cancel_sent = false;
+        let mut last_printed = false;
+
+        let result = loop {
+            tokio::select! {
+                res = &mut clone_fut => break res,
+                progress = async {
+                    match &mut progress_rx {
+                        Some(rx) => rx.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(progress) = progress
+                        && progress.clone_id == clone_id
+                        && !args.json
+                    {
+                        use std::io::Write as _;
+                        let mut stderr = std::io::stderr();
+                        let _ = write!(stderr, "\r\x1b[K{}", progress.message);
+                        let _ = stderr.flush();
+                        last_printed = true;
+                    }
+                }
+                _ = tokio::signal::ctrl_c(), if !cancel_sent => {
+                    cancel_sent = true;
+                    if !args.json {
+                        if last_printed {
+                            eprintln!();
+                            last_printed = false;
+                        }
+                        eprintln!("Cancelling clone…");
+                    }
+                    let _ = dispatcher
+                        .send(CancelCloneProjectRequest {
+                            clone_id: clone_id.clone(),
+                        })
+                        .await;
+                }
+            }
+        };
+
+        if last_printed && !args.json {
+            eprintln!();
+        }
+        let cloned = result?;
+        refresh(&dispatcher).await;
+        anyhow::Ok(cloned)
+    }
+    .await;
+
+    dispatcher.shutdown().await;
+    let cloned = outcome?;
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&cloned)?);
+    } else {
+        println!(
+            "Cloned {} onto {} at {}.",
+            cloned.project.name,
+            host_target,
+            cloned.location.path.display()
         );
     }
     Ok(())

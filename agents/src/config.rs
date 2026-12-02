@@ -95,6 +95,9 @@ pub struct Config {
     /// How far agents may delegate through Host tools.
     #[serde(default)]
     pub delegation: DelegationConfig,
+    /// Host-level settings such as where new Project clones go by default.
+    #[serde(default)]
+    pub host: HostConfig,
     /// The TUI's section, for it to parse.
     #[serde(default)]
     pub tui: toml::Table,
@@ -111,6 +114,14 @@ pub struct Config {
     /// The presets' versions `weave agents update` locked beside the file (`agents.lock`).
     #[serde(skip)]
     pub lock: Lock,
+}
+
+/// `[host]`: Host-level settings (WVE-217).
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HostConfig {
+    /// Default parent directory for cloning Projects on this Host (absolute or under `~`).
+    pub projects_root: Option<PathBuf>,
 }
 
 /// `[delegation]`: limits on the threads agents start through the Host's tools.

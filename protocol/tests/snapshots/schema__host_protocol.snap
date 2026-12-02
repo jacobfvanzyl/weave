@@ -180,6 +180,14 @@ expression: schema()
       "params": "InitRepositoryRequest",
       "result": "InitRepositoryResponse"
     },
+    "repos/clone": {
+      "params": "CloneRepositoryRequest",
+      "result": "CloneRepositoryResponse"
+    },
+    "repos/cloneCancel": {
+      "params": "CancelCloneRepositoryRequest",
+      "result": "Empty"
+    },
     "credentials/sync": {
       "params": "SyncCredentialsRequest",
       "result": "Empty"
@@ -289,7 +297,8 @@ expression: schema()
     "sessions/ended": "SessionEndedNotification",
     "service/toolCall": "ToolCallNotification",
     "service/hostCall": "HostCallNotification",
-    "service/toolCallCancelled": "ToolCallCancelledNotification"
+    "service/toolCallCancelled": "ToolCallCancelledNotification",
+    "repos/cloneProgress": "CloneRepositoryProgressNotification"
   },
   "x-weave-terminal-stream": {
     "open": "TerminalStreamOpen",
@@ -392,6 +401,14 @@ expression: schema()
     },
     "projects/remove": {
       "params": "RemoveProjectRequest",
+      "result": "Empty"
+    },
+    "projects/clone": {
+      "params": "CloneProjectRequest",
+      "result": "CloneProjectResponse"
+    },
+    "projects/cloneCancel": {
+      "params": "CancelCloneProjectRequest",
       "result": "Empty"
     },
     "bots/list": {
@@ -506,7 +523,8 @@ expression: schema()
   "x-weave-dispatcher-notifications": {
     "devices/paired": "DevicePairedNotification",
     "bots/updated": "BotUpdatedNotification",
-    "bots/removed": "BotRemovedNotification"
+    "bots/removed": "BotRemovedNotification",
+    "projects/cloneProgress": "ProjectCloneProgressNotification"
   },
   "x-weave-constants": {
     "protocol": {
@@ -528,6 +546,7 @@ expression: schema()
       "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
       "features": {
         "projects": "projects",
+        "projectsClone": "projects_clone",
         "bots": "bots",
         "botsHome": "bots_home",
         "botsWatch": "bots_watch",
@@ -585,6 +604,7 @@ expression: schema()
       "rename": "thread/rename",
       "worktrees": "worktrees",
       "reposInit": "repos_init",
+      "reposClone": "repos_clone",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
       "queue": "queue",
@@ -916,6 +936,13 @@ expression: schema()
           "type": "integer",
           "format": "uint64",
           "minimum": 0
+        },
+        "projectsRoot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Configured default root directory for cloning Projects (`[host] projects_root`), if set."
         }
       },
       "required": [
@@ -7582,6 +7609,96 @@ expression: schema()
       ],
       "description": "What became of the files [`InitRepositoryRequest`] named."
     },
+    "CloneRepositoryRequest": {
+      "type": "object",
+      "properties": {
+        "cloneId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Client-chosen id used on [`CloneRepositoryProgressNotification`] and\n[`CancelCloneRepositoryRequest`]."
+        },
+        "url": {
+          "type": "string",
+          "description": "Clone URL (for example `https://github.com/owner/repo.git` or `git@github.com:owner/repo.git`)."
+        },
+        "path": {
+          "type": "string",
+          "description": "Destination directory on this Host, absolute or under `~`. Must not be inside another\nrepository or already contain files."
+        },
+        "credential": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloneCredential"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Optional one-shot HTTPS credentials; accepted only from the Dispatcher this Host joined\nor a local client, and only for `https://` URLs."
+        }
+      },
+      "required": [
+        "url",
+        "path"
+      ],
+      "description": "`repos/clone`: clone a git repository onto this Host's computer (WVE-217). Generic — the Host\nknows nothing of Projects or Bots. Runs `git clone --progress` without terminal or SSH prompts,\ncleans up any directory it created if the clone fails or is cancelled, and reports progress via\n[`CloneRepositoryProgressNotification`] when `cloneId` is given."
+    },
+    "CloneCredential": {
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string"
+        },
+        "password": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "username",
+        "password"
+      ],
+      "description": "One-shot HTTPS credentials for [`CloneRepositoryRequest`], supplied by the Dispatcher from\nits credential store for that clone alone and never written to disk or logged."
+    },
+    "CloneRepositoryResponse": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The cloned repository's primary worktree, absolute with symlinks resolved."
+        },
+        "remote": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The repository's resolved remote identity, as [`GitLocation::remote`]."
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The branch checked out after cloning; absent if detached."
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "CancelCloneRepositoryRequest": {
+      "type": "object",
+      "properties": {
+        "cloneId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cloneId"
+      ],
+      "description": "`repos/cloneCancel`: cancel an in-flight [`CloneRepositoryRequest`] on this Host."
+    },
     "SyncCredentialsRequest": {
       "type": "object",
       "properties": {
@@ -11588,6 +11705,40 @@ expression: schema()
       ],
       "description": "`service/toolCallCancelled`: the agent stopped waiting for the call; answering it now does\nnothing."
     },
+    "CloneRepositoryProgressNotification": {
+      "type": "object",
+      "properties": {
+        "cloneId": {
+          "type": "string"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Parsed git phase (for example `counting`, `compressing`, `receiving`, `resolving`, `updating`)."
+        },
+        "percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Completion percentage `0..=100` when git reports one."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable progress line from git."
+        }
+      },
+      "required": [
+        "cloneId",
+        "message"
+      ],
+      "description": "`repos/cloneProgress`: progress update while a [`CloneRepositoryRequest`] is running."
+    },
     "DispatcherChallengeRequest": {
       "type": "object",
       "description": "`dispatcher/challenge`: what a paired device signs in its `dispatcher/hello`. Only on the\nWebSocket, before hello."
@@ -12962,6 +13113,91 @@ expression: schema()
       ],
       "description": "`projects/remove`: forget a Project, by id or name, and all its locations. What's in its\ndirectories stays."
     },
+    "CloneProjectRequest": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "description": "Project id or name, ignoring case."
+        },
+        "host": {
+          "type": "string",
+          "description": "Target Host id or name, ignoring case."
+        },
+        "cloneId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Client-chosen id used on [`ProjectCloneProgressNotification`] and\n[`CancelCloneProjectRequest`]."
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Destination directory on the target Host (absolute or under `~`). When absent, the\nDispatcher picks a default from the Host's `projectsRoot`, the common parent of its\nexisting git Projects, or `~/repos/<name>`."
+        },
+        "protocol": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CloneProtocol"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Override derived URL protocol (`https` or `ssh`); ignored if `url` is given."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Explicit clone URL override."
+        }
+      },
+      "required": [
+        "project",
+        "host"
+      ],
+      "description": "`projects/clone`: clone a git Project onto a connected Host that has no location for it yet,\nsupply the Project's `gitCredential` for the clone when unlocked (ADR 0036), register the new\nlocation, and sync credentials to that Host (WVE-217)."
+    },
+    "CloneProtocol": {
+      "type": "string",
+      "enum": [
+        "https",
+        "ssh"
+      ],
+      "description": "Which transport protocol to derive a clone URL with from a Project's remote identity."
+    },
+    "CloneProjectResponse": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/Project"
+        },
+        "location": {
+          "$ref": "#/$defs/ProjectLocation"
+        }
+      },
+      "required": [
+        "project",
+        "location"
+      ]
+    },
+    "CancelCloneProjectRequest": {
+      "type": "object",
+      "properties": {
+        "cloneId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cloneId"
+      ],
+      "description": "`projects/cloneCancel`: cancel an in-flight [`CloneProjectRequest`]."
+    },
     "ListBotsRequest": {
       "type": "object",
       "description": "`bots/list`: the Bots, by name."
@@ -14300,6 +14536,45 @@ expression: schema()
         "bot"
       ],
       "description": "`bots/removed`, to clients watching the Bots: the Bot `bot`, by id, was removed, or its\nHost was."
+    },
+    "ProjectCloneProgressNotification": {
+      "type": "object",
+      "properties": {
+        "cloneId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "phase": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "percent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255
+        },
+        "message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "cloneId",
+        "projectId",
+        "hostId",
+        "message"
+      ],
+      "description": "`projects/cloneProgress`: progress update forwarded from the target Host while a\n[`CloneProjectRequest`] is running."
     },
     "HostUnavailable": {
       "type": "object",

@@ -139,6 +139,8 @@ fn schema() -> Value {
         "worktrees/remove" => worktrees::RemoveWorktreeRequest,
         "worktrees/release" => worktrees::ReleaseWorktreeRequest,
         "repos/init" => worktrees::InitRepositoryRequest,
+        "repos/clone" => worktrees::CloneRepositoryRequest,
+        "repos/cloneCancel" => worktrees::CancelCloneRepositoryRequest,
         "credentials/sync" => credentials::SyncCredentialsRequest,
         "dotfiles/plan" => dotfiles::PlanDotfilesRequest,
         "dotfiles/put" => dotfiles::PutDotfilesBlobsRequest,
@@ -180,6 +182,7 @@ fn schema() -> Value {
         "service/toolCall" => tools::ToolCallNotification,
         "service/hostCall" => tools::HostCallNotification,
         "service/toolCallCancelled" => tools::ToolCallCancelledNotification,
+        "repos/cloneProgress" => worktrees::CloneRepositoryProgressNotification,
     };
     // The Dispatcher's API (`docs/specs/wve-175-dispatcher.md`): what a client asks it, on its
     // socket or its WebSocket, and what a Host and a device carried to one ask it before the Host
@@ -210,6 +213,8 @@ fn schema() -> Value {
         "projects/add" => dispatcher::AddProjectRequest,
         "projects/update" => dispatcher::UpdateProjectRequest,
         "projects/remove" => dispatcher::RemoveProjectRequest,
+        "projects/clone" => dispatcher::CloneProjectRequest,
+        "projects/cloneCancel" => dispatcher::CancelCloneProjectRequest,
         "bots/list" => dispatcher::ListBotsRequest,
         "bots/get" => dispatcher::GetBotRequest,
         "bots/add" => dispatcher::AddBotRequest,
@@ -242,6 +247,7 @@ fn schema() -> Value {
         "devices/paired" => devices::DevicePairedNotification,
         "bots/updated" => dispatcher::BotUpdatedNotification,
         "bots/removed" => dispatcher::BotRemovedNotification,
+        "projects/cloneProgress" => dispatcher::ProjectCloneProgressNotification,
     };
     // Why `hosts/open` answered `host_unavailable`, in its data.
     define::<dispatcher::HostUnavailable>(&mut generator, &mut inlined);
@@ -292,6 +298,7 @@ fn schema() -> Value {
                 "authMessage": dispatcher::dispatcher_auth_message("{dispatcherId}", "{deviceId}", "{nonce}"),
                 "features": {
                     "projects": dispatcher::PROJECTS_FEATURE,
+                    "projectsClone": dispatcher::PROJECTS_CLONE_FEATURE,
                     "bots": dispatcher::BOTS_FEATURE,
                     "botsHome": dispatcher::BOTS_HOME_FEATURE,
                     "botsWatch": dispatcher::BOTS_WATCH_FEATURE,
@@ -349,6 +356,7 @@ fn schema() -> Value {
                 "rename": threads::RENAME_FEATURE,
                 "worktrees": worktrees::FEATURE,
                 "reposInit": worktrees::REPOS_INIT_FEATURE,
+                "reposClone": worktrees::REPOS_CLONE_FEATURE,
                 "credentials": credentials::FEATURE,
                 "dotfiles": dotfiles::FEATURE,
                 "queue": queue::FEATURE,

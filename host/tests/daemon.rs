@@ -369,6 +369,7 @@ impl World {
             terminals: None,
             nvim_sockets: None,
             home: None,
+            projects_root: None,
             retired: Vec::new(),
             dispatcher: None,
             ssh: Some(Arc::new(weave_host::remotes::AsWritten)),
@@ -7143,4 +7144,158 @@ async fn an_agent_that_exits_on_session_new_says_why() {
         error.message,
         "dies exited before starting (exit 3): no space left on device"
     );
+}
+
+#[tokio::test]
+async fn repos_clone_clones_with_progress_and_refuses_bad_destinations() {
+    use weave_host_protocol::worktrees::CloneCredential;
+    use weave_host_protocol::worktrees::CloneRepositoryRequest;
+    use weave_host_protocol::worktrees::REPOS_CLONE_FEATURE;
+
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    std::fs::create_dir_all(&home).expect("home");
+
+    // Make a real bare git repository with one commit.
+    let origin = world.dir.path().join("origin.git");
+    let seed = world.dir.path().join("seed");
+    let git_ok = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("git");
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    std::fs::create_dir_all(&origin).expect("origin");
+    git_ok(&origin, &["init", "--bare", "-b", "main"]);
+    std::fs::create_dir_all(&seed).expect("seed");
+    git_ok(&seed, &["init", "-b", "main"]);
+    git_ok(&seed, &["config", "user.name", "Test"]);
+    git_ok(&seed, &["config", "user.email", "test@example.com"]);
+    std::fs::write(seed.join("README.md"), "hello\n").expect("readme");
+    git_ok(&seed, &["add", "README.md"]);
+    git_ok(&seed, &["commit", "-m", "init"]);
+    git_ok(
+        &seed,
+        &["remote", "add", "origin", origin.to_str().expect("utf8")],
+    );
+    git_ok(&seed, &["push", "origin", "main"]);
+
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    config.home = Some(home.clone());
+    config.projects_root = Some(PathBuf::from("~/code"));
+    let daemon = Daemon::new(config);
+    let mut client = world.client(&daemon).await;
+
+    assert!(
+        client
+            .connection
+            .hello()
+            .features
+            .iter()
+            .any(|feature| feature == REPOS_CLONE_FEATURE)
+    );
+    assert_eq!(
+        client.connection.hello().host.projects_root,
+        Some(home.join("code"))
+    );
+
+    let origin_url = format!("file://{}", origin.display());
+    let cloned = client
+        .connection
+        .send(CloneRepositoryRequest {
+            clone_id: Some("cl-1".to_owned()),
+            url: origin_url.clone(),
+            path: PathBuf::from("~/repos/demo"),
+            credential: None,
+        })
+        .await
+        .expect("repos/clone");
+    let expected_path = home.join("repos/demo").canonicalize().expect("canonical");
+    assert_eq!(cloned.path, expected_path);
+    assert_eq!(cloned.branch.as_deref(), Some("main"));
+    assert_eq!(
+        std::fs::read_to_string(expected_path.join("README.md")).expect("cloned readme"),
+        "hello\n"
+    );
+
+    let mut saw_progress = false;
+    while let Ok(event) = client.events.try_recv() {
+        if let HostEvent::CloneProgress(progress) = event
+            && progress.clone_id == "cl-1"
+        {
+            saw_progress = true;
+        }
+    }
+    assert!(saw_progress, "expected repos/cloneProgress notifications");
+
+    // Refuses cloning into a non-empty existing directory.
+    let err = client
+        .connection
+        .send(CloneRepositoryRequest {
+            clone_id: None,
+            url: origin_url.clone(),
+            path: PathBuf::from("~/repos/demo"),
+            credential: None,
+        })
+        .await
+        .expect_err("non-empty dir refused");
+    assert!(err.message.contains("inside the repository") || err.message.contains("isn't empty"));
+
+    // Refuses cloning inside an existing repository.
+    let err = client
+        .connection
+        .send(CloneRepositoryRequest {
+            clone_id: None,
+            url: origin_url.clone(),
+            path: PathBuf::from("~/repos/demo/nested"),
+            credential: None,
+        })
+        .await
+        .expect_err("nested inside repo refused");
+    assert!(err.message.contains("inside the repository"));
+
+    // Refuses credentials over non-https URLs.
+    let err = client
+        .connection
+        .send(CloneRepositoryRequest {
+            clone_id: None,
+            url: origin_url,
+            path: PathBuf::from("~/repos/other"),
+            credential: Some(CloneCredential {
+                username: "x-access-token".to_owned(),
+                password: "secret".to_owned(),
+            }),
+        })
+        .await
+        .expect_err("non-https credential refused");
+    assert!(err.message.contains("https://"));
+
+    // Failed clone cleans up newly created destination.
+    let missing = home.join("repos/does-not-exist");
+    let _ = client
+        .connection
+        .send(CloneRepositoryRequest {
+            clone_id: None,
+            url: format!("file://{}/no-such-repo.git", world.dir.path().display()),
+            path: missing.clone(),
+            credential: None,
+        })
+        .await
+        .expect_err("missing origin fails");
+    assert!(!missing.exists(), "partial clone dir cleaned up");
 }

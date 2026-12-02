@@ -188,6 +188,9 @@ use weave_host_protocol::turns::SteerTurnRequest;
 use weave_host_protocol::turns::SteerTurnResponse;
 use weave_host_protocol::turns::TURN_IDS_FEATURE;
 use weave_host_protocol::websocket::CLOSE_UNAUTHENTICATED;
+use weave_host_protocol::worktrees::CancelCloneRepositoryRequest;
+use weave_host_protocol::worktrees::CloneRepositoryRequest;
+use weave_host_protocol::worktrees::CloneRepositoryResponse;
 use weave_host_protocol::worktrees::CreateWorktreeRequest;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
 use weave_host_protocol::worktrees::FEATURE as WORKTREES_FEATURE;
@@ -196,6 +199,7 @@ use weave_host_protocol::worktrees::InitRepositoryRequest;
 use weave_host_protocol::worktrees::InitRepositoryResponse;
 use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::ListWorktreesResponse;
+use weave_host_protocol::worktrees::REPOS_CLONE_FEATURE;
 use weave_host_protocol::worktrees::REPOS_INIT_FEATURE;
 use weave_host_protocol::worktrees::RESOLVED_REMOTES_FEATURE;
 use weave_host_protocol::worktrees::ReleaseWorktreeRequest;
@@ -511,6 +515,26 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            {
+                let connection = Arc::clone(connection);
+                async move |request: CloneRepositoryRequest,
+                            responder: Responder<CloneRepositoryResponse>,
+                            cx: ConnectionTo<HostClient>| {
+                    let connection = Arc::clone(&connection);
+                    let client = cx.clone();
+                    cx.spawn(async move {
+                        let answer = connection.clone_repository(request, client).await;
+                        responder.respond_with_result(answer)
+                    })
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, cancel_clone_repository),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             answer!(connection, sync_credentials),
             agent_client_protocol::on_receive_request!(),
         )
@@ -810,7 +834,7 @@ async fn handlers(
 /// Hosts for this Host's agents (ADR 0029) need; carrying the person's devices' connections,
 /// which only the Dispatcher the Host joined may ask (ADR 0030); and making a Bot's home, a
 /// repository of its own (`repos/init`, WVE-178).
-const FOR_SERVICES: [&str; 26] = [
+const FOR_SERVICES: [&str; 28] = [
     "host/hello",
     "host/challenge",
     "host/status",
@@ -833,6 +857,8 @@ const FOR_SERVICES: [&str; 26] = [
     "turn/cancel",
     "dispatcher/carry",
     "repos/init",
+    "repos/clone",
+    "repos/cloneCancel",
     "credentials/sync",
     "dotfiles/plan",
     "dotfiles/put",
@@ -1119,6 +1145,7 @@ impl Connection {
                 version: status.version,
                 pid: status.pid,
                 started_at: status.started_at,
+                projects_root: self.shared.projects_root(),
             },
             features: vec![
                 STEER_FEATURE.to_owned(),
@@ -1133,6 +1160,7 @@ impl Connection {
                 SERVICE_TOOLS_FEATURE.to_owned(),
                 WORKTREES_FEATURE.to_owned(),
                 REPOS_INIT_FEATURE.to_owned(),
+                REPOS_CLONE_FEATURE.to_owned(),
                 CREDENTIALS_FEATURE.to_owned(),
                 DOTFILES_FEATURE.to_owned(),
                 RESOLVED_REMOTES_FEATURE.to_owned(),
@@ -1546,6 +1574,44 @@ impl Connection {
     ) -> Result<InitRepositoryResponse, Error> {
         self.hello_info()?;
         repos::init(&self.shared, request).await
+    }
+
+    /// `repos/clone`: clone a git repository onto this Host, forwarding progress to `client`.
+    async fn clone_repository(
+        &self,
+        request: CloneRepositoryRequest,
+        client: ConnectionTo<HostClient>,
+    ) -> Result<CloneRepositoryResponse, Error> {
+        self.hello_info()?;
+        if request.credential.is_some() && !matches!(self.peer, Peer::Joined(_) | Peer::Local) {
+            return Err(Error::new(
+                errors::FORBIDDEN,
+                "only the Dispatcher this Host joined or a local client may supply clone credentials",
+            ));
+        }
+        let cancelled = tokio_util::sync::CancellationToken::new();
+        let watch_cancel = cancelled.clone();
+        let watch_client = client.clone();
+        let watcher = tokio::spawn(async move {
+            watch_client.incoming_closed().await;
+            watch_cancel.cancel();
+        });
+        let result = repos::clone(&self.shared, request, cancelled, move |progress| {
+            let _ = client.send_notification(progress);
+        })
+        .await;
+        watcher.abort();
+        result
+    }
+
+    /// `repos/cloneCancel`: cancel an in-flight `repos/clone` on this Host.
+    async fn cancel_clone_repository(
+        &self,
+        request: CancelCloneRepositoryRequest,
+    ) -> Result<Empty, Error> {
+        self.hello_info()?;
+        self.shared.clones.cancel(&request.clone_id);
+        Ok(Empty {})
     }
 
     /// `sessions/list`: every Session, as the Host reads where each is again, but those whose

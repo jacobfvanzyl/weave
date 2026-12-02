@@ -47,6 +47,10 @@ export type HostSummary = {
   canTerminals?: boolean;
   /** Whether ending a Session there closes what's in it (`sessionsEnd`): the app ends none on a Host from before that. */
   canEndSessions?: boolean;
+  /** Whether it can clone a git repository (`repos_clone`). */
+  canClone?: boolean;
+  /** Configured default parent directory for cloning Projects (`[host] projects_root`), if set. */
+  projectsRoot?: string;
 };
 
 /** Where in a git repository a thread's directory is. */
@@ -261,6 +265,8 @@ export type ProjectSummary = {
   kind?: ProjectKind;
   /** A git Project's repository's remote, by which a clone on another Host may join it. */
   remote?: string;
+  /** The token credential attached for git HTTPS access, when one is configured. */
+  gitCredential?: string;
   /** At most one for each Host: a repository's primary worktree, or a directory. */
   locations: { hostId: string; path: string }[];
 };
@@ -272,6 +278,23 @@ export type ProjectLocation = { hostId: string; path: string; kind: ProjectKind;
 
 /** What `updateProject` changes, in this order and all or none: its name, a Host's location gone, a location added. */
 export type ProjectChange = { name?: string; removeHost?: string; add?: ProjectLocation };
+
+export type CloneProjectProtocol = 'https' | 'ssh';
+
+/** Live progress reported while `projects/clone` runs on a Host (WVE-217). */
+export type CloneProjectProgress = { phase?: string; percent?: number; message: string };
+
+export type CloneProjectInput = {
+  projectId: string;
+  hostId: string;
+  path?: string;
+  protocol?: CloneProjectProtocol;
+  url?: string;
+  cloneId?: string;
+  onProgress?(progress: CloneProjectProgress): void;
+};
+
+export type ClonedProject = { project: ProjectSummary; location: { hostId: string; path: string } };
 
 /** A Session's directory on its Host, as the Host lists it, with or without a layout it keeps. */
 export type KnownSession = {
@@ -419,6 +442,8 @@ export type AppModel = {
   projects?: ProjectSummary[];
   /** The Dispatcher keeps Projects and can be asked now, so the app adds and changes them (WVE-220). */
   canManageProjects?: boolean;
+  /** The Dispatcher supports `projects/clone` (WVE-217). */
+  canCloneProjects?: boolean;
   /** The Sessions the Hosts list: directories something was started in, or a layout was kept for. */
   known?: KnownSession[];
   /** The Session on screen. */
@@ -573,6 +598,10 @@ export type AppActions = ThreadActions & {
   updateProject?(id: string, change: ProjectChange): Promise<ProjectSummary>;
   /** Forgets a Project (`projects/remove`): what's in its directories stays, and so do its Sessions. */
   removeProject?(id: string): Promise<void>;
+  /** Clones a git Project onto a Host that doesn't have it yet (`projects/clone`, WVE-217). */
+  cloneProject?(input: CloneProjectInput): Promise<ClonedProject>;
+  /** Cancels an in-flight `projects/clone` by its `cloneId`. */
+  cancelCloneProject?(cloneId: string): Promise<void>;
   /** Hangs a terminal's program up, which ends it on every device. */
   closeTerminal(id: string): Promise<void>;
   /** Names a terminal on every device, or without a label clears its name. */

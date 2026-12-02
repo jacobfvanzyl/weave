@@ -14,6 +14,7 @@ import { CommandPalette } from '@/components/command-palette';
 import { EndSessionDialog } from '@/components/end-session-dialog';
 import { HostsDialog } from '@/components/hosts-dialog';
 import { type AddProjectTarget, AddProjectDialog } from '@/components/add-project-dialog';
+import { type CloneProjectTarget, CloneProjectDialog } from '@/components/clone-project-dialog';
 import { type NewSessionTarget, NewSessionDialog } from '@/components/new-session-dialog';
 import { PairingScreen } from '@/components/pair-dispatcher';
 import { SessionList } from '@/components/session-list';
@@ -141,17 +142,18 @@ type ShellProps = {
   onOpenHosts(): void;
   onNewSession(target?: NewSessionTarget): void;
   onAddProject(target?: AddProjectTarget): void;
+  onCloneProject(target: CloneProjectTarget): void;
   onEndSession(session: SessionSummary): void;
   /** A Session ended with its last Block (WVE-228): it leaves the screen, unless another has taken it. */
   onSessionEnded(key: string): void;
 };
 
-function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onEndSession, onSessionEnded }: ShellProps) {
+function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const back = () => onOpenSession(undefined);
   const leading = <BackButton count={waiting} onBack={back} />;
   if (!selected) {
     return <SessionList controller={controller} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
-      onOpenHosts={onOpenHosts} onNewSession={onNewSession} onAddProject={onAddProject} onEndSession={onEndSession} />;
+      onOpenHosts={onOpenHosts} onNewSession={onNewSession} onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} />;
   }
   if (bot) {
     return (
@@ -167,7 +169,7 @@ function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFron
   );
 }
 
-function SplitShell({ controller, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onEndSession, onSessionEnded }: ShellProps) {
+function SplitShell({ controller, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const { setOpenMobile } = useSidebar();
   // The toggle is in the list's rail while the list shows, and in the Session's while it doesn't.
   const hidden = useSidebarHidden();
@@ -182,7 +184,7 @@ function SplitShell({ controller, sessions, session, selected, frontTab, onOpenT
           under the pointer and while it drags. Beside nothing, the line is what sets the list apart. */}
       <Sidebar collapsible='offcanvas' className={cn(Boolean(bot || session) && 'group-data-[side=left]:border-r-0')}>
         <SessionList controller={controller} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts} onNewSession={onNewSession}
-          onAddProject={onAddProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
+          onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
           onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={onNewBot}
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
         <SidebarResizeHandle />
@@ -231,6 +233,8 @@ export function AppShell({ controller, pairingOffer }: {
   const [newSession, setNewSession] = useState<NewSessionTarget>();
   // Add Project, and whether New Session asked for it, so opens again with the Project it added.
   const [addProject, setAddProject] = useState<AddProjectTarget & { forSession?: boolean }>();
+  // Clone Project, and whether New Session asked for it, so opens again with the cloned Host selected.
+  const [cloneProject, setCloneProject] = useState<CloneProjectTarget & { forSession?: boolean }>();
   const [palette, setPalette] = useState(false);
   // The Session the person asked to end, until they confirm or don't.
   const [ending, setEnding] = useState<SessionSummary>();
@@ -377,6 +381,7 @@ export function AppShell({ controller, pairingOffer }: {
     onOpenHosts: openHosts,
     onNewSession: (target) => setNewSession(target ?? {}),
     onAddProject: (target) => setAddProject(target ?? {}),
+    onCloneProject: (target) => setCloneProject(target),
     onEndSession: setEnding,
     onSessionEnded: (key) => setSelected((current) => current === key ? undefined : current),
   };
@@ -386,9 +391,13 @@ export function AppShell({ controller, pairingOffer }: {
       <WaitingBanner controller={controller} onOpen={openThread} />
       <HostsDialog controller={controller} open={hostsOpen} onOpenChange={setHostsOpen} offer={pairingOffer} />
       <NewSessionDialog controller={controller} sessions={sessions} target={newSession} onCreated={created} onStarted={started}
-        onAddProject={() => setAddProject({ forSession: true })} onClose={() => setNewSession(undefined)} />
+        onAddProject={() => setAddProject({ forSession: true })}
+        onCloneProject={(target) => setCloneProject({ ...target, forSession: true })}
+        onClose={() => setNewSession(undefined)} />
       <AddProjectDialog controller={controller} target={addProject} onClose={() => setAddProject(undefined)}
         onAdded={(project) => { if (addProject?.forSession) setNewSession({ projectId: project.id }); }} />
+      <CloneProjectDialog controller={controller} target={cloneProject} onClose={() => setCloneProject(undefined)}
+        onCloned={({ project, location }) => { if (cloneProject?.forSession) setNewSession({ projectId: project.id, hostId: location.hostId }); }} />
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
       <CommandPalette open={palette} onOpenChange={setPalette} />

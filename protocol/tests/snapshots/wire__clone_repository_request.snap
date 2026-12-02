@@ -1,0 +1,16 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CloneRepositoryRequest\n{\n    clone_id: Some(\"cl-1\".to_owned()), url:\n    \"https://github.com/jacobfvanzyl/weave.git\".to_owned(), path:\n    PathBuf::from(\"~/repos/weave\"), credential: Some(credential),\n})"
+---
+{
+  "method": "repos/clone",
+  "params": {
+    "cloneId": "cl-1",
+    "url": "https://github.com/jacobfvanzyl/weave.git",
+    "path": "~/repos/weave",
+    "credential": {
+      "username": "x-access-token",
+      "password": "secret-token"
+    }
+  }
+}

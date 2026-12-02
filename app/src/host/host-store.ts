@@ -12,6 +12,8 @@ import type {
   AppActions,
   BotChange,
   BotSummary,
+  CloneProjectInput,
+  CloneProjectProgress,
   ScheduleAction,
   ScheduleSummary,
   CreatedThread,
@@ -372,11 +374,12 @@ const refused = (what: string | undefined, error: unknown) => {
   return new Error(what ? `${what}: ${why}` : why);
 };
 
-const projectSummary = ({ id, name, kind, remote, locations }: Project): ProjectSummary => ({
+const projectSummary = ({ id, name, kind, remote, gitCredential, locations }: Project): ProjectSummary => ({
   id,
   name,
   kind,
   ...(remote ? { remote } : {}),
+  ...(gitCredential ? { gitCredential } : {}),
   locations: (locations ?? []).map(({ hostId, path }) => ({ hostId, path })),
 });
 
@@ -392,6 +395,7 @@ const meta = (value: unknown, ...path: string[]): unknown =>
 export class HostStore {
   readonly #options: HostStoreOptions;
   readonly #routes: Routes;
+  readonly #cloneListeners = new Map<string, (progress: CloneProjectProgress) => void>();
   #dispatcher?: DispatcherEntry;
   /** This computer's own Host, which the device reaches over its socket: only on the Mac. */
   #local?: string;
@@ -658,6 +662,33 @@ export class HostStore {
       this.#projects = this.#projects.filter((project) => project.id !== id);
       this.#changed();
     },
+    cloneProject: async ({ projectId, hostId, path, protocol, url, cloneId, onProgress }: CloneProjectInput) => {
+      const id = cloneId ?? (onProgress ? `app-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` : undefined);
+      if (id && onProgress) this.#cloneListeners.set(id, onProgress);
+      try {
+        const result = await this.#dispatcherApi().request('projects/clone', {
+          project: projectId,
+          host: hostId,
+          ...(id ? { cloneId: id } : {}),
+          ...(path?.trim() ? { path: path.trim() } : {}),
+          ...(protocol ? { protocol } : {}),
+          ...(url?.trim() ? { url: url.trim() } : {}),
+        });
+        const project = this.#projectUpdated(result.project);
+        return { project, location: { hostId: result.location.hostId, path: result.location.path } };
+      } catch (error) {
+        throw refused(undefined, error);
+      } finally {
+        if (id) this.#cloneListeners.delete(id);
+      }
+    },
+    cancelCloneProject: async (cloneId) => {
+      try {
+        await this.#dispatcherApi().request('projects/cloneCancel', { cloneId });
+      } catch {
+        // Ignore if the clone already finished or the connection dropped.
+      }
+    },
     closeTerminal: async (id) => {
       const { connection } = this.#sessionHost();
       try {
@@ -801,6 +832,15 @@ export class HostStore {
         this.#bots?.delete(notification.params.bot);
         this.#changed();
         return;
+      case 'projects/cloneProgress': {
+        const { cloneId, phase, percent, message } = notification.params;
+        this.#cloneListeners.get(cloneId)?.({
+          ...(phase ? { phase } : {}),
+          ...(percent !== undefined && percent !== null ? { percent } : {}),
+          message,
+        });
+        return;
+      }
       default:
         return;
     }
@@ -1056,6 +1096,12 @@ export class HostStore {
   #canManageProjects() {
     const connection = this.#dispatcher?.connection;
     return Boolean(connection && !connection.closed && connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.projects));
+  }
+
+  /** Whether the Dispatcher supports cloning git Projects onto Hosts (`projects_clone`). */
+  #canCloneProjects() {
+    const connection = this.#dispatcher?.connection;
+    return Boolean(connection && !connection.closed && connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.projectsClone));
   }
 
   #dispatcherFailed(dispatcher: DispatcherEntry, error: unknown) {
@@ -2523,6 +2569,8 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktrees) ? { canWorktree: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.terminals) ? { canTerminals: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.sessionsEnd) ? { canEndSessions: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.reposClone) ? { canClone: true } : {}),
+        ...(entry.connection?.hello.host.projectsRoot ? { projectsRoot: entry.connection.hello.host.projectsRoot } : {}),
       });
       agents[hostId] = entry.agents.map(({ id, name }) => ({ id, name }));
       const agentName = (agentId: string) => entry.agents.find(({ id }) => id === agentId)?.name ?? agentId;
@@ -2590,6 +2638,7 @@ export class HostStore {
       agents,
       ...(this.#projects.length > 0 ? { projects: this.#projects } : {}),
       ...(this.#canManageProjects() ? { canManageProjects: true } : {}),
+      ...(this.#canCloneProjects() ? { canCloneProjects: true } : {}),
       known: this.#sessions.known(),
       ...this.#openSession(),
       open,

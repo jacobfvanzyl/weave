@@ -1,0 +1,13 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CloneRepositoryProgressNotification\n{\n    clone_id: \"cl-1\".to_owned(), phase: Some(\"receiving\".to_owned()), percent:\n    Some(42), message: \"Receiving objects: 42% (120/285)\".to_owned(),\n})"
+---
+{
+  "method": "repos/cloneProgress",
+  "params": {
+    "cloneId": "cl-1",
+    "phase": "receiving",
+    "percent": 42,
+    "message": "Receiving objects: 42% (120/285)"
+  }
+}

@@ -320,6 +320,7 @@ pub fn config_with(dir: PathBuf, journals: bool) -> DaemonConfig {
         terminals: None,
         nvim_sockets: None,
         home: Some(dir.join("home")),
+        projects_root: None,
         retired: Vec::new(),
         dispatcher: Some(DispatcherSettings {
             secure_enclave: false,

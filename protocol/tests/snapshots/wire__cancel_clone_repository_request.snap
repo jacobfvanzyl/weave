@@ -1,0 +1,10 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CancelCloneRepositoryRequest { clone_id: \"cl-1\".to_owned(), })"
+---
+{
+  "method": "repos/cloneCancel",
+  "params": {
+    "cloneId": "cl-1"
+  }
+}

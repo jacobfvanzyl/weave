@@ -1,0 +1,25 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&CloneProjectResponse\n{\n    project: Project\n    {\n        id: \"p-0123456789abcdef0123\".to_owned(), name: \"Weave\".to_owned(),\n        kind: ProjectKind::Git, remote:\n        Some(\"github.com/jacobfvanzyl/weave\".to_owned()), git_credential:\n        Some(\"personal-git\".to_owned()), locations: vec![location.clone()],\n        created_at: 1_795_400_000_000, updated_at: 1_795_400_005_000,\n    }, location,\n})"
+---
+{
+  "project": {
+    "id": "p-0123456789abcdef0123",
+    "name": "Weave",
+    "kind": "git",
+    "remote": "github.com/jacobfvanzyl/weave",
+    "gitCredential": "personal-git",
+    "locations": [
+      {
+        "hostId": "GlxtiEVNrCbuXvYsuvFtbA",
+        "path": "/data/home/repos/weave"
+      }
+    ],
+    "createdAt": 1795400000000,
+    "updatedAt": 1795400005000
+  },
+  "location": {
+    "hostId": "GlxtiEVNrCbuXvYsuvFtbA",
+    "path": "/data/home/repos/weave"
+  }
+}

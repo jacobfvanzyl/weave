@@ -219,6 +219,8 @@ pub(crate) struct Shared {
     pub(crate) renew_backoffs: renewer::Backoffs,
     /// Dotfiles git mirror and per-Host sync serialization (ADR 0037).
     pub(crate) dotfiles: dotfiles::Dotfiles,
+    /// In-flight `projects/clone` operations routed to Hosts (WVE-217).
+    pub(crate) project_clones: projects::ProjectClones,
     /// Rung when dotfiles settings change or credentials unlock.
     pub(crate) dotfiles_changed: Notify,
     scheduler: Mutex<Option<JoinHandle<()>>>,
@@ -258,6 +260,7 @@ impl Dispatcher {
             renewing: tokio::sync::Mutex::new(()),
             renew_backoffs: renewer::Backoffs::default(),
             dotfiles: dotfiles::Dotfiles::default(),
+            project_clones: projects::ProjectClones::default(),
             dotfiles_changed: Notify::new(),
             scheduler: Mutex::new(None),
             renewer_task: Mutex::new(None),

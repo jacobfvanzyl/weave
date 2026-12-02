@@ -30,6 +30,9 @@
 //! Tailscale Serve entry of their own until WVE-197, which a Host removes when it starts
 //! ([`serve_entry`]).
 
+// The Host's JSON-RPC builder chains more than 64 request handlers (`client.rs`).
+#![recursion_limit = "256"]
+
 mod admissions;
 mod client;
 mod credentials;
@@ -195,6 +198,9 @@ pub struct DaemonConfig {
     pub nvim_sockets: Option<PathBuf>,
     /// The home directory `~/…` paths between Hosts are under (ADR 0029); `$HOME` when none.
     pub home: Option<PathBuf>,
+    /// Default parent directory for cloning Projects (`[host] projects_root`); read from config
+    /// when none is supplied here.
+    pub projects_root: Option<PathBuf>,
     /// Files earlier Hosts left that this one removes when it starts: a peer Host's
     /// `peers.json` and `host-key.json`, retired with peer Hosts (ADR 0029).
     pub retired: Vec<PathBuf>,
@@ -244,6 +250,7 @@ impl DaemonConfig {
             terminals: None,
             nvim_sockets: None,
             home: None,
+            projects_root: None,
             retired: Vec::new(),
             dispatcher: None,
             ssh: None,
@@ -367,6 +374,8 @@ pub(crate) struct Shared {
     pub(crate) terminals: Option<Arc<terminals::Terminals>>,
     /// Sessions and their layouts (WVE-202).
     pub(crate) sessions: sessions::Sessions,
+    /// In-flight `repos/clone` operations on this Host (WVE-217).
+    pub(crate) clones: repos::Clones,
     /// Held while a report takes up the thread it's for, so that two reports at once don't
     /// take it up twice (`host_tools::tell`).
     pub(crate) taking_up_for_reports: tokio::sync::Mutex<()>,
@@ -476,6 +485,17 @@ impl Shared {
     /// The home directory `~/…` paths between Hosts are under.
     pub(crate) fn home(&self) -> PathBuf {
         self.config.home.clone().unwrap_or_else(client::home)
+    }
+
+    /// Configured default root directory for cloning Projects on this Host, expanded against
+    /// [`Self::home`].
+    pub(crate) fn projects_root(&self) -> Option<PathBuf> {
+        let configured = self.config.projects_root.clone().or_else(|| {
+            self.load_config()
+                .ok()
+                .and_then(|config| config.host.projects_root)
+        })?;
+        repos::expand_home(&configured, &self.home())
     }
 
     pub(crate) fn load_config(&self) -> Result<weave_agents::Config, Error> {
@@ -1358,6 +1378,7 @@ impl Daemon {
                 drain: Mutex::new(None),
                 terminals,
                 sessions: sessions::Sessions::load(config_sessions),
+                clones: repos::Clones::default(),
                 taking_up_for_reports: tokio::sync::Mutex::new(()),
             }),
         }
