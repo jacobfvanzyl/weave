@@ -486,7 +486,17 @@ impl Tui {
         }
         insert_history_lines(&mut self.terminal, &history)?;
         self.note_gap(screen, area, height, history.len());
-        self.terminal.draw(render)
+        self.terminal.draw(render)?;
+        // Once history fills the screen, the hidden cursor waits on the bottom row. Ghostty
+        // pulls rows back from scrollback when the pane grows only with the cursor there, and
+        // never trims the cursor's row when it shrinks, so either way the rows above the screen
+        // are the tail's, as `repaint_tail` takes them to be; elsewhere, a taller pane got blank
+        // rows at the bottom and the repaint drew rows scrollback already had (WVE-261).
+        if self.repaints && self.terminal.viewport_area.bottom() >= screen.height {
+            self.terminal
+                .set_cursor_position(Position::new(0, screen.height.saturating_sub(1)))?;
+        }
+        Ok(())
     }
 
     /// Log, once each time, the viewport ending above the bottom of a screen that history has
