@@ -24,6 +24,8 @@ use std::process::Command;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::palette;
+
 /// How much of the tab the column of terminals takes, beside the TUI.
 const COLUMN_PERCENT: u8 = 40;
 /// The variables `weave terminals attach` needs from the TUI to find the same Host, which a
@@ -301,7 +303,7 @@ impl Rex {
     /// Show `thread` in detail in a floating layer over this pane's tab, focused, running
     /// `weave --resume <thread> --detail`, which closes it on Esc (WVE-261).
     pub fn show_detail(&self, thread: &str) -> Result<(), String> {
-        let mut command = passed_env(&TRANSCRIPT_PASSED);
+        let mut command = pane_env();
         command.push(self.weave.display().to_string());
         command.extend(["--resume", thread, "--detail"].map(str::to_owned));
         let arguments = serde_json::json!({
@@ -338,7 +340,7 @@ impl Rex {
     /// The command the transcript pane runs: this weave on `thread`, with what finds the same
     /// Host and config.
     fn transcript_command(&self, thread: &str) -> Vec<String> {
-        let mut command = passed_env(&TRANSCRIPT_PASSED);
+        let mut command = pane_env();
         command.push(self.weave.display().to_string());
         command.extend(["--resume", thread, "--transcript-for", &self.block].map(str::to_owned));
         if let Some(log) = &self.transcript_log {
@@ -447,6 +449,19 @@ impl Rex {
         }
         write_json(path, &record);
     }
+}
+
+/// `/usr/bin/env` with what a thread's other panes need from this TUI: what finds the same Host
+/// and config, and the terminal's colors, which Rex may not have given a new pane yet.
+fn pane_env() -> Vec<String> {
+    let mut command = passed_env(&TRANSCRIPT_PASSED);
+    if let Some(colors) = palette::current().handed_on() {
+        if command.is_empty() {
+            command.push("/usr/bin/env".to_owned());
+        }
+        command.push(format!("{}={colors}", palette::INHERITED));
+    }
+    command
 }
 
 /// `/usr/bin/env` with those of `names` this process has set, to start a pane's weave with

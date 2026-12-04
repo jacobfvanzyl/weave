@@ -32,6 +32,20 @@ pub struct Palette {
 
 static PALETTE: OnceLock<Palette> = OnceLock::new();
 
+/// The variable a TUI hands the panes it starts in Rex its terminal's colors in, `rrggbb:rrggbb`
+/// (foreground, background): Rex may not yet have given a new pane the person's theme when
+/// weave asks it, and the pane would draw no shaded surfaces (WVE-261).
+pub const INHERITED: &str = "WEAVE_TERMINAL_COLORS";
+
+/// `rrggbb` as a color.
+fn hex_rgb(text: &str) -> Option<Rgb> {
+    if text.len() != 6 || !text.is_ascii() {
+        return None;
+    }
+    let part = |at: usize| u8::from_str_radix(&text[at..at + 2], 16).ok();
+    Some((part(0)?, part(2)?, part(4)?))
+}
+
 /// Record the palette found at startup. Only the first call counts.
 pub fn set(palette: Palette) {
     let _ = PALETTE.set(palette);
@@ -43,6 +57,31 @@ pub fn current() -> Palette {
 }
 
 impl Palette {
+    /// These colors as [`INHERITED`] carries them, when both are known.
+    pub fn handed_on(&self) -> Option<String> {
+        let ((fr, fg, fb), (br, bg, bb)) = (self.fg?, self.bg?);
+        Some(format!("{fr:02x}{fg:02x}{fb:02x}:{br:02x}{bg:02x}{bb:02x}"))
+    }
+
+    /// This palette, with the colors `inherited` names where the terminal didn't say.
+    pub fn or_inherited(self, inherited: Option<&str>) -> Self {
+        if self.fg.is_some() && self.bg.is_some() {
+            return self;
+        }
+        let parsed = inherited.and_then(|value| {
+            let (fg, bg) = value.split_once(':')?;
+            Some((hex_rgb(fg)?, hex_rgb(bg)?))
+        });
+        match parsed {
+            Some((fg, bg)) => Self {
+                fg: Some(fg),
+                bg: Some(bg),
+                ..self
+            },
+            None => self,
+        }
+    }
+
     pub const UNKNOWN: Self = Self {
         fg: None,
         bg: None,
@@ -312,6 +351,31 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn a_pane_takes_the_colors_its_tui_hands_on_only_where_its_terminal_was_silent() {
+        let known = Palette {
+            fg: Some((0xcd, 0xd6, 0xf4)),
+            bg: Some((0x1e, 0x1e, 0x2e)),
+            level: ColorLevel::TrueColor,
+        };
+        let handed = known.handed_on();
+        assert_eq!(handed.as_deref(), Some("cdd6f4:1e1e2e"));
+        let silent = Palette {
+            fg: None,
+            bg: None,
+            level: ColorLevel::TrueColor,
+        };
+        assert_eq!(silent.or_inherited(handed.as_deref()), known);
+        let other = Palette {
+            bg: Some((0, 0, 0)),
+            fg: Some((0xff, 0xff, 0xff)),
+            ..known
+        };
+        assert_eq!(other.or_inherited(handed.as_deref()), other);
+        assert_eq!(silent.or_inherited(Some("nonsense")), silent);
+        assert_eq!(Palette::UNKNOWN.handed_on(), None);
+    }
 
     #[test]
     fn parses_color_replies_in_either_terminator_and_depth() {

@@ -129,7 +129,10 @@ impl Tui {
             questions.extend_from_slice(crate::graphics::QUERY);
         }
         let replies = palette::probe(&questions);
-        let palette = Palette::from_replies(&replies);
+        // A pane Rex hasn't given the person's theme yet doesn't say; the TUI that started it
+        // passes its own colors on.
+        let palette = Palette::from_replies(&replies)
+            .or_inherited(std::env::var(palette::INHERITED).ok().as_deref());
         tracing::info!(?palette, "terminal palette");
         palette::set(palette);
         let graphics = ask.then(|| Graphics::from_replies(&replies)).flatten();
