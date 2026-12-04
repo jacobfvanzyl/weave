@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; superseded by ADR 0038: the app is frozen
 date: 2026-11-13
 ---
 

@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; superseded by ADR 0038 for Sessions, tabs and Blocks, which are Rex's; Projects stay the Dispatcher's
 date: 2026-11-08
 ---
 

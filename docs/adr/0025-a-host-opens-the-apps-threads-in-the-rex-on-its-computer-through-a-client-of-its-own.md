@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; amended by ADR 0038: this client is how weave works with Rex, not something to retire
 date: 2026-11-01
 ---
 
