@@ -92,7 +92,12 @@ impl MessageStream {
     pub fn take_complete(&mut self) -> Vec<DisplayLine> {
         match commit_boundary(&self.source) {
             Some(end) => {
-                let lines = self.render(&self.source[..end]);
+                let mut lines = self.render(&self.source[..end]);
+                // A prompt's block closes with a padding row only once it ends: until then,
+                // the row after its last complete line is the next line's (WVE-261).
+                if self.kind == StreamKind::User {
+                    lines.pop();
+                }
                 self.take_from(lines)
             }
             None => Vec::new(),
@@ -281,6 +286,36 @@ mod tests {
         }
         committed.extend(text(&streamed.finish()));
         assert_eq!(committed, expected);
+    }
+
+    /// A prompt from another client streams into scrollback too: the Rex transcript pane
+    /// shows the composer's prompts this way (WVE-261).
+    #[test]
+    fn every_line_of_a_prompt_is_committed_exactly_once() {
+        for source in [
+            "first\nsecond",
+            "1. Add it for me.\n\nDo I need to reinstall?",
+            "one\ntwo\n\nthree\n",
+            "\n\nafter blank lines",
+        ] {
+            let mut whole = MessageStream::new(StreamKind::User, 40, None);
+            whole.push(source);
+            let expected = text(&whole.finish());
+
+            for pieces in [
+                vec![source.to_owned()],
+                source.chars().map(String::from).collect(),
+            ] {
+                let mut streamed = MessageStream::new(StreamKind::User, 40, None);
+                let mut committed = Vec::new();
+                for piece in pieces {
+                    streamed.push(&piece);
+                    committed.extend(text(&streamed.take_complete()));
+                }
+                committed.extend(text(&streamed.finish()));
+                assert_eq!(committed, expected, "for {source:?}");
+            }
+        }
     }
 
     #[test]
