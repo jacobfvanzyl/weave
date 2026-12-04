@@ -418,6 +418,7 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
             transcript_for: transcript_for.clone(),
             detail: cli.detail,
             resume_token: RESUME_TOKEN.get().cloned().flatten(),
+            log_file: cli.log_file.clone(),
         },
     )
     .await;

@@ -197,6 +197,8 @@ pub struct UiOptions {
     /// The terminal's Program Resume token (`OSC7577_TOKEN`), which the CLI took out of the
     /// environment before anything started (WVE-254).
     pub resume_token: Option<String>,
+    /// Where this TUI logs, beside which a transcript pane logs too.
+    pub log_file: Option<PathBuf>,
 }
 
 /// How the client ended.
@@ -292,6 +294,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         transcript_for,
         detail,
         resume_token,
+        log_file,
     } = ui;
     markdown::set_rendering(rendering);
     links::set_label_only(links::label_only_for(
@@ -348,7 +351,10 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         .iter()
         .any(|feature| feature == TERMINALS_FEATURE);
     // Rex panes run weave, which reaches only this computer's Host, as another client.
-    let here = (detachable && host.is_none()).then(Rex::detect).flatten();
+    let here = (detachable && host.is_none())
+        .then(Rex::detect)
+        .flatten()
+        .map(|rex| rex.with_transcript_log(log_file.as_deref()));
     let part = match (&transcript_for, &here) {
         _ if detail => ThreadPart::Detail,
         (Some(_), _) => ThreadPart::Transcript,

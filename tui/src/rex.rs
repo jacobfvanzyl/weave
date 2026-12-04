@@ -73,6 +73,8 @@ pub struct Rex {
     transcripts: Option<PathBuf>,
     /// What runs in a pane: this weave.
     weave: PathBuf,
+    /// Where the transcript pane logs, when this TUI logs.
+    transcript_log: Option<PathBuf>,
 }
 
 impl Rex {
@@ -91,6 +93,7 @@ impl Rex {
             record: record_location(),
             transcripts: transcripts_location(),
             weave,
+            transcript_log: None,
         })
     }
 
@@ -165,6 +168,23 @@ impl Rex {
             self.save(&panes);
         }
         Ok(panes)
+    }
+
+    /// Have the transcript pane log beside `log`, this TUI's log file: `weave.log` gives
+    /// `weave.transcript.log`.
+    pub fn with_transcript_log(mut self, log: Option<&Path>) -> Self {
+        self.transcript_log = log.map(|log| {
+            let name = match (log.file_stem(), log.extension()) {
+                (Some(stem), Some(extension)) => format!(
+                    "{}.transcript.{}",
+                    stem.to_string_lossy(),
+                    extension.to_string_lossy()
+                ),
+                _ => format!("{}.transcript", log.display()),
+            };
+            log.with_file_name(name)
+        });
+        self
     }
 
     /// The transcript pane this composer placed before a `/reload`, if Rex still has it.
@@ -321,6 +341,9 @@ impl Rex {
         let mut command = passed_env(&TRANSCRIPT_PASSED);
         command.push(self.weave.display().to_string());
         command.extend(["--resume", thread, "--transcript-for", &self.block].map(str::to_owned));
+        if let Some(log) = &self.transcript_log {
+            command.extend(["--log-file".to_owned(), log.display().to_string()]);
+        }
         command
     }
 
@@ -577,6 +600,7 @@ mod tests {
             record: Some(dir.join("rex-panes.json")),
             transcripts: Some(dir.join("rex-transcripts.json")),
             weave: PathBuf::from("/bin/weave"),
+            transcript_log: None,
         }
     }
 
@@ -659,6 +683,18 @@ mod tests {
         assert_eq!(
             rex_in(dir.path(), &[&first.block]).placed_transcript(),
             None
+        );
+    }
+
+    #[test]
+    fn the_transcript_pane_logs_beside_the_composer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rex = rex_in(dir.path(), &[]).with_transcript_log(Some(Path::new("/tmp/weave.log")));
+        rex.show_transcript(None, "t-1", 40, 6).expect("placed");
+        let log = log(dir.path());
+        assert!(
+            log[0].ends_with("--transcript-for block:tui --log-file /tmp/weave.transcript.log"),
+            "{log:?}"
         );
     }
 

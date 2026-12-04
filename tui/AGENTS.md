@@ -49,6 +49,12 @@ gives it back to a `/reload`. Rex acts on it only under a trust rule in the pers
 `rex.set("resume.trust.weave", { command = { "weave", "--resume", rex.match.name } })`. A
 resumed composer places its transcript pane again, replacing one left from before, which Rex
 brings back as a shell.
+The transcript pane marks the first row of each of the person's prompts with OSC 133 `A`
+(`DisplayLine::prompt`), so Rex's prompt jumps (⌘↑, ⌘↓) go between turns; no other part does, as
+a prompt mark ends Rex's `working` program status in its pane. It logs beside the composer's log
+file (`weave.transcript.log` for `--log-file weave.log`), and `Tui::note_gap` logs, once each
+time, the inline viewport ending above the bottom of a screen history has filled: the blank rows
+sometimes left after a turn, not yet reproduced.
 
 In `tui`, rendering follows Codex's look: `tool_call` maps ACP tool kinds onto
 Codex's cells (exec, explored, patch, MCP), `history_cell`, `markdown` and `streaming` the

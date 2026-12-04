@@ -106,6 +106,10 @@ pub struct Tui {
     resume_token: Option<String>,
     /// The thread and directory last reported to resume on.
     resumed: Option<(String, PathBuf)>,
+    /// Inline: history has reached the bottom of the screen, so the viewport belongs there.
+    filled: bool,
+    /// Inline: the viewport ended above the bottom of a filled screen, and that was logged.
+    gap: bool,
     /// The terminal draws images, as it said at startup.
     graphics: Option<Graphics>,
     /// The images weave holds in the terminal, and the ones it should from the next frame.
@@ -164,6 +168,8 @@ impl Tui {
             directory: None,
             resume_token: None,
             resumed: None,
+            filled: false,
+            gap: false,
             graphics,
             images: Images::default(),
             wanted_images: Vec::new(),
@@ -468,7 +474,32 @@ impl Tui {
             })
             .collect();
         insert_history_lines(&mut self.terminal, &history)?;
+        self.note_gap(screen, area, height, history.len());
         self.terminal.draw(render)
+    }
+
+    /// Log, once each time, the viewport ending above the bottom of a screen that history has
+    /// filled: blank rows nothing fills until more output comes, which the Rex transcript pane
+    /// sometimes shows after a turn and no test has reproduced (WVE-261).
+    fn note_gap(&mut self, screen: Size, asked: Rect, height: u16, written: usize) {
+        let viewport = self.terminal.viewport_area;
+        if viewport.bottom() >= screen.height {
+            self.filled = true;
+            self.gap = false;
+            return;
+        }
+        if self.filled && !self.gap {
+            self.gap = true;
+            tracing::info!(
+                ?screen,
+                last_screen = ?self.last_screen,
+                ?asked,
+                ?viewport,
+                height,
+                written,
+                "the inline viewport left blank rows below it"
+            );
+        }
     }
 
     /// Restore the terminal. Inline mode clears the viewport so the shell resumes right after
