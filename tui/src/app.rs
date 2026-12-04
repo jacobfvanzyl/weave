@@ -101,9 +101,11 @@ use crate::links;
 use crate::markdown;
 use crate::markdown::Rendering;
 use crate::rex::PANE_COLUMNS;
+use crate::rex::Pair;
 use crate::rex::Pane;
 use crate::rex::Rex;
 use crate::rex::TranscriptPane;
+use crate::rex::balanced;
 use crate::runs;
 use crate::settings::SettingChange;
 use crate::thread::OpenedThread;
@@ -141,6 +143,10 @@ const PANE_WIDTH_WAIT: Duration = Duration::from_secs(1);
 const PANE_WIDTH_POLL: Duration = Duration::from_millis(20);
 /// How long the Rex transcript pane's width must hold before it replays the thread at it.
 const REFLOW_AFTER: Duration = Duration::from_millis(400);
+/// How long a Rex pane's size must hold before it checks its pair is still together (WVE-262).
+const PAIR_CHECK_AFTER: Duration = Duration::from_millis(150);
+/// The transcript pane's share of the pair, when it's put back before the composer fitted it.
+const TRANSCRIPT_SHARE: f64 = 0.75;
 /// Host events applied per frame before input gets a turn.
 const EVENTS_PER_FRAME: usize = 256;
 
@@ -265,8 +271,14 @@ enum AppEvent {
     Panes(Result<Vec<Pane>, String>),
     /// The transcript pane above this composer, as Rex placed it, or why it couldn't.
     TranscriptPlaced(Result<TranscriptPane, String>),
-    /// Rex sized the composer's pane, or couldn't.
-    ComposerFitted(Result<(), String>),
+    /// Rex sized the composer's pane, leaving the transcript pane this share, or couldn't.
+    ComposerFitted(Result<f64, String>),
+    /// Where the transcript pane is against its composer, or why Rex didn't say.
+    PairChecked(Result<Pair, String>),
+    /// Rex put the transcript pane back above its composer, or couldn't.
+    TranscriptMoved(Result<(), String>),
+    /// Whether Rex still has the transcript pane's composer, when it could say.
+    ComposerChecked(Option<bool>),
     /// A terminal the thread panel started, to show.
     TerminalStarted(Result<Terminal, Error>),
     /// A terminal's screen as text, by its id, or why it couldn't be read.
@@ -457,6 +469,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         part,
         written_width: size.width,
         reflow_at: None,
+        pair_check_at: None,
+        hung_up: false,
         split: here.map(|rex| Split {
             rex,
             composer: transcript_for,
@@ -467,6 +481,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
             height: size.height,
             rows: chat.pane_rows(size.width),
             fitted: None,
+            share: None,
+            checking: false,
             handing: None,
         }),
     };
@@ -496,6 +512,21 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     {
         let rex = split.rex.clone();
         let _ = tokio::task::spawn_blocking(move || rex.close_transcript(&pane)).await;
+    }
+    // And the composer with its transcript pane, when the person closed that (WVE-262): a pane
+    // its composer closed, it had forgotten first.
+    if app.hung_up
+        && app.part == ThreadPart::Transcript
+        && let Some(split) = &app.split
+        && let Some(composer) = split.composer.clone()
+    {
+        let rex = split.rex.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            if rex.kept_as_transcript() {
+                let _ = rex.close_block(&composer);
+            }
+        })
+        .await;
     }
     // A blank thread has nothing to come back to, and one the person is done with
     // (`/exit`, Ctrl+C) opens again from the agent's history, so either closes once nothing
@@ -595,8 +626,49 @@ struct App {
     written_width: u16,
     /// When the transcript pane replays the thread at its new width, once that holds.
     reflow_at: Option<tokio::time::Instant>,
+    /// When a Rex pane whose size changed checks its pair is still together (WVE-262).
+    pair_check_at: Option<tokio::time::Instant>,
+    /// Rex closed this pane (SIGHUP).
+    hung_up: bool,
     /// In Rex, the thread's two panes, as this one sees them.
     split: Option<Split>,
+}
+
+/// SIGHUP, which Rex sends the program in a pane it closes, and which otherwise ends this one
+/// before it can close the thread's other pane (WVE-262).
+struct Hangup {
+    #[cfg(unix)]
+    signal: Option<tokio::signal::unix::Signal>,
+}
+
+impl Hangup {
+    fn listen(wanted: bool) -> Self {
+        #[cfg(unix)]
+        {
+            use tokio::signal::unix::SignalKind;
+            let signal = wanted
+                .then(|| tokio::signal::unix::signal(SignalKind::hangup()).ok())
+                .flatten();
+            Self { signal }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = wanted;
+            Self {}
+        }
+    }
+
+    /// The next hangup; never, when not listening.
+    async fn recv(&mut self) {
+        #[cfg(unix)]
+        if let Some(signal) = &mut self.signal {
+            if signal.recv().await.is_some() {
+                return;
+            }
+            self.signal = None;
+        }
+        std::future::pending::<()>().await;
+    }
 }
 
 /// A thread shown as two Rex panes (WVE-258), from either of them.
@@ -619,6 +691,10 @@ struct Split {
     rows: u16,
     /// The rows last asked of Rex for the composer's pane.
     fitted: Option<u16>,
+    /// The transcript pane's share of the pair, as the composer last set it.
+    share: Option<f64>,
+    /// Rex is being asked where the other pane is.
+    checking: bool,
     /// What the transcript pane hands its composer, in order, to the thread that does it.
     handing: Option<std::sync::mpsc::Sender<Option<String>>>,
 }
@@ -641,6 +717,12 @@ impl App {
         }
         let mut frames = tokio::time::interval(FRAME_INTERVAL);
         frames.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        // Closing either of a thread's Rex panes ends its program with SIGHUP, and closes the
+        // other too (WVE-262).
+        let mut hangup = Hangup::listen(matches!(
+            self.part,
+            ThreadPart::Composer | ThreadPart::Transcript
+        ));
         if self.execute(tui, chat, startup) {
             return Ok(());
         }
@@ -684,6 +766,9 @@ impl App {
                             // replays the thread at it, as a pane just opened does (WVE-261).
                             self.reflow_at = (width != self.written_width)
                                 .then(|| tokio::time::Instant::now() + REFLOW_AFTER);
+                            // A pane that moved changed size, as does one whose composer
+                            // went: check it still has one.
+                            self.check_pair_soon();
                         }
                         Vec::new()
                     }
@@ -720,6 +805,19 @@ impl App {
                 },
                 _ = frames.tick(), if chat.is_animating() => {
                     chat.tick(Instant::now());
+                    Vec::new()
+                }
+                () = hangup.recv() => {
+                    // The terminal went, as when Rex stops: what a resume brings back.
+                    self.hung_up = true;
+                    self.terminal_lost = true;
+                    vec![AppCommand::Quit]
+                }
+                () = tokio::time::sleep_until(
+                    self.pair_check_at.unwrap_or_else(tokio::time::Instant::now)
+                ), if self.pair_check_at.is_some() => {
+                    self.pair_check_at = None;
+                    self.check_pair();
                     Vec::new()
                 }
                 () = tokio::time::sleep_until(
@@ -1184,9 +1282,17 @@ impl App {
             return Ok(());
         };
         let size = tui.size()?;
+        // A pane moved, swapped, rebalanced or left alone by its transcript pane changes size.
+        let resized = (split.width, split.height) != (size.width, size.height);
         split.width = size.width;
         split.height = size.height;
         split.rows = chat.pane_rows(size.width);
+        if resized {
+            self.check_pair_soon();
+        }
+        let Some(split) = &mut self.split else {
+            return Ok(());
+        };
         let Some(pane) = split.transcript.clone() else {
             return Ok(());
         };
@@ -1202,6 +1308,88 @@ impl App {
             AppEvent::ComposerFitted(fitted.unwrap_or_else(|error| Err(error.to_string())))
         });
         Ok(())
+    }
+
+    /// Check the thread's two Rex panes are still together once this one's size holds.
+    fn check_pair_soon(&mut self) {
+        if self.split.is_some()
+            && matches!(self.part, ThreadPart::Composer | ThreadPart::Transcript)
+        {
+            self.pair_check_at = Some(tokio::time::Instant::now() + PAIR_CHECK_AFTER);
+        }
+    }
+
+    /// Ask Rex where the other pane is: the composer about its transcript pane, and the
+    /// transcript pane whether its composer is still there.
+    fn check_pair(&mut self) {
+        let part = self.part;
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        if split.checking || split.placing {
+            return;
+        }
+        let rex = split.rex.clone();
+        match part {
+            ThreadPart::Composer => {
+                let Some(pane) = split.transcript.clone() else {
+                    return;
+                };
+                split.checking = true;
+                self.spawn(async move {
+                    let pair = tokio::task::spawn_blocking(move || rex.pair(&pane)).await;
+                    AppEvent::PairChecked(pair.unwrap_or_else(|error| Err(error.to_string())))
+                });
+            }
+            ThreadPart::Transcript => {
+                let Some(composer) = split.composer.clone() else {
+                    return;
+                };
+                split.checking = true;
+                self.spawn(async move {
+                    let alive = tokio::task::spawn_blocking(move || rex.has_block(&composer)).await;
+                    AppEvent::ComposerChecked(alive.ok().flatten())
+                });
+            }
+            ThreadPart::Whole | ThreadPart::Detail => {}
+        }
+    }
+
+    /// Keep the pair together (WVE-262): put a transcript pane that moved, or was left behind
+    /// when its composer moved, back above it; place one that's gone again; and after Balance
+    /// Splits evened them, fit the composer again. A border the person moved stays.
+    fn pair_checked(&mut self, pair: Result<Pair, String>) {
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        split.checking = false;
+        let Some(pane) = split.transcript.clone() else {
+            return;
+        };
+        match pair {
+            Ok(Pair::Together(share)) => {
+                if balanced(share) && split.share.is_some_and(|set| !balanced(set)) {
+                    split.fitted = None;
+                }
+            }
+            Ok(Pair::Apart) => {
+                let rex = split.rex.clone();
+                let share = split.share.unwrap_or(TRANSCRIPT_SHARE);
+                self.spawn(async move {
+                    let moved =
+                        tokio::task::spawn_blocking(move || rex.bring_above(&pane, share)).await;
+                    AppEvent::TranscriptMoved(moved.unwrap_or_else(|error| Err(error.to_string())))
+                });
+            }
+            Ok(Pair::Gone) => {
+                tracing::info!("the transcript pane is gone, so it's placed again");
+                split.transcript = None;
+                split.share = None;
+                self.show_transcript(None);
+            }
+            Ok(Pair::Unplaced) => {}
+            Err(error) => tracing::debug!(%error, "couldn't see where the transcript pane is"),
+        }
     }
 
     /// Show the thread in detail over its Rex panes (WVE-261).
@@ -1429,8 +1617,38 @@ impl App {
                 Vec::new()
             }
             AppEvent::ComposerFitted(fitted) => {
-                if let Err(error) = fitted {
-                    tracing::debug!(%error, "couldn't size the composer's pane");
+                match fitted {
+                    Ok(share) => {
+                        if let Some(split) = &mut self.split {
+                            split.share = Some(share);
+                        }
+                    }
+                    Err(error) => tracing::debug!(%error, "couldn't size the composer's pane"),
+                }
+                Vec::new()
+            }
+            AppEvent::PairChecked(pair) => {
+                self.pair_checked(pair);
+                Vec::new()
+            }
+            AppEvent::TranscriptMoved(moved) => {
+                if let Err(error) = moved {
+                    tracing::warn!(%error, "couldn't put the transcript pane back");
+                }
+                // Fitted again for where the pair is now.
+                if let Some(split) = &mut self.split {
+                    split.fitted = None;
+                }
+                Vec::new()
+            }
+            AppEvent::ComposerChecked(alive) => {
+                if let Some(split) = &mut self.split {
+                    split.checking = false;
+                }
+                // Its composer ended without closing it, as a crash does.
+                if alive == Some(false) {
+                    tracing::info!("the transcript pane's composer is gone");
+                    return vec![AppCommand::Quit];
                 }
                 Vec::new()
             }

@@ -14,7 +14,9 @@
 //! writes the thread into Rex's own scrollback, which Rex scrolls smoothly while the composer
 //! stays in view. The composer keeps its transcript pane in
 //! `$XDG_STATE_HOME/weave/rex-transcripts.json`, as it keeps terminal panes, and sizes its own
-//! pane to what it shows.
+//! pane to what it shows. Rex can't group panes, so the composer keeps the two together
+//! (WVE-262): it puts its transcript pane back above itself when either moves, and closing
+//! either closes both.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -221,8 +223,7 @@ impl Rex {
             return Ok(pane.clone());
         }
         if let Some(pane) = current {
-            // A pane already gone is closed as well.
-            let _ = self.rex(&["block", "close", "-s", &self.session, &pane.block]);
+            self.close_transcript(pane);
         }
         let ratio = transcript_percent(height, rows).to_string();
         let mut args: Vec<String> = [
@@ -258,15 +259,76 @@ impl Rex {
         Ok(pane)
     }
 
-    /// Close the transcript pane, which ends the weave in it.
+    /// Close the transcript pane, which ends the weave in it. It's forgotten first, so the pane
+    /// knows its composer closed it rather than the person (`kept_as_transcript`), and kept if
+    /// Rex couldn't close it, as when Rex itself is stopping, so the composer finds it again.
     pub fn close_transcript(&self, pane: &TranscriptPane) {
-        let _ = self.rex(&["block", "close", "-s", &self.session, &pane.block]);
         self.save_transcript(None);
+        // A pane already gone is closed as well.
+        if self.close_block(&pane.block).is_err() {
+            self.save_transcript(Some(pane));
+        }
+    }
+
+    /// Whether a composer still keeps this pane as its transcript pane: one that closes it
+    /// forgets it first, so a pane closed while kept was closed by the person (WVE-262).
+    pub fn kept_as_transcript(&self) -> bool {
+        self.transcripts.as_deref().is_some_and(|path| {
+            read_transcripts(path)
+                .values()
+                .any(|pane| pane.block == self.block)
+        })
+    }
+
+    /// Close another of the session's blocks, which ends its program with SIGHUP. The block
+    /// names its session, as this pane's own may already be closed.
+    pub fn close_block(&self, block: &str) -> Result<(), String> {
+        self.rex(&["block", "close", "-s", block, block]).map(drop)
+    }
+
+    /// Whether Rex still has `block`, when it can say.
+    pub fn has_block(&self, block: &str) -> Option<bool> {
+        self.blocks()
+            .ok()
+            .map(|blocks| blocks.iter().any(|known| known == block))
+    }
+
+    /// Where the transcript pane is, against this composer (WVE-262).
+    pub fn pair(&self, pane: &TranscriptPane) -> Result<Pair, String> {
+        let output = self.rex(&["api", "call", "-s", &self.session, "session.view", "{}"])?;
+        let view: View = serde_json::from_str(&output).map_err(|error| error.to_string())?;
+        Ok(match pair_in(&view, &pane.block, &self.block) {
+            // Out of every layout, but still running: detached, and placed again by a move.
+            Pair::Gone if self.has_block(&pane.block) != Some(false) => Pair::Apart,
+            pair => pair,
+        })
+    }
+
+    /// Put the transcript pane back directly above this composer, where it moved from or
+    /// wherever it went, the pane above taking `ratio` of the two.
+    pub fn bring_above(&self, pane: &TranscriptPane, ratio: f64) -> Result<(), String> {
+        let arguments = serde_json::json!({
+            "block_id": pane.block,
+            "anchor_block_id": self.block,
+            "direction": "vertical",
+            "side": "before",
+            "ratio": ratio.clamp(0.01, 0.99),
+        });
+        self.rex(&[
+            "api",
+            "call",
+            "-s",
+            &self.session,
+            "session.move_block",
+            &arguments.to_string(),
+        ])
+        .map(drop)
     }
 
     /// Give this TUI's pane `rows` rows, taken from or given to the transcript pane above it:
-    /// at most two thirds of the two, and never the transcript pane's last few.
-    pub fn fit(&self, pane: &TranscriptPane, height: u16, rows: u16) -> Result<(), String> {
+    /// at most two thirds of the two, and never the transcript pane's last few. Returns the
+    /// share of the two it left the pane above.
+    pub fn fit(&self, pane: &TranscriptPane, height: u16, rows: u16) -> Result<f64, String> {
         let output = self.rex(&[
             "block",
             "call",
@@ -281,19 +343,19 @@ impl Rex {
             .rows;
         let total = above.saturating_add(height);
         if total == 0 {
-            return Ok(());
+            return Err("Rex gave the panes no rows".to_owned());
         }
         let most = (total / 3 * 2)
             .max(COMPOSER_CAP_FLOOR)
             .min(total.saturating_sub(TRANSCRIPT_MIN_ROWS));
         let rows = rows.min(most).max(1);
-        let ratio = f64::from(total - rows) / f64::from(total);
+        let ratio = (f64::from(total - rows) / f64::from(total)).clamp(0.01, 0.99);
         // `rex api call -s` fills in the session's id.
         let arguments = serde_json::json!({
             "before_block_id": pane.block,
             "after_block_id": self.block,
             "direction": "vertical",
-            "ratio": ratio.clamp(0.01, 0.99),
+            "ratio": ratio,
         });
         self.rex(&[
             "api",
@@ -303,7 +365,7 @@ impl Rex {
             "session.resize_pane",
             &arguments.to_string(),
         ])
-        .map(drop)
+        .map(|_| ratio)
     }
 
     /// Show `thread` in detail in a floating layer over this pane's tab, focused, running
@@ -521,6 +583,110 @@ struct Split {
     block_ids: Vec<String>,
 }
 
+/// Where a composer's transcript pane is (WVE-262).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pair {
+    /// Directly above the composer, taking this share of their split.
+    Together(f64),
+    /// Somewhere else, or detached from every window.
+    Apart,
+    /// Rex no longer has it.
+    Gone,
+    /// The composer isn't in any window's layout, as while it's detached: left alone.
+    Unplaced,
+}
+
+/// A split ratio Balance Splits leaves: an even split, which the composer never asks for.
+pub fn balanced(ratio: f64) -> bool {
+    (ratio - 0.5).abs() < 1e-6
+}
+
+/// Where `transcript` is against `composer` in a session's view.
+fn pair_in(view: &View, transcript: &str, composer: &str) -> Pair {
+    let layouts: Vec<&Node> = view
+        .windows
+        .iter()
+        .flatten()
+        .flat_map(|window| window.layers.iter().flatten())
+        .filter_map(|layer| layer.layout.as_ref())
+        .collect();
+    let Some(home) = layouts.iter().find(|layout| layout.holds(composer)) else {
+        return Pair::Unplaced;
+    };
+    if let Some(split) = home.parent_of(composer)
+        && split.direction == "vertical"
+        && split.before.block_id.as_deref() == Some(transcript)
+        && split.after.block_id.as_deref() == Some(composer)
+    {
+        return Pair::Together(split.ratio);
+    }
+    if layouts.iter().any(|layout| layout.holds(transcript)) {
+        Pair::Apart
+    } else {
+        Pair::Gone
+    }
+}
+
+/// A session's windows, as `session.view` gives them.
+#[derive(Deserialize)]
+struct View {
+    #[serde(default)]
+    windows: Option<Vec<Window>>,
+}
+
+#[derive(Deserialize)]
+struct Window {
+    #[serde(default)]
+    layers: Option<Vec<Layer>>,
+}
+
+#[derive(Deserialize)]
+struct Layer {
+    #[serde(default)]
+    layout: Option<Node>,
+}
+
+/// A layout: a block, or a split of two layouts.
+#[derive(Deserialize)]
+struct Node {
+    #[serde(default)]
+    block_id: Option<String>,
+    #[serde(default)]
+    split: Option<Box<Division>>,
+}
+
+#[derive(Deserialize)]
+struct Division {
+    direction: String,
+    ratio: f64,
+    before: Node,
+    after: Node,
+}
+
+impl Node {
+    fn holds(&self, block: &str) -> bool {
+        self.block_id.as_deref() == Some(block)
+            || self
+                .split
+                .as_ref()
+                .is_some_and(|split| split.before.holds(block) || split.after.holds(block))
+    }
+
+    /// The split `block` is one side of.
+    fn parent_of(&self, block: &str) -> Option<&Division> {
+        let split = self.split.as_deref()?;
+        if split.before.block_id.as_deref() == Some(block)
+            || split.after.block_id.as_deref() == Some(block)
+        {
+            return Some(split);
+        }
+        split
+            .before
+            .parent_of(block)
+            .or_else(|| split.after.parent_of(block))
+    }
+}
+
 #[derive(Deserialize)]
 struct Size {
     rows: u16,
@@ -601,13 +767,16 @@ mod tests {
             .map(|block| format!(r#"{{"block_id": "{block}"}}"#))
             .collect();
         let script = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$2 $3\" in\n  \
-             'block ls') echo '{{\"blocks\": [{listed}]}}' ;;\n  \
-             'split -s') echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n  \
-             'block call') echo '{{\"rows\": 30}}' ;;\n\
+            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$*\" in\n  \
+             *' block ls '*) echo '{{\"blocks\": [{listed}]}}' ;;\n  \
+             *' split -s '*) echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n  \
+             *' block call '*) echo '{{\"rows\": 30}}' ;;\n  \
+             *' block close '*block:stuck) exit 1 ;;\n  \
+             *' session.view '*) cat '{view}' ;;\n\
              esac\n",
             log = dir.join("log").display(),
             listed = listed.join(", "),
+            view = dir.join("view.json").display(),
         );
         std::fs::write(&rex, script).expect("rex");
         #[cfg(unix)]
@@ -700,7 +869,10 @@ mod tests {
         );
         assert_eq!(
             log[1],
-            format!("--autostart=false block close -s session:s {}", first.block)
+            format!(
+                "--autostart=false block close -s {block} {block}",
+                block = first.block
+            )
         );
         assert_eq!(log.len(), 3, "{log:?}");
 
@@ -777,6 +949,168 @@ mod tests {
         assert!(
             command.ends_with(&["/bin/weave", "--resume", "t-1", "--detail"]),
             "{command:?}"
+        );
+    }
+
+    /// A session's view with `layout` as its one window's tiled layout, as Rex gives it.
+    fn view(layout: serde_json::Value) -> String {
+        serde_json::json!({
+            "session_id": "session:s",
+            "revision": 7,
+            "windows": [{
+                "window_id": "window:w",
+                "layers": [{ "layer_id": "layer:l", "kind": "tiled", "layout": layout }],
+            }],
+        })
+        .to_string()
+    }
+
+    fn block(id: &str) -> serde_json::Value {
+        serde_json::json!({ "rect": [0, 0, 1, 1], "block_id": id })
+    }
+
+    fn split(
+        direction: &str,
+        ratio: f64,
+        before: serde_json::Value,
+        after: serde_json::Value,
+    ) -> serde_json::Value {
+        serde_json::json!({
+            "rect": [0, 0, 1, 1],
+            "split": { "split_id": "split:x", "direction": direction, "ratio": ratio, "before": before, "after": after },
+        })
+    }
+
+    fn pair_of(view: &str) -> Pair {
+        let view: View = serde_json::from_str(view).expect("view");
+        pair_in(&view, "block:above", "block:tui")
+    }
+
+    #[test]
+    fn the_composer_sees_whether_its_transcript_pane_is_still_directly_above_it() {
+        let together = split("vertical", 0.7, block("block:above"), block("block:tui"));
+        assert_eq!(pair_of(&view(together.clone())), Pair::Together(0.7));
+        // A pane beside the pair leaves it together.
+        assert_eq!(
+            pair_of(&view(split(
+                "horizontal",
+                0.5,
+                together,
+                block("block:shell")
+            ))),
+            Pair::Together(0.7)
+        );
+        // The composer moved under another pane, leaving its transcript pane behind.
+        assert_eq!(
+            pair_of(&view(split(
+                "vertical",
+                0.7,
+                block("block:above"),
+                split("vertical", 0.5, block("block:shell"), block("block:tui")),
+            ))),
+            Pair::Apart
+        );
+        // Beside it, or below it, isn't above it.
+        assert_eq!(
+            pair_of(&view(split(
+                "horizontal",
+                0.5,
+                block("block:above"),
+                block("block:tui")
+            ))),
+            Pair::Apart
+        );
+        assert_eq!(
+            pair_of(&view(split(
+                "vertical",
+                0.5,
+                block("block:tui"),
+                block("block:above")
+            ))),
+            Pair::Apart
+        );
+        // Closed, or in no window.
+        assert_eq!(
+            pair_of(&view(split(
+                "vertical",
+                0.5,
+                block("block:shell"),
+                block("block:tui")
+            ))),
+            Pair::Gone
+        );
+        assert_eq!(pair_of(&view(block("block:shell"))), Pair::Unplaced);
+        assert_eq!(pair_of(r#"{"windows": null}"#), Pair::Unplaced);
+        assert!(balanced(0.5));
+        assert!(!balanced(0.7));
+    }
+
+    #[test]
+    fn a_transcript_pane_moved_away_is_put_back_above_its_composer() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pane = TranscriptPane {
+            thread: "t-1".to_owned(),
+            block: "block:above".to_owned(),
+        };
+        std::fs::write(
+            dir.path().join("view.json"),
+            view(split(
+                "horizontal",
+                0.5,
+                block("block:tui"),
+                block("block:shell"),
+            )),
+        )
+        .expect("view");
+        // Detached, it's in no window, but Rex still has it.
+        assert_eq!(
+            rex_in(dir.path(), &["block:above"]).pair(&pane),
+            Ok(Pair::Apart)
+        );
+        assert_eq!(rex_in(dir.path(), &[]).pair(&pane), Ok(Pair::Gone));
+
+        rex_in(dir.path(), &[])
+            .bring_above(&pane, 0.8)
+            .expect("moved");
+        let log = log(dir.path());
+        assert_eq!(
+            log.last().map(String::as_str),
+            Some(
+                "--autostart=false api call -s session:s session.move_block \
+                 {\"block_id\":\"block:above\",\"anchor_block_id\":\"block:tui\",\
+                 \"direction\":\"vertical\",\"side\":\"before\",\"ratio\":0.8}"
+            ),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_closed_transcript_pane_is_forgotten_first_so_it_knows_who_closed_it() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let composer = rex_in(dir.path(), &[]);
+        let placed = composer
+            .show_transcript(None, "t-1", 100, 40, 6)
+            .expect("placed");
+        // The pane itself, in its own block.
+        let transcript = Rex {
+            block: placed.block.clone(),
+            ..rex_in(dir.path(), &[])
+        };
+        // Kept: the person closing it closes its composer too.
+        assert!(transcript.kept_as_transcript());
+        composer.close_transcript(&placed);
+        assert!(!transcript.kept_as_transcript());
+
+        // Kept if Rex couldn't close it, so the composer finds it again.
+        let stuck = TranscriptPane {
+            thread: "t-1".to_owned(),
+            block: "block:stuck".to_owned(),
+        };
+        composer.save_transcript(Some(&stuck));
+        composer.close_transcript(&stuck);
+        assert_eq!(
+            read_transcripts(&dir.path().join("rex-transcripts.json")).get("session:s/block:tui"),
+            Some(&stuck)
         );
     }
 

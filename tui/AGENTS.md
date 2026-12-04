@@ -35,7 +35,17 @@ it shows, pasted images and the Vim composer's most rows included, with a row ke
 status (`ChatWidget::pane_rows`, `App::fit_composer`, `session.resize_pane`), at most two thirds of
 the split (`Rex::fit`), asking once per size; the transcript pane
 hands what's typed in it, and focus, to the composer, reports no program status, and quits when
-the thread closes. The transcript pane folds work as the fullscreen transcript does, and
+the thread closes. The two act as one pane (WVE-262), since Rex can't group panes. Closing
+either closes both: Rex ends a closed pane's program with SIGHUP, a second before killing it,
+and the composer quits as when its terminal goes (`Hangup`), closing its transcript pane and
+leaving the thread open; the transcript pane closes its composer unless the composer closed it,
+which forgets it first (`Rex::close_transcript`, `Rex::kept_as_transcript`). Rex reports a move
+only as a new view, but a pane that moves changes size, so once a pane's size holds
+(`PAIR_CHECK_AFTER`) the composer reads the session's view (`Rex::pair`): it puts a transcript
+pane that isn't directly above it back there (`Rex::bring_above`, `session.move_block`, across
+tabs too), places a gone one again, and fits itself again after Balance Splits, which leaves the
+split at exactly one half, a ratio it never sets, while a border the person drags stays. The
+transcript pane quits if its composer's block is gone. The transcript pane folds work as the fullscreen transcript does, and
 writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,
 WVE-261); while the run is the turn's activity, the pane draws nothing of it, and the
 composer's status line ends with the step its row would show (`ChatWidget::composer_step`),
