@@ -43,6 +43,9 @@ const TRANSCRIPT_PASSED: [&str; 4] = [
 const DETAIL_BOUNDS: [f64; 4] = [0.03, 0.03, 0.94, 0.94];
 /// The fewest rows the transcript pane keeps when the composer grows.
 const TRANSCRIPT_MIN_ROWS: u16 = 5;
+/// The composer's pane takes at most two thirds of the split, as the fullscreen TUI's bottom
+/// pane takes of its screen, but may always take this many rows.
+const COMPOSER_CAP_FLOOR: u16 = 8;
 
 /// The transcript pane above a composer, and the thread it shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -233,8 +236,8 @@ impl Rex {
         self.save_transcript(None);
     }
 
-    /// Give this TUI's pane `rows` rows, taken from or given to the transcript pane above it,
-    /// which keeps at least a few.
+    /// Give this TUI's pane `rows` rows, taken from or given to the transcript pane above it:
+    /// at most two thirds of the two, and never the transcript pane's last few.
     pub fn fit(&self, pane: &TranscriptPane, height: u16, rows: u16) -> Result<(), String> {
         let output = self.rex(&[
             "block",
@@ -252,7 +255,10 @@ impl Rex {
         if total == 0 {
             return Ok(());
         }
-        let rows = rows.min(total.saturating_sub(TRANSCRIPT_MIN_ROWS)).max(1);
+        let most = (total / 3 * 2)
+            .max(COMPOSER_CAP_FLOOR)
+            .min(total.saturating_sub(TRANSCRIPT_MIN_ROWS));
+        let rows = rows.min(most).max(1);
         let ratio = f64::from(total - rows) / f64::from(total);
         // `rex api call -s` fills in the session's id.
         let arguments = serde_json::json!({
@@ -666,7 +672,7 @@ mod tests {
         };
         // Rex says the pane above has 30 rows, so the split has 40 and the composer wants 20.
         rex.fit(&pane, 10, 20).expect("fitted");
-        // It never takes the transcript pane's last few rows.
+        // It takes no more than two thirds of the split.
         rex.fit(&pane, 10, 39).expect("fitted");
         let log = log(dir.path());
         assert_eq!(
@@ -675,7 +681,7 @@ mod tests {
              {\"before_block_id\":\"block:above\",\"after_block_id\":\"block:tui\",\
              \"direction\":\"vertical\",\"ratio\":0.5}"
         );
-        assert!(log[3].ends_with(r#""ratio":0.125}"#), "{log:?}");
+        assert!(log[3].ends_with(r#""ratio":0.35}"#), "{log:?}");
         assert_eq!(transcript_percent(40, 6), 85);
         assert_eq!(transcript_percent(4, 6), 1);
     }

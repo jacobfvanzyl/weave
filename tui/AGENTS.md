@@ -22,13 +22,16 @@ Cards and run rows share a fill fainter than a prompt's (`style::work_row`); a c
 with finished history in native terminal scrollback. Both modes must keep working.
 In a Rex pane, on this computer's shared Host, a thread is two panes instead (WVE-258,
 `[tui] split_in_rex`, default true; `ChatWidget`'s `ThreadPart`): the TUI started keeps the
-composer, status line and what takes the composer's place, with no history, and once a thread is
+composer, status line and what takes the composer's place, with no history, on the alternate
+screen and drawn from the bottom (`ChatWidget::render`), and once a thread is
 open places a transcript pane above itself (`rex.rs`, recorded in
 `$XDG_STATE_HOME/weave/rex-transcripts.json`), `weave --resume <id> --transcript-for <block>`,
 which writes the thread into Rex's own scrollback, inline, and draws only the live output. Rex
 scrolls that smoothly while the composer stays put. The composer replaces the pane when it
 changes threads, keeps it over a `/reload`, closes it on quitting, and sizes its own pane to what
-it shows (`App::fit_composer`, `session.resize_pane`), asking once per size; the transcript pane
+it shows, pasted images and the Vim composer's most rows included, with a row kept for the turn's
+status (`ChatWidget::pane_rows`, `App::fit_composer`, `session.resize_pane`), at most two thirds of
+the split (`Rex::fit`), asking once per size; the transcript pane
 hands what's typed in it, and focus, to the composer, reports no program status, and quits when
 the thread closes. The transcript pane folds work as the fullscreen transcript does, live,
 and writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,

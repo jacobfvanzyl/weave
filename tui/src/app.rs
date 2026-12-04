@@ -356,11 +356,12 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         .clone()
         .filter(|_| has_terminals && matches!(part, ThreadPart::Whole | ThreadPart::Composer));
     let elsewhere = host.is_some();
-    // Each pane of a split thread is inline: the transcript's history goes to Rex's scrollback.
+    // The transcript pane is inline, its history in Rex's scrollback; the composer has its
+    // pane to itself, on the alternate screen; the details are inline mode's pager.
     let screen = match part {
         ThreadPart::Whole => screen,
-        // The details are inline mode's pager.
-        ThreadPart::Transcript | ThreadPart::Composer | ThreadPart::Detail => ScreenMode::Inline,
+        ThreadPart::Composer => ScreenMode::Fullscreen,
+        ThreadPart::Transcript | ThreadPart::Detail => ScreenMode::Inline,
     };
     let mut tui = Tui::init(screen, images)?;
     let size = tui.size()?;
@@ -381,7 +382,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         .with_host(host)
         .with_thumbnails(tui.shows_images());
     chat.set_size(size.width, size.height);
-    if screen == ScreenMode::Fullscreen {
+    // The composer's pane draws no transcript.
+    if screen == ScreenMode::Fullscreen && part == ThreadPart::Whole {
         chat = chat.fullscreen();
     }
     let mut app = App {
@@ -423,7 +425,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
             wanted: None,
             placing: false,
             height: size.height,
-            rows: COMPOSER_ROWS,
+            rows: chat.pane_rows(size.width),
             fitted: None,
             handing: None,
         }),
@@ -541,10 +543,6 @@ struct App {
     /// In Rex, the thread's two panes, as this one sees them.
     split: Option<Split>,
 }
-
-/// The fewest rows the composer's pane keeps: the composer, the footer and a status row, so
-/// that a turn starting or ending doesn't move the border.
-const COMPOSER_ROWS: u16 = 6;
 
 /// A thread shown as two Rex panes (WVE-258), from either of them.
 struct Split {
@@ -1105,7 +1103,7 @@ impl App {
         };
         let size = tui.size()?;
         split.height = size.height;
-        split.rows = chat.desired_height(size.width).max(COMPOSER_ROWS);
+        split.rows = chat.pane_rows(size.width);
         let Some(pane) = split.transcript.clone() else {
             return Ok(());
         };
@@ -2220,9 +2218,12 @@ fn handle_terminal_event(chat: &mut ChatWidget, event: Event) -> Vec<AppCommand>
 }
 
 fn draw(tui: &mut Tui, chat: &mut ChatWidget) -> std::io::Result<()> {
-    // Inline mode shows the Ctrl+T transcript on the alternate screen, as Codex's pager.
-    if tui.mode() == ScreenMode::Inline && chat.overlay_open() {
-        tui.enter_overlay()?;
+    // Inline mode shows the Ctrl+T transcript on the alternate screen, as Codex's pager; the
+    // Rex composer pane, on it already, a watched subagent's.
+    if chat.overlay_open() {
+        if tui.mode() == ScreenMode::Inline {
+            tui.enter_overlay()?;
+        }
         return tui.draw_screen(|frame| {
             let area = frame.area();
             chat.render_pager(area, frame.buffer_mut());

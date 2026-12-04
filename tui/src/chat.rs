@@ -735,9 +735,12 @@ impl ChatWidget {
     /// Show only `part` of the thread, as one of its two panes in Rex (WVE-258).
     pub fn with_part(mut self, part: ThreadPart) -> Self {
         self.part = part;
-        // The details are the inline pager, open from the start, following the thread.
-        if part == ThreadPart::Detail {
-            self.pager_open = true;
+        match part {
+            // The details are the inline pager, open from the start, following the thread.
+            ThreadPart::Detail => self.pager_open = true,
+            // The composer's pane shows the thread through the details instead.
+            ThreadPart::Composer => self.pager = None,
+            ThreadPart::Whole | ThreadPart::Transcript => {}
         }
         self
     }
@@ -1120,7 +1123,13 @@ impl ChatWidget {
             view.resized();
         }
         self.width = width;
-        self.composer.set_screen_height(height);
+        // The Rex composer pane is sized to the composer, so the Vim composer takes its most
+        // rows there, and the pane's cap limits them, not the pane's own height.
+        let screen = match self.part {
+            ThreadPart::Composer => u16::MAX,
+            _ => height,
+        };
+        self.composer.set_screen_height(screen);
         for subagent in &mut self.subagents {
             subagent.chat.set_size(width, height);
         }
@@ -2872,6 +2881,12 @@ impl ChatWidget {
             }
             return Vec::new();
         }
+        // In the Rex composer pane the transcript, and Find in it, are the details'.
+        if self.part == ThreadPart::Composer
+            && ((ctrl && key.code == KeyCode::Char('t')) || key.code == KeyCode::F(3))
+        {
+            return vec![AppCommand::ShowDetail];
+        }
         if key.code == KeyCode::F(3) {
             match &mut self.transcript {
                 Some(view) => view.begin_find(),
@@ -2885,9 +2900,6 @@ impl ChatWidget {
                 }
             }
             return Vec::new();
-        }
-        if ctrl && key.code == KeyCode::Char('t') && self.part == ThreadPart::Composer {
-            return vec![AppCommand::ShowDetail];
         }
         if ctrl && key.code == KeyCode::Char('t') {
             match &mut self.transcript {
@@ -4476,6 +4488,14 @@ impl ChatWidget {
         }
     }
 
+    /// The rows the Rex composer pane wants: what it draws, and a row kept for the turn's
+    /// status line while none shows, so that a turn starting doesn't move the border.
+    pub fn pane_rows(&self, width: u16) -> u16 {
+        let status = self.status_block(Instant::now()).len();
+        let kept = u16::from(status == 0);
+        self.desired_height(width).saturating_add(kept)
+    }
+
     pub fn desired_height(&self, width: u16) -> u16 {
         let above = self.lines_above_input(width, Instant::now()).len();
         if self.part == ThreadPart::Transcript {
@@ -4582,6 +4602,13 @@ impl ChatWidget {
                 buf.set_line(area.x, y, line, area.width);
             }
             return None;
+        }
+        if self.part == ThreadPart::Composer {
+            // The composer's pane draws from the bottom, against the transcript pane's edge
+            // only once it's as tall as it wants to be.
+            let rows = self.desired_height(area.width).min(area.height);
+            let area = Rect::new(area.x, area.bottom() - rows, area.width, rows);
+            return self.render_input(area, buf, &above, now);
         }
         self.render_input(area, buf, &above, now)
     }
@@ -6705,6 +6732,45 @@ mod tests {
                 .iter()
                 .any(|row| row.contains("All good.")),
             "{written:#?}"
+        );
+    }
+
+    #[test]
+    fn the_rex_composer_pane_draws_from_the_bottom_and_keeps_a_row_for_the_status() {
+        let mut chat = chat().with_part(ThreadPart::Composer);
+        let idle = chat.desired_height(60);
+        assert_eq!(chat.pane_rows(60), idle + 1);
+        let area = Rect::new(0, 0, 60, idle + 4);
+        let mut buf = Buffer::empty(area);
+        chat.render(area, &mut buf);
+        let row = |y: u16| {
+            (0..60)
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        };
+        assert_eq!(row(0), "");
+        assert!(
+            row(area.height - 1).starts_with("  Agent"),
+            "{}",
+            row(area.height - 1)
+        );
+
+        // The row kept for it takes the turn's status, so the pane stays the same size.
+        submit(&mut chat, "go");
+        assert_eq!(chat.desired_height(60), idle + 1);
+        assert_eq!(chat.pane_rows(60), idle + 1);
+        // A long draft in the Vim composer takes its most rows, whatever the pane's height.
+        let mut vim = vim_chat(None).with_part(ThreadPart::Composer);
+        vim.set_size(60, 5);
+        vim.handle_paste(&"line\n".repeat(30));
+        assert!(vim.composer.is_vim());
+        assert!(vim.pane_rows(60) > 12, "{}", vim.pane_rows(60));
+        // Find is the details' too.
+        assert_eq!(
+            chat.handle_key(key(KeyCode::F(3))),
+            [AppCommand::ShowDetail]
         );
     }
 
