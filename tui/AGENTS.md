@@ -59,7 +59,16 @@ sometimes left after a turn, not yet reproduced.
 Rex resizes the transcript pane whenever the composer grows or shrinks, and moves its content
 as it does, so the transcript pane keeps the rows it wrote last (`Tui::tail`) and repaints its
 screen from them on every resize, live area at the bottom (`insert_history::repaint_tail`),
-leaving scrollback alone. Rex may not have given a pane the composer starts the person's theme
+leaving scrollback alone. That holds only while the hidden cursor waits on the bottom row of a
+full screen, which the pane keeps it on: Ghostty pulls rows back from scrollback as a pane grows
+only with the cursor there, and adds blank rows at the bottom otherwise, and never trims the
+cursor's row as a pane shrinks. Scrollback keeps the width its rows were written at, so a new
+width, once it has held for a moment, clears the pane and its scrollback and starts its weave
+again, which replays the thread at it (`AppCommand::Reload`). Rex opens a pane at its default
+width and gives it the column's just after, so the composer passes its own in
+`WEAVE_PANE_COLUMNS` (`rex::PANE_COLUMNS`), and the pane waits up to a second for it before the
+thread replays. Rows with a background, sent prompts and runs, are filled to the pane's edge, in
+scrollback as live. Rex may not have given a pane the composer starts the person's theme
 when it asks for the terminal's colors, so the composer hands its own on in
 `WEAVE_TERMINAL_COLORS` (`palette::INHERITED`), which the pane uses where its terminal is silent.
 
