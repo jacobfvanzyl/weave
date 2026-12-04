@@ -55,6 +55,12 @@ a prompt mark ends Rex's `working` program status in its pane. It logs beside th
 file (`weave.transcript.log` for `--log-file weave.log`), and `Tui::note_gap` logs, once each
 time, the inline viewport ending above the bottom of a screen history has filled: the blank rows
 sometimes left after a turn, not yet reproduced.
+Rex resizes the transcript pane whenever the composer grows or shrinks, and moves its content
+as it does, so the transcript pane keeps the rows it wrote last (`Tui::tail`) and repaints its
+screen from them on every resize, live area at the bottom (`insert_history::repaint_tail`),
+leaving scrollback alone. Rex may not have given a pane the composer starts the person's theme
+when it asks for the terminal's colors, so the composer hands its own on in
+`WEAVE_TERMINAL_COLORS` (`palette::INHERITED`), which the pane uses where its terminal is silent.
 
 In `tui`, rendering follows Codex's look: `tool_call` maps ACP tool kinds onto
 Codex's cells (exec, explored, patch, MCP), `history_cell`, `markdown` and `streaming` the
