@@ -4198,6 +4198,11 @@ impl ChatWidget {
     /// work under it while it's open and in the detailed view; or those alone, when it doesn't
     /// fold.
     fn live_run(&self, live: &mut Live, width: usize, cx: &RenderContext<'_>) {
+        // In Rex, the composer pane's status line says what the running turn is doing, and
+        // the transcript pane gets the run's row once it ends (WVE-261).
+        if self.part == ThreadPart::Transcript && self.run_working() {
+            return;
+        }
         if let Some(row) = self.live_run_row(width) {
             live.push(DisplayLine::default());
             live.target(Toggle::Run);
@@ -4219,6 +4224,17 @@ impl ChatWidget {
             live.lines
                 .extend(self.stream_lines(thought, width, cx.detail));
         }
+    }
+
+    /// In the Rex composer pane, the step the running turn's work is on, which the transcript
+    /// pane's run row would say: the call still running, or the latest. A thought's heading is
+    /// the status line's label already.
+    fn composer_step(&self) -> Option<String> {
+        if self.part != ThreadPart::Composer || !self.run_working() || self.live_thought().is_some()
+        {
+            return None;
+        }
+        self.live_run_summary().step
     }
 
     fn status_lines(&self, now: Instant) -> Vec<Line<'static>> {
@@ -4259,7 +4275,13 @@ impl ChatWidget {
                 started: turn.started,
                 hint,
             };
-            lines.push(status_line(&status, now));
+            let mut line = status_line(&status, now);
+            if let Some(step) = self.composer_step().filter(|_| !turn.cancelling) {
+                line.spans.push(Span::styled(" · ", dim()));
+                line.spans
+                    .push(Span::raw(step.replace(char::is_control, " ")));
+            }
+            lines.push(line);
         }
         if let Some(task) = &self.update_task {
             let label = task.label();
@@ -4455,7 +4477,15 @@ impl ChatWidget {
             }
             // The live output is the transcript pane's, and all it draws.
             ThreadPart::Transcript => live(),
-            ThreadPart::Composer => self.status_block(now),
+            // Cut to the pane, as the status line may end with a long command.
+            ThreadPart::Composer => self
+                .status_block(now)
+                .into_iter()
+                .map(|line| {
+                    let style = line.style;
+                    Line::from(runs::fit(line.spans, usize::from(width))).style(style)
+                })
+                .collect(),
         }
     }
 
@@ -6720,26 +6750,42 @@ mod tests {
 
     #[test]
     fn the_rex_transcript_pane_folds_each_run_and_writes_its_row_once_it_ends() {
+        let mut composer = chat().with_part(ThreadPart::Composer);
         let mut chat = chat().with_part(ThreadPart::Transcript);
-        history(&mut chat);
-        submit(&mut chat, "check");
-        chat.handle_agent_event(ran("t1", "cargo fmt", "formatted"));
-        chat.handle_agent_event(update(SessionUpdate::ToolCall(
-            ToolCall::new("t2", "cargo test")
-                .kind(ToolKind::Execute)
-                .status(ToolCallStatus::InProgress)
-                .raw_input(serde_json::json!({ "command": "cargo test" })),
-        )));
-        // Live, the run is one row, as in the fullscreen transcript.
+        for chat in [&mut chat, &mut composer] {
+            history(chat);
+            submit(chat, "check");
+            chat.handle_agent_event(ran("t1", "cargo fmt", "formatted"));
+            chat.handle_agent_event(update(SessionUpdate::ToolCall(
+                ToolCall::new("t2", "cargo test")
+                    .kind(ToolKind::Execute)
+                    .status(ToolCallStatus::InProgress)
+                    .raw_input(serde_json::json!({ "command": "cargo test" })),
+            )));
+        }
+        // While it runs, the transcript pane draws nothing of it: the composer pane's status
+        // line says what it's doing.
         let live = rows(&chat, 60);
         assert!(
-            live.iter()
-                .any(|row| row.ends_with(" Working · 0s · cargo test")),
+            !live
+                .iter()
+                .any(|row| row.contains("Working") || row.contains("cargo")),
             "{live:#?}"
         );
+        let status = rows(&composer, 60);
         assert!(
-            !live.iter().any(|row| row.contains("formatted")),
-            "{live:#?}"
+            status
+                .iter()
+                .any(|row| row.starts_with("• Working (0s • esc to interrupt) · cargo test")),
+            "{status:#?}"
+        );
+        // A step too long for the pane is cut to it.
+        let narrow = rows(&composer, 40);
+        assert!(
+            narrow
+                .iter()
+                .any(|row| row.starts_with("• Working (0s • esc to interrupt) · car…")),
+            "{narrow:#?}"
         );
         // Scrollback gets nothing of it while it lasts.
         let written = history(&mut chat);

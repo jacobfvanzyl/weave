@@ -35,9 +35,11 @@ it shows, pasted images and the Vim composer's most rows included, with a row ke
 status (`ChatWidget::pane_rows`, `App::fit_composer`, `session.resize_pane`), at most two thirds of
 the split (`Rex::fit`), asking once per size; the transcript pane
 hands what's typed in it, and focus, to the composer, reports no program status, and quits when
-the thread closes. The transcript pane folds work as the fullscreen transcript does, live,
-and writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,
-WVE-261); Ctrl+T in either pane opens the details, `weave --resume <id> --detail`
+the thread closes. The transcript pane folds work as the fullscreen transcript does, and
+writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,
+WVE-261); while the run is the turn's activity, the pane draws nothing of it, and the
+composer's status line ends with the step its row would show (`ChatWidget::composer_step`),
+cut to the pane's width. Ctrl+T in either pane opens the details, `weave --resume <id> --detail`
 (`ThreadPart::Detail`: the inline pager, open from the start, quitting when it closes), in a Rex
 floating layer over the tab (`Rex::show_detail`, `session.new_layer`). Rex no longer sets `REX_SESSION`, so `Rex::detect` names the session by
 `REX_BLOCK`, which `rex -s` takes. The TUI that holds the composer (or the whole thread) also
