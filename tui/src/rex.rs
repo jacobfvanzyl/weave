@@ -45,6 +45,11 @@ const TRANSCRIPT_PASSED: [&str; 4] = [
 const DETAIL_BOUNDS: [f64; 4] = [0.03, 0.03, 0.94, 0.94];
 /// The fewest rows the transcript pane keeps when the composer grows.
 const TRANSCRIPT_MIN_ROWS: u16 = 5;
+
+/// The columns the composer had when it placed the transcript pane, which share them: the
+/// pane waits for them before it replays the thread, which would otherwise wrap at whatever
+/// width Rex opened it at (WVE-261).
+pub const PANE_COLUMNS: &str = "WEAVE_PANE_COLUMNS";
 /// The composer's pane takes at most two thirds of the split, as the fullscreen TUI's bottom
 /// pane takes of its screen, but may always take this many rows.
 const COMPOSER_CAP_FLOOR: u16 = 8;
@@ -208,6 +213,7 @@ impl Rex {
         &self,
         current: Option<&TranscriptPane>,
         thread: &str,
+        width: u16,
         height: u16,
         rows: u16,
     ) -> Result<TranscriptPane, String> {
@@ -238,7 +244,7 @@ impl Rex {
         .iter()
         .map(|arg| (*arg).to_owned())
         .collect();
-        args.extend(self.transcript_command(thread));
+        args.extend(self.transcript_command(thread, width));
         let output = self.rex_owned(&args)?;
         let block = serde_json::from_str::<Split>(&output)
             .ok()
@@ -339,8 +345,13 @@ impl Rex {
 
     /// The command the transcript pane runs: this weave on `thread`, with what finds the same
     /// Host and config.
-    fn transcript_command(&self, thread: &str) -> Vec<String> {
+    fn transcript_command(&self, thread: &str, width: u16) -> Vec<String> {
         let mut command = pane_env();
+        if command.is_empty() {
+            command.push("/usr/bin/env".to_owned());
+        }
+        // Rex opens the pane at its default width and gives it the column's just after.
+        command.push(format!("{PANE_COLUMNS}={width}"));
         command.push(self.weave.display().to_string());
         command.extend(["--resume", thread, "--transcript-for", &self.block].map(str::to_owned));
         if let Some(log) = &self.transcript_log {
@@ -661,14 +672,16 @@ mod tests {
     fn the_transcript_pane_goes_above_the_composer_and_follows_its_thread() {
         let dir = tempfile::tempdir().expect("tempdir");
         let rex = rex_in(dir.path(), &[]);
-        let first = rex.show_transcript(None, "t-1", 40, 6).expect("placed");
+        let first = rex
+            .show_transcript(None, "t-1", 100, 40, 6)
+            .expect("placed");
         // Shown already: nothing to do.
         assert_eq!(
-            rex.show_transcript(Some(&first), "t-1", 40, 6),
+            rex.show_transcript(Some(&first), "t-1", 100, 40, 6),
             Ok(first.clone())
         );
         let second = rex
-            .show_transcript(Some(&first), "t-2", 40, 6)
+            .show_transcript(Some(&first), "t-2", 100, 40, 6)
             .expect("replaced");
         assert_eq!(second.thread, "t-2");
         let log = log(dir.path());
@@ -680,7 +693,9 @@ mod tests {
             "{log:?}"
         );
         assert!(
-            log[0].ends_with("/bin/weave --resume t-1 --transcript-for block:tui"),
+            log[0].ends_with(
+                "WEAVE_PANE_COLUMNS=100 /bin/weave --resume t-1 --transcript-for block:tui"
+            ),
             "{log:?}"
         );
         assert_eq!(
@@ -705,7 +720,8 @@ mod tests {
     fn the_transcript_pane_logs_beside_the_composer() {
         let dir = tempfile::tempdir().expect("tempdir");
         let rex = rex_in(dir.path(), &[]).with_transcript_log(Some(Path::new("/tmp/weave.log")));
-        rex.show_transcript(None, "t-1", 40, 6).expect("placed");
+        rex.show_transcript(None, "t-1", 100, 40, 6)
+            .expect("placed");
         let log = log(dir.path());
         assert!(
             log[0].ends_with("--transcript-for block:tui --log-file /tmp/weave.transcript.log"),

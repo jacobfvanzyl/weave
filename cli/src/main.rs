@@ -424,15 +424,20 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
     .await;
     host.finish().await;
     let exit = exit?;
-    // A transcript pane closes with its thread or its composer, which says how to come back.
+    // A transcript pane closes with its thread or its composer, which says how to come back,
+    // and starts again, quietly, to replay the thread at a new width (WVE-261).
     if pane {
-        return Ok(());
+        return if exit.reload {
+            reload(None, None, true)
+        } else {
+            Ok(())
+        };
     }
     // Name the agent when the command line didn't, or named another, so a resume reopens the
     // thread with its own.
     let agent = (explicit.as_ref() != Some(&launch.agent)).then_some(&launch.agent);
     if exit.reload {
-        return reload(exit.active_thread.as_ref(), agent);
+        return reload(exit.active_thread.as_ref(), agent, false);
     }
     // Fullscreen leaves nothing behind in the terminal, so say how to get back, as Codex does.
     if let Some(thread_id) = exit.resumable_thread {
@@ -464,16 +469,24 @@ fn status_line_items(config: &config::Config) -> (Vec<weave_tui::StatusItem>, Ve
 
 /// `/reload`: replace this process with whatever weave binary is at its path now (a rebuilt
 /// one, say), reattaching to `thread` (or starting as this one did, without one). The Host
-/// and its agents carry on regardless.
-fn reload(thread: Option<&ThreadId>, agent: Option<&AgentChoice>) -> anyhow::Result<()> {
+/// and its agents carry on regardless. A Rex `pane` says nothing, and has its width already.
+fn reload(
+    thread: Option<&ThreadId>,
+    agent: Option<&AgentChoice>,
+    pane: bool,
+) -> anyhow::Result<()> {
     let args: Vec<String> = match thread {
         Some(thread_id) => resume_args(std::env::args().skip(1), &thread_id.to_string(), agent),
         None => std::env::args().skip(1).collect(),
     };
     let executable = std::env::current_exe().context("finding the weave executable")?;
-    eprintln!("Reloading weave…");
     let mut command = std::process::Command::new(&executable);
     command.args(&args);
+    if pane {
+        command.env_remove(weave_tui::PANE_COLUMNS_VARIABLE);
+    } else {
+        eprintln!("Reloading weave…");
+    }
     // The reloaded weave is the same program in the same terminal, which resumes it.
     if let Some(token) = RESUME_TOKEN.get().cloned().flatten() {
         command.env(weave_tui::RESUME_TOKEN_VARIABLE, token);

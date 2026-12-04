@@ -558,6 +558,18 @@ impl Tui {
     }
 }
 
+/// Clear the screen and its scrollback, and put the cursor at the top: the Rex transcript
+/// pane, before replaying the thread at its new width, so no row is left at the old one
+/// (WVE-261). The screen goes first, as a terminal may push it into scrollback.
+pub fn clear_screen_and_scrollback() {
+    let _ = execute!(
+        stdout(),
+        Clear(ClearType::All),
+        Clear(ClearType::Purge),
+        MoveTo(0, 0)
+    );
+}
+
 /// The rows of history kept for repainting: more than any screen is tall.
 const TAIL_ROWS: usize = 400;
 

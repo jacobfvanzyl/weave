@@ -100,6 +100,7 @@ use crate::input::Input;
 use crate::links;
 use crate::markdown;
 use crate::markdown::Rendering;
+use crate::rex::PANE_COLUMNS;
 use crate::rex::Pane;
 use crate::rex::Rex;
 use crate::rex::TranscriptPane;
@@ -135,6 +136,11 @@ pub enum Reconnection {
 
 /// Animation frame interval while a turn runs.
 const FRAME_INTERVAL: Duration = Duration::from_millis(80);
+/// How long the Rex transcript pane waits for its column's width before replaying the thread.
+const PANE_WIDTH_WAIT: Duration = Duration::from_secs(1);
+const PANE_WIDTH_POLL: Duration = Duration::from_millis(20);
+/// How long the Rex transcript pane's width must hold before it replays the thread at it.
+const REFLOW_AFTER: Duration = Duration::from_millis(400);
 /// Host events applied per frame before input gets a turn.
 const EVENTS_PER_FRAME: usize = 256;
 
@@ -374,6 +380,19 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         ThreadPart::Transcript | ThreadPart::Detail => ScreenMode::Inline,
     };
     let mut tui = Tui::init(screen, images)?;
+    // The transcript pane's rows keep in scrollback the width they were written at, so it waits
+    // a moment for its column's, which Rex gives it just after opening it at its default,
+    // before the thread replays (WVE-261).
+    if part == ThreadPart::Transcript
+        && let Some(columns) = std::env::var(PANE_COLUMNS)
+            .ok()
+            .and_then(|columns| columns.parse::<u16>().ok())
+    {
+        let until = Instant::now() + PANE_WIDTH_WAIT;
+        while tui.size()?.width != columns && Instant::now() < until {
+            tokio::time::sleep(PANE_WIDTH_POLL).await;
+        }
+    }
     // The TUI that holds the composer is what the terminal brings back, on a thread this
     // computer's shared Host keeps (WVE-254).
     let resumes =
@@ -436,12 +455,15 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         elsewhere,
         terminal_lost: false,
         part,
+        written_width: size.width,
+        reflow_at: None,
         split: here.map(|rex| Split {
             rex,
             composer: transcript_for,
             transcript: None,
             wanted: None,
             placing: false,
+            width: size.width,
             height: size.height,
             rows: chat.pane_rows(size.width),
             fitted: None,
@@ -463,6 +485,10 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         tui.clear_resume();
     }
     tui.exit();
+    // The transcript pane starts again to replay the thread at its new width.
+    if app.reload && app.part == ThreadPart::Transcript {
+        crate::tui::clear_screen_and_scrollback();
+    }
     // The transcript pane goes with its composer. A `/reload` places it again, so it runs the
     // weave reloaded too.
     if let Some(split) = &app.split
@@ -565,6 +591,10 @@ struct App {
     terminal_lost: bool,
     /// Which part of the thread this TUI shows.
     part: ThreadPart,
+    /// The width the transcript pane wrote its history at.
+    written_width: u16,
+    /// When the transcript pane replays the thread at its new width, once that holds.
+    reflow_at: Option<tokio::time::Instant>,
     /// In Rex, the thread's two panes, as this one sees them.
     split: Option<Split>,
 }
@@ -581,6 +611,8 @@ struct Split {
     wanted: Option<String>,
     /// Rex is placing the transcript pane.
     placing: bool,
+    /// This pane's columns, which the transcript pane above it shares.
+    width: u16,
     /// This pane's rows.
     height: u16,
     /// The rows the composer wants.
@@ -648,6 +680,10 @@ impl App {
                         }
                         if let Event::Resize(width, height) = event {
                             chat.set_size(width, height);
+                            // Scrollback can't be rewrapped, so a new width, once it holds,
+                            // replays the thread at it, as a pane just opened does (WVE-261).
+                            self.reflow_at = (width != self.written_width)
+                                .then(|| tokio::time::Instant::now() + REFLOW_AFTER);
                         }
                         Vec::new()
                     }
@@ -685,6 +721,16 @@ impl App {
                 _ = frames.tick(), if chat.is_animating() => {
                     chat.tick(Instant::now());
                     Vec::new()
+                }
+                () = tokio::time::sleep_until(
+                    self.reflow_at.unwrap_or_else(tokio::time::Instant::now)
+                ), if self.reflow_at.is_some() => {
+                    tracing::info!(
+                        from = self.written_width,
+                        to = tui.size()?.width,
+                        "replaying the thread at the transcript pane's new width"
+                    );
+                    vec![AppCommand::Reload]
                 }
             };
             if self.execute(tui, chat, commands) {
@@ -1091,7 +1137,7 @@ impl App {
         split.placing = true;
         let rex = split.rex.clone();
         let current = split.transcript.clone();
-        let (height, rows) = (split.height, split.rows);
+        let (width, height, rows) = (split.width, split.height, split.rows);
         self.spawn(async move {
             let placed = tokio::task::spawn_blocking(move || {
                 // A pane left from before, by a reload or a terminal that restarted and brought
@@ -1101,7 +1147,7 @@ impl App {
                 {
                     rex.close_transcript(&old);
                 }
-                rex.show_transcript(current.as_ref(), &wanted, height, rows)
+                rex.show_transcript(current.as_ref(), &wanted, width, height, rows)
             })
             .await;
             AppEvent::TranscriptPlaced(placed.unwrap_or_else(|error| Err(error.to_string())))
@@ -1138,6 +1184,7 @@ impl App {
             return Ok(());
         };
         let size = tui.size()?;
+        split.width = size.width;
         split.height = size.height;
         split.rows = chat.pane_rows(size.width);
         let Some(pane) = split.transcript.clone() else {

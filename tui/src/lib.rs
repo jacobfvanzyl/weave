@@ -63,6 +63,7 @@ pub use app::run;
 pub use footer::StatusItem;
 pub use markdown::Rendering;
 pub use resume::TOKEN_VARIABLE as RESUME_TOKEN_VARIABLE;
+pub use rex::PANE_COLUMNS as PANE_COLUMNS_VARIABLE;
 pub use tui::ScreenMode;
 
 /// Where the versions whose update notice the user dismissed are kept.
