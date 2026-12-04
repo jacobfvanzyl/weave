@@ -2,7 +2,9 @@
 //! `codex-rs/tui/src/notifications/` and `terminal_title.rs` (Apache-2.0).
 //!
 //! Notifications go out as OSC 9 on terminals that show them (Ghostty, iTerm2, kitty,
-//! WezTerm, Warp), wrapped for tmux, and as a bell elsewhere. The title is set with OSC 0
+//! WezTerm, Warp), wrapped for tmux, and as a bell elsewhere. In Rex nothing goes out: Rex
+//! notifies from the thread's program status (OSC 7501, `program_status`), which tells it the
+//! same, so OSC 9 would notify twice and the bell would add to its sounds (WVE-263). The title is set with OSC 0
 //! from sanitized text; the shell's own title is pushed at startup and popped on exit where
 //! the terminal keeps a title stack. The directory is the thread's, reported with OSC 7 as a
 //! `file://` URL, so a multiplexer opens new panes there (ADR 0018).
@@ -27,6 +29,8 @@ pub enum NotifyMethod {
         tmux: bool,
     },
     Bell,
+    /// The terminal notifies from the program status, as Rex does.
+    Terminal,
 }
 
 impl NotifyMethod {
@@ -38,6 +42,7 @@ impl NotifyMethod {
     pub fn sequence(self, message: &str) -> String {
         match self {
             Self::Bell => "\x07".to_owned(),
+            Self::Terminal => String::new(),
             Self::Osc9 { tmux } => {
                 let osc = format!("\x1b]9;{}\x07", sanitize(message, MAX_NOTIFICATION_CHARS));
                 if tmux {
@@ -53,6 +58,9 @@ impl NotifyMethod {
 
 fn method_from_env(var: impl Fn(&str) -> Option<String>) -> NotifyMethod {
     let program = var("TERM_PROGRAM").unwrap_or_default();
+    if program == "rex" {
+        return NotifyMethod::Terminal;
+    }
     let term = var("TERM").unwrap_or_default();
     let osc9 = matches!(
         program.as_str(),
@@ -161,6 +169,13 @@ mod tests {
             method(&[("TERM_PROGRAM", "Apple_Terminal")]),
             NotifyMethod::Bell
         );
+    }
+
+    #[test]
+    fn rex_notifies_from_the_program_status_so_nothing_else_goes_out() {
+        let rex = method(&[("TERM_PROGRAM", "rex"), ("TERM", "xterm-256color")]);
+        assert_eq!(rex, NotifyMethod::Terminal);
+        assert_eq!(rex.sequence("Done."), "");
     }
 
     #[test]

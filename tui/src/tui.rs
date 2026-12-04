@@ -256,10 +256,13 @@ impl Tui {
         let _ = execute!(stdout(), style);
     }
 
-    /// Raise a desktop notification (or ring the bell) saying `message`.
+    /// Raise a desktop notification (or ring the bell) saying `message`, unless the terminal
+    /// notifies from the program status.
     pub fn notify(&mut self, message: &str) {
         let sequence = self.notify.sequence(message);
-        self.write_raw(&sequence);
+        if !sequence.is_empty() {
+            self.write_raw(&sequence);
+        }
     }
 
     /// Set the window title, saving the shell's own the first time.

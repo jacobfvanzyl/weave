@@ -106,7 +106,10 @@ and the thread's title (`ChatWidget::program_status`: `blocked`, with `kind` and
 request's text, ahead of `working`; `done` or `error` from a live turn's end until the person
 types or the terminal regains focus; `idle` after a cancel; `error` while the thread can't go
 on; cleared on exit), while `notify` reports the thread's directory with OSC 7 and gives the
-shell's back on exit (ADR 0018), each written only when it changes; `highlight` wraps syntect and
+shell's back on exit (ADR 0018), each written only when it changes. Rex turns those records into
+its notifications, tab badges and sounds (Settings › Notifications › Program Activity), so in
+Rex (`TERM_PROGRAM=rex`) the TUI's own notifications send nothing, neither OSC 9 nor the bell
+(`NotifyMethod::Terminal`, WVE-263); `highlight` wraps syntect and
 two-face; `footer` and `status` are the bottom pane (the status line's `host` item names the Host a thread
 on another computer is on, through the Dispatcher, `Connected::host`, and is empty otherwise); `elicitation` draws forms and URL
 elicitations there, each choice a numbered list of its options with their descriptions (Space,

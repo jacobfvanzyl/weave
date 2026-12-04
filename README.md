@@ -194,7 +194,8 @@ alternate_screen = "never"  # always run inline; "auto" (default) and "always" r
 # (at the right; Claude's adapter reports an API-price estimate even under a subscription).
 # [] shows "? for shortcuts".
 status_line = ["agent", "model", "mode", "context", "thread", "cost"]  # the default; "directory" is off
-notifications = true   # desktop notification when a turn ends or needs you, while unfocused
+notifications = true   # desktop notification when a turn ends or needs you, while unfocused;
+                       # in Rex, Rex notifies from the thread's status instead
 terminal_title = true  # window title: activity spinner, thread title, project
 vim = true             # the Vim composer for new threads and multi-line drafts (off by default)
 images = "never"       # no image thumbnails; "auto" (default) shows them where the
