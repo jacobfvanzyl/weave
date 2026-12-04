@@ -325,6 +325,51 @@ impl Rex {
         .map(drop)
     }
 
+    /// Scroll the transcript pane back to its latest output in each Rex app showing it, after a
+    /// prompt is sent. An app scrolls only the pane it has focused, so the transcript pane takes
+    /// focus for the moment it takes, and this composer takes it back.
+    pub fn scroll_to_live(&self, pane: &TranscriptPane) {
+        let Ok(output) = self.rex(&[
+            "api",
+            "call",
+            "-s",
+            &self.session,
+            "session.list_clients",
+            "{}",
+        ]) else {
+            return;
+        };
+        let apps: Vec<String> = serde_json::from_str::<Clients>(&output)
+            .map(|listed| {
+                listed
+                    .clients
+                    .into_iter()
+                    .filter(|client| client.info.kind == "app")
+                    .map(|client| client.client_id)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if apps.is_empty()
+            || self
+                .rex(&["focus", "-s", &self.session, &pane.block])
+                .is_err()
+        {
+            return;
+        }
+        for app in apps {
+            let arguments = serde_json::json!({
+                "client_id": app,
+                "action": "client.scroll.bottom",
+                "block_id": pane.block,
+            });
+            if let Err(error) = self.rex(&["api", "call", "client.perform", &arguments.to_string()])
+            {
+                tracing::debug!(%error, "an app didn't scroll the transcript pane");
+            }
+        }
+        let _ = self.rex(&["focus", "-s", &self.session, &self.block]);
+    }
+
     /// Give this TUI's pane `rows` rows, taken from or given to the transcript pane above it:
     /// at most two thirds of the two, and never the transcript pane's last few. Returns the
     /// share of the two it left the pane above.
@@ -688,6 +733,25 @@ impl Node {
 }
 
 #[derive(Deserialize)]
+struct Clients {
+    #[serde(default)]
+    clients: Vec<Client>,
+}
+
+#[derive(Deserialize)]
+struct Client {
+    client_id: String,
+    #[serde(default)]
+    info: ClientInfo,
+}
+
+#[derive(Default, Deserialize)]
+struct ClientInfo {
+    #[serde(default)]
+    kind: String,
+}
+
+#[derive(Deserialize)]
 struct Size {
     rows: u16,
 }
@@ -772,11 +836,13 @@ mod tests {
              *' split -s '*) echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n  \
              *' block call '*) echo '{{\"rows\": 30}}' ;;\n  \
              *' block close '*block:stuck) exit 1 ;;\n  \
-             *' session.view '*) cat '{view}' ;;\n\
+             *' session.view '*) cat '{view}' ;;\n  \
+             *' session.list_clients '*) echo '{clients}' ;;\n\
              esac\n",
             log = dir.join("log").display(),
             listed = listed.join(", "),
             view = dir.join("view.json").display(),
+            clients = r#"{"clients": [{"client_id": "client:mac", "info": {"kind": "app"}}, {"client_id": "client:cli", "info": {"kind": "cli"}}]}"#,
         );
         std::fs::write(&rex, script).expect("rex");
         #[cfg(unix)]
@@ -1111,6 +1177,27 @@ mod tests {
         assert_eq!(
             read_transcripts(&dir.path().join("rex-transcripts.json")).get("session:s/block:tui"),
             Some(&stuck)
+        );
+    }
+
+    #[test]
+    fn sending_a_prompt_scrolls_the_transcript_pane_to_its_latest_output_in_each_app() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let pane = TranscriptPane {
+            thread: "t-1".to_owned(),
+            block: "block:above".to_owned(),
+        };
+        rex_in(dir.path(), &[]).scroll_to_live(&pane);
+        assert_eq!(
+            log(dir.path()),
+            [
+                "--autostart=false api call -s session:s session.list_clients {}",
+                "--autostart=false focus -s session:s block:above",
+                "--autostart=false api call client.perform \
+                 {\"client_id\":\"client:mac\",\"action\":\"client.scroll.bottom\",\
+                 \"block_id\":\"block:above\"}",
+                "--autostart=false focus -s session:s block:tui",
+            ]
         );
     }
 

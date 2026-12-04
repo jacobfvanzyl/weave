@@ -45,7 +45,10 @@ only as a new view, but a pane that moves changes size, so once a pane's size ho
 pane that isn't directly above it back there (`Rex::bring_above`, `session.move_block`, across
 tabs too), places a gone one again, and fits itself again after Balance Splits, which leaves the
 split at exactly one half, a ratio it never sets, while a border the person drags stays. The
-transcript pane quits if its composer's block is gone. The transcript pane folds work as the fullscreen transcript does, and
+transcript pane quits if its composer's block is gone. Sending a prompt, a steer or a queued
+message scrolls the transcript pane to its latest output in each Rex app showing it
+(`Rex::scroll_to_live`): an app scrolls only its focused pane, so the composer focuses the
+transcript pane, has each app run `client.scroll.bottom`, and takes focus back. The transcript pane folds work as the fullscreen transcript does, and
 writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,
 WVE-261); while the run is the turn's activity, the pane draws nothing of it, and the
 composer's status line ends with the step its row would show (`ChatWidget::composer_step`),

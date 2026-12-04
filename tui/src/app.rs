@@ -1392,6 +1392,22 @@ impl App {
         }
     }
 
+    /// After a prompt is sent from the composer, show the transcript pane's latest output,
+    /// where the person may have scrolled back.
+    fn scroll_transcript_to_live(&self) {
+        if self.part != ThreadPart::Composer {
+            return;
+        }
+        let Some(split) = &self.split else {
+            return;
+        };
+        let Some(pane) = split.transcript.clone() else {
+            return;
+        };
+        let rex = split.rex.clone();
+        tokio::task::spawn_blocking(move || rex.scroll_to_live(&pane));
+    }
+
     /// Show the thread in detail over its Rex panes (WVE-261).
     fn show_detail(&self, chat: &ChatWidget) {
         let Some(split) = &self.split else {
@@ -1754,6 +1770,7 @@ impl App {
                     let Some(thread_id) = chat.active_thread().cloned() else {
                         continue;
                     };
+                    self.scroll_transcript_to_live();
                     let images = chat.prompt_images(&text);
                     let (prompt, attachments) =
                         prompt_blocks(&text, &self.cwd, &self.prompt_capabilities, &images);
@@ -1775,6 +1792,7 @@ impl App {
                     let Some(thread_id) = chat.active_thread().cloned() else {
                         continue;
                     };
+                    self.scroll_transcript_to_live();
                     // What it attaches shows in the message once its turn starts.
                     let images = chat.prompt_images(&text);
                     let (prompt, _) =
@@ -1833,6 +1851,7 @@ impl App {
                     let Some(thread_id) = chat.active_thread().cloned() else {
                         continue;
                     };
+                    self.scroll_transcript_to_live();
                     // What it attaches shows in the message once it joins the turn.
                     let images = chat.prompt_images(&text);
                     let (prompt, _) =
