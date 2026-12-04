@@ -440,9 +440,9 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     chat.push_header(agent_version.as_deref(), &notices);
     let result = app.run(&mut tui, &mut chat, events, startup).await;
     tui.exit();
-    // The transcript pane goes with its composer, unless it reloads in place.
-    if !app.reload
-        && let Some(split) = &app.split
+    // The transcript pane goes with its composer. A `/reload` places it again, so it runs the
+    // weave reloaded too.
+    if let Some(split) = &app.split
         && let Some(pane) = split.transcript.clone()
     {
         let rex = split.rex.clone();

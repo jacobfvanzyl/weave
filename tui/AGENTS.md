@@ -28,7 +28,8 @@ open places a transcript pane above itself (`rex.rs`, recorded in
 `$XDG_STATE_HOME/weave/rex-transcripts.json`), `weave --resume <id> --transcript-for <block>`,
 which writes the thread into Rex's own scrollback, inline, and draws only the live output. Rex
 scrolls that smoothly while the composer stays put. The composer replaces the pane when it
-changes threads, keeps it over a `/reload`, closes it on quitting, and sizes its own pane to what
+changes threads, closes it on quitting and on `/reload`, which places it again with the weave
+reloaded, and sizes its own pane to what
 it shows, pasted images and the Vim composer's most rows included, with a row kept for the turn's
 status (`ChatWidget::pane_rows`, `App::fit_composer`, `session.resize_pane`), at most two thirds of
 the split (`Rex::fit`), asking once per size; the transcript pane
