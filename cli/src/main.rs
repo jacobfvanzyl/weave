@@ -1,3 +1,7 @@
+// The Host's handlers, which this binary instantiates for the Host it runs in-process, chain
+// past the default limit of 128 in a release build on Linux (E0275), as weave-host's own do.
+#![recursion_limit = "256"]
+
 mod args;
 mod ask;
 mod background;
