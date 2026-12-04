@@ -169,10 +169,16 @@ fn write_line<W: Write>(writer: &mut W, row: &DisplayLine) -> io::Result<()> {
     if row.prompt {
         queue!(writer, Print(PROMPT_MARK))?;
     }
+    queue!(writer, SetAttribute(Attribute::Reset))?;
+    // A row with a background, a sent prompt's or a run's, clears in it, so it fills the row
+    // to the screen's edge as the fullscreen transcript fills it (WVE-261).
+    if let Some(background) = row.line.style.bg {
+        queue!(writer, SetBackgroundColor(background.into_crossterm()))?;
+    }
     queue!(
         writer,
-        SetAttribute(Attribute::Reset),
-        Clear(ClearType::UntilNewLine)
+        Clear(ClearType::UntilNewLine),
+        SetAttribute(Attribute::Reset)
     )?;
     let line = &row.line;
     let mut column = 0u16;
@@ -368,6 +374,27 @@ mod tests {
 
         assert_eq!(terminal.viewport_area, Rect::new(0, 3, 20, 2));
         assert_eq!(rows(&terminal), ["c", "d", "e", "viewport", ""]);
+    }
+
+    /// A sent prompt's block and a run's row are filled to the screen's edge, as the
+    /// fullscreen transcript fills them, not just behind their text (WVE-261).
+    #[test]
+    fn a_row_with_a_background_is_filled_across_the_screen() {
+        let mut terminal =
+            Terminal::with_cursor_position(VT100Backend::new(20, 4), Position::ORIGIN);
+        terminal.set_viewport_area(Rect::new(0, 0, 20, 1));
+        let fill = Color::Blue;
+        let mut row: DisplayLine = Line::from("› hi").into();
+        row.line.style = Style::default().bg(fill);
+        let plain: DisplayLine = Line::from("plain").into();
+
+        insert_history_lines(&mut terminal, &[row, plain]).expect("insert");
+
+        let screen = terminal.backend().vt100().screen();
+        let background = |row, column| screen.cell(row, column).map(vt100::Cell::bgcolor);
+        assert_eq!(background(0, 2), Some(vt100::Color::Idx(4)));
+        assert_eq!(background(0, 19), Some(vt100::Color::Idx(4)));
+        assert_eq!(background(1, 19), Some(vt100::Color::Default));
     }
 
     #[test]

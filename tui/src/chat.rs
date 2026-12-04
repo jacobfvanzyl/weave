@@ -4609,7 +4609,8 @@ impl ChatWidget {
             // The newest rows, when the live output is taller than the pane.
             let skip = above.len().saturating_sub(usize::from(area.height));
             for (y, line) in (area.y..).zip(above.iter().skip(skip)) {
-                buf.set_line(area.x, y, line, area.width);
+                // Filled across, as the same rows are once they're in scrollback.
+                style::set_line_filled(buf, area.x, y, line, area.width);
             }
             return None;
         }
