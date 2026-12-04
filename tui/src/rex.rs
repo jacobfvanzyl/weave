@@ -1,6 +1,5 @@
 //! A thread's terminals as Rex panes in the TUI's own tab (WVE-167, ADR 0018, ADR 0022), behind
-//! detecting Rex: the TUI runs in a Rex pane (`REX_SESSION`, `REX_BLOCK`) and `rex` is on the
-//! `PATH`. Each pane runs `weave terminals attach <id>` and is only a place to show the terminal:
+//! detecting Rex: the TUI runs in a Rex pane (`REX_BLOCK`) and `rex` is on the `PATH`. Each pane runs `weave terminals attach <id>` and is only a place to show the terminal:
 //! the TUI's thread panel starts, names and ends terminals, and closing a pane hides its terminal
 //! here while it keeps running for every device.
 //!
@@ -47,8 +46,9 @@ impl Rex {
     /// The Rex pane this TUI runs in, when it runs in one and `rex` is on the `PATH`.
     pub fn detect() -> Option<Self> {
         let var = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
-        let session = var("REX_SESSION")?;
         let block = var("REX_BLOCK")?;
+        // Rex no longer sets `REX_SESSION`; a block's id names its session to `rex -s` too.
+        let session = var("REX_SESSION").unwrap_or_else(|| block.clone());
         let rex = find_on_path("rex")?;
         let weave = std::env::current_exe().ok()?;
         Some(Self {
