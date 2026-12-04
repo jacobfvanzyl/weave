@@ -33,7 +33,8 @@ pub fn user_message(text: &str, width: usize) -> Vec<DisplayLine> {
     let prompt = Line::from("› ".bold().dim());
     let blank = || DisplayLine::plain(Line::default().style(fill));
     let mut lines = vec![blank()];
-    for (index, source_line) in text.split('\n').enumerate() {
+    // A draft sent ending in a new line, as the Vim composer's often does, shows no empty row.
+    for (index, source_line) in text.trim_end().split('\n').enumerate() {
         let first = if index == 0 { prompt.clone() } else { indent() };
         // A column of margin keeps wrapped text off the block's right edge.
         lines.extend(
