@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: accepted; amended on 2026-12-04: in Rex a thread's TUI is two blocks, its transcript over its composer, with its detail in a floating layer (WVE-258, WVE-261, WVE-254)
 date: 2026-12-04
 ---
 
@@ -67,3 +67,25 @@ The rest follows from that:
 * **Rex is closed source,** controlled by one vendor, and promises nothing about its API (15 revisions in 17 days). Weave keeps that behind its seam: the Host protocol stays the contract, so losing Rex costs the desk, not the runtime. The frozen app and holders are what would be revived.
 * **Lua that weave ships to Rex runs on the Rex app's own connection.** It must not detach that connection from sessions or hold it up. Long-running work goes in the client beside the Host, not in Lua.
 * **`CONTEXT.md`** changes as the work lands: Session, Tab and Block become Rex's, and Remote client and Paired device go.
+
+## Amended 2026-12-04: a thread is two blocks (WVE-258, WVE-261, WVE-254)
+
+In Rex a thread's TUI is two blocks in one tab, both clients of the Host on the thread, in place of one block per thread:
+
+* **The transcript block** writes the thread into Rex's own scrollback, which Rex scrolls by the pixel. It folds each run of the agent's work into one row as it writes it.
+* **The composer block** below it holds the composer and whatever takes the composer's place: approvals, questions and pickers. It sizes its block to what it shows, up to two thirds of the tab.
+* **The composer is the one Rex resumes.** It reports the thread's status (OSC 7501) and how to bring it back (OSC 7577). It places the transcript block, and replaces it when it changes threads, reloads or comes back after a restart.
+* **Ctrl+T shows the thread in detail,** every call open, in a floating layer over both.
+
+Outside Rex the TUI is one, fullscreen or inline, as before.
+
+### Considered options
+
+* **One block, inline, its composer below the scrollback.** A terminal's scrollback belongs to the whole screen, so scrolling back took the composer with it, and no escape sequence pins rows while scrolled back. The fullscreen transcript stays put, but it scrolls a row at a time and Rex's search and selection don't reach it.
+* **The composer in a floating layer over the transcript.** The transcript block would have to learn the composer's height and keep that many rows of its own blank. A layer's bounds are fractions of the tab, not rows.
+
+### Consequences
+
+* **Scrollback is written once,** so a run folds as it's written, and its detail is only in the floating layer.
+* **Rex resizes the transcript block whenever the composer grows or shrinks,** and moves its content as it does. The transcript block repaints its screen each time.
+* **A Rex restart brings back the composer alone,** under a trust rule the person adds (`resume.trust.weave`). Rex starts a shell in the transcript block, which the composer replaces.
