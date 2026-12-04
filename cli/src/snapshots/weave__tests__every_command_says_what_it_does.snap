@@ -923,6 +923,7 @@ Usage: weave projects [COMMAND]
 Commands:
   list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
+  clone   Clone a git Project onto a Host that doesn't have a location for it yet, and register it
   show    A Project and where it is on your Hosts
   rename  Rename a Project
   update  Change a Project: remove its location on one Host, or set or clear its git credential
@@ -969,6 +970,36 @@ Options:
 
       --json
           Print the Project as JSON. It asks nothing: a clone of a repository a Project has on other Hosts needs --to or --name
+
+  -h, --help
+          Print help
+
+$ weave projects clone --help
+Clone a git Project onto a Host that doesn't have a location for it yet, and register it
+
+Usage: weave projects clone [OPTIONS] <PROJECT>
+
+Arguments:
+  <PROJECT>
+          The git Project to clone, by its name or id
+
+Options:
+      --host <HOST>
+          The Host to clone onto, by its id or name as `weave hosts` lists them; this computer's Host when omitted
+
+      --dir <PATH>
+          Destination directory on that Host (absolute or under `~`). Uses the Host's configured `projects_root`, the common parent of its git Projects, or `~/repos/<name>` when omitted
+
+      --protocol <PROTOCOL>
+          Override the derived clone protocol (`https` or `ssh`). Ignored when `--url` is given
+          
+          [possible values: https, ssh]
+
+      --url <URL>
+          Explicit clone URL override
+
+      --json
+          Print the result as JSON without progress output
 
   -h, --help
           Print help
