@@ -39,7 +39,16 @@ and writes each run to scrollback as its closed row once it ends (`ChatWidget::f
 WVE-261); Ctrl+T in either pane opens the details, `weave --resume <id> --detail`
 (`ThreadPart::Detail`: the inline pager, open from the start, quitting when it closes), in a Rex
 floating layer over the tab (`Rex::show_detail`, `session.new_layer`). Rex no longer sets `REX_SESSION`, so `Rex::detect` names the session by
-`REX_BLOCK`, which `rex -s` takes.
+`REX_BLOCK`, which `rex -s` takes. The TUI that holds the composer (or the whole thread) also
+tells the terminal how to bring it back after a restart, with the Program Resume Protocol (OSC
+7577, `resume.rs`, WVE-254): `weave --resume <thread>` in the thread's directory, once the thread
+has a conversation, on this computer's shared Host, and cleared when the person quits (not when
+the terminal goes, nor on `/reload`). `weave-cli`'s `main` takes `OSC7577_TOKEN` out of the
+environment before anything starts, so neither the Host nor its agents report in its place, and
+gives it back to a `/reload`. Rex acts on it only under a trust rule in the person's `init.lua`:
+`rex.set("resume.trust.weave", { command = { "weave", "--resume", rex.match.name } })`. A
+resumed composer places its transcript pane again, replacing one left from before, which Rex
+brings back as a shell.
 
 In `tui`, rendering follows Codex's look: `tool_call` maps ACP tool kinds onto
 Codex's cells (exec, explored, patch, MCP), `history_cell`, `markdown` and `streaming` the

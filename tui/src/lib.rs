@@ -32,6 +32,7 @@ mod permission;
 mod program_status;
 #[cfg(test)]
 mod render_snapshots;
+mod resume;
 mod rex;
 mod runs;
 mod settings;
@@ -61,6 +62,7 @@ pub use app::UiOptions;
 pub use app::run;
 pub use footer::StatusItem;
 pub use markdown::Rendering;
+pub use resume::TOKEN_VARIABLE as RESUME_TOKEN_VARIABLE;
 pub use tui::ScreenMode;
 
 /// Where the versions whose update notice the user dismissed are kept.

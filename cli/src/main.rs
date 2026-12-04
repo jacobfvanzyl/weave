@@ -25,6 +25,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
+use std::sync::OnceLock;
 
 use anyhow::Context;
 use clap::Parser;
@@ -172,15 +173,38 @@ enum Command {
     GitCredential { action: Option<String> },
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-    match command(Cli::parse()).await {
-        Ok(code) => code,
+/// The terminal's Program Resume token, taken out of the environment before anything starts
+/// (WVE-254).
+static RESUME_TOKEN: OnceLock<Option<String>> = OnceLock::new();
+
+fn main() -> ExitCode {
+    // Taken before any thread starts, so that nothing weave runs, the Host it starts or the
+    // agents there, can tell the terminal to resume in the TUI's place.
+    let token = std::env::var(weave_tui::RESUME_TOKEN_VARIABLE)
+        .ok()
+        .filter(|token| !token.is_empty());
+    // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
+    unsafe { std::env::remove_var(weave_tui::RESUME_TOKEN_VARIABLE) };
+    let _ = RESUME_TOKEN.set(token);
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("Error: {error:?}");
-            Status::of_error(&error).into()
+            eprintln!("Error: starting the runtime: {error}");
+            return ExitCode::FAILURE;
         }
-    }
+    };
+    runtime.block_on(async {
+        match command(Cli::parse()).await {
+            Ok(code) => code,
+            Err(error) => {
+                eprintln!("Error: {error:?}");
+                Status::of_error(&error).into()
+            }
+        }
+    })
 }
 
 async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
@@ -393,6 +417,7 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
             split_in_rex: launch.config.tui.split_in_rex.unwrap_or(true),
             transcript_for: transcript_for.clone(),
             detail: cli.detail,
+            resume_token: RESUME_TOKEN.get().cloned().flatten(),
         },
     )
     .await;
@@ -448,6 +473,10 @@ fn reload(thread: Option<&ThreadId>, agent: Option<&AgentChoice>) -> anyhow::Res
     eprintln!("Reloading weave…");
     let mut command = std::process::Command::new(&executable);
     command.args(&args);
+    // The reloaded weave is the same program in the same terminal, which resumes it.
+    if let Some(token) = RESUME_TOKEN.get().cloned().flatten() {
+        command.env(weave_tui::RESUME_TOKEN_VARIABLE, token);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

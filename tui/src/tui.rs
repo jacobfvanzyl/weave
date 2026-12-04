@@ -56,6 +56,7 @@ use crate::palette::Palette;
 use crate::program_status;
 use crate::program_status::Status;
 use crate::program_status::Support;
+use crate::resume;
 use crate::vim::CursorShape;
 use crate::wrapping::DisplayLine;
 use crate::wrapping::wrap_line;
@@ -101,6 +102,10 @@ pub struct Tui {
     status: Option<Status>,
     /// The working directory last reported (OSC 7).
     directory: Option<PathBuf>,
+    /// The terminal's Program Resume token, when it takes resume reports (WVE-254).
+    resume_token: Option<String>,
+    /// The thread and directory last reported to resume on.
+    resumed: Option<(String, PathBuf)>,
     /// The terminal draws images, as it said at startup.
     graphics: Option<Graphics>,
     /// The images weave holds in the terminal, and the ones it should from the next frame.
@@ -157,6 +162,8 @@ impl Tui {
             program_status,
             status: None,
             directory: None,
+            resume_token: None,
+            resumed: None,
             graphics,
             images: Images::default(),
             wanted_images: Vec::new(),
@@ -263,6 +270,44 @@ impl Tui {
         let sequence = support.sequence(status.as_ref());
         self.write_raw(&sequence);
         self.status = status;
+    }
+
+    /// Report resume commands to the terminal with `token`, its `OSC7577_TOKEN`.
+    pub fn set_resume_token(&mut self, token: Option<String>) {
+        self.resume_token = token;
+    }
+
+    /// Tell the terminal to bring the TUI back on `thread`, in its directory, after the terminal
+    /// restarts, or not to bring it back; written only when that changes (WVE-254).
+    pub fn set_resume(&mut self, resume: Option<(&str, &Path)>) {
+        let Some(token) = &self.resume_token else {
+            return;
+        };
+        let wanted = resume.map(|(thread, cwd)| (thread.to_owned(), cwd.to_owned()));
+        if wanted == self.resumed {
+            return;
+        }
+        let (pid, time) = (std::process::id(), resume_time());
+        let sequence = match &wanted {
+            Some((thread, cwd)) => {
+                resume::report(token, pid, time, &resume::command(thread), Some(cwd))
+                    .unwrap_or_else(|| resume::clear(token, pid, time))
+            }
+            None => resume::clear(token, pid, time),
+        };
+        self.write_raw(&sequence);
+        self.resumed = wanted;
+    }
+
+    /// Tell the terminal not to bring the TUI back: for when the person ends it, not when the
+    /// terminal goes, whose restart is what the report is for.
+    pub fn clear_resume(&mut self) {
+        if let Some(token) = &self.resume_token
+            && self.resumed.take().is_some()
+        {
+            let sequence = resume::clear(token, std::process::id(), resume_time());
+            self.write_raw(&sequence);
+        }
     }
 
     /// Report `directory` as the terminal's working directory.
@@ -451,6 +496,13 @@ impl Tui {
         }
         restore(self.keyboard_enhanced, self.mode);
     }
+}
+
+/// Now, in seconds since the Unix epoch, as a resume report dates itself.
+fn resume_time() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 fn copy_with_pbcopy(text: &str) -> io::Result<()> {

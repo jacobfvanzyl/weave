@@ -194,6 +194,9 @@ pub struct UiOptions {
     /// Show the thread in detail, read-only, until closed: what Ctrl+T opens over a thread's
     /// Rex panes (WVE-261).
     pub detail: bool,
+    /// The terminal's Program Resume token (`OSC7577_TOKEN`), which the CLI took out of the
+    /// environment before anything started (WVE-254).
+    pub resume_token: Option<String>,
 }
 
 /// How the client ended.
@@ -288,6 +291,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         split_in_rex,
         transcript_for,
         detail,
+        resume_token,
     } = ui;
     markdown::set_rendering(rendering);
     links::set_label_only(links::label_only_for(
@@ -364,6 +368,11 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         ThreadPart::Transcript | ThreadPart::Detail => ScreenMode::Inline,
     };
     let mut tui = Tui::init(screen, images)?;
+    // The TUI that holds the composer is what the terminal brings back, on a thread this
+    // computer's shared Host keeps (WVE-254).
+    let resumes =
+        detachable && host.is_none() && matches!(part, ThreadPart::Whole | ThreadPart::Composer);
+    tui.set_resume_token(resume_token.filter(|_| resumes));
     let size = tui.size()?;
     // The thread works where the Host says, and so does this client.
     let cwd = opened
@@ -417,6 +426,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         panes: Vec::new(),
         closed_elsewhere: false,
         elsewhere,
+        terminal_lost: false,
         part,
         split: here.map(|rex| Split {
             rex,
@@ -439,6 +449,11 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     };
     chat.push_header(agent_version.as_deref(), &notices);
     let result = app.run(&mut tui, &mut chat, events, startup).await;
+    // The person ended it, so the terminal shouldn't bring it back; a reload carries on in this
+    // process, and a terminal that went is what a resume is for.
+    if !app.reload && !app.terminal_lost {
+        tui.clear_resume();
+    }
     tui.exit();
     // The transcript pane goes with its composer. A `/reload` places it again, so it runs the
     // weave reloaded too.
@@ -538,6 +553,8 @@ struct App {
     closed_elsewhere: bool,
     /// The Host is another computer's, whose directories the terminal isn't told.
     elsewhere: bool,
+    /// The terminal went away, rather than the person quitting.
+    terminal_lost: bool,
     /// Which part of the thread this TUI shows.
     part: ThreadPart,
     /// In Rex, the thread's two panes, as this one sees them.
@@ -592,6 +609,9 @@ impl App {
                 tui.set_title(&chat.terminal_title(Instant::now()));
             }
             // The composer's pane reports the thread, and the transcript's leaves it alone.
+            // Only a thread with a conversation opens again from its id.
+            let resume = chat.resumable_thread().map(ToString::to_string);
+            tui.set_resume(resume.as_deref().map(|thread| (thread, self.cwd.as_path())));
             if matches!(self.part, ThreadPart::Whole | ThreadPart::Composer) {
                 tui.set_program_status(chat.program_status());
                 if chat.active_thread().is_some() && !self.elsewhere {
@@ -631,7 +651,10 @@ impl App {
                         }
                         commands
                     }
-                    None => vec![AppCommand::Quit],
+                    None => {
+                        self.terminal_lost = true;
+                        vec![AppCommand::Quit]
+                    }
                 },
                 Some(event) = events.recv() => {
                     let mut commands = self.host_event(chat, event);
@@ -1063,8 +1086,13 @@ impl App {
         let (height, rows) = (split.height, split.rows);
         self.spawn(async move {
             let placed = tokio::task::spawn_blocking(move || {
-                // A `/reload` finds the pane it had.
-                let current = current.or_else(|| rex.placed_transcript());
+                // A pane left from before, by a reload or a terminal that restarted and brought
+                // back only the composer, is replaced: it may run an older weave, or a shell.
+                if current.is_none()
+                    && let Some(old) = rex.placed_transcript()
+                {
+                    rex.close_transcript(&old);
+                }
                 rex.show_transcript(current.as_ref(), &wanted, height, rows)
             })
             .await;
