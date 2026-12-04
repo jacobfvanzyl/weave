@@ -17,8 +17,8 @@
 //! [daemon]
 //! enabled = false            # run agents inside each weave, not the shared Host (`--no-daemon`)
 //!
-//! [rex]                      # threads opened from the app get tabs in this computer's Rex (ADR 0025)
-//! open_threads = true        # off by default
+//! [rex]                      # threads that need you get tabs in this computer's Rex (ADR 0025)
+//! open_threads = false       # on by default where `rex` is installed (not beside, in a `$WEAVE_DAEMON_DIR`)
 //!
 //! [delegation]               # threads agents start through the Host's tools (ADR 0020)
 //! depth = 1                  # how many levels below a person's thread; the default
