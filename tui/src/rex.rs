@@ -38,6 +38,9 @@ const TRANSCRIPT_PASSED: [&str; 4] = [
     "XDG_RUNTIME_DIR",
     "XDG_CONFIG_HOME",
 ];
+/// Where the details of a thread show, over its panes: a floating layer, as fractions of the
+/// window, leaving an edge of the tab in sight.
+const DETAIL_BOUNDS: [f64; 4] = [0.03, 0.03, 0.94, 0.94];
 /// The fewest rows the transcript pane keeps when the composer grows.
 const TRANSCRIPT_MIN_ROWS: u16 = 5;
 
@@ -264,6 +267,34 @@ impl Rex {
             "-s",
             &self.session,
             "session.resize_pane",
+            &arguments.to_string(),
+        ])
+        .map(drop)
+    }
+
+    /// Show `thread` in detail in a floating layer over this pane's tab, focused, running
+    /// `weave --resume <thread> --detail`, which closes it on Esc (WVE-261).
+    pub fn show_detail(&self, thread: &str) -> Result<(), String> {
+        let mut command = passed_env(&TRANSCRIPT_PASSED);
+        command.push(self.weave.display().to_string());
+        command.extend(["--resume", thread, "--detail"].map(str::to_owned));
+        let arguments = serde_json::json!({
+            "bounds": DETAIL_BOUNDS,
+            "layout": {
+                "block": {
+                    "flavor": "com.superlogical.terminal.shell",
+                    "label": "details",
+                    "options": { "shell": "none", "command": command },
+                },
+            },
+            "focus": true,
+        });
+        self.rex(&[
+            "api",
+            "call",
+            "-s",
+            &self.session,
+            "session.new_layer",
             &arguments.to_string(),
         ])
         .map(drop)
@@ -647,6 +678,33 @@ mod tests {
         assert!(log[3].ends_with(r#""ratio":0.125}"#), "{log:?}");
         assert_eq!(transcript_percent(40, 6), 85);
         assert_eq!(transcript_percent(4, 6), 1);
+    }
+
+    #[test]
+    fn the_details_open_focused_in_a_floating_layer_over_the_tab() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        rex_in(dir.path(), &[]).show_detail("t-1").expect("shown");
+        let log = log(dir.path());
+        let (call, arguments) = log[0]
+            .split_once(" session.new_layer ")
+            .unwrap_or_else(|| panic!("{log:?}"));
+        assert_eq!(call, "--autostart=false api call -s session:s");
+        let arguments: serde_json::Value = serde_json::from_str(arguments).expect("json");
+        assert_eq!(arguments["focus"], true);
+        assert_eq!(arguments["bounds"], serde_json::json!(DETAIL_BOUNDS));
+        let block = &arguments["layout"]["block"];
+        assert_eq!(block["flavor"], "com.superlogical.terminal.shell");
+        assert_eq!(block["options"]["shell"], "none");
+        let command: Vec<&str> = block["options"]["command"]
+            .as_array()
+            .expect("command")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        assert!(
+            command.ends_with(&["/bin/weave", "--resume", "t-1", "--detail"]),
+            "{command:?}"
+        );
     }
 
     #[test]

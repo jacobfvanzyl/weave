@@ -176,6 +176,8 @@ const INTERRUPTED: &str = "Interrupted: the weave Host stopped while this turn r
 #[derive(Debug, PartialEq)]
 pub enum AppCommand {
     Prompt(String),
+    /// Ctrl+T in a thread's Rex panes: show the thread in detail over them (WVE-261).
+    ShowDetail,
     /// `queue/add`: a message for after the running turn, which the Host holds (WVE-107). It
     /// shows once the Host's `queued` event says so; a failure comes back through
     /// [`ChatWidget::queue_failed`].
@@ -377,6 +379,16 @@ pub enum ThreadPart {
     Transcript,
     /// The composer and the status line, and what takes the composer's place, with no history.
     Composer,
+    /// The whole thread in detail, read-only, on the alternate screen: what Ctrl+T opens over
+    /// the two panes, in a Rex floating layer.
+    Detail,
+}
+
+impl ThreadPart {
+    /// Whether this part writes the thread into the terminal's scrollback.
+    fn writes_scrollback(self) -> bool {
+        matches!(self, Self::Whole | Self::Transcript)
+    }
 }
 
 pub struct ChatWidget {
@@ -723,6 +735,10 @@ impl ChatWidget {
     /// Show only `part` of the thread, as one of its two panes in Rex (WVE-258).
     pub fn with_part(mut self, part: ThreadPart) -> Self {
         self.part = part;
+        // The details are the inline pager, open from the start, following the thread.
+        if part == ThreadPart::Detail {
+            self.pager_open = true;
+        }
         self
     }
 
@@ -892,7 +908,6 @@ impl ChatWidget {
     }
 
     /// Whether the inline pager (Ctrl+T) is showing.
-    #[cfg(test)]
     pub fn pager_open(&self) -> bool {
         self.pager_open
     }
@@ -1412,8 +1427,8 @@ impl ChatWidget {
     /// Lines to write into scrollback above the viewport, in order.
     pub fn take_history(&mut self) -> Vec<DisplayLine> {
         let history = std::mem::take(&mut self.pending_history);
-        // The transcript pane above writes it.
-        if self.part == ThreadPart::Composer {
+        // The transcript pane writes it.
+        if !self.part.writes_scrollback() {
             return Vec::new();
         }
         history
@@ -2871,6 +2886,9 @@ impl ChatWidget {
             }
             return Vec::new();
         }
+        if ctrl && key.code == KeyCode::Char('t') && self.part == ThreadPart::Composer {
+            return vec![AppCommand::ShowDetail];
+        }
         if ctrl && key.code == KeyCode::Char('t') {
             match &mut self.transcript {
                 Some(view) => {
@@ -3776,8 +3794,10 @@ impl ChatWidget {
         if first {
             self.commit_finished_tool_calls();
             self.flush_exploring();
+            // What the agent says ends the run of work before it.
+            self.end_run();
             self.push_rows(lines);
-        } else {
+        } else if self.part.writes_scrollback() {
             self.pending_history.extend(lines);
         }
     }
@@ -3886,7 +3906,16 @@ impl ChatWidget {
                 }
                 self.has_history = true;
             }
+            // The Rex transcript pane folds work as the fullscreen transcript does, and
+            // writes each run once it ends (WVE-261).
+            None if self.part == ThreadPart::Transcript && cell.part().is_work() => {
+                self.run.push(cell);
+            }
             None => {
+                if self.part == ThreadPart::Transcript {
+                    self.end_run();
+                    self.run = WorkRun::after(cell.written());
+                }
                 let lines = plain_lines(cell.lines(self.content_width(), false).iter().cloned());
                 self.push_lines(lines);
                 if let Some(pager) = &mut self.pager {
@@ -3896,18 +3925,33 @@ impl ChatWidget {
         }
     }
 
-    /// End the fullscreen transcript's latest run: it folds into one row once it holds a tool
-    /// call, and its entries stay as they are otherwise.
+    /// Whether work folds into runs: in the fullscreen transcript, and in the Rex transcript
+    /// pane, which writes each run to scrollback as one row.
+    fn folds_work(&self) -> bool {
+        self.transcript.is_some() || self.part == ThreadPart::Transcript
+    }
+
+    /// End the latest run, in the fullscreen transcript or the Rex transcript pane's
+    /// scrollback: it folds into one row once it holds a tool call, and its entries stay as
+    /// they are otherwise.
     fn end_run(&mut self) {
-        let Some(view) = &mut self.transcript else {
+        if !self.folds_work() {
             return;
-        };
+        }
         let run = std::mem::take(&mut self.run);
-        if run.summary().folds() {
-            view.push(TranscriptCell::run(run));
+        let cells = if run.summary().folds() {
+            vec![TranscriptCell::run(run)]
         } else {
-            for entry in run.into_entries() {
-                view.push(entry);
+            run.into_entries()
+        };
+        for cell in cells {
+            match &mut self.transcript {
+                Some(view) => view.push(cell),
+                None => {
+                    let lines =
+                        plain_lines(cell.lines(self.content_width(), false).iter().cloned());
+                    self.push_lines(lines);
+                }
             }
         }
     }
@@ -3919,6 +3963,9 @@ impl ChatWidget {
 
     /// [`Self::push_lines`], for rows that carry their links.
     fn push_rows(&mut self, rows: Vec<DisplayLine>) {
+        if !self.part.writes_scrollback() {
+            return;
+        }
         if self.has_history {
             self.pending_history.push(DisplayLine::default());
         }
@@ -3970,8 +4017,9 @@ impl ChatWidget {
             now: Some(Instant::now()),
         };
         let fullscreen = self.transcript.is_some();
+        let folds = self.folds_work();
         let mut live = Live::default();
-        if fullscreen {
+        if folds {
             self.live_run(&mut live, width, &cx);
             for cell in self.tool_calls.iter().filter(|cell| cell.is_user_shell()) {
                 live.push(DisplayLine::default());
@@ -3994,7 +4042,10 @@ impl ChatWidget {
                     live.lines.extend(self.stream_lines(stream, width, detail));
                 }
             } else if stream.kind() == StreamKind::Thought {
-                live.lines.extend(self.stream_lines(stream, width, detail));
+                // Folding, the run draws it.
+                if !folds {
+                    live.lines.extend(self.stream_lines(stream, width, detail));
+                }
             } else {
                 let tail = stream.tail();
                 if !tail.is_empty() {
@@ -4018,7 +4069,7 @@ impl ChatWidget {
         cx: &RenderContext<'_>,
         shows: impl Fn(&ToolCallCell) -> bool,
     ) {
-        let fold = self.transcript.is_some();
+        let fold = self.folds_work();
         let (exploring, others): (Vec<&ToolCallCell>, Vec<&ToolCallCell>) = self
             .tool_calls
             .iter()
@@ -4374,7 +4425,7 @@ impl ChatWidget {
     fn lines_above_input(&self, width: u16, now: Instant) -> Vec<Line<'static>> {
         let live = || plain_lines(self.live_lines(usize::from(width)));
         match self.part {
-            ThreadPart::Whole => {
+            ThreadPart::Whole | ThreadPart::Detail => {
                 let mut lines = live();
                 lines.push(Line::default());
                 lines.extend(self.status_block(now));
@@ -6604,6 +6655,73 @@ mod tests {
                 .any(|row| row.contains("a needle in the output")),
             "{found:#?}"
         );
+    }
+
+    #[test]
+    fn the_rex_transcript_pane_folds_each_run_and_writes_its_row_once_it_ends() {
+        let mut chat = chat().with_part(ThreadPart::Transcript);
+        history(&mut chat);
+        submit(&mut chat, "check");
+        chat.handle_agent_event(ran("t1", "cargo fmt", "formatted"));
+        chat.handle_agent_event(update(SessionUpdate::ToolCall(
+            ToolCall::new("t2", "cargo test")
+                .kind(ToolKind::Execute)
+                .status(ToolCallStatus::InProgress)
+                .raw_input(serde_json::json!({ "command": "cargo test" })),
+        )));
+        // Live, the run is one row, as in the fullscreen transcript.
+        let live = rows(&chat, 60);
+        assert!(
+            live.iter()
+                .any(|row| row.ends_with(" Working · 0s · cargo test")),
+            "{live:#?}"
+        );
+        assert!(
+            !live.iter().any(|row| row.contains("formatted")),
+            "{live:#?}"
+        );
+        // Scrollback gets nothing of it while it lasts.
+        let written = history(&mut chat);
+        assert!(
+            !written.iter().any(|row| row.contains("cargo")),
+            "{written:#?}"
+        );
+
+        chat.handle_agent_event(update(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+            "t2",
+            ToolCallUpdateFields::new().status(ToolCallStatus::Completed),
+        ))));
+        reply(&mut chat, "m1", "All good.");
+        chat.handle_agent_event(turn_ended(StopReason::EndTurn));
+        // What the agent says ends the run, which scrollback gets as its row alone.
+        let written = history(&mut chat);
+        let row = row_starting(&written, "• Ran 2 commands · ");
+        assert!(
+            !written.iter().any(|row| row.contains("formatted")),
+            "{written:#?}"
+        );
+        assert!(
+            written[row + 1..]
+                .iter()
+                .any(|row| row.contains("All good.")),
+            "{written:#?}"
+        );
+    }
+
+    #[test]
+    fn ctrl_t_asks_for_the_details_in_the_composer_pane_and_closes_them_in_theirs() {
+        let ctrl_t = KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL);
+        let mut composer = chat().with_part(ThreadPart::Composer);
+        assert_eq!(composer.handle_key(ctrl_t), [AppCommand::ShowDetail]);
+        assert!(!composer.pager_open());
+
+        // The details open on the pager, and write nothing to scrollback.
+        let mut detail = chat().with_part(ThreadPart::Detail);
+        assert!(detail.pager_open());
+        detail.handle_agent_event(ran("t1", "cargo fmt", "formatted"));
+        assert!(history(&mut detail).is_empty());
+        detail.handle_key(ctrl_t);
+        assert!(!detail.pager_open());
     }
 
     #[test]

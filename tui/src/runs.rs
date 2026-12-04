@@ -5,6 +5,8 @@
 //! row once it holds a tool call, a lone one too; anything else ends it. While a turn runs, its
 //! latest run is one row however short. A row is closed until clicked, and the detailed view (Ctrl+T) shows
 //! every run open. Inline mode doesn't fold: its cells go to scrollback as each call finishes.
+//! The Rex transcript pane does (WVE-261): it writes each run to scrollback as its row once the
+//! run ends, and Ctrl+T shows it open, in the details over the pane.
 
 use std::ops::AddAssign;
 use std::time::Duration;

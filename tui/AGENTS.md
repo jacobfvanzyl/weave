@@ -30,7 +30,11 @@ scrolls that smoothly while the composer stays put. The composer replaces the pa
 changes threads, keeps it over a `/reload`, closes it on quitting, and sizes its own pane to what
 it shows (`App::fit_composer`, `session.resize_pane`), asking once per size; the transcript pane
 hands what's typed in it, and focus, to the composer, reports no program status, and quits when
-the thread closes. Rex no longer sets `REX_SESSION`, so `Rex::detect` names the session by
+the thread closes. The transcript pane folds work as the fullscreen transcript does, live,
+and writes each run to scrollback as its closed row once it ends (`ChatWidget::folds_work`,
+WVE-261); Ctrl+T in either pane opens the details, `weave --resume <id> --detail`
+(`ThreadPart::Detail`: the inline pager, open from the start, quitting when it closes), in a Rex
+floating layer over the tab (`Rex::show_detail`, `session.new_layer`). Rex no longer sets `REX_SESSION`, so `Rex::detect` names the session by
 `REX_BLOCK`, which `rex -s` takes.
 
 In `tui`, rendering follows Codex's look: `tool_call` maps ACP tool kinds onto

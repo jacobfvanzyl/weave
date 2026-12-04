@@ -191,6 +191,9 @@ pub struct UiOptions {
     /// Be the transcript pane over the composer in this Rex block: history in the terminal's
     /// own scrollback and the live output, and no composer.
     pub transcript_for: Option<String>,
+    /// Show the thread in detail, read-only, until closed: what Ctrl+T opens over a thread's
+    /// Rex panes (WVE-261).
+    pub detail: bool,
 }
 
 /// How the client ended.
@@ -284,6 +287,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         dismissed_updates,
         split_in_rex,
         transcript_for,
+        detail,
     } = ui;
     markdown::set_rendering(rendering);
     links::set_label_only(links::label_only_for(
@@ -342,6 +346,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     // Rex panes run weave, which reaches only this computer's Host, as another client.
     let here = (detachable && host.is_none()).then(Rex::detect).flatten();
     let part = match (&transcript_for, &here) {
+        _ if detail => ThreadPart::Detail,
         (Some(_), _) => ThreadPart::Transcript,
         (None, Some(_)) if split_in_rex => ThreadPart::Composer,
         _ => ThreadPart::Whole,
@@ -349,12 +354,13 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     // Terminals show in Rex panes only when another process can attach to the Host's.
     let rex = here
         .clone()
-        .filter(|_| has_terminals && part != ThreadPart::Transcript);
+        .filter(|_| has_terminals && matches!(part, ThreadPart::Whole | ThreadPart::Composer));
     let elsewhere = host.is_some();
     // Each pane of a split thread is inline: the transcript's history goes to Rex's scrollback.
     let screen = match part {
         ThreadPart::Whole => screen,
-        ThreadPart::Transcript | ThreadPart::Composer => ScreenMode::Inline,
+        // The details are inline mode's pager.
+        ThreadPart::Transcript | ThreadPart::Composer | ThreadPart::Detail => ScreenMode::Inline,
     };
     let mut tui = Tui::init(screen, images)?;
     let size = tui.size()?;
@@ -389,7 +395,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         prompt_capabilities: agent.agent_capabilities.prompt_capabilities.clone(),
         results: None,
         // The composer's pane tells of the thread.
-        notifications: notifications && part != ThreadPart::Transcript,
+        notifications: notifications && matches!(part, ThreadPart::Whole | ThreadPart::Composer),
         terminal_title,
         focused: true,
         shells: HashMap::new(),
@@ -446,7 +452,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     // reload reattaches instead, and Ctrl+D leaves it open.
     let closing = chat
         .thread_to_close(app.closing, app.reopenable)
-        .filter(|_| !app.reload && app.part != ThreadPart::Transcript)
+        .filter(|_| !app.reload && matches!(app.part, ThreadPart::Whole | ThreadPart::Composer))
         .cloned();
     if let Some(thread_id) = closing {
         let close = app.handle.send(DetachThreadRequest {
@@ -588,7 +594,7 @@ impl App {
                 tui.set_title(&chat.terminal_title(Instant::now()));
             }
             // The composer's pane reports the thread, and the transcript's leaves it alone.
-            if self.part != ThreadPart::Transcript {
+            if matches!(self.part, ThreadPart::Whole | ThreadPart::Composer) {
                 tui.set_program_status(chat.program_status());
                 if chat.active_thread().is_some() && !self.elsewhere {
                     tui.set_directory(&self.cwd);
@@ -609,13 +615,24 @@ impl App {
                         Vec::new()
                     }
                     Some(Ok(event)) if self.part == ThreadPart::Transcript => {
-                        self.hand_to_composer(&event);
+                        if is_ctrl_t(&event) {
+                            self.show_detail(chat);
+                        } else {
+                            self.hand_to_composer(&event);
+                        }
                         if let Event::Resize(width, height) = event {
                             chat.set_size(width, height);
                         }
                         Vec::new()
                     }
-                    Some(event) => handle_terminal_event(chat, event?),
+                    Some(event) => {
+                        let mut commands = handle_terminal_event(chat, event?);
+                        // The details end when their pager closes.
+                        if self.part == ThreadPart::Detail && !chat.pager_open() {
+                            commands.push(AppCommand::Quit);
+                        }
+                        commands
+                    }
                     None => vec![AppCommand::Quit],
                 },
                 Some(event) = events.recv() => {
@@ -878,8 +895,8 @@ impl App {
                     self.closed_elsewhere = true;
                     return vec![AppCommand::Quit];
                 }
-                // A transcript pane has nothing more to show.
-                if self.part == ThreadPart::Transcript {
+                // A transcript pane, or the details, have nothing more to show.
+                if matches!(self.part, ThreadPart::Transcript | ThreadPart::Detail) {
                     return vec![AppCommand::Quit];
                 }
                 ChatEvent::ThreadEnded {
@@ -1104,6 +1121,22 @@ impl App {
             AppEvent::ComposerFitted(fitted.unwrap_or_else(|error| Err(error.to_string())))
         });
         Ok(())
+    }
+
+    /// Show the thread in detail over its Rex panes (WVE-261).
+    fn show_detail(&self, chat: &ChatWidget) {
+        let Some(split) = &self.split else {
+            return;
+        };
+        let Some(thread) = chat.active_thread().map(ToString::to_string) else {
+            return;
+        };
+        let rex = split.rex.clone();
+        tokio::task::spawn_blocking(move || {
+            if let Err(error) = rex.show_detail(&thread) {
+                tracing::warn!(%error, "couldn't show the thread's details");
+            }
+        });
     }
 
     /// The transcript pane hands what's typed or pasted in it to its composer, and focus with
@@ -1725,6 +1758,7 @@ impl App {
                     }
                 }
                 AppCommand::Quit => return true,
+                AppCommand::ShowDetail => self.show_detail(chat),
                 AppCommand::Exit => {
                     self.closing = true;
                     return true;
@@ -2161,6 +2195,13 @@ fn open_in_browser(url: &str) {
     if let Err(error) = spawned {
         tracing::warn!(%error, "failed to open the browser");
     }
+}
+
+fn is_ctrl_t(event: &Event) -> bool {
+    matches!(event, Event::Key(key)
+        if key.kind != KeyEventKind::Release
+            && key.code == KeyCode::Char('t')
+            && key.modifiers.contains(KeyModifiers::CONTROL))
 }
 
 fn handle_terminal_event(chat: &mut ChatWidget, event: Event) -> Vec<AppCommand> {

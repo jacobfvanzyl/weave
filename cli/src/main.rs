@@ -96,6 +96,16 @@ struct Cli {
     /// TUI opens its transcript pane above itself in Rex (WVE-258).
     #[arg(long, value_name = "BLOCK", requires = "resume", hide = true)]
     transcript_for: Option<String>,
+
+    /// Show the thread in detail, read-only, until Esc: what Ctrl+T opens over a thread's
+    /// Rex panes (WVE-261).
+    #[arg(
+        long,
+        requires = "resume",
+        conflicts_with = "transcript_for",
+        hide = true
+    )]
+    detail: bool,
 }
 
 #[derive(Subcommand)]
@@ -306,7 +316,9 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
     )
     .await?;
     let transcript_for = cli.transcript_for.take();
-    if let Some(note) = chosen.note.as_ref().filter(|_| transcript_for.is_none()) {
+    // A pane of a thread's, which says nothing of its own on the way in or out.
+    let pane = transcript_for.is_some() || cli.detail;
+    if let Some(note) = chosen.note.as_ref().filter(|_| !pane) {
         eprintln!("{note}");
     }
     let elsewhere = target.carried().map(|carry| carry.host.clone());
@@ -380,13 +392,14 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
             dismissed_updates: weave_tui::dismissed_updates_file(),
             split_in_rex: launch.config.tui.split_in_rex.unwrap_or(true),
             transcript_for: transcript_for.clone(),
+            detail: cli.detail,
         },
     )
     .await;
     host.finish().await;
     let exit = exit?;
     // A transcript pane closes with its thread or its composer, which says how to come back.
-    if transcript_for.is_some() {
+    if pane {
         return Ok(());
     }
     // Name the agent when the command line didn't, or named another, so a resume reopens the
