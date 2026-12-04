@@ -4,6 +4,7 @@
 //! with mouse reporting on for wheel scrolling and selection. Inline keeps a viewport below
 //! the shell prompt and writes finished history into the terminal's native scrollback.
 
+use std::collections::VecDeque;
 use std::io;
 use std::io::Stdout;
 use std::io::Write;
@@ -49,6 +50,7 @@ use crate::graphics::Placement;
 use crate::highlight;
 use crate::insert_history::insert_history_lines;
 use crate::insert_history::make_room_above;
+use crate::insert_history::repaint_tail;
 use crate::notify;
 use crate::notify::NotifyMethod;
 use crate::palette;
@@ -110,6 +112,11 @@ pub struct Tui {
     filled: bool,
     /// Inline: the viewport ended above the bottom of a filled screen, and that was logged.
     gap: bool,
+    /// Inline: repaint the screen from the newest history when the terminal resizes it, as the
+    /// Rex transcript pane does, which Rex resizes whenever its composer grows or shrinks.
+    repaints: bool,
+    /// The rows of history written last, for repainting.
+    tail: VecDeque<DisplayLine>,
     /// The terminal draws images, as it said at startup.
     graphics: Option<Graphics>,
     /// The images weave holds in the terminal, and the ones it should from the next frame.
@@ -173,6 +180,8 @@ impl Tui {
             resumed: None,
             filled: false,
             gap: false,
+            repaints: false,
+            tail: VecDeque::new(),
             graphics,
             images: Images::default(),
             wanted_images: Vec::new(),
@@ -279,6 +288,12 @@ impl Tui {
         let sequence = support.sequence(status.as_ref());
         self.write_raw(&sequence);
         self.status = status;
+    }
+
+    /// Inline: repaint the screen from the newest history whenever the terminal resizes it,
+    /// rather than trust where the terminal moved it (WVE-261).
+    pub fn set_repaints_on_resize(&mut self, repaints: bool) {
+        self.repaints = repaints;
     }
 
     /// Report resume commands to the terminal with `token`, its `OSC7577_TOKEN`.
@@ -434,6 +449,16 @@ impl Tui {
         F: FnOnce(&mut Frame<'_>),
     {
         let max_height = screen.height.saturating_sub(HISTORY_ROWS_RESERVED).max(1);
+        let width = usize::from(screen.width);
+        if self.repaints && self.filled && screen != self.last_screen {
+            let tail: Vec<DisplayLine> = rewrap(self.tail.iter().cloned(), width);
+            repaint_tail(
+                &mut self.terminal,
+                screen,
+                height.clamp(1, max_height),
+                &tail,
+            )?;
+        }
         let mut area = self.terminal.viewport_area;
         area.width = screen.width;
         area.height = height.clamp(1, max_height);
@@ -453,29 +478,12 @@ impl Tui {
             self.terminal.replace_viewport_area(area)?;
         }
 
-        // Lines were wrapped when created; re-wrap any the terminal has since become too narrow
-        // for, which loses their links.
-        let width = usize::from(screen.width);
-        let history: Vec<DisplayLine> = history
-            .into_iter()
-            .flat_map(|row| {
-                let mut wrapped = wrap_line(&row.line, width);
-                if wrapped.len() == 1
-                    && let Some(line) = wrapped.pop()
-                {
-                    return vec![DisplayLine { line, ..row }];
-                }
-                // A prompt's mark stays on its first row.
-                wrapped
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, line)| DisplayLine {
-                        prompt: row.prompt && index == 0,
-                        ..DisplayLine::plain(line)
-                    })
-                    .collect()
-            })
-            .collect();
+        let history = rewrap(history, width);
+        if self.repaints {
+            self.tail.extend(history.iter().cloned());
+            let extra = self.tail.len().saturating_sub(TAIL_ROWS);
+            self.tail.drain(..extra);
+        }
         insert_history_lines(&mut self.terminal, &history)?;
         self.note_gap(screen, area, height, history.len());
         self.terminal.draw(render)
@@ -538,6 +546,34 @@ impl Tui {
         }
         restore(self.keyboard_enhanced, self.mode);
     }
+}
+
+/// The rows of history kept for repainting: more than any screen is tall.
+const TAIL_ROWS: usize = 400;
+
+/// Lines were wrapped when created; re-wrap any the terminal has since become too narrow for,
+/// which loses their links.
+fn rewrap(history: impl IntoIterator<Item = DisplayLine>, width: usize) -> Vec<DisplayLine> {
+    history
+        .into_iter()
+        .flat_map(|row| {
+            let mut wrapped = wrap_line(&row.line, width);
+            if wrapped.len() == 1
+                && let Some(line) = wrapped.pop()
+            {
+                return vec![DisplayLine { line, ..row }];
+            }
+            // A prompt's mark stays on its first row.
+            wrapped
+                .into_iter()
+                .enumerate()
+                .map(|(index, line)| DisplayLine {
+                    prompt: row.prompt && index == 0,
+                    ..DisplayLine::plain(line)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// Now, in seconds since the Unix epoch, as a resume report dates itself.

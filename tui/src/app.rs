@@ -379,6 +379,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     let resumes =
         detachable && host.is_none() && matches!(part, ThreadPart::Whole | ThreadPart::Composer);
     tui.set_resume_token(resume_token.filter(|_| resumes));
+    // Rex resizes the transcript pane whenever the composer grows or shrinks.
+    tui.set_repaints_on_resize(part == ThreadPart::Transcript);
     let size = tui.size()?;
     // The thread works where the Host says, and so does this client.
     let cwd = opened

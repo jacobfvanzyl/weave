@@ -147,6 +147,16 @@ where
         Ok(())
     }
 
+    /// Put the viewport at `area`, under rows just repainted, clearing it and what's below.
+    pub fn reset_viewport_at(&mut self, area: Rect) -> io::Result<()> {
+        self.clear_from_row(area.y)?;
+        self.set_viewport_area(area);
+        for buffer in &mut self.buffers {
+            buffer.reset();
+        }
+        Ok(())
+    }
+
     /// Clear the screen from `row` down, leaving history above it untouched.
     pub fn clear_from_row(&mut self, row: u16) -> io::Result<()> {
         queue!(

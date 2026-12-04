@@ -22,6 +22,8 @@ use crossterm::terminal::Clear;
 use crossterm::terminal::ClearType;
 use ratatui::backend::Backend;
 use ratatui::backend::IntoCrossterm;
+use ratatui::layout::Rect;
+use ratatui::layout::Size;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
 use unicode_segmentation::UnicodeSegmentation;
@@ -100,6 +102,37 @@ where
         terminal.set_viewport_area(area);
     }
     Ok(())
+}
+
+/// Repaint a screen that history has filled, after the terminal resized it to `screen`: the
+/// newest of `tail`, the rows written last and wrapped to the screen's width, over the screen
+/// from the top, and the viewport `height` rows at the bottom, which it returns. Terminals move
+/// content differently when they resize, pulling rows back from scrollback or not, so neither
+/// the viewport's old place nor what's on screen can be trusted, and scrollback can't be
+/// touched (WVE-261).
+pub fn repaint_tail<B>(
+    terminal: &mut Terminal<B>,
+    screen: Size,
+    height: u16,
+    tail: &[DisplayLine],
+) -> io::Result<Rect>
+where
+    B: Backend<Error = io::Error> + Write,
+{
+    let height = height.clamp(1, screen.height.max(1));
+    let top = screen.height - height;
+    let shown = &tail[tail.len().saturating_sub(usize::from(top))..];
+    let first = top - u16::try_from(shown.len()).unwrap_or(top);
+    let restore = terminal.last_known_cursor_pos;
+    let writer = terminal.backend_mut();
+    for (row, line) in (first..).zip(shown) {
+        queue!(writer, MoveTo(0, row))?;
+        write_line(writer, line)?;
+    }
+    queue!(writer, MoveTo(restore.x, restore.y))?;
+    let area = Rect::new(0, top, screen.width, height);
+    terminal.reset_viewport_at(area)?;
+    Ok(area)
 }
 
 /// Scroll the rows above the viewport up by `rows`, pushing the oldest into scrollback, so the
@@ -220,7 +253,6 @@ impl Command for ResetScrollRegion {
 mod tests {
     use pretty_assertions::assert_eq;
     use ratatui::layout::Position;
-    use ratatui::layout::Rect;
     use ratatui::style::Color;
     use ratatui::text::Line;
     use ratatui::text::Span;
@@ -247,6 +279,26 @@ mod tests {
                     .set_string(area.x, area.y, text, Style::default());
             })
             .expect("draw");
+    }
+
+    #[test]
+    fn a_resized_screen_is_repainted_from_the_newest_rows_with_the_viewport_at_the_bottom() {
+        let mut terminal = Terminal::with_cursor_position(
+            VT100Backend::with_scrollback(20, 6, 10),
+            Position::ORIGIN,
+        );
+        // What a terminal left after moving things around: a stale live row among history.
+        terminal.set_viewport_area(Rect::new(0, 1, 20, 2));
+        draw_viewport(&mut terminal, "Working");
+        let tail: Vec<DisplayLine> = (0..10)
+            .map(|row| Line::from(format!("r{row}")).into())
+            .collect();
+
+        let area = repaint_tail(&mut terminal, Size::new(20, 6), 2, &tail).expect("repaint");
+        draw_viewport(&mut terminal, "live");
+
+        assert_eq!(area, Rect::new(0, 4, 20, 2));
+        assert_eq!(rows(&terminal), ["r6", "r7", "r8", "r9", "live", ""]);
     }
 
     #[test]
