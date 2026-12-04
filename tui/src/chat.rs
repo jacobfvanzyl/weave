@@ -366,6 +366,19 @@ struct PendingElicitation {
     view: ElicitationView,
 }
 
+/// Which part of a thread a TUI shows. In Rex a thread's TUI is two panes (WVE-258): the
+/// transcript, written into Rex's own scrollback, over the composer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThreadPart {
+    /// All of it, in one terminal.
+    #[default]
+    Whole,
+    /// History and the live output, and no composer.
+    Transcript,
+    /// The composer and the status line, and what takes the composer's place, with no history.
+    Composer,
+}
+
 pub struct ChatWidget {
     agent_name: String,
     cwd: PathBuf,
@@ -491,6 +504,8 @@ pub struct ChatWidget {
     shown_terminals: BTreeSet<String>,
     /// The TUI runs in Rex, which shows terminals in panes.
     in_rex: bool,
+    /// Which part of the thread this TUI shows: all of it, or in Rex one of its two panes.
+    part: ThreadPart,
     /// The Host the thread is on, when it's another computer's, reached through the Dispatcher.
     host: Option<String>,
     /// Messages between this thread and another, while they stream.
@@ -669,6 +684,7 @@ impl ChatWidget {
             worktree_terminals: None,
             shown_terminals: BTreeSet::new(),
             in_rex: false,
+            part: ThreadPart::Whole,
             host: None,
             messages: Vec::new(),
             parent_label: None,
@@ -701,6 +717,12 @@ impl ChatWidget {
     /// The TUI runs in Rex, so the thread panel shows terminals in panes beside it.
     pub fn with_rex(mut self, in_rex: bool) -> Self {
         self.in_rex = in_rex;
+        self
+    }
+
+    /// Show only `part` of the thread, as one of its two panes in Rex (WVE-258).
+    pub fn with_part(mut self, part: ThreadPart) -> Self {
+        self.part = part;
         self
     }
 
@@ -1389,7 +1411,12 @@ impl ChatWidget {
 
     /// Lines to write into scrollback above the viewport, in order.
     pub fn take_history(&mut self) -> Vec<DisplayLine> {
-        std::mem::take(&mut self.pending_history)
+        let history = std::mem::take(&mut self.pending_history);
+        // The transcript pane above writes it.
+        if self.part == ThreadPart::Composer {
+            return Vec::new();
+        }
+        history
     }
 
     /// Whether the viewport changes over time on its own (the status timer and shimmer).
@@ -4345,10 +4372,18 @@ impl ChatWidget {
 
     /// Everything drawn above the composer or permission prompt.
     fn lines_above_input(&self, width: u16, now: Instant) -> Vec<Line<'static>> {
-        let mut lines = plain_lines(self.live_lines(usize::from(width)));
-        lines.push(Line::default());
-        lines.extend(self.status_block(now));
-        lines
+        let live = || plain_lines(self.live_lines(usize::from(width)));
+        match self.part {
+            ThreadPart::Whole => {
+                let mut lines = live();
+                lines.push(Line::default());
+                lines.extend(self.status_block(now));
+                lines
+            }
+            // The live output is the transcript pane's, and all it draws.
+            ThreadPart::Transcript => live(),
+            ThreadPart::Composer => self.status_block(now),
+        }
     }
 
     /// The row under the fullscreen transcript: a copy confirmation, or how to get back to the
@@ -4392,6 +4427,9 @@ impl ChatWidget {
 
     pub fn desired_height(&self, width: u16) -> u16 {
         let above = self.lines_above_input(width, Instant::now()).len();
+        if self.part == ThreadPart::Transcript {
+            return u16::try_from(above.max(1)).unwrap_or(u16::MAX);
+        }
         let total = above + usize::from(self.input_height(width) + self.footer_height());
         u16::try_from(total).unwrap_or(u16::MAX)
     }
@@ -4486,6 +4524,14 @@ impl ChatWidget {
     pub fn render(&self, area: Rect, buf: &mut Buffer) -> Option<Position> {
         let now = Instant::now();
         let above = self.lines_above_input(area.width, now);
+        if self.part == ThreadPart::Transcript {
+            // The newest rows, when the live output is taller than the pane.
+            let skip = above.len().saturating_sub(usize::from(area.height));
+            for (y, line) in (area.y..).zip(above.iter().skip(skip)) {
+                buf.set_line(area.x, y, line, area.width);
+            }
+            return None;
+        }
         self.render_input(area, buf, &above, now)
     }
 
@@ -4816,6 +4862,53 @@ mod tests {
         for ch in text.chars() {
             chat.handle_key(key(KeyCode::Char(ch)));
         }
+    }
+
+    #[test]
+    fn a_split_threads_transcript_pane_writes_its_history_and_its_composer_the_rest() {
+        let mut transcript = chat().with_part(ThreadPart::Transcript);
+        let mut composer = chat().with_part(ThreadPart::Composer);
+        for chat in [&mut transcript, &mut composer] {
+            history(chat);
+            submit(chat, "hi");
+            chat.handle_agent_event(text_chunk("Streaming in"));
+        }
+
+        // The live output is the transcript pane's, which draws nothing else.
+        let shown = rows(&transcript, 60);
+        assert!(
+            shown.iter().any(|row| row.contains("Streaming in")),
+            "{shown:?}"
+        );
+        assert!(!shown.iter().any(|row| row.starts_with('›')), "{shown:?}");
+        assert!(
+            !shown.iter().any(|row| row.contains("Working")),
+            "{shown:?}"
+        );
+        // The composer pane has the status and the composer, and none of the thread.
+        let shown = rows(&composer, 60);
+        assert!(
+            !shown.iter().any(|row| row.contains("Streaming in")),
+            "{shown:?}"
+        );
+        assert!(shown.iter().any(|row| row.contains("Working")), "{shown:?}");
+        assert!(shown.iter().any(|row| row.starts_with('›')), "{shown:?}");
+
+        for chat in [&mut transcript, &mut composer] {
+            chat.handle_agent_event(turn_ended(StopReason::EndTurn));
+        }
+        let written = history(&mut transcript);
+        assert!(
+            written.iter().any(|row| row.contains("› hi")),
+            "{written:?}"
+        );
+        assert!(
+            written.iter().any(|row| row.contains("Streaming in")),
+            "{written:?}"
+        );
+        assert!(history(&mut composer).is_empty());
+        // Between turns the transcript pane keeps a single row.
+        assert_eq!(transcript.desired_height(60), 1);
     }
 
     #[test]

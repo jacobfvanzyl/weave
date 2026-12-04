@@ -87,6 +87,11 @@ struct Cli {
     /// another; a Project with no location there is refused.
     #[arg(long, value_name = "PROJECT", conflicts_with = "cwd")]
     project: Option<String>,
+
+    /// Show only the thread's transcript, for the composer in this Rex block: how a thread's
+    /// TUI opens its transcript pane above itself in Rex (WVE-258).
+    #[arg(long, value_name = "BLOCK", requires = "resume", hide = true)]
+    transcript_for: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -296,7 +301,8 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
         recent.as_ref(),
     )
     .await?;
-    if let Some(note) = &chosen.note {
+    let transcript_for = cli.transcript_for.take();
+    if let Some(note) = chosen.note.as_ref().filter(|_| transcript_for.is_none()) {
         eprintln!("{note}");
     }
     let elsewhere = target.carried().map(|carry| carry.host.clone());
@@ -368,11 +374,17 @@ async fn run_tui(mut cli: Cli) -> anyhow::Result<()> {
             detachable: host.is_shared(),
             reconnect: host.reconnector(),
             dismissed_updates: weave_tui::dismissed_updates_file(),
+            split_in_rex: launch.config.tui.split_in_rex.unwrap_or(true),
+            transcript_for: transcript_for.clone(),
         },
     )
     .await;
     host.finish().await;
     let exit = exit?;
+    // A transcript pane closes with its thread or its composer, which says how to come back.
+    if transcript_for.is_some() {
+        return Ok(());
+    }
     // Name the agent when the command line didn't, or named another, so a resume reopens the
     // thread with its own.
     let agent = (explicit.as_ref() != Some(&launch.agent)).then_some(&launch.agent);

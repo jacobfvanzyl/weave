@@ -8,6 +8,13 @@
 //! pane, in `$XDG_STATE_HOME/weave/rex-panes.json`, and checks it against Rex's blocks: a
 //! `/reload` stays in the same pane, so it finds its panes again. Everything here waits on `rex`,
 //! so the app calls it off the UI thread.
+//!
+//! In Rex the TUI also splits itself in two (WVE-258): the TUI the person started keeps the
+//! composer, and a transcript pane above it, `weave --resume <thread> --transcript-for <block>`,
+//! writes the thread into Rex's own scrollback, which Rex scrolls smoothly while the composer
+//! stays in view. The composer keeps its transcript pane in
+//! `$XDG_STATE_HOME/weave/rex-transcripts.json`, as it keeps terminal panes, and sizes its own
+//! pane to what it shows.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,6 +29,24 @@ const COLUMN_PERCENT: u8 = 40;
 /// The variables `weave terminals attach` needs from the TUI to find the same Host, which a
 /// Rex pane started from the login shell's environment wouldn't have.
 const PASSED: [&str; 3] = ["WEAVE_DAEMON_DIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"];
+
+/// The variables a pane's weave needs from the TUI to find the same Host and config, which a
+/// Rex pane started from the login shell's environment wouldn't have.
+const TRANSCRIPT_PASSED: [&str; 4] = [
+    "WEAVE_DAEMON_DIR",
+    "XDG_STATE_HOME",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME",
+];
+/// The fewest rows the transcript pane keeps when the composer grows.
+const TRANSCRIPT_MIN_ROWS: u16 = 5;
+
+/// The transcript pane above a composer, and the thread it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TranscriptPane {
+    pub thread: String,
+    pub block: String,
+}
 
 /// A terminal's pane, in the order they were placed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +63,8 @@ pub struct Rex {
     rex: PathBuf,
     /// The record of panes, when there's a state directory.
     record: Option<PathBuf>,
+    /// The record of transcript panes, when there's a state directory.
+    transcripts: Option<PathBuf>,
     /// What runs in a pane: this weave.
     weave: PathBuf,
 }
@@ -56,6 +83,7 @@ impl Rex {
             block,
             rex,
             record: record_location(),
+            transcripts: transcripts_location(),
             weave,
         })
     }
@@ -133,6 +161,144 @@ impl Rex {
         Ok(panes)
     }
 
+    /// The transcript pane this composer placed before a `/reload`, if Rex still has it.
+    pub fn placed_transcript(&self) -> Option<TranscriptPane> {
+        let path = self.transcripts.as_deref()?;
+        let pane = read_transcripts(path).remove(&self.key())?;
+        let blocks = self.blocks().ok()?;
+        if blocks.contains(&pane.block) {
+            Some(pane)
+        } else {
+            self.save_transcript(None);
+            None
+        }
+    }
+
+    /// Show `thread` in the transcript pane above this TUI: `current` if it shows it already,
+    /// or a new pane in its place, `rows` rows short of this one's `height`.
+    pub fn show_transcript(
+        &self,
+        current: Option<&TranscriptPane>,
+        thread: &str,
+        height: u16,
+        rows: u16,
+    ) -> Result<TranscriptPane, String> {
+        if let Some(pane) = current.filter(|pane| pane.thread == thread) {
+            return Ok(pane.clone());
+        }
+        if let Some(pane) = current {
+            // A pane already gone is closed as well.
+            let _ = self.rex(&["block", "close", "-s", &self.session, &pane.block]);
+        }
+        let ratio = transcript_percent(height, rows).to_string();
+        let mut args: Vec<String> = [
+            "split",
+            "-s",
+            &self.session,
+            "-b",
+            &self.block,
+            "--split",
+            "above",
+            "--ratio",
+            &ratio,
+            "--focus=false",
+            "--shell",
+            "none",
+            "--json",
+            "--",
+        ]
+        .iter()
+        .map(|arg| (*arg).to_owned())
+        .collect();
+        args.extend(self.transcript_command(thread));
+        let output = self.rex_owned(&args)?;
+        let block = serde_json::from_str::<Split>(&output)
+            .ok()
+            .and_then(|split| split.block_ids.into_iter().next())
+            .ok_or_else(|| format!("rex split said nothing of the pane: {output}"))?;
+        let pane = TranscriptPane {
+            thread: thread.to_owned(),
+            block,
+        };
+        self.save_transcript(Some(&pane));
+        Ok(pane)
+    }
+
+    /// Close the transcript pane, which ends the weave in it.
+    pub fn close_transcript(&self, pane: &TranscriptPane) {
+        let _ = self.rex(&["block", "close", "-s", &self.session, &pane.block]);
+        self.save_transcript(None);
+    }
+
+    /// Give this TUI's pane `rows` rows, taken from or given to the transcript pane above it,
+    /// which keeps at least a few.
+    pub fn fit(&self, pane: &TranscriptPane, height: u16, rows: u16) -> Result<(), String> {
+        let output = self.rex(&[
+            "block",
+            "call",
+            "-s",
+            &self.session,
+            "-b",
+            &pane.block,
+            "size",
+        ])?;
+        let above = serde_json::from_str::<Size>(&output)
+            .map_err(|error| format!("rex said no size: {error}"))?
+            .rows;
+        let total = above.saturating_add(height);
+        if total == 0 {
+            return Ok(());
+        }
+        let rows = rows.min(total.saturating_sub(TRANSCRIPT_MIN_ROWS)).max(1);
+        let ratio = f64::from(total - rows) / f64::from(total);
+        // `rex api call -s` fills in the session's id.
+        let arguments = serde_json::json!({
+            "before_block_id": pane.block,
+            "after_block_id": self.block,
+            "direction": "vertical",
+            "ratio": ratio.clamp(0.01, 0.99),
+        });
+        self.rex(&[
+            "api",
+            "call",
+            "-s",
+            &self.session,
+            "session.resize_pane",
+            &arguments.to_string(),
+        ])
+        .map(drop)
+    }
+
+    /// Focus `block`, and type `text` into it: for the transcript pane, which hands what's
+    /// typed in it to its composer.
+    pub fn hand_to(&self, block: &str, text: Option<&str>) {
+        let _ = self.rex(&["focus", "-s", &self.session, block]);
+        if let Some(text) = text.filter(|text| !text.is_empty()) {
+            let _ = self.rex(&["send", "-s", &self.session, "-b", block, text]);
+        }
+    }
+
+    /// The command the transcript pane runs: this weave on `thread`, with what finds the same
+    /// Host and config.
+    fn transcript_command(&self, thread: &str) -> Vec<String> {
+        let mut command = passed_env(&TRANSCRIPT_PASSED);
+        command.push(self.weave.display().to_string());
+        command.extend(["--resume", thread, "--transcript-for", &self.block].map(str::to_owned));
+        command
+    }
+
+    fn save_transcript(&self, pane: Option<&TranscriptPane>) {
+        let Some(path) = &self.transcripts else {
+            return;
+        };
+        let mut record = read_transcripts(path);
+        match pane {
+            Some(pane) => record.insert(self.key(), pane.clone()),
+            None => record.remove(&self.key()),
+        };
+        write_json(path, &record);
+    }
+
     /// Close the TUI's own pane when it's the only one in its tab, which closes the tab: for a
     /// TUI quitting because its thread was closed. Rex ends the TUI with its pane, so this is
     /// the last thing it does.
@@ -162,20 +328,7 @@ impl Rex {
 
     /// The command a pane runs: `weave terminals attach <id>`, with what finds the same Host.
     fn attach_command(&self, terminal: &str) -> Vec<String> {
-        let passed: Vec<String> = PASSED
-            .iter()
-            .filter_map(|name| {
-                std::env::var(name)
-                    .ok()
-                    .filter(|value| !value.is_empty())
-                    .map(|value| format!("{name}={value}"))
-            })
-            .collect();
-        let mut command = Vec::new();
-        if !passed.is_empty() {
-            command.push("/usr/bin/env".to_owned());
-            command.extend(passed);
-        }
+        let mut command = passed_env(&PASSED);
         command.push(self.weave.display().to_string());
         command.extend(["terminals", "attach", terminal].map(str::to_owned));
         command
@@ -232,12 +385,47 @@ impl Rex {
         } else {
             record.insert(self.key(), panes.to_vec());
         }
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if let Ok(text) = serde_json::to_string_pretty(&record) {
-            let _ = std::fs::write(path, text);
-        }
+        write_json(path, &record);
+    }
+}
+
+/// `/usr/bin/env` with those of `names` this process has set, to start a pane's weave with
+/// them; nothing when it has none.
+fn passed_env(names: &[&str]) -> Vec<String> {
+    let passed: Vec<String> = names
+        .iter()
+        .filter_map(|name| {
+            std::env::var(name)
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(|value| format!("{name}={value}"))
+        })
+        .collect();
+    let mut command = Vec::new();
+    if !passed.is_empty() {
+        command.push("/usr/bin/env".to_owned());
+        command.extend(passed);
+    }
+    command
+}
+
+/// The share of a pane `height` rows high that a transcript pane split above it takes, leaving
+/// `rows` below, as `rex split --ratio` takes it.
+fn transcript_percent(height: u16, rows: u16) -> u8 {
+    if height == 0 {
+        return 75;
+    }
+    let left = u32::from(height.saturating_sub(rows));
+    let percent = left * 100 / u32::from(height);
+    u8::try_from(percent.clamp(1, 99)).unwrap_or(75)
+}
+
+fn write_json(path: &Path, value: &impl Serialize) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        let _ = std::fs::write(path, text);
     }
 }
 
@@ -245,6 +433,11 @@ impl Rex {
 struct Split {
     #[serde(default)]
     block_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Size {
+    rows: u16,
 }
 
 #[derive(Deserialize)]
@@ -263,6 +456,16 @@ struct Block {
 /// Each TUI pane's terminal panes, by `<thread>/<block>`.
 type Record = BTreeMap<String, Vec<Pane>>;
 
+/// Each composer's transcript pane, by `<session>/<block>`.
+type Transcripts = BTreeMap<String, TranscriptPane>;
+
+fn read_transcripts(path: &Path) -> Transcripts {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
 fn read_record(path: &Path) -> Record {
     std::fs::read_to_string(path)
         .ok()
@@ -271,6 +474,14 @@ fn read_record(path: &Path) -> Record {
 }
 
 fn record_location() -> Option<PathBuf> {
+    state_file("rex-panes.json")
+}
+
+fn transcripts_location() -> Option<PathBuf> {
+    state_file("rex-transcripts.json")
+}
+
+fn state_file(name: &str) -> Option<PathBuf> {
     let state = std::env::var_os("XDG_STATE_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
@@ -279,7 +490,7 @@ fn record_location() -> Option<PathBuf> {
                 .filter(|home| !home.is_empty())
                 .map(|home| PathBuf::from(home).join(".local/state"))
         })?;
-    Some(state.join("weave/rex-panes.json"))
+    Some(state.join("weave").join(name))
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
@@ -306,7 +517,8 @@ mod tests {
         let script = format!(
             "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$2 $3\" in\n  \
              'block ls') echo '{{\"blocks\": [{listed}]}}' ;;\n  \
-             'split -s') echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n\
+             'split -s') echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n  \
+             'block call') echo '{{\"rows\": 30}}' ;;\n\
              esac\n",
             log = dir.join("log").display(),
             listed = listed.join(", "),
@@ -326,6 +538,7 @@ mod tests {
             block: "block:tui".to_owned(),
             rex: fake_rex(dir, blocks),
             record: Some(dir.join("rex-panes.json")),
+            transcripts: Some(dir.join("rex-transcripts.json")),
             weave: PathBuf::from("/bin/weave"),
         }
     }
@@ -366,6 +579,74 @@ mod tests {
             log[2],
             format!("--autostart=false focus -s session:s {}", panes[0].block)
         );
+    }
+
+    #[test]
+    fn the_transcript_pane_goes_above_the_composer_and_follows_its_thread() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rex = rex_in(dir.path(), &[]);
+        let first = rex.show_transcript(None, "t-1", 40, 6).expect("placed");
+        // Shown already: nothing to do.
+        assert_eq!(
+            rex.show_transcript(Some(&first), "t-1", 40, 6),
+            Ok(first.clone())
+        );
+        let second = rex
+            .show_transcript(Some(&first), "t-2", 40, 6)
+            .expect("replaced");
+        assert_eq!(second.thread, "t-2");
+        let log = log(dir.path());
+        assert!(
+            log[0].starts_with(
+                "--autostart=false split -s session:s -b block:tui --split above --ratio 85 \
+                 --focus=false --shell none --json --"
+            ),
+            "{log:?}"
+        );
+        assert!(
+            log[0].ends_with("/bin/weave --resume t-1 --transcript-for block:tui"),
+            "{log:?}"
+        );
+        assert_eq!(
+            log[1],
+            format!("--autostart=false block close -s session:s {}", first.block)
+        );
+        assert_eq!(log.len(), 3, "{log:?}");
+
+        // After a reload the composer finds it while Rex has it, and forgets it once gone.
+        assert_eq!(
+            rex_in(dir.path(), &[&second.block]).placed_transcript(),
+            Some(second)
+        );
+        assert_eq!(rex_in(dir.path(), &[]).placed_transcript(), None);
+        assert_eq!(
+            rex_in(dir.path(), &[&first.block]).placed_transcript(),
+            None
+        );
+    }
+
+    #[test]
+    fn the_composer_takes_the_rows_it_wants_from_the_transcript_pane() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rex = rex_in(dir.path(), &[]);
+        let pane = TranscriptPane {
+            thread: "t-1".to_owned(),
+            block: "block:above".to_owned(),
+        };
+        // Rex says the pane above has 30 rows, so the split has 40 and the composer wants 20.
+        rex.fit(&pane, 10, 20).expect("fitted");
+        // It never takes the transcript pane's last few rows.
+        rex.fit(&pane, 10, 39).expect("fitted");
+        let log = log(dir.path());
+        assert_eq!(
+            log[1],
+            "--autostart=false api call -s session:s session.resize_pane \
+             {\"before_block_id\":\"block:above\",\"after_block_id\":\"block:tui\",\
+             \"direction\":\"vertical\",\"ratio\":0.5}"
+        );
+        assert!(log[3].ends_with(r#""ratio":0.125}"#), "{log:?}");
+        assert_eq!(transcript_percent(40, 6), 85);
+        assert_eq!(transcript_percent(4, 6), 1);
     }
 
     #[test]

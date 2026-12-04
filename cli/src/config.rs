@@ -96,6 +96,9 @@ pub struct TuiConfig {
     pub mermaid: Option<bool>,
     /// TeX math in agent text shown as Unicode; false shows its source (default true).
     pub math: Option<bool>,
+    /// In a Rex pane, show a thread as two panes: its transcript, in Rex's own scrollback,
+    /// over the composer (default true; WVE-258).
+    pub split_in_rex: Option<bool>,
 }
 
 /// Whether to show images, in terminals that draw them with Kitty graphics placeholders.

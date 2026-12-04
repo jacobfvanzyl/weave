@@ -20,6 +20,18 @@ Cards and run rows share a fill fainter than a prompt's (`style::work_row`); a c
 (live ones too, which stay open once committed), and Ctrl+T shows everything open. Inline mode
 (`--no-alt-screen`, `[tui] alternate_screen = "never"`) keeps Codex's inline viewport,
 with finished history in native terminal scrollback. Both modes must keep working.
+In a Rex pane, on this computer's shared Host, a thread is two panes instead (WVE-258,
+`[tui] split_in_rex`, default true; `ChatWidget`'s `ThreadPart`): the TUI started keeps the
+composer, status line and what takes the composer's place, with no history, and once a thread is
+open places a transcript pane above itself (`rex.rs`, recorded in
+`$XDG_STATE_HOME/weave/rex-transcripts.json`), `weave --resume <id> --transcript-for <block>`,
+which writes the thread into Rex's own scrollback, inline, and draws only the live output. Rex
+scrolls that smoothly while the composer stays put. The composer replaces the pane when it
+changes threads, keeps it over a `/reload`, closes it on quitting, and sizes its own pane to what
+it shows (`App::fit_composer`, `session.resize_pane`), asking once per size; the transcript pane
+hands what's typed in it, and focus, to the composer, reports no program status, and quits when
+the thread closes. Rex no longer sets `REX_SESSION`, so `Rex::detect` names the session by
+`REX_BLOCK`, which `rex -s` takes.
 
 In `tui`, rendering follows Codex's look: `tool_call` maps ACP tool kinds onto
 Codex's cells (exec, explored, patch, MCP), `history_cell`, `markdown` and `streaming` the

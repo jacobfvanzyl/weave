@@ -12,6 +12,7 @@
 //! notifications = false        # no desktop notifications when a turn ends or needs you
 //! terminal_title = false       # leave the window title alone
 //! vim = true                   # a Vim composer for new threads and multi-line drafts
+//! split_in_rex = false         # in Rex, one pane for a thread, not a transcript over a composer
 //!
 //! [daemon]
 //! enabled = false            # run agents inside each weave, not the shared Host (`--no-daemon`)

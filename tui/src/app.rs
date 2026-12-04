@@ -14,7 +14,9 @@ use std::time::Duration;
 use std::time::Instant;
 
 use crossterm::event::Event;
+use crossterm::event::KeyCode;
 use crossterm::event::KeyEventKind;
+use crossterm::event::KeyModifiers;
 use futures::future::BoxFuture;
 use tokio::sync::Semaphore;
 use tokio::sync::mpsc;
@@ -88,6 +90,7 @@ use crate::chat::AppCommand;
 use crate::chat::ChatWidget;
 use crate::chat::Queued;
 use crate::chat::ThreadAbilities;
+use crate::chat::ThreadPart;
 use crate::clipboard;
 use crate::events::ChatEvent;
 use crate::events::ElicitationAsk;
@@ -99,6 +102,7 @@ use crate::markdown;
 use crate::markdown::Rendering;
 use crate::rex::Pane;
 use crate::rex::Rex;
+use crate::rex::TranscriptPane;
 use crate::runs;
 use crate::settings::SettingChange;
 use crate::thread::OpenedThread;
@@ -181,6 +185,12 @@ pub struct UiOptions {
     /// Where the versions whose update notice the user dismissed are kept; none keeps them
     /// for this run only.
     pub dismissed_updates: Option<PathBuf>,
+    /// In Rex, show the thread as two panes, a transcript pane over this one's composer
+    /// (WVE-258).
+    pub split_in_rex: bool,
+    /// Be the transcript pane over the composer in this Rex block: history in the terminal's
+    /// own scrollback and the live output, and no composer.
+    pub transcript_for: Option<String>,
 }
 
 /// How the client ended.
@@ -239,6 +249,10 @@ enum AppEvent {
     TerminalsWatched(Result<(PathBuf, Vec<Terminal>), Error>),
     /// The terminals' Rex panes now, or why Rex didn't do what was asked.
     Panes(Result<Vec<Pane>, String>),
+    /// The transcript pane above this composer, as Rex placed it, or why it couldn't.
+    TranscriptPlaced(Result<TranscriptPane, String>),
+    /// Rex sized the composer's pane, or couldn't.
+    ComposerFitted(Result<(), String>),
     /// A terminal the thread panel started, to show.
     TerminalStarted(Result<Terminal, Error>),
     /// A terminal's screen as text, by its id, or why it couldn't be read.
@@ -268,6 +282,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         detachable,
         reconnect,
         dismissed_updates,
+        split_in_rex,
+        transcript_for,
     } = ui;
     markdown::set_rendering(rendering);
     links::set_label_only(links::label_only_for(
@@ -323,12 +339,23 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         .features
         .iter()
         .any(|feature| feature == TERMINALS_FEATURE);
+    // Rex panes run weave, which reaches only this computer's Host, as another client.
+    let here = (detachable && host.is_none()).then(Rex::detect).flatten();
+    let part = match (&transcript_for, &here) {
+        (Some(_), _) => ThreadPart::Transcript,
+        (None, Some(_)) if split_in_rex => ThreadPart::Composer,
+        _ => ThreadPart::Whole,
+    };
     // Terminals show in Rex panes only when another process can attach to the Host's.
-    // A pane's `weave terminals attach` reaches this computer's Host only.
-    let rex = (has_terminals && detachable && host.is_none())
-        .then(Rex::detect)
-        .flatten();
+    let rex = here
+        .clone()
+        .filter(|_| has_terminals && part != ThreadPart::Transcript);
     let elsewhere = host.is_some();
+    // Each pane of a split thread is inline: the transcript's history goes to Rex's scrollback.
+    let screen = match part {
+        ThreadPart::Whole => screen,
+        ThreadPart::Transcript | ThreadPart::Composer => ScreenMode::Inline,
+    };
     let mut tui = Tui::init(screen, images)?;
     let size = tui.size()?;
     // The thread works where the Host says, and so does this client.
@@ -344,6 +371,7 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         .with_host_queue(queueable)
         .with_mcp_servers(reports_mcp_servers)
         .with_rex(rex.is_some())
+        .with_part(part)
         .with_host(host)
         .with_thumbnails(tui.shows_images());
     chat.set_size(size.width, size.height);
@@ -360,7 +388,8 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         trace,
         prompt_capabilities: agent.agent_capabilities.prompt_capabilities.clone(),
         results: None,
-        notifications,
+        // The composer's pane tells of the thread.
+        notifications: notifications && part != ThreadPart::Transcript,
         terminal_title,
         focused: true,
         shells: HashMap::new(),
@@ -380,6 +409,18 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
         panes: Vec::new(),
         closed_elsewhere: false,
         elsewhere,
+        part,
+        split: here.map(|rex| Split {
+            rex,
+            composer: transcript_for,
+            transcript: None,
+            wanted: None,
+            placing: false,
+            height: size.height,
+            rows: COMPOSER_ROWS,
+            fitted: None,
+            handing: None,
+        }),
     };
     let startup = match opened {
         Some(opened) => {
@@ -391,13 +432,21 @@ pub async fn run(connected: Connected, ui: UiOptions) -> anyhow::Result<Exit> {
     chat.push_header(agent_version.as_deref(), &notices);
     let result = app.run(&mut tui, &mut chat, events, startup).await;
     tui.exit();
+    // The transcript pane goes with its composer, unless it reloads in place.
+    if !app.reload
+        && let Some(split) = &app.split
+        && let Some(pane) = split.transcript.clone()
+    {
+        let rex = split.rex.clone();
+        let _ = tokio::task::spawn_blocking(move || rex.close_transcript(&pane)).await;
+    }
     // A blank thread has nothing to come back to, and one the person is done with
     // (`/exit`, Ctrl+C) opens again from the agent's history, so either closes once nothing
     // else needs it and its agent stops, rather than when the Host's grace for it ends. A
     // reload reattaches instead, and Ctrl+D leaves it open.
     let closing = chat
         .thread_to_close(app.closing, app.reopenable)
-        .filter(|_| !app.reload)
+        .filter(|_| !app.reload && app.part != ThreadPart::Transcript)
         .cloned();
     if let Some(thread_id) = closing {
         let close = app.handle.send(DetachThreadRequest {
@@ -481,6 +530,36 @@ struct App {
     closed_elsewhere: bool,
     /// The Host is another computer's, whose directories the terminal isn't told.
     elsewhere: bool,
+    /// Which part of the thread this TUI shows.
+    part: ThreadPart,
+    /// In Rex, the thread's two panes, as this one sees them.
+    split: Option<Split>,
+}
+
+/// The fewest rows the composer's pane keeps: the composer, the footer and a status row, so
+/// that a turn starting or ending doesn't move the border.
+const COMPOSER_ROWS: u16 = 6;
+
+/// A thread shown as two Rex panes (WVE-258), from either of them.
+struct Split {
+    /// The Rex pane this TUI runs in.
+    rex: Rex,
+    /// The transcript pane's composer's block, which what's typed there goes to.
+    composer: Option<String>,
+    /// The composer's transcript pane, once placed.
+    transcript: Option<TranscriptPane>,
+    /// The thread the transcript pane should show.
+    wanted: Option<String>,
+    /// Rex is placing the transcript pane.
+    placing: bool,
+    /// This pane's rows.
+    height: u16,
+    /// The rows the composer wants.
+    rows: u16,
+    /// The rows last asked of Rex for the composer's pane.
+    fitted: Option<u16>,
+    /// What the transcript pane hands its composer, in order, to the thread that does it.
+    handing: Option<std::sync::mpsc::Sender<Option<String>>>,
 }
 
 impl App {
@@ -495,6 +574,7 @@ impl App {
         let (app_tx, mut app_events) = mpsc::unbounded_channel();
         self.results = Some(app_tx);
         self.find_panes();
+        self.show_transcript(None);
         if std::mem::take(&mut self.watch_pending) {
             self.watch_terminals();
         }
@@ -507,11 +587,15 @@ impl App {
             if self.terminal_title {
                 tui.set_title(&chat.terminal_title(Instant::now()));
             }
-            tui.set_program_status(chat.program_status());
-            if chat.active_thread().is_some() && !self.elsewhere {
-                tui.set_directory(&self.cwd);
+            // The composer's pane reports the thread, and the transcript's leaves it alone.
+            if self.part != ThreadPart::Transcript {
+                tui.set_program_status(chat.program_status());
+                if chat.active_thread().is_some() && !self.elsewhere {
+                    tui.set_directory(&self.cwd);
+                }
             }
             draw(tui, chat)?;
+            self.fit_composer(tui, chat)?;
             tui.set_cursor_shape(chat.cursor_shape());
             let commands = tokio::select! {
                 event = input.next() => match event {
@@ -522,6 +606,13 @@ impl App {
                     }
                     Some(Ok(Event::FocusLost)) => {
                         self.focused = false;
+                        Vec::new()
+                    }
+                    Some(Ok(event)) if self.part == ThreadPart::Transcript => {
+                        self.hand_to_composer(&event);
+                        if let Event::Resize(width, height) = event {
+                            chat.set_size(width, height);
+                        }
                         Vec::new()
                     }
                     Some(event) => handle_terminal_event(chat, event?),
@@ -787,6 +878,10 @@ impl App {
                     self.closed_elsewhere = true;
                     return vec![AppCommand::Quit];
                 }
+                // A transcript pane has nothing more to show.
+                if self.part == ThreadPart::Transcript {
+                    return vec![AppCommand::Quit];
+                }
                 ChatEvent::ThreadEnded {
                     thread_id: root,
                     reason,
@@ -896,6 +991,7 @@ impl App {
         }
         self.track(chat, opened);
         self.watch_terminals();
+        self.show_transcript(Some(opened.state.thread_id.to_string()));
         let mut commands = self.show_state(chat, &opened.state);
         commands.extend(chat.send_kept_messages());
         commands
@@ -920,6 +1016,131 @@ impl App {
             let watched = handle.send(WatchTerminalsRequest { directory }).await;
             AppEvent::TerminalsWatched(watched.map(|answer| (answer.scope, answer.terminals)))
         });
+    }
+
+    /// Have the transcript pane above this composer show `thread`, once nothing else is
+    /// placing it; none places what was wanted before the app ran.
+    fn show_transcript(&mut self, thread: Option<String>) {
+        if self.part != ThreadPart::Composer {
+            return;
+        }
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        if thread.is_some() {
+            split.wanted = thread;
+        }
+        let Some(wanted) = split.wanted.clone() else {
+            return;
+        };
+        if self.results.is_none()
+            || split.placing
+            || split
+                .transcript
+                .as_ref()
+                .is_some_and(|pane| pane.thread == wanted)
+        {
+            return;
+        }
+        split.placing = true;
+        let rex = split.rex.clone();
+        let current = split.transcript.clone();
+        let (height, rows) = (split.height, split.rows);
+        self.spawn(async move {
+            let placed = tokio::task::spawn_blocking(move || {
+                // A `/reload` finds the pane it had.
+                let current = current.or_else(|| rex.placed_transcript());
+                rex.show_transcript(current.as_ref(), &wanted, height, rows)
+            })
+            .await;
+            AppEvent::TranscriptPlaced(placed.unwrap_or_else(|error| Err(error.to_string())))
+        });
+    }
+
+    /// Rex placed the transcript pane, or couldn't.
+    fn transcript_placed(&mut self, placed: Result<TranscriptPane, String>) {
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        split.placing = false;
+        split.fitted = None;
+        match placed {
+            Ok(pane) => split.transcript = Some(pane),
+            Err(error) => {
+                // Not asked again until another thread opens, and the composer still works.
+                tracing::warn!(%error, "couldn't place the transcript pane");
+                split.wanted = None;
+                return;
+            }
+        }
+        // The thread changed while Rex placed it.
+        self.show_transcript(None);
+    }
+
+    /// Size the composer's pane to what it shows: it grows for a form or a long draft and
+    /// shrinks back after, leaving the rest to the transcript pane.
+    fn fit_composer(&mut self, tui: &mut Tui, chat: &ChatWidget) -> std::io::Result<()> {
+        if self.part != ThreadPart::Composer {
+            return Ok(());
+        }
+        let Some(split) = &mut self.split else {
+            return Ok(());
+        };
+        let size = tui.size()?;
+        split.height = size.height;
+        split.rows = chat.desired_height(size.width).max(COMPOSER_ROWS);
+        let Some(pane) = split.transcript.clone() else {
+            return Ok(());
+        };
+        // Asked once for each size, so a border the person moves stays where they put it.
+        if split.placing || split.rows == split.height || split.fitted == Some(split.rows) {
+            return Ok(());
+        }
+        split.fitted = Some(split.rows);
+        let rex = split.rex.clone();
+        let (height, rows) = (split.height, split.rows);
+        self.spawn(async move {
+            let fitted = tokio::task::spawn_blocking(move || rex.fit(&pane, height, rows)).await;
+            AppEvent::ComposerFitted(fitted.unwrap_or_else(|error| Err(error.to_string())))
+        });
+        Ok(())
+    }
+
+    /// The transcript pane hands what's typed or pasted in it to its composer, and focus with
+    /// it: it takes no input of its own.
+    fn hand_to_composer(&mut self, event: &Event) {
+        let text = match event {
+            Event::Key(key) if key.kind != KeyEventKind::Release => match key.code {
+                KeyCode::Char(c)
+                    if !key.modifiers.intersects(
+                        KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER,
+                    ) =>
+                {
+                    Some(c.to_string())
+                }
+                _ => None,
+            },
+            Event::Paste(text) => Some(text.clone()),
+            _ => return,
+        };
+        let Some(split) = &mut self.split else {
+            return;
+        };
+        let Some(composer) = split.composer.clone() else {
+            return;
+        };
+        let handing = split.handing.get_or_insert_with(|| {
+            // One thread, so keys typed quickly arrive in the order they were typed.
+            let (sender, receiver) = std::sync::mpsc::channel::<Option<String>>();
+            let rex = split.rex.clone();
+            std::thread::spawn(move || {
+                for text in receiver {
+                    rex.hand_to(&composer, text.as_deref());
+                }
+            });
+            sender
+        });
+        let _ = handing.send(text);
     }
 
     /// The panes this TUI placed before a `/reload`, which Rex still has.
@@ -1087,6 +1308,16 @@ impl App {
             }
             AppEvent::TerminalsWatched(Err(error)) => {
                 tracing::debug!(%error, "couldn't watch the worktree's terminals");
+                Vec::new()
+            }
+            AppEvent::TranscriptPlaced(placed) => {
+                self.transcript_placed(placed);
+                Vec::new()
+            }
+            AppEvent::ComposerFitted(fitted) => {
+                if let Err(error) = fitted {
+                    tracing::debug!(%error, "couldn't size the composer's pane");
+                }
                 Vec::new()
             }
             AppEvent::Panes(Ok(panes)) => {
