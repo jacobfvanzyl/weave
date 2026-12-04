@@ -41,9 +41,9 @@ pub struct ClientInfo {
 }
 
 /// How a connection authenticates. The Dispatcher's own hello takes it too
-/// ([`crate::dispatcher::DispatcherHelloRequest`]), where a device pairs and proves its key; a
-/// Host takes only `local`, the Dispatcher it joined proving its key with `device`, and
-/// `dispatcher`.
+/// ([`crate::dispatcher::DispatcherHelloRequest`]), where a device pairs and proves its key, and
+/// the CLI on a computer whose Host joined it proves that Host's key with `host`; a Host takes
+/// only `local`, the Dispatcher it joined proving its key with `device`, and `dispatcher`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "method", rename_all = "camelCase")]
@@ -70,6 +70,16 @@ pub enum Auth {
     /// The device the Dispatcher named in `dispatcher/carry` (ADR 0030, WVE-195), on a
     /// connection the Host opened to the Dispatcher to carry that device's: only there.
     Dispatcher,
+    /// To the Dispatcher only, on its WebSocket: a client on the computer of a Host that joined
+    /// it, proving that Host's key (WVE-260) by signing the connection's challenge as
+    /// [`crate::dispatcher::dispatcher_host_auth_message`] spells it. It may ask what a paired
+    /// device may. Hosts refuse it.
+    #[serde(rename_all = "camelCase")]
+    Host {
+        host_id: String,
+        /// The DER-encoded ECDSA P-256 SHA-256 signature, in unpadded base64url.
+        signature: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

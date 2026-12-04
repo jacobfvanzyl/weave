@@ -623,6 +623,56 @@ fn connect_offers_to_have_this_computers_host_join_too() {
 }
 
 #[test]
+fn a_computer_whose_host_joined_asks_the_dispatcher_with_the_hosts_key() {
+    let mut world = World::new();
+    world.start_host();
+
+    // Unpaired and unjoined, it says how to join.
+    let alone = world.weave(&["hosts", "list"]);
+    assert!(!alone.status.success());
+    assert!(said(&alone).contains("weave hosts add"), "{}", said(&alone));
+
+    // This computer's Host joins with a code from the Dispatcher's computer; this computer
+    // never pairs.
+    let offer = json(&world.weave_there(&["hosts", "add", "--code", "--json"]));
+    let joined = world.weave(&[
+        "hosts",
+        "add",
+        offer["address"]["url"].as_str().expect("a URL"),
+        offer["code"].as_str().expect("a code"),
+        "--name",
+        "laptop",
+    ]);
+    assert!(joined.status.success(), "{}", said(&joined));
+    assert!(!world.state().join("weave/client/dispatcher.json").exists());
+
+    // Then the Dispatcher's commands reach it with the Host's key.
+    world.hosts_connected();
+    let hosts = json(&world.weave(&["hosts", "list", "--json"]));
+    assert_eq!(hosts[0]["name"], serde_json::json!("laptop"));
+    let projects = world.weave(&["projects", "list", "--json"]);
+    assert!(projects.status.success(), "{}", said(&projects));
+    let status = world.weave(&["dispatcher", "status"]);
+    assert!(status.status.success(), "{}", said(&status));
+    assert!(
+        said(&status).contains("which this computer's Host joined as laptop"),
+        "{}",
+        said(&status)
+    );
+    let status = json(&world.weave(&["dispatcher", "status", "--json"]));
+    assert_eq!(status["host"]["hostName"], serde_json::json!("laptop"));
+    assert_eq!(status["paired"], serde_json::Value::Null);
+
+    // Removed from the Dispatcher, the Host forgets it, and so does this computer's CLI.
+    let removed = world.weave_there(&["hosts", "remove", "laptop"]);
+    assert!(removed.status.success(), "{}", said(&removed));
+    world.forgotten();
+    let gone = world.weave(&["hosts", "list"]);
+    assert!(!gone.status.success());
+    assert!(said(&gone).contains("weave hosts add"), "{}", said(&gone));
+}
+
+#[test]
 fn hosts_add_joins_a_host_with_a_code_or_over_ssh() {
     let mut world = World::new();
     world.start_host();

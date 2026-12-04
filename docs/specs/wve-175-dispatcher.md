@@ -102,6 +102,18 @@ asks it there.
   here that hasn't joined, it asks, defaulting to yes; `--host` and `--no-host` answer ahead;
   with no terminal and neither, it says `weave hosts add` does it. The Host gets the computer's
   name in the Dispatcher too.
+- **A joined Host's key** (WVE-260): the CLI on a computer whose Host joined the Dispatcher over
+  its WebSocket proves that Host's key instead of pairing. It reads the Host's `dispatcher.json`,
+  `devices.json` and `key.json`, never writing them, asks `dispatcher/challenge`, and signs
+  `weave-dispatcher-host-client/1 <dispatcher id> <host id> <nonce>` at `dispatcher/hello` with
+  `auth: {method: "host", hostId, signature}`. Neither the Host's `hosts/connect` message nor a
+  device's is any use here, nor this one there. It may do what a device may. A wrong signature,
+  an unknown Host, one that joined before Hosts kept keys, or a used or expired nonce answers
+  `unauthenticated` and closes the connection (4002); on the socket it's refused, as `device`
+  is. Removing the Host closes such connections (4000) but the one that asked, which ends once
+  answered, and refuses its key from then on. The CLI tries the Dispatcher's socket here first,
+  then the Host's key, then a pairing, until WVE-253 removes pairing (ADR 0038). A Host that
+  joined over the socket is on the Dispatcher's computer, where the socket answers.
 - **Revoking** a device closes its connections (4000), those carried to Hosts too; it has to
   pair again.
 - **The socket is unchanged:** a hello there without `auth` is the Dispatcher's own user.
@@ -859,8 +871,9 @@ Only on a Host's own connection, after its challenge ([Hosts](#hosts)); then the
 **`dispatcher/hello`** `{protocol: 2, client: {name, version}, auth?}` → `{protocol, version,
 id, device?, features}`
 
-Another `protocol` answers `incompatible_protocol`. `auth` is the Host's (`device` or `pair`),
-and none on the socket; `device` is the paired device a WebSocket client connected as.
+Another `protocol` answers `incompatible_protocol`. `auth` is the Host's (`device`, `pair`, or
+`host` with a joined Host's key, WVE-260), and none on the socket; `device` is the paired device a
+WebSocket client connected as, and none for `host`.
 `features` names the optional parts of the API it answers: `projects` for `projects/*`
 (WVE-189); `bots` for `bots/*`, `schedules/add`'s `bot` and `at`, and what `Schedule` says
 of them (WVE-118); `bots_home` for `bots/add` having the Bot's Host make its home, without
@@ -1307,6 +1320,13 @@ another's it said what to run there. The Bot's Host makes it now, wherever the C
   has it join too when told to, says how when there's no terminal to ask in, and leaves it when
   it has joined already; `weave hosts add` alone has it join, and so do `weave hosts add --code`
   and `weave hosts add <url> <code>`, once per code, and `weave hosts add <computer>` over SSH.
+- `tests/host_keys.rs` (WVE-260), Hosts joined over a loopback WebSocket: the CLI beside one
+  proves its key and lists Hosts, and `devices/*` answer it `forbidden`; another key, a Host the
+  Dispatcher doesn't know, and a challenge from another Dispatcher are refused; removing the Host
+  closes its CLI's connections with 4000 while the WebSocket stays on for another, and refuses
+  its key after. CLI `tests/dispatcher.rs`: with no pairing and no Host joined, `weave hosts`
+  says to join; once this computer's Host joins with a code, `weave hosts`, `weave projects` and
+  `weave dispatcher status` reach the Dispatcher with its key, and removing the Host ends that.
 - `tests/carry.rs` (WVE-195), two Hosts and a paired device over a loopback WebSocket: the
   device lists, opens and prompts on each Host through the Dispatcher, catches up after a
   dropped connection with nothing missing or repeated, and answers a pending request there;

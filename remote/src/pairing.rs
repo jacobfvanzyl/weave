@@ -142,6 +142,22 @@ impl Connections {
         })
     }
 
+    /// Forget `device_id`'s connections but `keep`, giving what closes them. `keep` stays until
+    /// it disconnects: the connection asking for what closes the others.
+    pub fn remove_except(&mut self, device_id: &str, keep: u64) -> Vec<Arc<dyn Closer>> {
+        let Some(connections) = self.live.get_mut(device_id) else {
+            return Vec::new();
+        };
+        let closers = connections
+            .extract_if(|connection, _| *connection != keep)
+            .map(|(_, closer)| closer)
+            .collect();
+        if connections.is_empty() {
+            self.live.remove(device_id);
+        }
+        closers
+    }
+
     /// Forget `device_id`'s connections, giving what closes them.
     pub fn remove(&mut self, device_id: &str) -> Vec<Arc<dyn Closer>> {
         self.live

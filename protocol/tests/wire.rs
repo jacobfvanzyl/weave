@@ -128,6 +128,7 @@ use weave_host_protocol::dispatcher::UpdateBotRequest;
 use weave_host_protocol::dispatcher::UpdateProjectRequest;
 use weave_host_protocol::dispatcher::WatchBotsRequest;
 use weave_host_protocol::dispatcher::carry_message;
+use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
 use weave_host_protocol::events::AgentNoticeNotification;
 use weave_host_protocol::events::ElicitationCompletedNotification;
 use weave_host_protocol::events::ThreadChangedNotification;
@@ -2249,6 +2250,22 @@ fn carrying_a_devices_connection() {
          Zt5mV8qL2xN7rK4wP9sB3dF6gH1jC0aE q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"
     );
     insta::assert_json_snapshot!("auth_dispatcher", round_trip(&Auth::Dispatcher));
+    assert_eq!(
+        dispatcher_host_auth_message(
+            "D7qK2mN4pR8sT1vX",
+            "8ZpX3kqW1m0aLr9TQv2cYw",
+            "q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"
+        ),
+        "weave-dispatcher-host-client/1 D7qK2mN4pR8sT1vX 8ZpX3kqW1m0aLr9TQv2cYw \
+         q1w2e3r4t5y6u7i8o9p0a1s2d3f4g5h6j7k8l9z0x1c"
+    );
+    insta::assert_json_snapshot!(
+        "auth_host",
+        round_trip(&Auth::Host {
+            host_id: "8ZpX3kqW1m0aLr9TQv2cYw".to_owned(),
+            signature: "MEUCIQDx7c2vKp3sYh8q0wLr5tNz1mBa6eJ9uGf4dXk2oRsVyAIgT3nWq8LhZ5c1PjK0vMe7xUa2bYr9sDf6gHt4iNo1QwE".to_owned(),
+        })
+    );
 }
 
 /// The person's Projects (ADR 0031, WVE-189), in the Dispatcher's API: a git Project on two

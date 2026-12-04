@@ -740,6 +740,44 @@ fn forget_files(shared: &Shared) {
     }
 }
 
+/// What the client on a Host's computer proves to the Dispatcher the Host joined, to use its
+/// API as the person (WVE-260): where the Dispatcher is, and the Host's id and key.
+pub struct JoinedKey {
+    /// The Dispatcher's id, which its challenge names.
+    pub dispatcher_id: String,
+    /// What it calls itself.
+    pub dispatcher_name: String,
+    pub address: DispatcherAddress,
+    pub host_id: String,
+    /// What the Dispatcher calls the Host.
+    pub host_name: String,
+    pub key: DeviceKey,
+}
+
+impl JoinedKey {
+    /// What the Host in `paths` keeps of the Dispatcher it joined, if it joined one. It reads
+    /// the Host's files and never writes them, so a Host that hasn't made its key has none.
+    pub fn load(paths: &DaemonPaths) -> Result<Option<Self>, String> {
+        let Some(record) = read(&paths.dispatcher()) else {
+            return Ok(None);
+        };
+        let Some(host_id) = crate::devices::read_host_id(&paths.devices()) else {
+            return Ok(None);
+        };
+        let Some(key) = DeviceKey::read(&paths.key())? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            dispatcher_id: record.id,
+            dispatcher_name: record.name,
+            address: record.address,
+            host_id,
+            host_name: record.host_name,
+            key,
+        }))
+    }
+}
+
 fn read(path: &Path) -> Option<Record> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,

@@ -123,17 +123,20 @@ use weave_host_protocol::dispatcher::UpdateMachineRequest;
 use weave_host_protocol::dispatcher::UpdateMachineSettingsRequest;
 use weave_host_protocol::dispatcher::UpdateProjectRequest;
 use weave_host_protocol::dispatcher::WatchBotsRequest;
+use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_host_protocol::websocket::CLOSE_UNAUTHENTICATED;
 use weave_remote::access::Accept;
 use weave_remote::pairing::Closer;
+use weave_remote::pairing::signed;
 use weave_remote::websocket::Link;
 use weave_remote::websocket::RemoteConfig;
 
 use crate::Shared;
 use crate::credentials::Credentials;
+use crate::internal;
 use crate::lock;
 use crate::socket;
 
@@ -260,6 +263,10 @@ fn local_auth(auth: Auth) -> Result<(), Error> {
         Auth::Token { .. } => Err(errors::unauthenticated("tokens aren't accepted")),
         Auth::Device { .. } | Auth::Pair { .. } => Err(errors::unauthenticated(
             "devices connect over the Dispatcher's WebSocket",
+        )),
+        Auth::Host { .. } => Err(errors::unauthenticated(
+            "a Host's key proves its computer on the Dispatcher's WebSocket; on the Dispatcher's \
+             own computer its socket needs none",
         )),
         Auth::Dispatcher => Err(errors::unauthenticated(
             "the Dispatcher's word for a device is for Hosts",
@@ -413,6 +420,8 @@ struct Connection {
     greeted: AtomicBool,
     /// The paired device a remote client proved at hello.
     device: Mutex<Option<DeviceInfo>>,
+    /// The Host whose key a remote client proved at hello instead (WVE-260).
+    host: Mutex<Option<String>>,
 }
 
 impl Connection {
@@ -443,7 +452,13 @@ impl Connection {
         if request.protocol != DISPATCHER_PROTOCOL {
             return Err(incompatible(&request));
         }
-        let device = self.identify(request.auth.unwrap_or(Auth::Local))?;
+        let device = match request.auth.unwrap_or(Auth::Local) {
+            Auth::Host { host_id, signature } => {
+                self.identify_host(host_id, &signature)?;
+                None
+            }
+            auth => self.identify(auth)?,
+        };
         if let (Some(device), Peer::Remote(link)) = (&device, &self.peer) {
             let mut current = lock(&self.device);
             if let Some(previous) = current.take() {
@@ -486,7 +501,7 @@ impl Connection {
                 None => None,
             },
             Auth::Pair { code, device } => shared.devices.pair(&shared.store, &code, device)?,
-            Auth::Local | Auth::Token { .. } | Auth::Dispatcher => None,
+            Auth::Local | Auth::Token { .. } | Auth::Dispatcher | Auth::Host { .. } => None,
         };
         if device.is_none() {
             tracing::info!("refused a remote client's hello");
@@ -496,6 +511,50 @@ impl Connection {
             ));
         }
         Ok(device)
+    }
+
+    /// A remote client on the computer of a Host that joined the Dispatcher, when `signature`
+    /// is that Host's signature of the connection's challenge (WVE-260). It may then ask what a
+    /// paired device may, until the Host is removed, which closes it. One that proves nothing
+    /// is closed after the error.
+    fn identify_host(&self, host_id: String, signature: &str) -> Result<(), Error> {
+        let Peer::Remote(link) = &self.peer else {
+            return local_auth(Auth::Host {
+                host_id,
+                signature: signature.to_owned(),
+            });
+        };
+        let shared = &self.shared;
+        let proved = match link.take_challenge() {
+            Some(nonce) => {
+                let message = dispatcher_host_auth_message(&shared.id, &host_id, &nonce);
+                shared
+                    .store
+                    .host(&host_id)
+                    .map_err(internal)?
+                    .and_then(|host| host.public_key)
+                    .is_some_and(|key| signed(&key, &message, signature))
+            }
+            None => false,
+        };
+        if !proved {
+            tracing::info!(host = %host_id, "refused a hello proving a Host's key");
+            link.close_after_next(CLOSE_UNAUTHENTICATED);
+            return Err(errors::unauthenticated(
+                "this computer's Host couldn't be authenticated: it may have been removed from \
+                 the Dispatcher, or joined another",
+            ));
+        }
+        link.proved();
+        let closer: Arc<dyn Closer> = Arc::clone(link) as Arc<dyn Closer>;
+        let mut current = lock(&self.host);
+        let mut clients = lock(&shared.host_clients);
+        if let Some(previous) = current.take() {
+            clients.disconnected(&previous, self.id);
+        }
+        clients.connected(&host_id, self.id, closer);
+        *current = Some(host_id);
+        Ok(())
     }
 
     /// `dispatcher/challenge`, for a remote client to sign at hello.
@@ -606,11 +665,15 @@ async fn answer(
         peer,
         greeted: AtomicBool::new(greeted),
         device: Mutex::new(None),
+        host: Mutex::new(None),
     });
     let result = handlers(&connection, transport).await;
     shared.unwatch_bots(connection.id);
     if let Some(device) = lock(&connection.device).take() {
         shared.devices.disconnected(&device.id, connection.id);
+    }
+    if let Some(host) = lock(&connection.host).take() {
+        lock(&shared.host_clients).disconnected(&host, connection.id);
     }
     result
 }
@@ -720,8 +783,29 @@ async fn handlers(
     handle!(builder, connection, shared, _request: DispatcherStatusRequest => shared.status());
     handle!(builder, connection, shared, _request: ListHostsRequest =>
         shared.hosts().map(|hosts| ListHostsResponse { hosts }));
-    handle!(builder, connection, shared, request: RemoveHostRequest =>
-        shared.remove_host(&request.host).await.map(|()| Empty {}));
+    let builder = {
+        let connection = Arc::clone(connection);
+        builder.on_receive_request(
+            async move |request: RemoveHostRequest,
+                        responder: Responder<_>,
+                        cx: ConnectionTo<DispatcherClient>| {
+                let connection = Arc::clone(&connection);
+                cx.spawn(async move {
+                    let answer = match connection.greeted_first() {
+                        // The CLI on the Host's own computer may be asking, with its key.
+                        Ok(()) => connection
+                            .shared
+                            .remove_host(&request.host, Some(connection.id))
+                            .await
+                            .map(|()| Empty {}),
+                        Err(error) => Err(error),
+                    };
+                    responder.respond_with_result(answer)
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+    };
     handle!(builder, connection, shared, request: ListSchedulesRequest =>
         shared
             .schedules(request.bot.as_deref())

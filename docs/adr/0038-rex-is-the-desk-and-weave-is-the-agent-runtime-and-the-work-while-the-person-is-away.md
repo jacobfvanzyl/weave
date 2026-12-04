@@ -60,7 +60,7 @@ The rest follows from that:
   * **ADR 0032 and ADR 0033:** the app is frozen.
 * **ADR 0025's client** stops being something to retire (WVE-207) and becomes how weave works with Rex.
 * **What goes:**
-  * device pairing and revocation (`weave pair`, `weave devices`);
+  * device pairing and revocation (`weave pair`, `weave devices`). The CLI on a computer whose Host joined the Dispatcher reaches it by proving that Host's key instead (WVE-260);
   * the Dispatcher carrying clients' connections, and clients' `--host`;
   * the Host's layout documents.
   * Until each goes, it's frozen rather than deleted, as the TUI was.

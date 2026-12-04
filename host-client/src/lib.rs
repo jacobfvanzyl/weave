@@ -421,6 +421,11 @@ async fn say_hello(
                 signature: key.sign(&message).map_err(ConnectError::Key)?,
             }
         }
+        // A Host's key proves its computer only to the Dispatcher; the Host says so.
+        Credentials::Host { host_id, .. } => Auth::Host {
+            host_id,
+            signature: String::new(),
+        },
     };
     let request = HelloRequest {
         protocol: VersionRange::supported(),

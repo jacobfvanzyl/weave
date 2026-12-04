@@ -61,6 +61,14 @@ pub enum Credentials {
     /// (ADR 0030, WVE-195): the device proved itself to the Dispatcher, and the Host takes the
     /// Dispatcher's word for it ([`crate::carry`]).
     Dispatcher,
+    /// To the Dispatcher only: the client on the computer of a Host that joined it, proving that
+    /// Host's key (WVE-260). With `dispatcher_id`, the client checks the challenge comes from the
+    /// Dispatcher the Host joined before signing it. A Host refuses it.
+    Host {
+        host_id: String,
+        key: DeviceKey,
+        dispatcher_id: Option<String>,
+    },
 }
 
 /// A device's P-256 key: in memory, or in this Mac's Secure Enclave.

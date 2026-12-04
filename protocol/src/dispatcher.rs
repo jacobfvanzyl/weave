@@ -150,6 +150,13 @@ pub fn host_connect_message(dispatcher_id: &str, host_id: &str, nonce: &str) -> 
     format!("weave-dispatcher-host-auth/1 {dispatcher_id} {host_id} {nonce}")
 }
 
+/// What a client signs in `dispatcher/hello` to prove the key of the Host on its computer, a
+/// Host that joined the Dispatcher (WVE-260): the UTF-8 bytes of this line, which neither the
+/// Host's own `hosts/connect` nor a device's hello takes.
+pub fn dispatcher_host_auth_message(dispatcher_id: &str, host_id: &str, nonce: &str) -> String {
+    format!("weave-dispatcher-host-client/1 {dispatcher_id} {host_id} {nonce}")
+}
+
 /// What the Dispatcher signs in answer to `hosts/carry` ([`HostCarried`]): the UTF-8 bytes of
 /// this line, binding the Host's own nonce to the token it presented, which no hello, Host's or
 /// device's, takes.

@@ -1,9 +1,9 @@
 //! Reaching the Dispatcher (ADR 0027, WVE-175), the person's program that keeps triggers and
-//! starts their work on their Hosts: over its socket, as the person running it here, or else
-//! over its WebSocket as a device paired with it (WVE-176, [`crate::paired`]), as when it runs on
-//! the person's homelab. A Dispatcher directory named with `$WEAVE_DISPATCHER_DIR`, as a
-//! development one is, is only ever reached here. `weave dispatcher` manages it
-//! ([`crate::commands::dispatcher`]).
+//! starts their work on their Hosts: over its socket, as the person running it here; or else
+//! over its WebSocket, proving the key of this computer's Host, which joined it (WVE-260); or,
+//! until device pairing goes (WVE-253), as a device paired with it (WVE-176, [`crate::paired`]).
+//! A Dispatcher directory named with `$WEAVE_DISPATCHER_DIR`, as a development one is, is only
+//! ever reached here. `weave dispatcher` manages it ([`crate::commands::dispatcher`]).
 
 use std::time::Duration;
 use std::time::Instant;
@@ -14,6 +14,9 @@ use weave_dispatcher::DispatcherPaths;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::paths::DIR_VARIABLE;
 use weave_dispatcher::socket;
+use weave_host::JoinedKey;
+use weave_host_client::Credentials;
+use weave_host_protocol::dispatcher::DispatcherAddress;
 use weave_host_protocol::dispatcher::DispatcherHello;
 use weave_host_protocol::hello::ClientInfo;
 
@@ -34,31 +37,67 @@ pub(crate) async fn connect(paths: &DispatcherPaths) -> anyhow::Result<Dispatche
     reach(paths).await.map(|reached| reached.connection)
 }
 
-/// A Dispatcher a command reached, and the pairing it reached it through when it isn't here.
+/// A Dispatcher a command reached, and how it reached it.
 pub(crate) struct Reached {
     pub(crate) connection: DispatcherConnection,
-    pub(crate) paired: Option<Paired>,
+    pub(crate) via: Via,
 }
 
-/// As [`connect`], saying which it reached.
+/// How a command reached the Dispatcher.
+pub(crate) enum Via {
+    /// Over the socket of the one running here.
+    Here,
+    /// Proving the key of this computer's Host, which joined it at `url`.
+    Host { url: String, host_name: String },
+    /// As the device this computer paired as.
+    Paired(Paired),
+}
+
+/// As [`connect`], saying how it reached it.
 pub(crate) async fn reach(paths: &DispatcherPaths) -> anyhow::Result<Reached> {
-    let here = connect_here(paths).await;
-    let here_error = match here {
+    let here_error = match connect_here(paths).await {
         Ok(connection) => {
             return Ok(Reached {
                 connection,
-                paired: None,
+                via: Via::Here,
             });
         }
         Err(error) => error,
     };
+    // A Host's key that can't be read leaves the pairing to try, while there is one.
+    let host_error = match &joined_elsewhere() {
+        Err(error) => Some(anyhow::anyhow!("{error:#}")),
+        Ok(None) => None,
+        Ok(Some((joined, url))) => match connect_as_host(joined, url).await {
+            Ok(connection) => {
+                return Ok(Reached {
+                    connection,
+                    via: Via::Host {
+                        url: url.clone(),
+                        host_name: joined.host_name.clone(),
+                    },
+                });
+            }
+            Err(error) => Some(error.context(format!(
+                "the {} at {url} didn't take this computer's Host's key; if it runs a weave from \
+                 before WVE-260, update weave there",
+                joined.dispatcher_name
+            ))),
+        },
+    };
     let Some(paired) = remote_pairing()? else {
-        return Err(here_error);
+        return Err(host_error.unwrap_or_else(|| {
+            here_error.context(
+                "if the Dispatcher runs on another computer, have this computer's Host join it: \
+                 `weave hosts add <this computer>` there, or `weave hosts add --code` there and \
+                 the URL and code it shows to `weave hosts add` here",
+            )
+        }));
     };
     match paired::connect(&paired).await {
         Ok(connection) => Ok(Reached {
             connection,
-            paired: Some(paired),
+            via: Via::Paired(paired),
         }),
         Err(error) => bail!(
             "the Dispatcher on {} didn't answer at {}: {error:#}. None runs here either, from {}",
@@ -67,6 +106,35 @@ pub(crate) async fn reach(paths: &DispatcherPaths) -> anyhow::Result<Reached> {
             paths.dir.display()
         ),
     }
+}
+
+/// What this computer's Host keeps of the Dispatcher it joined over its WebSocket, and that
+/// WebSocket's URL, unless `$WEAVE_DISPATCHER_DIR` names a directory here, which keeps a
+/// development Dispatcher from ever reaching the person's own. A Host that joined over a socket
+/// did so on the Dispatcher's own computer, where commands reach it over its socket.
+pub(crate) fn joined_elsewhere() -> anyhow::Result<Option<(JoinedKey, String)>> {
+    if std::env::var_os(DIR_VARIABLE).is_some_and(|dir| !dir.is_empty()) {
+        return Ok(None);
+    }
+    let joined = JoinedKey::load(&crate::host::paths()?)
+        .map_err(|why| anyhow::anyhow!("reading this computer's Host's key: {why}"))?;
+    Ok(joined.and_then(|joined| match &joined.address {
+        DispatcherAddress::Url(url) => {
+            let url = url.clone();
+            Some((joined, url))
+        }
+        DispatcherAddress::Socket(_) => None,
+    }))
+}
+
+/// The Dispatcher at `url`, said hello to proving `joined`'s key.
+async fn connect_as_host(joined: &JoinedKey, url: &str) -> anyhow::Result<DispatcherConnection> {
+    let credentials = Credentials::Host {
+        host_id: joined.host_id.clone(),
+        key: joined.key.clone(),
+        dispatcher_id: Some(joined.dispatcher_id.clone()),
+    };
+    paired::connect_with(url, credentials).await
 }
 
 /// The Dispatcher this computer is paired with, unless `$WEAVE_DISPATCHER_DIR` names a

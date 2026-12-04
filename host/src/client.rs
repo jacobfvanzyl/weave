@@ -1211,6 +1211,9 @@ impl Connection {
                     "only a connection the Host opened for the Dispatcher takes its word for a \
                      device",
                 )),
+                Auth::Host { .. } => Err(errors::unauthenticated(
+                    "a Host's key proves its computer only to the Dispatcher it joined",
+                )),
             },
             Peer::Joined(link) => {
                 let dispatcher = match auth {
@@ -1220,7 +1223,11 @@ impl Connection {
                     } => link.take_challenge().and_then(|nonce| {
                         self.shared.devices.verify(&device_id, &nonce, &signature)
                     }),
-                    Auth::Local | Auth::Token { .. } | Auth::Pair { .. } | Auth::Dispatcher => None,
+                    Auth::Local
+                    | Auth::Token { .. }
+                    | Auth::Pair { .. }
+                    | Auth::Dispatcher
+                    | Auth::Host { .. } => None,
                 };
                 if dispatcher.is_none() {
                     tracing::info!(

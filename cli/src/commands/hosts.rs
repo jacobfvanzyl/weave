@@ -132,7 +132,7 @@ async fn add(args: AddArgs) -> anyhow::Result<()> {
     let (place, joined) = match host {
         None => {
             let reached = dispatcher::reach(&dispatcher::paths()?).await?;
-            let here = reached.paired.is_none();
+            let here = matches!(reached.via, dispatcher::Via::Here);
             let joined = join_here(
                 &reached.connection,
                 name.unwrap_or_else(computer_name),

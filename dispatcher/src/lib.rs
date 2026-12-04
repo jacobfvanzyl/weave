@@ -89,6 +89,7 @@ use weave_host_protocol::dotfiles::DotfilesMode;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::ThreadListing;
+use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_remote::access::Remote;
 use weave_remote::access::RemoteSettings;
 
@@ -198,6 +199,9 @@ pub(crate) struct Shared {
     pub(crate) joins: joins::Joins,
     /// The person's devices' connections carried to their Hosts (WVE-195).
     pub(crate) carries: carry::Carries,
+    /// Connections that proved a joined Host's key at hello, by Host: the CLI on its computer
+    /// (WVE-260). Removing the Host closes them.
+    pub(crate) host_clients: Mutex<weave_remote::pairing::Connections>,
     /// The next number for a connection to its API.
     pub(crate) next_connection: std::sync::atomic::AtomicU64,
     started_at: u64,
@@ -249,6 +253,7 @@ impl Dispatcher {
             devices: devices::Devices::default(),
             joins: joins::Joins::default(),
             carries: carry::Carries::default(),
+            host_clients: Mutex::default(),
             next_connection: std::sync::atomic::AtomicU64::new(1),
             started_at: now_ms(),
             stop: CancellationToken::new(),
@@ -414,7 +419,7 @@ impl Dispatcher {
 
     /// Forget the Host `host` names, by id or name, and the work written down for it.
     pub async fn remove_host(&self, host: &str) -> Result<(), Error> {
-        self.shared.remove_host(host).await
+        self.shared.remove_host(host, None).await
     }
 
     /// Non-secret cloud machine settings (ADR 0036).
@@ -1078,11 +1083,20 @@ impl Shared {
             .collect()
     }
 
-    async fn remove_host(self: &Arc<Self>, host: &str) -> Result<(), Error> {
+    /// Forget the Host `host` names, closing its link and the connections that proved its key,
+    /// but the API connection `asking`, if it's one, which ends once answered.
+    async fn remove_host(self: &Arc<Self>, host: &str, asking: Option<u64>) -> Result<(), Error> {
         let found = self.resolve_host(host)?;
         self.store.remove_host(&found.host_id).map_err(internal)?;
         let link = lock(&self.links).remove(&found.host_id);
         self.carries.close_host(&found.host_id);
+        let clients = match asking {
+            Some(asking) => lock(&self.host_clients).remove_except(&found.host_id, asking),
+            None => lock(&self.host_clients).remove(&found.host_id),
+        };
+        for client in clients {
+            client.close(CLOSE_REVOKED);
+        }
         if let Some(link) = link {
             link.revoke();
             link.stopped().await;

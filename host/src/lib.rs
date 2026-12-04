@@ -108,6 +108,7 @@ pub use weave_remote::tailscale;
 pub use weave_remote::websocket::RemoteConfig;
 
 pub use crate::dispatcher::DispatcherSettings;
+pub use crate::dispatcher::JoinedKey;
 pub use crate::instance::AGENT_PROCESS_VARIABLE;
 use crate::instance::Instance;
 pub use crate::instance::Launch;

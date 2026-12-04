@@ -25,6 +25,7 @@ use weave_host_protocol::dispatcher::DispatcherHello;
 use weave_host_protocol::dispatcher::DispatcherHelloRequest;
 use weave_host_protocol::dispatcher::ProjectCloneProgressNotification;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
+use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ClientInfo;
@@ -239,6 +240,28 @@ async fn auth(
                 device_id,
                 signature,
             })
+        }
+        Credentials::Host {
+            host_id,
+            key,
+            dispatcher_id,
+        } => {
+            let challenge = cx
+                .send_request(DispatcherChallengeRequest {})
+                .block_task()
+                .await?;
+            if dispatcher_id.is_some_and(|expected| expected != challenge.dispatcher_id) {
+                return Err(errors::unauthenticated(
+                    "another Dispatcher answers there now than the one this computer's Host \
+                     joined",
+                ));
+            }
+            let message =
+                dispatcher_host_auth_message(&challenge.dispatcher_id, &host_id, &challenge.nonce);
+            let signature = key.sign(&message).map_err(|why| {
+                Error::internal_error().data(format!("signing the challenge: {why}"))
+            })?;
+            Some(Auth::Host { host_id, signature })
         }
     })
 }

@@ -716,7 +716,7 @@ impl Shared {
             .destroy(&machine.id)
             .await
             .map_err(|error| internal(error.0))?;
-        let host_removed = self.remove_host(&machine.name).await.is_ok();
+        let host_removed = self.remove_host(&machine.name, None).await.is_ok();
         Ok(DestroyMachineResponse {
             machine: machine.into(),
             host_removed,

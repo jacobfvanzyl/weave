@@ -3,9 +3,9 @@
 
 /**
  * How a connection authenticates. The Dispatcher's own hello takes it too
- * ([`crate::dispatcher::DispatcherHelloRequest`]), where a device pairs and proves its key; a
- * Host takes only `local`, the Dispatcher it joined proving its key with `device`, and
- * `dispatcher`.
+ * ([`crate::dispatcher::DispatcherHelloRequest`]), where a device pairs and proves its key, and
+ * the CLI on a computer whose Host joined it proves that Host's key with `host`; a Host takes
+ * only `local`, the Dispatcher it joined proving its key with `device`, and `dispatcher`.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "Auth".
@@ -33,6 +33,14 @@ export type Auth =
     }
   | {
       method: "dispatcher";
+    }
+  | {
+      hostId: string;
+      /**
+       * The DER-encoded ECDSA P-256 SHA-256 signature, in unpadded base64url.
+       */
+      signature: string;
+      method: "host";
     };
 /**
  * How the Host runs.

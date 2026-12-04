@@ -94,6 +94,14 @@ impl Stored {
     }
 }
 
+/// The Host's id, as `path`, its `devices.json`, records it; none until the Host has written it.
+pub(crate) fn read_host_id(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    serde_json::from_slice::<File>(&bytes)
+        .ok()
+        .map(|file| file.host_id)
+}
+
 impl Devices {
     /// What `path` records, or a new id; without a path, in memory only. Devices that paired
     /// with the Host before WVE-197 are dropped, the file noting it served remote clients.

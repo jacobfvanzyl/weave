@@ -45,6 +45,7 @@ use crate::commands::devices::Offered;
 use crate::commands::hosts;
 use crate::commands::stop_signal;
 use crate::dispatcher;
+use crate::dispatcher::Via;
 use crate::dispatcher::connect_here;
 use crate::dispatcher::remote_pairing;
 use crate::host;
@@ -325,7 +326,12 @@ async fn restart(paths: &DispatcherPaths) -> anyhow::Result<()> {
 async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
     let reached = match dispatcher::reach(paths).await {
         Ok(reached) => reached,
-        Err(error) if remote_pairing()?.is_some() => return Err(error),
+        Err(error)
+            if remote_pairing()?.is_some()
+                || dispatcher::joined_elsewhere().is_ok_and(|joined| joined.is_some()) =>
+        {
+            return Err(error);
+        }
         Err(_) => {
             let installed = if service::dispatcher_installed(paths) {
                 format!(
@@ -335,8 +341,9 @@ async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
                 )
             } else {
                 "`weave dispatcher install` runs it as a service, or `weave dispatcher start` \
-                 here. If it runs on another computer, `weave dispatcher connect <computer>` \
-                 pairs this one with it."
+                 here. If it runs on another computer, have this computer's Host join it: \
+                 `weave hosts add <this computer>` there, or `weave hosts add --code` there and \
+                 the URL and code it shows to `weave hosts add` here."
                     .to_owned()
             };
             bail!(
@@ -350,23 +357,35 @@ async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
     let hosts = dispatcher.send(ListHostsRequest {}).await?.hosts;
     dispatcher.shutdown().await;
     if json {
+        let (paired, host) = match &reached.via {
+            Via::Here => (None, None),
+            Via::Host { url, host_name } => (
+                None,
+                Some(serde_json::json!({ "url": url, "hostName": host_name })),
+            ),
+            Via::Paired(paired) => (Some(paired), None),
+        };
         let value = serde_json::json!({
             "status": status,
             "hosts": hosts,
-            "paired": reached.paired,
+            "paired": paired,
+            "host": host,
         });
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
     let now = now_ms();
-    let place = match &reached.paired {
-        Some(paired) => format!(
+    let place = match &reached.via {
+        Via::Host { url, host_name } => {
+            format!("at {url}, which this computer's Host joined as {host_name}")
+        }
+        Via::Paired(paired) => format!(
             "on {}, which this computer is paired with as {}, at {}",
             paired.place(),
             paired.device_id,
             paired.url
         ),
-        None => {
+        Via::Here => {
             let service = if service::dispatcher_installed(paths) {
                 format!("its {} service", service::manager_name())
             } else {
@@ -375,11 +394,10 @@ async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
             format!("as {service}, from {}", paths.dir.display())
         }
     };
-    let devices = match (status.devices, &reached.paired) {
-        (_, Some(_)) => String::new(),
-        (0, None) => String::new(),
-        (1, None) => " 1 device is paired with it.".to_owned(),
-        (devices, None) => format!(" {devices} devices are paired with it."),
+    let devices = match (status.devices, &reached.via) {
+        (_, Via::Host { .. } | Via::Paired(_)) | (0, Via::Here) => String::new(),
+        (1, Via::Here) => " 1 device is paired with it.".to_owned(),
+        (devices, Via::Here) => format!(" {devices} devices are paired with it."),
     };
     println!(
         "The Dispatcher {} (pid {}) has run for {} {place}. Hosts that join it know it as \"{}\", and it {} \
