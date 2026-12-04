@@ -119,7 +119,11 @@ The test session was removed afterwards, and the thread was still open, with onl
 
 Lessons from building it:
 
-- **Attach to a session before most calls on it.** On a connection that isn't attached, `session.list_blocks`, `session.new_window` and `block.method` fail with `conflict`. The action attaches, and detaches afterwards unless it's the action's own session.
+- **Attach to a session before most calls on it, and never detach.** On a connection that isn't attached, `session.list_blocks`, `session.new_window` and `block.method` fail with `conflict`.
+  - **An action run from the app makes its calls on the app's own connection.** The first version attached to each session and then detached, and so detached the app.
+  - **What the app did next:** on switching to such a session, it asked for the block's stream (`data.connect`, 409, not attached), then retried `session.own_block` (400) about 2,000 times in 40 seconds. Rex looked hung until the app reconnected.
+  - **Why the stubbed test missed it:** run through `rex do`, the script had a connection of its own.
+  - **What the action does now:** it attaches only when a call fails as not attached, and never detaches.
 - **`rex.block.call` fills in the current session.** With none, as from `rex do`, it fails with `session_not_found`. `rex.call("block.method", { session_id, block_id, method = "title" })` works anywhere.
 - **The only clue to a TUI's thread is its title.** A terminal's `process` gives the foreground program's path and `argv0`, not its arguments. Its `program_status` gives the app and a title cut to about 50 characters. `program_resume_records` is empty for the TUI. So the title is matched, and two threads with the same title would be confused.
 
@@ -135,7 +139,7 @@ Lessons from building it:
 ## 6. Not verified
 
 - **⌘K in the app.** The action was run through `rex do` with `rex.ui.pick` and `rex.client.queue` stubbed. Nobody pressed ⌘K, so the palette's look, the row layout, and whether the app's ⌘K yields to `init.lua` weren't seen. The docs say binding a default shortcut replaces it.
-- **Whether `session.select` from an action switches the app**, and whether detaching the action's connection from a session has any visible effect.
+- **That detaching was the cause.** Calls the server makes for an action don't appear in its log. The cause is inferred from the timing: each failing switch went to a session the action had just walked. The failures stopped once the app reconnected.
 - **When each method arrived.** The revision 16 method list wasn't kept, so the list in section 2 is what the 2026-11-17 note didn't record, not an exact diff. Only Custom UI's revision (17) is documented.
 - **Whether a 1.0.0 stable has actually been tagged.** The apt indexes weren't readable over HTTP from here. The `stable` channel's existence and the `1.0.1-preview.1` version suggest it.
 - **The Discord changelog, Rex for iOS, and the data stream's frames**, which weren't captured.
