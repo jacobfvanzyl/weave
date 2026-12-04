@@ -3768,7 +3768,7 @@ impl ChatWidget {
             return;
         }
         let lines = stream.take_complete();
-        self.commit_stream_lines(first, lines);
+        self.commit_stream_lines(kind, first, lines);
     }
 
     fn end_stream(&mut self) {
@@ -3790,7 +3790,7 @@ impl ChatWidget {
         let first = !stream.has_committed();
         let (kind, source) = (stream.kind(), stream.source().to_owned());
         let lines = stream.finish();
-        self.commit_stream_lines(first, lines);
+        self.commit_stream_lines(kind, first, lines);
         // Scrollback got the lines as they streamed; the pager keeps the message whole.
         if let Some(pager) = &mut self.pager
             && !source.trim().is_empty()
@@ -3799,9 +3799,19 @@ impl ChatWidget {
         }
     }
 
-    fn commit_stream_lines(&mut self, first: bool, lines: Vec<DisplayLine>) {
+    fn commit_stream_lines(&mut self, kind: StreamKind, first: bool, mut lines: Vec<DisplayLine>) {
         if lines.is_empty() {
             return;
+        }
+        // The Rex transcript pane marks where each of the person's prompts starts, for the
+        // terminal's prompt jumps; a pane that reports program status mustn't, as a prompt mark
+        // ends its `working` (WVE-261).
+        if first
+            && kind == StreamKind::User
+            && self.part == ThreadPart::Transcript
+            && let Some(row) = lines.first_mut()
+        {
+            row.prompt = true;
         }
         if first {
             self.commit_finished_tool_calls();
@@ -6682,6 +6692,29 @@ mod tests {
                 .any(|row| row.contains("a needle in the output")),
             "{found:#?}"
         );
+    }
+
+    #[test]
+    fn the_rex_transcript_pane_marks_where_each_prompt_starts_and_nothing_else_does() {
+        let prompt = |chat: &mut ChatWidget| {
+            history(chat);
+            chat.handle_agent_event(update(SessionUpdate::UserMessageChunk(ContentChunk::new(
+                "look at this\n".into(),
+            ))));
+            chat.handle_agent_event(text_chunk("Looking."));
+            chat.handle_agent_event(turn_ended(StopReason::EndTurn));
+            chat.take_history()
+        };
+        let written = prompt(&mut chat().with_part(ThreadPart::Transcript));
+        let marked: Vec<usize> = (0..written.len()).filter(|&i| written[i].prompt).collect();
+        assert_eq!(marked.len(), 1, "{written:#?}");
+        // The mark is on the block's first row, and the new line it was sent with shows no row.
+        let rows: Vec<String> = written.iter().map(|row| row.line.to_string()).collect();
+        assert_eq!(rows[marked[0] + 1], "› look at this", "{rows:#?}");
+        assert_eq!(rows[marked[0] + 2], "", "{rows:#?}");
+        // A pane that reports program status writes no marks.
+        let whole = prompt(&mut chat());
+        assert!(!whole.iter().any(|row| row.prompt));
     }
 
     #[test]

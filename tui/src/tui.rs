@@ -456,7 +456,15 @@ impl Tui {
                 {
                     return vec![DisplayLine { line, ..row }];
                 }
-                wrapped.into_iter().map(DisplayLine::plain).collect()
+                // A prompt's mark stays on its first row.
+                wrapped
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, line)| DisplayLine {
+                        prompt: row.prompt && index == 0,
+                        ..DisplayLine::plain(line)
+                    })
+                    .collect()
             })
             .collect();
         insert_history_lines(&mut self.terminal, &history)?;

@@ -186,6 +186,7 @@ mod tests {
                         drawn: false,
                     }),
                     links: Vec::new(),
+                    prompt: false,
                 }
             })
             .collect()

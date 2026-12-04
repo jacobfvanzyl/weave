@@ -129,7 +129,13 @@ where
     Ok(())
 }
 
+/// OSC 133 `A`: a prompt starts on this row, which a terminal's prompt jumps go to.
+const PROMPT_MARK: &str = "\x1b]133;A\x1b\\";
+
 fn write_line<W: Write>(writer: &mut W, row: &DisplayLine) -> io::Result<()> {
+    if row.prompt {
+        queue!(writer, Print(PROMPT_MARK))?;
+    }
     queue!(
         writer,
         SetAttribute(Attribute::Reset),
@@ -337,10 +343,26 @@ mod tests {
                 columns: 4..16,
                 destination: "https://doc.rust-lang.org".into(),
             }],
+            prompt: false,
         };
         let mut written = Vec::new();
         write_line(&mut written, &row).expect("write");
         let written = String::from_utf8(written).expect("utf-8");
+        assert!(!written.contains(PROMPT_MARK));
+        let mut marked = Vec::new();
+        write_line(
+            &mut marked,
+            &DisplayLine {
+                prompt: true,
+                ..row.clone()
+            },
+        )
+        .expect("write");
+        assert!(
+            String::from_utf8(marked)
+                .expect("utf-8")
+                .starts_with(PROMPT_MARK)
+        );
         let open = links::open("https://doc.rust-lang.org");
         assert_eq!(written.matches(open.as_str()).count(), 1, "{written:?}");
         assert_eq!(written.matches(links::CLOSE).count(), 1, "{written:?}");

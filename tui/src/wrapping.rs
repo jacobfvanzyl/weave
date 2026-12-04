@@ -23,6 +23,9 @@ pub struct DisplayLine {
     pub line: Line<'static>,
     pub source: Option<LineSource>,
     pub links: Vec<RowLink>,
+    /// The first row of one of the person's prompts, which the Rex transcript pane marks with
+    /// OSC 133 so that the terminal can jump between them (WVE-261).
+    pub prompt: bool,
 }
 
 /// The part of a logical line one row shows.
@@ -46,6 +49,7 @@ impl DisplayLine {
             line,
             source: None,
             links: Vec::new(),
+            prompt: false,
         }
     }
 
@@ -66,6 +70,7 @@ impl DisplayLine {
                 drawn: false,
             }),
             links: Vec::new(),
+            prompt: false,
         }
     }
 
@@ -256,6 +261,7 @@ pub fn wrap_linked(
                     drawn: false,
                 }),
                 links,
+                prompt: false,
             }
         })
         .collect()
