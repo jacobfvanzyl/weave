@@ -690,6 +690,36 @@ impl Shared {
         Ok(handle)
     }
 
+    /// An open thread's handle for `agent` in `cwd` with `options`, if one is running.
+    pub(crate) fn live_agent_handle(
+        &self,
+        agent: &Agent,
+        cwd: &Path,
+        options: ClientOptions,
+    ) -> Option<AgentHandle> {
+        let key = LaunchKey::new(&self.launch(agent, cwd), options);
+        self.registry()
+            .threads
+            .values()
+            .find(|thread| thread.key == key)
+            .map(|thread| thread.agent.clone())
+    }
+
+    /// Take the spare agents of `agent_id` out of the pool so the caller can drive their
+    /// events while authenticating, then return them with [`Self::keep_spare`].
+    pub(crate) fn take_spares(&self, agent_id: &str) -> Vec<Instance> {
+        let mut registry = self.registry();
+        let keys: Vec<LaunchKey> = registry
+            .spares
+            .iter()
+            .filter(|(_, spare)| spare.instance.agent_id == agent_id)
+            .map(|(key, _)| key.clone())
+            .collect();
+        keys.iter()
+            .filter_map(|key| registry.spares.remove(key).map(|spare| spare.instance))
+            .collect()
+    }
+
     /// The spare agents of `agent_id`, which the next threads for it take.
     pub(crate) fn spare_handles(&self, agent_id: &str) -> Vec<AgentHandle> {
         self.registry()

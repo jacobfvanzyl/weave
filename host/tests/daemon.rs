@@ -2364,6 +2364,48 @@ async fn a_client_signs_in_through_the_host_and_retries() {
 }
 
 #[tokio::test]
+async fn host_authenticate_does_not_hang_on_url_elicitation() {
+    let world = World::new();
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        true,
+    );
+    config.launcher = fake_agents_tuned(world.dir.path().join("agent-state.json"), |fake| {
+        fake.require_auth = true;
+        fake.url_auth = true;
+    });
+    let daemon = Daemon::new(config);
+    let client = world.client(&daemon).await;
+    let error = client
+        .connection
+        .send(TestClient::create_request(&world, "fake"))
+        .await
+        .expect_err("the agent wants a sign-in first");
+    assert!(weave_acp_core::is_auth_required(&error), "{error}");
+
+    let error = tokio::time::timeout(
+        Duration::from_secs(5),
+        client
+            .connection
+            .send(weave_host_protocol::agents::AuthenticateAgentRequest {
+                agent_id: "fake".to_owned(),
+                method_id: "device-code".into(),
+            }),
+    )
+    .await
+    .expect("agents/authenticate must not hang")
+    .expect_err("URL elicitation cannot be answered over agents/authenticate");
+    assert!(
+        error
+            .to_string()
+            .contains("weave agents login --agent fake --method device-code"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
 async fn open_threads_lead_the_list_so_continue_finds_them() {
     let world = World::new();
     let daemon = world.daemon(false, Duration::from_secs(60));

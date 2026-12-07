@@ -68,10 +68,15 @@ use agent_client_protocol::v1::schema::AvailableCommandsUpdate;
 use agent_client_protocol::v1::schema::CancelNotification;
 use agent_client_protocol::v1::schema::CloseSessionRequest;
 use agent_client_protocol::v1::schema::CloseSessionResponse;
+use agent_client_protocol::v1::schema::CompleteElicitationNotification;
 use agent_client_protocol::v1::schema::ContentBlock;
 use agent_client_protocol::v1::schema::ContentChunk;
+use agent_client_protocol::v1::schema::CreateElicitationRequest;
 use agent_client_protocol::v1::schema::DeleteSessionRequest;
 use agent_client_protocol::v1::schema::DeleteSessionResponse;
+use agent_client_protocol::v1::schema::ElicitationAction;
+use agent_client_protocol::v1::schema::ElicitationRequestScope;
+use agent_client_protocol::v1::schema::ElicitationUrlMode;
 use agent_client_protocol::v1::schema::Error as SchemaError;
 use agent_client_protocol::v1::schema::Implementation;
 use agent_client_protocol::v1::schema::InitializeRequest;
@@ -88,6 +93,7 @@ use agent_client_protocol::v1::schema::NewSessionRequest;
 use agent_client_protocol::v1::schema::NewSessionResponse;
 use agent_client_protocol::v1::schema::PromptCapabilities;
 use agent_client_protocol::v1::schema::PromptRequest;
+use agent_client_protocol::v1::schema::RequestId;
 use agent_client_protocol::v1::schema::ResumeSessionRequest;
 use agent_client_protocol::v1::schema::ResumeSessionResponse;
 use agent_client_protocol::v1::schema::SessionAdditionalDirectoriesCapabilities;
@@ -149,6 +155,9 @@ pub struct FakeAgentConfig {
     /// answering `session/new`, as an agent loading its tools early may. Its answer is said
     /// in the session as "Early <tool>: …".
     pub call_on_new: Option<String>,
+    /// Offer a `device-code` sign-in method that authenticates through a request-scoped URL
+    /// elicitation, as Codex's adapter does for ChatGPT device-code sign-in.
+    pub url_auth: bool,
 }
 
 impl Default for FakeAgentConfig {
@@ -162,6 +171,7 @@ impl Default for FakeAgentConfig {
             mcp_over_acp: false,
             stdio_mcp: StdioMcp::default(),
             call_on_new: None,
+            url_auth: false,
         }
     }
 }
@@ -183,6 +193,7 @@ impl FakeAgentConfig {
             mcp_over_acp: std::env::var("WEAVE_FAKE_AGENT_MCP_ACP").is_ok_and(|value| value == "1"),
             stdio_mcp: StdioMcp::default(),
             call_on_new: None,
+            url_auth: std::env::var("WEAVE_FAKE_AGENT_URL_AUTH").is_ok_and(|value| value == "1"),
         }
     }
 }
@@ -232,6 +243,19 @@ pub async fn serve_with(
                             )])),
                     ));
                 }
+                if state.config.url_auth
+                    && state
+                        .client
+                        .elicitation
+                        .as_ref()
+                        .is_some_and(|elicitation| elicitation.url.is_some())
+                {
+                    methods.push(AuthMethod::Agent(
+                        AuthMethodAgent::new("device-code", "Device code").description(
+                            "Sign in by opening a verification page and entering a one-time code",
+                        ),
+                    ));
+                }
                 let capabilities = if state.config.minimal {
                     AgentCapabilities::new()
                 } else {
@@ -275,16 +299,62 @@ pub async fn serve_with(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: AuthenticateRequest, responder, _cx| {
-                let mut state = lock(&on_auth);
-                if request.method_id.to_string() != "token" {
-                    return responder.respond_with_error(
-                        Error::invalid_params().data("unknown or non-agent method"),
-                    );
+            async move |request: AuthenticateRequest, responder, cx: ConnectionTo<Client>| {
+                let method = request.method_id.to_string();
+                if method == "token" {
+                    let mut state = lock(&on_auth);
+                    state.authenticated = true;
+                    state.persist();
+                    return responder.respond(AuthenticateResponse::new());
                 }
-                state.authenticated = true;
-                state.persist();
-                responder.respond(AuthenticateResponse::new())
+                if method == "device-code" {
+                    let enabled = {
+                        let state = lock(&on_auth);
+                        state.config.url_auth
+                            && state
+                                .client
+                                .elicitation
+                                .as_ref()
+                                .is_some_and(|elicitation| elicitation.url.is_some())
+                    };
+                    if !enabled {
+                        return responder.respond_with_error(
+                            Error::invalid_params().data("device-code sign-in is not available"),
+                        );
+                    }
+                    let shared = Arc::clone(&on_auth);
+                    let client = cx.clone();
+                    return cx.spawn(async move {
+                        let elicitation_id = "device-login".to_owned();
+                        let elicitation = CreateElicitationRequest::new(
+                            ElicitationUrlMode::new(
+                                ElicitationRequestScope::new(RequestId::Str("auth-device".into())),
+                                elicitation_id.clone(),
+                                "https://example.com/device",
+                            ),
+                            "Sign in to Fake Agent and enter this code: TEST-1234",
+                        );
+                        match client.send_request(elicitation).block_task().await {
+                            Ok(response)
+                                if matches!(response.action, ElicitationAction::Accept(_)) =>
+                            {
+                                let _ = client.send_notification(
+                                    CompleteElicitationNotification::new(elicitation_id),
+                                );
+                                let mut state = lock(&shared);
+                                state.authenticated = true;
+                                state.persist();
+                                responder.respond(AuthenticateResponse::new())
+                            }
+                            Ok(_) => responder.respond_with_error(
+                                Error::auth_required().data("Sign-in did not complete"),
+                            ),
+                            Err(error) => responder.respond_with_error(error),
+                        }
+                    });
+                }
+                responder
+                    .respond_with_error(Error::invalid_params().data("unknown or non-agent method"))
             },
             agent_client_protocol::on_receive_request!(),
         )

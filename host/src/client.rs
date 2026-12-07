@@ -23,13 +23,17 @@ use agent_client_protocol::Responder;
 use agent_client_protocol::UntypedMessage;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::oneshot;
+use weave_acp_core::AgentConnection;
+use weave_acp_core::AgentEvent;
 use weave_acp_core::AgentHandle;
 use weave_acp_core::ClientOptions;
 use weave_acp_core::ProtocolTrace;
 use weave_acp_core::ProtocolVersion;
 use weave_acp_core::SessionSetup;
 use weave_acp_core::schema::AuthMethod;
+use weave_acp_core::schema::AuthMethodId;
 use weave_acp_core::schema::ConfigOptionUpdate;
 use weave_acp_core::schema::ContentBlock;
 use weave_acp_core::schema::CurrentModeUpdate;
@@ -1318,17 +1322,59 @@ impl Connection {
     async fn authenticate(&self, request: AuthenticateAgentRequest) -> Result<Empty, Error> {
         self.local_hello()?;
         let agent = self.shared.resolve(&request.agent_id).await?;
-        let handles = self.sign_in_handles(&agent).await?;
-        for handle in handles {
-            let terminal = handle.agent().is_some_and(|init| {
-                init.auth_methods.iter().any(|method| {
-                    matches!(method, AuthMethod::Terminal(terminal) if terminal.id == request.method_id)
-                })
-            });
-            if terminal {
-                return Err(errors::requires_terminal());
+        let mut spares = self.shared.take_spares(&agent.id);
+        if spares.is_empty() {
+            if let Some(handle) =
+                self.shared
+                    .live_agent_handle(&agent, &home(), interactive(agent.options))
+            {
+                check_not_terminal(&handle, &request.method_id)?;
+                handle.authenticate(request.method_id.clone()).await?;
+                return Ok(Empty {});
             }
-            handle.authenticate(request.method_id.clone()).await?;
+            let instance = self
+                .shared
+                .instance(&agent, &home(), interactive(agent.options))
+                .await?;
+            spares.push(instance);
+        }
+        let mut iter = spares.into_iter();
+        while let Some(mut instance) = iter.next() {
+            if let Err(error) = check_not_terminal(&instance.connection, &request.method_id) {
+                self.shared.keep_spare(instance);
+                for rest in iter {
+                    self.shared.keep_spare(rest);
+                }
+                return Err(error);
+            }
+            let (auth_result, saw_elicitation) = authenticate_spare(
+                &instance.connection,
+                &mut instance.events,
+                request.method_id.clone(),
+            )
+            .await;
+            match auth_result {
+                Ok(()) => self.shared.keep_spare(instance),
+                Err(error) => {
+                    if saw_elicitation {
+                        // Drop the spares so the next thread starts fresh after out-of-band login.
+                        tokio::spawn(instance.connection.shutdown());
+                        for rest in iter {
+                            tokio::spawn(rest.connection.shutdown());
+                        }
+                        return Err(Error::invalid_params().data(format!(
+                            "{} sign-in method {} requires interactive confirmation; run \
+                             `weave agents login --agent {} --method {}`",
+                            agent.id, request.method_id, agent.id, request.method_id
+                        )));
+                    }
+                    self.shared.keep_spare(instance);
+                    for rest in iter {
+                        self.shared.keep_spare(rest);
+                    }
+                    return Err(error);
+                }
+            }
         }
         Ok(Empty {})
     }
@@ -3880,4 +3926,46 @@ fn check_labels(labels: &[String]) -> Result<(), Error> {
 
 fn journal_error(error: &std::io::Error) -> Error {
     Error::internal_error().data(format!("the thread journal: {error}"))
+}
+
+fn check_not_terminal(handle: &AgentHandle, method_id: &AuthMethodId) -> Result<(), Error> {
+    let terminal = handle.agent().is_some_and(|init| {
+        init.auth_methods.iter().any(
+            |method| matches!(method, AuthMethod::Terminal(terminal) if terminal.id == *method_id),
+        )
+    });
+    if terminal {
+        return Err(errors::requires_terminal());
+    }
+    Ok(())
+}
+
+/// Run `authenticate` on a spare instance while driving its events so request-scoped
+/// elicitations or permission requests are cancelled instead of hanging.
+async fn authenticate_spare(
+    connection: &AgentConnection,
+    events: &mut UnboundedReceiver<AgentEvent>,
+    method_id: AuthMethodId,
+) -> (Result<(), Error>, bool) {
+    let mut saw_elicitation = false;
+    let auth = connection.authenticate(method_id);
+    tokio::pin!(auth);
+    loop {
+        tokio::select! {
+            result = &mut auth => return (result, saw_elicitation),
+            event = events.recv() => match event {
+                Some(AgentEvent::ElicitationRequested(request)) => {
+                    saw_elicitation = true;
+                    let _ = request.cancel();
+                }
+                Some(AgentEvent::PermissionRequested(request)) => {
+                    let _ = request.cancel();
+                }
+                Some(AgentEvent::Disconnected(_)) | None => {
+                    return (auth.await, saw_elicitation);
+                }
+                Some(_) => {}
+            },
+        }
+    }
 }

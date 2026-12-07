@@ -85,8 +85,14 @@ pub struct LogoutArgs {
 /// Sign in to the agent directly, without the Host.
 pub async fn login(args: LoginArgs) -> anyhow::Result<ExitCode> {
     let launch = args.agent.launch_here(&WorkspaceArgs::default()).await?;
-    let (connection, _events) = start::connect_direct(&launch).await?;
-    let result = start::sign_in(&connection, &launch.spec, args.method.as_deref()).await;
+    let (connection, mut events) = start::connect_direct(&launch).await?;
+    let result = start::sign_in(
+        &connection,
+        &mut events,
+        &launch.spec,
+        args.method.as_deref(),
+    )
+    .await;
     connection.shutdown().await;
     match result? {
         SignedIn::Ready => eprintln!("Signed in."),

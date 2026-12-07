@@ -4756,6 +4756,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "url",
  "weave-acp-core",
  "weave-agents",
  "weave-dispatcher",

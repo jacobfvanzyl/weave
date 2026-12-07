@@ -2,6 +2,7 @@
 //! requires it; and connecting to an agent directly, for `weave agents login` and `logout`.
 
 use std::collections::BTreeMap;
+use std::collections::VecDeque;
 use std::io::BufRead;
 use std::io::IsTerminal;
 use std::io::Write;
@@ -13,11 +14,14 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use weave_acp_core::AgentConnection;
 use weave_acp_core::AgentEvent;
 use weave_acp_core::AgentSpec;
+use weave_acp_core::ElicitationRequest;
 use weave_acp_core::Error;
 use weave_acp_core::ProtocolTrace;
 use weave_acp_core::is_auth_required;
 use weave_acp_core::schema::AuthMethod;
+use weave_acp_core::schema::AuthMethodId;
 use weave_acp_core::schema::AuthMethodTerminal;
+use weave_acp_core::schema::ElicitationMode;
 use weave_acp_core::schema::InitializeResponse;
 use weave_host::RecordedChoice;
 use weave_host_client::HostConnection;
@@ -415,6 +419,7 @@ pub enum SignedIn {
 /// the agent directly.
 pub async fn sign_in(
     connection: &AgentConnection,
+    events: &mut UnboundedReceiver<AgentEvent>,
     spec: &AgentSpec,
     method: Option<&str>,
 ) -> anyhow::Result<SignedIn> {
@@ -425,15 +430,322 @@ pub async fn sign_in(
         || spec.command.clone(),
         |info| info.title.clone().unwrap_or_else(|| info.name.clone()),
     );
-    match pick_method(&name, &agent.auth_methods, method, in_terminal())? {
-        AuthMethod::Terminal(terminal) => {
-            run_terminal_sign_in(spec, terminal)?;
+    let terminal = in_terminal();
+    match pick_method(&name, &agent.auth_methods, method, terminal)? {
+        AuthMethod::Terminal(terminal_method) => {
+            run_terminal_sign_in(spec, terminal_method)?;
             Ok(SignedIn::Reconnect)
         }
         other => {
             eprintln!("Signing in with {}…", other.name());
-            connection.authenticate(other.id().clone()).await?;
+            let mut stderr = std::io::stderr();
+            let mut input = LineInput::Stdin(None);
+            authenticate_with_ui(
+                connection,
+                events,
+                &name,
+                other.id().clone(),
+                terminal,
+                &mut stderr,
+                &mut input,
+                open_in_browser,
+            )
+            .await?;
             Ok(SignedIn::Ready)
+        }
+    }
+}
+
+struct UrlSummary {
+    host: Option<String>,
+    openable: bool,
+    warnings: Vec<String>,
+}
+
+/// Inspect a URL locally without ever fetching it: extract its host, check whether it can be
+/// opened in a browser, and surface the same safety warnings the TUI shows.
+fn inspect_url(raw: &str) -> UrlSummary {
+    let parsed = url::Url::parse(raw).ok();
+    let host = parsed
+        .as_ref()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned));
+    let openable = parsed.as_ref().is_some_and(|parsed| {
+        matches!(parsed.scheme(), "http" | "https") && parsed.host_str().is_some()
+    });
+    let mut warnings = Vec::new();
+    match &parsed {
+        None => warnings.push("This is not a valid URL.".to_owned()),
+        Some(parsed) => {
+            if parsed.scheme() != "https" {
+                warnings.push(format!("Not encrypted: uses {}.", parsed.scheme()));
+            }
+            if host
+                .as_deref()
+                .is_some_and(|host| host.split('.').any(|label| label.starts_with("xn--")))
+            {
+                warnings.push("The host uses Punycode; it may imitate another site.".to_owned());
+            }
+            if matches!(parsed.host(), Some(url::Host::Ipv4(_) | url::Host::Ipv6(_))) {
+                warnings.push("The host is a bare IP address.".to_owned());
+            }
+            if !parsed.username().is_empty() || parsed.password().is_some() {
+                warnings.push("The URL embeds credentials before the host.".to_owned());
+            }
+        }
+    }
+    UrlSummary {
+        host,
+        openable,
+        warnings,
+    }
+}
+
+enum LineInput {
+    /// Spawn a detached stdin reader thread only if an interactive prompt is actually needed.
+    Stdin(Option<UnboundedReceiver<std::io::Result<Option<String>>>>),
+    #[cfg(test)]
+    Channel(UnboundedReceiver<std::io::Result<Option<String>>>),
+}
+
+impl LineInput {
+    fn receiver(&mut self) -> &mut UnboundedReceiver<std::io::Result<Option<String>>> {
+        match self {
+            Self::Stdin(receiver) => receiver.get_or_insert_with(|| {
+                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                // Detached OS thread so a blocked stdin read does not hold up Tokio runtime
+                // shutdown when the agent finishes sign-in before the user presses Enter.
+                std::thread::spawn(move || {
+                    let stdin = std::io::stdin();
+                    let mut lock = stdin.lock();
+                    loop {
+                        let mut line = String::new();
+                        match lock.read_line(&mut line) {
+                            Ok(0) => {
+                                let _ = tx.send(Ok(None));
+                                break;
+                            }
+                            Ok(_) => {
+                                if tx.send(Ok(Some(line))).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(error) => {
+                                let _ = tx.send(Err(error));
+                                break;
+                            }
+                        }
+                    }
+                });
+                rx
+            }),
+            #[cfg(test)]
+            Self::Channel(receiver) => receiver,
+        }
+    }
+}
+
+fn write_url_prompt<W: Write>(out: &mut W, openable: bool) {
+    if openable {
+        let _ = write!(
+            out,
+            "Open in browser [o], open it yourself [c], or cancel [q] (default q): "
+        );
+    } else {
+        let _ = write!(out, "Decline [n] or cancel [q] (default q): ");
+    }
+    let _ = out.flush();
+}
+
+/// Open a URL the user explicitly consented to, in their default browser. Nothing here fetches it.
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "no graphical display",
+        ));
+    }
+    #[cfg(target_os = "macos")]
+    let mut command = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = std::process::Command::new("xdg-open");
+    #[cfg(windows)]
+    let mut command = {
+        let mut command = std::process::Command::new("cmd");
+        command.args(["/C", "start", ""]);
+        command
+    };
+    command
+        .arg(url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+/// Run `authenticate` while driving `events` so request-scoped URL elicitations (such as
+/// Codex's device-code sign-in) are displayed and answered instead of hanging.
+#[expect(clippy::too_many_arguments)]
+async fn authenticate_with_ui<W, F>(
+    connection: &AgentConnection,
+    events: &mut UnboundedReceiver<AgentEvent>,
+    agent_name: &str,
+    method_id: AuthMethodId,
+    terminal: bool,
+    out: &mut W,
+    input: &mut LineInput,
+    mut open_url: F,
+) -> Result<(), Error>
+where
+    W: Write,
+    F: FnMut(&str) -> std::io::Result<()>,
+{
+    let auth = connection.authenticate(method_id);
+    tokio::pin!(auth);
+    let mut queued: VecDeque<ElicitationRequest> = VecDeque::new();
+    loop {
+        if let Some(request) = queued.pop_front() {
+            let ElicitationMode::Url(url_mode) = &request.request.mode else {
+                let _ = writeln!(
+                    out,
+                    "{agent_name} asked for input during sign-in that `weave agents login` does \
+                     not support."
+                );
+                let _ = out.flush();
+                let _ = request.cancel();
+                continue;
+            };
+            let url = url_mode.url.clone();
+            let summary = inspect_url(&url);
+            let _ = writeln!(out);
+            if !request.request.message.is_empty() {
+                let _ = writeln!(out, "{}", request.request.message);
+            }
+            let _ = writeln!(out, "  URL:  {url}");
+            if let Some(host) = &summary.host {
+                let _ = writeln!(out, "  Host: {host}");
+            }
+            for warning in &summary.warnings {
+                let _ = writeln!(out, "  Warning: {warning}");
+            }
+            if !terminal {
+                let _ = writeln!(
+                    out,
+                    "Sign-in requires confirming this URL in a terminal; run interactively \
+                     (e.g. `ssh -t`)."
+                );
+                let _ = out.flush();
+                let _ = request.cancel();
+                continue;
+            }
+            write_url_prompt(out, summary.openable);
+            let pending_key = request.key;
+            let mut pending = Some(request);
+            loop {
+                tokio::select! {
+                    result = &mut auth => {
+                        let _ = writeln!(out);
+                        let _ = out.flush();
+                        return result;
+                    }
+                    event = events.recv() => match event {
+                        Some(AgentEvent::RequestWithdrawn(key)) if key == pending_key => {
+                            if let Some(req) = pending.take() {
+                                let _ = req.withdrawn();
+                            }
+                            let _ = writeln!(out);
+                            let _ = out.flush();
+                            break;
+                        }
+                        Some(AgentEvent::RequestWithdrawn(key)) => {
+                            if let Some(index) = queued.iter().position(|req| req.key == key)
+                                && let Some(withdrawn) = queued.remove(index)
+                            {
+                                let _ = withdrawn.withdrawn();
+                            }
+                        }
+                        Some(AgentEvent::ElicitationRequested(other)) => {
+                            queued.push_back(other);
+                        }
+                        Some(AgentEvent::PermissionRequested(perm)) => {
+                            let _ = perm.cancel();
+                        }
+                        Some(AgentEvent::Disconnected(_)) | None => {
+                            drop(pending);
+                            let _ = writeln!(out);
+                            let _ = out.flush();
+                            return auth.await;
+                        }
+                        Some(_) => {}
+                    },
+                    line = input.receiver().recv() => match line {
+                        None | Some(Err(_)) | Some(Ok(None)) => {
+                            let _ = writeln!(out);
+                            let _ = out.flush();
+                            if let Some(req) = pending.take() {
+                                let _ = req.cancel();
+                            }
+                            break;
+                        }
+                        Some(Ok(Some(raw))) => {
+                            let answer = raw.trim().to_ascii_lowercase();
+                            match answer.as_str() {
+                                "" | "q" | "quit" | "cancel" => {
+                                    if let Some(req) = pending.take() {
+                                        let _ = req.cancel();
+                                    }
+                                    break;
+                                }
+                                "n" | "no" | "d" | "decline" => {
+                                    if let Some(req) = pending.take() {
+                                        let _ = req.decline();
+                                    }
+                                    break;
+                                }
+                                "c" | "continue" if summary.openable => {
+                                    if let Some(req) = pending.take() {
+                                        let _ = req.accept(None);
+                                    }
+                                    let _ = writeln!(out, "Waiting for sign-in to complete…");
+                                    let _ = out.flush();
+                                    break;
+                                }
+                                "o" | "open" if summary.openable => {
+                                    if let Err(error) = open_url(&url) {
+                                        let _ = writeln!(
+                                            out,
+                                            "Could not open a browser ({error}); open the URL \
+                                             above yourself."
+                                        );
+                                    }
+                                    if let Some(req) = pending.take() {
+                                        let _ = req.accept(None);
+                                    }
+                                    let _ = writeln!(out, "Waiting for sign-in to complete…");
+                                    let _ = out.flush();
+                                    break;
+                                }
+                                _ => write_url_prompt(out, summary.openable),
+                            }
+                        }
+                    },
+                }
+            }
+            continue;
+        }
+        tokio::select! {
+            result = &mut auth => return result,
+            event = events.recv() => match event {
+                Some(AgentEvent::ElicitationRequested(request)) => {
+                    queued.push_back(request);
+                }
+                Some(AgentEvent::PermissionRequested(request)) => {
+                    let _ = request.cancel();
+                }
+                Some(AgentEvent::Disconnected(_)) | None => return auth.await,
+                Some(_) => {}
+            },
         }
     }
 }
@@ -665,5 +977,283 @@ mod tests {
         .await
         .expect("choose");
         assert_eq!(chosen.agent, given);
+    }
+
+    async fn connect_url_auth_fake() -> (AgentConnection, UnboundedReceiver<AgentEvent>) {
+        use agent_client_protocol::Channel;
+        use weave_acp_core::ClientOptions;
+        use weave_fake_agent::FakeAgentConfig;
+
+        let (client_side, agent_side) = Channel::duplex();
+        let config = FakeAgentConfig {
+            require_auth: true,
+            url_auth: true,
+            ..FakeAgentConfig::default()
+        };
+        tokio::spawn(weave_fake_agent::serve_with(agent_side, config));
+        let (connection, events) = AgentConnection::connect(client_side, ClientOptions::default())
+            .await
+            .expect("connect");
+        connection.initialize().await.expect("initialize");
+        (connection, events)
+    }
+
+    #[tokio::test]
+    async fn url_elicitation_continue_without_opening_completes_sign_in() {
+        let (connection, mut events) = connect_url_auth_fake().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(Ok(Some("c\n".to_owned()))).expect("send");
+        let mut input = LineInput::Channel(rx);
+        let mut output = Vec::new();
+        let mut opened = Vec::new();
+
+        authenticate_with_ui(
+            &connection,
+            &mut events,
+            "Fake Agent",
+            "device-code".into(),
+            true,
+            &mut output,
+            &mut input,
+            |url| {
+                opened.push(url.to_owned());
+                Ok(())
+            },
+        )
+        .await
+        .expect("sign-in succeeds");
+
+        assert!(opened.is_empty(), "continue must not launch a browser");
+        let rendered = String::from_utf8(output).expect("utf-8");
+        assert!(rendered.contains("TEST-1234"), "{rendered}");
+        assert!(
+            rendered.contains("https://example.com/device"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("Host: example.com"), "{rendered}");
+        connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn url_elicitation_open_calls_browser_and_completes_sign_in() {
+        let (connection, mut events) = connect_url_auth_fake().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(Ok(Some("o\n".to_owned()))).expect("send");
+        let mut input = LineInput::Channel(rx);
+        let mut output = Vec::new();
+        let mut opened = Vec::new();
+
+        authenticate_with_ui(
+            &connection,
+            &mut events,
+            "Fake Agent",
+            "device-code".into(),
+            true,
+            &mut output,
+            &mut input,
+            |url| {
+                opened.push(url.to_owned());
+                Ok(())
+            },
+        )
+        .await
+        .expect("sign-in succeeds");
+
+        assert_eq!(opened, vec!["https://example.com/device"]);
+        connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn url_elicitation_default_enter_cancels_without_opening() {
+        let (connection, mut events) = connect_url_auth_fake().await;
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tx.send(Ok(Some("\n".to_owned()))).expect("send");
+        let mut input = LineInput::Channel(rx);
+        let mut output = Vec::new();
+        let mut opened = Vec::new();
+
+        let error = authenticate_with_ui(
+            &connection,
+            &mut events,
+            "Fake Agent",
+            "device-code".into(),
+            true,
+            &mut output,
+            &mut input,
+            |url| {
+                opened.push(url.to_owned());
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("default enter cancels sign-in");
+
+        assert!(is_auth_required(&error), "{error}");
+        assert!(opened.is_empty(), "default must not open a browser");
+        connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn url_elicitation_without_terminal_cancels_without_hanging() {
+        let (connection, mut events) = connect_url_auth_fake().await;
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut input = LineInput::Channel(rx);
+        let mut output = Vec::new();
+        let mut opened = Vec::new();
+
+        let error = authenticate_with_ui(
+            &connection,
+            &mut events,
+            "Fake Agent",
+            "device-code".into(),
+            false,
+            &mut output,
+            &mut input,
+            |url| {
+                opened.push(url.to_owned());
+                Ok(())
+            },
+        )
+        .await
+        .expect_err("non-terminal cancels sign-in");
+
+        assert!(is_auth_required(&error), "{error}");
+        assert!(opened.is_empty());
+        let rendered = String::from_utf8(output).expect("utf-8");
+        assert!(
+            rendered.contains("https://example.com/device"),
+            "{rendered}"
+        );
+        assert!(rendered.contains("requires confirming"), "{rendered}");
+        connection.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn url_elicitation_completes_automatically_when_agent_finishes_before_answer() {
+        use std::time::Duration;
+
+        use agent_client_protocol::Agent;
+        use agent_client_protocol::Channel;
+        use agent_client_protocol::Client;
+        use agent_client_protocol::v1::ConnectionTo;
+        use agent_client_protocol::v1::schema::AuthMethodAgent;
+        use agent_client_protocol::v1::schema::AuthenticateRequest;
+        use agent_client_protocol::v1::schema::AuthenticateResponse;
+        use agent_client_protocol::v1::schema::CompleteElicitationNotification;
+        use agent_client_protocol::v1::schema::CreateElicitationRequest;
+        use agent_client_protocol::v1::schema::ElicitationRequestScope;
+        use agent_client_protocol::v1::schema::ElicitationUrlMode;
+        use agent_client_protocol::v1::schema::InitializeRequest;
+        use agent_client_protocol::v1::schema::RequestId;
+        use weave_acp_core::ClientOptions;
+
+        let (client_side, agent_side) = Channel::duplex();
+        tokio::spawn(async move {
+            let _ = Agent
+                .v1()
+                .name("auto-complete-agent")
+                .on_receive_request(
+                    async move |request: InitializeRequest, responder, _cx| {
+                        responder.respond(
+                            InitializeResponse::new(request.protocol_version).auth_methods(vec![
+                                AuthMethod::Agent(AuthMethodAgent::new(
+                                    "device-code",
+                                    "Device code",
+                                )),
+                            ]),
+                        )
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .on_receive_request(
+                    async move |_request: AuthenticateRequest,
+                                responder,
+                                cx: ConnectionTo<Client>| {
+                        let client = cx.clone();
+                        cx.spawn(async move {
+                            let elicitation_id = "auto-1".to_owned();
+                            let pending = client.send_request(CreateElicitationRequest::new(
+                                ElicitationUrlMode::new(
+                                    ElicitationRequestScope::new(RequestId::Str(
+                                        "auth-auto".into(),
+                                    )),
+                                    elicitation_id.clone(),
+                                    "https://example.com/device",
+                                ),
+                                "Enter code AUTO-9999",
+                            ));
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            drop(pending);
+                            let _ = client.send_notification(CompleteElicitationNotification::new(
+                                elicitation_id,
+                            ));
+                            responder.respond(AuthenticateResponse::new())
+                        })
+                    },
+                    agent_client_protocol::on_receive_request!(),
+                )
+                .connect_with(agent_side, async move |cx: ConnectionTo<Client>| {
+                    cx.incoming_closed().await;
+                    Ok(())
+                })
+                .await;
+        });
+
+        let (connection, mut events) =
+            AgentConnection::connect(client_side, ClientOptions::default())
+                .await
+                .expect("connect");
+        connection.initialize().await.expect("initialize");
+
+        // Never send any line on `input`; the agent finishes out of band while waiting.
+        let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut input = LineInput::Channel(rx);
+        let mut output = Vec::new();
+
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            authenticate_with_ui(
+                &connection,
+                &mut events,
+                "Auto Agent",
+                "device-code".into(),
+                true,
+                &mut output,
+                &mut input,
+                |_| Ok(()),
+            ),
+        )
+        .await
+        .expect("must not hang")
+        .expect("out-of-band completion succeeds");
+
+        let rendered = String::from_utf8(output).expect("utf-8");
+        assert!(rendered.contains("AUTO-9999"), "{rendered}");
+        assert!(rendered.ends_with('\n'), "{rendered:?}");
+        connection.shutdown().await;
+    }
+
+    #[test]
+    fn url_inspection_flags_suspicious_urls_and_refuses_invalid_ones() {
+        let ok = inspect_url("https://auth.openai.com/codex/device");
+        assert_eq!(ok.host.as_deref(), Some("auth.openai.com"));
+        assert!(ok.openable);
+        assert!(ok.warnings.is_empty());
+
+        let http_ip = inspect_url("http://user:pass@127.0.0.1:8080/login");
+        assert!(http_ip.openable);
+        assert_eq!(http_ip.warnings.len(), 3, "{:?}", http_ip.warnings);
+
+        let punycode = inspect_url("https://xn--pypal-4ve.com/login");
+        assert!(punycode.openable);
+        assert!(punycode.warnings.iter().any(|w| w.contains("Punycode")));
+
+        let invalid = inspect_url("not a url");
+        assert!(!invalid.openable);
+        assert!(invalid.host.is_none());
+        assert_eq!(invalid.warnings, vec!["This is not a valid URL."]);
+
+        let js = inspect_url("javascript:alert(1)");
+        assert!(!js.openable);
     }
 }
