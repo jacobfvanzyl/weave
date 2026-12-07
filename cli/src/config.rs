@@ -30,14 +30,12 @@ pub struct DaemonSettings {
     pub enabled: Option<bool>,
 }
 
-/// Threads that need the person, as tabs in the Rex on this computer, each running the TUI on its
-/// thread (WVE-167, ADR 0025, WVE-264).
+/// Threads opened from the app, as tabs in the Rex on this computer, each running the TUI on its
+/// thread (WVE-167, ADR 0025).
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RexSettings {
-    /// Open one when a thread starts waiting on the person with nobody attached, or a paired
-    /// device opens or resumes it (by default for the person's own Host, where `rex` is
-    /// installed, and not for one in another `$WEAVE_DAEMON_DIR`).
+    /// Open one when a paired device opens or resumes a thread (default false).
     pub open_threads: Option<bool>,
 }
 

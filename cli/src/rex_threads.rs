@@ -1,7 +1,5 @@
-//! A Host's threads that need the person, as tabs in the Rex on its computer, each running the
-//! TUI on its thread (WVE-167, ADR 0025, WVE-264). On for the person's own Host wherever `rex`
-//! is installed, unless the config says `[rex] open_threads = false`, and off for a Host run
-//! beside it in another `$WEAVE_DAEMON_DIR`, unless it says `true`.
+//! A Host's threads opened from the app, as tabs in the Rex on its computer, each running the
+//! TUI on its thread (WVE-167, ADR 0025). Opt-in per Host: `[rex] open_threads = true`.
 //!
 //! `weave daemon` runs this beside the Host as a client of its own, in-process: it watches every
 //! thread (`threads/watch`) and drives the `rex` CLI, so neither the Host nor its protocol knows
@@ -9,20 +7,15 @@
 //! socket and never started, since a TUI attaches only to its own computer's Host: a thread on
 //! another computer shows in the Rex app through that computer's own Rex.
 //!
-//! A thread gets a tab when it starts waiting on the person, for a permission, a question or a
-//! sign-in, with no client attached: one an agent started, a Bot's or a schedule's turn, or the
-//! person's own after they left it (WVE-264). The TUI in the tab shows what it asks and reports
-//! `blocked`, so Rex marks the tab and notifies. One opened or resumed from a paired device (its
-//! listing's `openedBy` names a `device`) gets one too, once per opening. A tab goes in the Rex
-//! session named for the thread's repository, made if missing, labelled with the thread's title
-//! and renamed with it, running `weave --resume <id>` in its directory, without taking focus.
-//! Waits and openings already there when it starts are left alone. Which tab shows which thread
-//! is kept in `rex-threads.json` beside the Host's journals and checked against Rex, so a Host
-//! restart, or the app opening a thread whose tab is still there, makes no second tab. A tab the
-//! person closed stays closed until the thread waits on them again, or a device opens it.
+//! A thread opened or resumed from a paired device (its listing's `openedBy` names a `device`)
+//! gets a tab, once per opening: in the Rex session named for its repository, made if missing,
+//! labelled with the thread's title and renamed with it, running `weave --resume <id>` in its
+//! directory, without taking focus. Openings already there when it starts are left alone. Which
+//! tab shows which thread is kept in `rex-threads.json` beside the Host's journals and checked
+//! against Rex, so a Host restart, or the app opening a thread whose tab is still there, makes no
+//! second tab. A tab the person closed stays closed until a device opens the thread again.
 
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
@@ -33,7 +26,6 @@ use serde::Serialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
-use weave_host_protocol::threads::Activity;
 use weave_host_protocol::threads::ThreadListing;
 use weave_host_protocol::threads::ThreadStatus;
 use weave_host_protocol::threads::TurnOrigin;
@@ -46,8 +38,8 @@ const CLIENT: &str = "weave-rex";
 /// A tab's label for a thread without a title yet.
 const UNTITLED: &str = "New thread";
 
-/// Follows the Host's threads until its connection ends, opening tabs in Rex for the ones that
-/// need the person. `rex` is the CLI to drive; `record` where tabs are kept.
+/// Follows the Host's threads until its connection ends, opening tabs in Rex for the ones a
+/// device opens. `rex` is the CLI to drive; `record` where tabs are kept.
 pub async fn follow(daemon: weave_host::Daemon, rex: PathBuf, record: PathBuf) {
     let connected = HostConnection::connect(
         daemon.connect_beside(),
@@ -73,7 +65,6 @@ pub async fn follow(daemon: weave_host::Daemon, rex: PathBuf, record: PathBuf) {
         rex: Rex::new(rex),
         record: Record::load(record),
         weave: std::env::current_exe().ok(),
-        waiting: BTreeSet::new(),
     };
     // What's open already was opened before; only later openings get tabs.
     for listing in &watched.threads {
@@ -89,10 +80,7 @@ async fn follow_events(follower: &mut Follower, events: &mut UnboundedReceiver<H
                 let listing = updated.thread;
                 tokio::task::block_in_place(|| follower.updated(&listing));
             }
-            HostEvent::ThreadRemoved(removed) => {
-                follower.waiting.remove(&removed.thread_id.to_string());
-                follower.record.forget(&removed.thread_id);
-            }
+            HostEvent::ThreadRemoved(removed) => follower.record.forget(&removed.thread_id),
             _ => {}
         }
     }
@@ -104,37 +92,17 @@ struct Follower {
     record: Record,
     /// What a tab runs: this weave.
     weave: Option<PathBuf>,
-    /// The threads waiting on the person, whose wait has been seen.
-    waiting: BTreeSet<String>,
 }
 
 impl Follower {
-    /// A listing at startup: its opening, if a device's, and its wait, if it waits, are ones
-    /// that were already there.
+    /// A listing at startup: its opening, if a device's, is one that was already there.
     fn seen(&mut self, listing: &ThreadListing) {
-        let id = listing.info.session_id.to_string();
         if let Some(at) = device_opening(listing) {
-            self.record.seen(&id, at);
-        }
-        if waits_on_person(listing) {
-            self.waiting.insert(id);
+            self.record.seen(&listing.info.session_id.to_string(), at);
         }
     }
 
-    /// Whether the thread just started waiting on the person with nobody attached: the first
-    /// listing of each wait, so a tab the person closes while it waits stays closed. A wait
-    /// that starts with a client attached is one the person saw.
-    fn began_waiting(&mut self, listing: &ThreadListing) -> bool {
-        let id = listing.info.session_id.to_string();
-        if !waits_on_person(listing) {
-            self.waiting.remove(&id);
-            return false;
-        }
-        self.waiting.insert(id) && listing.clients == 0
-    }
-
-    /// A thread changed: one that started waiting on the person with nobody attached, or a
-    /// device just opened, gets a tab, and a tab follows its title.
+    /// A thread changed: one a device just opened gets a tab, and a tab follows its title.
     fn updated(&mut self, listing: &ThreadListing) {
         let id = listing.info.session_id.to_string();
         let title = listing
@@ -143,11 +111,10 @@ impl Follower {
             .clone()
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| UNTITLED.to_owned());
-        let opened = device_opening(listing).filter(|at| self.record.opening(&id) != Some(*at));
-        if let Some(at) = opened {
+        if let Some(at) = device_opening(listing)
+            && self.record.opening(&id) != Some(at)
+        {
             self.record.seen(&id, at);
-        }
-        if self.began_waiting(listing) || opened.is_some() {
             let shown = self
                 .record
                 .tab(&id)
@@ -208,11 +175,6 @@ impl Follower {
         };
         Ok(tab)
     }
-}
-
-/// Whether the open thread waits on a person: a permission, a question or a sign-in.
-fn waits_on_person(listing: &ThreadListing) -> bool {
-    listing.state == ThreadStatus::Open && listing.activity == Some(Activity::Waiting)
 }
 
 /// When a paired device opened the thread last, if one did and it's open.
@@ -503,7 +465,6 @@ mod tests {
             rex: Rex::new(fake_rex(dir, sessions, blocks)),
             record: Record::load(dir.join("rex-threads.json")),
             weave: Some(PathBuf::from("/bin/weave")),
-            waiting: BTreeSet::new(),
         }
     }
 
@@ -549,69 +510,6 @@ mod tests {
             context: None,
             last_compaction: None,
         }
-    }
-
-    /// A thread an agent started, as it lists with `clients` attached and doing `activity`.
-    fn delegated(id: &str, activity: Activity, clients: u32) -> ThreadListing {
-        ThreadListing {
-            activity: Some(activity),
-            clients,
-            started_by: Some("parent".into()),
-            ..listing(id, Some("Run the migrations"), None)
-        }
-    }
-
-    fn tabs_made(dir: &Path) -> usize {
-        log(dir)
-            .iter()
-            .filter(|line| line.contains("window new"))
-            .count()
-    }
-
-    #[test]
-    fn a_thread_that_starts_waiting_on_the_person_with_nobody_attached_gets_a_tab_once_per_wait() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut follower = follower(dir.path(), &[("session:weave", "weave")], &[]);
-        follower.updated(&delegated("s-1", Activity::Running, 0));
-        assert_eq!(tabs_made(dir.path()), 0);
-        follower.updated(&delegated("s-1", Activity::Waiting, 0));
-        assert_eq!(
-            log(dir.path())
-                .iter()
-                .find(|line| line.contains("window new"))
-                .map(String::as_str),
-            Some(
-                "--autostart=false window new -s session:weave Run the migrations \
-                 -c /code/weave.feature --focus=false --json -- /bin/weave --resume s-1"
-            )
-        );
-        // The TUI attaches, and the person closes its tab while the thread still waits.
-        follower.updated(&delegated("s-1", Activity::Waiting, 1));
-        follower.updated(&delegated("s-1", Activity::Waiting, 0));
-        assert_eq!(tabs_made(dir.path()), 1);
-        // Its next wait opens one again.
-        follower.updated(&delegated("s-1", Activity::Running, 0));
-        follower.updated(&delegated("s-1", Activity::Waiting, 0));
-        assert_eq!(tabs_made(dir.path()), 2);
-    }
-
-    #[test]
-    fn a_wait_someone_is_attached_for_or_that_was_there_before_gets_no_tab() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut follower = follower(dir.path(), &[("session:weave", "weave")], &[]);
-        // The person's TUI shows it as it starts waiting, and they leave it waiting.
-        follower.updated(&delegated("s-1", Activity::Waiting, 1));
-        follower.updated(&delegated("s-1", Activity::Waiting, 0));
-        // Waiting already when the follower started.
-        let before = delegated("s-2", Activity::Waiting, 0);
-        follower.seen(&before);
-        follower.updated(&before);
-        // Closed, or suspended, it waits on nobody.
-        follower.updated(&ThreadListing {
-            state: ThreadStatus::Suspended,
-            ..delegated("s-3", Activity::Waiting, 0)
-        });
-        assert_eq!(tabs_made(dir.path()), 0, "{:?}", log(dir.path()));
     }
 
     #[test]

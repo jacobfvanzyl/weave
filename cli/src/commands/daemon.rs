@@ -197,14 +197,10 @@ async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Whether threads that need the person open in Rex (`[rex] open_threads`). By default they do
-/// for the person's own Host (WVE-264), and not for one run beside it in another directory
-/// (`$WEAVE_DAEMON_DIR`), as tests and trials are, which shouldn't open tabs in the person's
-/// Rex.
+/// Whether the config has threads opened from the app open in Rex (`[rex] open_threads`).
 fn open_threads(config: Option<&Path>) -> bool {
-    let beside = std::env::var_os("WEAVE_DAEMON_DIR").is_some_and(|dir| !dir.is_empty());
     match crate::config::Config::load(config) {
-        Ok(config) => config.rex.open_threads.unwrap_or(!beside),
+        Ok(config) => config.rex.open_threads.unwrap_or(false),
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "the config can't be read; threads won't open in Rex");
             false
@@ -212,8 +208,8 @@ fn open_threads(config: Option<&Path>) -> bool {
     }
 }
 
-/// Open threads that need the person in this computer's Rex (ADR 0025), through a client beside
-/// the Host that doesn't keep an idle one running.
+/// Open threads from the app in this computer's Rex (ADR 0025), through a client beside the
+/// Host that doesn't keep an idle one running.
 fn follow_threads_in_rex(
     daemon: &weave_host::Daemon,
     paths: &DaemonPaths,
@@ -224,7 +220,7 @@ fn follow_threads_in_rex(
         .or_else(|| std::env::var("PATH").ok())
         .unwrap_or_default();
     let Some(rex) = crate::rex_threads::find_rex(&path) else {
-        tracing::info!("threads won't open in Rex: there's no rex on the login shell's PATH");
+        tracing::info!("[rex] open_threads: there's no rex on the login shell's PATH");
         return;
     };
     let daemon = daemon.clone();

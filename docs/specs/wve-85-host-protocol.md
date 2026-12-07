@@ -480,8 +480,7 @@ type ThreadListing = {
 `openedBy` names the client whose `thread/create`, or whose `thread/attach` that took the
 thread up, opened it last, a paired device's with its `device` (WVE-167). It's absent for a
 thread a headless run or the Host itself opened. `weave daemon` opens a tab in Rex for the
-threads a device opens, and for those that start waiting on the person with no client attached,
-with `[rex] open_threads` (see [The CLI](#the-cli)).
+threads a device opens, with `[rex] open_threads` (see [The CLI](#the-cli)).
 
 `activity` (feature `turnIds`) lists only the open threads doing that, `idle`, `running` or
 `waiting`, so a caller finds the threads waiting on a person without reading each. `labels`
@@ -2307,14 +2306,11 @@ person's other Hosts (ADR 0029).
   input and size. While another device's size holds it draws nothing and says so; typing takes
   the size back, and it asks for a `resync`. It attaches again after a Host restart, and exits
   when the terminal does (ADR 0022, amended).
-- Unless `[rex] open_threads = false`, the person's Host with `rex` on its login shell's
-  `PATH` (one in another `$WEAVE_DAEMON_DIR` only with `open_threads = true`) opens in
-  the Rex on its computer the threads that need the person (ADR 0025, WVE-264): `weave daemon`
-  watches every thread (`threads/watch`) through a client beside it, which doesn't keep an idle
-  Host running, and for a listing whose `activity` becomes `waiting` while `clients` is 0, once
-  per wait, or whose `openedBy` names a `device`, once per `openedAt`, makes a tab running
-  `weave --resume <id>` in the Rex session named for its repository, labelled and renamed with
-  the thread's title, never taking focus.
+- With `[rex] open_threads = true`, a Host opens the threads a paired device opens in the Rex
+  on its computer (ADR 0025): `weave daemon` watches every thread (`threads/watch`) through a
+  client beside it, which doesn't keep an idle Host running, and for a listing whose `openedBy` names a
+  `device`, once per `openedAt`, makes a tab running `weave --resume <id>` in the Rex session
+  named for its repository, labelled and renamed with the thread's title, never taking focus.
   It keeps which tab shows which thread in `rex-threads.json` beside the journals, so a tab
   still in Rex isn't doubled, and acts only when `rex whoami` names a local socket, never
   starting a Rex server.

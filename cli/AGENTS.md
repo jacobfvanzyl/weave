@@ -54,14 +54,12 @@ its VT restore with history and the output to stdout through `terminals/filter.r
 out queries the holder answers, OSC 52, 9 and 777, and kitty graphics, byte for byte otherwise
 and across chunks, and stdin back as input, read on a thread of its own so the process can exit.
 While another device's size holds it draws nothing and says so, and typing takes the size back
-with a `resync`. Where `rex` is on the login shell's `PATH`, unless `[rex] open_threads = false`
-(or, for a Host beside the person's in a `$WEAVE_DAEMON_DIR`, unless it's `true`),
-`weave daemon run` runs `src/rex_threads.rs` beside the Host (ADR 0025): an in-process client that
-watches every thread, connected through `Daemon::connect_beside` so it doesn't keep an idle Host
-running, and gives a tab in this computer's Rex to a thread that starts waiting on the person
-with no client attached, once per wait (WVE-264), and to one a paired device opens, running
-`weave --resume <id>` in the Rex session named for the thread's repository, kept in
-`rex-threads.json` beside the journals.
+with a `resync`. With `[rex] open_threads = true`, `weave daemon run` runs
+`src/rex_threads.rs` beside the Host (ADR 0025): an in-process client that watches every thread,
+connected through `Daemon::connect_beside` so it doesn't keep an idle Host running,
+and gives the ones a paired device opens a tab in this computer's Rex, running `weave --resume
+<id>` in the Rex session named for the thread's repository, kept in `rex-threads.json` beside the
+journals.
 
 ```bash
 ./target/debug/weave run --approve read,edit "fix the tests" --agent <id>   # headless, in the Host
