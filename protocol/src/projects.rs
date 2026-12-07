@@ -239,6 +239,8 @@ mod tests {
             last_compaction: None,
             opened_by: None,
             opened_at: None,
+            last_message: None,
+            last_message_at: None,
         }
     }
 

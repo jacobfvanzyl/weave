@@ -129,6 +129,11 @@ pub const BOTS_WATCH_FEATURE: &str = "bots_watch";
 /// a Bot's `emoji` and `color`, which `bots/add` and `bots/update` take.
 pub const BOTS_AVATAR_FEATURE: &str = "bots_avatar";
 
+/// The [`DispatcherHello::features`] entry of a Dispatcher that keeps a Bot's last message
+/// preview and synced read state (WVE-265): `lastMessage`, `lastMessageAt` and `lastReadAt` on
+/// [`Bot`], and `bots/markRead`.
+pub const BOTS_READ_FEATURE: &str = "bots_read";
+
 /// How long a pending request in a Bot's thread waits for the person before the Bot's schedules
 /// pause, unless the Bot says otherwise: 12 hours, in milliseconds.
 pub const DEFAULT_PAUSE_AFTER: u64 = 12 * 60 * 60 * 1000;
@@ -1318,6 +1323,15 @@ pub struct Bot {
     /// That Bot's name now; absent once it's gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub created_by_name: Option<String>,
+    /// A single-line preview of the Bot's last message (feature `bots_read`, WVE-265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<String>,
+    /// When the Bot last produced a message (feature `bots_read`, WVE-265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_at: Option<Timestamp>,
+    /// When the person last read the Bot, synced across devices (feature `bots_read`, WVE-265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_read_at: Option<Timestamp>,
 }
 
 /// `bots/list`: the Bots, by name.
@@ -1502,6 +1516,20 @@ where
 #[request(method = "bots/remove", response = Empty)]
 pub struct RemoveBotRequest {
     pub bot: String,
+}
+
+/// `bots/markRead`: record that the person has read the Bot's messages up to `readAt`, or up to
+/// its latest message and the Dispatcher's clock when absent (feature `bots_read`, WVE-265).
+/// Monotonic: never moves a Bot's `lastReadAt` backwards.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "bots/markRead", response = BotResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkBotReadRequest {
+    /// By id or name, ignoring case.
+    pub bot: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_at: Option<Timestamp>,
 }
 
 /// `bots/send`: a prompt for a Bot, by id or name, from a sender that isn't attached to its

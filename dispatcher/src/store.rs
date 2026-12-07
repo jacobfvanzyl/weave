@@ -55,7 +55,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 18] = [
+const MIGRATIONS: [&str; 19] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -368,6 +368,12 @@ const MIGRATIONS: [&str; 18] = [
         synced_at INTEGER,
         error TEXT
     );
+",
+    // A Bot's last message preview and synced read state (WVE-265).
+    "
+    ALTER TABLE bots ADD COLUMN last_message TEXT;
+    ALTER TABLE bots ADD COLUMN last_message_at INTEGER;
+    ALTER TABLE bots ADD COLUMN last_read_at INTEGER;
 ",
 ];
 

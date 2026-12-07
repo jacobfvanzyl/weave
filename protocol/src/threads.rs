@@ -308,6 +308,12 @@ pub struct ThreadListing {
     /// When it opened last, while it's open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_at: Option<Timestamp>,
+    /// A single-line preview of the agent's last message in the thread (WVE-265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message: Option<String>,
+    /// When the agent last produced a message in the thread (WVE-265).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_message_at: Option<Timestamp>,
 }
 
 /// The Host offers [`ThreadListing::context`] and [`ThreadListing::last_compaction`], in

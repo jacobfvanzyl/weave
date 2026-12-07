@@ -28,7 +28,10 @@ checks those `thread/create` and `thread/run` give. Context usage and the last c
 (WVE-174) are `journal::Usage`, noted from the thread's own `usage_update`s and
 `compaction_update`s as `Actor::record` journals them, read again from a journal (`journal::usage`,
 and `record_of` for the index), and carried into a closed thread's new journal header; watchers
-hear of usage once it moves by a hundredth of the window (`thread::stepped`). A prompt is journaled with its turn (`turnStarted`, with the client's origin);
+hear of usage once it moves by a hundredth of the window (`thread::stepped`). Each thread's last
+agent message preview and timestamp (`journal::LastMessage`, `MessageTracker`, WVE-265) follow the
+same path — tracked in `Actor::record`, committed to `Summary` when not running so streaming never
+floods watchers, indexed in `record_of`, and carried into a closed thread's new header. A prompt is journaled with its turn (`turnStarted`, with the client's origin);
 turns end in `turnEnded` for every client. `turn/steer` (a `features` entry) passes a steer to
 the agent only while a turn the Host started runs, journals it as `turnSteered` where the
 agent took it, and otherwise answers `notRunning` for the client to prompt with it instead. Each thread's queue (`queue.rs`,

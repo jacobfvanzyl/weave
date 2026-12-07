@@ -82,6 +82,12 @@ pub(crate) struct StoredBot {
     pub(crate) created_by: Option<String>,
     /// That Bot's name, while it's there.
     pub(crate) created_by_name: Option<String>,
+    /// Last message preview observed on its current thread, kept while its Host is away (WVE-265).
+    pub(crate) last_message: Option<String>,
+    /// When that last message was produced (WVE-265).
+    pub(crate) last_message_at: Option<u64>,
+    /// When the person last read this Bot, synced across devices (WVE-265).
+    pub(crate) last_read_at: Option<u64>,
     /// Oldest first, the current one last.
     pub(crate) threads: Vec<StoredThread>,
     /// The new thread being started.
@@ -294,6 +300,44 @@ impl Store {
                     emoji,
                     color.map(BotColor::name)
                 ],
+            )?;
+        }
+        let bot = find(&transaction, &bot.id)?.ok_or_else(|| missing(by))?;
+        transaction.commit()?;
+        Ok(bot)
+    }
+
+    /// Record the latest agent message preview observed for `bot_id` (WVE-265), keeping it so
+    /// clients see it immediately even while the Bot's Host is away. Monotonic on timestamp.
+    pub(crate) fn bot_last_message(
+        &self,
+        bot_id: &str,
+        message: &str,
+        at: u64,
+    ) -> Result<bool, String> {
+        let connection = self.lock();
+        let changed = connection
+            .execute(
+                "UPDATE bots SET last_message = ?2, last_message_at = ?3 \
+                 WHERE id = ?1 AND (last_message_at IS NULL OR last_message_at < ?3 \
+                 OR (last_message_at = ?3 AND (last_message IS NULL OR last_message != ?2)))",
+                params![bot_id, message, to_sql(at)],
+            )
+            .map_err(failed)?;
+        Ok(changed > 0)
+    }
+
+    /// Record that the person has read the Bot `by` names up to `read_at` (WVE-265). Monotonic:
+    /// never moves `last_read_at` backwards.
+    pub(crate) fn mark_bot_read(&self, by: &str, read_at: u64) -> Result<StoredBot, BotError> {
+        let mut connection = self.lock();
+        let transaction = connection.transaction()?;
+        let bot = find(&transaction, by)?.ok_or_else(|| missing(by))?;
+        let next = bot.last_read_at.unwrap_or(0).max(read_at);
+        if bot.last_read_at != Some(next) {
+            transaction.execute(
+                "UPDATE bots SET last_read_at = ?2 WHERE id = ?1",
+                params![bot.id, to_sql(next)],
             )?;
         }
         let bot = find(&transaction, &bot.id)?.ok_or_else(|| missing(by))?;
@@ -720,7 +764,8 @@ fn all(connection: &Connection) -> rusqlite::Result<Vec<StoredBot>> {
         "SELECT id, name, agent_id, host_id, home, policy, mode, new_thread_at, zone, \
          pause_after, thread_id, paused, waiting_since, new_thread_considered, new_thread_due, \
          new_threads, created_at, updated_at, created_by, \
-         (SELECT maker.name FROM bots AS maker WHERE maker.id = bots.created_by), emoji, color \
+         (SELECT maker.name FROM bots AS maker WHERE maker.id = bots.created_by), emoji, color, \
+         last_message, last_message_at, last_read_at \
          FROM bots ORDER BY name COLLATE NOCASE, id",
     )?;
     let mut bots: Vec<StoredBot> = statement
@@ -752,6 +797,9 @@ fn all(connection: &Connection) -> rusqlite::Result<Vec<StoredBot>> {
                     .get::<_, Option<String>>(21)?
                     .as_deref()
                     .and_then(BotColor::named),
+                last_message: row.get(22)?,
+                last_message_at: row.get::<_, Option<i64>>(23)?.map(from_sql),
+                last_read_at: row.get::<_, Option<i64>>(24)?.map(from_sql),
                 threads: Vec::new(),
                 new_thread: None,
             })
@@ -1085,5 +1133,40 @@ mod tests {
             (bot.thread.as_deref(), bot.new_thread, bot.new_threads),
             (Some("s-1"), None, 1)
         );
+    }
+
+    #[test]
+    fn bot_last_message_and_read_state_are_persisted_and_monotonic() {
+        let store = store();
+        let bot = store.add_bot(&new("herald"), 1).expect("added");
+        assert_eq!(
+            (bot.last_message, bot.last_message_at, bot.last_read_at),
+            (None, None, None)
+        );
+
+        assert!(
+            store
+                .bot_last_message(&bot.id, "Morning brief", 500)
+                .expect("saved")
+        );
+        // An older timestamp never overwrites a newer preview.
+        assert!(
+            !store
+                .bot_last_message(&bot.id, "Stale brief", 400)
+                .expect("ignored")
+        );
+        let updated = store.find_bot(&bot.id).expect("found").expect("there");
+        assert_eq!(
+            (updated.last_message.as_deref(), updated.last_message_at),
+            (Some("Morning brief"), Some(500))
+        );
+
+        let read = store.mark_bot_read("HERALD", 500).expect("marked read");
+        assert_eq!(read.last_read_at, Some(500));
+        // Marking read with an older timestamp never moves last_read_at backwards.
+        let still = store.mark_bot_read(&bot.id, 200).expect("monotonic");
+        assert_eq!(still.last_read_at, Some(500));
+        let newer = store.mark_bot_read(&bot.id, 900).expect("advanced");
+        assert_eq!(newer.last_read_at, Some(900));
     }
 }

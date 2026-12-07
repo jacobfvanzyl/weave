@@ -858,6 +858,8 @@ mod tests {
             labels: Vec::new(),
             context: None,
             last_compaction: None,
+            last_message: None,
+            last_message_at: None,
         };
         assert_eq!(
             describe(std::slice::from_ref(&thread), 7_230_000),

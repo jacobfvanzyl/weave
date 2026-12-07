@@ -39,6 +39,7 @@ use weave_host_protocol::dispatcher::BotState;
 use weave_host_protocol::dispatcher::BotThread;
 use weave_host_protocol::dispatcher::DEFAULT_PAUSE_AFTER;
 use weave_host_protocol::dispatcher::MAX_BOT_EMOJI;
+use weave_host_protocol::dispatcher::MarkBotReadRequest;
 use weave_host_protocol::dispatcher::SendToBotRequest;
 use weave_host_protocol::dispatcher::SentToBot;
 use weave_host_protocol::dispatcher::UpdateBotRequest;
@@ -314,16 +315,55 @@ impl Shared {
         self.bot(&bot.id)
     }
 
+    /// Record that the person has read the Bot `request.bot` names up to `request.read_at` (or
+    /// up to its latest message and now when absent), and notify watchers (WVE-265).
+    pub(crate) fn mark_bot_read(&self, request: MarkBotReadRequest) -> Result<Bot, Error> {
+        let current = self.find_bot(&request.bot)?;
+        let live_at = (current.new_thread.is_none())
+            .then(|| {
+                current.thread.as_ref().and_then(|thread| {
+                    self.thread(&current.host_id, &ThreadId::new(thread.clone()))
+                        .and_then(|listing| listing.last_message_at)
+                })
+            })
+            .flatten();
+        let target = match request.read_at {
+            Some(at) => at,
+            None => crate::now_ms()
+                .max(current.last_message_at.unwrap_or(0))
+                .max(live_at.unwrap_or(0)),
+        };
+        let bot = self
+            .store
+            .mark_bot_read(&current.id, target)
+            .map_err(refused)?;
+        self.bots_changed();
+        self.bot(&bot.id)
+    }
+
     /// `bot` as the API gives it: its Host's name and connection, and its thread's state, now.
     fn listed_bot(&self, bot: StoredBot, hosts: &[StoredHost]) -> Bot {
         let listing = bot
             .thread
             .as_ref()
             .and_then(|thread| self.thread(&bot.host_id, &ThreadId::new(thread.clone())));
-        let state = match listing.and_then(|listing| listing.activity) {
+        let state = match listing.as_ref().and_then(|listing| listing.activity) {
             Some(Activity::Running) => BotState::Working,
             Some(Activity::Waiting) => BotState::NeedsYou,
             _ => BotState::Idle,
+        };
+        let (last_message, last_message_at) = match (
+            bot.new_thread.is_none().then_some(listing).flatten(),
+            bot.last_message,
+            bot.last_message_at,
+        ) {
+            (Some(listing), stored_msg, stored_at) => {
+                match (listing.last_message, listing.last_message_at) {
+                    (Some(msg), Some(at)) if at >= stored_at.unwrap_or(0) => (Some(msg), Some(at)),
+                    _ => (stored_msg, stored_at),
+                }
+            }
+            (None, stored_msg, stored_at) => (stored_msg, stored_at),
         };
         Bot {
             host_name: hosts
@@ -362,6 +402,9 @@ impl Shared {
             updated_at: bot.updated_at,
             created_by: bot.created_by,
             created_by_name: bot.created_by_name,
+            last_message,
+            last_message_at,
+            last_read_at: bot.last_read_at,
         }
     }
 }
@@ -580,6 +623,7 @@ pub(crate) async fn advance(
             continue;
         }
         note_waiting(shared, bot, seen);
+        note_last_message(shared, bot, seen);
         match &bot.new_thread {
             Some(new_thread) => more |= step(shared, bot, new_thread, handle, seen).await,
             None if bot.new_thread_due.is_some() && only.is_none() => {
@@ -637,6 +681,36 @@ fn note_waiting(shared: &Shared, bot: &StoredBot, seen: &Mutex<Seen>) {
         tracing::info!(bot = %bot.name, "a Bot's thread no longer waits on the person; its schedules go on");
     }
     shared.schedules_changed.notify_one();
+}
+
+/// Persist the latest message preview from `bot`'s current thread so it hydrates even while its
+/// Host is away (WVE-265). Skipped while rotating to a new thread so the internal save-notes turn
+/// doesn't replace the preview or mark the Bot unread.
+fn note_last_message(shared: &Shared, bot: &StoredBot, seen: &Mutex<Seen>) {
+    if bot.new_thread.is_some() {
+        return;
+    }
+    let Some(thread) = &bot.thread else {
+        return;
+    };
+    let latest = {
+        let guard = lock(seen);
+        guard
+            .threads
+            .get(&ThreadId::new(thread.clone()))
+            .and_then(|listing| Some((listing.last_message.clone()?, listing.last_message_at?)))
+    };
+    let Some((message, at)) = latest else {
+        return;
+    };
+    let stored_at = bot.last_message_at.unwrap_or(0);
+    if at < stored_at || (at == stored_at && bot.last_message.as_deref() == Some(message.as_str()))
+    {
+        return;
+    }
+    if let Err(why) = shared.store.bot_last_message(&bot.id, &message, at) {
+        tracing::warn!(bot = %bot.name, %why, "recording a Bot's last message failed");
+    }
 }
 
 /// `bot`'s daily new thread came due: begin it if its thread has had a turn since it started,

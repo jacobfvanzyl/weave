@@ -51,6 +51,7 @@ use weave_host_protocol::dispatcher::AddBotRequest;
 use weave_host_protocol::dispatcher::AddScheduleRequest;
 use weave_host_protocol::dispatcher::BOTS_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_HOME_FEATURE;
+use weave_host_protocol::dispatcher::BOTS_READ_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_WATCH_FEATURE;
 use weave_host_protocol::dispatcher::Bot;
 use weave_host_protocol::dispatcher::BotColor;
@@ -63,6 +64,7 @@ use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
 use weave_host_protocol::dispatcher::GetBotRequest;
 use weave_host_protocol::dispatcher::ListBotsRequest;
 use weave_host_protocol::dispatcher::ListSchedulesRequest;
+use weave_host_protocol::dispatcher::MarkBotReadRequest;
 use weave_host_protocol::dispatcher::Missed;
 use weave_host_protocol::dispatcher::NewBotThreadRequest;
 use weave_host_protocol::dispatcher::Occurrence;
@@ -3265,5 +3267,88 @@ async fn a_bots_own_schedules_are_within_limits() {
         .dispatcher
         .add_schedule(schedule("tock", "odin", Some("0 10 * * *"), None, "tock"))
         .expect("schedules/add");
+    setup.dispatcher.stop().await;
+}
+
+/// A Bot's last message preview and synced read state (WVE-265): the Host populates `lastMessage`
+/// and `lastMessageAt`, the Dispatcher persists them across Host disconnects, and `bots/markRead`
+/// updates `lastReadAt` monotonically and notifies every watching client.
+#[tokio::test]
+async fn bot_last_message_and_synced_read_state() {
+    let setup = Setup::new("2026-11-04T08:00:00Z").await;
+    let mut mac = ask(setup.dir.path()).await;
+    let phone = ask(setup.dir.path()).await;
+    assert!(mac.hello().offers(BOTS_READ_FEATURE));
+    mac.send(WatchBotsRequest {}).await.expect("mac bots/watch");
+    phone
+        .send(WatchBotsRequest {})
+        .await
+        .expect("phone bots/watch");
+
+    let odin = setup.odin().await;
+    assert_eq!(
+        (odin.last_message, odin.last_message_at, odin.last_read_at),
+        (None, None, None)
+    );
+
+    // Sending a prompt produces a reply whose preview and timestamp arrive on both watchers.
+    setup.send("Morning brief").await;
+    let heard = changes_until(&mut mac, |change| {
+        matches!(change, BotChange::Updated(bot) if bot.last_message.is_some() && bot.state == BotState::Idle)
+    })
+    .await;
+    let BotChange::Updated(after_turn) = heard.last().expect("updated") else {
+        panic!("expected updated");
+    };
+    let preview = after_turn.last_message.clone().expect("last_message");
+    let message_at = after_turn.last_message_at.expect("last_message_at");
+    assert!(!preview.is_empty());
+    assert!(message_at > 0);
+    assert_eq!(after_turn.last_read_at, None);
+
+    // While its Host is away, the persisted preview and timestamp stay available.
+    setup.studio.relay.cut();
+    changes_until(
+        &mut mac,
+        |change| matches!(change, BotChange::Updated(bot) if !bot.connected),
+    )
+    .await;
+    let offline = mac
+        .send(GetBotRequest {
+            bot: "odin".to_owned(),
+        })
+        .await
+        .expect("bots/get")
+        .bot;
+    assert!(!offline.connected);
+    assert_eq!(offline.last_message.as_deref(), Some(preview.as_str()));
+    assert_eq!(offline.last_message_at, Some(message_at));
+
+    // Reading on one device syncs `lastReadAt` to the other and is monotonic.
+    let marked = phone
+        .send(MarkBotReadRequest {
+            bot: "odin".to_owned(),
+            read_at: Some(message_at),
+        })
+        .await
+        .expect("bots/markRead")
+        .bot;
+    assert_eq!(marked.last_read_at, Some(message_at));
+    changes_until(
+        &mut mac,
+        |change| matches!(change, BotChange::Updated(bot) if bot.last_read_at == Some(message_at)),
+    )
+    .await;
+    let monotonic = mac
+        .send(MarkBotReadRequest {
+            bot: "odin".to_owned(),
+            read_at: Some(message_at.saturating_sub(1_000)),
+        })
+        .await
+        .expect("monotonic")
+        .bot;
+    assert_eq!(monotonic.last_read_at, Some(message_at));
+
+    setup.studio.relay.resume();
     setup.dispatcher.stop().await;
 }

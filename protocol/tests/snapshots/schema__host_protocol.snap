@@ -447,6 +447,10 @@ expression: schema()
       "params": "UnwatchBotsRequest",
       "result": "Empty"
     },
+    "bots/markRead": {
+      "params": "MarkBotReadRequest",
+      "result": "BotResponse"
+    },
     "credentials/status": {
       "params": "CredentialsStatusRequest",
       "result": "CredentialsStatus"
@@ -551,6 +555,7 @@ expression: schema()
         "botsHome": "bots_home",
         "botsWatch": "bots_watch",
         "botsAvatar": "bots_avatar",
+        "botsRead": "bots_read",
         "credentials": "credentials",
         "dotfiles": "dotfiles"
       },
@@ -1324,6 +1329,22 @@ expression: schema()
           "format": "uint64",
           "minimum": 0,
           "description": "When it opened last, while it's open."
+        },
+        "lastMessage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A single-line preview of the agent's last message in the thread (WVE-265)."
+        },
+        "lastMessageAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the agent last produced a message in the thread (WVE-265)."
         }
       },
       "required": [
@@ -13380,6 +13401,31 @@ expression: schema()
             "null"
           ],
           "description": "That Bot's name now; absent once it's gone."
+        },
+        "lastMessage": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A single-line preview of the Bot's last message (feature `bots_read`, WVE-265)."
+        },
+        "lastMessageAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the Bot last produced a message (feature `bots_read`, WVE-265)."
+        },
+        "lastReadAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "When the person last read the Bot, synced across devices (feature `bots_read`, WVE-265)."
         }
       },
       "required": [
@@ -13746,6 +13792,27 @@ expression: schema()
     "UnwatchBotsRequest": {
       "type": "object",
       "description": "`bots/unwatch`: stop what `bots/watch` sends."
+    },
+    "MarkBotReadRequest": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "string",
+          "description": "By id or name, ignoring case."
+        },
+        "readAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "bot"
+      ],
+      "description": "`bots/markRead`: record that the person has read the Bot's messages up to `readAt`, or up to\nits latest message and the Dispatcher's clock when absent (feature `bots_read`, WVE-265).\nMonotonic: never moves a Bot's `lastReadAt` backwards."
     },
     "CredentialsStatusRequest": {
       "type": "object",

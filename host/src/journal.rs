@@ -116,7 +116,7 @@ pub(crate) enum Entry {
         /// Where in a git repository `cwd` was when this journal began; absent outside one,
         /// and in journals from before the Host looked.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        git: Option<GitLocation>,
+        git: Option<Box<GitLocation>>,
         /// The queue a closed thread's journal left, carried on into this one.
         #[serde(
             default,
@@ -144,6 +144,9 @@ pub(crate) enum Entry {
         /// A closed thread's context usage and last compaction, carried on (WVE-174).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<Box<CarriedUsage>>,
+        /// A closed thread's last agent message preview, carried on (WVE-265).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_message: Option<Box<LastMessage>>,
     },
     /// A `session/update`, as clients were sent it.
     Update {
@@ -421,7 +424,7 @@ impl Entry {
             policy,
             created_ms: now_ms(),
             title,
-            git,
+            git: git.map(Box::new),
             queue: Vec::new(),
             queue_paused: None,
             started_by: None,
@@ -429,6 +432,7 @@ impl Entry {
             successor: None,
             labels: Vec::new(),
             usage: None,
+            last_message: None,
         }
     }
 
@@ -770,6 +774,166 @@ pub struct Recorded {
     pub labels: Vec<String>,
     /// Its context usage and last compaction (WVE-174).
     pub usage: Usage,
+    /// Its last agent message preview and timestamp (WVE-265).
+    pub last_message: Option<LastMessage>,
+}
+
+/// How many characters a thread's single-line last-message preview keeps at most.
+const MAX_PREVIEW_CHARS: usize = 200;
+
+/// A single-line preview of the agent's last message in a thread and when it was produced (WVE-265).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastMessage {
+    pub text: String,
+    pub at: u64,
+}
+
+/// Turn an agent message into a clean single-line preview: the first meaningful line, stripped of
+/// leading Markdown block markers and simple inline emphasis/code backticks, with whitespace
+/// collapsed and capped at [`MAX_PREVIEW_CHARS`].
+pub(crate) fn preview_text(text: &str) -> Option<String> {
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            continue;
+        }
+        let stripped = strip_block_prefix(trimmed);
+        let cleaned = stripped.replace("**", "").replace('`', "");
+        let collapsed: String = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        if collapsed.is_empty() {
+            continue;
+        }
+        let mut preview: String = collapsed.chars().take(MAX_PREVIEW_CHARS).collect();
+        while preview.ends_with(char::is_whitespace) {
+            preview.pop();
+        }
+        if !preview.is_empty() {
+            return Some(preview);
+        }
+    }
+    None
+}
+
+/// Strip leading Markdown heading (`# `), blockquote (`> `), or list bullet (`- `, `* `, `+ `, `• `)
+/// prefixes so a line reads cleanly as plain text.
+fn strip_block_prefix(mut line: &str) -> &str {
+    loop {
+        let before = line;
+        if let Some(rest) = line.strip_prefix('#') {
+            let hashes_stripped = rest.trim_start_matches('#');
+            if let Some(after) = hashes_stripped.strip_prefix(' ') {
+                line = after.trim_start();
+            }
+        } else if let Some(rest) = line.strip_prefix('>') {
+            line = rest.trim_start();
+        } else if let Some(rest) = line
+            .strip_prefix("- ")
+            .or_else(|| line.strip_prefix("* "))
+            .or_else(|| line.strip_prefix("+ "))
+            .or_else(|| line.strip_prefix("• "))
+        {
+            line = rest.trim_start();
+        }
+        if line == before {
+            return line;
+        }
+    }
+}
+
+/// Tracks the agent's latest message across streaming chunks and journal records (WVE-265).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MessageTracker {
+    buf: String,
+    buf_at: u64,
+    broken: bool,
+    latest: Option<LastMessage>,
+}
+
+impl MessageTracker {
+    pub(crate) fn from_carried(carried: Option<LastMessage>) -> Self {
+        Self {
+            latest: carried,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn note_entry(&mut self, entry: &Entry, at: u64, root: &ThreadId) {
+        match entry {
+            Entry::Header {
+                last_message: Some(last_message),
+                ..
+            } => {
+                self.latest = Some((**last_message).clone());
+            }
+            Entry::Update { notification } if notification.session_id == *root => {
+                self.note_update(&notification.update, at);
+            }
+            Entry::TurnStarted { thread_id, .. }
+            | Entry::TurnSteered { thread_id, .. }
+            | Entry::TurnEnded { thread_id, .. }
+                if thread_id == root =>
+            {
+                self.finish_run();
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn note_update(&mut self, update: &SessionUpdate, at: u64) {
+        match update {
+            SessionUpdate::AgentMessageChunk(chunk) => {
+                if std::mem::take(&mut self.broken) {
+                    self.buf.clear();
+                }
+                if let ContentBlock::Text(text) = &chunk.content {
+                    self.buf.push_str(&text.text);
+                    if at > 0 {
+                        self.buf_at = at;
+                    }
+                }
+            }
+            SessionUpdate::AgentThoughtChunk(_)
+            | SessionUpdate::UserMessageChunk(_)
+            | SessionUpdate::ToolCall(_)
+            | SessionUpdate::ToolCallUpdate(_) => self.finish_run(),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn finish_run(&mut self) {
+        if let Some(text) = preview_text(&self.buf) {
+            self.latest = Some(LastMessage {
+                text,
+                at: self.buf_at,
+            });
+        }
+        self.buf.clear();
+        self.broken = true;
+    }
+
+    pub(crate) fn current(&self) -> Option<LastMessage> {
+        if let Some(text) = preview_text(&self.buf) {
+            Some(LastMessage {
+                text,
+                at: self.buf_at,
+            })
+        } else {
+            self.latest.clone()
+        }
+    }
+}
+
+/// The last agent message preview of the thread `records` journal (WVE-265).
+pub(crate) fn last_message(records: &[Record]) -> Option<LastMessage> {
+    let Some(Entry::Header { thread_id, .. }) = records.first().map(|record| &record.entry) else {
+        return None;
+    };
+    let mut tracker = MessageTracker::default();
+    for record in records {
+        tracker.note_entry(&record.entry, record.at, thread_id);
+    }
+    tracker.current()
 }
 
 /// What a header carries of a closed thread's [`Usage`].
@@ -1133,6 +1297,7 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
         mut successor,
         mut labels,
         usage: carried,
+        last_message: carried_message,
         ..
     } = serde_json::from_str::<Record>(&header).ok()?.entry
     else {
@@ -1145,6 +1310,7 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
         last_compaction: carried.last_compaction,
         compaction_id: None,
     };
+    let mut messages = MessageTracker::from_carried(carried_message.map(|msg| *msg));
     let mut tail = VecDeque::from([header]);
     for line in lines {
         // Usage and compactions, the thread's own only.
@@ -1153,6 +1319,20 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
             && let Ok(record) = serde_json::from_str::<Record>(&line)
         {
             usage.note_entry(&record.entry, record.at, &thread_id);
+        }
+        // Last agent message preview, the thread's own only (WVE-265).
+        if (line.contains(r#""sessionUpdate":"agent_message_chunk""#)
+            || line.contains(r#""sessionUpdate":"agent_thought_chunk""#)
+            || line.contains(r#""sessionUpdate":"user_message_chunk""#)
+            || line.contains(r#""sessionUpdate":"tool_call""#)
+            || line.contains(r#""sessionUpdate":"tool_call_update""#)
+            || line.starts_with(r#"{"type":"turnStarted""#)
+            || line.starts_with(r#"{"type":"turnSteered""#)
+            || line.starts_with(r#"{"type":"turnEnded""#))
+            && let Ok(record) = serde_json::from_str::<Record>(&line)
+        {
+            let at = if record.at > 0 { record.at } else { modified };
+            messages.note_entry(&record.entry, at, &thread_id);
         }
         // Escaped inside a string, these can't match text an agent wrote.
         if line.starts_with(r#"{"type":"renamed""#)
@@ -1200,12 +1380,13 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
             closed,
             last_activity_ms,
             title: renamed.or(agent_title),
-            git,
+            git: git.map(|git| *git),
             started_by,
             started_by_host,
             successor,
             labels,
             usage,
+            last_message: messages.current(),
         },
     ))
 }
@@ -1934,5 +2115,54 @@ mod tests {
             by: None,
         });
         assert!(!path_for(dir.path(), &"s1".into()).exists());
+    }
+
+    #[test]
+    fn preview_text_takes_the_first_meaningful_line_and_strips_simple_markdown() {
+        assert_eq!(
+            preview_text("Today's brief for Monday 7 Dec:\n\n• 06:45–07:45 Exercise"),
+            Some("Today's brief for Monday 7 Dec:".to_owned())
+        );
+        assert_eq!(
+            preview_text("\n\n## **Morning** check for `QC_ALG`:\nDetails below"),
+            Some("Morning check for QC_ALG:".to_owned())
+        );
+        assert_eq!(
+            preview_text("```rust\nlet x = 1;\n```"),
+            Some("let x = 1;".to_owned())
+        );
+        assert_eq!(preview_text("   \n\t\n```"), None);
+        let long = "a".repeat(250);
+        assert_eq!(preview_text(&long).map(|p| p.chars().count()), Some(200));
+    }
+
+    #[test]
+    fn last_message_and_record_of_agree_across_chunks_and_tool_calls() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut journal = Journal::create(dir.path(), &"s1".into(), header("s1")).expect("create");
+        journal.append(update("Checking your "));
+        journal.append(update("calendar..."));
+        journal.append(Entry::Update {
+            notification: Box::new(SessionNotification::new(
+                "s1",
+                SessionUpdate::ToolCall(weave_acp_core::schema::ToolCall::new("tc-1", "calendar")),
+            )),
+        });
+        journal.append(update("Today's brief for Monday 7 Dec:\n"));
+        let (_, last_at) = journal.append(update("\n• 06:45 Exercise"));
+        journal.append(Entry::TurnEnded {
+            thread_id: "s1".into(),
+            response: Some(PromptResponse::new(StopReason::EndTurn)),
+            stop_reason: None,
+            error: None,
+        });
+        journal.flush();
+
+        let from_records = last_message(journal.records()).expect("from records");
+        assert_eq!(from_records.text, "Today's brief for Monday 7 Dec:");
+        assert_eq!(from_records.at, last_at);
+
+        let indexed = recorded(dir.path(), &"s1".into()).expect("recorded");
+        assert_eq!(indexed.last_message, Some(from_records));
     }
 }

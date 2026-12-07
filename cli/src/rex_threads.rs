@@ -509,6 +509,8 @@ mod tests {
             labels: Vec::new(),
             context: None,
             last_compaction: None,
+            last_message: None,
+            last_message_at: None,
         }
     }
 

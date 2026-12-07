@@ -794,6 +794,9 @@ mod tests {
             updated_at: 0,
             created_by: None,
             created_by_name: None,
+            last_message: None,
+            last_message_at: None,
+            last_read_at: None,
         }
     }
 

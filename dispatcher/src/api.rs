@@ -51,6 +51,7 @@ use weave_host_protocol::dispatcher::AddScheduleRequest;
 use weave_host_protocol::dispatcher::BOTS_AVATAR_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_HOME_FEATURE;
+use weave_host_protocol::dispatcher::BOTS_READ_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_WATCH_FEATURE;
 use weave_host_protocol::dispatcher::BotResponse;
 use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
@@ -93,6 +94,7 @@ use weave_host_protocol::dispatcher::ListSchedulesResponse;
 use weave_host_protocol::dispatcher::LockCredentialsRequest;
 use weave_host_protocol::dispatcher::MACHINES_FEATURE;
 use weave_host_protocol::dispatcher::MachineSettingsResponse;
+use weave_host_protocol::dispatcher::MarkBotReadRequest;
 use weave_host_protocol::dispatcher::NewBotThreadRequest;
 use weave_host_protocol::dispatcher::OccurrenceResponse;
 use weave_host_protocol::dispatcher::OfferHostRequest;
@@ -250,6 +252,7 @@ pub(crate) fn features() -> Vec<String> {
         BOTS_HOME_FEATURE.to_owned(),
         BOTS_WATCH_FEATURE.to_owned(),
         BOTS_AVATAR_FEATURE.to_owned(),
+        BOTS_READ_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),
@@ -922,6 +925,8 @@ async fn handlers(
         shared.send_to_bot(request));
     handle!(builder, connection, shared, request: NewBotThreadRequest =>
         shared.new_bot_thread(&request.bot).map(|bot| BotResponse { bot }));
+    handle!(builder, connection, shared, request: MarkBotReadRequest =>
+        shared.mark_bot_read(request).map(|bot| BotResponse { bot }));
     builder
         .connect_with(
             transport,

@@ -112,6 +112,8 @@ use crate::instance::LaunchKey;
 use crate::journal;
 use crate::journal::Entry;
 use crate::journal::Journal;
+use crate::journal::LastMessage;
+use crate::journal::MessageTracker;
 use crate::journal::Recorded;
 use crate::journal::RecordedChoice;
 use crate::journal::Usage;
@@ -421,6 +423,8 @@ pub(crate) struct Summary {
     pub(crate) labels: Vec<String>,
     /// Its context usage and last compaction (WVE-174).
     pub(crate) usage: Usage,
+    /// Its last agent message preview and timestamp (WVE-265).
+    pub(crate) last_message: Option<LastMessage>,
     /// The other Host whose thread's agent began its running turn, if one did: that turn's
     /// agent reaches no other Host (ADR 0029's one hop).
     pub(crate) turn_from_host: Option<String>,
@@ -451,6 +455,8 @@ impl Summary {
             labels: self.labels.clone(),
             context: self.usage.context,
             last_compaction: self.usage.last_compaction,
+            last_message: self.last_message.as_ref().map(|msg| msg.text.clone()),
+            last_message_at: self.last_message.as_ref().map(|msg| msg.at),
         }
     }
 }
@@ -542,6 +548,8 @@ pub(crate) struct Opened {
     pub(crate) labels: Vec<String>,
     /// Its context usage and last compaction, as its journal says.
     pub(crate) usage: Usage,
+    /// Its last agent message preview, as its journal says (WVE-265).
+    pub(crate) last_message: Option<LastMessage>,
     /// The turn a stopped Host cut off, for a headless thread to continue first.
     pub(crate) continuation: Option<Continuation>,
 }
@@ -588,6 +596,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         successor,
         labels,
         usage,
+        last_message,
         continuation,
     } = opened;
     let blank = Arc::new(AtomicBool::new(blank));
@@ -610,6 +619,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         successor: successor.clone(),
         labels: labels.clone(),
         usage: usage.clone(),
+        last_message: last_message.clone(),
         turn_from_host: None,
         agent_process: instance.process.clone(),
         opened: None,
@@ -652,6 +662,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
                 successor,
                 labels,
                 usage,
+                last_message: last_message.clone(),
             },
         );
     }
@@ -687,6 +698,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         additional_directories,
         summary,
         renamed: title,
+        messages: MessageTracker::from_carried(last_message),
         reported: Reported::default(),
         closed_by: None,
         blank,
@@ -855,6 +867,8 @@ struct Reported {
     /// step (WVE-174); attached clients have its `usage_update`s.
     context: Option<ContextUsage>,
     last_compaction: Option<LastCompaction>,
+    /// Its last agent message preview as last reported to watchers (WVE-265).
+    last_message: Option<LastMessage>,
 }
 
 /// The context usage to report, `now`, given what was `reported`: that again until usage moves
@@ -917,6 +931,8 @@ struct Actor {
     /// The title the thread was renamed to through the Host, which the agent's titles don't
     /// replace.
     renamed: Option<String>,
+    /// Tracks the agent's latest message across chunks, committed to `summary` when not running.
+    messages: MessageTracker,
     reported: Reported,
     /// The client closing it for everyone, for the journal's `closed`.
     closed_by: Option<TurnOrigin>,
@@ -2067,6 +2083,9 @@ impl Actor {
             _ => None,
         };
         let (seq, at) = self.journal.append(entry);
+        if let Some(recorded) = self.journal.records().last() {
+            self.messages.note_entry(&recorded.entry, at, &self.root);
+        }
         if let Some(update) = usage {
             lock(&self.summary).usage.note(&update, at);
         }
@@ -2133,11 +2152,14 @@ impl Actor {
             .turns
             .get(&self.root)
             .and_then(|turn| other_host(&turn.origin));
-        let (title, git, opened_at, successor, labels, usage) = {
+        let (title, git, opened_at, successor, labels, usage, last_message) = {
             let mut summary = lock(&self.summary);
             summary.clients = clients;
             summary.activity = activity;
             summary.turn_from_host = turn_from_host;
+            if activity != Activity::Running {
+                summary.last_message = self.messages.current();
+            }
             (
                 summary.title.clone(),
                 summary.git.clone(),
@@ -2145,6 +2167,7 @@ impl Actor {
                 summary.successor.clone(),
                 summary.labels.clone(),
                 summary.usage.clone(),
+                summary.last_message.clone(),
             )
         };
         let now = Reported {
@@ -2159,6 +2182,7 @@ impl Actor {
             labels,
             context: stepped(self.reported.context, usage.context),
             last_compaction: usage.last_compaction,
+            last_message,
         };
         if now == self.reported {
             return;
@@ -2214,12 +2238,16 @@ impl Actor {
         };
         // Nothing reaches this thread from now on.
         {
-            let (last_activity_ms, title, usage) = {
-                let summary = lock(&self.summary);
+            let (last_activity_ms, title, usage, last_message) = {
+                let mut summary = lock(&self.summary);
+                if let Some(current) = self.messages.current() {
+                    summary.last_message = Some(current);
+                }
                 (
                     summary.last_activity_ms,
                     summary.title.clone(),
                     summary.usage.clone(),
+                    summary.last_message.clone(),
                 )
             };
             let mut registry = self.shared.registry();
@@ -2235,6 +2263,7 @@ impl Actor {
                 known.last_activity_ms = last_activity_ms;
                 known.title = title;
                 known.usage = usage;
+                known.last_message = last_message;
             }
         }
         if blank {

@@ -334,6 +334,8 @@ pub(crate) fn listing(info: weave_acp_core::schema::SessionInfo) -> ThreadListin
         labels: Vec::new(),
         context: None,
         last_compaction: None,
+        last_message: None,
+        last_message_at: None,
     }
 }
 

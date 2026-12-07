@@ -497,6 +497,8 @@ fn listing() -> ThreadListing {
         labels: Vec::new(),
         context: None,
         last_compaction: None,
+        last_message: None,
+        last_message_at: None,
     }
 }
 
@@ -2448,6 +2450,9 @@ fn bots() {
         updated_at: 1_760_180_000_000,
         created_by: None,
         created_by_name: None,
+        last_message: None,
+        last_message_at: None,
+        last_read_at: None,
     };
     // Made by odin, which another Bot can do (WVE-178), and with an avatar (WVE-223).
     let new = Bot {

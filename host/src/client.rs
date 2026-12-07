@@ -220,6 +220,7 @@ use crate::journal;
 use crate::journal::CarriedUsage;
 use crate::journal::Entry;
 use crate::journal::Journal;
+use crate::journal::LastMessage;
 use crate::journal::Recorded;
 use crate::journal::Usage;
 use crate::journal::now_ms;
@@ -2899,6 +2900,12 @@ async fn agent_threads(
                 last_compaction: known
                     .get(&info.session_id)
                     .and_then(|recorded| recorded.usage.last_compaction),
+                last_message: known.get(&info.session_id).and_then(|recorded| {
+                    recorded.last_message.as_ref().map(|msg| msg.text.clone())
+                }),
+                last_message_at: known
+                    .get(&info.session_id)
+                    .and_then(|recorded| recorded.last_message.as_ref().map(|msg| msg.at)),
                 opened_by: None,
                 opened_at: None,
                 info,
@@ -3001,6 +3008,8 @@ pub(crate) fn dormant(thread_id: &ThreadId, agent_id: &str, recorded: &Recorded)
         labels: recorded.labels.clone(),
         context: recorded.usage.context,
         last_compaction: recorded.usage.last_compaction,
+        last_message: recorded.last_message.as_ref().map(|msg| msg.text.clone()),
+        last_message_at: recorded.last_message.as_ref().map(|msg| msg.at),
     }
 }
 
@@ -3540,6 +3549,7 @@ async fn reopen(
     let successor = earlier.and_then(journal::successor);
     let labels = earlier.map(journal::labels).unwrap_or_default();
     let usage = earlier.map(journal::usage).unwrap_or_default();
+    let last_message = earlier.and_then(journal::last_message);
     let mut continuation = None;
     let (journal, policy) = match recovered {
         Some((path, records)) => {
@@ -3624,7 +3634,8 @@ async fn reopen(
             started_by_host,
             successor,
             labels,
-            usage,
+            usage: Box::new(usage),
+            last_message: last_message.map(Box::new),
             continuation,
         },
         servers,
@@ -3697,7 +3708,8 @@ enum Origin {
         /// The thread its work goes on in.
         successor: Option<ThreadId>,
         labels: Vec<String>,
-        usage: Usage,
+        usage: Box<Usage>,
+        last_message: Option<Box<LastMessage>>,
         /// The turn the stopped Host cut off, for a headless thread to continue.
         continuation: Option<Box<Continuation>>,
     },
@@ -3736,6 +3748,7 @@ fn open(
                 labels,
                 Usage::default(),
                 None,
+                None,
             ),
         ),
         Origin::Reopened {
@@ -3749,6 +3762,7 @@ fn open(
             successor,
             labels,
             usage,
+            last_message,
             continuation,
         } => (
             journal,
@@ -3762,12 +3776,14 @@ fn open(
                 started_by_host,
                 successor,
                 labels,
-                usage,
+                *usage,
+                last_message.map(|msg| *msg),
                 continuation.map(|continuation| *continuation),
             ),
         ),
     };
-    let (started_by, started_by_host, successor, labels, usage, continuation) = starter;
+    let (started_by, started_by_host, successor, labels, usage, last_message, continuation) =
+        starter;
     let journal = match journal {
         Some(journal) => *journal,
         None => {
@@ -3788,6 +3804,7 @@ fn open(
                 successor: carried_successor,
                 labels: carried_labels,
                 usage: carried_usage,
+                last_message: carried_last_message,
                 ..
             } = &mut header
             {
@@ -3799,6 +3816,7 @@ fn open(
                             last_compaction: usage.last_compaction,
                         })
                     });
+                *carried_last_message = last_message.clone().map(Box::new);
                 carried.extend(queue.prompts.iter().cloned());
                 *queue_paused = queue.paused;
                 starter.clone_from(&started_by);
@@ -3840,6 +3858,7 @@ fn open(
             successor,
             labels,
             usage,
+            last_message,
             continuation,
         },
     ))
