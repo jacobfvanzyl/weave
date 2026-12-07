@@ -1758,6 +1758,14 @@ export interface ThreadListing {
    * When it opened last, while it's open.
    */
   openedAt?: number | null;
+  /**
+   * A single-line preview of the agent's last message in the thread (WVE-265).
+   */
+  lastMessage?: string | null;
+  /**
+   * When the agent last produced a message in the thread (WVE-265).
+   */
+  lastMessageAt?: number | null;
 }
 /**
  * As ACP lists it: id, directory, title, last update.
@@ -8865,6 +8873,18 @@ export interface Bot {
    * That Bot's name now; absent once it's gone.
    */
   createdByName?: string | null;
+  /**
+   * A single-line preview of the Bot's last message (feature `bots_read`, WVE-265).
+   */
+  lastMessage?: string | null;
+  /**
+   * When the Bot last produced a message (feature `bots_read`, WVE-265).
+   */
+  lastMessageAt?: number | null;
+  /**
+   * When the person last read the Bot, synced across devices (feature `bots_read`, WVE-265).
+   */
+  lastReadAt?: number | null;
 }
 /**
  * How a thread's permission requests are answered.
@@ -9142,6 +9162,18 @@ export interface Bot1 {
    * That Bot's name now; absent once it's gone.
    */
   createdByName?: string | null;
+  /**
+   * A single-line preview of the Bot's last message (feature `bots_read`, WVE-265).
+   */
+  lastMessage?: string | null;
+  /**
+   * When the Bot last produced a message (feature `bots_read`, WVE-265).
+   */
+  lastMessageAt?: number | null;
+  /**
+   * When the person last read the Bot, synced across devices (feature `bots_read`, WVE-265).
+   */
+  lastReadAt?: number | null;
 }
 /**
  * `bots/newThread`: start a Bot's new thread, by id or name. Prompts for it wait from now on;
@@ -9174,6 +9206,21 @@ export interface WatchBotsRequest {}
  * via the `definition` "UnwatchBotsRequest".
  */
 export interface UnwatchBotsRequest {}
+/**
+ * `bots/markRead`: record that the person has read the Bot's messages up to `readAt`, or up to
+ * its latest message and the Dispatcher's clock when absent (feature `bots_read`, WVE-265).
+ * Monotonic: never moves a Bot's `lastReadAt` backwards.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "MarkBotReadRequest".
+ */
+export interface MarkBotReadRequest {
+  /**
+   * By id or name, ignoring case.
+   */
+  bot: string;
+  readAt?: number | null;
+}
 /**
  * `credentials/status`.
  *
@@ -9781,6 +9828,7 @@ export const HOST_PROTOCOL = {
       "botsHome": "bots_home",
       "botsWatch": "bots_watch",
       "botsAvatar": "bots_avatar",
+      "botsRead": "bots_read",
       "credentials": "credentials",
       "dotfiles": "dotfiles"
     },
@@ -10017,6 +10065,7 @@ export interface DispatcherRequests {
   "bots/newThread": { params: NewBotThreadRequest; result: BotResponse };
   "bots/watch": { params: WatchBotsRequest; result: ListBotsResponse };
   "bots/unwatch": { params: UnwatchBotsRequest; result: Empty };
+  "bots/markRead": { params: MarkBotReadRequest; result: BotResponse };
   "credentials/status": { params: CredentialsStatusRequest; result: CredentialsStatus };
   "credentials/unlock": { params: UnlockCredentialsRequest; result: CredentialsStatus };
   "credentials/lock": { params: LockCredentialsRequest; result: CredentialsStatus };

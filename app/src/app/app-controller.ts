@@ -128,6 +128,10 @@ export type ThreadSummary = {
   clients: number;
   headless: boolean;
   lastActivityAt?: number;
+  /** A single-line preview of the agent's last message in the thread (WVE-265). */
+  lastMessage?: string;
+  /** When the agent last produced a message in the thread (WVE-265). */
+  lastMessageAt?: number;
   /** What the thread waits on, for the banner, while its activity is `waiting`. */
   waitingOn?: string;
   /** The thread whose agent started it: its key, when this device lists it, and how to name it. */
@@ -387,6 +391,12 @@ export type BotSummary = {
   /** The Bot that made it, when one did, and that Bot's name while it's there. */
   createdBy?: string;
   createdByName?: string;
+  /** A single-line preview of its last message (WVE-265). */
+  lastMessage?: string;
+  /** When it last produced a message (WVE-265). */
+  lastMessageAt?: number;
+  /** When the person last read it, synced across devices via the Dispatcher (WVE-265). */
+  lastReadAt?: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -464,6 +474,8 @@ export type AppModel = {
   canAddBots?: boolean;
   /** The Dispatcher keeps a Bot's avatar (`bots_avatar`), so the app offers to pick one. */
   canSetBotAvatars?: boolean;
+  /** The Dispatcher keeps synced Bot read state (`bots_read`, WVE-265). */
+  canMarkBotRead?: boolean;
   /** What failed that belongs to no thread: pairing, listing, a Session's layout. */
   error?: string;
   /**
@@ -630,6 +642,8 @@ export type AppActions = ThreadActions & {
   botSchedules?(id: string): Promise<ScheduleSummary[]>;
   /** Pauses, resumes, runs now or removes a schedule. */
   changeSchedule?(id: string, action: ScheduleAction): Promise<void>;
+  /** Marks a Bot read up to `readAt` (or its latest message), synced across devices (WVE-265). */
+  markBotRead?(id: string, readAt?: number): Promise<void> | void;
 };
 
 export type AppController = { model: AppModel; actions: AppActions };

@@ -4,9 +4,11 @@ import type { SessionLayout, SessionNode, SessionTab } from '@/host/protocol';
 import { terminalBlock, threadBlock, threadOf } from './blocks';
 import {
   botAllows,
+  botIsUnread,
   botLayout,
   botOfThread,
   botRowState,
+  botRowSubscript,
   botSelection,
   durationLabel,
   earlierThreads,
@@ -68,9 +70,32 @@ describe("a Bot's row", () => {
     expect(botRowState(bot({ state: 'working' }), unread)).toBe('working');
     expect(botRowState(bot(), unread)).toBe('unread');
     expect(botRowState(bot(), new Set())).toBe('idle');
-    // Unread is its current thread's, on this device.
+    // Unread is its current thread's, on this device, when the Dispatcher hasn't reported lastMessageAt.
     expect(botRowState(bot(), new Set([`${MAC}/t-old`]))).toBe('idle');
     expect(botRowState(bot({ connected: false, state: 'needsYou' }), unread)).toBe('away');
+  });
+
+  it('uses synced lastMessageAt vs lastReadAt for unread when present (WVE-265)', () => {
+    expect(botIsUnread(bot({ lastMessageAt: 200 }), new Set())).toBe(true);
+    expect(botIsUnread(bot({ lastMessageAt: 200, lastReadAt: 100 }), new Set())).toBe(true);
+    expect(botIsUnread(bot({ lastMessageAt: 200, lastReadAt: 200 }), new Set([`${MAC}/t-now`]))).toBe(false);
+    expect(botIsUnread(bot({ lastMessageAt: 200, lastReadAt: 300 }), new Set())).toBe(false);
+    expect(botRowState(bot({ lastMessageAt: 200, lastReadAt: 100 }), new Set())).toBe('unread');
+    expect(botRowState(bot({ lastMessageAt: 200, lastReadAt: 200 }), new Set())).toBe('idle');
+  });
+
+  it('shows the last message as subscript unless active status or no thread takes precedence (WVE-265)', () => {
+    const withMsg = bot({ lastMessage: "Today's brief for Monday 7 Dec:" });
+    expect(botRowSubscript(withMsg, 'idle')).toBe("Today's brief for Monday 7 Dec:");
+    expect(botRowSubscript(withMsg, 'unread')).toBe("Today's brief for Monday 7 Dec:");
+    expect(botRowSubscript(withMsg, 'away')).toBe("Today's brief for Monday 7 Dec:");
+    expect(botRowSubscript(withMsg, 'needsYou')).toBe('needs you');
+    expect(botRowSubscript({ ...withMsg, paused: 'waited too long' }, 'needsYou')).toBe('needs you · paused');
+    expect(botRowSubscript(withMsg, 'working')).toBe('working');
+    expect(botRowSubscript({ ...withMsg, startingThread: true }, 'working')).toBe('starting a new thread');
+    expect(botRowSubscript(bot({ thread: undefined }), 'idle')).toBe('no thread yet');
+    expect(botRowSubscript(bot(), 'idle')).toBe('idle');
+    expect(botRowSubscript(bot(), 'away')).toBe('away');
   });
 
   it('counts the Bots that need the person, but the one on screen', () => {

@@ -7,12 +7,12 @@ import { BotAvatar } from '@/components/bots/bot-avatar';
 import { type GroupFold, SectionHeading } from '@/components/group-heading';
 import { SidebarGroup, SidebarGroupAction, SidebarMenu, SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
-import { type BotRowState, botRowState, botStateLabel } from '@/session/bots';
+import { type BotRowState, botRowState, botRowSubscript, botStateLabel } from '@/session/bots';
 
 const dots: Record<BotRowState, string | undefined> = {
   needsYou: 'bg-warning',
   working: 'bg-info motion-safe:animate-pulse',
-  unread: 'bg-success',
+  unread: 'bg-unread',
   away: undefined,
   idle: undefined,
 };
@@ -29,26 +29,22 @@ export function BotStateDot({ state, className }: { state: BotRowState; classNam
   );
 }
 
-/** One Bot: its name, and what it's doing, or that its Host is away. */
+/** One Bot: its avatar, name, single-line last-message subscript, and right-edge state dot. */
 function BotRow({ bot, unread, selected, onOpen }: { bot: BotSummary; unread: ReadonlySet<string>; selected: boolean; onOpen(): void }) {
   const state = botRowState(bot, unread);
-  const detail = [
-    bot.startingThread ? 'starting a new thread' : state === 'idle' && !bot.thread ? 'no thread yet' : botStateLabel[state],
-    ...(bot.paused ? ['paused'] : []),
-  ].join(' · ');
+  const detail = botRowSubscript(bot, state);
   return (
     <SidebarMenuItem>
       <SidebarMenuButton size='lg' isActive={selected} aria-current={selected ? 'page' : undefined} data-bot-state={state}
-        className={cn('h-auto min-h-11 gap-2.5 rounded-xl border border-transparent py-1.5 pl-1.5 data-active:border-sidebar-border', state === 'away' && 'opacity-60')}
+        className={cn('h-auto min-h-11 items-center gap-2.5 rounded-xl border border-transparent py-1.5 pl-1.5 data-active:border-sidebar-border', state === 'away' && 'opacity-60')}
         title={state === 'away' ? `${bot.hostName} isn't connected to the Dispatcher.` : undefined}
         onClick={onOpen}>
-        <BotAvatar bot={bot} className='border-sidebar-border bg-sidebar-accent text-sidebar-foreground/80'>
-          <BotStateDot state={state} className='absolute -top-0.5 -right-0.5 size-2.5 ring-2 ring-sidebar' />
-        </BotAvatar>
+        <BotAvatar bot={bot} className='border-sidebar-border bg-sidebar-accent text-sidebar-foreground/80' />
         <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
           <span className={cn('truncate text-sidebar-foreground', state === 'unread' || state === 'needsYou' ? 'font-semibold' : 'font-medium')}>{bot.name}</span>
           <span className={cn('truncate text-meta', state === 'needsYou' ? 'text-warning' : 'text-muted-foreground')}>{detail}</span>
         </span>
+        <BotStateDot state={state} className='mr-1 shrink-0' />
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

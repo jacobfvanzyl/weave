@@ -10,7 +10,7 @@ import { HostStore } from './host-store';
 import { type DispatcherRecord, memoryStorage } from './storage';
 
 const PAIRED: DispatcherRecord = { dispatcherId: 'dispatcher-1', name: 'homelab', url: 'wss://homelab', deviceId: 'd-1', keyId: 'k' };
-const { bots: BOTS, botsHome: BOTS_HOME, botsWatch: BOTS_WATCH, botsAvatar: BOTS_AVATAR } = HOST_PROTOCOL.dispatcher.features;
+const { bots: BOTS, botsHome: BOTS_HOME, botsWatch: BOTS_WATCH, botsAvatar: BOTS_AVATAR, botsRead: BOTS_READ } = HOST_PROTOCOL.dispatcher.features;
 
 const bot = (id: string, name: string, change: Partial<Bot> = {}): Bot => ({
   id, name, agentId: 'claude', hostId: 'host-1', hostName: 'mac', connected: true, home: `/home/jaco/bots/${name.toLowerCase()}`,
@@ -166,6 +166,49 @@ describe("the store's Bots", () => {
     expect(await store.actions.botSchedules?.('b-9')).toEqual([]);
     dispatcher.close();
     await expect(store.actions.updateBot?.('b-9', { name: 'Other' })).rejects.toThrow(/can't be reached now/);
+    store.stop();
+  });
+
+  it("hydrates a Bot's last message and synced read state, and marks it read via bots/markRead (WVE-265)", async () => {
+    const sent: unknown[] = [];
+    const dispatcher = scriptedDispatcher([BOTS, BOTS_WATCH, BOTS_READ], (method, params) => {
+      if (method === 'bots/watch') {
+        return {
+          bots: [
+            bot('b-1', 'Herald', { lastMessage: 'Morning brief: nothing notable', lastMessageAt: 500, lastReadAt: 100 }),
+          ],
+        };
+      }
+      if (method === 'bots/markRead') {
+        sent.push(params);
+        return {
+          bot: bot('b-1', 'Herald', { lastMessage: 'Morning brief: nothing notable', lastMessageAt: 500, lastReadAt: 500 }),
+        };
+      }
+      return undefined;
+    });
+    const store = storeFor(dispatcher.socket);
+    await store.start();
+    await settle();
+    expect(store.snapshot().canMarkBotRead).toBe(true);
+    expect(store.snapshot().bots?.[0]).toMatchObject({
+      lastMessage: 'Morning brief: nothing notable',
+      lastMessageAt: 500,
+      lastReadAt: 100,
+    });
+    await store.actions.markBotRead?.('b-1', 500);
+    expect(sent).toEqual([{ bot: 'b-1', readAt: 500 }]);
+    expect(store.snapshot().bots?.[0]?.lastReadAt).toBe(500);
+    // Synced from another device via bots/watch.
+    dispatcher.notify('bots/updated', {
+      bot: bot('b-1', 'Herald', { lastMessage: 'Afternoon brief', lastMessageAt: 900, lastReadAt: 500 }),
+    });
+    await settle();
+    expect(store.snapshot().bots?.[0]).toMatchObject({
+      lastMessage: 'Afternoon brief',
+      lastMessageAt: 900,
+      lastReadAt: 500,
+    });
     store.stop();
   });
 });

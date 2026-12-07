@@ -13,15 +13,30 @@ import { containing, threadDirectory } from './sessions';
 export type BotRowState = 'away' | 'needsYou' | 'working' | 'unread' | 'idle';
 
 /**
- * What a Bot's row shows. A Bot whose Host the Dispatcher can't reach is away. Otherwise its state
- * as the Dispatcher says it, needing the person before working, then unread, which is this
- * device's own (its current thread ended a turn the person hasn't seen here), then idle.
+ * Whether a Bot has an unread message (WVE-265): when the Dispatcher reports `lastMessageAt`,
+ * unread is synced across devices (`lastMessageAt > lastReadAt`); otherwise falls back to this
+ * device's in-memory unread set for its current thread.
  */
-export function botRowState(bot: Pick<BotSummary, 'connected' | 'state' | 'hostId' | 'thread'>, unread: ReadonlySet<string>): BotRowState {
+export function botIsUnread(
+  bot: Pick<BotSummary, 'hostId' | 'thread' | 'lastMessageAt' | 'lastReadAt'>,
+  unread: ReadonlySet<string>,
+): boolean {
+  if (bot.lastMessageAt !== undefined) return bot.lastMessageAt > (bot.lastReadAt ?? 0);
+  return Boolean(bot.thread && unread.has(threadKey(bot.hostId, bot.thread)));
+}
+
+/**
+ * What a Bot's row shows. A Bot whose Host the Dispatcher can't reach is away. Otherwise its state
+ * as the Dispatcher says it, needing the person before working, then unread, then idle.
+ */
+export function botRowState(
+  bot: Pick<BotSummary, 'connected' | 'state' | 'hostId' | 'thread' | 'lastMessageAt' | 'lastReadAt'>,
+  unread: ReadonlySet<string>,
+): BotRowState {
   if (!bot.connected) return 'away';
   if (bot.state === 'needsYou') return 'needsYou';
   if (bot.state === 'working') return 'working';
-  if (bot.thread && unread.has(threadKey(bot.hostId, bot.thread))) return 'unread';
+  if (botIsUnread(bot, unread)) return 'unread';
   return 'idle';
 }
 
@@ -33,6 +48,27 @@ export const botStateLabel: Record<BotRowState, string> = {
   unread: 'unread',
   idle: 'idle',
 };
+
+/**
+ * The single-line subscript under a Bot's name in the sidebar (WVE-265): its last message when it
+ * has one and isn't actively needing attention, working, or starting a new thread; otherwise its
+ * status.
+ */
+export function botRowSubscript(
+  bot: Pick<BotSummary, 'startingThread' | 'thread' | 'paused' | 'lastMessage'>,
+  state: BotRowState,
+): string {
+  const preview = bot.lastMessage?.trim();
+  const status = bot.startingThread
+    ? 'starting a new thread'
+    : state === 'needsYou' || state === 'working'
+      ? botStateLabel[state]
+      : !bot.thread
+        ? 'no thread yet'
+        : preview || botStateLabel[state];
+  const showPaused = Boolean(bot.paused) && (state === 'needsYou' || state === 'working' || state === 'away' || !preview);
+  return showPaused ? `${status} · paused` : status;
+}
 
 /** The colours a Bot's avatar is drawn on (WVE-223), in the order they're offered. */
 export const BOT_COLORS: readonly BotColor[] = ['white', 'brown', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'];

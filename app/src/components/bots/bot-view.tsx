@@ -2,8 +2,9 @@
 // thread; before that, an empty conversation whose first prompt goes to the Dispatcher
 // (`bots/send`), which starts the Bot's first thread. Once the Bot lists that thread, its Session
 // and Thread Block are made, and the conversation carries on there.
-import { useState, type ReactNode } from 'react';
-import type { AppController, BotSummary, CreatedThread, OpenSession, PromptImage } from '@/app/app-controller';
+import { useEffect, useState, type ReactNode } from 'react';
+import { type AppController, type BotSummary, type CreatedThread, type OpenSession, type PromptImage, threadKey } from '@/app/app-controller';
+import { useWindowActive } from '@/app/use-window-active';
 import { type AcpTranscript, createTranscript, queueOptimisticPrompt, reduceAcpEvent } from '@/chat/acp-transcript';
 import { ChatPane } from '@/chat/chat-pane';
 import { BotHeading } from '@/components/bots/bot-heading';
@@ -82,7 +83,19 @@ export function BotView({ controller, bot, session, leading, phone, reveal, onRe
   onCreated?(thread: CreatedThread): void;
   onBack?(): void;
 }) {
-  const { model } = controller;
+  const { model, actions } = controller;
+  const windowActive = useWindowActive();
+  const threadKeyForBot = bot.thread ? threadKey(bot.hostId, bot.thread) : undefined;
+  const openThread = threadKeyForBot ? model.open?.[threadKeyForBot] : undefined;
+  const threadVisible = Boolean(session && openThread && !openThread.loading);
+  // Only mark the Bot read when its thread is loaded on screen and the window is actually visible
+  // and focused: hiding the Mac window or switching away leaves arriving messages unread (WVE-265).
+  useEffect(() => {
+    if (!windowActive || !threadVisible) return;
+    if (bot.lastMessageAt !== undefined && bot.lastMessageAt > (bot.lastReadAt ?? 0)) {
+      void actions.markBotRead?.(bot.id, bot.lastMessageAt);
+    }
+  }, [windowActive, threadVisible, bot.id, bot.lastMessageAt, bot.lastReadAt, actions.markBotRead]);
   if (!bot.thread) return <FirstPrompt key={bot.id} controller={controller} bot={bot} leading={leading} onOpenBot={onOpenBot} />;
   if (session) {
     return (

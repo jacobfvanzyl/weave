@@ -227,14 +227,17 @@ const bots = (now: number): BotSummary[] => {
     ...change,
   });
   return [
-    bot('b-scout', 'Scout', { state: 'needsYou', waitingSince: now - 4 * MINUTE, emoji: '🦉', color: 'purple' }),
-    bot('b-builder', 'Builder', { state: 'working', agentId: 'codex', emoji: '🔧', color: 'orange' }),
-    bot('b-reader', 'Reader'),
+    bot('b-scout', 'Scout', { state: 'needsYou', waitingSince: now - 4 * MINUTE, emoji: '🦉', color: 'purple', lastMessage: 'Three issues need triage today.', lastMessageAt: now - 4 * MINUTE, lastReadAt: now - 4 * MINUTE }),
+    bot('b-builder', 'Builder', { state: 'working', agentId: 'codex', emoji: '🔧', color: 'orange', lastMessage: 'Nightly build passed on main.', lastMessageAt: now - 30 * MINUTE, lastReadAt: now - 30 * MINUTE }),
+    bot('b-reader', 'Reader', { lastMessage: 'Morning brief: three papers worth skimming.', lastMessageAt: now - 12 * MINUTE, lastReadAt: now - 60 * MINUTE }),
     bot('b-gardener', 'Gardener', {
       color: 'green',
       newThreadAt: '07:00',
       createdBy: 'b-scout',
       createdByName: 'Scout',
+      lastMessage: 'Tidied the docs and pruned two stale branches.',
+      lastMessageAt: now - 90 * MINUTE,
+      lastReadAt: now - 60 * MINUTE,
       threads: [
         { threadId: 'b-gardener-1', startedAt: now - 72 * HOUR, endedAt: now - 48 * HOUR },
         { threadId: 'b-gardener-2', startedAt: now - 48 * HOUR, endedAt: now - 24 * HOUR },
@@ -471,6 +474,7 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
       bots: bots(now),
       canAddBots: true,
       canSetBotAvatars: true,
+      canMarkBotRead: true,
       canManageProjects: true,
     },
     ...(selected ? { sessionKey: sessionOfThread(selected) } : {}),
@@ -1096,6 +1100,13 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
             }
           })])),
         }));
+      },
+      async markBotRead(id, readAt) {
+        setBot(id, (bot) => {
+          const next = Math.max(bot.lastReadAt ?? 0, readAt ?? bot.lastMessageAt ?? Date.now());
+          if (bot.thread) readState.current.markRead(threadKey(bot.hostId, bot.thread));
+          return { ...bot, lastReadAt: next };
+        });
       },
       async startTerminal({ hostId, directory }) {
         const host = state.current.model.hosts.find(({ id }) => id === hostId);

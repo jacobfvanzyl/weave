@@ -32,14 +32,45 @@ describe('the Bots in the list', () => {
     expect(group.compareDocumentPosition(screen.getByRole('group', { name: 'weave' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(botRow('Scout')).toHaveTextContent('needs you');
     expect(botRow('Builder')).toHaveTextContent('working');
-    expect(botRow('Reader')).toHaveTextContent('unread');
-    expect(botRow('Gardener')).toHaveTextContent('idle');
+    expect(botRow('Reader')).toHaveTextContent('Morning brief: three papers worth skimming.');
+    expect(within(botRow('Reader')).getByRole('img', { name: 'unread' })).toBeInTheDocument();
+    expect(botRow('Gardener')).toHaveTextContent('Tidied the docs and pruned two stale branches.');
+    expect(within(botRow('Gardener')).queryByRole('img')).not.toBeInTheDocument();
     expect(botRow('Archivist')).toHaveTextContent('away');
     expect(botRow('Sentinel')).toHaveTextContent('needs you · paused');
     expect(botRow('Courier')).toHaveTextContent('starting a new thread');
     expect(within(group).getByRole('button', { name: 'New Bot' })).toBeEnabled();
     // A Bot's home is no Session of its own in the list.
     expect(screen.queryByRole('button', { name: /^scout/ })).not.toBeInTheDocument();
+  });
+
+  it('marks an unread Bot read when opened while the window is active, and keeps arriving messages unread while blurred', async () => {
+    setIdiom('pad');
+    const user = userEvent.setup();
+    const arrivedAt = Date.now() + 60_000;
+    const withNewMessage = (controller: AppController): AppController => ({
+      ...controller,
+      model: {
+        ...controller.model,
+        bots: controller.model.bots?.map((bot) => bot.id === 'b-reader'
+          ? { ...bot, lastMessage: 'Afternoon brief: two new updates.', lastMessageAt: arrivedAt }
+          : bot),
+      },
+    });
+    const { rerender } = render(<MockApp />);
+    expect(within(botRow('Reader')).getByRole('img', { name: 'unread' })).toBeInTheDocument();
+    // Opening Reader while active marks it read and clears the dot.
+    await user.click(botRow('Reader'));
+    await screen.findByRole('region', { name: 'Bot Reader' });
+    await waitFor(() => expect(within(botRow('Reader')).queryByRole('img', { name: 'unread' })).not.toBeInTheDocument());
+    // Blurring the window (e.g., hiding the Mac window) prevents newly arriving messages from being auto-read.
+    act(() => { window.dispatchEvent(new Event('blur')); });
+    rerender(<MockApp change={withNewMessage} />);
+    expect(botRow('Reader')).toHaveTextContent('Afternoon brief: two new updates.');
+    expect(within(botRow('Reader')).getByRole('img', { name: 'unread' })).toBeInTheDocument();
+    // Returning focus to the window marks the visible Bot read and clears the dot.
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await waitFor(() => expect(within(botRow('Reader')).queryByRole('img', { name: 'unread' })).not.toBeInTheDocument());
   });
 
   it("shows each Bot's avatar, its emoji on its colour, and the robot for one with neither", async () => {
@@ -54,8 +85,9 @@ describe('the Bots in the list', () => {
     expect(avatar(botRow('Gardener')).querySelector('svg')).toBeInTheDocument();
     expect(avatar(botRow('Reader'))).not.toHaveAttribute('data-color');
     expect(avatar(botRow('Reader')).querySelector('svg')).toBeInTheDocument();
-    // Its state's dot stays at the avatar's corner.
-    expect(within(avatar(botRow('Scout'))).getByRole('img', { name: 'needs you' })).toBeInTheDocument();
+    // Its state's dot sits on the row's right edge rather than overlapping the avatar.
+    expect(within(avatar(botRow('Scout'))).queryByRole('img')).not.toBeInTheDocument();
+    expect(within(botRow('Scout')).getByRole('img', { name: 'needs you' })).toBeInTheDocument();
     // And atop its Session.
     await user.click(botRow('Scout'));
     expect(avatar(await screen.findByRole('button', { name: /^Scout, .*: about this Bot/ }))).toHaveTextContent('🦉');

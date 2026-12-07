@@ -100,6 +100,18 @@ describe.skipIf(!devHostAvailable())('Bots in the app', () => {
     expect(sessionSummaries(pad.snapshot()).map(({ key: listedKey }) => listedKey)).not.toContain(session);
     expect(sessionSummaries({ ...pad.snapshot(), bots: [] }).map(({ key: listedKey }) => listedKey)).toContain(session);
     await waitFor(() => listed(scout.id)?.state === 'idle', 'the Bot to be idle after its turn');
+    // Its last message preview and timestamp arrive on the Bot, and markBotRead syncs lastReadAt (WVE-265).
+    const withMessage = await waitFor(
+      () => {
+        const current = listed(scout.id);
+        return current?.lastMessage && current.lastMessageAt ? current : undefined;
+      },
+      'the Bot to carry its last message preview',
+    );
+    expect(pad.snapshot().canMarkBotRead).toBe(true);
+    expect(withMessage.lastReadAt).toBeUndefined();
+    await pad.actions.markBotRead?.(scout.id, withMessage.lastMessageAt);
+    await waitFor(() => listed(scout.id)?.lastReadAt === withMessage.lastMessageAt, 'lastReadAt to sync');
   }, 90_000);
 
   it("has its Thread Block follow it to a new thread, the old one's leaving the layout", async (context) => {

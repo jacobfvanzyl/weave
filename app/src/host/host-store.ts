@@ -338,6 +338,9 @@ const botSummary = (bot: Bot): BotSummary => ({
   ...(bot.startingThread ? { startingThread: true } : {}),
   ...(bot.createdBy ? { createdBy: bot.createdBy } : {}),
   ...(bot.createdByName ? { createdByName: bot.createdByName } : {}),
+  ...(bot.lastMessage ? { lastMessage: bot.lastMessage } : {}),
+  ...(bot.lastMessageAt !== undefined && bot.lastMessageAt !== null ? { lastMessageAt: bot.lastMessageAt } : {}),
+  ...(bot.lastReadAt !== undefined && bot.lastReadAt !== null ? { lastReadAt: bot.lastReadAt } : {}),
   createdAt: bot.createdAt,
   updatedAt: bot.updatedAt,
 });
@@ -414,6 +417,7 @@ export class HostStore {
   /** The Dispatcher makes a new Bot's home (`bots_home`). */
   #canAddBots = false;
   #canSetBotAvatars = false;
+  #canMarkBotRead = false;
   /** A thread shown to read only (`peekThread`), beside the threads on screen. */
   #peeked?: string;
   /** Threads opened only to be read, which close again once nothing needs them. */
@@ -771,6 +775,30 @@ export class HostStore {
         throw refused(`Couldn't ${action === 'run' ? 'run' : action} it`, error);
       }
     },
+    markBotRead: async (id, readAt) => {
+      const current = this.#bots?.get(id);
+      const effective = readAt ?? current?.lastMessageAt ?? Date.now();
+      if (current) {
+        const next = Math.max(current.lastReadAt ?? 0, effective);
+        if (current.lastReadAt !== next) {
+          this.#bots?.set(id, { ...current, lastReadAt: next });
+        }
+        if (current.thread) this.#read.markRead(threadKey(current.hostId, current.thread));
+        this.#changed();
+      }
+      if (!this.#canMarkBotRead) return;
+      const connection = this.#dispatcher?.connection;
+      if (!connection || connection.closed) return;
+      try {
+        const { bot } = await connection.request('bots/markRead', {
+          bot: id,
+          ...(readAt !== undefined ? { readAt } : {}),
+        });
+        this.#botUpdated(bot);
+      } catch {
+        // Reconnecting or a transient drop: the optimistic watermark holds until the next watch.
+      }
+    },
   };
 
   /** The Dispatcher's API, for a request the person waits on, or why there's none. */
@@ -789,9 +817,10 @@ export class HostStore {
     const connection = dispatcher.connection;
     if (!connection || connection.closed) return;
     const features = connection.hello.features ?? [];
-    const { bots, botsHome, botsWatch, botsAvatar } = HOST_PROTOCOL.dispatcher.features;
+    const { bots, botsHome, botsWatch, botsAvatar, botsRead } = HOST_PROTOCOL.dispatcher.features;
     this.#canAddBots = features.includes(botsHome);
     this.#canSetBotAvatars = features.includes(botsAvatar);
+    this.#canMarkBotRead = features.includes(botsRead);
     if (!features.includes(bots) && !features.includes(botsWatch)) {
       this.#bots = undefined;
       this.#changed();
@@ -1545,7 +1574,7 @@ export class HostStore {
               if (activity) listing.activity = activity;
               if (clients !== undefined && clients !== null) listing.clients = clients;
               if (title) listing.info = { ...listing.info, title };
-              listing.lastActivityAt = Date.now();
+              if (activity === 'running' || activity === 'idle') listing.lastActivityAt = Date.now();
             } else if (followed?.state && !followed.state.blank && !connection.supports(HOST_PROTOCOL.features.watch)) {
               // A new thread's first prompt lists it; a watched list hears of it anyway.
               void this.#list(entry);
@@ -2496,6 +2525,7 @@ export class HostStore {
     this.#bots = undefined;
     this.#canAddBots = false;
     this.#canSetBotAvatars = false;
+    this.#canMarkBotRead = false;
     this.#peeked = undefined;
     this.#closeWhenLeft.clear();
   }
@@ -2589,6 +2619,8 @@ export class HostStore {
           clients: listing.clients ?? 0,
           headless: listing.headless ?? false,
           lastActivityAt: listing.lastActivityAt ?? (listing.info.updatedAt ? Date.parse(listing.info.updatedAt) : undefined),
+          ...(listing.lastMessage ? { lastMessage: listing.lastMessage } : {}),
+          ...(listing.lastMessageAt !== undefined && listing.lastMessageAt !== null ? { lastMessageAt: listing.lastMessageAt } : {}),
           ...(listing.startedBy ? { startedBy: { key: threadKey(listing.startedByHost ?? hostId, listing.startedBy), label: '' } } : {}),
           ...(listing.continuedIn ? { continuedIn: { key: threadKey(hostId, listing.continuedIn), label: '' } } : {}),
         });
@@ -2645,9 +2677,26 @@ export class HostStore {
       selectedKey: this.#selectedKey,
       thread: selected && this.#selectedKey ? open[this.#selectedKey] ?? this.#openThread(this.#selectedKey, selected) : undefined,
       unread: this.#read.unread(),
-      ...(this.#bots ? { bots: [...this.#bots.values()].map(botSummary).sort((left, right) => left.name.localeCompare(right.name)) } : {}),
+      ...(this.#bots
+        ? {
+            bots: [...this.#bots.values()]
+              .map((bot) => {
+                const summary = botSummary(bot);
+                if (!summary.lastMessage && summary.thread) {
+                  const listing = this.#hosts.get(summary.hostId)?.threads.find(({ info }) => info.sessionId === summary.thread);
+                  if (listing?.lastMessage) summary.lastMessage = listing.lastMessage;
+                  if (summary.lastMessageAt === undefined && listing?.lastMessageAt !== undefined && listing.lastMessageAt !== null) {
+                    summary.lastMessageAt = listing.lastMessageAt;
+                  }
+                }
+                return summary;
+              })
+              .sort((left, right) => left.name.localeCompare(right.name)),
+          }
+        : {}),
       ...(this.#bots && this.#canAddBots ? { canAddBots: true } : {}),
       ...(this.#bots && this.#canSetBotAvatars ? { canSetBotAvatars: true } : {}),
+      ...(this.#bots && this.#canMarkBotRead ? { canMarkBotRead: true } : {}),
       ...(this.#error ? { error: this.#error } : {}),
       ...(this.#threadErrors.size > 0 ? { threadErrors: Object.fromEntries(this.#threadErrors) } : {}),
       ...(this.#threadNotices.size > 0 ? { threadNotices: Object.fromEntries(this.#threadNotices) } : {}),

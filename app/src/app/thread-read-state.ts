@@ -16,6 +16,11 @@ export class ThreadReadState {
     return key !== undefined && this.#unread.delete(key);
   }
 
+  /** Marks a thread read without changing which thread is focused. */
+  markRead(key: string): boolean {
+    return this.#unread.delete(key);
+  }
+
   /** A thread's latest activity. Returns whether the unread set changed. */
   observe(key: string, activity: ThreadActivity | undefined): boolean {
     const previous = this.#activity.get(key);
