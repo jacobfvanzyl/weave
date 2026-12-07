@@ -88,7 +88,8 @@ pub(crate) async fn reach(paths: &DispatcherPaths) -> anyhow::Result<Reached> {
     let Some(paired) = remote_pairing()? else {
         return Err(host_error.unwrap_or_else(|| {
             here_error.context(
-                "if the Dispatcher runs on another computer, have this computer's Host join it: \
+                "if the Dispatcher runs on another computer, `weave dispatcher connect <computer>` \
+                 pairs this one with it, or have this computer's Host join it: \
                  `weave hosts add <this computer>` there, or `weave hosts add --code` there and \
                  the URL and code it shows to `weave hosts add` here",
             )

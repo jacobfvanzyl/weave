@@ -341,9 +341,9 @@ async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
                 )
             } else {
                 "`weave dispatcher install` runs it as a service, or `weave dispatcher start` \
-                 here. If it runs on another computer, have this computer's Host join it: \
-                 `weave hosts add <this computer>` there, or `weave hosts add --code` there and \
-                 the URL and code it shows to `weave hosts add` here."
+                 here. If it runs on another computer, `weave dispatcher connect <computer>` \
+                 pairs this one with it, or have this computer's Host join it with \
+                 `weave hosts add`."
                     .to_owned()
             };
             bail!(
