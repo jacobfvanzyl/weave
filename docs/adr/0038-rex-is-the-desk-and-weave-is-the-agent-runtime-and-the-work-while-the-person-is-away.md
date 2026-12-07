@@ -1,5 +1,5 @@
 ---
-status: accepted; amended on 2026-12-04: in Rex a thread's TUI is two blocks, its transcript over its composer, with its detail in a floating layer (WVE-258, WVE-261, WVE-254)
+status: superseded by ADR 0039: weave returns to its own apps and re-freezes the TUI (was accepted; amended on 2026-12-04 for two-block Rex TUI, WVE-258, WVE-261, WVE-254)
 date: 2026-12-04
 ---
 

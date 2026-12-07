@@ -1,5 +1,5 @@
 ---
-status: accepted; amended by ADR 0038: this client is how weave works with Rex, not something to retire
+status: accepted; amended by ADR 0038: this client is how weave works with Rex, not something to retire; amended by ADR 0039: back to opt-in for paired devices only, and to be retired under WVE-207
 date: 2026-11-01
 ---
 

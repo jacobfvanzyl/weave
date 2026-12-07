@@ -11,7 +11,7 @@ The long-lived per-user process on one computer that runs agents and owns their 
 _Avoid_: server, Portal, Host Daemon
 
 **Client**:
-A program connected to the Host on someone's behalf, such as the TUI, `weave run`, or the app.
+A program connected to the Host on someone's behalf, such as the app, `weave run`, or the TUI.
 _Avoid_: frontend, UI, consumer
 
 **Remote client**:
@@ -149,16 +149,16 @@ A named piece of the person's work, kept by the Dispatcher, with at most one loc
 _Avoid_: workspace, space, repo
 
 **Session**:
-One of the person's places of work in Rex on one computer, holding tabs of Blocks, kept by the Rex server there and shown the same on each of their devices. A Project's location on a Host is a Session on that computer, and a Bot's home has one.
+One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds only the threads and terminals given a Block in it and those they started, not everything in its directory; a Project's Sessions are those in its locations. A Bot's Session, at its home, is listed as the Bot: one tab, its thread's Block locked to the top left.
 _Avoid_: workspace, space, window
 
 **Tab**:
-One arrangement of Blocks in a Session: side by side, one above another, or floating over those. A Session has one or more.
+One arrangement of Blocks in a Session: docked side by side and one above another, or floating over those. A Session has one or more.
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows, which Rex's apps call a pane: a terminal running a shell or a program. A thread's TUI takes two, its transcript over its composer. Closing one ends what runs in it.
-_Avoid_: panel, widget
+What one place in a tab shows, of a type: a thread, a terminal, or another thing on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized, and none is behind another. Giving something a Block makes it the Session's. Closing one closes what it shows: a thread, which can be shown again in another Block, or a terminal, which ends with it.
+_Avoid_: pane, panel, widget
 
 ### Repositories
 

@@ -1,5 +1,5 @@
 ---
-status: accepted; superseded by ADR 0038 for Sessions, tabs and Blocks, which are Rex's; Projects stay the Dispatcher's
+status: accepted; superseded by ADR 0038 for Sessions, tabs and Blocks, which are Rex's; restored by ADR 0039: Sessions, tabs and Blocks are Host-kept again in the app
 date: 2026-11-08
 ---
 

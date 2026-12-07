@@ -8,11 +8,6 @@ It is Alpha, brought back from commit `e30f6e93`, chat-first. Work is tracked un
 the live issue and the spec, `docs/specs/wve-91-host-client.md`, before implementation, and use
 the repository's pinned Linear CLI and tracker conventions from `../docs/agents/issue-tracker.md`.
 
-The app is frozen (ADR 0038, WVE-252): Rex is the person's desk, and the TUI in it is weave's
-interactive client. Keep the app building and its tests passing, with the fixes that keep it
-working against the Host protocol as that changes, and build nothing new in it. Removing it is a
-later decision. What follows describes what is there.
-
 WVE-199 reworks it, and WVE-203 did the middle of that: the app lists the person's Sessions,
 under their Projects, and shows one as tabs of Blocks, laid out from the document its Host keeps
 (ADR 0031). Terminals are drawn in the page by libghostty-vt in WebAssembly (WVE-205), on every

@@ -1,5 +1,5 @@
 ---
-status: accepted; superseded by ADR 0038: the TUI is developed again, and the app is frozen
+status: accepted; superseded by ADR 0038: the TUI is developed again, and the app is frozen; restored by ADR 0039: the TUI is frozen again, and the app is the interactive client
 date: 2026-11-14
 ---
 

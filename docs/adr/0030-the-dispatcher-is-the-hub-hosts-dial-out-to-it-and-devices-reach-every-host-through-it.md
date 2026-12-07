@@ -1,5 +1,5 @@
 ---
-status: accepted; amended by ADR 0038: devices no longer reach Hosts through the Dispatcher, and it pairs none
+status: accepted; amended by ADR 0038: devices no longer reach Hosts through the Dispatcher, and it pairs none; restored by ADR 0039: paired devices reach every Host through the Dispatcher
 date: 2026-11-07
 ---
 

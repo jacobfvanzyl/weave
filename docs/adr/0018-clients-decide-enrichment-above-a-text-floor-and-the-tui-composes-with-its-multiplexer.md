@@ -1,5 +1,5 @@
 ---
-status: accepted; amended by ADR 0034: the TUI is no longer developed, and the app is the interactive client; amended by ADR 0038: the TUI composes with Rex and is developed again
+status: accepted; amended by ADR 0034: the TUI is no longer developed, and the app is the interactive client; amended by ADR 0038: the TUI composes with Rex and is developed again; amended by ADR 0039: the TUI is frozen again, and the app is the interactive client
 date: 2026-10-21
 ---
 

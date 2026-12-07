@@ -1,5 +1,5 @@
 ---
-status: accepted; superseded for the iPad and iPhone by ADR 0033: they run the Mac's Tauri shell, and Capacitor goes; superseded by ADR 0038: the app is frozen
+status: accepted; superseded for the iPad and iPhone by ADR 0033: they run the Mac's Tauri shell, and Capacitor goes; superseded by ADR 0038: the app is frozen; restored by ADR 0039: the app is developed again
 date: 2026-11-08
 ---
 
