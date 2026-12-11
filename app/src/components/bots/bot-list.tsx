@@ -41,8 +41,8 @@ function BotRow({ bot, unread, selected, onOpen }: { bot: BotSummary; unread: Re
         onClick={onOpen}>
         <BotAvatar bot={bot} className='border-sidebar-border bg-sidebar-accent text-sidebar-foreground/80' />
         <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
-          <span className={cn('truncate text-sidebar-foreground', state === 'unread' || state === 'needsYou' ? 'font-semibold' : 'font-medium')}>{bot.name}</span>
-          <span className={cn('truncate text-meta', state === 'needsYou' ? 'text-warning' : 'text-muted-foreground')}>{detail}</span>
+          <span className={cn('truncate text-sm/snug text-sidebar-foreground', state === 'unread' || state === 'needsYou' ? 'font-semibold' : 'font-medium')}>{bot.name}</span>
+          <span className={cn('truncate text-xs', state === 'needsYou' ? 'text-warning' : 'text-muted-foreground')}>{detail}</span>
         </span>
         <BotStateDot state={state} className='mr-1 shrink-0' />
       </SidebarMenuButton>
@@ -96,7 +96,7 @@ export function BotList({ bots, unread, canAdd, canStart, query, selected, fold,
             {shown.map((bot) => <BotRow key={bot.id} bot={bot} unread={unread} selected={bot.id === selected} onOpen={() => onOpen(bot.id)} />)}
           </SidebarMenu>
           {bots.length === 0 && (
-            <p className='px-2 pb-1 text-meta text-muted-foreground'>
+            <p className='px-2 pb-1 text-xs text-muted-foreground'>
               {canAdd ? 'No Bots yet. A Bot is an assistant you come back to by name, with a home on one of your Hosts.' : 'No Bots yet.'}
             </p>
           )}

@@ -39,7 +39,7 @@ export function SectionHeading({ name, fold, indicator }: {
     <h2 className='w-full'>
       <SidebarGroupLabel
         {...(fold ? { render: <button type='button' />, 'aria-expanded': fold.open, onClick: fold.onToggle } : {})}
-        className='h-8 w-full cursor-default gap-2 pr-9 text-left text-meta font-medium tracking-wide text-muted-foreground'>
+        className='h-8 w-full cursor-default gap-2 pr-9 text-left text-xs font-medium tracking-wide text-muted-foreground'>
         <span className='min-w-0 truncate'>{name}</span>
         {fold && !fold.open && (indicator ?? <ActivityIndicator activity={fold.activity} unread={fold.unread} className='size-2 shrink-0' />)}
         {fold && <FoldChevron open={fold.open} />}
@@ -61,7 +61,7 @@ export function GroupHeading({ name, icon, iconClassName, fold, title, children 
   return (
     <SidebarGroupLabel title={title}
       {...(fold ? { render: <button type='button' />, 'aria-expanded': fold.open, onClick: fold.onToggle } : {})}
-      className='h-9 w-full cursor-default gap-2 pr-9 text-left text-heading-3 text-sidebar-foreground [&>svg]:size-4.5'>
+      className='h-9 w-full cursor-default gap-2 pr-9 text-left font-heading text-sm font-medium text-sidebar-foreground [&>svg]:size-4.5'>
       <HugeiconsIcon icon={icon} strokeWidth={1.75} className={iconClassName} aria-hidden />
       <span className='min-w-0 truncate'>{name}</span>
       {children}

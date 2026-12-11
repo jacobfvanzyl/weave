@@ -296,12 +296,14 @@ describe('ChatPane', () => {
     expect(screen.getByRole('textbox', { name: 'Message agent' })
       .closest('[data-slot="field"]')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message agent' }))
-      .toHaveClass('text-body');
+      .toHaveClass('text-sm/relaxed');
+    expect(screen.getByRole('textbox', { name: 'Message agent' }))
+      .not.toHaveClass('text-base');
 
     const settings = screen.getByRole('button', {
       name: 'Composer settings: GPT · Fast',
     });
-    expect(settings).toHaveClass('text-meta');
+    expect(settings).toHaveClass('text-xs/relaxed');
     expect(settings).toHaveTextContent('GPT · Fast');
     expect(screen.queryByRole('combobox', { name: 'Model' })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: 'Fast mode' })).not.toBeInTheDocument();

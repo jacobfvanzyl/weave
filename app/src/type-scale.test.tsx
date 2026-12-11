@@ -1,5 +1,6 @@
-// The type scale (WVE-235): the app's text has the sizes `styles.css` gives its roles and no
-// others, and a thread's transcript uses them as the roles say.
+// Typography and font tokens (WVE-267): Geist Variable for the app shell and thread prose,
+// JetBrains Mono Nerd Font for `--font-mono` (code, diffs, Host-run terminals) and Terminal Blocks,
+// and shadcn `base-mira`'s standard Tailwind type scale throughout.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fireEvent, render } from '@testing-library/react';
@@ -7,23 +8,21 @@ import { describe, expect, it, vi } from 'vitest';
 import { createAcpShowcaseTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript } from '@/chat/acp-showcase';
 import { ChatPane, type ChatPaneActions } from '@/chat/chat-pane';
 import { MessageResponse } from '@/components/ai-elements/message';
-import { TYPE_ROLES, type TypeRole } from '@/lib/type-scale';
 import { cn } from '@/lib/utils';
 
 const SOURCE = join(process.cwd(), 'src');
 
 /**
- * Files whose sizes aren't text's: a Bot's avatar sizes its emoji to the avatar, as an icon is.
- * Terminals size their own text (`terminals.ts`), on a canvas, with no class.
+ * Files with deliberate non-scale font sizes: a Bot's avatar sizes its emoji to the avatar circle,
+ * and shadcn `base-mira` uses `text-[0.625rem]` on micro badges, `size="xs"` buttons, menu
+ * shortcuts and message headers/footers.
  */
-const EXEMPT = new Set(['components/bots/bot-avatar.tsx']);
+const EXEMPT_ARBITRARY = new Set(['components/bots/bot-avatar.tsx']);
 
-/** Tailwind's sizes, line heights and weights the scale replaces, in a class, with any variant. */
-const OFF_SCALE = [
-  /(?<![\w-])(?:[\w[\]=-]+:)*text-(?:xs|sm|base|lg|[2-9]?xl)(?:\/[\w.[\]-]+)?(?![\w-])/,
-  /(?<![\w-])(?:[\w[\]=-]+:)*text-\[[\d.]+(?:px|rem|em)\]/,
-  /(?<![\w-])(?:[\w[\]=-]+:)*leading-(?:none|tight|snug|normal|relaxed|loose|\d+|\[)/,
-  /(?<![\w-])(?:[\w[\]=-]+:)*font-(?:thin|extralight|light|bold|extrabold|black)(?![\w-])/,
+/** Removed WVE-235 custom role utilities and off-scale arbitrary sizes outside `base-mira`'s 0.625rem. */
+const DISALLOWED = [
+  /(?<![\w-])(?:[\w[\]=-]+:)*text-(?:body|meta|heading-[123])(?![\w-])/,
+  /(?<![\w-])(?:[\w[\]=-]+:)*text-\[(?!0\.625rem\])[\d.]+(?:px|rem|em)\]/,
 ];
 
 const sources = (directory: string): string[] => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -31,15 +30,6 @@ const sources = (directory: string): string[] => readdirSync(directory, { withFi
   if (entry.isDirectory()) return entry.name === 'generated' || entry.name === 'test' ? [] : sources(path);
   return /\.tsx?$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) ? [path] : [];
 });
-
-/** The role a piece of text takes its size from: the nearest `text-<role>` at or above it. */
-const roleOf = (element: Element | null): TypeRole | undefined => {
-  for (let at = element; at; at = at.parentElement) {
-    const role = TYPE_ROLES.find((name) => at.classList.contains(`text-${name}`));
-    if (role) return role;
-  }
-  return undefined;
-};
 
 const actions = (): ChatPaneActions => ({
   send: vi.fn(),
@@ -62,34 +52,32 @@ const shown = (model: Parameters<typeof ChatPane>[0]['model']) => {
   return view.container;
 };
 
-const textElements = (root: Element) => {
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const elements = new Set<Element>();
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (node.textContent?.trim() && node.parentElement) elements.add(node.parentElement);
+const nearestTextClass = (element: Element | null): string | undefined => {
+  for (let at = element; at; at = at.parentElement) {
+    const found = [...at.classList].find((name) => /^text-(?:xs|sm|base|lg|xl|\[0\.625rem\])(?:\/|$)/.test(name));
+    if (found) return found;
   }
-  return [...elements];
+  return undefined;
 };
 
-const describeElement = (element: Element) =>
-  `<${element.tagName.toLowerCase()} ${element.getAttribute('data-slot') ?? element.getAttribute('data-streamdown') ?? ''}> ${element.textContent?.trim().slice(0, 40)}`;
-
-describe('the type scale', () => {
-  it("is the only one the stylesheet has: Tailwind's sizes are cleared and each role is defined", () => {
+describe('shadcn base-mira typography and fonts', () => {
+  it('bundles Geist for sans/heading, keeps JetBrains Mono for mono, and leaves Tailwind text sizes intact', () => {
     const css = readFileSync(join(SOURCE, 'styles.css'), 'utf8');
-    expect(css).toMatch(/--text-\*:\s*initial;/);
-    const defined = [...css.matchAll(/^\s*--text-([\w-]+):/gm)].map(([, name]) => name).filter((name) => !name.includes('--'));
-    expect(defined).toEqual([...TYPE_ROLES]);
-    // Sizes set in the stylesheet itself: math at the text's size, and nothing else.
+    expect(css).toContain('@import "@fontsource-variable/geist";');
+    expect(css).not.toMatch(/--text-\*:\s*initial;/);
+    expect(css).toMatch(/--font-sans:\s*"Geist Variable"/);
+    expect(css).toMatch(/--font-heading:\s*var\(--font-sans\)/);
+    expect(css).toMatch(/--font-mono:\s*"JetBrains Mono Nerd Font"/);
+    // Explicit stylesheet font-size rules: KaTeX (1em), inline code optical balance (0.9em), and Surface scaling.
     const sizes = [...css.matchAll(/font-size:\s*([^;]+);/g)].map(([, value]) => value.trim());
-    expect(sizes).toEqual(['1em', 'max(16px, 1.25vw)']);
+    expect(sizes).toEqual(['1em', '0.9em', 'max(16px, 1.25vw)']);
   });
 
-  it('sizes nothing in the app off the scale', () => {
+  it('uses standard Tailwind/shadcn text sizes across app sources with no stray arbitrary sizes or removed roles', () => {
     const found = sources(SOURCE).flatMap((path) => {
       const name = relative(SOURCE, path);
-      if (EXEMPT.has(name)) return [];
-      return readFileSync(path, 'utf8').split('\n').flatMap((line, index) => OFF_SCALE
+      if (EXEMPT_ARBITRARY.has(name)) return [];
+      return readFileSync(path, 'utf8').split('\n').flatMap((line, index) => DISALLOWED
         .map((pattern) => line.match(pattern)?.[0])
         .filter((match): match is string => Boolean(match))
         .map((match) => `${name}:${index + 1} ${match}`));
@@ -97,55 +85,52 @@ describe('the type scale', () => {
     expect(found).toEqual([]);
   });
 
-  it('keeps a role beside a colour when classes are merged, and the later of two roles', () => {
-    expect(cn('text-meta', 'text-muted-foreground')).toBe('text-meta text-muted-foreground');
-    expect(cn('text-meta text-foreground', 'text-body')).toBe('text-foreground text-body');
+  it('merges Tailwind text sizes cleanly alongside text colours', () => {
+    expect(cn('text-xs', 'text-muted-foreground')).toBe('text-xs text-muted-foreground');
+    expect(cn('text-xs text-foreground', 'text-sm/relaxed')).toBe('text-foreground text-sm/relaxed');
   });
 });
 
-describe("a thread's transcript", () => {
+describe("a thread's transcript typography", () => {
   const transcripts = {
     showcase: () => createAcpShowcaseTranscript(createFinishedTurnsTranscript('showcase', Date.now() - 20 * 60_000)),
     markdown: createMarkdownShowcaseTranscript,
   };
 
-  it.each(Object.entries(transcripts))('gives every text in the %s transcript a role', (_, transcript) => {
-    const root = shown(transcript());
-    const unsized = textElements(root).filter((element) => !roleOf(element)).map(describeElement);
-    expect(unsized).toEqual([]);
-  });
-
-  it('sets what agents and the person say in body, code the same as the prose around it', () => {
+  it('sets agent prose, user bubbles and the composer in text-sm/relaxed', () => {
     const root = shown(transcripts.markdown());
-    const roles = (selector: string) => [...new Set([...root.querySelectorAll(selector)].map(roleOf))];
-    expect(roles('[data-slot="message-response"] p')).toEqual(['body']);
-    expect(roles('[data-streamdown="inline-code"]')).toEqual(['body']);
-    expect(roles('[data-streamdown="code-block-body"]')).toEqual(['body']);
-    expect(roles('[data-streamdown="table-cell"], [data-streamdown="list-item"]')).toEqual(['body']);
-    expect(roles('[data-slot="bubble-content"]')).toEqual(['body']);
-    expect(roles('textarea')).toEqual(['body']);
+    const sizes = (selector: string) => [...new Set([...root.querySelectorAll(selector)].map(nearestTextClass))];
+    expect(sizes('[data-slot="message-response"]')).toEqual(['text-sm/relaxed']);
+    expect(sizes('[data-slot="bubble-content"]')).toEqual(['text-sm/relaxed']);
+    expect(sizes('textarea')).toEqual(['text-sm/relaxed']);
   });
 
-  it("sets Markdown's headings a step or two above the text, and the rest at its size", () => {
+  it("steps Markdown's headings proportionally above text-sm prose", () => {
     const { container } = render(<MessageResponse>{'# One\n\n## Two\n\n### Three\n\n#### Four\n\n##### Five\n\n###### Six'}</MessageResponse>);
     const headings = [...container.querySelectorAll('h1, h2, h3, h4, h5, h6')];
-    expect(headings.map((heading) => `${heading.tagName} ${roleOf(heading)}`)).toEqual([
-      'H1 heading-1',
-      'H2 heading-2',
-      'H3 heading-3',
-      'H4 heading-3',
-      'H5 heading-3',
-      'H6 heading-3',
+    expect(headings.map((heading) => `${heading.tagName} ${nearestTextClass(heading)}`)).toEqual([
+      'H1 text-lg',
+      'H2 text-base',
+      'H3 text-sm',
+      'H4 text-sm',
+      'H5 text-sm',
+      'H6 text-sm',
     ]);
+    headings.forEach((heading) => {
+      expect(heading).toHaveClass('font-heading', 'font-semibold');
+    });
   });
 
-  it('sets tool output in body, and the rows and labels around it in meta', () => {
+  it('keeps tool output in mono text-xs/relaxed and transcript chrome in compact base-mira sizes', () => {
     const root = shown(transcripts.showcase());
-    const roles = (selector: string) => [...new Set([...root.querySelectorAll(selector)].flatMap(textElements).map(roleOf))];
-    expect(roles('[data-slot="terminal-output"] pre, [data-slot="tool-content"] pre')).toEqual(['body']);
-    expect(roles('[data-slot="tool-header"]')).toEqual(['meta']);
-    expect(roles('[data-slot="badge"]')).toEqual(['meta']);
-    expect(roles('[data-slot="reasoning-trigger"]')).toEqual(['meta']);
-    expect(roles('[data-slot="message-origin"]')).toEqual(['meta']);
+    const outputs = [...root.querySelectorAll('[data-slot="terminal-output"] pre, [data-slot="tool-content"] pre')];
+    expect(outputs.length).toBeGreaterThan(0);
+    outputs.forEach((pre) => {
+      expect(pre).toHaveClass('font-mono', 'text-xs/relaxed');
+    });
+    expect(nearestTextClass(root.querySelector('[data-slot="tool-header"] span'))).toBe('text-xs');
+    expect(nearestTextClass(root.querySelector('[data-slot="badge"]'))).toBe('text-[0.625rem]');
+    expect(nearestTextClass(root.querySelector('[data-slot="reasoning-trigger"]'))).toBe('text-xs');
+    expect(nearestTextClass(root.querySelector('[data-slot="message-origin"]'))).toBe('text-xs');
   });
 });

@@ -283,12 +283,15 @@ dev Dispatcher takes it off the person's: use a simulator.
 ## Conventions
 
 - Tests run in Vitest with happy-dom and Testing Library; query by role and accessible name.
-- Text is sized by the type scale's roles alone (WVE-235, `src/styles.css`, named for `cn` in
-  `src/lib/type-scale.ts`): `text-body` (14px) for what's read or typed as content, a thread's
-  transcript, its code and every text field; `text-meta` (12px) for chrome and a transcript's rows
-  and secondary text; `text-heading-1` to `text-heading-3` for Markdown's headings and titles.
-  Tailwind's own sizes are cleared, so `text-xs` and a library's like it size nothing; no `leading-*`,
-  and bold is 600. `src/type-scale.test.tsx` fails on anything else.
+- Typography and fonts follow shadcn `base-mira` with Rex's hierarchy as reference (WVE-267,
+  `src/styles.css`): bundled `@fontsource-variable/geist` (`Geist Variable`) is `--font-sans` and
+  `--font-heading` for the app shell and thread prose, while `"JetBrains Mono Nerd Font"` stays
+  `--font-mono` (inline code, code blocks, diffs, Host-run terminal output) and Terminal Blocks.
+  Use Tailwind's standard type scale (`text-xs` / `text-xs/relaxed` for chrome, secondary labels
+  and tool rows, `text-sm` / `text-sm/relaxed` for titles, thread prose and the composer,
+  `text-base`/`text-lg` for Markdown `##`/`#`, and `base-mira`'s `text-[0.625rem]` on micro badges
+  and shortcuts); `src/type-scale.test.tsx` guards the font split and rejects off-scale arbitrary
+  sizes.
 - Agent text fetches nothing without consent. Markdown images become links that ask first, and the
   built app runs under a Content Security Policy (`src/content-security-policy.ts`, added to the
   page at build time only) that loads nothing from another address but the Dispatcher's

@@ -74,10 +74,10 @@ function Tile({ name, label, title, activity, unread, state, at, selected, onOpe
         <span className='flex min-w-0 items-center gap-2'>
           <span className='truncate font-medium text-sidebar-foreground'>{name}</span>
           <ActivityIndicator activity={activity} unread={unread} className='size-2 shrink-0' />
-          <span className='ml-auto shrink-0 text-meta text-muted-foreground'>{sinceLabel(at)}</span>
+          <span className='ml-auto shrink-0 text-xs text-muted-foreground tabular-nums'>{sinceLabel(at)}</span>
         </span>
         {label !== undefined && (
-          <span className='flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground'>
+          <span className='flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground'>
             <span className='truncate' title={title}>{label}</span>
             {state && <span className='shrink-0'>· {state}</span>}
           </span>
@@ -162,7 +162,7 @@ function HostHeading({ host, fold, onNewSession }: { host: HostSummary; fold?: G
   return (
     <>
       <GroupHeading name={host.name} icon={LaptopIcon} iconClassName='text-peach' fold={fold} title={host.error}>
-        {status && <span className='shrink-0 text-meta font-normal text-muted-foreground'>· {status}</span>}
+        {status && <span className='shrink-0 text-xs font-normal text-muted-foreground'>· {status}</span>}
       </GroupHeading>
       <SidebarGroupAction aria-label={`New Session on ${host.name}`} title={`New Session on ${host.name}`}
         className='top-3.5 right-2.5' disabled={host.status !== 'connected'} onClick={onNewSession}>
@@ -188,7 +188,7 @@ function DispatcherBanner({ dispatcher, actions, onOpenHosts }: {
       ? `The Dispatcher on ${dispatcher.name} needs another version of the app`
       : `The Dispatcher on ${dispatcher.name} refused this device`;
   return (
-    <div role='alert' data-slot='dispatcher-banner' className='mx-2 mt-2 grid gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-meta'>
+    <div role='alert' data-slot='dispatcher-banner' className='mx-2 mt-2 grid gap-1.5 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs'>
       <p className='font-medium text-sidebar-foreground'>{title}</p>
       <p className='text-muted-foreground'>
         {unreachable ? 'Your Hosts are shown as it last listed them, until it can be reached. ' : ''}
@@ -241,7 +241,7 @@ function ViewToggle({ view, onChange }: { view: SidebarViewName; onChange(view: 
       {VIEWS.map(({ name, label }) => (
         <button key={name} type='button' role='tab' aria-selected={view === name}
           className={cn(
-            'min-w-0 flex-1 cursor-default truncate rounded-full border border-transparent px-3 text-meta text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
+            'min-w-0 flex-1 cursor-default truncate rounded-full border border-transparent px-3 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
             view === name && 'border-foreground/10 bg-muted text-foreground',
           )}
           onClick={() => onChange(name)}>
@@ -388,7 +388,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
 
       <SidebarContent {...pull.handlers}>
         {pull.state !== 'idle' && (
-          <p role='status' className='py-2 text-center text-meta text-muted-foreground'>
+          <p role='status' className='py-2 text-center text-xs text-muted-foreground'>
             {pull.state === 'pulled' ? 'Release to refresh' : 'Refreshing…'}
           </p>
         )}
@@ -396,7 +396,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           <DispatcherBanner dispatcher={dispatcher} actions={actions} onOpenHosts={onOpenHosts} />
         )}
         {model.error && !selected && (
-          <p role='alert' className='px-3 py-2 text-meta text-destructive'>{model.error}</p>
+          <p role='alert' className='px-3 py-2 text-xs text-destructive'>{model.error}</p>
         )}
         {dispatcher && model.hosts.length === 0 && (
           <Empty className='p-6'>
@@ -440,7 +440,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
                 onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined}
                 onClone={onCloneProject ? () => onCloneProject({ project }) : undefined} />
               {folded.open && <SidebarMenu className='gap-0.5'>{under.map((listedSession) => row(listedSession, true))}</SidebarMenu>}
-              {folded.open && under.length === 0 && <p className='px-2 pb-1 text-meta text-muted-foreground'>No Sessions yet</p>}
+              {folded.open && under.length === 0 && <p className='px-2 pb-1 text-xs text-muted-foreground'>No Sessions yet</p>}
             </SidebarGroup>
           );
         })}
@@ -457,7 +457,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
               className={cn('py-1.5', hostAway(host) && 'opacity-60')}>
               <HostHeading host={host} fold={folded} onNewSession={() => onNewSession({ hostId: host.id })} />
               {!hostAway(host) && host.status !== 'connected' && host.error && (
-                <p className='px-2 pb-1 text-meta text-muted-foreground'>{host.error}</p>
+                <p className='px-2 pb-1 text-xs text-muted-foreground'>{host.error}</p>
               )}
               {folded?.open && <SidebarMenu className='gap-0.5'>{under.map((session) => row({ session, host }, false))}</SidebarMenu>}
             </SidebarGroup>
@@ -466,7 +466,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         {threadsView && listed && (
           <SidebarGroup role='group' aria-label='Threads' className='py-1.5'>
             <div data-slot='threads-heading' className='flex h-8 items-center px-2 pt-1'>
-              <h2 className='text-meta font-medium tracking-wide text-muted-foreground'>Threads</h2>
+              <h2 className='text-xs font-medium tracking-wide text-muted-foreground'>Threads</h2>
             </div>
             <SidebarMenu className='gap-0.5'>
               {tabs.map((tab) => {

@@ -209,7 +209,7 @@ export function CloneProjectDialog({ controller, target, onClose, onCloned }: {
               <div className='flex items-center justify-between gap-2'>
                 <Label htmlFor='clone-project-path'>Directory</Label>
                 {host?.canBrowse && (
-                  <Button type='button' variant='ghost' size='sm' className='h-6 px-2 text-meta text-muted-foreground'
+                  <Button type='button' variant='ghost' size='sm' className='h-6 px-2 text-xs text-muted-foreground'
                     disabled={cloning} onClick={() => setView('directory')}>
                     <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} className='size-3.5' />
                     Browse…
@@ -231,12 +231,12 @@ export function CloneProjectDialog({ controller, target, onClose, onCloned }: {
                 <option value='https'>HTTPS{project?.gitCredential ? ` (using ${project.gitCredential})` : ''}</option>
                 <option value='ssh'>SSH</option>
               </NativeSelect>
-              {url && <p className='truncate font-mono text-meta text-muted-foreground'>{url}</p>}
+              {url && <p className='truncate font-mono text-xs text-muted-foreground'>{url}</p>}
             </div>
           )}
           {cloning && progress && (
             <div role='status' className='grid gap-1.5 rounded-md border border-border bg-muted/40 px-3 py-2'>
-              <div className='flex items-center justify-between gap-2 text-meta'>
+              <div className='flex items-center justify-between gap-2 text-xs'>
                 <span className='min-w-0 truncate'>{cancelling ? 'Cancelling…' : progress.message}</span>
                 {progress.percent !== undefined && !cancelling && (
                   <span className='shrink-0 tabular-nums text-muted-foreground'>{progress.percent}%</span>
