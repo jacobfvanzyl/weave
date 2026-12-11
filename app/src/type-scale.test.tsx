@@ -128,9 +128,9 @@ describe("a thread's transcript typography", () => {
     outputs.forEach((pre) => {
       expect(pre).toHaveClass('font-mono', 'text-xs/relaxed');
     });
-    expect(nearestTextClass(root.querySelector('[data-slot="tool-header"] span'))).toBe('text-xs');
-    expect(nearestTextClass(root.querySelector('[data-slot="badge"]'))).toBe('text-[0.625rem]');
-    expect(nearestTextClass(root.querySelector('[data-slot="reasoning-trigger"]'))).toBe('text-xs');
+    expect(nearestTextClass(root.querySelector('[data-slot="tool-row"] button, [data-slot="tool-row"] > div'))).toBe('text-xs');
+    expect(nearestTextClass(root.querySelector('[data-slot="work-log"] > button'))).toBe('text-xs');
+    expect(nearestTextClass(root.querySelector('[data-slot="thought-step"] > button, [data-slot="reasoning-trigger"]'))).toBe('text-xs');
     expect(nearestTextClass(root.querySelector('[data-slot="message-origin"]'))).toBe('text-xs');
   });
 });

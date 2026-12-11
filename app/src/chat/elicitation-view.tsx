@@ -18,7 +18,7 @@ import {
   formCompanions,
   isSingleChoice,
   typedText,
-} from './elicitation-conventions';
+} from './conventions';
 import { elicitationAnswerText, requestEndText, urlCheck } from './pending-request';
 import { cn } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -255,7 +255,7 @@ function FormField({
   );
 }
 
-/** A choice's free-text companion (`elicitation-conventions.ts`), drawn as the choice's last row. */
+/** A choice's free-text companion (`conventions/elicitation.ts`), drawn as the choice's last row. */
 type CompanionRow = Companion & {
   /** Its input's. */
   id: string;
@@ -518,7 +518,7 @@ const without = <T,>(record: Partial<Record<string, T>>, names: (string | undefi
 /**
  * A form, one field under another. A choice's free-text companion is its last row rather than a
  * field of its own, and the answer is the fields the agent asked for, filled as its adapter reads
- * them (`elicitation-conventions.ts`).
+ * them (`conventions/elicitation.ts`).
  */
 function ElicitationForm({
   entry,

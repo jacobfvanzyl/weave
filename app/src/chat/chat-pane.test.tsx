@@ -88,9 +88,9 @@ describe('ChatPane', () => {
     expect(screen.getByText('# Embedded README')).toBeInTheDocument();
     expect(screen.getByText('archive.bin')).toBeInTheDocument();
 
-    // Tool calls open when tapped.
-    fireEvent.click(screen.getByRole('button', { name: /Update README/ }));
-    expect(screen.getAllByText('/workspace/README.md')).toHaveLength(2);
+    // Tool calls open when tapped, showing locations, diff, and Host-run terminal output.
+    fireEvent.click(screen.getByRole('button', { name: /Edit \/workspace\/README\.md/ }));
+    expect(screen.getAllByText('/workspace/README.md')).toHaveLength(3);
     expect(screen.getByText('# Old')).toBeInTheDocument();
     expect(screen.getByText('# New')).toBeInTheDocument();
     expect(screen.getByLabelText('Terminal output')).toHaveTextContent(/^ok README updated$/);

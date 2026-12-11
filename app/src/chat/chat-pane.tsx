@@ -1,7 +1,6 @@
 import { composerDrafts, composerDraftListeners, discardComposerDraft, writeComposerDraft, type ComposerDraft } from './composer-drafts';
-import { type ShownItem, transcriptItems } from './transcript-runs';
-import { shownItemKey, TurnFoldView } from './turn-fold-view';
-import { WorkRunView } from './work-run-view';
+import { deriveTimelineRows, type TimelineRow, type WorkLogStep } from './timeline';
+import { ThoughtStepView, WorkLogView } from './work-log-view';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptImage, QueuedPrompt } from '@/app/app-controller';
@@ -852,25 +851,50 @@ export function ChatPane({
   loading?: boolean;
 }) {
   const running = model.turn.status === 'running';
-  const items = useMemo(
-    () => loading ? [] : transcriptItems(model.entries, running, { turnEnds: model.turnEnds, subagents: model.subagents }),
+  const rows = useMemo(
+    () => loading ? [] : deriveTimelineRows(model.entries, running, { turnEnds: model.turnEnds, subagents: model.subagents }),
     [loading, model.entries, model.turnEnds, model.subagents, running],
   );
-  // Which finished turns are open is this pane's to keep while the thread is on screen, and no
-  // more (WVE-218): each folds again when the thread is shown again.
-  const [opened, setOpened] = useState<{ threadId: string; folds: ReadonlySet<string> }>(() => ({ threadId: model.threadId, folds: new Set() }));
-  const openFolds = opened.threadId === model.threadId ? opened.folds : undefined;
-  const setFoldOpen = (id: string, open: boolean) => setOpened((current) => {
-    const folds = new Set(current.threadId === model.threadId ? current.folds : []);
-    if (open) folds.add(id);
-    else folds.delete(id);
-    return { threadId: model.threadId, folds };
+  // Which work logs are open is this pane's to keep while the thread is on screen, and no more:
+  // each folds again when the thread is shown again.
+  const [opened, setOpened] = useState<{ threadId: string; logs: ReadonlySet<string> }>(() => ({ threadId: model.threadId, logs: new Set() }));
+  const openLogs = opened.threadId === model.threadId ? opened.logs : undefined;
+  const setLogOpen = (id: string, open: boolean) => setOpened((current) => {
+    const logs = new Set(current.threadId === model.threadId ? current.logs : []);
+    if (open) logs.add(id);
+    else logs.delete(id);
+    return { threadId: model.threadId, logs };
   });
   const streamingId = running ? model.entries.at(-1)?.id : undefined;
   const thread = root ?? model;
   const context = useMemo<TranscriptContextValue>(() => ({ root: thread, openSubagent: onOpenSubagent }), [thread, onOpenSubagent]);
   const renderEntry = (entry: TranscriptEntry) => <EntryView entry={entry} transcript={model} actions={actions} isStreaming={entry.id === streamingId} />;
-  const renderItem = (item: ShownItem) => item.kind === 'entry' ? renderEntry(item.entry) : <WorkRunView run={item} renderEntry={renderEntry} />;
+  const renderStep = (step: WorkLogStep) => {
+    switch (step.kind) {
+      case 'tool':
+        return <ToolCallView tool={step.entry} normalized={step.normalized} onPermission={actions.respondToPermission} />;
+      case 'thought':
+        return <ThoughtStepView message={step.entry} summary={step.summary} isStreaming={step.entry.id === streamingId} />;
+      default:
+        return renderEntry(step.entry);
+    }
+  };
+  const renderRow = (row: TimelineRow) => {
+    if (row.kind === 'work-log') {
+      return (
+        <WorkLogView
+          row={row}
+          open={openLogs?.has(row.id) ?? false}
+          onOpenChange={(open) => setLogOpen(row.id, open)}
+          renderStep={renderStep}
+        />
+      );
+    }
+    if (row.kind === 'tool') {
+      return <ToolCallView tool={row.entry} normalized={row.normalized} onPermission={actions.respondToPermission} />;
+    }
+    return renderEntry(row.entry);
+  };
   return (
     <TranscriptContext.Provider value={context}>
       <div
@@ -891,22 +915,15 @@ export function ChatPane({
           <MessageScroller>
             <MessageScrollerViewport>
               <MessageScrollerContent className="mx-auto w-full max-w-4xl gap-4 px-3 py-5">
-                {items.map((item) => item.kind === 'fold'
-                  ? (
-                    <MessageScrollerItem key={item.id} messageId={item.id}>
-                      <TurnFoldView
-                        fold={item}
-                        open={openFolds?.has(item.id) ?? false}
-                        onOpenChange={(open) => setFoldOpen(item.id, open)}
-                        renderItem={renderItem}
-                      />
-                    </MessageScrollerItem>
-                  )
-                  : (
-                    <MessageScrollerItem key={shownItemKey(item)} messageId={shownItemKey(item)} scrollAnchor={item.kind === 'entry' && isScrollAnchor(item.entry)}>
-                      {renderItem(item)}
-                    </MessageScrollerItem>
-                  ))}
+                {rows.map((row) => (
+                  <MessageScrollerItem
+                    key={row.id}
+                    messageId={row.id}
+                    scrollAnchor={row.kind === 'message' && isScrollAnchor(row.entry)}
+                  >
+                    {renderRow(row)}
+                  </MessageScrollerItem>
+                ))}
                 {model.entries.length === 0 && (
                   <Empty className="min-h-48 rounded-none p-0">
                     <EmptyHeader>

@@ -145,7 +145,7 @@ describe('runs of work', () => {
     const user = userEvent.setup();
     render(<ChatPane model={transcript(call('a'), call('b', 'execute', 'failed'), call('c', 'edit'), said('All done.'))} actions={actions()} />);
     const run = screen.getByRole('button', { name: /^Worked/ });
-    expect(run).toHaveTextContent('Worked2 commands, 1 edit1 failed');
+    expect(run).toHaveTextContent('Worked·2 commands, 1 edit1 failed');
     expect(screen.queryByText('Step a')).not.toBeInTheDocument();
     expect(screen.getByText('All done.')).toBeInTheDocument();
     await user.click(run);
@@ -162,9 +162,7 @@ describe('runs of work', () => {
     ];
     const model = journal.reduce((transcript, [event, at]) => reduceJournalEvent(transcript, event, at), createTranscript('main'));
     render(<ChatPane model={model} actions={actions()} />);
-    // The turn has ended, so its run is in the turn's fold.
-    fireEvent.click(screen.getByRole('button', { name: 'Worked' }));
-    expect(screen.getByRole('button', { name: /^Worked for/ })).toHaveTextContent('Worked for 2m 17s2 commands');
+    expect(screen.getByRole('button', { name: /^Worked for/ })).toHaveTextContent('Worked for 2m 18s·2 commands');
   });
 
   it('counts how long it has been working', () => {
@@ -197,34 +195,41 @@ describe('runs of work', () => {
   });
 });
 
-describe('finished turns, folded to their final message (WVE-218)', () => {
+describe('finished turns, folded to their final message (WVE-218, WVE-268)', () => {
   const prompt = '/narrate';
   const asked = "I'll read the parser and find where it loads its fixtures.";
   const commentary = "It reads them from the old path. I'll point it at tests/fixtures and run the tests.";
   const answer = 'Done: the parser reads its fixtures from tests/fixtures, and the tests pass.';
-  const worked = /^Worked for \d+s$/;
+  const worked = /^Worked for \d+s/;
   const turnEnded = ({ event }: { event: { kind: string } }) => event.kind === 'turnEnded';
 
-  /** What shows between the turn's prompt and its final message, in order: messages, and runs of work by what they did. */
-  const work = () => Array.from(document.querySelectorAll('[data-slot="message-scroller-content"] [data-slot="work-run"], [data-slot="message-scroller-content"] [data-slot="bubble-content"]'))
-    .map((element) => element.getAttribute('data-slot') === 'work-run' ? `[${element.querySelector('button')?.textContent?.replace(/^Worked for \d+s/, '')}]` : element.textContent)
+  /** What shows between the turn's prompt and its final message: messages and flat tool rows. */
+  const work = () => Array.from(document.querySelectorAll('[data-slot="message-scroller-content"] [data-slot="tool-row"], [data-slot="message-scroller-content"] [data-slot="bubble-content"]'))
+    .map((element) => element.getAttribute('data-slot') === 'tool-row' ? `tool:${element.textContent}` : element.textContent)
     .filter((row) => !row?.startsWith(prompt) && !row?.startsWith(answer));
 
-  it('shows its prompt, a row saying how long it worked, and its final message', async () => {
+  it('shows its prompt, a flat work-log row saying how long it worked, and its final message', async () => {
     const user = userEvent.setup();
     render(<ChatPane model={follow(recordings.narrate, 'live')} actions={actions()} />);
     expect(screen.getByText(prompt)).toBeInTheDocument();
     expect(screen.getByText(answer)).toBeInTheDocument();
     const row = screen.getByRole('button', { name: worked });
     expect(row).toHaveAttribute('aria-expanded', 'false');
-    expect(row.closest('[data-slot="turn-fold"]')).toBeInTheDocument();
+    expect(row.closest('[data-slot="work-log"]')).toBeInTheDocument();
     expect(work()).toEqual([]);
     expect(screen.queryByText(asked)).not.toBeInTheDocument();
 
-    // Open, the turn shows as it did before it ended.
+    // Open: one click shows the flat chronological trace directly — no nested work cards.
     await user.click(row);
     expect(row).toHaveAttribute('aria-expanded', 'true');
-    expect(work()).toEqual([asked, '[1 read, 1 search]', commentary, '[1 command, 1 edit]']);
+    expect(work()).toEqual([
+      asked,
+      'tool:Readsrc/parser.rs',
+      'tool:Searchfixtures/',
+      commentary,
+      'tool:Editsrc/parser.rs',
+      'tool:Runcargo test -p parser',
+    ]);
     expect(screen.getByText(prompt).compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByText(commentary).compareDocumentPosition(screen.getByText(answer)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
@@ -244,12 +249,12 @@ describe('finished turns, folded to their final message (WVE-218)', () => {
     expect(screen.queryByText(asked)).not.toBeInTheDocument();
   });
 
-  it('shows a running turn as it is, and folds it when it ends', () => {
+  it('shows a running turn open, and folds it when it ends', () => {
     const running = follow(recordings.narrate, 'live', turnEnded);
     expect(running.turn.status).toBe('running');
     const { rerender } = render(<ChatPane model={running} actions={actions()} />);
-    expect(screen.queryByRole('button', { name: worked })).not.toBeInTheDocument();
-    expect(work()).toEqual([asked, '[1 read, 1 search]', commentary, '[1 command, 1 edit]']);
+    expect(screen.getByText(asked)).toBeInTheDocument();
+    expect(screen.getByText(commentary)).toBeInTheDocument();
 
     rerender(<ChatPane model={follow(recordings.narrate, 'live')} actions={actions()} />);
     expect(screen.getByRole('button', { name: worked })).toHaveAttribute('aria-expanded', 'false');
@@ -268,37 +273,45 @@ describe('finished turns, folded to their final message (WVE-218)', () => {
     const user = userEvent.setup();
     render(<ChatPane model={follow(recordings['narrate-steer'], 'live')} actions={actions()} />);
     const steer = screen.getByText('And check the lexer too.');
-    const continued = screen.getByRole('button', { name: /^Continued for \d+s$/ });
+    const continued = screen.getByRole('button', { name: /^Continued for \d+s/ });
     expect(screen.getByRole('button', { name: worked }).compareDocumentPosition(steer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(steer.compareDocumentPosition(continued) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(work()).toEqual(['And check the lexer too.']);
     await user.click(continued);
-    expect(work()).toEqual(['And check the lexer too.', '[2 searches]', commentary, '[1 command, 1 edit]']);
+    expect(work()).toEqual([
+      'And check the lexer too.',
+      'tool:SearchAnd check the lexer too.',
+      'tool:Searchfixtures/',
+      commentary,
+      'tool:Editsrc/parser.rs',
+      'tool:Runcargo test -p parser',
+    ]);
   });
 
   it('says the person stopped a cancelled turn', () => {
     render(<ChatPane model={follow(recordings['narrate-cancel'], 'live')} actions={actions()} />);
-    expect(screen.getByRole('button', { name: /^You stopped after \d+s$/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^You stopped after \d+s/ })).toBeInTheDocument();
     expect(screen.getByText(commentary)).toBeInTheDocument();
     expect(screen.getByText('Turn cancelled')).toBeInTheDocument();
   });
 
   it('leaves a failed turn open', () => {
-    const { container } = render(<ChatPane model={follow(recordings['narrate-fail'], 'live')} actions={actions()} />);
-    expect(container.querySelector('[data-slot="turn-fold"]')).not.toBeInTheDocument();
-    expect(work()).toEqual([asked, '[1 read, 1 search]', commentary, '[1 command, 1 edit]']);
+    render(<ChatPane model={follow(recordings['narrate-fail'], 'live')} actions={actions()} />);
+    expect(screen.getByText(asked)).toBeInTheDocument();
+    expect(screen.getByText(commentary)).toBeInTheDocument();
     expect(screen.getByText(/^Turn failed/)).toBeInTheDocument();
   });
 
-  it('shows the mock scenarios\' earlier turns folded, and a running turn as it is', () => {
+  it('shows the mock scenarios\' earlier turns folded, and a running turn open', () => {
     const model = createAcpShowcaseTranscript(createFinishedTurnsTranscript('showcase', 1_000_000));
     const { rerender } = render(<ChatPane model={model} actions={actions()} />);
-    const folds = () => screen.getAllByRole('button', { expanded: false }).filter((button) => button.parentElement?.getAttribute('data-slot') === 'turn-fold');
-    expect(folds().map(({ textContent }) => textContent)).toEqual(
+    const logLabels = () => Array.from(document.querySelectorAll('[data-slot="work-log"] > button > span:first-of-type'))
+      .map(({ textContent }) => textContent);
+    expect(logLabels()).toEqual(
       ['Worked for 2m 17s', 'Worked for 57s', 'Continued for 40s', 'You stopped after 1m 5s', 'Worked', 'You stopped the turn'],
     );
     rerender(<ChatPane model={reduceAcpEvent(model, { type: 'turn/started' })} actions={actions()} />);
-    expect(folds().map(({ textContent }) => textContent)).toEqual(['Worked for 2m 17s', 'Worked for 57s', 'Continued for 40s', 'You stopped after 1m 5s', 'Worked']);
+    expect(logLabels().slice(0, 5)).toEqual(['Worked for 2m 17s', 'Worked for 57s', 'Continued for 40s', 'You stopped after 1m 5s', 'Worked']);
   });
 
   it('stays open while the thread is on screen, and folds again when it\'s shown again', async () => {

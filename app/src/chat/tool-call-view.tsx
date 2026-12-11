@@ -1,34 +1,47 @@
-import { PathLabel } from '@/components/path-label';
-import { HugeiconsIcon } from '@hugeicons/react';
+import { useId, useMemo, useState } from 'react';
+import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
+  AiBrainIcon,
   AlertCircleIcon,
-  ArrowDown01Icon,
-  CheckmarkCircle02Icon,
-  Clock01Icon,
+  ArrowMoveUpRightIcon,
+  ArrowRight01Icon,
   ComputerTerminal01Icon,
+  Delete02Icon,
+  File01Icon,
   FileEditIcon,
+  Globe02Icon,
+  Loading03Icon,
+  Search01Icon,
+  Settings02Icon,
+  Wrench01Icon,
 } from '@hugeicons/core-free-icons';
-import { useMemo } from 'react';
-import type { TranscriptToolCall } from './acp-transcript';
-import { ContentBlockView } from './content-block-view';
-import { requestEndText } from './pending-request';
-import { exitText, terminalText } from './terminal-text';
-import { useTranscriptContext } from './transcript-context';
-import { Badge } from '@/components/ui/badge';
 import {
   Confirmation,
   ConfirmationAction,
   ConfirmationActions,
   ConfirmationTitle,
 } from '@/components/ai-elements/confirmation';
-import { Tool, ToolContent, ToolHeader } from '@/components/ai-elements/tool';
+import { PathLabel } from '@/components/path-label';
+import { cn } from '@/lib/utils';
+import type { TranscriptToolCall } from './acp-transcript';
+import { type NormalizedToolCall, normalizeToolCall, type ToolCategory } from './conventions';
+import { ContentBlockView } from './content-block-view';
+import { requestEndText } from './pending-request';
+import { exitText, terminalText } from './terminal-text';
+import { useTranscriptContext } from './transcript-context';
 
-const statusIcon = {
-  pending: Clock01Icon,
-  in_progress: ArrowDown01Icon,
-  completed: CheckmarkCircle02Icon,
-  failed: AlertCircleIcon,
-} as const;
+const categoryIcon: Record<ToolCategory, IconSvgElement> = {
+  read: File01Icon,
+  edit: FileEditIcon,
+  delete: Delete02Icon,
+  move: ArrowMoveUpRightIcon,
+  search: Search01Icon,
+  execute: ComputerTerminal01Icon,
+  fetch: Globe02Icon,
+  think: AiBrainIcon,
+  switch_mode: Settings02Icon,
+  other: Wrench01Icon,
+};
 
 /** A command the Host runs for the agent: its output as text, and how it ended. */
 function TerminalOutput({ terminalId, running }: { terminalId: string; running: boolean }) {
@@ -56,12 +69,12 @@ function TerminalOutput({ terminalId, running }: { terminalId: string; running: 
 
 function AcpToolContent({ tool }: { tool: TranscriptToolCall }) {
   return (
-    <div className="flex flex-col gap-2 border-t px-3 py-2">
+    <div className="mt-1.5 ml-5 flex flex-col gap-2" data-slot="tool-content">
       {tool.locations.map((location) => (
         <div key={`${location.path}:${location.line ?? ''}`} className="flex items-center gap-2 text-xs text-muted-foreground">
           <HugeiconsIcon icon={FileEditIcon} strokeWidth={1.75} className="size-3" />
           <PathLabel path={location.path} />
-          {location.line != null && <span className="ml-auto">:{location.line}</span>}
+          {location.line != null && <span className="ml-auto tabular-nums">:{location.line}</span>}
         </div>
       ))}
       {tool.content.map((item, index) => {
@@ -107,52 +120,116 @@ const permissionOutcome = (permission: NonNullable<TranscriptToolCall['permissio
   return chosen ? `You chose ${chosen.name}` : 'Answered';
 };
 
+/**
+ * A flat 1-line trace row for an ACP tool call (WVE-268): icon by `ToolKind`, normalized verb
+ * and label, subtle failure mark instead of status badges, and on-demand detail expansion.
+ * Pending permission requests render their approval actions directly underneath.
+ */
 export function ToolCallView({
   tool,
+  normalized: given,
   onPermission,
 }: {
   tool: TranscriptToolCall;
+  normalized?: NormalizedToolCall;
   onPermission(requestId: string, optionId: string): void;
 }) {
+  const [open, setOpen] = useState(false);
+  const detailsId = useId();
+  const normalized = given ?? normalizeToolCall(tool);
   const permission = tool.permission;
-  // The agent's raw input and output aren't shown; a call with nothing else has nothing to open.
-  const detailed = tool.locations.length > 0 || tool.content.length > 0;
+  const icon = normalized.active
+    ? Loading03Icon
+    : normalized.failed
+      ? AlertCircleIcon
+      : categoryIcon[normalized.category];
+
+  const rowInner = (
+    <>
+      <HugeiconsIcon
+        icon={icon}
+        strokeWidth={normalized.active ? 2 : 1.75}
+        className={cn(
+          'size-3.5 shrink-0',
+          normalized.active && 'animate-spin text-muted-foreground motion-reduce:animate-none',
+          normalized.failed ? 'text-destructive' : 'text-muted-foreground',
+        )}
+      />
+      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
+        {normalized.verb && (
+          <span className={cn('shrink-0', normalized.failed ? 'text-destructive/80' : 'text-muted-foreground')}>
+            {normalized.verb}
+          </span>
+        )}
+        <span className={cn('min-w-0 truncate font-medium', normalized.monospace && 'font-mono', normalized.failed ? 'text-destructive' : 'text-foreground')}>
+          {normalized.label}
+        </span>
+        {normalized.detail && (
+          <span className="min-w-0 shrink truncate text-muted-foreground">{normalized.detail}</span>
+        )}
+      </span>
+      {normalized.hasDetails && (
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          strokeWidth={2}
+          className={cn('ml-auto size-3 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none', open && 'rotate-90')}
+        />
+      )}
+    </>
+  );
+
   return (
-    // Closed until tapped, whatever its status, so output doesn't crowd the transcript.
-    <Tool>
-      <ToolHeader className="min-h-8 gap-2 px-3 py-1.5 [&_svg]:size-3.5 [&_svg]:text-muted-foreground">
-        <HugeiconsIcon data-icon="inline-start" icon={statusIcon[tool.status]} strokeWidth={1.75} />
-        <span className="min-w-0 flex-1 truncate text-xs font-medium">{tool.title}</span>
-        <Badge variant={tool.status === 'failed' ? 'destructive' : 'outline'}>
-          {tool.status.replace('_', ' ')}
-        </Badge>
-      </ToolHeader>
-      {detailed && (
-        <ToolContent>
+    <div
+      className="min-w-0"
+      data-slot="tool-row"
+      data-category={normalized.category}
+      data-status={tool.status}
+    >
+      {normalized.hasDetails
+        ? (
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={detailsId}
+            onClick={() => setOpen((was) => !was)}
+            className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+          >
+            {rowInner}
+          </button>
+        )
+        : (
+          <div className="flex min-h-6 w-full min-w-0 items-center gap-2 py-0.5 text-xs">
+            {rowInner}
+          </div>
+        )}
+      {open && normalized.hasDetails && (
+        <div id={detailsId}>
           <AcpToolContent tool={tool} />
-        </ToolContent>
+        </div>
       )}
       {permission?.status === 'pending' && (
-        <Confirmation>
-          <ConfirmationTitle>Permission required</ConfirmationTitle>
-          <ConfirmationActions>
-            {permission.options.map((option) => (
-              <ConfirmationAction
-                key={option.optionId}
-                variant={option.kind.startsWith('reject') ? 'ghost' : 'outline'}
-                onClick={() => onPermission(permission.requestId, option.optionId)}
-              >
-                {option.name}
-              </ConfirmationAction>
-            ))}
-          </ConfirmationActions>
-        </Confirmation>
+        <div className="mt-1.5 overflow-hidden rounded-md border bg-work-background">
+          <Confirmation>
+            <ConfirmationTitle>Permission required</ConfirmationTitle>
+            <ConfirmationActions>
+              {permission.options.map((option) => (
+                <ConfirmationAction
+                  key={option.optionId}
+                  variant={option.kind.startsWith('reject') ? 'ghost' : 'outline'}
+                  onClick={() => onPermission(permission.requestId, option.optionId)}
+                >
+                  {option.name}
+                </ConfirmationAction>
+              ))}
+            </ConfirmationActions>
+          </Confirmation>
+        </div>
       )}
       {permission && permission.status !== 'pending' && (
-        <p className="border-t px-3 py-1.5 text-xs text-muted-foreground" data-slot="permission-outcome">
+        <p className="mt-0.5 ml-5 text-xs text-muted-foreground" data-slot="permission-outcome">
           {permissionOutcome(permission)}
         </p>
       )}
-    </Tool>
+    </div>
   );
 }

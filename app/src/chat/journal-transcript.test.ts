@@ -14,7 +14,7 @@ import {
 } from './acp-transcript';
 import { follow, type Recording, recordings } from './fixtures/recordings';
 import { terminalText } from './terminal-text';
-import { foldLabel, type TranscriptItem, transcriptItems, type TurnFold, workSummary } from './transcript-runs';
+import { deriveTimelineRows, type TimelineRow, type WorkLogRow, workLogLabel } from './timeline';
 
 const text = (entry: Extract<TranscriptEntry, { kind: 'message' }>) => entry.chunks
   .map((chunk) => `${chunk.kind === 'thought' ? '(thinking) ' : ''}${chunk.content.map((block) => block.type === 'text' ? block.text : `[${block.type}]`).join('')}`)
@@ -162,25 +162,32 @@ describe('transcripts from recorded journals', () => {
 });
 
 /**
- * A transcript's rows as the chat shows them: a fold by its label, its time said as "…", with the
- * rows it spans in braces, `+` before those that stay in sight.
+ * A transcript's rows as the chat shows them: a work-log by its label (with time normalized to
+ * "…") and flat chronological steps in braces.
  */
 function rows(transcript: AcpTranscript, running = transcript.turn.status === 'running'): string[] {
-  const row = (item: TranscriptItem): string => {
-    if (item.kind === 'fold') return `${foldLabel(item).replace(/\d+[hms]( \d+[ms])?$/, '…')} {${item.rows.map(({ item: spanned, hidden }) => `${hidden ? '' : '+'}${row(spanned)}`).join(' | ')}}`;
-    if (item.kind === 'work') return `[${workSummary(item.entries)}]${item.working ? ' working' : ''}`;
-    const { entry } = item;
-    if (entry.kind === 'message') return `${entry.role}${entry.steer ? ' (steer)' : ''}: ${text(entry)}`;
-    if (entry.kind === 'diagnostic') return `${entry.severity}: ${entry.title}`;
-    return entry.kind;
+  const stepText = (step: WorkLogRow['steps'][number]): string => {
+    if (step.kind === 'tool') return `tool(${step.normalized.category})`;
+    if (step.kind === 'commentary') return `assistant: ${text(step.entry)}`;
+    return step.kind;
   };
-  return items(transcript, running).map(row);
+  const formatRow = (row: TimelineRow): string => {
+    if (row.kind === 'work-log') {
+      const label = workLogLabel(row).replace(/\d+[hms]( \d+[ms])?$/, '…');
+      const summary = row.summary ? ` [${row.summary}]` : '';
+      return `${label}${summary}${row.mode === 'working' ? ' working' : ''} {${row.steps.map(stepText).join(' | ')}}`;
+    }
+    if (row.kind === 'message') return `${row.entry.role}${row.entry.steer ? ' (steer)' : ''}: ${text(row.entry)}`;
+    if (row.kind === 'diagnostic') return `${row.entry.severity}: ${row.entry.title}`;
+    return row.kind;
+  };
+  return timeline(transcript, running).map(formatRow);
 }
 
-const items = (transcript: AcpTranscript, running = transcript.turn.status === 'running') =>
-  transcriptItems(transcript.entries, running, { turnEnds: transcript.turnEnds, subagents: transcript.subagents });
+const timeline = (transcript: AcpTranscript, running = transcript.turn.status === 'running') =>
+  deriveTimelineRows(transcript.entries, running, { turnEnds: transcript.turnEnds, subagents: transcript.subagents });
 
-const folds = (transcript: AcpTranscript) => items(transcript).filter((item): item is TurnFold => item.kind === 'fold');
+const logs = (transcript: AcpTranscript) => timeline(transcript).filter((row): row is WorkLogRow => row.kind === 'work-log');
 
 /** When the journal recorded an event of `kind`, the first or the last. */
 const recorded = (recording: Recording, kind: ThreadEventNotification['event']['kind'], which: 'first' | 'last' = 'first') => {
@@ -188,20 +195,20 @@ const recorded = (recording: Recording, kind: ThreadEventNotification['event']['
   return (which === 'first' ? found[0] : found.at(-1))!.at;
 };
 
-describe('finished turns folded from recorded journals (WVE-218)', () => {
+describe('finished turns folded from recorded journals (WVE-218, WVE-268)', () => {
   const asked = "assistant: I'll read the parser and find where it loads its fixtures.";
   const commentary = "assistant: It reads them from the old path. I'll point it at tests/fixtures and run the tests.";
   const answer = 'assistant: Done: the parser reads its fixtures from tests/fixtures, and the tests pass.';
 
-  it('folds a finished turn\'s commentary and tool calls under "Worked for …" between its prompt and final message', () => {
+  it('folds a finished turn\'s commentary and tool calls under one flat work-log between its prompt and final message', () => {
     for (const how of ['live', 'replayed'] as const) {
       const transcript = follow(recordings.narrate, how);
       expect(rows(transcript), how).toEqual([
         'user: /narrate',
-        `Worked for … {${asked} | [1 read, 1 search] | ${commentary} | [1 command, 1 edit]}`,
+        `Worked for … [1 command, 1 edit, 1 read, 1 search] {${asked} | tool(read) | tool(search) | ${commentary} | tool(edit) | tool(execute)}`,
         answer,
       ]);
-      expect(folds(transcript)[0].took, how).toBe(recorded(recordings.narrate, 'turnEnded') - recorded(recordings.narrate, 'turnStarted'));
+      expect(logs(transcript)[0].took, how).toBe(recorded(recordings.narrate, 'turnEnded') - recorded(recordings.narrate, 'turnStarted'));
     }
   });
 
@@ -215,37 +222,38 @@ describe('finished turns folded from recorded journals (WVE-218)', () => {
     expect(follow(recordings.narrate, 'replayed').turnEnds).toEqual(live.turnEnds);
   });
 
-  it('shows a running turn as it did, and folds it once it ends', () => {
+  it('shows a running turn open, and folds it once it ends', () => {
     const running = follow(recordings.narrate, 'live', ({ event }) => event.kind === 'turnEnded');
     expect(running.turn.status).toBe('running');
-    expect(rows(running)).toEqual(['user: /narrate', asked, '[1 read, 1 search]', commentary, '[1 command, 1 edit]', answer]);
+    expect(rows(running)).toEqual([
+      'user: /narrate',
+      asked,
+      'Worked for … [1 read, 1 search] {tool(read) | tool(search)}',
+      commentary,
+      'Worked for … [1 command, 1 edit] {tool(edit) | tool(execute)}',
+      answer,
+    ]);
     const midway = follow(recordings.narrate, 'live', ({ event }) => event.kind === 'update' && event.notification.update.sessionUpdate === 'agent_message_chunk'
       && event.notification.update.content.type === 'text' && event.notification.update.content.text.startsWith('It reads'));
-    expect(rows(midway)).toEqual(['user: /narrate', asked, '[1 read, 1 search] working']);
-    expect(rows(follow(recordings.narrate, 'live'))[1]).toMatch(/^Worked for … \{/);
+    expect(rows(midway)).toEqual([
+      'user: /narrate',
+      asked,
+      'Working [1 read, 1 search] working {tool(read) | tool(search)}',
+    ]);
+    expect(rows(follow(recordings.narrate, 'live'))[1]).toMatch(/^Worked for … \[1 command, 1 edit, 1 read, 1 search\] \{/);
   });
 
-  it('folds every finished turn in replayed history, and leaves only failed turns\' work out of a fold', () => {
-    for (const name of Object.keys(recordings)) {
-      const transcript = follow(recordings[name], 'replayed');
-      const failed = Object.values(transcript.turnEnds).some(({ end }) => end === 'failed');
-      const loose = items(transcript).filter((item) => item.kind === 'work');
-      expect(loose.length > 0, name).toBe(failed);
-    }
-    // A compaction stays in sight, so that turn has nothing to fold.
+  it('folds every finished turn in replayed history, leaving failed turns open with commentary visible', () => {
     expect(rows(follow(recordings.compact, 'replayed'))).toEqual(['user: /compact', 'compaction', 'assistant: Compacted.']);
-    expect(['narrate', 'narrate-steer', 'narrate-cancel', 'run', 'write', 'plan', 'think', 'delegate'].filter((name) => folds(follow(recordings[name], 'replayed')).length === 0))
+    expect(['narrate', 'narrate-steer', 'narrate-cancel', 'run', 'write', 'plan', 'think', 'delegate'].filter((name) => logs(follow(recordings[name], 'replayed')).length === 0))
       .toEqual([]);
   });
 
-  it('reads in the order of the entries with every fold open', () => {
-    const ids = (item: TranscriptItem): string[] => item.kind === 'fold'
-      ? item.rows.flatMap(({ item: row }) => ids(row))
-      : item.kind === 'work' ? item.entries.map(({ id }) => id) : [item.entry.id];
+  it('reads in the order of the entries with every work-log open', () => {
+    const ids = (row: TimelineRow): string[] => row.kind === 'work-log' ? row.steps.map(({ id }) => id) : [row.id];
     for (const name of Object.keys(recordings)) {
       const transcript = follow(recordings[name], 'replayed');
-      // A final message's thinking folds apart from it, as `<id>:work` before it.
-      expect(items(transcript).flatMap(ids).filter((id) => !id.endsWith(':work')), name).toEqual(transcript.entries.map(({ id }) => id));
+      expect(timeline(transcript).flatMap(ids).filter((id) => !id.endsWith(':work')), name).toEqual(transcript.entries.map(({ id }) => id));
     }
   });
 
@@ -254,14 +262,13 @@ describe('finished turns folded from recorded journals (WVE-218)', () => {
       const transcript = follow(recordings['narrate-steer'], how);
       expect(rows(transcript), how).toEqual([
         'user: /narrate',
-        `Worked for … {${asked} | [1 read]}`,
+        `Worked for … [1 read] {${asked} | tool(read)}`,
         'user (steer): And check the lexer too.',
-        `Continued for … {[2 searches] | ${commentary} | [1 command, 1 edit]}`,
+        `Continued for … [1 command, 1 edit, 2 searches] {tool(search) | tool(search) | ${commentary} | tool(edit) | tool(execute)}`,
         `${answer} I looked into what you added too: And check the lexer too.`,
       ]);
-      const [top, continued] = folds(transcript);
+      const [top, continued] = logs(transcript);
       expect(top.took).toBe(recorded(recordings['narrate-steer'], 'turnEnded') - recorded(recordings['narrate-steer'], 'turnStarted'));
-      // From the steer to the answer's last chunk.
       const steered = recorded(recordings['narrate-steer'], 'turnSteered');
       expect(continued.took).toBe(transcript.entries.at(-1)!.updatedAt! - steered);
       expect(continued.took).toBeGreaterThan(0);
@@ -271,15 +278,26 @@ describe('finished turns folded from recorded journals (WVE-218)', () => {
   it('says the person stopped a cancelled turn', () => {
     for (const how of ['live', 'replayed'] as const) {
       const transcript = follow(recordings['narrate-cancel'], how);
-      expect(rows(transcript), how).toEqual(['user: /narrate', `You stopped after … {${asked} | [1 read, 1 search]}`, commentary, 'info: Turn cancelled']);
-      expect(foldLabel(folds(transcript)[0])).toMatch(/^You stopped after \d+s$/);
+      expect(rows(transcript), how).toEqual([
+        'user: /narrate',
+        `You stopped after … [1 read, 1 search] {${asked} | tool(read) | tool(search)}`,
+        commentary,
+        'info: Turn cancelled',
+      ]);
+      expect(workLogLabel(logs(transcript)[0])).toMatch(/^You stopped after \d+s$/);
     }
   });
 
   it('leaves a failed turn open', () => {
     for (const how of ['live', 'replayed'] as const) {
-      expect(rows(follow(recordings['narrate-fail'], how)), how)
-        .toEqual(['user: /narrate fail', asked, '[1 read, 1 search]', commentary, '[1 command, 1 edit]', 'error: Turn failed']);
+      expect(rows(follow(recordings['narrate-fail'], how)), how).toEqual([
+        'user: /narrate fail',
+        asked,
+        'Worked for … [1 read, 1 search] {tool(read) | tool(search)}',
+        commentary,
+        'Worked for … [1 command, 1 edit] {tool(edit) | tool(execute)}',
+        'error: Turn failed',
+      ]);
     }
   });
 });
