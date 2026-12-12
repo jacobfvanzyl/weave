@@ -59,6 +59,9 @@ Accessibility lookup or input posting. Never set this variable in the normal tes
   `VirtualDisplay.swift` (private display and AX identity APIs), `Stage.swift` (a single window on
   its own display and repair after a killed run), `DedicatedDesktop.swift` (lifetime, filter and
   commands for a whole virtual desktop), `DesktopWindows.swift` (window management and input),
+  `DesktopApplications.swift` (explicit selection and launch), `ApplicationCatalog.swift`,
+  `ApplicationRequests.swift` and `ApplicationWindow.swift` (signed bundles, viewer lifetimes
+  and new-window checks),
   `Surfaces.swift` (the local path) and
   `InputPoster.swift` (input posted to the window's app). `Tests/WeaveScreenTests` exercises
   these boundaries without starting a screen stream or touching another app.
@@ -151,8 +154,11 @@ A sequence of frames: `kind: u8`, `length: u32` big-endian, `length` bytes of pa
   `{"type":"surfaces","error"}` when it couldn't be checked in ("The local path" below).
   `{"type":"input","available":bool[,"reason","generation"]}` at the start and whenever that changes: whether
   input reaches the window, plus a reason when unavailable. A dedicated desktop also emits
-  `{"type":"desktop","windows":[…]}` with the managed window numbers, optionally `"error"` on
-  an unsuccessful action. An empty list is valid. An action error leaves the capture running.
+  `{"type":"desktop","windows":[…],"canOpenApps":bool,"generation":uint32}` with the managed
+  window numbers, optionally `"error"` on an unsuccessful action. An empty list is valid.
+  An action error leaves the capture running. Opening an app is available independently of
+  input on an empty, ready desktop. Repeat both statuses on the first picture of every
+  generation. If `canOpenApps` is absent the helper does not support opening apps.
 
 Each frame is built as one buffer and written by one thread, so frames never interleave.
 
@@ -227,6 +233,14 @@ so the two don't disturb each other; a copy elsewhere is safe to run beside eith
   - `{"type":"bring","capture","window","pid"}` moves one selected application window to the
     dedicated desktop. `{"type":"restore","capture"}` returns all its managed windows. Both
     actions report the current list through a `desktop` event, as does startup.
+  - On a ready dedicated desktop, `{"type":"applications","capture","viewer"}` requests a
+    fresh picker. Its EVENT is `{"type":"applications","viewer","items":[{"id","name","bundleId"}]}`.
+    `{"type":"openApplication","capture","viewer","id"}` consumes that viewer's list and
+    replies with `{"type":"applicationOpened","viewer","id"}`. Either reply can carry a
+    generic `error`. The Host assigns a positive UInt64 viewer number to each stream and
+    routes these replies to that stream alone. Reject extra fields. `forgetApplications`
+    with `capture` and `viewer` drops the viewer's choices and cancels pending actions
+    immediately on disconnect. No reply. Never log or persist names, choices or paths.
   - Capture mode's commands, each with `"capture"`: `keyframe`, `resize`, `encode`, `stop` and
     input. Ignore commands for inactive ids. Queue up to 256 commands while a capture is starting.
     A stop cancels pending starts, including single windows being staged. Check cancellation
@@ -366,6 +380,23 @@ The helper excludes the Weave GUI and itself from the filter.
   hidden, minimized, immovable and already managed windows, and forget a window the person
   takes off this display. Restore on request and before releasing the display. The original
   frames are in memory for this source. On abrupt process death, macOS chooses the locations.
+- **Open an app.** Scan only following a viewer's request. Offer up to 256 visible, regular,
+  signed applications directly inside `/System/Applications`, `/Applications`, `~/Applications`
+  or their Utilities folders. Exclude running apps, Weave, aliases and redirected paths.
+  Give each viewer a fresh UUIDv4 per choice for at most 60 seconds. A new list replaces
+  the previous one. Check paths, executable, signature, bundle identity, the current
+  display, permissions and lock again before opening. Use NSWorkspace's application
+  launcher without activation, arguments, documents or a request for a new instance.
+  macOS or the selected app can still show its own UI. Never quit it.
+  Only bring a new, visible, movable main window of the process that launch returned.
+  If the process was already present, the identity changes, several windows appear or
+  the result is unclear, leave it alone and invite the person to choose a window.
+  Limit listing to six seconds and launch plus window discovery to eight. Cancel on
+  disconnect, lock, loss of permission, resize, restore or teardown. Keep discovery
+  and waiting for app replies off the input and capture paths. Test with synthetic
+  metadata, clocks and window snapshots. A read-only signature test checks only
+  `/System/Applications/TextEdit.app` when present. Never enumerate apps, launch one,
+  inspect running processes or request a privacy permission in ordinary tests.
 - **Control.** Bringing a window and enabling control are separate decisions. A desktop with
   no managed windows remains view-only. After explicit focus, hit-test the current geometry in
   front-to-back order. Only a fully contained managed window with its original owner receives

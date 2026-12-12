@@ -11,6 +11,9 @@ public enum Command: Equatable, Sendable {
     case stop
     /// A window the person selected for a dedicated virtual desktop.
     case bring(window: UInt32, pid: Int32)
+    case applications(viewer: UInt64)
+    case openApplication(viewer: UInt64, id: String)
+    case forgetApplications(viewer: UInt64)
     case returnWindow(window: UInt32, pid: Int32)
     case tile
     case cascade
@@ -35,6 +38,22 @@ public enum Command: Equatable, Sendable {
         switch type {
         case "keyframe": return .keyframe
         case "stop": return .stop
+        case "applications", "openApplication", "forgetApplications":
+            // A launch is a selection from one viewer's last menu. Never accept
+            // an app name, URL, bundle ID, arguments or a substituted path.
+            guard let number = object["viewer"] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !["d", "f"].contains(String(cString: number.objCType)),
+                  let viewer = UInt64(number.stringValue), viewer > 0 else { return nil }
+            let fields: Set<String> = ["type", "capture", "viewer"]
+            if type == "openApplication" {
+                guard fields.union(["id"]).isSuperset(of: object.keys),
+                      let id = object["id"] as? String, id.utf8.count == 36,
+                      let uuid = UUID(uuidString: id), uuid.uuidString.lowercased() == id,
+                      uuid.uuid.6 >> 4 == 4, uuid.uuid.8 >> 6 == 2 else { return nil }
+                return .openApplication(viewer: viewer, id: id)
+            }
+            guard fields.isSuperset(of: object.keys) else { return nil }
+            return type == "applications" ? .applications(viewer: viewer) : .forgetApplications(viewer: viewer)
         case "bring", "returnWindow":
             guard let window = ServeCommand.id(object["window"]),
                   let pid = ServeCommand.id(object["pid"]), let process = Int32(exactly: pid) else { return nil }

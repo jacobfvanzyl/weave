@@ -594,7 +594,8 @@ final class CaptureController: @unchecked Sendable {
             }
         case .stop: stop(.requested)
         case .encode(let on): setEncoding(on)
-        case .bring, .returnWindow, .tile, .cascade, .restore: desktop?.submit(command)
+        case .bring, .returnWindow, .tile, .cascade, .restore, .applications, .openApplication, .forgetApplications:
+            desktop?.submit(command)
         case .input(let event):
             if let desktop { desktop.submit(command) } else { input?.handle(event) }
         }

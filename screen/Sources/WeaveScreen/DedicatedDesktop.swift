@@ -27,9 +27,11 @@ final class DedicatedDesktop {
     private var changing = false
     private var watcher: Task<Void, Never>?
     private var actions: Task<Void, Never>?
-    private struct Pending: Sendable {
-        let command: Command
-        let grant: InputFocus.Grant?
+    nonisolated private let applicationRequests = ApplicationRequests()
+    private enum Pending: Sendable {
+        case command(Command, InputFocus.Grant?)
+        case application(ApplicationRequests.Request)
+        case place(DesktopApplications.Place)
     }
     private let commands = AsyncStream<Pending>.makeStream(bufferingPolicy: .bufferingOldest(256))
     nonisolated let readiness = DesktopReadiness()
@@ -137,13 +139,26 @@ final class DedicatedDesktop {
         self.lost = lost
         sink.sendControl(Wire.eventFrame(.input(available: false, reason: "Waiting for the first desktop picture.", generation: 0)))
         windows.report()
+        let applications = DesktopApplications(requests: applicationRequests, access: access,
+                                               readiness: readiness, windows: windows, sink: sink)
+        let enqueuePlacement: @MainActor @Sendable (@escaping DesktopApplications.Place) -> Void = { [weak self] place in
+            self?.enqueue(.place(place))
+        }
         actions = Task {
             for await pending in commands.stream {
                 guard !Task.isCancelled, !ended else { return }
-                let command = pending.command
+                if case .application(let request) = pending {
+                    applications.start(request, enqueue: enqueuePlacement)
+                    continue
+                }
+                if case .place(let place) = pending {
+                    if !changing, valid, access.allows() { await place() }
+                    continue
+                }
+                guard case .command(let command, let grant) = pending else { continue }
                 if case .input(let input) = command {
                     if input == .focus(false) { windows.blur(); continue }
-                    guard let grant = pending.grant, control.grant == grant else { continue }
+                    guard let grant, control.grant == grant else { continue }
                 }
                 if changing {
                     switch command {
@@ -172,6 +187,7 @@ final class DedicatedDesktop {
                 guard !Task.isCancelled, !changing else { continue }
                 guard valid, access.allows() else { invalidate(); return }
                 windows.refresh()
+                applications.refresh()
             }
         }
     }
@@ -180,9 +196,13 @@ final class DedicatedDesktop {
     /// display calls. A previous mode can never acknowledge a later resize.
     nonisolated func beginResize(generation: UInt32) -> DesktopReadiness.Stamp {
         let stamp = readiness.resize(generation: generation)
+        applicationRequests.clear()
         sink.sendControl(Wire.eventFrame(.input(available: false, reason: "The virtual desktop is resizing.", generation: generation)))
         Task { @MainActor in
-            if readiness.current == stamp, readiness.ready == nil { windows.blur() }
+            if readiness.current == stamp, readiness.ready == nil {
+                windows.blur()
+                windows.report()
+            }
         }
         return stamp
     }
@@ -191,7 +211,9 @@ final class DedicatedDesktop {
         guard readiness.present(stamp) else { return }
         Task { @MainActor in
             guard readiness.ready == stamp, !ended, valid else { return }
-            windows.reportInput(force: true)
+            // The Host suspends both grants as soon as it asks for a resize,
+            // even when a coalesced mode change has identical geometry.
+            windows.report(forceInput: true)
         }
     }
 
@@ -200,22 +222,45 @@ final class DedicatedDesktop {
     nonisolated func submit(_ command: Command) {
         // Revoke immediately on the stdin thread, ahead of any pending AX
         // calls on the main actor or a text paste on a window's posting queue.
-        if case .input(.focus(let on)) = command { readiness.focus(on) }
-        let pending = Pending(command: command, grant: control.grant)
+        switch command {
+        case .applications(let viewer): return submitApplication(viewer: viewer, id: nil)
+        case .openApplication(let viewer, let id): return submitApplication(viewer: viewer, id: id)
+        case .forgetApplications(let viewer): return applicationRequests.forget(viewer)
+        case .restore: applicationRequests.clear(pendingOnly: true)
+        case .input(.focus(let on)): readiness.focus(on)
+        default: break
+        }
+        enqueue(.command(command, control.grant))
+    }
+
+    nonisolated private func submitApplication(viewer: UInt64, id: String?) {
+        guard let stamp = readiness.ready, let request = applicationRequests.begin(viewer: viewer, id: id, stamp: stamp) else {
+            let error = "The virtual desktop isn't ready. Try again."
+            if let id { sink.sendControl(Wire.eventFrame(.applicationOpened(viewer: viewer, id: id, error: error))) }
+            else { sink.sendControl(Wire.eventFrame(.applications(viewer: viewer, items: [], error: error))) }
+            return
+        }
+        enqueue(.application(request))
+    }
+
+    nonisolated private func enqueue(_ pending: Pending) {
         if case .dropped = commands.continuation.yield(pending) {
             control.close()
+            applicationRequests.clear()
             Task { @MainActor in invalidate() }
         }
     }
 
     private func invalidate() {
         control.close()
+        applicationRequests.clear()
         ended = true
         lost?()
     }
 
     func release() async {
         control.close()
+        applicationRequests.clear()
         ended = true
         lost = nil
         watcher?.cancel()

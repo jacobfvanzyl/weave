@@ -34,6 +34,7 @@ final class DesktopWindows {
     private var keyboard: (window: CGWindowID, selection: UInt32)?
     private var posters: [CGWindowID: InputPoster] = [:]
     private var availability: Wire.Event?
+    private var advertisedApps = false
     private var tiled = false
     private(set) var adjusting = false
 
@@ -43,9 +44,21 @@ final class DesktopWindows {
         self.readiness = readiness
     }
 
-    func report(error: String? = nil) {
-        sink.sendControl(Wire.eventFrame(.desktop(windows: moved.map(\.id), error: error)))
-        reportInput()
+    func report(error: String? = nil, forceInput: Bool = false) {
+        let stamp = readiness.current
+        advertisedApps = canOpenApps && readiness.ready == stamp
+        sink.sendControl(Wire.eventFrame(.desktop(windows: moved.map(\.id), error: error,
+                                                  canOpenApps: advertisedApps, generation: stamp.generation)))
+        reportInput(force: forceInput)
+    }
+
+    /// Unlike input, opening an app can be available on an empty desktop.
+    var canOpenApps: Bool {
+        readiness.ready != nil && canMove && VirtualDisplay.windowNumberSymbol != nil
+    }
+
+    func refreshApplications() {
+        if advertisedApps != canOpenApps { report() }
     }
 
     private var allowed: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
@@ -98,46 +111,68 @@ final class DesktopWindows {
         return !frame.isEmpty && area.contains(frame) ? frame : nil
     }
 
-    func bring(id: CGWindowID, pid: pid_t) async {
-        guard display.identity.permitsDesktop, CGPreflightScreenCaptureAccess() else { return report(error: "The virtual desktop is unavailable.") }
-        guard AXIsProcessTrusted() else { return report(error: "Allow Accessibility on the Mac to move a window.") }
+    /// A launch has a private result. Only publish the managed window numbers
+    /// to the other viewers, never a selection or its failure.
+    @discardableResult
+    func bring(id: CGWindowID, pid: pid_t, prepared: ApplicationWindow? = nil,
+               permitted: () -> Bool = { true }) async -> Bool {
+        func failure(_ message: String) -> Bool {
+            if prepared == nil { report(error: message) }
+            return false
+        }
+        guard !adjusting, permitted(), display.identity.permitsDesktop, CGPreflightScreenCaptureAccess() else {
+            return failure("The virtual desktop is unavailable.")
+        }
+        guard AXIsProcessTrusted() else { return failure("Allow Accessibility on the Mac to move a window.") }
         guard id != kCGNullWindowID, pid > 0, pid != getpid(),
               let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
               let bundle = app.bundleIdentifier, !Windows.isWeave(bundle: bundle), !Windows.systemBundles.contains(bundle),
               !app.isHidden, !app.isTerminated, let live = Windows.live(id), live.pid == pid, live.layer == 0, live.onScreen,
               live.bounds.width >= Windows.minimumSide, live.bounds.height >= Windows.minimumSide else {
-            return report(error: "Choose a visible application window on this Mac.")
+            return failure("Choose a visible application window on this Mac.")
         }
-        if moved.contains(where: { $0.id == id && $0.pid == pid }) { return report() }
-        guard let element = AX.exactWindow(id, pid: pid), let original = AX.frame(element),
-              AX.settable(element, kAXPositionAttribute), !AX.bool(element, kAXMinimizedAttribute),
-              !AX.bool(element, "AXFullScreen") else {
-            return report(error: "This window couldn't be identified or moved. Choose another window.")
+        if moved.contains(where: { $0.id == id && $0.pid == pid }) {
+            if prepared != nil { return false }
+            report()
+            return true
         }
-        let item = Moved(id: id, pid: pid, element: element, original: original, resizable: AX.settable(element, kAXSizeAttribute))
-        guard let frame = target(item, index: moved.count), !display.bounds.intersects(original) else {
-            return report(error: "This window is already here or won't fit on the desktop.")
+        let item: Moved
+        if let prepared {
+            guard prepared.id == id, prepared.pid == pid, prepared.frame == live.bounds else { return false }
+            item = Moved(id: id, pid: pid, element: prepared.element, original: prepared.frame, resizable: prepared.resizable)
+        } else {
+            guard let element = AX.exactWindow(id, pid: pid), let original = AX.frame(element),
+                  AX.settable(element, kAXPositionAttribute), !AX.bool(element, kAXMinimizedAttribute),
+                  !AX.bool(element, "AXFullScreen") else {
+                return failure("This window couldn't be identified or moved. Choose another window.")
+            }
+            item = Moved(id: id, pid: pid, element: element, original: original, resizable: AX.settable(element, kAXSizeAttribute))
         }
-        guard item.matches, canMove, display.bounds.contains(frame), Stage.claim(id) else {
-            return report(error: "This window is no longer available or belongs to another Block.")
+        guard let frame = target(item, index: moved.count), !display.bounds.intersects(item.original) else {
+            return failure("This window is already here or won't fit on the desktop.")
+        }
+        guard item.matches, canMove, permitted(), display.bounds.contains(frame), Stage.claim(id) else {
+            return failure("This window is no longer available or belongs to another Block.")
         }
         adjusting = true
         defer { adjusting = false }
         moved.append(item)
-        let error = item.move(to: frame) { self.canMove && self.display.bounds.contains(frame) }
+        let error = item.move(to: frame) { permitted() && self.canMove && self.display.bounds.contains(frame) }
         if error == .success || error == .cannotComplete {
             // Some apps acknowledge AX writes before WindowServer has applied them.
             for _ in 0..<25 {
-                guard canMove else { break }
+                guard canMove, permitted() else { break }
                 if let current = Windows.live(id), current.pid == pid, current.onScreen, display.bounds.contains(current.bounds) {
                     tiled = false
-                    return report()
+                    report()
+                    return true
                 }
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
         if returnHome(item) { forget(id) }
-        report(error: "The window didn't move onto the virtual desktop. Check the window on your Mac.")
+        if prepared != nil { report() }
+        return failure("The window didn't move onto the virtual desktop. Check the window on your Mac.")
     }
 
     /// Rearrange only identified, visible windows that still belong to the desktop.

@@ -36,6 +36,11 @@ ticket and hardware-encoded video. This keeps a single pairing, revocation and r
 - Viewing, moving windows and sending input are distinct operations. Viewing needs Screen Recording.
   Moving a window or controlling it also needs Accessibility. Control is opt-in on the viewing device,
   scoped to the chosen window or managed windows on the dedicated display and lost on disconnect.
+- Only on request, a live desktop viewer can ask for a private, short-lived list of eligible,
+  signed Mac apps that are not running. The viewer confirms one choice. The helper accepts a
+  single-use selection, never a path, arguments or a command. It checks the bundle again
+  before opening it and only moves a single identifiable new window. Ambiguity leaves the
+  person to choose the window. There is no automatic retry or persistent index of Mac apps.
 - A second desktop viewer joins the first one's desktop. Closing one view leaves the others alone.
   When the last view ends, the helper returns the windows it moved and releases the display.
   Closing a Block never quits the viewed application.

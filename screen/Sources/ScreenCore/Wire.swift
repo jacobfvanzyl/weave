@@ -69,6 +69,19 @@ public enum Wire {
         }
     }
 
+    /// One viewer's temporary choice. Local paths never cross the pipe.
+    public struct Application: Encodable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let bundleId: String
+
+        public init(id: String, name: String, bundleId: String) {
+            self.id = id
+            self.name = name
+            self.bundleId = bundleId
+        }
+    }
+
     /// EVENT's payload.
     public enum Event: Equatable, Sendable {
         /// The window's title, its size in points, and its display's scale.
@@ -81,7 +94,9 @@ public enum Wire {
         case display(Display)
         /// IDs of the windows currently managed on a dedicated desktop. A failed action
         /// leaves the stream open and explains why it couldn't be carried out.
-        case desktop(windows: [UInt32], error: String? = nil)
+        case desktop(windows: [UInt32], error: String? = nil, canOpenApps: Bool? = nil, generation: UInt32? = nil)
+        case applications(viewer: UInt64, items: [Application], error: String? = nil)
+        case applicationOpened(viewer: UInt64, id: String, error: String? = nil)
         /// Only the controller that made this selection may receive its outcome.
         case keyboard(selection: UInt32, ready: Bool)
         /// `--surfaces`: the Mach service the weave app on this Mac subscribes to for the
@@ -140,9 +155,31 @@ public enum Wire {
         case .keyboard(let selection, let ready):
             struct Keyboard: Encodable { let type = "keyboard"; let selection: UInt32; let ready: Bool }
             return json(Keyboard(selection: selection, ready: ready))
-        case .desktop(let windows, let error):
-            struct Desktop: Encodable { let type = "desktop"; let windows: [UInt32]; let error: String? }
-            return json(Desktop(windows: windows, error: error))
+        case .desktop(let windows, let error, let canOpenApps, let generation):
+            struct Desktop: Encodable {
+                let type = "desktop"
+                let windows: [UInt32]
+                let error: String?
+                let canOpenApps: Bool?
+                let generation: UInt32?
+            }
+            return json(Desktop(windows: windows, error: error, canOpenApps: canOpenApps, generation: generation))
+        case .applications(let viewer, let items, let error):
+            struct Menu: Encodable {
+                let type = "applications"
+                let viewer: UInt64
+                let items: [Application]
+                let error: String?
+            }
+            return json(Menu(viewer: viewer, items: items, error: error))
+        case .applicationOpened(let viewer, let id, let error):
+            struct Opened: Encodable {
+                let type = "applicationOpened"
+                let viewer: UInt64
+                let id: String
+                let error: String?
+            }
+            return json(Opened(viewer: viewer, id: id, error: error))
         case .surfaces(let service, let error):
             struct Surfaces: Encodable { let type = "surfaces"; let service: String?; let error: String? }
             return json(Surfaces(service: service, error: error))
