@@ -32,6 +32,7 @@ use weave_host_protocol::pending::PendingRequest;
 use weave_host_protocol::threads::AttachThreadRequest;
 use weave_host_protocol::threads::GetThreadRequest;
 use weave_host_protocol::threads::JournalPosition;
+use weave_host_protocol::threads::LatestTurn;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::ThreadState;
 use weave_host_protocol::turns::TurnId;
@@ -279,7 +280,15 @@ impl Follower {
                     return Ok(None);
                 }
                 Err(error) if errors::is(&error, errors::THREAD_NOT_OPEN) => {
-                    if let Some(outcome) = self.read_over(&link.connection, out).await? {
+                    let read = async |request: GetThreadRequest| {
+                        let got = link
+                            .connection
+                            .send(request)
+                            .await
+                            .context("reading the thread")?;
+                        Ok(got.latest_turn)
+                    };
+                    if let Some(outcome) = self.read_over(read, out).await? {
                         return Ok(Some(outcome));
                     }
                     if Instant::now() >= until {
@@ -303,7 +312,7 @@ impl Follower {
     /// The turn's end, read without attaching, once it and any continuations are over.
     async fn read_over(
         &mut self,
-        connection: &HostConnection,
+        read: impl AsyncFn(GetThreadRequest) -> anyhow::Result<Option<LatestTurn>>,
         out: &Output,
     ) -> anyhow::Result<Option<Outcome>> {
         if !self.until_ends {
@@ -312,25 +321,30 @@ impl Follower {
         let Some(mut turn) = self.turn.clone() else {
             return Ok(None);
         };
+        // A continuation can be in the journal before the thread accepts attachments.
+        // Until it ends, keep the turn at our last event: reattaching will replay the
+        // interruption and the continuation's start from that same position.
+        let mut continuations = Vec::new();
         loop {
-            let got = connection
-                .send(GetThreadRequest {
-                    thread_id: self.thread_id.clone(),
-                    turn_id: Some(turn.clone()),
-                })
-                .await
-                .context("reading the thread")?;
-            let Some(latest) = got.latest_turn.filter(|latest| latest.state.is_over()) else {
+            let latest = read(GetThreadRequest {
+                thread_id: self.thread_id.clone(),
+                turn_id: Some(turn.clone()),
+            })
+            .await?;
+            let Some(latest) = latest.filter(|latest| latest.state.is_over()) else {
                 return Ok(None);
             };
             match latest.continued_in {
                 Some(next) => {
-                    continued(&turn, &next, out);
-                    self.turn = Some(next.clone());
-                    self.pick = Pick::Turn(next.clone());
+                    continuations.push((turn, next.clone()));
                     turn = next;
                 }
                 None => {
+                    for (previous, next) in continuations {
+                        continued(&previous, &next, out);
+                        self.turn = Some(next.clone());
+                        self.pick = Pick::Turn(next);
+                    }
                     if let Some(message) = latest.message.filter(|_| !out.is_json()) {
                         println!("{message}");
                     }
@@ -732,8 +746,115 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
+    use weave_host_protocol::threads::TurnOrigin;
+    use weave_host_protocol::threads::TurnState;
 
     use super::*;
+
+    /// A follower that saw the first turn start before losing the Host.
+    fn following_first() -> Follower {
+        Follower {
+            thread_id: ThreadId::new("thread"),
+            pick: Pick::Turn("first".to_owned()),
+            print: Print::Turn,
+            until_ends: true,
+            keep_waiting: false,
+            head: 1,
+            caught_up: true,
+            position: JournalPosition {
+                journal: "journal".to_owned(),
+                seq: 1,
+            },
+            interrupted: None,
+            turn: Some("first".to_owned()),
+            started: true,
+            in_turn: true,
+            asks: BTreeMap::new(),
+        }
+    }
+
+    /// The Host has journaled the interruption and continuation before we can attach.
+    fn journal(
+        finished: bool,
+    ) -> impl AsyncFn(GetThreadRequest) -> anyhow::Result<Option<LatestTurn>> {
+        async move |request: GetThreadRequest| {
+            let state = match request.turn_id.as_deref() {
+                Some("first") => TurnState::Interrupted,
+                Some("next") if finished => TurnState::Ended,
+                Some("next") => TurnState::Running,
+                other => panic!("unexpected turn {other:?}"),
+            };
+            let first = state == TurnState::Interrupted;
+            Ok(Some(LatestTurn {
+                turn_id: request.turn_id,
+                state,
+                continues: (!first).then(|| "first".to_owned()),
+                continued_in: first.then(|| "next".to_owned()),
+                prompt: Vec::new(),
+                origin: TurnOrigin::Run {},
+                started_at: 0,
+                running: !state.is_over(),
+                response: (state == TurnState::Ended)
+                    .then(|| PromptResponse::new(StopReason::EndTurn)),
+                error: first.then(errors::interrupted),
+                message: None,
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn reading_a_running_continuation_leaves_the_handoff_to_replay() -> anyhow::Result<()> {
+        let mut follower = following_first();
+        let mut out = Output::new(false);
+        assert!(follower.read_over(journal(false), &out).await?.is_none());
+        assert_eq!(follower.turn().map(String::as_str), Some("first"));
+
+        follower.head = 3;
+        let thread_id = follower.thread_id.clone();
+        let event = |seq, event| {
+            Some(HostEvent::Event(Box::new(ThreadEventNotification {
+                thread_id: thread_id.clone(),
+                seq,
+                at: 0,
+                event,
+            })))
+        };
+        let interrupted = ThreadEvent::TurnEnded {
+            thread_id: thread_id.clone(),
+            response: None,
+            error: Some(errors::interrupted()),
+        };
+        let started = ThreadEvent::TurnStarted {
+            thread_id: thread_id.clone(),
+            prompt: Vec::new(),
+            origin: TurnOrigin::Run {},
+            queued_id: None,
+            turn_id: Some("next".to_owned()),
+            continues: Some("first".to_owned()),
+        };
+        assert!(follower.handle(event(2, interrupted), &mut out)?.is_none());
+        assert!(follower.handle(event(3, started), &mut out)?.is_none());
+        assert_eq!(follower.turn().map(String::as_str), Some("next"));
+        assert!(follower.in_turn);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn reading_a_finished_continuation_ends_without_reattaching() -> anyhow::Result<()> {
+        let mut follower = following_first();
+        let outcome = follower
+            .read_over(journal(true), &Output::new(false))
+            .await?;
+        assert!(matches!(
+            outcome,
+            Some(Outcome::Ended {
+                response: Some(_),
+                error: None
+            })
+        ));
+        assert_eq!(follower.turn().map(String::as_str), Some("next"));
+        Ok(())
+    }
 
     #[test]
     fn a_timeout_is_seconds_or_has_a_unit() {

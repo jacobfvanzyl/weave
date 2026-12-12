@@ -107,9 +107,9 @@ fn a_run_the_host_stops_under_ends_as_its_continuation_does() {
 
     host.restart();
     // The thread continues the turn, and the run prints the continuation's reply.
-    until(&lines, "You said: [weave] The weave Host stopped");
     let (code, stderr) = exited(run);
     assert_eq!(code, Some(0), "{stderr}");
+    until(&lines, "You said: [weave] The weave Host stopped");
     assert!(stderr.contains("lost the weave Host"), "{stderr}");
     assert!(
         stderr.contains("the thread continued it in turn"),
@@ -134,9 +134,9 @@ fn following_a_turn_the_host_stops_under_ends_as_its_continuation_does() {
     until(&lines, "Chunk 2 of 20.");
 
     host.restart();
-    until(&lines, "You said: [weave] The weave Host stopped");
     let (code, stderr) = exited(follower);
     assert_eq!(code, Some(0), "{stderr}");
+    until(&lines, "You said: [weave] The weave Host stopped");
     assert!(
         stderr.contains(&format!("turn {turn} ran; the thread continued it")),
         "{stderr}"
@@ -159,20 +159,27 @@ fn following_a_thread_moves_on_to_its_successor() {
     let named = host.weave(&["threads", "set-successor", &old, &new]);
     assert!(named.status.success(), "{named:?}");
     let mut seen = Vec::new();
-    let event = loop {
+    // From its start, including any agent updates (such as the available commands)
+    // that reached the Host before the first turn began.
+    let mut next_seq = 1;
+    loop {
         let line = lines
             .recv_timeout(Duration::from_secs(20))
             .unwrap_or_else(|_| panic!("nothing of the successor in {seen:?}"));
         let event: ThreadEventNotification = serde_json::from_str(&line).expect("a thread/event");
         if event.thread_id.to_string() == new {
-            break event;
+            assert_eq!(event.seq, next_seq, "{event:?}");
+            if matches!(event.event, ThreadEvent::TurnStarted { .. }) {
+                break;
+            }
+            assert!(
+                matches!(event.event, ThreadEvent::Update { .. }),
+                "{event:?}"
+            );
+            next_seq += 1;
         }
         seen.push(line);
-    };
-    // From its start: its first turn's.
-    assert!(
-        matches!(event.event, ThreadEvent::TurnStarted { .. }),
-        "{event:?}"
-    );
+    }
     let _ = follower.kill();
+    let _ = follower.wait();
 }
