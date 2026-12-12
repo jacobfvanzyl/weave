@@ -28,6 +28,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_client_protocol::Error;
+use futures::FutureExt as _;
 use futures::Sink;
 use futures::SinkExt as _;
 use futures::Stream;
@@ -43,6 +44,7 @@ use tokio::net::unix::OwnedReadHalf;
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
@@ -81,6 +83,26 @@ const CHALLENGE_LIFETIME_MS: Timestamp = 30 * 1000;
 const BUFFER: usize = 16;
 /// How long closing a side waits for what's being written and for the close frame.
 const CLOSE_GRACE: Duration = Duration::from_secs(5);
+
+/// A blocked WebSocket write also blocks that side's heartbeat. Bound it to the
+/// time a silent peer ordinarily gets, or one screen write on a video stream.
+#[derive(Clone, Copy)]
+struct Timing {
+    ping: Duration,
+    write: Duration,
+}
+
+impl Timing {
+    fn new(ping: Duration, stream: CarriedStream) -> Self {
+        let write = match stream {
+            CarriedStream::Screen => Duration::from_secs(5),
+            CarriedStream::Host | CarriedStream::Terminal => {
+                (ping.saturating_mul(2)).max(CLOSE_GRACE)
+            }
+        };
+        Self { ping, write }
+    }
+}
 
 /// The tokens Hosts present to join their ends, and the connections carried now.
 #[derive(Default)]
@@ -262,7 +284,7 @@ pub(crate) async fn device<S>(
         opened,
         Side::websocket(socket),
         end,
-        config.ping_interval,
+        Timing::new(config.ping_interval, request.stream),
     )
     .await;
 }
@@ -399,7 +421,7 @@ pub(crate) async fn local(
         opened,
         Side::lines(reader, writer),
         end,
-        ping_interval,
+        Timing::new(ping_interval, CarriedStream::Host),
     )
     .await;
 }
@@ -518,7 +540,7 @@ async fn carry(
     host: OpenedHost,
     device_end: Side,
     host_end: Side,
-    ping_interval: Duration,
+    timing: Timing,
 ) {
     let number = shared.next_connection.fetch_add(1, Ordering::Relaxed);
     let (closing, closed) = mpsc::unbounded_channel();
@@ -535,14 +557,7 @@ async fn carry(
             closer,
         },
     );
-    splice(
-        device_end,
-        host_end,
-        ping_interval,
-        closed,
-        shared.stop.clone(),
-    )
-    .await;
+    splice(device_end, host_end, timing, closed, shared.stop.clone()).await;
     lock(&shared.carries.live).remove(&number);
     if let Some(device) = &device {
         shared.devices.disconnected(&device.id, number);
@@ -571,7 +586,7 @@ enum Ending {
 async fn splice(
     device: Side,
     host: Side,
-    ping_interval: Duration,
+    timing: Timing,
     mut closed: mpsc::UnboundedReceiver<u16>,
     stop: tokio_util::sync::CancellationToken,
 ) {
@@ -581,28 +596,34 @@ async fn splice(
     let (close_host, host_close) = oneshot::channel();
     let device_pong = Arc::new(AtomicU64::new(now_ms()));
     let host_pong = Arc::new(AtomicU64::new(now_ms()));
-    let device_writer = tokio::spawn(write(
-        device.sink,
-        device_data,
-        device_close,
-        Arc::clone(&device_pong),
-        device.websocket.then_some(ping_interval),
-    ));
-    let host_writer = tokio::spawn(write(
-        host.sink,
-        host_data,
-        host_close,
-        Arc::clone(&host_pong),
-        host.websocket.then_some(ping_interval),
-    ));
+    let mut writers = JoinSet::new();
+    writers.spawn(
+        write(
+            device.sink,
+            device_data,
+            device_close,
+            Arc::clone(&device_pong),
+            device.websocket.then_some(timing),
+        )
+        .map(|()| Ending::Device(Ended::Lost)),
+    );
+    writers.spawn(
+        write(
+            host.sink,
+            host_data,
+            host_close,
+            Arc::clone(&host_pong),
+            host.websocket.then_some(timing),
+        )
+        .map(|()| Ending::Host(Ended::Lost)),
+    );
     let from_device = read(device.frames, to_host, device_pong);
     let from_host = read(host.frames, to_device, host_pong);
-    tokio::pin!(from_device, from_host, device_writer, host_writer);
+    tokio::pin!(from_device, from_host);
     let ending = tokio::select! {
         ended = &mut from_device => Ending::Device(ended),
         ended = &mut from_host => Ending::Host(ended),
-        _ = &mut device_writer => Ending::Device(Ended::Lost),
-        _ = &mut host_writer => Ending::Host(Ended::Lost),
+        Some(done) = writers.join_next() => done.unwrap_or(Ending::Closed(u16::from(CloseCode::Away))),
         code = closed.recv() => Ending::Closed(code.unwrap_or(u16::from(CloseCode::Normal))),
         () = stop.cancelled() => Ending::Closed(u16::from(CloseCode::Away)),
     };
@@ -615,17 +636,10 @@ async fn splice(
     let _ = close_device.send(device_frame);
     let _ = close_host.send(host_frame);
     // What each side sent before the end is written to the other first, unless it takes long.
-    let finishing = async {
-        let _ = (&mut device_writer).await;
-        let _ = (&mut host_writer).await;
-    };
-    if tokio::time::timeout(CLOSE_GRACE * 2, finishing)
-        .await
-        .is_err()
-    {
-        device_writer.abort();
-        host_writer.abort();
-    }
+    // A writer that ended the connection was already joined in select. Wait only
+    // for those still in the set. Dropping it aborts any still blocked at the deadline.
+    let finishing = async { while writers.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(CLOSE_GRACE * 2, finishing).await;
 }
 
 /// The close the other side is told of, for how this one ended: its own code, where it may be
@@ -674,7 +688,7 @@ async fn read(mut frames: Frames, to: mpsc::Sender<Message>, pong: Arc<AtomicU64
     Ended::Lost
 }
 
-/// Write what comes for one side and ping it, every `pings` on a WebSocket, until told how to
+/// Write what comes for one side and ping it, every `timing.ping` on a WebSocket, until told how to
 /// close it: with a frame, after what came before it, or with none when it closed itself.
 /// Ends early when the side stops answering pings or can't be written to.
 async fn write(
@@ -682,9 +696,10 @@ async fn write(
     mut data: mpsc::Receiver<Message>,
     mut close: oneshot::Receiver<Option<CloseFrame>>,
     pong: Arc<AtomicU64>,
-    pings: Option<Duration>,
+    timing: Option<Timing>,
 ) {
-    let interval = pings.unwrap_or(Duration::from_secs(3600));
+    let interval = timing.map_or(Duration::from_secs(3600), |timing| timing.ping);
+    let limit = timing.map(|timing| timing.write);
     let mut ticks = tokio::time::interval_at(tokio::time::Instant::now() + interval, interval);
     let mut pinged_at: Option<Timestamp> = None;
     let closing = loop {
@@ -695,13 +710,13 @@ async fn write(
                     // The other side stopped: wait to be told how to close.
                     break (&mut close).await.ok();
                 };
-                match send(&mut sink, message, &mut close).await {
+                match send(&mut sink, message, &mut close, limit).await {
                     Sent::Done => {}
                     Sent::Failed => return,
                     Sent::Closing(closing) => break closing,
                 }
             }
-            _ = ticks.tick(), if pings.is_some() => {
+            _ = ticks.tick(), if timing.is_some() => {
                 if let Some(sent) = pinged_at
                     && pong.load(Ordering::SeqCst) < sent
                 {
@@ -709,7 +724,7 @@ async fn write(
                     return;
                 }
                 pinged_at = Some(now_ms());
-                match send(&mut sink, Message::Ping(Vec::new().into()), &mut close).await {
+                match send(&mut sink, Message::Ping(Vec::new().into()), &mut close, limit).await {
                     Sent::Done => {}
                     Sent::Failed => return,
                     Sent::Closing(closing) => break closing,
@@ -743,6 +758,7 @@ async fn send(
     sink: &mut FrameSink,
     message: Message,
     close: &mut oneshot::Receiver<Option<CloseFrame>>,
+    limit: Option<Duration>,
 ) -> Sent {
     let sending = sink.send(message);
     tokio::pin!(sending);
@@ -756,5 +772,80 @@ async fn send(
             let _ = tokio::time::timeout(CLOSE_GRACE, &mut sending).await;
             Sent::Closing(closing.ok())
         }
+        _ = tokio::time::sleep(limit.unwrap_or_default()), if limit.is_some() => {
+            tracing::debug!("timed out writing to a carried WebSocket");
+            Sent::Failed
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both readers stay open. A writer alone ends the connection, and the
+    /// other peer must hear why before the Dispatcher forgets the connection.
+    async fn broken_writer(device_fails: bool, stalls: bool) {
+        let (received, mut frames) = mpsc::unbounded_channel();
+        let working = Side {
+            frames: Box::pin(
+                futures::stream::iter([Ok(Message::binary(vec![42]))])
+                    .chain(futures::stream::pending()),
+            ),
+            sink: Box::pin(futures::sink::unfold(received, |out, message| async move {
+                let _ = out.send(message);
+                Ok(out)
+            })),
+            websocket: true,
+        };
+        let broken = Side {
+            frames: Box::pin(futures::stream::pending()),
+            sink: Box::pin(futures::sink::unfold((), move |(), _| async move {
+                if stalls {
+                    std::future::pending::<()>().await;
+                }
+                Err(tungstenite::Error::ConnectionClosed)
+            })),
+            websocket: true,
+        };
+        let (device, host) = if device_fails {
+            (broken, working)
+        } else {
+            (working, broken)
+        };
+        let timing = Timing {
+            ping: Duration::from_secs(60),
+            write: Duration::from_millis(25),
+        };
+        let (_close, closed) = mpsc::unbounded_channel();
+        let splice = splice(
+            device,
+            host,
+            timing,
+            closed,
+            tokio_util::sync::CancellationToken::new(),
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), splice)
+                .await
+                .is_ok()
+        );
+        assert!(matches!(
+            frames.try_recv(),
+            Ok(Message::Close(Some(CloseFrame {
+                code: CloseCode::Away,
+                ..
+            })))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_disconnected_device_writer_is_joined_once() {
+        broken_writer(true, false).await;
+    }
+
+    #[tokio::test]
+    async fn a_stalled_host_write_cannot_stop_the_heartbeat_indefinitely() {
+        broken_writer(false, true).await;
     }
 }
