@@ -1,9 +1,10 @@
 // New Block (WVE-220, WVE-229): what a Block shows, picked from a menu at what opened it. A thread
-// with one of the Host's agents, a terminal, a closed thread to open again, or a thread or
-// terminal in the directory that no Block shows. The arrows move and Return picks, as in any menu.
+// with one of the Host's agents, a terminal, a window of the Host's computer where it shows them
+// (WVE-236), a closed thread to open again, or a thread or terminal in the directory that no Block
+// shows. The arrows move and Return picks, as in any menu.
 import type { ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowTurnBackwardIcon, BubbleChatIcon, ComputerTerminal01Icon, Folder01Icon } from '@hugeicons/core-free-icons';
+import { AppWindowMacIcon, ArrowTurnBackwardIcon, BubbleChatIcon, ComputerTerminal01Icon, Folder01Icon, MonitorDotIcon } from '@hugeicons/core-free-icons';
 import type { AgentChoice, TerminalSummary, ThreadSummary } from '@/app/app-controller';
 import { lastUsedFirst, loadLastChoices } from '@/app/last-choices';
 import { TerminalMark } from '@/components/session/blocks';
@@ -41,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, onNewThread, onNewTerminal, onThread, onTerminal }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, onNewThread, onNewTerminal, onThread, onTerminal, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -58,6 +59,8 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
   onTerminal(terminal: TerminalSummary): void;
+  onWindow?(): void;
+  onDesktop?(): void;
 }) {
   const threadRow = (thread: ThreadSummary, detail = activityOf(thread)): Row =>
     ({ id: `thread-${thread.key}`, icon: BubbleChatIcon, label: thread.title || 'New thread', detail, run: () => onThread(thread) });
@@ -73,7 +76,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
     ...elsewhere.terminals.map(terminalRow),
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
-  const fresh = ordered.length > 0 || canTerminals;
+  const fresh = ordered.length > 0 || canTerminals || onWindow || onDesktop;
   const more = reopen.length > 0 || directory.length > 0;
 
   const item = (row: Row) => (
@@ -105,6 +108,18 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
           <DropdownMenuItem onClick={onNewTerminal}>
             <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={2} className='text-icon-muted' aria-hidden />
             New terminal
+          </DropdownMenuItem>
+        )}
+        {onDesktop && (
+          <DropdownMenuItem onClick={onDesktop}>
+            <HugeiconsIcon icon={MonitorDotIcon} strokeWidth={1.8} className='text-icon-muted' aria-hidden />
+            Virtual Desktop
+          </DropdownMenuItem>
+        )}
+        {onWindow && (
+          <DropdownMenuItem onClick={onWindow}>
+            <HugeiconsIcon icon={AppWindowMacIcon} strokeWidth={1.8} className='text-icon-muted' aria-hidden />
+            Window…
           </DropdownMenuItem>
         )}
         {fresh && more && <DropdownMenuSeparator />}

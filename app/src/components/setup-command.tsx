@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 /** Only fixed setup commands go on the clipboard. A link or an offer contains a one-time code. */
-type Command = 'weave pair' | 'weave dispatcher status' | 'weave daemon status' | 'weave hosts add';
+type Command = 'weave pair' | 'weave dispatcher status' | 'weave daemon status' | 'weave hosts add' | 'weave screens permissions --request';
 
 export function SetupCommand({ command }: { command: Command }) {
   const [result, setResult] = useState<'copied' | 'failed'>();

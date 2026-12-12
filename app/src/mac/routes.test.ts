@@ -114,6 +114,14 @@ describe("the Mac's routes", () => {
     await expect(refusing.terminalStream?.({ hostId: 'h-mac', local: true })).rejects.toMatchObject({ kind: 'connection', message: "The app isn't listening." });
   });
 
+  it("ask the core where a window's stream is, the same way (WVE-236)", async () => {
+    const { core, calls } = fakeCore({ screen_stream: () => 'ws://127.0.0.1:4000/screen' });
+    const routes = macRoutes(core);
+    expect(await routes.screenStream?.({ hostId: 'h-mac', local: true })).toBe('ws://127.0.0.1:4000/screen');
+    expect(await routes.screenStream?.({ hostId: 'h-lab', local: false })).toBe('ws://127.0.0.1:4000/screen');
+    expect(calls.map(({ command, args }) => [command, args])).toEqual([['screen_stream', { host: null }], ['screen_stream', { host: 'h-lab' }]]);
+  });
+
   it("find this Mac's Host, if one answers", async () => {
     expect(await macRoutes(fakeCore({ local_host: () => ({ hostId: 'h-mac' }) }).core).local?.find()).toBe('h-mac');
     expect(await macRoutes(fakeCore({ local_host: () => null }).core).local?.find()).toBeUndefined();

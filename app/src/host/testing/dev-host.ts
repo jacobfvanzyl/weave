@@ -11,7 +11,7 @@
 //
 //   (cd .. && cargo build -p weave-cli -p weave-fake-agent -p weave-holder)
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Connector } from '../connection';
@@ -19,11 +19,14 @@ import type { Connector } from '../connection';
 const repository = resolve(import.meta.dirname, '../../../..');
 export const weave = join(repository, 'target/debug/weave');
 const fakeAgent = join(repository, 'target/debug/weave-fake-agent');
+const fakeScreen = join(repository, 'target/debug/weave-fake-screen');
 
 /** Whether the debug binaries are there; the integration tests skip without them. */
 export const devHostAvailable = () => existsSync(weave) && existsSync(fakeAgent);
 /** Whether the dev Host has terminals: the debug holder is beside `weave`. */
 export const devHostHasTerminals = () => devHostAvailable() && existsSync(join(repository, 'target/debug/weave-holder'));
+
+export const devHostHasScreens = () => devHostAvailable() && existsSync(fakeScreen);
 
 export type DevHost = {
   /** Its directory (`WEAVE_DAEMON_DIR`). */
@@ -58,7 +61,7 @@ export const until = async (ready: () => boolean | Promise<boolean>, what: strin
   }
 };
 
-export async function startDevHost(): Promise<DevHost> {
+export async function startDevHost({ screens = false } = {}): Promise<DevHost> {
   // Its sockets, a holder's among them, need a short path: macOS allows 104 bytes, and its
   // per-user temporary directory takes half of them.
   const root = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'weave-host-'));
@@ -84,8 +87,15 @@ export async function startDevHost(): Promise<DevHost> {
   ].join('\n'));
   const daemon = join(root, 'daemon');
   const socket = join(daemon, 'daemon.sock');
+  const fixture = join(root, 'screen');
+  if (screens) await mkdir(fixture);
   const spawn = () => Bun.spawn([weave, 'daemon', 'run', '--config', config], {
-    env: { ...process.env, WEAVE_DAEMON_DIR: daemon, WEAVE_FAKE_AGENT_STATE: join(root, 'fake-agent.json') },
+    env: {
+      ...process.env, WEAVE_DAEMON_DIR: daemon, WEAVE_FAKE_AGENT_STATE: join(root, 'fake-agent.json'),
+      // Never start an installed screen helper or inherit another test's fixture.
+      WEAVE_SCREEN_HELPER: screens ? fakeScreen : join(root, 'no-screen-helper'),
+      WEAVE_FAKE_SCREEN_DIR: fixture,
+    },
     stdout: 'ignore',
     stderr: 'ignore',
   });

@@ -10,6 +10,7 @@ import { DispatcherConnection, type DispatcherNotification } from '@/host/dispat
 import type { DispatcherHello } from '@/host/protocol';
 import type { Routes } from '@/host/routes';
 import type { DispatcherRecord, PairingStorage } from '@/host/storage';
+import type { LayerEvent, LayerPlace, ScreenLayers } from '@/screen/layer';
 
 /** Whether the page runs in the app's shell, whose core opens its connections: on the Mac, the iPad or the iPhone. */
 export const inShell = () => isTauri();
@@ -39,13 +40,50 @@ export const failed = (error: unknown): ConnectError => isFailure(error)
 /** How the page reaches the core; tests stand in for it. */
 export type Core = {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
-  channel(): Channel<Incoming>;
+  channel<T = Incoming>(): Channel<T>;
 };
 
 export const tauriCore: Core = {
   invoke: (command, args) => invoke(command, args),
-  channel: () => new Channel<Incoming>(),
+  channel: <T = Incoming>() => new Channel<T>(),
 };
+
+/**
+ * The core's layers (WVE-236, the local path): a window of this Mac's own Host drawn over the page
+ * from its surfaces (`src-tauri/src/layers.rs`). Placing sends the latest place, one at a time;
+ * closing stops the surfaces.
+ */
+export const macLayers = (core: Core): ScreenLayers => ({
+  open: async (service, events) => {
+    const channel = core.channel<LayerEvent>();
+    let closed = false;
+    channel.onmessage = (event) => { if (!closed) events(event); };
+    const id = await core.invoke<number>('screen_layer_open', { service, channel });
+    let sending = false;
+    let waiting: LayerPlace | undefined;
+    const send = async () => {
+      sending = true;
+      while (waiting && !closed) {
+        const place = waiting;
+        waiting = undefined;
+        await core.invoke('screen_layer_place', { id, place }).catch(() => {});
+      }
+      sending = false;
+    };
+    return {
+      place(place) {
+        if (closed) return;
+        waiting = place;
+        if (!sending) void send();
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        void core.invoke('screen_layer_close', { id }).catch(() => {});
+      },
+    };
+  },
+});
 
 /**
  * A connection the core opens with `open`, which gives its id, relayed to the page. Messages the
@@ -107,8 +145,11 @@ export const relayed = (core: Core, open: (channel: Channel<Incoming>) => Promis
 
 type Opened = { id: number; hello: DispatcherHello };
 
-/** The core's routes: this Mac's Host over its socket, everything else through the Dispatcher. */
-export const macRoutes = (core: Core = tauriCore): Routes => {
+/**
+ * The core's routes: this Mac's Host over its socket, everything else through the Dispatcher. The
+ * Mac's core draws its own Host's windows in layers (`layers`); the iPad's and iPhone's don't.
+ */
+export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers?: boolean } = {}): Routes => {
   const api = (open: (channel: Channel<Incoming>) => Promise<Opened>, options: {
     client: Parameters<Routes['dispatcher']>[0]['client'];
     onClosed(close: { code?: number; reason?: string }): void;
@@ -147,6 +188,11 @@ export const macRoutes = (core: Core = tauriCore): Routes => {
     terminalStream: ({ hostId, local }) => core.invoke<string>('terminal_stream', { host: local ? null : hostId }).catch((error) => {
       throw failed(error);
     }),
+    // A window's stream (WVE-236) goes the same way.
+    screenStream: ({ hostId, local }) => core.invoke<string>('screen_stream', { host: local ? null : hostId }).catch((error) => {
+      throw failed(error);
+    }),
+    ...(layers ? { screenLayers: macLayers(core) } : {}),
   };
 };
 

@@ -1,0 +1,279 @@
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useMockController } from '@/app/use-mock-controller';
+import { AppShell } from '@/components/app-shell';
+import { WindowPicker } from '@/components/session/window-picker';
+import type { BlockContext } from '@/components/session/blocks';
+import { screenBlockType } from '@/components/session/screen-block';
+import { ScreenError } from '@/screen/screens';
+import { screenSocket } from '@/screen/testing';
+import type { ScreenLayers } from '@/screen/layer';
+import { desktopBlock, screenBlock } from '@/session/blocks';
+
+function MockApp({ scenario }: { scenario: 'screens' | 'session' | 'desktop' }) {
+  return <AppShell controller={useMockController(scenario)} />;
+}
+
+// The test environment has no WebCodecs: this web view "decodes" both, so the Blocks go on to attach.
+const had = (globalThis as { VideoDecoder?: unknown }).VideoDecoder;
+beforeAll(() => {
+  (globalThis as { VideoDecoder?: unknown }).VideoDecoder = class {
+    static isConfigSupported = async () => ({ supported: true });
+  };
+});
+afterAll(() => {
+  (globalThis as { VideoDecoder?: unknown }).VideoDecoder = had;
+});
+beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.dataset.deviceIdiom = 'pad';
+});
+
+const newBlock = () => screen.findByRole('menu', { name: 'New Block' });
+
+describe('a dedicated desktop', () => {
+  it('waits for a private control grant, separates text from Return and never takes back a transferred grant', async () => {
+    const user = userEvent.setup();
+    const { host, connect } = screenSocket();
+    const layers: ScreenLayers = {
+      async open(_service, events) {
+        events({ type: 'picture', width: 1280, height: 800 });
+        return { close: vi.fn(), place: vi.fn() };
+      },
+    };
+    const attachScreen = vi.fn(async () => ({ url: 'ws://screen.invalid', ticket: 'test', layers }));
+    const context = {
+      controller: {
+        model: { hosts: [{ id: 'h', name: 'mac', status: 'connected', canScreens: true, canScreenDesktop: true, canScreenInput: true }] },
+        actions: { attachScreen, connectScreen: connect },
+      },
+      session: { hostId: 'h' },
+      viewing: true,
+    } as unknown as BlockContext;
+    const Body = screenBlockType.Body;
+    render(<><Body block={desktopBlock()} context={context} /><button>Elsewhere</button></>);
+    await waitFor(() => expect(attachScreen).toHaveBeenCalled());
+    act(() => {
+      host.open();
+      host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+      host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
+      host.say({ desktop: { windows: [1] } });
+      host.say({ input: { available: true } });
+    });
+    expect(screen.getByText('Waiting for the Virtual Desktop…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Control' })).toBeDisabled();
+    act(() => host.say({ surfaces: { service: 'opaque' } }));
+    const control = screen.getByRole('button', { name: 'Control' });
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(host.said()).toHaveLength(1);
+    await user.click(control);
+    expect(host.said().at(-1)).toEqual({ focus: { focused: true } });
+    expect(screen.queryByRole('application')).toBeNull();
+    act(() => host.say({ control: { focused: true } }));
+    expect(screen.getByRole('application')).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Type text' }));
+    const field = screen.getByRole('textbox', { name: 'Text to type on the Mac' });
+    await user.type(field, 'Ås 𐍈');
+    expect(screen.getByRole('button', { name: 'Press Return on the Mac' })).toBeDisabled();
+    expect(host.said()).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Type' }));
+    expect(host.said().at(-1)).toEqual({ text: { text: 'Ås 𐍈' } });
+    await user.click(screen.getByRole('button', { name: 'Press Return on the Mac' }));
+    expect(host.said().at(-1)).toEqual({ key: { action: 'press', code: 'Enter' } });
+    await user.type(field, 'discard this unsent draft');
+    act(() => host.say({ control: { focused: false } }));
+    expect(screen.queryByText('Control on')).toBeNull();
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText(/Control was released/)).toBeInTheDocument();
+    act(() => host.say({ control: { focused: true } }));
+    expect(screen.queryByRole('application')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Control' }));
+    act(() => host.say({ control: { focused: true } }));
+    await user.keyboard('{Escape}');
+    expect(host.said().at(-1)).toEqual({ focus: { focused: false } });
+    expect(screen.getByRole('button', { name: 'Control' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Control' }));
+    act(() => host.say({ control: { focused: true } }));
+    await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
+    expect(screen.queryByRole('application')).toBeNull();
+    expect(host.said().at(-1)).toEqual({ focus: { focused: false } });
+  });
+
+  it('requires a local choice after restore and can bring and return windows without granting control', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='desktop' />);
+    const desktop = within(screen.getByRole('group', { name: 'Block, Virtual Desktop' }));
+    expect(desktop.queryByRole('button', { name: 'Bring a window here' })).not.toBeInTheDocument();
+    await user.click(desktop.getByRole('button', { name: 'Open desktop' }));
+    expect(await desktop.findByText('View only')).toBeInTheDocument();
+    await user.click(await desktop.findByRole('button', { name: 'Bring a window here' }));
+    const windows = await screen.findByRole('dialog', { name: 'Bring a window here' });
+    await user.click(await within(windows).findByRole('option', { name: /Calculator/ }));
+    expect(await desktop.findByText('1 window')).toBeInTheDocument();
+    expect(desktop.getByRole('button', { name: 'Control' })).toHaveAttribute('aria-pressed', 'false');
+    await user.click(desktop.getByRole('button', { name: 'Bring a window here' }));
+    expect(await screen.findByRole('option', { name: /Notes/ })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Calculator/ })).not.toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await user.click(desktop.getByRole('button', { name: 'Restore windows' }));
+    expect(desktop.queryByRole('button', { name: 'Restore windows' })).toBeNull();
+    await user.click(desktop.getByRole('button', { name: 'Disconnect screen' }));
+    expect(desktop.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+    expect(desktop.queryByRole('button', { name: 'Control' })).toBeNull();
+  });
+});
+
+describe('a window’s Block (WVE-236)', () => {
+  it('is named by the window’s app and title, and says why it can’t show it', async () => {
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    const safari = within(session).getByRole('group', { name: 'Block, Safari — weave — docs' });
+    const user = userEvent.setup();
+    expect(within(safari).queryByRole('button', { name: 'Disconnect screen' })).not.toBeInTheDocument();
+    await user.click(within(safari).getByRole('button', { name: 'View window' }));
+    expect(await within(safari).findByText(/Connecting to mac/)).toBeInTheDocument();
+    const notes = within(session).getByRole('group', { name: 'Block, Notes — Shopping' });
+    await user.click(within(notes).getByRole('button', { name: 'View window' }));
+    expect(await within(notes).findByText(/allow weave in System Settings, Privacy & Security, Screen & System Audio Recording/)).toBeInTheDocument();
+    expect(within(notes).getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    // Its id gone and no window alike: it closed, and another can be picked, or the Block closed.
+    const gone = within(session).getByRole('group', { name: 'Block, Preview — Old window' });
+    await user.click(within(gone).getByRole('button', { name: 'View window' }));
+    expect(await within(gone).findByText('Window closed')).toBeInTheDocument();
+    expect(within(gone).getByRole('button', { name: 'Pick another window' })).toBeInTheDocument();
+    expect(within(gone).getByRole('button', { name: 'Disconnect screen' })).toBeInTheDocument();
+  });
+
+  it('picks another window in place of one that closed', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    const gone = within(session).getByRole('group', { name: 'Block, Preview — Old window' });
+    await user.click(await within(gone).findByRole('button', { name: 'Pick another window' }));
+    const windows = await screen.findByRole('dialog', { name: 'Choose a window' });
+    await user.type(within(windows).getByRole('combobox'), 'calc');
+    expect(within(windows).getByRole('option')).toHaveTextContent('Calculator');
+    await user.keyboard('{Enter}');
+    await waitFor(() => expect(within(session).getByRole('group', { name: 'Block, Calculator' })).toBeInTheDocument());
+    expect(within(session).queryByRole('group', { name: 'Block, Preview — Old window' })).not.toBeInTheDocument();
+  });
+
+  it('is offered by New Block on a Host that shows its windows: on screen first, then hidden', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    await user.click(within(session).getByRole('button', { name: 'Split Safari — weave — docs right' }));
+    const menu = await newBlock();
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New thread', 'New terminal', 'Virtual Desktop', 'Window…', 'Reopen thread', 'From this directory']);
+    const trigger = within(menu).getByRole('menuitem', { name: 'Window…' });
+    await user.hover(trigger);
+    expect(screen.queryByRole('dialog', { name: 'Choose a window' })).toBeNull();
+    await user.click(trigger);
+    const windows = within(await screen.findByRole('dialog', { name: 'Choose a window' }));
+    const options = await windows.findAllByRole('option');
+    expect(options).toHaveLength(3);
+    expect(options[0]).toHaveTextContent('Safari');
+    expect(options[1]).toHaveTextContent('Notes');
+    expect(options[2]).toHaveTextContent(/Calculator.*Hidden/);
+    await user.type(windows.getByRole('combobox'), 'shopping{Enter}');
+    await waitFor(() => expect(within(session).getAllByRole('group', { name: 'Block, Notes — Shopping' })).toHaveLength(2));
+  });
+
+  it('isn’t offered on a Host that doesn’t show its windows', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='session' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
+    expect(within(await newBlock()).queryByRole('menuitem', { name: 'Window…' })).not.toBeInTheDocument();
+  });
+
+  it('has the measurements behind a switch in its menu, off by default', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    const safari = within(session).getByRole('group', { name: 'Block, Safari — weave — docs' });
+    await user.click(within(safari).getByRole('button', { name: /actions|menu/i }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Show measurements' }));
+    expect(localStorage.getItem('weave.screenStats')).toBe('1');
+  });
+});
+
+describe('a window on a display of its own (WVE-236)', () => {
+  const menuOf = async (user: ReturnType<typeof userEvent.setup>, block: HTMLElement) => {
+    await user.click(within(block).getByRole('button', { name: /actions/i }));
+    return screen.findByRole('menu');
+  };
+
+  it('is asked for from the Block’s menu, and the menu then offers to move it back', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    const safari = within(session).getByRole('group', { name: 'Block, Safari — weave — docs' });
+    await user.click(within(await menuOf(user, safari)).getByRole('menuitem', { name: 'Move to a display of its own' }));
+    await waitFor(async () => expect(within(await menuOf(user, safari)).getByRole('menuitem', { name: "Move back to the Mac's screen" })).toBeInTheDocument());
+    await user.keyboard('{Escape}');
+  });
+
+  it('isn’t offered on a Host that doesn’t give one', () => {
+    const block = screenBlock({ id: 101, pid: 501, title: 'Docs', app: 'Safari' });
+    const context = (canScreenDisplays: boolean) => ({
+      controller: { model: { hosts: [{ id: 'mac', name: 'mac', status: 'connected', canScreens: true, ...(canScreenDisplays ? { canScreenDisplays } : {}) }] } },
+      session: { hostId: 'mac' },
+      onProps() {},
+    }) as unknown as BlockContext;
+    const titles = (can: boolean) => (screenBlockType.actions?.(block, context(can)) ?? []).map(({ title }) => title);
+    expect(titles(false)).toEqual(['Show measurements']);
+    expect(titles(true)).toEqual(['Move to a display of its own', 'Show measurements']);
+  });
+
+  it('is marked beside the Block’s name while the window is there, and says why when the Host kept it where it was', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='screens' />);
+    const session = screen.getByRole('region', { name: 'Session weave' });
+    await user.click(within(session).getByRole('tab', { name: 'Calculator' }));
+    const calculator = await within(session).findByRole('group', { name: 'Block, Calculator' });
+    // On a touch screen the rail is a strip until it's tapped.
+    const strip = within(calculator).queryByRole('button', { name: 'Calculator controls' });
+    if (strip) await user.click(strip);
+    await user.click(within(calculator).getByRole('button', { name: 'View window' }));
+    expect(await within(calculator).findByRole('img', { name: 'On a virtual display' })).toBeInTheDocument();
+    expect(within(calculator).queryByText(/Kept on the Mac's screen/)).not.toBeInTheDocument();
+
+    const terminal = within(session).getByRole('group', { name: 'Block, Terminal — zsh' });
+    await user.click(within(terminal).getByRole('button', { name: 'View window' }));
+    const note = await within(terminal).findByText(/weave may not move windows/);
+    expect(within(terminal).queryByRole('img', { name: /display of its own/ })).not.toBeInTheDocument();
+    await user.click(within(note.closest('[role=status]') as HTMLElement).getByRole('button', { name: 'Dismiss' }));
+    expect(within(terminal).queryByText(/weave may not move windows/)).not.toBeInTheDocument();
+  });
+});
+
+describe('the windows to pick from', () => {
+  it('offers local permission help and retries on demand without picking for the person', async () => {
+    const user = userEvent.setup();
+    const choose = vi.fn();
+    const load = vi.fn()
+      .mockRejectedValueOnce(new ScreenError('permission', 'Allow recording on the Mac.'))
+      .mockResolvedValue([{ id: 31, app: 'Notes', pid: 5, title: 'Example', width: 860, height: 720, onScreen: true }]);
+    render(<WindowPicker host='mac' load={load} onPick={choose} onClose={vi.fn()} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Allow recording on the Mac.');
+    expect(screen.getByText(/weave screens permissions/)).toBeInTheDocument();
+    expect(screen.queryByRole('listbox')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Refresh windows' }));
+    expect(await screen.findByRole('option')).toHaveTextContent('Notes');
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it('only offers visible, unmanaged windows for a move', async () => {
+    const load = vi.fn().mockResolvedValue([
+      { id: 31, app: 'Notes', pid: 5, title: 'Other display', onScreen: false },
+      { id: 32, app: 'Maps', pid: 6, title: 'Already here', onScreen: true },
+    ]);
+    render(<WindowPicker host='mac' load={load} managed={[32]} onPick={vi.fn()} onClose={vi.fn()} />);
+    expect(await screen.findByText(/No other visible windows/)).toBeInTheDocument();
+    expect(screen.getByRole('combobox')).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('listbox')).toBeNull();
+  });
+});

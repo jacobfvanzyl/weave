@@ -2,10 +2,12 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript, createReviewTranscript } from '@/chat/acp-showcase';
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { promptBlocks } from '@/chat/prompt-blocks';
-import type { McpServerStatus, SessionLayout } from '@/host/protocol';
-import { terminalBlock, threadBlock } from '@/session/blocks';
+import type { McpServerStatus, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
+import { ScreenError } from '@/screen/screens';
+import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
 import { LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
 import { sessionOfThread } from '@/session/sessions';
+import type { StreamSocket } from '@/terminal/web/stream';
 import {
   type AgentChoice,
   type AppController,
@@ -36,9 +38,10 @@ import { ThreadReadState } from './thread-read-state';
  * with the Dispatcher; `empty`, a Dispatcher no Host has joined; `unreachable`, a Host the
  * Dispatcher can't reach; `offline`, the Dispatcher itself out of reach, with the Hosts it last
  * listed; `session`, a Session someone arranged: two tabs, threads and terminals split, stacked
- * and floating, and a Block of a type the app doesn't have.
+ * and floating, and a Block of a type the app doesn't have; `screens`, a Session of windows'
+ * Blocks (WVE-236), one in each way one can't be shown, on a Host that shows its windows.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'screens', 'desktop'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -84,6 +87,7 @@ const hosts = (now: number, scenario: MockScenario): HostSummary[] => {
       canListBases: true,
       canTerminals: true,
       canEndSessions: true,
+      ...(scenario === 'screens' || scenario === 'desktop' ? { canScreens: true, canScreenDesktop: true, canScreenDisplays: true, canScreenInput: true } : {}),
     },
     {
       id: SERVER,
@@ -454,6 +458,143 @@ const arranged = (): SessionLayout => tidy({
   ],
 });
 
+/** The `screens` scenario's windows: what the mock attaches to each says how its Block stands. */
+const VIRTUAL_DESKTOP: ScreenWindow = { id: 0, title: '', app: 'Virtual Desktop', pid: 0, width: 1280, height: 800, scale: 2, onScreen: false };
+const WINDOWS: ScreenWindow[] = [
+  { id: 101, title: 'weave — docs', app: 'Safari', bundleId: 'com.apple.Safari', pid: 501, width: 1280, height: 800, scale: 2, onScreen: true },
+  { id: 102, title: 'Shopping', app: 'Notes', bundleId: 'com.apple.Notes', pid: 502, width: 800, height: 600, scale: 2, onScreen: true },
+  { id: 103, title: '', app: 'Calculator', bundleId: 'com.apple.calculator', pid: 503, width: 230, height: 400, scale: 2, onScreen: false },
+];
+/** Ids the mock's Host has no window for any more, of windows not listed again. */
+const GONE_WINDOW = 199;
+
+/** A window the mock's Host keeps on its own screen when asked for a display of its own, as without Accessibility. */
+const KEPT_WINDOW: ScreenWindow = { id: 104, title: 'zsh', app: 'Terminal', bundleId: 'com.apple.Terminal', pid: 504, width: 720, height: 480, scale: 2, onScreen: true };
+
+/** Where each window asked onto a display of its own is, as the mock's Host says. */
+const MOCK_DISPLAYS: Record<number, ScreenDisplay> = {
+  [WINDOWS[2].id]: { virtual: true, id: 7, width: 1600, height: 1260, scale: 2, windowWidth: 800, windowHeight: 600, fitted: true },
+  [KEPT_WINDOW.id]: { virtual: false, reason: 'weave may not move windows: allow it in System Settings, Privacy & Security, Accessibility.' },
+};
+
+/** The desktop fixture sends a synthetic keyframe. The window fixtures exercise notices. */
+function scriptedScreen(url: string): StreamSocket {
+  const id = Number(url.split('/').pop());
+  const window = [...WINDOWS, KEPT_WINDOW, VIRTUAL_DESKTOP].find((listed) => listed.id === id);
+  let state = 0;
+  let desktop: number[] = [];
+  let typed = '';
+  let controlling = false;
+  let generation = 0;
+  let size = { width: 1280, height: 800 };
+  const fit = (requested: { width: number; height: number }) => {
+    const ratio = Math.min(2, 1600 / Math.max(requested.width, requested.height), Math.sqrt(1_440_000 / (requested.width * requested.height)));
+    const even = (px: number) => Math.max(160, Math.round(px * ratio / 2) * 2);
+    return { width: even(requested.width), height: even(requested.height) };
+  };
+  const placed = () => socket.onmessage?.({ data: JSON.stringify({ display: { virtual: true, id: 7, ...size, scale: 2, fitted: true } }) });
+  const paint = () => {
+    if (typeof VideoEncoder !== 'function') return;
+    const current = ++generation;
+    const windows = desktop.flatMap((id) => WINDOWS.filter((win) => id === win.id));
+    void import('@/screen/demo-frame').then(({ demoFrame }) => demoFrame(windows, typed, size, (data) => {
+      if (current === generation && state === 1) socket.onmessage?.({ data });
+    })).catch(() => {
+      if (current === generation && state === 1) socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop, error: 'This web view can’t encode the simulated desktop.' } }) });
+    });
+  };
+  const report = () => {
+    if (controlling) socket.onmessage?.({ data: JSON.stringify({ control: { focused: false } }) });
+    controlling = false;
+    paint();
+    socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop } }) });
+    socket.onmessage?.({ data: JSON.stringify({ input: desktop.length ? { available: true } : { available: false, reason: 'Bring a window here to control it.' } }) });
+  };
+  const socket: StreamSocket = {
+    binaryType: 'arraybuffer',
+    get readyState() { return state; },
+    bufferedAmount: 0,
+    send(data) {
+      if (typeof data !== 'string' || id !== 0) return;
+      const request = JSON.parse(data);
+      if (request.size) size = fit(request.size);
+      if (request.resize) {
+        const next = fit(request.resize);
+        if (size.width === next.width && size.height === next.height) return;
+        size = next;
+        placed();
+        report();
+      } else if (request.bring && WINDOWS.some((window) => window.id === request.bring.window && window.pid === request.bring.pid)) {
+        typed = '';
+        desktop = [...new Set([...desktop, request.bring.window])];
+        report();
+      } else if (request.restore) {
+        typed = '';
+        desktop = [];
+        report();
+      } else if (request.focus) {
+        controlling = Boolean(request.focus.focused && desktop.length);
+        if (request.focus.focused) socket.onmessage?.({ data: JSON.stringify({ control: { focused: controlling } }) });
+      } else if (request.keyframe) {
+        paint();
+      } else if (controlling && request.text) {
+        typed = (typed + request.text.text).slice(-32);
+        paint();
+      }
+    },
+    close() { state = 3; },
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+  };
+  setTimeout(() => {
+    if (state !== 0 || !window) return;
+    state = 1;
+    socket.onopen?.({});
+    socket.onmessage?.({ data: JSON.stringify({ window, codec: id === 0 ? 'h264' : 'hevc' }) });
+    if (id === 0) {
+      placed();
+      report();
+    }
+    const display = MOCK_DISPLAYS[id];
+    if (display) socket.onmessage?.({ data: JSON.stringify({ display }) });
+  }, 0);
+  return socket;
+}
+
+const screensLayout = (): SessionLayout => tidy({
+  version: LAYOUT_VERSION,
+  tabs: [{
+    id: 'tab-windows',
+    root: {
+      kind: 'row',
+      children: [
+        { kind: 'block', ...screenBlock(WINDOWS[0], 'b-safari') },
+        {
+          kind: 'column',
+          children: [
+            { kind: 'block', ...screenBlock(WINDOWS[1], 'b-notes') },
+            { kind: 'block', ...screenBlock({ id: GONE_WINDOW, pid: 505, title: 'Old window', app: 'Preview' }, 'b-gone') },
+          ],
+        },
+      ],
+    },
+  }, {
+    // Windows asked onto displays of their own: one there, one the Host kept where it was.
+    id: 'tab-displays',
+    root: {
+      kind: 'row',
+      children: [
+        { kind: 'block', ...ownDisplay(screenBlock(WINDOWS[2], 'b-calculator')) },
+        { kind: 'block', ...ownDisplay(screenBlock(KEPT_WINDOW, 'b-terminal')) },
+      ],
+    },
+  }],
+});
+
+const ownDisplay = (block: ReturnType<typeof screenBlock>) => ({ ...block, props: { ...block.props, ownDisplay: true } });
+
 /** The `markdown` scenario's thread, which shows the fake agent's rich Markdown reply. */
 const MARKDOWN = 'rich-markdown';
 const REVIEW = 'recent-threads';
@@ -535,7 +676,7 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
         ? threadKey(MAC, MARKDOWN)
         : scenario === 'terminals'
           ? threadKey(MAC, 'steer-tui')
-          : scenario === 'session'
+          : scenario === 'session' || scenario === 'screens' || scenario === 'desktop'
             ? threadKey(MAC, 'protocol-spec')
             : undefined;
   const selected = list.find(({ key }) => key === selectedKey);
@@ -557,8 +698,14 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
       canManageProjects: true,
     },
     ...(selected ? { sessionKey: sessionOfThread(selected) } : {}),
-    layouts: scenario === 'session' ? { [main]: arranged() } : {},
-    saved: scenario === 'session' ? [main] : [],
+    layouts: scenario === 'session' ? { [main]: arranged() } : scenario === 'screens' ? { [main]: screensLayout() }
+      : scenario === 'desktop' ? { [main]: tidy({ version: LAYOUT_VERSION, tabs: [{
+        id: 'desk-tab', root: { kind: 'row', children: [
+          { kind: 'block', ...threadBlock('protocol-spec', 'spec') },
+          { kind: 'block', ...desktopBlock('desktop') },
+        ] },
+      }] }) } : {},
+    saved: scenario === 'session' || scenario === 'screens' || scenario === 'desktop' ? [main] : [],
     shown: selectedKey ? [selectedKey] : [],
     transcripts: {},
     queued: scenario === 'running' ? { [threadKey(MAC, 'protocol-spec')]: [{ id: 'q1', text: 'Then regenerate the fixtures.' }] } : {},
@@ -1314,6 +1461,23 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       async attachTerminal() {
         throw new Error('The mock has no Host to stream terminals from.');
       },
+      // The desktop fixture includes a visible Calculator for the simulated stream.
+      // In the windows fixture it stands for a hidden window.
+      async listScreens(hostId) {
+        if (!state.current.model.hosts.find(({ id }) => id === hostId)?.canScreens) throw new ScreenError('unavailable', 'This Host shows no windows.');
+        return scenario === 'desktop' ? WINDOWS.map((window) => ({ ...window, onScreen: true })) : WINDOWS;
+      },
+      async screenPermissions() { return { screenRecording: true, accessibility: true }; },
+      attachScreen(_hostId, window) {
+        if (window === WINDOWS[0].id) return new Promise(() => {});
+        if (window === WINDOWS[1].id) {
+          return Promise.reject(new ScreenError('permission', "The Host's computer doesn't let weave record its screen: allow weave in System Settings, Privacy & Security, Screen & System Audio Recording"));
+        }
+        if (window === GONE_WINDOW) return Promise.reject(new ScreenError('unknownWindow', `The Host's computer has no window ${window}`));
+        if (window === 0 || window === WINDOWS[2].id || window === KEPT_WINDOW.id) return Promise.resolve({ url: `mock://window/${window}`, ticket: `mock-${window}` });
+        return Promise.reject(new ScreenError('other', 'The mock has no Host to stream windows from.'));
+      },
+      connectScreen: (url) => scriptedScreen(url),
     };
     // The actions read the latest state through refs, so they never change.
   }, []);

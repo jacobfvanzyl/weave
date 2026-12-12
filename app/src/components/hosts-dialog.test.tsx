@@ -35,6 +35,34 @@ describe('HostsDialog', () => {
     expect(screen.getByRole('button', { name: 'Pair again' })).toBeInTheDocument();
   });
 
+  it('checks only the requested Mac without listing windows or asking for access remotely', async () => {
+    const user = userEvent.setup();
+    const app = controller([
+      { id: 'h1', name: 'mac', status: 'connected', canScreens: true, canScreenDesktop: true },
+      { id: 'h2', name: 'homelab', status: 'connected' },
+    ]);
+    app.actions.listScreens = vi.fn();
+    app.actions.screenPermissions = vi.fn()
+      .mockResolvedValueOnce({ screenRecording: true, accessibility: false })
+      .mockResolvedValueOnce({ screenRecording: true, accessibility: true })
+      .mockRejectedValueOnce(new Error('Update weave-screen'));
+    render(<HostsDialog controller={app} open onOpenChange={() => {}} />);
+    expect(app.actions.screenPermissions).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Check screen access on homelab' })).toBeNull();
+    const check = screen.getByRole('button', { name: 'Check screen access on mac' });
+    await user.click(check);
+    expect(app.actions.screenPermissions).toHaveBeenCalledWith('h1');
+    expect(await screen.findByText('Needed to move and control')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Copy weave screens permissions --request' })).toBeInTheDocument();
+    await user.click(check);
+    expect(screen.getAllByText('Allowed')).toHaveLength(2);
+    expect(screen.queryByText('Needed to move and control')).toBeNull();
+    await user.click(check);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Update weave-screen');
+    expect(screen.queryByText('Allowed')).toBeNull();
+    expect(app.actions.listScreens).not.toHaveBeenCalled();
+  });
+
   it('can refresh an empty Host list and offers the join command', async () => {
     const user = userEvent.setup();
     const app = controller([]);

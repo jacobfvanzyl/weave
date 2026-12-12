@@ -1,0 +1,306 @@
+// Viewing a window or dedicated desktop is an explicit choice on this device. The Host's layout
+// remembers the chosen source. Stream tickets, viewing state and control never go in it.
+import { useEffect, useRef, useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, KeyboardIcon, MonitorDotIcon, PowerIcon, Undo03Icon } from '@hugeicons/core-free-icons';
+import type { BlockContext, BlockType } from '@/components/session/blocks';
+import { ScreenKeyboard } from '@/components/session/screen-keyboard';
+import { ScreenNotice, ScreenPermissionHelp } from '@/components/session/screen-notice';
+import { WindowPicker } from '@/components/session/window-picker';
+import { Button } from '@/components/ui/button';
+import type { SessionBlock } from '@/host/protocol';
+import { cn } from '@/lib/utils';
+import { screenBlock, screenOf, screenSource } from '@/session/blocks';
+import { describeDisplay, onOwnDisplay, setPlacement, usePlacement } from '@/screen/display';
+import { describeMeasured, measuring, setMeasuring } from '@/screen/measure';
+import { type ScreenProps, windowName } from '@/screen/screens';
+import { useScreen } from '@/screen/use-screen';
+import { useScreenInput } from '@/screen/use-screen-input';
+
+function OwnDisplayMark({ blockId }: { blockId: string }) {
+  const display = usePlacement(blockId);
+  if (!onOwnDisplay(display)) return null;
+  return (
+    <span role='img' data-slot='screen-own-display' aria-label='On a virtual display' title='On a virtual display' className='inline-flex shrink-0 text-primary'>
+      <HugeiconsIcon icon={MonitorDotIcon} strokeWidth={2} className='size-3.5' />
+    </span>
+  );
+}
+
+type ViewProps = { block: SessionBlock; context: BlockContext };
+
+function ScreenBody({ block, context }: ViewProps) {
+  const { controller, session } = context;
+  const source = screenOf(block);
+  const host = controller.model.hosts.find(({ id }) => id === session.hostId);
+  const [picking, setPicking] = useState(false);
+  const close = <Button size='sm' variant='outline' onClick={context.onRemove}>Close Block</Button>;
+  const list = controller.actions.listScreens;
+  if (!source) return (
+    <div className='relative flex-1'>
+      <ScreenNotice title='Choose a new Screen Block' actions={close}>This Block has no valid source.</ScreenNotice>
+    </div>
+  );
+  const desktop = source.desktop;
+  const available = host?.canScreens && (!desktop || host.canScreenDesktop);
+  const choose = !desktop && list && (
+    <Button size='sm' variant='outline' onClick={() => setPicking(true)}>Pick another window</Button>
+  );
+  const primary = (
+    <Button className='h-8 px-3 pointer-coarse:h-10' onClick={() => context.onViewing?.(true)}>
+      {desktop ? 'Open desktop' : 'View window'}
+    </Button>
+  );
+  const name = host?.name ?? 'Mac';
+  return (
+    <div className='@container/screen relative flex min-h-0 min-w-0 flex-1 flex-col' data-slot='screen-block'>
+      {!available ? (
+        <ScreenNotice desktop={desktop} title={host?.status === 'connected' ? 'Screen sharing unavailable' : `Waiting for ${name}`} actions={close}>
+          {host?.status === 'connected'
+            ? 'Update weave and install weave-screen beside it on the Mac, then restart the Host.'
+            : 'The picture will be available when the Host reconnects.'}
+        </ScreenNotice>
+      ) : !context.viewing || (!desktop && !source.pid) ? (
+        <ScreenNotice desktop={desktop} title={desktop ? 'Virtual Desktop' : windowName(source)}
+          actions={<>{(desktop || !!source.pid) && primary}{choose}</>}>
+          {desktop
+            ? `Create or join a separate display on ${name}. Bring windows here and return them when the last viewer disconnects.`
+            : !source.pid ? 'Pick the window again to verify which app owns it.'
+              : `View this window on ${name}${source.ownDisplay ? ' on a display of its own' : ' in place'}. Control starts off.`}
+        </ScreenNotice>
+      ) : (
+        <LiveScreen key={screenSource(session.hostId, block)} block={block} context={context} source={source}
+          choose={choose} hostName={name} canControl={!!host.canScreenInput} canDisplay={!!host.canScreenDisplays} />
+      )}
+      {picking && list && (
+        <WindowPicker host={name} load={() => list(session.hostId)} onClose={() => setPicking(false)} onPick={(window) => {
+          setPicking(false);
+          context.onProps?.(screenBlock(window, block.id).props ?? {});
+        }} />
+      )}
+    </div>
+  );
+}
+
+type LiveProps = ViewProps & {
+  source: ScreenProps;
+  hostName: string;
+  canControl: boolean;
+  canDisplay: boolean;
+  choose: React.ReactNode;
+};
+
+/** Unmounting this component closes the stream and releases control, even if the same Block remains. */
+function LiveScreen({ block, context, source, hostName, canControl, canDisplay, choose }: LiveProps) {
+  const { controller, session } = context;
+  const { actions } = controller;
+  const desktop = Boolean(source.desktop);
+  const group = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [control, setControl] = useState<'off' | 'pending' | 'on' | 'released' | 'timeout'>('off');
+  const [typing, setTyping] = useState(false);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const controlButton = useRef<HTMLButtonElement>(null);
+  const { state, placed, measured, retry, display, ownDisplay, local, input, send, managed, title } = useScreen(box, canvas, {
+    hostId: session.hostId, props: source, canScreens: true, canOwnDisplay: canDisplay, canDesktop: desktop,
+    attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing,
+    onControl: (granted) => setControl((was) => {
+      if (was !== 'pending' && was !== 'on') return was;
+      return granted ? 'on' : 'released';
+    }),
+  });
+  useEffect(() => {
+    setPlacement(block.id, display);
+    return () => setPlacement(block.id, undefined);
+  }, [block.id, display]);
+
+  const [bringing, setBringing] = useState(false);
+  const [dismissed, setDismissed] = useState<string>();
+  const live = state.kind === 'showing' || state.kind === 'waiting';
+  const enabled = canControl && input?.available === true && state.kind === 'showing';
+  const inputOn = enabled && control === 'on';
+  const requesting = control === 'pending';
+  const holding = inputOn || requesting;
+  const stop = () => {
+    if (holding) send({ focus: { focused: false } });
+    setControl('off');
+    setTyping(false);
+  };
+  const leave = () => {
+    stop();
+    controlButton.current?.focus({ preventScroll: true });
+  };
+  const { focused } = useScreenInput(box, { enabled: inputOn, placed, send, onEscape: leave });
+  useEffect(() => {
+    if (!enabled) setControl('off');
+    if (!inputOn) setTyping(false);
+    if (!live) setBringing(false);
+  }, [enabled, inputOn, live]);
+  useEffect(() => {
+    if (!requesting) return;
+    const timer = setTimeout(() => {
+      send({ focus: { focused: false } });
+      setControl('timeout');
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [requesting, send]);
+  useEffect(() => {
+    if (inputOn) box.current?.focus({ preventScroll: true });
+  }, [inputOn]);
+  useEffect(() => {
+    if (!holding) return;
+    const release = () => {
+      send({ focus: { focused: false } });
+      setControl('off');
+      setTyping(false);
+    };
+    const elsewhere = (event: Event) => {
+      if (event.target instanceof Node && !group.current?.contains(event.target)) release();
+    };
+    window.addEventListener('blur', release);
+    document.addEventListener('visibilitychange', release);
+    document.addEventListener('pointerdown', elsewhere, true);
+    document.addEventListener('focusin', elsewhere, true);
+    return () => {
+      window.removeEventListener('blur', release);
+      document.removeEventListener('visibilitychange', release);
+      document.removeEventListener('pointerdown', elsewhere, true);
+      document.removeEventListener('focusin', elsewhere, true);
+    };
+  }, [holding, send]);
+  const displayNote = ownDisplay && display && !display.virtual ? display.reason || 'The window is still in its original position.' : undefined;
+  const desktopEmpty = desktop && managed && !managed.windows.length;
+  const inputNote = canControl && input && !input.available && !desktopEmpty ? input.reason || 'Control is unavailable on this Mac.' : undefined;
+  const controlNote = control === 'released' ? 'Control was released. Select Control to take over again.'
+    : control === 'timeout' ? 'The Mac didn’t confirm control. Try again.' : undefined;
+  const note = managed?.error || displayNote || inputNote || controlNote;
+  const again = <Button size='sm' variant='outline' onClick={retry}>Try again</Button>;
+  const disconnect = () => context.onViewing?.(false);
+  const target = desktop ? 'Virtual Desktop' : 'window';
+  const over = (() => {
+    switch (state.kind) {
+      case 'unsupported': return <ScreenNotice title='Video decoding unavailable' desktop={desktop}>This device needs a web view with H.264 or HEVC decoding.</ScreenNotice>;
+      case 'permission': return <ScreenNotice title='Allow Screen Recording' desktop={desktop} actions={again}>{state.message}<ScreenPermissionHelp /></ScreenNotice>;
+      case 'closed': return <ScreenNotice title={desktop ? 'Desktop closed' : 'Window closed'} desktop={desktop}
+        actions={desktop ? again : choose}>{desktop ? 'Open the desktop again to continue.' : `${source.app || 'The app'} no longer has this window.`}</ScreenNotice>;
+      case 'failed':
+      case 'unavailable': return <ScreenNotice title={`Can’t show this ${target}`} desktop={desktop} actions={<>{again}{choose}</>}>{state.message}</ScreenNotice>;
+      case 'paused': return <ScreenNotice title='Paused while Weave is in the background' desktop={desktop} />;
+      case 'connecting': return <ScreenNotice title={`Connecting to ${hostName}…`} desktop={desktop} busy />;
+      case 'reconnecting': return <ScreenNotice title={`Reconnecting to ${hostName}…`} desktop={desktop} busy actions={again}>{state.message}</ScreenNotice>;
+      case 'waiting': return <ScreenNotice desktop={desktop} title={state.hidden ? 'Window hidden' : `Waiting for the ${target}…`}
+        busy={!state.hidden} actions={state.hidden ? choose : again}>{state.hidden ? `Show this window on ${hostName} to continue.` : undefined}</ScreenNotice>;
+      case 'showing': return null;
+    }
+  })();
+
+  return (
+    <div ref={group} className='relative flex min-h-0 min-w-0 flex-1 flex-col'
+      onKeyDown={(event) => {
+        if (!holding || event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+        event.preventDefault();
+        event.stopPropagation();
+        leave();
+      }}>
+      <div className='flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b px-1.5 py-1 text-xs pointer-coarse:[&_button]:min-h-9 @max-[18rem]/screen:gap-0 pointer-coarse:[&_button]:min-w-9' role='group' aria-label='Screen controls'>
+        <span className='mr-auto flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 text-muted-foreground' title={title || hostName}>
+          <span className={cn('size-1.5 shrink-0 rounded-full', inputOn ? 'bg-warning' : live ? 'bg-green' : 'bg-muted-foreground/60')} />
+          <span className='truncate @max-[18rem]/screen:sr-only' role='status'>{requesting ? 'Requesting…' : inputOn ? 'Control on' : desktop && managed?.windows.length ? `${managed.windows.length} ${managed.windows.length === 1 ? 'window' : 'windows'}` : 'View only'}</span>
+        </span>
+        {desktop && live && actions.listScreens && (
+          <Button variant='outline' className='@max-[27rem]/screen:px-1.5' aria-label='Bring a window here' title='Bring a window here'
+            onClick={() => { stop(); setDismissed(undefined); setBringing(true); }}>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.9} /><span className='@max-[21rem]/screen:hidden'>Bring<span className='@max-[27rem]/screen:hidden'> a window</span></span>
+          </Button>
+        )}
+        {desktop && !!managed?.windows.length && (
+          <Button variant='ghost' size='icon' aria-label='Restore windows' title='Return all managed windows to their original positions'
+            onClick={() => { stop(); setDismissed(undefined); send({ restore: {} }); }}>
+            <HugeiconsIcon icon={Undo03Icon} strokeWidth={1.8} />
+          </Button>
+        )}
+        {inputOn && (
+          <Button variant={typing ? 'secondary' : 'ghost'} size='icon' aria-label='Type text' aria-pressed={typing} title='Type text'
+            onClick={() => { setTyping(!typing); if (typing) box.current?.focus({ preventScroll: true }); }}>
+            <HugeiconsIcon icon={KeyboardIcon} strokeWidth={1.8} />
+          </Button>
+        )}
+        {canControl && live && (
+          <Button ref={controlButton} variant={holding ? 'secondary' : 'ghost'} disabled={!enabled} aria-pressed={inputOn}
+            aria-label={requesting ? 'Cancel request' : inputOn ? 'Stop controlling' : 'Control'}
+            title={holding ? 'Stop controlling (Esc)' : input?.reason || 'Send clicks and keys to this view'}
+            className='@max-[20rem]/screen:px-1.5'
+            onClick={() => {
+              if (holding) return stop();
+              setDismissed(undefined);
+              setControl('pending');
+              send({ focus: { focused: true } });
+            }}>
+            <HugeiconsIcon icon={Cursor01Icon} strokeWidth={1.8} />
+            <span className='@max-[20rem]/screen:hidden'>{requesting ? 'Cancel' : inputOn ? 'Stop' : 'Control'}</span>
+          </Button>
+        )}
+        <Button variant='ghost' size='icon' aria-label='Disconnect screen' title='Disconnect screen' onClick={disconnect}>
+          <HugeiconsIcon icon={PowerIcon} strokeWidth={1.8} />
+        </Button>
+      </div>
+      {live && note && note !== dismissed && (
+        <div data-slot='screen-note' role='status' className='flex shrink-0 items-center gap-1.5 border-b bg-muted/40 py-1 pr-1 pl-3 text-xs text-muted-foreground'>
+          <span className='min-w-0 flex-1 wrap-anywhere'>{note}</span>
+          <Button size='icon-xs' variant='ghost' aria-label='Dismiss' onClick={() => setDismissed(note)}>
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+          </Button>
+        </div>
+      )}
+      {typing && inputOn && <ScreenKeyboard send={send} close={() => {
+        setTyping(false);
+        box.current?.focus({ preventScroll: true });
+      }} />}
+      <div ref={box} data-slot='screen' role={inputOn ? 'application' : 'group'} aria-label={desktop ? 'Virtual Desktop' : `Window ${windowName(source)}`}
+        tabIndex={inputOn ? 0 : undefined} data-focused={focused || undefined}
+        className={cn('relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black/90 outline-none', inputOn && 'touch-none select-none ring-2 ring-warning ring-inset')}>
+        <canvas ref={canvas} data-slot='screen-canvas' aria-hidden
+          className={cn('absolute', (state.kind !== 'showing' || !placed || local) && 'invisible')}
+          style={placed ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height } : undefined} />
+        {over}
+        {measured && state.kind === 'showing' && (
+          <p data-slot='screen-measured' data-screen-over className='absolute right-1 bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-xs text-white'>
+            {describeMeasured(measured, describeDisplay(display))}
+          </p>
+        )}
+      </div>
+      {bringing && actions.listScreens && (
+        <WindowPicker host={hostName} load={() => actions.listScreens!(session.hostId)} managed={managed?.windows ?? []}
+          onClose={() => setBringing(false)} onPick={(chosen) => {
+            setBringing(false);
+            send({ bring: { window: chosen.id, pid: chosen.pid } });
+          }} />
+      )}
+    </div>
+  );
+}
+
+export const screenBlockType: BlockType = {
+  icon: AppWindowMacIcon,
+  title: (block) => {
+    const props = screenOf(block);
+    return props ? windowName(props) : 'Screen';
+  },
+  mark: (block) => <OwnDisplayMark blockId={block.id} />,
+  actions: (block, context) => {
+    const on = measuring();
+    const props = screenOf(block);
+    const host = context.controller.model.hosts.find(({ id }) => id === context.session.hostId);
+    const display = props && !props.desktop && props.pid && host?.canScreenDisplays && context.onProps
+      ? [{
+          title: props.ownDisplay ? "Move back to the Mac's screen" : 'Move to a display of its own',
+          run: () => {
+            const { ownDisplay, ...rest } = props;
+            context.onProps?.(ownDisplay ? rest : { ...rest, ownDisplay: true });
+          },
+        }]
+      : [];
+    return [...display, { title: on ? 'Hide measurements' : 'Show measurements', run: () => setMeasuring(!on) }];
+  },
+  Body: ScreenBody,
+};

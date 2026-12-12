@@ -1,5 +1,7 @@
-import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
+import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
+import type { StreamSocket } from '@/terminal/web/stream';
+import type { ScreenLayers } from '@/screen/layer';
 
 /**
  * The connection to the Dispatcher's API, through which the app lists the person's Hosts and
@@ -53,6 +55,14 @@ export type HostSummary = {
   canClone?: boolean;
   /** Configured default parent directory for cloning Projects (`[host] projects_root`), if set. */
   projectsRoot?: string;
+  /** Whether it shows its computer's windows (`screens`, WVE-236): a Host on a Mac with `weave-screen`. */
+  canScreens?: boolean;
+  /** Whether it moves a window onto a display of its own when its Block asks (`screens_display`). */
+  canScreenDisplays?: boolean;
+  /** A shared Virtual Desktop, isolated from the physical display (screens_desktop). */
+  canScreenDesktop?: boolean;
+  /** Whether it passes clicks, scrolls, keys and text from a screen Block to its window (`screens_input`). */
+  canScreenInput?: boolean;
 };
 
 /** Where in a git repository a thread's directory is. */
@@ -224,6 +234,18 @@ export type TerminalTicket = {
   url: string;
   ticket: string;
   carry?: { dispatcherId: string; deviceId: string; keyId: string; host: string };
+};
+
+/** Where a window's stream is, and a ticket for it, good once and for half a minute (WVE-236). */
+export type ScreenTicket = {
+  /** A WebSocket the app's core offers for this stream alone. */
+  url: string;
+  ticket: string;
+  /**
+   * The core's layers, where the window may be drawn from its surfaces instead of decoded (the
+   * local path): on the Mac, for its own Host, when that Host hands surfaces over.
+   */
+  layers?: ScreenLayers;
 };
 
 /** The thread on screen. */
@@ -663,6 +685,21 @@ export type AppActions = ThreadActions & {
   renameTerminal(id: string, label?: string): Promise<void>;
   /** A ticket for a terminal of the Session on screen's Host, and where its stream is. */
   attachTerminal(id: string): Promise<TerminalTicket>;
+  /**
+   * The windows of a Host's computer (`screens/list`), front to back. Rejects with a
+   * `ScreenError`: `permission` while its computer hasn't let it record the screen, `unavailable`
+   * where it has no screens.
+   */
+  listScreens?(hostId: string): Promise<ScreenWindow[]>;
+  /**
+   * A ticket for a window's stream on a Host, and where the page opens it (WVE-236). Rejects
+   * with a `ScreenError`, `unknownWindow` for an id its computer no longer has.
+   */
+  attachScreen?(hostId: string, window: number, pid?: number): Promise<ScreenTicket>;
+  /** Check only. A permission prompt is available from the Host's local CLI. */
+  screenPermissions?(hostId: string): Promise<{ screenRecording: boolean; accessibility: boolean }>;
+  /** Opens a window's stream at a ticket's `url`: a WebSocket, unless this controller scripts one, as the mock does. */
+  connectScreen?(url: string, subprotocol: string): StreamSocket;
   /**
    * Shows the thread `key` to read only, beside what's on screen, or with no key stops: one that
    * wasn't open before is closed again once nothing else needs it, as a Bot's earlier thread.

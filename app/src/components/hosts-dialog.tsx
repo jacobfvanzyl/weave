@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, ComputerIcon, Delete02Icon, RefreshIcon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostSummary } from '@/app/app-controller';
 import { platform } from '@/app/platform';
+import { ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { PairDispatcherForm } from '@/components/pair-dispatcher';
 import { SetupCommand } from '@/components/setup-command';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -77,8 +78,49 @@ function DispatcherRow({ dispatcher, busy, onRetry }: {
   );
 }
 
+type CheckAccess = NonNullable<AppController['actions']['screenPermissions']>;
+
+/** Ask for the two flags only when the person asks. Only the CLI on that Mac may prompt. */
+function ScreenAccess({ host, check }: { host: HostSummary; check: CheckAccess }) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const [access, setAccess] = useState<Awaited<ReturnType<CheckAccess>>>();
+  const read = async () => {
+    if (pending) return;
+    setPending(true);
+    setError(undefined);
+    try {
+      setAccess(await check(host.id));
+    } catch (cause) {
+      setAccess(undefined);
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setPending(false);
+    }
+  };
+  const ready = access?.screenRecording && access.accessibility;
+  return (
+    <section aria-label={`Screen sharing on ${host.name}`} className='mt-0.5 grid min-w-0 gap-1'>
+      <div className='flex min-w-0 flex-wrap items-center justify-between gap-1'>
+        <span className='text-muted-foreground'>{host.canScreenDesktop ? 'Windows and Virtual Desktop' : 'Window sharing'}</span>
+        <Button variant='outline' size='sm' disabled={pending} className='pointer-coarse:h-9'
+          aria-label={`Check screen access on ${host.name}`} onClick={() => void read()}>
+          {pending && <Spinner />} {access || error ? 'Check again' : 'Check access'}
+        </Button>
+      </div>
+      {error && <p role='alert' className='wrap-anywhere text-destructive'>{error}</p>}
+      {access && <div role='status' className='min-w-0 rounded-lg bg-muted/40 px-2.5 py-2 text-xs/relaxed'>
+        <div className='flex flex-wrap justify-between gap-x-2'>Screen Recording <span className={access.screenRecording ? 'text-success' : 'text-warning'}>{access.screenRecording ? 'Allowed' : 'Needed to view'}</span></div>
+        <div className='flex flex-wrap justify-between gap-x-2'>Accessibility <span className={access.accessibility ? 'text-success' : 'text-warning'}>{access.accessibility ? 'Allowed' : 'Needed to move and control'}</span></div>
+        {!ready && <ScreenPermissionHelp />}
+      </div>}
+    </section>
+  );
+}
+
 /** A Host that hasn't joined again needs attention on its own computer. A dropped client connection can be retried here. */
-function HostRow({ host, agents, away, busy, onRetry }: {
+function HostRow({ host, agents, away, busy, onRetry, checkAccess }: {
+  checkAccess?: CheckAccess;
   host: HostSummary;
   agents: string[];
   away: boolean;
@@ -100,6 +142,7 @@ function HostRow({ host, agents, away, busy, onRetry }: {
         {status === 'connected' && agents.length > 0 && (
           <p className='line-clamp-2 text-muted-foreground wrap-anywhere' title={agents.join(', ')}>{agents.join(', ')}</p>
         )}
+        {!away && status === 'connected' && host.canScreens && checkAccess && <ScreenAccess host={host} check={checkAccess} />}
         {error && status !== 'connected' && <p className='text-muted-foreground select-text wrap-anywhere'>{error}</p>}
         {!away && status === 'incompatible' && <p className='text-muted-foreground'>Update Weave or this Host, then try again.</p>}
         {!away && status === 'reconnecting' && !error && <p className='text-muted-foreground'>Weave is trying to reconnect.</p>}
@@ -234,7 +277,7 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
                 {hosts.length > 0 ? (
                   <ul aria-labelledby={hostsHeading} className='min-w-0 divide-y divide-border'>
                     {hosts.map((host) => (
-                      <HostRow key={host.id} host={host} agents={(model.agents[host.id] ?? []).map(({ name }) => name)} away={away} busy={busy}
+                      <HostRow key={host.id} host={host} checkAccess={actions.screenPermissions} agents={(model.agents[host.id] ?? []).map(({ name }) => name)} away={away} busy={busy}
                         onRetry={() => void perform(`host:${host.id}`, () => actions.reconnectHost(host.id))} />
                     ))}
                   </ul>

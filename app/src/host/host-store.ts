@@ -37,6 +37,7 @@ import type {
   RepositoryListing,
   TerminalSummary,
   StartedTerminal,
+  ScreenTicket,
   TerminalTicket,
   ThreadGit,
   ThreadSummary,
@@ -45,6 +46,7 @@ import type {
 } from '@/app/app-controller';
 import { sessionKey, sessionOfKey, threadKey } from '@/app/app-controller';
 import { ThreadReadState } from '@/app/thread-read-state';
+import { ScreenError } from '@/screen/screens';
 import { type ClientTool, toolError } from './client-tools';
 import { CONNECTION_CLOSED, ConnectError, HostConnection, HostError, type HostEvent, type OpenedThread } from './connection';
 import type { DeviceKey } from './device-key';
@@ -70,6 +72,7 @@ import {
   type Project,
   type QueuedPrompt as HostQueuedPrompt,
   type Schedule,
+  type ScreenWindow,
   type ThreadEventNotification,
   type ThreadListing,
   type ThreadState,
@@ -296,6 +299,19 @@ const busyWorktree = (error: unknown) => {
 
 const failed = (what: string, error: unknown) =>
   new Error(`${what}: ${error instanceof HostError && typeof error.data === 'string' ? error.data : describe(error)}`);
+
+/** A Host's refusal of a screen as a `ScreenError` of its kind, in the Host's words. */
+const screenError = (what: string, error: unknown) => {
+  const errors = HOST_PROTOCOL.errors;
+  const kind = failedWith(error, errors.screenPermission)
+    ? 'permission'
+    : failedWith(error, errors.screensUnavailable)
+      ? 'unavailable'
+      : failedWith(error, errors.unknownWindow) ? 'unknownWindow' : 'other';
+  // The permission's message says where to allow it, as the person should read it.
+  const message = error instanceof HostError ? error.message : describe(error);
+  return new ScreenError(kind, kind === 'other' ? `${what}: ${message}` : message.charAt(0).toUpperCase() + message.slice(1));
+};
 
 const nextFrame = (notify: () => void) => {
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => notify());
@@ -729,6 +745,9 @@ export class HostStore {
       }
     },
     attachTerminal: (id) => this.#attachTerminal(id),
+    listScreens: (hostId) => this.#listScreens(hostId),
+    attachScreen: (hostId, window, pid) => this.#attachScreen(hostId, window, pid),
+    screenPermissions: (hostId) => this.#screensOf(hostId).request('screens/permissions', {}),
     peekThread: (key) => this.#peek(key),
     addBot: async ({ name, hostId, agentId, job }) => {
       try {
@@ -2080,6 +2099,58 @@ export class HostStore {
     };
   }
 
+  /** A Host's connection for its screens (WVE-236), refused as a `ScreenError` where it has none. */
+  #screensOf(hostId: string): HostConnection {
+    let connection: HostConnection;
+    try {
+      connection = this.#requestable(hostId);
+    } catch (error) {
+      throw new ScreenError('other', describe(error));
+    }
+    if (!connection.supports(HOST_PROTOCOL.features.screens)) {
+      throw new ScreenError('unavailable', `${this.#hosts.get(hostId)?.name ?? 'The Host'} doesn't show its computer's windows: it's older than this app, or not on a Mac with weave-screen installed.`);
+    }
+    return connection;
+  }
+
+  async #listScreens(hostId: string): Promise<ScreenWindow[]> {
+    const connection = this.#screensOf(hostId);
+    try {
+      return (await connection.request('screens/list', {})).windows;
+    } catch (error) {
+      throw screenError("Couldn't list the windows", error);
+    }
+  }
+
+  async #attachScreen(hostId: string, window: number, pid?: number): Promise<ScreenTicket> {
+    const connection = this.#screensOf(hostId);
+    if (window === 0 && !connection.supports(HOST_PROTOCOL.features.screensDesktop)) {
+      throw new ScreenError('unavailable', 'Update weave and weave-screen on the Mac to open a Virtual Desktop.');
+    }
+    if (window !== 0 && (!pid || pid < 0)) {
+      throw new ScreenError('unknownWindow', 'Select the window again to verify its owner.');
+    }
+    const local = this.#hosts.get(hostId)?.local === true;
+    if (!this.#routes.screenStream) throw new ScreenError('unavailable', 'A browser doesn\'t show windows: the app does, on the Mac, the iPad and the iPhone.');
+    // Another Host's stream goes through the Dispatcher, which has to know to carry one.
+    if (!local && !this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.carryScreens)) {
+      throw new ScreenError('unavailable', 'The Dispatcher is older than this app and doesn\'t carry windows\' streams: update weave on its computer.');
+    }
+    let ticket: string;
+    try {
+      ({ ticket } = await connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}) }));
+    } catch (error) {
+      throw screenError("Couldn't show the window", error);
+    }
+    // This Mac's own Host hands its windows' surfaces to the core's layers (WVE-236, the local path).
+    const layers = local && connection.supports(HOST_PROTOCOL.features.screensSurfaces) ? this.#routes.screenLayers : undefined;
+    try {
+      return { url: await this.#routes.screenStream({ hostId, local }), ticket, ...(layers ? { layers } : {}) };
+    } catch (error) {
+      throw new ScreenError('other', describe(error));
+    }
+  }
+
   /** Shows what waits in a thread, once its replay is done. */
   #showPending(followed: Followed) {
     followed.pendingShown = true;
@@ -2671,6 +2742,10 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.sessionsEnd) ? { canEndSessions: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.reposClone) ? { canClone: true } : {}),
         ...(entry.connection?.hello.host.projectsRoot ? { projectsRoot: entry.connection.hello.host.projectsRoot } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screens) ? { canScreens: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDesktop) ? { canScreenDesktop: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDisplay) ? { canScreenDisplays: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screensInput) ? { canScreenInput: true } : {}),
       });
       agents[hostId] = entry.agents.map(({ id, name }) => ({ id, name }));
       const agentName = (agentId: string) => entry.agents.find(({ id }) => id === agentId)?.name ?? agentId;

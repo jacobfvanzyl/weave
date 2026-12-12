@@ -20,6 +20,7 @@ import {
   renameTab,
   resizeSplit,
   roomierSide,
+  setBlockProps,
   shares,
   tabBlocks,
   tidy,
@@ -296,5 +297,19 @@ describe('balancing splits', () => {
     expect(balanced.tabs[1]).toBe(moved.tabs[1]);
     expect(balanceTab(moved, 'gone')).toBe(moved);
     expect(shapes(balanced)).toBe(shapes(moved));
+  });
+});
+
+describe('a Block’s props changed', () => {
+  const start = layout({ id: 't', root: row(leaf('a'), leaf('b')), floating: [{ block: block('f'), frame: FRAME, minimized: true }] });
+
+  it('change in place, docked or floating, and nothing else does', () => {
+    const docked = setBlockProps(start, 'b', { window: 7, title: 'Docs', app: 'Safari' });
+    expect(shapes(docked)).toBe(shapes(start));
+    expect(findBlock(docked, 'b')?.block).toEqual({ id: 'b', type: 'weave.thread', props: { window: 7, title: 'Docs', app: 'Safari' } });
+    expect(findBlock(docked, 'a')?.block).toEqual(block('a'));
+    const floating = setBlockProps(start, 'f', { window: 8 });
+    expect(findBlock(floating, 'f')).toMatchObject({ block: { id: 'f', props: { window: 8 } }, frame: FRAME, minimized: true });
+    expect(setBlockProps(start, 'gone', {})).toBe(start);
   });
 });

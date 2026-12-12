@@ -16,6 +16,7 @@ import { useWorkspace } from '@/app/workspace';
 import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
 import { useCommand } from '@/app/commands';
 import { BotHeading } from '@/components/bots/bot-heading';
+import { WindowPicker } from '@/components/session/window-picker';
 import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
 import { NameInput } from '@/components/session/name-input';
@@ -37,7 +38,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { blockOfTerminal, blockOfThread, place, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
+import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -58,6 +59,7 @@ import {
   renameTab,
   resizeSplit,
   roomierSide,
+  setBlockProps,
   tabBlocks,
 } from '@/session/layout';
 import { directoryName, threadDirectories } from '@/session/sessions';
@@ -118,6 +120,20 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const [view, changeView] = useSessionView(session.key);
   const host = model.hosts.find(({ id }) => id === session.hostId);
   const canTerminals = Boolean(host?.canTerminals);
+  const canScreens = Boolean(host?.canScreens && actions.listScreens && actions.attachScreen);
+  const canDesktop = Boolean(canScreens && host?.canScreenDesktop);
+  const [windowTarget, setWindowTarget] = useState<Target>();
+  // A layout from another device can name a source, never grant access to it on this one.
+  const [views, setViews] = useState<ReadonlyMap<string, string>>(new Map());
+  const viewing = (block: SessionBlock, enabled: boolean) => {
+    const source = screenSource(session.hostId, block);
+    setViews((current) => {
+      const next = new Map(current);
+      if (enabled && source) next.set(block.id, source);
+      else next.delete(block.id);
+      return next;
+    });
+  };
   // A Bot's Session shows its first tab, and never writes another.
   const tab = bot ? layout.tabs[0] : tabInFront(layout, view);
   useEffect(() => {
@@ -254,6 +270,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const remove = (block: SessionBlock) => {
     const ends = last([block]);
+    if (views.has(block.id)) viewing(block, false);
     update((current) => removeBlock(current, block.id));
     if (ends) void endSession();
   };
@@ -264,6 +281,12 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focused: block.id === focused?.id,
     onOpenThread,
     onRemove: () => remove(block),
+    viewing: views.has(block.id) && views.get(block.id) === screenSource(session.hostId, block),
+    onViewing: (enabled) => viewing(block, enabled),
+    onProps: (props) => {
+      viewing({ ...block, props }, true);
+      update((current) => setBlockProps(current, block.id, props));
+    },
     ...(phone ? { onSwipeBack: onBack } : {}),
   });
   const title = (block: SessionBlock) => blockType(block.type).title(block, { controller, session });
@@ -345,6 +368,12 @@ export function SessionView({ controller, session, members, leading, phone = fal
     }
     const block = terminalBlock(terminalId);
     update((current) => blockOfTerminal(current, terminalId) ? current : place(current, block, target));
+    setPending({ block: block.id });
+  };
+  /** Picking a window or desktop explicitly starts this view only. */
+  const showScreen = (block: SessionBlock, target: Target = here()) => {
+    viewing(block, true);
+    update((current) => place(current, block, target));
     setPending({ block: block.id });
   };
   const startTerminal = async (target: Target = here()) => {
@@ -567,6 +596,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
     const agent = lastUsedFirst(model.agents[session.hostId] ?? [], loadLastChoices().agentId)[0];
     if (agent) void startThreadWith(agent.id);
   }, !bot && (model.agents[session.hostId]?.length ?? 0) > 0);
+  useCommand('screen.desktop', () => showScreen(desktopBlock()), canDesktop);
+  useCommand('screen.window', () => setWindowTarget(here()), canScreens);
   useCommand('terminal.new', () => void startTerminal(), canTerminals);
   useCommand('block.add', () => setAdding({ target: here(), anchor: overFocused() }));
   useCommand('tab.new', () => openTab(), !bot);
@@ -793,6 +824,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
         : <TabBlocks tab={tab} focusedId={focused?.id} zoomedId={zoomed?.id} actions={blockActions} title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={inTab} marksFocus={shown.length > 1} empty={empty}
             locked={locked?.id} allows={locked ? (block, target) => botAllows(layout, locked.id, block, target) : undefined} />}
 
+      {windowTarget && canScreens && <WindowPicker host={host?.name ?? 'Mac'} load={() => actions.listScreens!(session.hostId)}
+        onClose={() => setWindowTarget(undefined)} onPick={(window) => {
+          setWindowTarget(undefined);
+          showScreen(screenBlock(window), windowTarget);
+        }} />}
       <NewBlockMenu
         open={adding !== undefined}
         anchor={adding?.anchor}
@@ -821,6 +857,14 @@ export function SessionView({ controller, session, members, leading, phone = fal
           showTerminal(terminal.id, adding?.target);
           setAdding(undefined);
         }}
+        onDesktop={canDesktop ? () => {
+          showScreen(desktopBlock(), adding?.target);
+          setAdding(undefined);
+        } : undefined}
+        onWindow={canScreens ? () => {
+          setWindowTarget(adding?.target ?? here());
+          setAdding(undefined);
+        } : undefined}
       />
       <AlertDialog open={confirm !== undefined} onOpenChange={(open) => { if (!open) setConfirm(undefined); }}>
         <AlertDialogContent>

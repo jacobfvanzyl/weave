@@ -469,6 +469,25 @@ export function minimizeBlock(layout: SessionLayout, id: string, minimized: bool
   });
 }
 
+/**
+ * The layout with the Block `id` showing `props` in place of its own, docked or floating, where it
+ * is: as a screen's Block that found its window again under another id (WVE-236).
+ */
+export function setBlockProps(layout: SessionLayout, id: string, props: SessionBlock['props']): SessionLayout {
+  const found = findBlock(layout, id);
+  if (!found) return layout;
+  const { path } = found;
+  if (path) {
+    return withTab(layout, found.tab.id, (tab) => tab.root
+      ? withRoot(tab, replaceAt(tab.root, path, (node) => node.kind === 'block' ? leaf({ ...blockOf(node), props }) : node))
+      : tab);
+  }
+  return withTab(layout, found.tab.id, (tab) => ({
+    ...tab,
+    floating: (tab.floating ?? []).map((item) => item.block.id === id ? { ...item, block: { ...item.block, props } } : item),
+  }));
+}
+
 /** The layout without the Blocks `keep` turns away. */
 export function prune(layout: SessionLayout, keep: (block: SessionBlock) => boolean): SessionLayout {
   return layoutBlocks(layout).filter((block) => !keep(block)).reduce((next, block) => removeBlock(next, block.id), layout);

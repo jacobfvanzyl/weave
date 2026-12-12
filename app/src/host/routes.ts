@@ -8,6 +8,7 @@ import type { Connector, Credentials } from './connection';
 import type { DeviceKey } from './device-key';
 import { DISPATCHER, DispatcherConnection, type DispatcherNotification, type DispatcherPairing, type SocketOpener, carriedConnector } from './dispatcher';
 import type { ClientInfo } from './protocol';
+import type { ScreenLayers } from '@/screen/layer';
 
 export type Routes = {
   /** The Dispatcher's API as the paired device, said hello to. */
@@ -47,6 +48,10 @@ export type Routes = {
    * core opens connections, the Mac. Elsewhere the terminal carries its stream itself.
    */
   terminalStream?(options: { hostId: string; local: boolean }): Promise<string>;
+  /** Where the page opens a WebSocket for one window's stream (WVE-236), as for a terminal's: only in the app's shell. */
+  screenStream?(options: { hostId: string; local: boolean }): Promise<string>;
+  /** The core's layers, which draw a window of this computer's own Host over the page (WVE-236): only on the Mac. */
+  screenLayers?: ScreenLayers;
 };
 
 /** How a Host's connection says hello, by route. */
