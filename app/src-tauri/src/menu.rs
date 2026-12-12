@@ -125,6 +125,10 @@ pub fn set<R: Runtime>(app: &AppHandle<R>, groups: &[Group]) -> tauri::Result<()
 /// One of the page's commands was chosen: the page hears its name.
 pub fn chosen<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     let id = event.id().as_ref();
+    #[cfg(target_os = "macos")]
+    if crate::quick_menu::chosen(app, id) {
+        return;
+    }
     let known = app
         .state::<Commands>()
         .0

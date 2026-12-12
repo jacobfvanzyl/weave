@@ -52,6 +52,7 @@ tauri-plugin-clipboard-manager = "=2.5.0"
 # The local path's layers (WVE-236): the window's surfaces drawn by the core over the page. The
 # versions Tauri already links.
 [target.'cfg(target_os = "macos")'.dependencies]
+tauri = { version = "=2.12.5", features = ["tray-icon"] }
 objc2 = "=0.6.5"
 objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGColor"] }

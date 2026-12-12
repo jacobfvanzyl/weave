@@ -18,6 +18,9 @@ import { MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, tauriCore } from 
 /** What the store needs of the device: its pairing, its key, its routes and its client tools. */
 export type DeviceStore = Pick<HostStoreOptions, 'storage' | 'keyFor' | 'newKey' | 'socket' | 'routes' | 'clientTools' | 'deviceName'>;
 
+/** What the optional menu bar item needs. A count is enough, even on a shared screen. */
+export type QuickMenuStatus = { waiting: number; paired: boolean; canStart: boolean; canWorktree: boolean };
+
 export type Platform = {
   /** The device: the iPad or iPhone, or the Mac, in the app's shell, or a browser alone. */
   kind: 'ios' | 'mac' | 'web';
@@ -52,6 +55,8 @@ export type Platform = {
   writeClipboard(text: string): Promise<void>;
   /** Shows a notification that isn't a thread's, as a terminal's program asks: the Mac's, while the app isn't in front. */
   notify?(notice: { title: string; body: string }): void;
+  /** Install or update a menu bar item. Pass null to remove it. */
+  quickMenu?(status: QuickMenuStatus | null): Promise<void>;
   /** The device's side of the store: made once, when the app starts. */
   store(): DeviceStore;
 };
@@ -82,6 +87,7 @@ const mac: Platform = {
   windows: 'one',
   titleBar: 'overlay',
   notify: macNotify,
+  quickMenu: (status) => tauriCore.invoke<void>('set_quick_menu', { status }),
   writeClipboard: macClipboard,
   store: () => coreStore('Mac'),
 };

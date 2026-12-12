@@ -10,6 +10,7 @@ import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/a
 import { Home } from '@/components/home';
 import { useOpenThreadRequests } from '@/app/open-thread';
 import { platform } from '@/app/platform';
+import { useQuickMenu } from '@/app/use-quick-menu';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { forgetDraftAttachments } from '@/chat/composer-drafts';
 import { BotPage } from '@/components/bots/bot-page';
@@ -376,13 +377,14 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   const current = sessions.find(({ key }) => key === selected);
   const currentHost = current ? model.hosts.find(({ id }) => id === current.hostId) : undefined;
   const gitHere = current?.git && currentHost?.status === 'connected' && currentHost.canWorktree;
+  const canWorktree = model.hosts.some((host) => host.status === 'connected' && host.canWorktree);
   useCommand('worktree.new', () => {
     const project = gitHere && current ? containing(model.projects ?? [], current.hostId, current.directory, current.git?.repo) : undefined;
     setNewSession({
       newWorktree: true,
       ...(gitHere && current && { hostId: current.hostId, directory: current.git?.repo, projectId: project?.id }),
     });
-  }, !unpaired && model.hosts.some((host) => host.status === 'connected' && host.canWorktree));
+  }, !unpaired && canWorktree);
   const endable = Boolean(current && currentHost?.status === 'connected' && currentHost.canEndSessions
     && model.known?.some((known) => known.hostId === current.hostId && known.directory === current.directory));
   useCommand('session.end', () => setEnding(current), !unpaired && endable);
@@ -399,6 +401,10 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   useCommand('connections.open', openHosts, !unpaired);
   useCommand('home.open', () => select(), !unpaired && !!selected);
   useCommand('bot.new', () => setNewBot(true), !unpaired && canStart && !!model.canAddBots && !!actions.addBot);
+
+  const quickMenu = useQuickMenu(platform().quickMenu, {
+    paired: !model.starting && !unpaired, waiting: workspace.waiting.length, canStart, canWorktree,
+  });
 
   if (unpaired) return <PairingScreen controller={controller} offer={pairingOffer} />;
   // Only a Session there is shows: one this device last showed may have ended since.
@@ -444,7 +450,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
         onCloned={({ project, location }) => { if (cloneProject?.forSession) setNewSession({ projectId: project.id, hostId: location.hostId }); }} />
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
-      <SettingsDialog open={settings} onOpenChange={setSettings} />
+      <SettingsDialog open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
       {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
       {palette && <CommandPalette open={palette} onOpenChange={setPalette} />}
       <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone}

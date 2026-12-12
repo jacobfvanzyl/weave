@@ -11,6 +11,8 @@ pub mod core;
 mod layers;
 #[cfg(desktop)]
 mod menu;
+#[cfg(target_os = "macos")]
+mod quick_menu;
 pub mod relay;
 pub mod terminals;
 
@@ -279,6 +281,8 @@ pub fn run() {
         .manage(check);
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(quick_menu::MenuState::default());
     #[cfg(desktop)]
     let builder = builder
         .manage(menu::Commands::default())
@@ -315,6 +319,8 @@ pub fn run() {
             terminal_check_poll,
             terminal_check_report,
             set_menu,
+            #[cfg(target_os = "macos")]
+            quick_menu::set_quick_menu,
         ])
         .setup(move |app| {
             // Terminal and screen streams share a loopback port. A failure here doesn't

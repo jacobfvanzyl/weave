@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { type Appearance, type Theme, appearance, saveAppearance, themes } from '@/app/appearance';
 import { COMMANDS, COMMAND_GROUPS, keysLabel } from '@/app/commands';
+import type { QuickMenuPreference } from '@/app/use-quick-menu';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -16,7 +17,7 @@ const settings = [
   { key: 'compact', title: 'Compact sidebar', hint: 'Hide Bot previews and fit more rows.' },
 ] as const;
 
-function Preferences() {
+function Preferences({ quickMenu }: { quickMenu?: QuickMenuPreference }) {
   const [current, setCurrent] = useState(appearance);
   const change = (update: Partial<Appearance>) => {
     const next = { ...current, ...update };
@@ -52,6 +53,16 @@ function Preferences() {
             <Checkbox checked={current[key]} onCheckedChange={(checked) => change({ [key]: checked })} />
           </Label>
         ))}
+        {quickMenu && (
+          <Label className='flex cursor-pointer items-center justify-between gap-4 py-3 font-normal'>
+            <span className='flex flex-col gap-1'>
+              <span className='text-sm font-medium'>Show Weave in the menu bar</span>
+              <span className='text-xs/relaxed text-muted-foreground'>Open search and see how many requests need you from any Mac app.</span>
+              {quickMenu.failed && <span className='text-xs text-destructive' role='alert'>Couldn’t update the menu bar. Toggle this setting to try again.</span>}
+            </span>
+            <Checkbox checked={quickMenu.enabled} onCheckedChange={(checked) => quickMenu.setEnabled(checked === true)} />
+          </Label>
+        )}
       </div>
     </div>
   );
@@ -119,7 +130,11 @@ function Shortcuts() {
   );
 }
 
-export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
+export function SettingsDialog({ open, onOpenChange, quickMenu }: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  quickMenu?: QuickMenuPreference;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className='flex max-h-[min(37rem,calc(var(--app-height)-2rem))] flex-col gap-4 overflow-hidden rounded-2xl p-5 sm:max-w-lg'>
@@ -133,7 +148,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             <TabsTrigger value='worktrees' className='min-w-0 px-1'>Worktrees</TabsTrigger>
             <TabsTrigger value='shortcuts' className='min-w-0 px-1' aria-label='Keyboard shortcuts'><span><span className='hidden sm:inline'>Keyboard </span>Shortcuts</span></TabsTrigger>
           </TabsList>
-          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences /></TabsContent>
+          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences quickMenu={quickMenu} /></TabsContent>
           <TabsContent value='worktrees' className='-m-1 min-h-0 overflow-y-auto p-1'><WorktreePreferences /></TabsContent>
           <TabsContent value='shortcuts' className='flex min-h-0 flex-col'><Shortcuts /></TabsContent>
         </Tabs>
