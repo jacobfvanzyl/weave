@@ -10,7 +10,7 @@ export function NativeSelect({ className, ...props }: React.ComponentProps<'sele
   return (
     <select
       className={cn(
-        'h-7 w-full min-w-0 rounded-md border border-input bg-input-background px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-xs/relaxed',
+        'h-9 w-full min-w-0 truncate rounded-lg border border-input bg-input-background px-2.5 text-base pointer-coarse:h-11 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-sm/relaxed',
         className,
       )}
       {...props}
@@ -33,7 +33,7 @@ export function PickerField({ id, icon, iconClassName, title, onOpen, children }
       id={id}
       type='button'
       title={title}
-      className='flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md border border-input bg-input-background px-2 text-left text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-xs/relaxed'
+      className='flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-input-background px-2.5 text-left text-base pointer-coarse:h-11 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-sm/relaxed'
       onClick={onOpen}
     >
       <HugeiconsIcon icon={icon} strokeWidth={1.75} className={cn('size-3.5 shrink-0', iconClassName ?? 'text-muted-foreground')} aria-hidden />

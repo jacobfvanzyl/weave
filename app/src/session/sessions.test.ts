@@ -283,6 +283,7 @@ describe('the sidebar’s Threads view', () => {
     // A tab's threads are those docked and those floating, minimized or not, and it says what they're doing.
     expect(tabs[2]).toMatchObject({
       tabId: 'work',
+      focusThread: 'h-mac/t3',
       blocks: [{ id: 'b1', thread: 'h-mac/t1' }, { id: 'b3', thread: 'h-mac/t3' }],
       waiting: 1,
       running: 1,
@@ -297,6 +298,9 @@ describe('the sidebar’s Threads view', () => {
     expect(names('docs')).toEqual(['Docs']);
     expect(names('write the')).toEqual(['Docs']);
     expect(names('review')).toEqual(['Fix the parser']);
+    expect(threadTabs(sessions, model, { query: 'review' })[0]?.focusThread).toBe('h-mac/t3');
+    expect(threadTabs(sessions, model, { query: 'parser' })[0]?.focusThread).toBe('h-mac/t1');
+    expect(threadTabs(sessions, model, { query: 'Tail' })[0]?.focusThread).toBe('h-homelab/t4');
     expect(names('HOMELAB')).toEqual(['Tail the logs']);
     expect(names('odin')).toEqual(['Docs', 'Fix the parser']);
     expect(names('nothing')).toEqual([]);

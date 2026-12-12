@@ -3,7 +3,7 @@
 // opens the menu, as on a Session's tile.
 import { useEffect, useState, type FormEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, Folder01Icon, FolderAddIcon, GitBranchIcon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, Folder01Icon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon } from '@hugeicons/core-free-icons';
 import type { AppController, ProjectSummary } from '@/app/app-controller';
 import { cloneableHosts } from '@/components/clone-project-dialog';
 import { type GroupFold, GroupHeading } from '@/components/group-heading';
@@ -98,12 +98,13 @@ function ProjectDialog({ controller, project, asking, onClose }: {
  * A Project's heading: its name, over its Sessions on every Host, which a click collapses
  * (WVE-231), a Session to start in it, and its menu.
  */
-export function ProjectHeading({ controller, project, fold, onNewSession, onAddLocation, onClone }: {
+export function ProjectHeading({ controller, project, fold, onNewSession, onNewWorktree, onAddLocation, onClone }: {
   controller: AppController;
   project: ProjectSummary;
   fold?: GroupFold;
   /** None while none of its Hosts is connected and no Host can clone it. */
   onNewSession?(): void;
+  onNewWorktree?(): void;
   /** Asks for a location of it on another Host. */
   onAddLocation?(): void;
   /** Clones this git Project onto another connected Host that doesn't have it yet. */
@@ -123,6 +124,12 @@ export function ProjectHeading({ controller, project, fold, onNewSession, onAddL
           <ContextMenu>
             <ContextMenuTrigger className='[-webkit-touch-callout:none]'>{label}</ContextMenuTrigger>
             <ContextMenuContent aria-label={`${project.name} actions`}>
+              {onNewWorktree && (
+                <ContextMenuItem onClick={onNewWorktree}>
+                  <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={1.8} />
+                  New worktree…
+                </ContextMenuItem>
+              )}
               <ContextMenuItem onClick={() => setAsking({ kind: 'rename' })}>
                 <HugeiconsIcon icon={Edit02Icon} strokeWidth={2} />
                 Rename…

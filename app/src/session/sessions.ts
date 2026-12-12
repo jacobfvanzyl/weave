@@ -308,6 +308,8 @@ export type ThreadTab = {
   name: string;
   /** Its Thread Blocks, in the tab's order, each with its thread's key, listed or not. */
   blocks: { id: string; thread: string }[];
+  /** A matching thread or a waiting one to reveal, including in a minimized Block. */
+  focusThread?: string;
   waiting: number;
   running: number;
   unread: boolean;
@@ -344,6 +346,8 @@ export function threadTabs(
       if (query && ![name, ...titles, session.name, session.directory, session.git?.branch ?? '', project?.name ?? '', host?.name ?? '']
         .some((value) => value.toLocaleLowerCase().includes(query))) continue;
       const live = members.filter(({ state }) => state !== 'closed');
+      const match = query ? live.find(({ title }) => title?.toLocaleLowerCase().includes(query)) : undefined;
+      const focusThread = match?.key ?? live.find(({ activity }) => activity === 'waiting')?.key;
       const latest = Math.max(0, ...members.map(recency));
       tabs.push({
         key: `${session.key}#${tab.id}`,
@@ -353,6 +357,7 @@ export function threadTabs(
         tabId: tab.id,
         name,
         blocks,
+        ...(focusThread ? { focusThread } : {}),
         waiting: live.filter(({ activity }) => activity === 'waiting').length,
         running: live.filter(({ activity }) => activity === 'running').length,
         unread: blocks.some(({ thread }) => model.unread.has(thread)),
