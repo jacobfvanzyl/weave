@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -191,6 +192,73 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
   });
 
+  it('returns to the same Project with the intended Host, base, branch, agent and first message', async () => {
+    function TwoHosts() {
+      const controller = useMockController('list');
+      const hosts = controller.model.hosts;
+      const mac = hosts[0];
+      const locations = [{ hostId: hosts[1].id, path: '/srv/foo' }, { hostId: mac.id, path: project }];
+      const projects = [{ ...controller.model.projects![0], locations }];
+      return <NewSessionDialog target={target} controller={{ ...controller, model: { ...controller.model, projects } }}
+        sessions={[]} onClose={() => {}} />;
+    }
+    const target = { projectId: 'p-weave', hostId: 'host-mac' };
+    const user = userEvent.setup();
+    render(<TwoHosts />);
+    await user.click(await screen.findByRole('tab', { name: 'New worktree' }));
+    await user.click(await screen.findByRole('button', { name: 'Start from' }));
+    await user.click(screen.getByRole('option', { name: /fix-reconnect/ }));
+    await user.type(branch(), 'feature/keyboard');
+    await user.selectOptions(screen.getByLabelText('Start with'), 'Codex');
+    await user.click(button('Add a first message'));
+    await user.type(screen.getByLabelText('First message'), 'Ready when I am');
+    await user.click(button('Project'));
+    await user.click(screen.getByRole('option', { name: /weave/ }));
+    expect(screen.getByLabelText('Host')).toHaveValue('host-mac');
+    expect(branch()).toHaveValue('feature/keyboard');
+    expect(button('Start from')).toHaveTextContent('fix-reconnect');
+    expect(screen.getByLabelText('Start with')).toHaveDisplayValue('Codex');
+    expect(screen.getByLabelText('First message')).toHaveValue('Ready when I am');
+  });
+
+  it('preserves the New Session draft when cancelling a clone and on return from a successful clone', async () => {
+    function CloneDesk() {
+      const controller = useMockController('list');
+      const hosts = controller.model.hosts.map((host) => ({ ...host, canClone: true }));
+      const [projects, setProjects] = useState(controller.model.projects!);
+      const model = { ...controller.model, hosts, projects, canCloneProjects: true };
+      const actions: AppActions = {
+        ...controller.actions,
+        listWorktrees: async ({ path }) => ({
+          repo: path, worktrees: [{ path, primary: true, branch: 'main', changes: false, threads: [] }],
+        }),
+        async cloneProject({ hostId }) {
+          const location = { hostId, path: '/srv/weave' };
+          const project = { ...projects[0], locations: [...projects[0].locations, location] };
+          setProjects([project]);
+          return { project, location };
+        },
+      };
+      return <AppShell controller={{ model, actions }} />;
+    }
+    render(<CloneDesk />);
+    const user = userEvent.setup();
+    await user.click(button('New Session in weave'));
+    await user.click(await screen.findByRole('tab', { name: 'New worktree' }));
+    await user.type(branch(), 'feature/draft');
+    await user.click(button('Add a first message'));
+    await user.type(screen.getByLabelText('First message'), 'Start on the right Host');
+    for (const action of ['Cancel', 'Clone']) {
+      await user.click(button('Clone to build…'));
+      const dialog = await screen.findByRole('dialog', { name: 'Clone weave' });
+      await user.click(within(dialog).getByRole('button', { name: action }));
+      const form = await screen.findByRole('form', { name: 'New Session' });
+      expect(await within(form).findByLabelText('New branch')).toHaveValue('feature/draft');
+      expect(within(form).getByLabelText('First message')).toHaveValue('Start on the right Host');
+      if (action === 'Clone') expect(within(form).getByLabelText('Host')).toHaveDisplayValue('build');
+    }
+  });
+
   it('does no Git writes when switching modes, choosing bases or cancelling', async () => {
     const calls = actions();
     const onClose = vi.fn();
@@ -351,6 +419,9 @@ describe('choosing where a new Session runs', () => {
     await user.type(branch(), 'feature/keyboard');
     await user.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('The worktree was created');
+    await user.click(button('Project'));
+    await user.click(screen.getByRole('option', { name: /weave/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent('The worktree was created');
     expect(button('Worktree')).toHaveTextContent('feature/keyboard');
     await user.click(button('Start'));
     expect(calls.createWorktree).toHaveBeenCalledOnce();

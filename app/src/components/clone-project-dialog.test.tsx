@@ -201,7 +201,7 @@ describe('NewSessionDialog clone entry point', () => {
 
     const button = screen.getByRole('button', { name: 'Clone to cloud-1…' });
     await user.click(button);
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
     expect(onCloneProject).toHaveBeenCalledWith({ project: odin });
   });
 });

@@ -465,6 +465,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
       <WaitingBanner controller={controller} onOpen={openThread} />
       <HostsDialog controller={controller} open={hostsOpen} onOpenChange={setHostsOpen} offer={model.starting ? undefined : pairingOffer} />
       <NewSessionDialog controller={controller} sessions={sessions} target={newSession} onCreated={created} onStarted={started}
+        suspended={addProject?.forSession || cloneProject?.forSession}
         onAddProject={() => setAddProject({ forSession: true })}
         onCloneProject={(target) => setCloneProject({ ...target, forSession: true })}
         onClose={() => setNewSession(undefined)} />

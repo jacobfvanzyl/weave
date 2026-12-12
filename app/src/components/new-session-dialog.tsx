@@ -35,11 +35,13 @@ const TERMINAL = '\u0000terminal';
 
 type Row = { id: string; kind: 'project'; project: ProjectSummary } | { id: 'add' | 'other'; kind: 'add' | 'other' };
 
-export function NewSessionDialog({ controller, sessions, target, onClose, onCreated, onStarted, onAddProject, onCloneProject }: {
+export function NewSessionDialog({ controller, sessions, target, suspended, onClose, onCreated, onStarted, onAddProject, onCloneProject }: {
   controller: AppController;
   /** The Sessions there are, which say which Projects were worked in last. */
   sessions: readonly SessionSummary[];
   target?: NewSessionTarget;
+  /** Another sheet is adding a Project or cloning this one. Keep this draft alive. */
+  suspended?: boolean;
   onClose(): void;
   /** The thread it started, and the Session it's in, before it closes. */
   onCreated?(created: CreatedThread): void;
@@ -91,7 +93,12 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     setHostId(on);
     // Outside a Project, the directory the Host's threads used last, as a place to start from.
     setDirectory(at ?? knownDirectories(model.threads, on)[0] ?? '');
-    setStart(startOn(on));
+    setStart((previous) => {
+      const available = previous === TERMINAL
+        ? !!actions.startTerminal && connected.some((host) => host.id === on && host.canTerminals)
+        : model.agents[on]?.some((agent) => agent.id === previous);
+      return available ? previous : startOn(on);
+    });
   };
   const chooseProject = (chosen: ProjectSummary, preferredHostId?: string) => {
     const location = (preferredHostId
@@ -110,11 +117,20 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     setView('form');
   };
 
+  // Returning from a sheet can replace the destination while this form stays open.
+  // Reset the draft only when the person actually closes it or changes pairing.
+  useLayoutEffect(() => {
+    setHostId('');
+    setDirectory('');
+    setProjectId(undefined);
+    setStart('');
+    setMessage(undefined);
+  }, [!!target, dispatcher]);
+
   useEffect(() => {
     if (!target) return;
     setQuery('');
     cursor.reset();
-    setMessage(undefined);
     setError(undefined);
     setStarting(false);
     const named = target.projectId ? projects.find(({ id }) => id === target.projectId) : undefined;
@@ -127,7 +143,8 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   const listBases = host?.canListBases ? actions.listWorktreeBases : undefined;
   const worktree = useWorktreeChoice({
     actions,
-    on: target !== undefined && view !== 'projects',
+    on: target !== undefined,
+    projectId,
     hostId,
     cwd,
     canWorktree: Boolean(online && host?.canWorktree),
@@ -151,12 +168,12 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     { id: 'other', kind: 'other' },
   ];
   const pick = (row: Row) => {
-    if (row.kind === 'project') chooseProject(row.project);
+    // Looking at the list must not reset the Host, checkout, or a pending retry.
+    if ((row.kind === 'project' && row.project.id === projectId) || (row.kind === 'other' && !projectId && hostId)) {
+      setView('form');
+    } else if (row.kind === 'project') chooseProject(row.project);
     else if (row.kind === 'other') chooseOther();
-    else {
-      onClose();
-      onAddProject?.();
-    }
+    else onAddProject?.();
   };
 
   const cursor = useResultCursor(view === 'projects' && target ? rows : [], pick);
@@ -222,14 +239,13 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   const cloneLabel = cloneTargets.length === 1 ? `Clone to ${cloneTargets[0].name}…` : 'Clone to another Host…';
   const startClone = () => {
     if (!project || !onCloneProject) return;
-    onClose();
     onCloneProject({ project });
   };
   const list = view === 'projects';
   const form = view === 'form';
 
   return (
-    <Dialog open={target !== undefined} onOpenChange={(open) => { if (!open && !starting) onClose(); }}>
+    <Dialog open={target !== undefined && !suspended} onOpenChange={(open) => { if (!open && !starting) onClose(); }}>
       <DialogContent initialFocus={softKeyboard() ? false : undefined} showCloseButton={!starting}
         className={cn('max-h-[calc(var(--app-height)-2rem)] w-[min(28rem,calc(100%-1.5rem))] max-w-none grid-cols-[minmax(0,1fr)] overflow-y-auto overscroll-contain rounded-2xl p-5 sm:max-w-md', list && 'gap-3', form && 'flex flex-col gap-0 overflow-hidden p-0')}>
         <DialogHeader className={form ? 'shrink-0 px-5 pt-4 pb-2.5' : undefined}>

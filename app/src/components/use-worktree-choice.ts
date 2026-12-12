@@ -43,9 +43,10 @@ function useRepository(actions: Actions, hostId: string, cwd: string, enabled: b
 }
 
 /** Resolve the checkout only on Start. A second attempt after agent launch failure reuses it. */
-export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, list, immediate, preferNew, localBase }: {
+export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWorktree, list, immediate, preferNew, localBase }: {
   actions: Actions;
   on: boolean;
+  projectId?: string;
   hostId: string;
   cwd: string;
   canWorktree: boolean;
@@ -68,21 +69,28 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, list,
   const [created, setCreated] = useState<WorktreeSummary>();
   const [existingBranch, setExistingBranch] = useState<string>();
   const [failedBranch, setFailedBranch] = useState<string>();
+  const previousProject = useRef<string | undefined>(undefined);
 
   // A reconnect replaces the listing, not the person's choices. In particular, after
   // creating a checkout, retry the launch there even if the connection was replaced.
   useEffect(() => {
+    // A new clone has its own checkouts and refs. The proposed branch and mode
+    // still belong to the draft for the same Project.
+    const keepDraft = on && !!projectId && previousProject.current === projectId;
+    previousProject.current = on ? projectId : undefined;
     setPlace(undefined);
     setCreated(undefined);
     setExistingBranch(undefined);
     setFailedBranch(undefined);
     setSelectedBase(localBase ? { name: localBase } : undefined);
-    setBranch('');
+    if (!keepDraft) {
+      setBranch('');
+      setNew(preferNew);
+    }
     setSuggestion(on && cwd ? automaticBranch() : '');
     setFirstPage(undefined);
-    setNew(preferNew);
     setFromOrigin(localBase ? false : undefined);
-  }, [on, hostId, cwd, preferNew, localBase]);
+  }, [on, projectId, hostId, cwd, preferNew, localBase]);
 
   const making = Boolean(repository && (newTree ?? preferences.useWorktree));
   const requiresRepository = Boolean(preferNew || newTree || place || existingBranch || selectedBase || branch || firstPage);
