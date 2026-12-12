@@ -699,7 +699,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
                   <span className='min-w-0 truncate'>{phoneTitle}</span>
                   <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className='size-3.5 shrink-0 text-muted-foreground' />
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align='start' className='w-(--anchor-width) min-w-56'>
+                <DropdownMenuContent portalLabel='Session tabs' align='start' className='w-(--anchor-width) min-w-56'>
                   {layout.tabs.map((listed) => (
                     <DropdownMenuItem key={listed.id} aria-current={listed.id === tab.id ? 'true' : undefined}
                       onClick={() => changeView((current) => showTab(current, listed.id))}>

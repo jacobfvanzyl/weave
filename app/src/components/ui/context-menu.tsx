@@ -40,7 +40,7 @@ function ContextMenuContent({
     "align" | "alignOffset" | "side" | "sideOffset"
   >) {
   return (
-    <ContextMenuPrimitive.Portal>
+    <ContextMenuPrimitive.Portal role={props["aria-label"] ? "region" : undefined} aria-label={props["aria-label"]}>
       <ContextMenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         align={align}

@@ -31,6 +31,7 @@ import {
   SidebarSeparator,
   useSidebar,
 } from '@/components/ui/sidebar';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import type { AddProjectTarget } from '@/components/add-project-dialog';
 import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-project-dialog';
@@ -254,18 +255,19 @@ const VIEWS: { name: SidebarViewName; label: string }[] = [{ name: 'sessions', l
 /** The sidebar's two views, as a pill of two in the style of a Session's tab rail (WVE-231). */
 function ViewToggle({ view, onChange }: { view: SidebarViewName; onChange(view: SidebarViewName): void }) {
   return (
-    <div role='tablist' aria-label='View' className='flex h-9 min-w-0 flex-1 items-stretch gap-1 rounded-full bg-muted/50 p-1'>
-      {VIEWS.map(({ name, label }) => (
-        <button key={name} type='button' role='tab' aria-selected={view === name}
-          className={cn(
-            'min-w-0 flex-1 cursor-default truncate rounded-full border border-transparent px-3 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
-            view === name && 'border-foreground/10 bg-muted text-foreground',
-          )}
-          onClick={() => onChange(name)}>
-          {label}
-        </button>
-      ))}
-    </div>
+    <Tabs className='min-w-0 flex-1' value={view} onValueChange={(name) => {
+      if (name === 'sessions' || name === 'threads') onChange(name);
+    }}>
+      <TabsList aria-label='View' activateOnFocus loopFocus
+        className='w-full gap-0.5 rounded-full bg-muted/50 p-1 group-data-horizontal/tabs:h-9 pointer-coarse:p-0.5 pointer-coarse:group-data-horizontal/tabs:h-12'>
+        {VIEWS.map(({ name, label }) => (
+          <TabsTrigger key={name} value={name}
+            className='h-full min-w-0 flex-auto rounded-full px-0.5 font-normal text-muted-foreground data-active:border-foreground/10 data-active:bg-muted data-active:text-foreground dark:data-active:bg-muted'>
+            {label}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 
@@ -549,15 +551,15 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         )}
       </SidebarContent>
 
-      <SidebarFooter className='shrink-0 flex-row items-center gap-1 border-t border-sidebar-border/70 px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)]'>
-        <Button variant='ghost' size='icon-lg' className='relative shrink-0' aria-label={unreachable ? `Connections, ${unreachable} unreachable` : 'Connections'} title='Connections' onClick={onOpenHosts}>
+      <SidebarFooter className='shrink-0 flex-row items-center gap-1 border-t border-sidebar-border/70 px-2 pt-1.5 pointer-coarse:gap-0 pointer-coarse:px-1 pb-[calc(env(safe-area-inset-bottom)+0.375rem)]'>
+        <Button variant='ghost' size='icon-lg' className='relative shrink-0 pointer-coarse:size-11' aria-label={unreachable ? `Connections, ${unreachable} unreachable` : 'Connections'} title='Connections' onClick={onOpenHosts}>
           <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={2} />
           {unreachable > 0 && (
             <Badge variant='destructive' className='absolute -top-1 -right-1' aria-label={`${unreachable} unreachable`}>{unreachable}</Badge>
           )}
         </Button>
         {model.hosts.length > 0 && <ViewToggle view={sidebar.view} onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
-        <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto rounded-lg' onClick={() => navigate('settings.open')}>
+        <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto shrink-0 rounded-lg pointer-coarse:size-11' onClick={() => navigate('settings.open')}>
           <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
         </Button>
       </SidebarFooter>

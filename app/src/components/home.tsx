@@ -81,12 +81,12 @@ export function Home({ model }: { model: AppModel }) {
   const start = () => runCommand('session.new');
   return (
     <div data-slot='no-session' className='@container/home min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(2rem,env(safe-area-inset-bottom))]'>
-      <div className='mx-auto flex w-full max-w-2xl flex-col gap-6 pt-[clamp(0.5rem,5vh,4rem)] @xl/home:px-6'>
+      <div className='mx-auto flex w-full max-w-2xl flex-col gap-5 pt-[clamp(0.5rem,calc(12vh-5rem),4rem)] [@media(min-height:920px)]:gap-6 @xl/home:px-6'>
         <div className='mx-2.5 flex items-center gap-3'>
           <img src={icon} alt='' className='size-10 rounded-xl ring-1 ring-border' />
           <h2 className='text-2xl font-semibold tracking-tight'>Weave</h2>
           {connected.length > 0 && (
-            <Button size='lg' className='ml-auto h-9 gap-1.5 rounded-lg px-3' onClick={start} aria-label='Start a new Session'>
+            <Button size='lg' className='ml-auto h-9 gap-1.5 rounded-lg px-3 pointer-coarse:h-11' onClick={start} aria-label='Start a new Session'>
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />New Session
             </Button>
           )}
@@ -112,7 +112,7 @@ export function Home({ model }: { model: AppModel }) {
         ) : (
           <>
             <WorkGroup title='Needs you' items={waiting} action={
-              <Button variant='ghost' className='ml-auto text-xs text-muted-foreground' onClick={() => runCommand('work.waiting')}>
+              <Button variant='ghost' className='ml-auto text-xs text-muted-foreground pointer-coarse:min-h-11' onClick={() => runCommand('work.waiting')}>
                 Open next<HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.8} />
               </Button>
             } />

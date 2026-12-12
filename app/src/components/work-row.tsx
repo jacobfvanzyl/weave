@@ -28,7 +28,7 @@ export function WorkRow({ item }: { item: Destination }) {
   return (
     <li className='group/row flex min-w-0 items-center rounded-xl pr-1.5 transition-colors hover:bg-muted/45 focus-within:bg-muted/45'>
       <button type='button'
-        className='flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2.5 text-left outline-ring focus-visible:outline-2'
+        className='flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2.5 text-left outline-ring [@media(max-height:900px)]:py-2 focus-visible:outline-2'
         onClick={() => open(item)}>
         <span className='sr-only'>Open {item.kind}</span>
         <WorkIcon item={item} />
@@ -48,7 +48,7 @@ export function WorkRow({ item }: { item: Destination }) {
         </span>
       </button>
       <Button variant='ghost' size='icon-lg' aria-label={`${pinned ? 'Unpin' : 'Pin'} ${title}`} title={pinned ? 'Unpin' : 'Pin to Home'}
-        className={cn('rounded-lg text-muted-foreground', pinned ? 'text-primary' : '[@media(hover:hover)]:opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100')}
+        className={cn('rounded-lg text-muted-foreground pointer-coarse:size-11', pinned ? 'text-primary' : '[@media(hover:hover)]:opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100')}
         onClick={() => togglePin(item.id)}>
         <HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} strokeWidth={1.75} />
       </Button>

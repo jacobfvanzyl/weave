@@ -325,7 +325,7 @@ export function BlockRail({ block, among, inline = false, floating = false, drag
         <DropdownMenuTrigger disabled={!inline && own.length === 0} render={<Button size='icon-sm' variant='ghost' aria-label={`${name} actions`} title='More' className={icon} />}>
           <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
+        <DropdownMenuContent portalLabel='Block actions' align='end'>
           <DropdownMenuGroup>
             {inline && props.rename?.(block) && <DropdownMenuItem onClick={() => setRenaming(block.id)}>Rename Block…</DropdownMenuItem>}
             {own.map((item) => (

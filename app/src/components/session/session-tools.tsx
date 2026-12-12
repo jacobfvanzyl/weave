@@ -67,7 +67,7 @@ export function SessionTools() {
           <DropdownMenuTrigger render={<Button size='icon' variant='ghost' aria-label='Session menu' title='Session menu' className='rounded-lg' />}>
             <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} className='size-4' />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align='end' className='min-w-56'>
+          <DropdownMenuContent portalLabel='Session actions' align='end' className='min-w-56'>
             {menus.map((items, index) => (
               <DropdownMenuGroup key={items[0].id}>
                 {index > 0 && <DropdownMenuSeparator />}

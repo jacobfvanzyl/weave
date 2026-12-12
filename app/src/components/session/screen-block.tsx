@@ -229,7 +229,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
             <DropdownMenuTrigger render={<Button variant='ghost' size='icon' aria-label='Manage windows' title='Arrange or return windows' />}>
               <HugeiconsIcon icon={GridViewIcon} strokeWidth={1.8} />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align='end' className='w-52 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
+            <DropdownMenuContent portalLabel='Window actions' align='end' className='w-52 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
               <DropdownMenuItem onClick={() => send({ tile: {} })}>
                 <HugeiconsIcon icon={GridViewIcon} strokeWidth={1.8} />Tile windows
               </DropdownMenuItem>

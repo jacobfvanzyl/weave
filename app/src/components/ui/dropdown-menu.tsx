@@ -31,8 +31,9 @@ function DropdownMenuContent({
     MenuPrimitive.Positioner.Props,
     "align" | "alignOffset" | "side" | "sideOffset" | "anchor"
   >) {
+  const label = portalLabel ?? props["aria-label"]
   return (
-    <MenuPrimitive.Portal role={portalLabel ? "region" : undefined} aria-label={portalLabel}>
+    <MenuPrimitive.Portal role={label ? "region" : undefined} aria-label={label}>
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         align={align}

@@ -155,6 +155,24 @@ describe('the list of Sessions', () => {
     expect(screen.getByRole('group', { name: 'build' })).toBeInTheDocument();
   });
 
+  it('lets a hardware keyboard switch sidebar views in one tab stop', async () => {
+    const user = userEvent.setup();
+    render(<MockApp />);
+    const views = within(screen.getByRole('tablist', { name: 'View' }));
+    const sessions = views.getByRole('tab', { name: 'Sessions' });
+    const threads = views.getByRole('tab', { name: 'Threads' });
+    act(() => sessions.focus());
+    expect(threads.tabIndex).toBe(-1);
+    await user.keyboard('{ArrowRight}');
+    expect(threads).toHaveFocus();
+    expect(threads).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('group', { name: 'Threads' })).toBeInTheDocument();
+    await user.keyboard('{ArrowRight}');
+    expect(sessions).toHaveFocus();
+    expect(sessions).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('group', { name: 'weave' })).toBeInTheDocument();
+  });
+
   it('switches to Threads, a tile for each tab with a thread under no Project or Host, and remembers the view', async () => {
     setIdiom('phone');
     const user = userEvent.setup();

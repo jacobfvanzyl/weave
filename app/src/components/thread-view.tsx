@@ -130,7 +130,7 @@ function ThreadMenu({ thread, actions, canRename, canReview, onStatus }: {
         <DropdownMenuTrigger render={<Button size='icon' variant='ghost' aria-label='Thread actions' />}>
           <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align='end'>
+        <DropdownMenuContent portalLabel='Thread actions' align='end'>
           <DropdownMenuGroup>
             <DropdownMenuItem onClick={() => askThread(thread.key, 'find')}>
               <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
