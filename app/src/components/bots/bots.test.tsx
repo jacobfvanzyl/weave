@@ -150,6 +150,7 @@ describe("a Bot's Session", () => {
     await screen.findByRole('group', { name: 'Block, Tidying the docs' });
     await user.click(screen.getByRole('button', { name: /^Gardener, idle: about this Bot/ }));
     const page = await screen.findByRole('dialog', { name: /Gardener/ });
+    await user.click(within(page).getByRole('tab', { name: 'Threads' }));
     await user.click(within(page).getByRole('button', { name: 'New thread' }));
     await user.click(await screen.findByRole('button', { name: 'Start a new thread' }));
     await user.keyboard('{Escape}');
@@ -188,7 +189,8 @@ describe("a Bot's page", () => {
     expect(within(page).getByText('Scout')).toBeInTheDocument();
     expect(within(page).getByText('/Users/jaco/bots/gardener')).toBeInTheDocument();
     expect(within(page).getByLabelText('New thread daily at')).toHaveValue('07:00');
-    expect(within(page).getByText(/Asks you before anything/)).toBeInTheDocument();
+    expect(within(page).getByText(/Asks you to approve each request/)).toBeInTheDocument();
+    await user.click(within(page).getByRole('tab', { name: 'Schedules' }));
     const schedules = within(page).getByRole('list', { name: 'Schedules and wake-ups' });
     expect(await within(schedules).findByText('weekly-prune')).toBeInTheDocument();
     await user.click(within(schedules).getByRole('button', { name: 'Pause weekly-prune' }));
@@ -197,6 +199,7 @@ describe("a Bot's page", () => {
     await user.click(await screen.findByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(within(schedules).queryByText('weekly-prune')).not.toBeInTheDocument());
     // Its earlier threads, newest first, each to read without a composer.
+    await user.click(within(page).getByRole('tab', { name: 'Threads' }));
     const earlier = within(page).getByRole('region', { name: 'Earlier threads' });
     const rows = within(earlier).getAllByRole('button');
     expect(rows.map((row) => row.textContent)).toEqual([expect.stringContaining('Dependency updates'), expect.stringContaining('Pruning stale branches')]);
@@ -205,13 +208,29 @@ describe("a Bot's page", () => {
     expect(within(reader).queryByRole('textbox', { name: 'Message agent' })).not.toBeInTheDocument();
   });
 
+  it('returns to the Bot to ask about scheduling without sending or replacing a draft', async () => {
+    setIdiom('pad');
+    const user = userEvent.setup();
+    render(<MockApp />);
+    await user.click(botRow('Gardener'));
+    const composer = await screen.findByRole('textbox', { name: 'Message agent' });
+    await user.type(composer, 'Every Monday');
+    await user.click(await screen.findByRole('button', { name: /^Gardener, .*: about this Bot/ }));
+    await user.click(await screen.findByRole('tab', { name: 'Schedules' }));
+    await user.click(await screen.findByRole('button', { name: 'Ask Gardener in chat' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Gardener/ })).not.toBeInTheDocument());
+    await waitFor(() => expect(composer).toHaveFocus());
+    expect(composer).toHaveValue('Every Monday');
+  });
+
   it('says when its schedules are paused, and why', async () => {
     setIdiom('pad');
     const user = userEvent.setup();
     render(<MockApp />);
     const page = await openPage(user, 'Sentinel');
-    expect(within(page).getByText(/Its schedules are paused: a request in its thread has waited/)).toBeInTheDocument();
-    expect(await within(page).findByText('Paused: paused by you')).toBeInTheDocument();
+    expect(within(page).getByText(/Schedules are paused because a request in its thread has waited/)).toBeInTheDocument();
+    await user.click(within(page).getByRole('tab', { name: 'Schedules' }));
+    expect(await within(page).findByText('paused by you')).toBeInTheDocument();
   });
 
   it("lists the threads it started elsewhere by Project and Host, and gives one a Block in its directory's Session", async () => {
@@ -219,6 +238,7 @@ describe("a Bot's page", () => {
     const user = userEvent.setup();
     render(<MockApp />);
     const page = await openPage(user, 'Scout');
+    await user.click(within(page).getByRole('tab', { name: 'Threads' }));
     const elsewhere = within(page).getByRole('region', { name: 'Started elsewhere' });
     expect(within(within(elsewhere).getByRole('group', { name: 'weave' })).getByText('Fix the broken docs link')).toBeInTheDocument();
     expect(within(within(elsewhere).getByRole('group', { name: 'build' })).getByText('Check the upload quota')).toBeInTheDocument();

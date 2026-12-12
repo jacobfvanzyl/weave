@@ -1,15 +1,16 @@
-// A Bot's page (WVE-178), from its name atop its Session: what it is, what can be changed of it
-// (`bots/update`), its schedules and the wake-ups it asked for, its earlier threads to read, the
-// threads it started elsewhere, and starting a new thread or removing it. There's no adding a
-// schedule here: a Bot manages its own, through its tools, when the person asks it to.
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+// A Bot's settings, schedules and threads (WVE-178, WVE-276). Both the person here and the
+// Bot through its tools can manage its schedules. Wake-ups are always the Bot's own.
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { BubbleChatIcon, Clock01Icon, Folder01Icon, LaptopIcon } from '@hugeicons/core-free-icons';
-import type { AppController, BotChange, BotSummary, ScheduleAction, ScheduleSummary, ThreadSummary } from '@/app/app-controller';
+import { BubbleChatIcon, Folder01Icon, LaptopIcon } from '@hugeicons/core-free-icons';
+import type { AppController, BotChange, BotSummary, ThreadSummary } from '@/app/app-controller';
 import { threadKey } from '@/app/app-controller';
+import { runCommand } from '@/app/commands';
 import { BotAvatar, BotAvatarPicker } from '@/components/bots/bot-avatar';
 import { BotStateDot } from '@/components/bots/bot-list';
+import { BotSchedules } from '@/components/bots/bot-schedules';
 import { ThreadReader } from '@/components/bots/thread-reader';
+import { NativeSelect } from '@/components/fields';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -25,7 +26,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { Spinner } from '@/components/ui/spinner';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import type { PermissionPolicy } from '@/host/protocol';
 import { botRowState, botStateLabel, durationLabel, earlierThreads, groupStarted, startedByBot } from '@/session/bots';
@@ -37,7 +38,7 @@ const HOUR = 3_600_000;
 export function policyLabel(policy: PermissionPolicy): string {
   const approved = policy.approve ?? [];
   const rest = policy.otherwise === 'reject' ? 'rejects the rest' : 'asks you about the rest';
-  if (approved.length === 0) return policy.otherwise === 'reject' ? 'Rejects everything it would ask about.' : 'Asks you before anything it would ask about.';
+  if (approved.length === 0) return policy.otherwise === 'reject' ? 'Rejects all permission requests.' : 'Asks you to approve each request.';
   const kinds = approved.map((kind) => kind.replace('_', ' '));
   const listed = kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
   return `Approves ${listed} without asking, and ${rest}.`;
@@ -62,14 +63,16 @@ function Part({ title, action, children }: { title: string; action?: ReactNode; 
 /** One of its facts: a name and what it is. */
 function Fact({ name, children }: { name: string; children: ReactNode }) {
   return (
-    <div className='grid grid-cols-[6rem_1fr] items-baseline gap-2'>
+    <div className='grid grid-cols-[5rem_minmax(0,1fr)] items-baseline gap-2'>
       <dt className='text-muted-foreground'>{name}</dt>
-      <dd className='min-w-0 break-words'>{children}</dd>
+      <dd className='min-w-0 wrap-anywhere'>{children}</dd>
     </div>
   );
 }
 
-const row = 'flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:bg-muted outline-none';
+const tab = 'dark:data-active:bg-background dark:data-active:border-border data-active:shadow-sm';
+const panel = 'min-h-0 overflow-y-auto overscroll-contain';
+const row = 'flex w-full min-w-0 items-center pointer-coarse:min-h-11 gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:bg-muted outline-none';
 
 /** What it is, and what can be changed of it: its name, mode, daily new thread and how long a request may wait. */
 function Settings({ controller, bot }: { controller: AppController; bot: BotSummary }) {
@@ -89,7 +92,7 @@ function Settings({ controller, bot }: { controller: AppController; bot: BotSumm
     setDaily(bot.newThreadAt ?? '');
     setZone(bot.zone);
     setHours(String(bot.pauseAfter / HOUR));
-  }, [bot.id, bot.updatedAt]);
+  }, [bot.id, bot.name, bot.mode, bot.newThreadAt, bot.zone, bot.pauseAfter]);
   // The modes its agent offers, as its current thread lists them, when that's open here.
   const thread = bot.thread ? model.open?.[threadKey(bot.hostId, bot.thread)] : undefined;
   const modes = thread?.transcript.availableModes ?? [];
@@ -102,9 +105,10 @@ function Settings({ controller, bot }: { controller: AppController; bot: BotSumm
     ...(Number.isFinite(pauseAfter) && pauseAfter > 0 && pauseAfter !== bot.pauseAfter ? { pauseAfter } : {}),
   };
   const changed = Object.keys(change).length > 0;
+  const valid = !!name.trim() && !!zone.trim() && pauseAfter > 0;
   const save = async (event: FormEvent) => {
     event.preventDefault();
-    if (!actions.updateBot || !changed) return;
+    if (!actions.updateBot || !changed || !valid || saving) return;
     setError(undefined);
     setSaving(true);
     setSaved(false);
@@ -117,146 +121,58 @@ function Settings({ controller, bot }: { controller: AppController; bot: BotSumm
       setSaving(false);
     }
   };
-  const field = 'grid gap-1.5';
+  const field = 'grid min-w-0 gap-1.5';
+  const control = 'h-9 pointer-coarse:h-11';
   return (
     <form aria-label='Settings' className='grid gap-3' onSubmit={save}>
       <div className={field}>
         <Label htmlFor='bot-name'>Name</Label>
-        <Input id='bot-name' autoComplete='off' maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+        <Input className={control} id='bot-name' required autoComplete='off' maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
       </div>
       <div className={field}>
         <Label htmlFor='bot-mode'>Mode of new threads</Label>
         {modes.length > 0
           ? (
-            <select id='bot-mode' value={mode} onChange={(event) => setMode(event.target.value)}
-              className='h-7 w-full min-w-0 rounded-md border border-input bg-input-background px-2 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-xs/relaxed'>
+            <NativeSelect id='bot-mode' value={mode} onChange={(event) => setMode(event.target.value)}
+              className={control}>
               <option value=''>The agent's own</option>
               {modes.map(({ id, name: modeName }) => <option key={id} value={id}>{modeName}</option>)}
               {mode && !modes.some(({ id }) => id === mode) && <option value={mode}>{mode}</option>}
-            </select>
+            </NativeSelect>
           )
-          : <Input id='bot-mode' autoComplete='off' autoCapitalize='off' placeholder="The agent's own" value={mode} onChange={(event) => setMode(event.target.value)} />}
+          : <Input className={control} id='bot-mode' autoComplete='off' autoCapitalize='off' placeholder="The agent's own" value={mode} onChange={(event) => setMode(event.target.value)} />}
       </div>
-      <div className='grid grid-cols-[1fr_1fr] gap-2'>
+      <div className='grid grid-cols-1 gap-3 sm:grid-cols-2'>
         <div className={field}>
           <Label htmlFor='bot-daily'>New thread daily at</Label>
-          <div className='flex gap-1'>
-            <Input id='bot-daily' type='time' value={daily} onChange={(event) => setDaily(event.target.value)} />
-            {daily && <Button type='button' size='sm' variant='ghost' onClick={() => setDaily('')}>Clear</Button>}
+          <div className='flex items-center gap-1'>
+            <Input className={control} id='bot-daily' type='time' value={daily} onChange={(event) => setDaily(event.target.value)} />
+            {daily && <Button type='button' size='sm' className='pointer-coarse:min-h-11' variant='ghost' onClick={() => setDaily('')}>Clear</Button>}
           </div>
         </div>
         <div className={field}>
           <Label htmlFor='bot-zone'>Time zone</Label>
-          <Input id='bot-zone' autoComplete='off' autoCapitalize='off' value={zone} onChange={(event) => setZone(event.target.value)} />
+          <Input className={control} id='bot-zone' required autoComplete='off' autoCapitalize='off' value={zone} onChange={(event) => setZone(event.target.value)} />
         </div>
       </div>
       <p className='-mt-1.5 text-xs text-muted-foreground'>
-        {daily ? `Each day at ${daily}, once its thread has had a turn, it saves its notes and a new thread takes over.` : 'No new thread daily: one starts when you ask for it.'}
+        {daily ? `At ${daily}, ${bot.name} saves its notes and starts a new thread if the current one has been used.` : 'A new thread starts when you ask for one.'}
       </p>
       <div className={field}>
-        <Label htmlFor='bot-pause'>Pause its schedules after a request waits (hours)</Label>
-        <Input id='bot-pause' type='number' inputMode='decimal' min={0.25} step={0.25} value={hours} onChange={(event) => setHours(event.target.value)} />
-        <p className='text-xs text-muted-foreground'>Now {durationLabel(bot.pauseAfter)}.</p>
+        <Label htmlFor='bot-pause'>Pause schedules after an unanswered request (hours)</Label>
+        <Input className={control} id='bot-pause' required type='number' inputMode='decimal' min={0.25} step={0.25} value={hours} onChange={(event) => setHours(event.target.value)} />
+        {pauseAfter !== bot.pauseAfter && <p className='text-xs text-muted-foreground'>Currently {durationLabel(bot.pauseAfter)}.</p>}
       </div>
       <div className={field}>
         <span className='text-xs font-medium'>Permissions</span>
-        <p className='text-xs text-muted-foreground'>{policyLabel(bot.policy)} Changed with <code>weave bots</code> for now.</p>
+        <p className='text-xs text-muted-foreground'>{policyLabel(bot.policy)} Change this with <code>weave bots</code>.</p>
       </div>
       {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
       <div className='flex items-center gap-2'>
-        <Button type='submit' size='sm' disabled={!changed || saving}>{saving ? 'Saving…' : 'Save'}</Button>
+        <Button type='submit' className='pointer-coarse:min-h-11' disabled={!actions.updateBot || !changed || !valid || saving}>{saving ? 'Saving…' : 'Save'}</Button>
         {saved && !changed && <span role='status' className='text-xs text-muted-foreground'>Saved. New threads start this way.</span>}
       </div>
     </form>
-  );
-}
-
-/** When a schedule runs, as people read it. */
-const whenLabel = (schedule: ScheduleSummary) => {
-  if (schedule.paused) return 'paused';
-  if (schedule.next) return schedule.next;
-  if (schedule.at !== undefined) return `${schedule.at > Date.now() ? 'at' : 'was due'} ${dateLabel(schedule.at)}`;
-  return schedule.cron || 'done';
-};
-
-/** Its schedules and wake-ups: each paused or resumed, run now, or removed. */
-function Schedules({ controller, bot }: { controller: AppController; bot: BotSummary }) {
-  const { actions } = controller;
-  const [schedules, setSchedules] = useState<ScheduleSummary[]>();
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState<string>();
-  const [removing, setRemoving] = useState<ScheduleSummary>();
-  const list = async () => {
-    if (!actions.botSchedules) return;
-    try {
-      setSchedules(await actions.botSchedules(bot.id));
-    } catch (cause) {
-      setError(describe(cause));
-    }
-  };
-  useEffect(() => {
-    setSchedules(undefined);
-    setError(undefined);
-    void list();
-  }, [bot.id]);
-  const act = async (schedule: ScheduleSummary, action: ScheduleAction) => {
-    if (!actions.changeSchedule) return;
-    setError(undefined);
-    setBusy(schedule.id);
-    try {
-      await actions.changeSchedule(schedule.id, action);
-    } catch (cause) {
-      setError(describe(cause));
-    } finally {
-      setBusy(undefined);
-      await list();
-    }
-  };
-  return (
-    <>
-      {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
-      {schedules === undefined && !error && <p className='text-muted-foreground'><Spinner className='mr-1.5 inline size-3' />Listing them…</p>}
-      {schedules?.length === 0 && (
-        <p className='text-muted-foreground'>None. Ask {bot.name} to remind itself or check something on a schedule, and it sets one up.</p>
-      )}
-      <ul aria-label='Schedules and wake-ups' className='grid gap-1.5'>
-        {schedules?.map((schedule) => (
-          <li key={schedule.id} className='grid gap-1 rounded-md border border-border p-2'>
-            <div className='flex min-w-0 items-center gap-1.5'>
-              <HugeiconsIcon icon={Clock01Icon} strokeWidth={2} className='size-3.5 shrink-0 text-icon-muted' aria-hidden />
-              <span className='min-w-0 truncate font-medium'>{schedule.wakeUp ? 'Wake-up' : schedule.name}</span>
-              <span className={cn('ml-auto shrink-0 text-xs', schedule.paused ? 'text-warning' : 'text-muted-foreground')}>{whenLabel(schedule)}</span>
-            </div>
-            {schedule.prompt && <p className='line-clamp-2 text-xs text-muted-foreground'>{schedule.prompt}</p>}
-            {schedule.paused && <p className='text-xs text-muted-foreground'>Paused: {schedule.paused}</p>}
-            {schedule.last?.why && <p className='text-xs text-muted-foreground'>Last time: {schedule.last.why}</p>}
-            <div className='flex flex-wrap gap-1'>
-              {schedule.paused
-                ? <Button size='xs' variant='outline' disabled={busy === schedule.id} aria-label={`Resume ${schedule.name}`} onClick={() => void act(schedule, 'resume')}>Resume</Button>
-                : <Button size='xs' variant='outline' disabled={busy === schedule.id} aria-label={`Pause ${schedule.name}`} onClick={() => void act(schedule, 'pause')}>Pause</Button>}
-              <Button size='xs' variant='outline' disabled={busy === schedule.id} aria-label={`Run ${schedule.name} now`} onClick={() => void act(schedule, 'run')}>Run now</Button>
-              <Button size='xs' variant='ghost' className='text-destructive' disabled={busy === schedule.id} aria-label={`Remove ${schedule.name}`} onClick={() => setRemoving(schedule)}>Remove</Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-      <AlertDialog open={removing !== undefined} onOpenChange={(next) => { if (!next) setRemoving(undefined); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove {removing?.wakeUp ? 'this wake-up' : removing?.name}?</AlertDialogTitle>
-            <AlertDialogDescription>It won't prompt {bot.name} again. A turn it already started runs on.</AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Keep it</AlertDialogCancel>
-            <AlertDialogAction variant='destructive' onClick={() => {
-              const schedule = removing;
-              setRemoving(undefined);
-              if (schedule) void act(schedule, 'remove');
-            }}>Remove</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
   );
 }
 
@@ -287,11 +203,14 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
   const [confirm, setConfirm] = useState<'newThread' | 'remove'>();
   const [error, setError] = useState<string>();
   const [picking, setPicking] = useState(false);
+  const askInChat = useRef(false);
   useEffect(() => {
     if (!open) return;
     setError(undefined);
     setPicking(false);
-  }, [open]);
+    setConfirm(undefined);
+    askInChat.current = false;
+  }, [open, bot?.id]);
   const started = useMemo(() => bot ? groupStarted(startedByBot(bot, model.threads), model.projects, model.hosts) : undefined, [bot, model.threads, model.projects, model.hosts]);
   if (!bot) return null;
   const state = botRowState(bot, model.unread);
@@ -312,11 +231,18 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
 
   return (
     <>
-      <Sheet open={open} onOpenChange={onOpenChange}>
+      <Sheet open={open} onOpenChange={onOpenChange} onOpenChangeComplete={(next) => {
+        if (!next && askInChat.current) {
+          askInChat.current = false;
+          runCommand('composer.focus');
+        }
+      }}>
         {/* Nothing typed into until the person picks a field: a phone's keyboard stays down. */}
         <SheetContent side={phone ? 'bottom' : 'right'} data-slot='bot-page' initialFocus={false}
-          className={cn('gap-0 overflow-y-auto pb-[env(safe-area-inset-bottom)]', phone ? 'max-h-[92dvh] rounded-t-xl' : 'w-full sm:max-w-md')}>
-          <SheetHeader className='pb-3'>
+          className={cn('gap-0 overflow-hidden pb-[env(safe-area-inset-bottom)] data-nested-dialog-open:brightness-40', phone
+            ? 'rounded-t-2xl data-[side=bottom]:bottom-[calc(100dvh-var(--app-height))] data-[side=bottom]:h-[min(44rem,calc(var(--app-height)-env(safe-area-inset-top)-1rem))]'
+            : 'data-[side=right]:h-(--app-height) data-[side=right]:w-full data-[side=right]:sm:max-w-md')}>
+          <SheetHeader className='shrink-0 px-4 py-4'>
             <div className='flex items-center gap-3 pr-8'>
               {canPick
                 ? (
@@ -332,81 +258,105 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
                   <span className='min-w-0 truncate'>{bot.name}</span>
                   <BotStateDot state={state} />
                 </SheetTitle>
-                <SheetDescription>{bot.startingThread ? 'Starting a new thread.' : `A Bot, ${botStateLabel[state]}.`}</SheetDescription>
+                <SheetDescription className='truncate'>{agent} · {bot.startingThread ? 'starting a new thread' : botStateLabel[state]}</SheetDescription>
               </div>
             </div>
           </SheetHeader>
-          <div className='grid gap-2 px-4 pb-3'>
+          <div className='grid max-h-[40%] gap-2 overflow-y-auto px-4 not-empty:pb-3'>
             {canPick && picking && <BotAvatarPicker bot={bot} onChange={(change) => void run(() => actions.updateBot?.(bot.id, change))} />}
             {bot.paused && (
               <Alert className='border-warning/40'>
-                <AlertDescription>Its schedules are paused: {bot.paused}. They go on once nothing in its thread waits for you.</AlertDescription>
+                <AlertDescription>Schedules are paused because {bot.paused}. Answer pending requests to resume them.</AlertDescription>
               </Alert>
             )}
             {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
-            <dl className='grid gap-1.5'>
-              <Fact name='Agent'>{agent}</Fact>
-              <Fact name='Host'>
-                <span className='inline-flex items-center gap-1'>
-                  <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} className='size-3.5 text-peach' aria-hidden />
-                  {bot.hostName}
-                  <span className={cn('text-xs', bot.connected ? 'text-muted-foreground' : 'text-warning')}>· {bot.connected ? 'connected' : 'away'}</span>
-                </span>
-              </Fact>
-              <Fact name='Home'>
-                <span className='inline-flex min-w-0 items-center gap-1' title={bot.home}>
-                  <HugeiconsIcon icon={Folder01Icon} strokeWidth={2} className='size-3.5 shrink-0 text-icon-muted' aria-hidden />
-                  <span className='truncate font-mono text-xs'>{bot.home}</span>
-                </span>
-              </Fact>
-              {bot.createdBy && <Fact name='Made by'>{bot.createdByName ?? 'a Bot that has since been removed'}</Fact>}
-              <Fact name='Since'>{dateLabel(bot.createdAt)}</Fact>
-            </dl>
           </div>
-          <Part title='Settings'>
-            <Settings controller={controller} bot={bot} />
-          </Part>
-          <Part title='Schedules and wake-ups'>
-            <Schedules controller={controller} bot={bot} />
-          </Part>
-          <Part title='Earlier threads'>
-            {earlier.length === 0
-              ? <p className='text-muted-foreground'>{bot.thread ? 'None yet: its first thread is still its current one.' : 'None yet.'}</p>
-              : (
-                <div className='grid gap-0.5'>
-                  {earlier.map(({ threadId, startedAt, endedAt }) => {
-                    const thread = listed(threadId);
-                    return (
-                      <ThreadRow key={threadId} thread={thread} detail={dayLabel(startedAt) === dayLabel(endedAt) ? dayLabel(endedAt) : `${dayLabel(startedAt)} – ${dayLabel(endedAt)}`}
-                        onOpen={() => setReading({
-                          key: threadKey(bot.hostId, threadId),
-                          title: thread?.title || `${bot.name}'s thread of ${dateLabel(startedAt)}`,
-                          description: `${bot.name}'s thread from ${dateLabel(startedAt)} to ${dateLabel(endedAt)}, to read: a newer one took over from it.`,
-                        })} />
-                    );
-                  })}
-                </div>
-              )}
-          </Part>
-          <Part title='Started elsewhere'>
-            {startedCount === 0 && <p className='text-muted-foreground'>Threads {bot.name} starts in your Projects show here.</p>}
-            {started?.projects.map(({ project, threads }) => (
-              <div key={project.id} role='group' aria-label={project.name} className='grid gap-0.5'>
-                <p className='px-2 text-xs font-medium text-muted-foreground'>{project.name}</p>
-                {threads.map((thread) => <ThreadRow key={thread.key} thread={thread} detail={activity(thread)} onOpen={() => onBringIn(thread)} />)}
+          <Tabs key={bot.id} defaultValue='settings' className='min-h-0 flex-1' onValueChange={() => setPicking(false)}>
+            <TabsList aria-label='Bot details' className='mx-4 w-auto shrink-0 pointer-coarse:min-h-11'>
+              <TabsTrigger className={tab} value='settings'>Settings</TabsTrigger>
+              <TabsTrigger className={tab} value='schedules'>Schedules</TabsTrigger>
+              <TabsTrigger className={tab} value='threads'>Threads</TabsTrigger>
+            </TabsList>
+            {/* Keep a draft when checking a schedule or a previous thread. */}
+            <TabsContent value='settings' keepMounted className={panel}>
+              <div className='px-4 py-3'>
+                <dl className='grid gap-1.5'>
+                  <Fact name='Host'>
+                    <span className='inline-flex max-w-full items-center gap-1'>
+                      <HugeiconsIcon icon={LaptopIcon} strokeWidth={2} className='size-3.5 shrink-0 text-peach' aria-hidden />
+                      <span className='truncate'>{bot.hostName}</span>
+                      <span className={cn('shrink-0 text-xs', bot.connected ? 'text-muted-foreground' : 'text-warning')}>· {bot.connected ? 'connected' : 'away'}</span>
+                    </span>
+                  </Fact>
+                  <Fact name='Home'>
+                    <span className='inline-flex max-w-full min-w-0 items-center gap-1' title={bot.home}>
+                      <HugeiconsIcon icon={Folder01Icon} strokeWidth={2} className='size-3.5 shrink-0 text-icon-muted' aria-hidden />
+                      <span className='truncate font-mono text-xs'>{bot.home}</span>
+                    </span>
+                  </Fact>
+                  {bot.createdBy && <Fact name='Made by'>{bot.createdByName ?? 'a Bot that has since been removed'}</Fact>}
+                  <Fact name='Since'>{dateLabel(bot.createdAt)}</Fact>
+                </dl>
               </div>
-            ))}
-            {started?.hosts.map(({ hostId, host, threads }) => (
-              <div key={hostId} role='group' aria-label={host?.name ?? hostId} className='grid gap-0.5'>
-                <p className='px-2 text-xs font-medium text-muted-foreground'>{host?.name ?? 'Another Host'}</p>
-                {threads.map((thread) => <ThreadRow key={thread.key} thread={thread} detail={activity(thread)} onOpen={() => onBringIn(thread)} />)}
+              <div className='border-t border-border px-4 py-4'>
+                <Settings controller={controller} bot={bot} />
               </div>
-            ))}
-          </Part>
-          <div className='flex flex-wrap gap-2 border-t border-border px-4 py-3'>
-            <Button size='sm' variant='outline' disabled={!bot.thread || bot.startingThread || !actions.newBotThread} onClick={() => setConfirm('newThread')}>New thread</Button>
-            <Button size='sm' variant='destructive' disabled={!actions.removeBot} onClick={() => setConfirm('remove')}>Remove</Button>
-          </div>
+              <div className='flex items-center justify-between gap-3 border-t border-border px-4 py-4'>
+                <p className='text-xs text-muted-foreground'>Remove this Bot and its schedules</p>
+                <Button size='sm' className='pointer-coarse:min-h-11' variant='destructive' disabled={!actions.removeBot} onClick={() => setConfirm('remove')}>Remove</Button>
+              </div>
+            </TabsContent>
+            <TabsContent value='schedules' className={panel}>
+              <BotSchedules controller={controller} bot={bot} onAsk={() => {
+                askInChat.current = true;
+                onOpenChange(false);
+              }} onRead={(threadId, description) => {
+                if (threadId === bot.thread) onOpenChange(false);
+                else setReading({ key: threadKey(bot.hostId, threadId), title: listed(threadId)?.title || bot.name, description });
+              }} />
+            </TabsContent>
+            <TabsContent value='threads' className={panel}>
+              <div className='flex items-center justify-between gap-3 px-4 py-3'>
+                <p className='text-muted-foreground'>{bot.thread ? 'Start fresh and keep this thread for reference.' : 'Send a message to start the first thread.'}</p>
+                <Button className='pointer-coarse:min-h-11' variant='outline' disabled={!bot.thread || bot.startingThread || !actions.newBotThread}
+                  onClick={() => setConfirm('newThread')}>New thread</Button>
+              </div>
+              <Part title='Earlier threads'>
+                {earlier.length === 0
+                  ? <p className='text-muted-foreground'>{bot.thread ? 'This Bot is still on its first thread.' : 'None yet.'}</p>
+                  : (
+                    <div className='grid gap-0.5'>
+                      {earlier.map(({ threadId, startedAt, endedAt }) => {
+                        const thread = listed(threadId);
+                        return (
+                          <ThreadRow key={threadId} thread={thread} detail={dayLabel(startedAt) === dayLabel(endedAt) ? dayLabel(endedAt) : `${dayLabel(startedAt)} – ${dayLabel(endedAt)}`}
+                            onOpen={() => setReading({
+                              key: threadKey(bot.hostId, threadId),
+                              title: thread?.title || `${bot.name}'s thread of ${dateLabel(startedAt)}`,
+                              description: `${bot.name}'s thread from ${dateLabel(startedAt)} to ${dateLabel(endedAt)}, to read: a newer one took over from it.`,
+                            })} />
+                        );
+                      })}
+                    </div>
+                  )}
+              </Part>
+              <Part title='Started elsewhere'>
+                {startedCount === 0 && <p className='text-muted-foreground'>Threads {bot.name} starts in your Projects show here.</p>}
+                {started?.projects.map(({ project, threads }) => (
+                  <div key={project.id} role='group' aria-label={project.name} className='grid gap-0.5'>
+                    <p className='px-2 text-xs font-medium text-muted-foreground'>{project.name}</p>
+                    {threads.map((thread) => <ThreadRow key={thread.key} thread={thread} detail={activity(thread)} onOpen={() => onBringIn(thread)} />)}
+                  </div>
+                ))}
+                {started?.hosts.map(({ hostId, host, threads }) => (
+                  <div key={hostId} role='group' aria-label={host?.name ?? hostId} className='grid gap-0.5'>
+                    <p className='px-2 text-xs font-medium text-muted-foreground'>{host?.name ?? 'Another Host'}</p>
+                    {threads.map((thread) => <ThreadRow key={thread.key} thread={thread} detail={activity(thread)} onOpen={() => onBringIn(thread)} />)}
+                  </div>
+                ))}
+              </Part>
+            </TabsContent>
+          </Tabs>
         </SheetContent>
       </Sheet>
       <ThreadReader controller={controller} threadKey={reading?.key} title={reading?.title ?? ''} description={reading?.description} onClose={() => setReading(undefined)} />
