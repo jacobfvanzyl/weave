@@ -10,7 +10,7 @@ import { useResultCursor } from '@/components/use-result-cursor';
 import { type Base, baseLabel, branchProblem } from '@/session/worktree';
 import type { WorktreeChoice } from './use-worktree-choice';
 
-type Result = { id: string; base: Base; source: string; fetch: boolean; head?: string };
+type Result = { id: string; base?: Base; source: string; fetch: boolean; head?: string };
 
 function useBranches(list: AppActions['listWorktreeBases'], hostId: string, repo: string, initial: WorktreeBases | undefined, query: string) {
   const [page, setPage] = useState(initial);
@@ -55,12 +55,14 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
   const query = input.trim();
   const { page, loading, error, more, retry } = useBranches(list, hostId, repository.repo, worktree.page, query);
   const items = new Map<string, Result>();
-  const current = worktree.base && (worktree.fromRemote ? `origin/${worktree.base.name}` : baseLabel(worktree.base));
+  const current = worktree.fromRemote && worktree.originDefault ? undefined
+    : worktree.base && (worktree.fromRemote ? `origin/${worktree.base.name}` : baseLabel(worktree.base));
   const add = (base: Base, source: string, fetch: boolean, head?: string) => {
     const id = `${source}/${baseLabel(base)}`;
     items.set(id, { id, base, source, fetch, head });
   };
   if (list) {
+    if (worktree.hasOrigin && !query) items.set('default', { id: 'default', source: 'Latest', fetch: true });
     for (const branch of page?.branches ?? []) {
       const latest = branch.remote === 'origin' && worktree.hasOrigin;
       add(branch, latest ? 'Fetch' : branch.remote ? 'Cached' : 'Local', latest, branch.head);
@@ -71,7 +73,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
     }
   }
   // Keep tags, commit IDs and refs not returned by the Host available on every version.
-  if (query && !loading && !query.startsWith('-') && !/\s/.test(query) && ![...items.values()].some(({ base }) => baseLabel(base) === query)) {
+  if (query && !loading && !query.startsWith('-') && !/\s/.test(query) && ![...items.values()].some(({ base }) => base && baseLabel(base) === query)) {
     if (worktree.hasOrigin && query.startsWith('origin/') && !branchProblem(query.slice(7), [])) {
       add({ name: query.slice(7), remote: 'origin' }, 'Fetch', true);
     } else {
@@ -95,13 +97,14 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
       <ul id={cursor.listId} role='listbox' aria-label='Base branches' aria-busy={loading}
         className='max-h-[min(45dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain'>
         {results.map((item, index) => {
-          const label = baseLabel(item.base);
+          const label = item.base ? baseLabel(item.base) : 'Origin default';
+          const selected = item.base ? label === current : current === undefined;
           return (
             <li key={item.id} {...cursor.option(item, index)} title={label}
               className='flex min-h-10 min-w-0 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted pointer-coarse:min-h-12'>
               <HugeiconsIcon icon={item.fetch ? CloudDownloadIcon : GitBranchIcon} strokeWidth={1.7} className='size-4 shrink-0 text-icon-muted' aria-hidden />
               <span className='min-w-0 flex-1 truncate font-medium'>{label}</span>
-              {label === current && <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className='size-4 shrink-0 text-primary' aria-hidden />}
+              {selected && <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className='size-4 shrink-0 text-primary' aria-hidden />}
               <span className='shrink-0 text-xs text-muted-foreground'>{item.source}</span>
               {!item.fetch && item.head && <code className='hidden shrink-0 text-xs text-icon-muted sm:inline'>{item.head.slice(0, 7)}</code>}
             </li>

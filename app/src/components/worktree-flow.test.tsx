@@ -18,14 +18,18 @@ const actions = () => ({
   startTerminal: vi.fn<NonNullable<AppActions['startTerminal']>>().mockResolvedValue({ id: 't', sessionKey: created.sessionKey }),
 });
 
-function Form({ overrides, target, onCreated, onClose }: {
+function Form({ overrides, target, onCreated, onClose, offline }: {
   overrides: Partial<AppActions>;
   target?: NewSessionTarget;
   onCreated?: (thread: typeof created) => void;
   onClose?: () => void;
+  offline?: boolean;
 }) {
   const controller = useMockController('list');
-  const instance: AppController = { model: controller.model, actions: { ...controller.actions, ...overrides } };
+  const model = offline
+    ? { ...controller.model, hosts: controller.model.hosts.map((host) => ({ ...host, status: 'reconnecting' as const })) }
+    : controller.model;
+  const instance: AppController = { model, actions: { ...controller.actions, ...overrides } };
   return <NewSessionDialog controller={instance} sessions={[]} target={target} onClose={onClose ?? (() => {})} onCreated={onCreated} />;
 }
 
@@ -69,16 +73,112 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createThread).not.toHaveBeenCalled();
   });
 
-  it('uses a fresh default base and an automatic branch, and starts in the returned path', async () => {
+  it('asks origin for its current default even if the last known branch has been renamed', async () => {
     const calls = actions();
     const { user } = await open(calls, { newWorktree: true });
     const suggested = branch().getAttribute('placeholder');
     expect(suggested).toMatch(/^weave\//);
+    expect(button('Start from')).toHaveTextContent('origin/main');
+    expect(screen.getByRole('checkbox')).toHaveAccessibleName(/current default/);
     await user.click(start());
     expect(calls.createWorktree).toHaveBeenCalledWith({
-      hostId: 'host-mac', repo: project, branch: suggested, base: 'main', startFromOrigin: true,
+      hostId: 'host-mac', repo: project, branch: suggested, startFromOrigin: true,
     });
     expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+  });
+
+  it('keeps an explicitly chosen origin branch and a typed branch name through reconnect', async () => {
+    const calls = actions();
+    const { user, view, props } = await open(calls);
+    await user.click(screen.getByRole('tab', { name: 'New worktree' }));
+    await user.click(await screen.findByRole('button', { name: 'Start from' }));
+    await user.click(screen.getByRole('option', { name: /origin\/release\/v2/ }));
+    await user.type(branch(), 'feature/keyboard');
+    view.rerender(<Form {...props} offline />);
+    expect(screen.queryByRole('button', { name: 'Start from' })).not.toBeInTheDocument();
+    view.rerender(<Form {...props} />);
+    expect(await screen.findByRole('button', { name: 'Start from' })).toHaveTextContent('origin/release/v2');
+    expect(branch()).toHaveValue('feature/keyboard');
+    await user.click(start());
+    expect(calls.createWorktree).toHaveBeenCalledWith({
+      hostId: 'host-mac', repo: project, branch: 'feature/keyboard', base: 'release/v2', startFromOrigin: true,
+    });
+  });
+
+  it('distinguishes a pinned origin branch from following the default even if they currently match', async () => {
+    const calls = actions();
+    calls.createWorktree.mockRejectedValueOnce(new Error('Branch renamed'));
+    const { user } = await open(calls, { newWorktree: true });
+    await user.click(button('Start from'));
+    await user.click(screen.getByRole('option', { name: /origin\/main/ }));
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'main', startFromOrigin: true });
+    await user.click(await screen.findByRole('button', { name: 'Start from' }));
+    await user.click(screen.getByRole('option', { name: /Origin default/ }));
+    await user.click(start());
+    const retry = calls.createWorktree.mock.calls[1][0];
+    expect(retry.startFromOrigin).toBe(true);
+    expect(retry).not.toHaveProperty('base');
+    expect(retry.branch).toBe(calls.createWorktree.mock.calls[0][0].branch);
+  });
+
+  it('never silently downgrades an explicit fetch to a cached commit after reconnect', async () => {
+    const calls = actions();
+    let hasOrigin = true;
+    const { user, view, props } = await open({
+      ...calls, listWorktreeBases: async () => ({
+        hasOrigin, branches: [{ name: 'main', head: '1234567', remote: 'origin' }],
+      }),
+    }, { newWorktree: true });
+    await user.click(button('Start from'));
+    await user.click(screen.getByRole('option', { name: /origin\/main/ }));
+    view.rerender(<Form {...props} offline />);
+    hasOrigin = false;
+    view.rerender(<Form {...props} />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('Origin is unavailable');
+    expect(start()).toBeDisabled();
+    await user.click(button('Start from'));
+    await user.click(screen.getByRole('option', { name: /origin\/main.*Cached/ }));
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/origin/main' });
+    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('startFromOrigin');
+  });
+
+  it('uses the cached default of a non-origin remote when there is no matching local branch', async () => {
+    const calls = actions();
+    const { user } = await open({
+      ...calls,
+      listWorktrees: async () => ({
+        repo: project, defaultBranch: 'stable',
+        worktrees: [{ path: project, primary: true, branch: 'topic', changes: true, threads: [] }],
+      }),
+      listWorktreeBases: async () => ({
+        hasOrigin: false, branches: [{ name: 'stable', remote: 'upstream', head: '1234567' }, { name: 'topic', head: '7654321' }],
+      }),
+    }, { newWorktree: true });
+    expect(await screen.findByRole('button', { name: 'Start from' })).toHaveTextContent('upstream/stableCached');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/upstream/stable' });
+    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('startFromOrigin');
+  });
+
+  it('shows the actual local branch and warns about edits when the cached default has vanished', async () => {
+    const calls = actions();
+    const { user } = await open({
+      ...calls,
+      listWorktrees: async () => ({
+        repo: project, defaultBranch: 'gone',
+        worktrees: [{ path: project, primary: true, branch: 'topic', changes: true, threads: [] }],
+      }),
+      listWorktreeBases: async () => ({ hasOrigin: true, branches: [{ name: 'topic', head: '7654321' }] }),
+    }, { newWorktree: true });
+    expect(button('Start from')).toHaveTextContent('origin/HEAD');
+    await user.click(screen.getByRole('checkbox'));
+    expect(button('Start from')).toHaveTextContent('topicLocal');
+    expect(screen.getByText(/Uncommitted changes stay/)).toBeVisible();
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/heads/topic' });
   });
 
   it('avoids checkout conflicts, leaves the selection editable on failure, and can retry locally', async () => {
@@ -115,6 +215,94 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createWorktree).toHaveBeenCalledOnce();
     expect(calls.createThread).toHaveBeenCalledTimes(2);
     expect(calls.createThread.mock.calls[1][0].cwd).toBe(checkout);
+  });
+
+  it.each(['recovery button', 'Local picker'])('reuses a worktree left by a failed hook via the %s only on Start', async (via) => {
+    const calls = actions();
+    const actualPath = '/other/linked-checkout';
+    calls.createWorktree.mockRejectedValueOnce(new Error('Git checkout hook failed'));
+    const { user } = await open({
+      ...calls,
+      listWorktrees: async () => ({
+        repo: project, defaultBranch: 'main', worktrees: [
+          { path: project, primary: true, branch: 'main', changes: true, threads: [] },
+          ...(calls.createWorktree.mock.calls.length
+            ? [{ path: actualPath, primary: false, branch: 'fix/hook', changes: true, threads: [] }]
+            : []),
+        ],
+      }),
+    }, { newWorktree: true });
+    await user.type(branch(), 'fix/hook');
+    await user.click(start());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Git checkout hook failed');
+    const useExisting = await screen.findByRole('button', { name: /Use existing worktree.*fix\/hook/ });
+    expect(useExisting).toBeVisible();
+    expect(start()).toBeDisabled();
+    if (via === 'recovery button') {
+      await user.click(useExisting);
+    } else {
+      await user.click(screen.getByRole('tab', { name: 'Local' }));
+      await user.click(button('Worktree'));
+      await user.click(within(screen.getByRole('list', { name: 'Worktrees' })).getByRole('button', { name: /fix\/hook/ }));
+    }
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(button('Worktree')).toHaveTextContent('linked-checkout');
+    expect(calls.createThread).not.toHaveBeenCalled();
+    await user.click(button('Start'));
+    expect(calls.createWorktree).toHaveBeenCalledOnce();
+    expect(calls.createThread.mock.calls[0][0].cwd).toBe(actualPath);
+  });
+
+  it('flattens automatic names only when a local weave branch blocks their prefix', async () => {
+    const calls = actions();
+    const { user } = await open({
+      ...calls,
+      listWorktreeBases: async () => ({
+        hasOrigin: true, branches: [{ name: 'weave', head: '1234567' }, { name: 'main', head: '7654321' }],
+      }),
+    }, { newWorktree: true });
+    const suggested = branch().getAttribute('placeholder');
+    expect(suggested).toMatch(/^weave-[a-f0-9]+$/);
+    await user.type(branch(), 'weave/explicit');
+    expect(branch()).toHaveValue('weave/explicit');
+    await user.clear(branch());
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0].branch).toBe(suggested);
+  });
+
+  it.each(['available', 'removed', 'switched'])('rechecks the created worktree after reconnect when it is %s', async (state) => {
+    const calls = actions();
+    calls.createThread.mockRejectedValueOnce(new Error('Connection closed'));
+    const { user, view, props } = await open({
+      ...calls,
+      listWorktrees: async () => ({
+        repo: project, defaultBranch: 'main', worktrees: [
+          { path: project, primary: true, branch: 'main', changes: true, threads: [] },
+          ...(calls.createWorktree.mock.calls.length && state !== 'removed'
+            ? [{ path: checkout, primary: false, branch: state === 'switched' ? 'other' : 'feature/keyboard', changes: false, threads: [] }]
+            : []),
+        ],
+      }),
+    }, { newWorktree: true });
+    await user.type(branch(), 'feature/keyboard');
+    await user.click(start());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The worktree was created');
+    view.rerender(<Form {...props} offline />);
+    view.rerender(<Form {...props} />);
+    const local = await screen.findByRole('button', { name: 'Worktree' });
+    if (state === 'available') {
+      expect(local).toHaveTextContent('feature/keyboard');
+      await user.click(button('Start'));
+      expect(calls.createThread.mock.calls[1][0].cwd).toBe(checkout);
+    } else {
+      expect(button('Start')).toBeDisabled();
+      expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
+      await user.click(local);
+      await user.click(screen.getByRole('button', { name: /main.*primary/i }));
+      await user.click(button('Start'));
+      expect(calls.createThread.mock.calls[1][0].cwd).toBe(project);
+    }
+    expect(calls.createWorktree).toHaveBeenCalledOnce();
   });
 
   it('starts a terminal from a cached remote branch without a network request', async () => {

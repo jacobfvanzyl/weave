@@ -840,6 +840,28 @@ describe('HostStore reconnecting', () => {
     store.stop();
   });
 
+  it('settles a pending thread launch when a failed wake probe replaces its connection', async () => {
+    let silent = false;
+    const host = scriptedHost(() => [], {
+      'threads/list': () => silent ? 'silent' : undefined,
+      'thread/create': () => silent ? 'silent' : { result: host.state },
+    });
+    const store = storeFor(host.socket, { probeTimeout: 20 });
+    await store.start();
+    const launch = { hostId: HOST, cwd: '/work', agentId: 'claude' };
+    silent = true;
+    let failure: unknown;
+    const pending = Promise.resolve(store.actions.createThread(launch)).catch((error) => { failure = error; });
+    const refreshing = store.refresh();
+    silent = false;
+    await refreshing;
+    expect(host.connects.opened).toBe(2);
+    expect(failure).toBeInstanceOf(Error);
+    await pending;
+    await expect(store.actions.createThread(launch)).resolves.toMatchObject({ sessionKey: sessionKey(HOST, '/work') });
+    store.stop();
+  });
+
   it('tries again at once when the app comes to the front, rather than waiting out the backoff', async () => {
     const host = scriptedHost(() => []);
     const store = storeFor(host.socket, { backoff: [60_000] });

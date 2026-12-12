@@ -33,9 +33,11 @@ export function WorktreeFields({ worktree: w, open }: {
   if (w.loading) return <Pending>Reading worktrees…</Pending>;
   if (w.error) return <Failed text={w.error} retry={w.retry} />;
   if (!repository || !base) return null;
-  const remote = w.fromRemote;
-  const local = !base.remote && !base.revision;
-  const label = remote ? `origin/${base.name}` : baseLabel(base);
+  const remote = w.fromRemote || w.missingOrigin;
+  const knownDefault = w.page?.branches.find((ref) => ref.remote === 'origin' && ref.name === repository.defaultBranch);
+  const label = remote ? `origin/${w.originDefault ? knownDefault?.name ?? 'HEAD' : base.name}` : baseLabel(base);
+  const source = w.missingOrigin ? 'Unavailable' : remote ? (w.originDefault && knownDefault ? 'Last known' : 'Latest') : base.remote ? 'Cached' : 'Local';
+  const dirtyBase = !remote && !base.remote && !base.revision && repository.worktrees.some((tree) => tree.branch === base.name && tree.changes);
   const preview = worktreePreview(repository.repo, w.name);
   return (
     <Tabs value={w.making ? 'new' : 'local'} onValueChange={(value) => w.setNew(value === 'new')} className='min-w-0 gap-3'>
@@ -53,8 +55,9 @@ export function WorktreeFields({ worktree: w, open }: {
                 <span className='min-w-0 truncate font-medium'>{chosen.branch ?? 'Detached HEAD'}</span>
                 <span className='ml-auto max-w-[46%] truncate text-xs text-muted-foreground'>{directoryName(chosen.path)}</span>
               </>
-            ) : <span className='font-medium'>This directory</span>}
+            ) : <span className='font-medium'>{w.missingCheckout ? 'Choose a worktree' : 'This directory'}</span>}
         </PickerField>
+        {w.missingCheckout && <p role='alert' className='text-destructive'>The checkout changed or was removed. Choose a worktree again.</p>}
         {existingBranch && <p className='text-muted-foreground'>Git will check out this branch in a separate worktree.</p>}
         {!existingBranch && chosen?.changes && <p className='text-muted-foreground'>This checkout has uncommitted changes.</p>}
       </TabsContent>
@@ -65,11 +68,14 @@ export function WorktreeFields({ worktree: w, open }: {
               <Label htmlFor='worktree-base'>Start from</Label>
               <PickerField id='worktree-base' icon={remote ? CloudDownloadIcon : GitBranchIcon} title={label} onOpen={() => open('base')}>
                 <span className='min-w-0 truncate font-medium'>{label}</span>
-                <span className='ml-auto shrink-0 text-xs text-muted-foreground'>{remote ? 'Latest' : base.remote ? 'Cached' : 'Local'}</span>
+                <span className='ml-auto shrink-0 text-xs text-muted-foreground'>{source}</span>
               </PickerField>
-              {w.hasOrigin && (local || base.remote === 'origin') && (
+              {w.missingOrigin && <p role='alert' className='text-destructive'>Origin is unavailable. Choose a local or cached base.</p>}
+              {dirtyBase && <p className='text-xs text-muted-foreground'>Uncommitted changes stay in the original checkout.</p>}
+              {w.canFetch && (
                 <Label className='flex min-h-6 cursor-pointer items-center gap-2 font-normal text-muted-foreground pointer-coarse:min-h-10'>
-                  <Checkbox checked={remote} onCheckedChange={w.setFromOrigin} />Fetch latest from origin on start
+                  <Checkbox checked={remote} onCheckedChange={w.setFromOrigin} />
+                  {w.originDefault ? 'Fetch origin’s current default on start' : 'Fetch latest from origin on start'}
                 </Label>
               )}
             </div>

@@ -967,7 +967,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         if (!branch.trim() || /\s|\.\./.test(branch)) throw new Error(`Couldn't make the worktree: "${branch}" isn't a branch name`);
         const taken = found.worktrees.find((worktree) => worktree.branch === branch);
         if (taken) throw new Error(`Couldn't make the worktree: ${branch} is checked out in ${taken.path} already`);
-        if (startFromOrigin && !['main', 'release/v2', 'experiment/split-view'].includes(base ?? '')) {
+        if (startFromOrigin && !['main', 'release/v2', 'experiment/split-view'].includes(base ?? found.defaultBranch)) {
           throw new Error(`Couldn't fetch origin/${base}. Choose another branch or a local base.`);
         }
         const path = `${repo}.${branch.replaceAll('/', '-')}`;

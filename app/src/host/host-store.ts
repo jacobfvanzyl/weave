@@ -1489,6 +1489,13 @@ export class HostStore {
   /** The Host's connection ended: steers on their way failed with it, and their senders say so. */
   #lost(entry: HostEntry) {
     entry.connection = undefined;
+    // Replacing an unresponsive connection suppresses its late openFailed events.
+    // A launch still waiting on that connection must release the New Session dialog.
+    for (const [tag, creating] of this.#creating) {
+      if (creating.hostId !== entry.hostId) continue;
+      this.#creating.delete(tag);
+      creating.reject(new Error(`Lost the connection to ${entry.name} while starting the thread. Check the Session before retrying.`));
+    }
     for (const followed of this.#followed.values()) {
       if (followed.hostId === entry.hostId) followed.steering = [];
     }

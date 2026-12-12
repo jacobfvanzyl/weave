@@ -129,7 +129,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     preferNew: target?.newWorktree,
     localBase: target?.hostId === hostId && (target.projectId ? target.projectId === projectId : target.directory === cwd) ? target.localBase : undefined,
   });
-  const { repository, chosen } = worktree;
+  const { repository, chosen, recovered } = worktree;
   useEffect(() => {
     if ((view === 'base' || view === 'worktree') && !repository) setView('form');
   }, [repository, view]);
@@ -155,7 +155,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   const cursor = useResultCursor(view === 'projects' && target ? rows : [], pick);
   const available = start === TERMINAL ? canTerminal : agents.some(({ id }) => id === start);
   const online = Boolean(host && (!projectId || project?.locations.some((there) => there.hostId === hostId && there.path === cwd)));
-  const missingRepo = target?.newWorktree && !repository && cwd && !worktree.loading && !worktree.error && online;
+  const missingRepo = worktree.requiresRepository && !repository && cwd && !worktree.loading && !worktree.error && online;
   const ready = online && Boolean(cwd) && available && !starting && worktree.canStart && !missingRepo;
   const firstMessage = start !== TERMINAL && message?.trim() ? message : undefined;
   const creatingCheckout = worktree.making || !!worktree.existingBranch;
@@ -269,6 +269,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
             onCheckout={(branch) => { worktree.checkout(branch); setView('form'); }}
             onChoose={(path) => {
               worktree.choose(path);
+              setError(undefined);
               setView('form');
             }}
             onCancel={() => setView('form')}
@@ -378,6 +379,12 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
                 <Alert ref={failure} variant='destructive'><AlertDescription className='whitespace-pre-wrap wrap-anywhere'>
                   {error}
                   {worktree.created && chosen === worktree.created && <p className='mt-1 text-foreground'>The worktree was created. Retry here to use it.</p>}
+                  {recovered && (
+                    <Button type='button' variant='outline' title={recovered.path} className='mt-2 flex max-w-full text-foreground pointer-coarse:h-11'
+                      onClick={() => { worktree.choose(recovered.path); setError(undefined); }}>
+                      <span className='truncate'>Use existing worktree · {recovered.branch}</span>
+                    </Button>
+                  )}
                 </AlertDescription></Alert>
               )}
             </fieldset>

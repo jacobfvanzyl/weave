@@ -1,4 +1,4 @@
-import type { BranchRef, NewCheckout, RepositoryListing, WorktreeSummary } from '@/app/app-controller';
+import type { BranchRef, NewCheckout, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
 
 export type WorktreeSettings = { useWorktree: boolean; fromOrigin: boolean };
 const key = 'weave.worktrees';
@@ -29,10 +29,18 @@ export const inside = (repository: RepositoryListing, cwd: string) =>
 
 export type Base = Pick<BranchRef, 'name' | 'remote'> & { revision?: boolean };
 
-export function initialBase(repository: RepositoryListing): Base {
+/** The Host lists both copies of its preferred default first. A clone can have only
+ * the remote-tracking copy, or a stale remote HEAD that no longer names any ref. */
+export function initialBase(repository: RepositoryListing, page?: WorktreeBases): Base {
   const primary = repository.worktrees.find((tree) => tree.primary);
-  const name = repository.defaultBranch ?? primary?.branch;
-  return name ? { name } : { name: 'HEAD', revision: true };
+  const name = repository.defaultBranch;
+  if (name) {
+    if (!page || page.branches.some((ref) => ref.name === name && !ref.remote)
+      || repository.worktrees.some((tree) => tree.branch === name)) return { name };
+    const cached = page.branches.find((ref) => ref.name === name && (!page.hasOrigin || ref.remote === 'origin'));
+    if (cached) return { name, remote: cached.remote };
+  }
+  return primary?.branch ? { name: primary.branch } : { name: 'HEAD', revision: true };
 }
 
 export const baseLabel = (base: Base) => base.remote ? `${base.remote}/${base.name}` : base.name;
@@ -56,7 +64,10 @@ export function automaticBranch() {
   return `weave/${crypto.randomUUID().slice(0, 10).replace('-', '')}`;
 }
 
-export function baseRequest(base: Base, fresh: boolean): Pick<NewCheckout, 'base' | 'startFromOrigin'> {
+export function baseRequest(base: Base | undefined, fresh: boolean): Pick<NewCheckout, 'base' | 'startFromOrigin'> {
+  // Only an explicit selection pins the name. Origin's current HEAD may differ from
+  // the last known default in the local clone.
+  if (!base) return fresh ? { startFromOrigin: true } : {};
   if (base.revision) return { base: base.name };
   if (fresh && (!base.remote || base.remote === 'origin')) return { base: base.name, startFromOrigin: true };
   return { base: base.remote ? `refs/remotes/${base.remote}/${base.name}` : `refs/heads/${base.name}` };
