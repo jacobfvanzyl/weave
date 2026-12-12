@@ -1,4 +1,5 @@
 import { threadKey, type AppModel, type BotSummary, type SessionSummary } from '@/app/app-controller';
+import type { ProjectLink } from '@/app/project-links';
 import { botRowState, botRowSubscript, botSelection, type BotRowState } from './bots';
 import { containing, sessionLabel, threadTabs } from './sessions';
 
@@ -18,11 +19,12 @@ export type Destination = {
   | { kind: 'Thread'; key: string; session: string }
   | { kind: 'Project'; key: string }
   | { kind: 'Host'; key: string }
+  | { kind: 'Link'; key: string; link: ProjectLink }
 );
 
 const join = (...parts: (string | undefined)[]) => [...new Set(parts.filter(Boolean))].join(' · ');
 
-export function indexWork(model: AppModel, sessions: readonly SessionSummary[]): Destination[] {
+export function indexWork(model: AppModel, sessions: readonly SessionSummary[], links: readonly ProjectLink[] = []): Destination[] {
   const result: Destination[] = [];
   const threads = new Map(model.threads.map((thread) => [thread.key, thread]));
   const hosts = new Map(model.hosts.map((host) => [host.id, host]));
@@ -32,7 +34,8 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[]):
   }
 
   for (const bot of model.bots ?? []) {
-    const state = botRowState(bot, model.unread);
+    const host = hosts.get(bot.hostId);
+    const state = host && host.status !== 'connected' ? 'away' : botRowState(bot, model.unread);
     const current = bot.thread && threads.get(threadKey(bot.hostId, bot.thread));
     const key = botSelection(bot.id);
     result.push({
@@ -79,6 +82,16 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[]):
       detail: 'Start a Session', keywords: project.locations.map(({ hostId, path }) => join(hosts.get(hostId)?.name, path)).join(' '),
     });
   }
+  const projects = new Map(model.projects?.map(({ id, name }) => [id, name]));
+  for (const link of links) {
+    const project = projects.get(link.projectId);
+    if (!project) continue;
+    const address = new URL(link.href);
+    result.push({
+      kind: 'Link', id: `link:${link.id}`, key: link.id, link, title: link.name,
+      detail: join(address.host, project), keywords: join(address.pathname, project),
+    });
+  }
   for (const host of model.hosts) {
     result.push({
       kind: 'Host', id: `host:${host.id}`, key: host.id, title: host.name,
@@ -117,6 +130,38 @@ export function recentWork(work: readonly Destination[], omit: ReadonlySet<strin
 }
 
 export const searchTerms = (query: string) => query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+
+export const filters = {
+  'is:waiting': 'Needs you', 'is:running': 'Running', 'is:unread': 'Unread', 'is:pinned': 'Pinned',
+  'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects',
+  'type:host': 'Hosts', 'type:link': 'Links',
+} as const;
+
+export type WorkFilter = keyof typeof filters;
+export function parseSearch(query: string) {
+  const terms = searchTerms(query);
+  const selected = terms.filter((term): term is WorkFilter => Object.hasOwn(filters, term));
+  return { words: terms.filter((term) => !Object.hasOwn(filters, term)), selected };
+}
+
+export function filterWork(work: readonly Destination[], selected: WorkFilter[], pins: ReadonlySet<string>) {
+  const kind = selected.some((term) => term.startsWith('type:'));
+  const collapse = !kind && !selected.includes('is:pinned') && selected.some((term) => ['is:waiting', 'is:running', 'is:unread'].includes(term));
+  const children = collapse ? new Set(work.flatMap((item) => item.kind === 'Thread' ? [`${item.state}:${item.session}`] : [])) : undefined;
+  return work.filter((item) => {
+    // Show the exact thread or Bot once. A type restriction can request the Session itself.
+    if (item.kind === 'Session' && children?.has(`${item.state}:${item.key}`)) return false;
+    return selected.every((term) => {
+      switch (term) {
+        case 'is:pinned': return pins.has(item.id);
+        case 'is:waiting': return item.state === 'needsYou';
+        case 'is:running': return item.state === 'working';
+        case 'is:unread': return item.state === 'unread';
+        default: return term === `type:${item.kind.toLowerCase()}`;
+      }
+    });
+  });
+}
 
 /** Names outrank metadata. A word may also match a branch, Host, tab title or last message. */
 export function findWork(work: readonly Destination[], words: readonly string[]): Destination[] {

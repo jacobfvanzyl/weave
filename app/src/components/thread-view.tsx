@@ -5,6 +5,7 @@ import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, 
 import { useCommand } from '@/app/commands';
 import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
 import { ChangesSheet } from '@/chat/edit-view';
+import { threadLink } from '@/app/work-actions';
 import { dragsWindow, platform } from '@/app/platform';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { useUpdateNotice } from '@/app/use-update-notice';
@@ -323,7 +324,7 @@ export function ThreadView({ controller, thread, focused = true, leading, onSwip
   const copyLink = async () => {
     if (!summary) return;
     try {
-      await platform().writeClipboard(`weave://thread/${encodeURIComponent(summary.hostId)}/${encodeURIComponent(summary.threadId)}`);
+      await platform().writeClipboard(threadLink(summary.hostId, summary.threadId));
       setLinkResult('Thread link copied');
     } catch {
       setLinkResult('Couldn’t copy the thread link');

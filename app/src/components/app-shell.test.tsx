@@ -1045,7 +1045,7 @@ describe('Projects (WVE-220)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add Project' })).not.toBeInTheDocument());
     // The Project is on both Hosts now, and can lose either.
     const items = within(await menu('weave')).getAllByRole('menuitem').map((item) => item.textContent);
-    expect(items).toEqual(['Rename…', 'Remove from mac…', 'Remove from build…', 'Remove Project…']);
+    expect(items).toEqual(['New worktree…', 'Project links…', 'Rename…', 'Remove from mac…', 'Remove from build…', 'Remove Project…']);
   });
 
   it('says a directory is a Project’s already, and uses that Project', async () => {

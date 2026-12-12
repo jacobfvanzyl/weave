@@ -4,6 +4,8 @@ import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
 import { sessionKey, sessionOfKey, terminalReveal } from '@/app/app-controller';
 import { useCommand, useCommandKeys } from '@/app/commands';
+import { useProjectLinks } from '@/app/project-links';
+import { ProjectLinksDialog } from '@/components/project-links-dialog';
 import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
 import { Home } from '@/components/home';
 import { useOpenThreadRequests } from '@/app/open-thread';
@@ -246,6 +248,9 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   // The Session the person asked to end, until they confirm or don't.
   const [ending, setEnding] = useState<SessionSummary>();
   const [botPage, setBotPage] = useState(false);
+  const [linksFor, setLinksFor] = useState<string>();
+  const projectLinks = useProjectLinks(model.dispatcher?.id);
+  const linkProject = model.projects?.find((project) => project.id === linksFor);
   const [newBot, setNewBot] = useState(false);
   const openHosts = () => setHostsOpen(true);
   const unpaired = !model.starting && (!model.dispatcher || model.dispatcher.status === 'revoked');
@@ -384,8 +389,9 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   // With a Session on screen, a new thread starts in it: the Session's own command.
   useCommand('thread.new', () => setNewSession({}), !unpaired && canStart && model.session?.key !== showing);
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
-    select, reveal: openThread, project: (projectId) => setNewSession({ projectId }), connections: openHosts,
-  });
+    select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
+    manageBot: (key) => { select(key); setBotPage(true); },
+  }, projectLinks.links);
   useSessionHistory(selected, ordered, select);
   useCommand('palette.open', () => setPalette(true), !unpaired);
   useCommand('settings.open', () => setSettings(true), !unpaired);
@@ -438,6 +444,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
       <SettingsDialog open={settings} onOpenChange={setSettings} />
+      {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
       {palette && <CommandPalette open={palette} onOpenChange={setPalette} />}
       <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone} onBringIn={bringIn} onRemoved={removed} />
       <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />

@@ -1,14 +1,16 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, Search01Icon } from '@hugeicons/core-free-icons';
+import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { type CommandId, type CommandSpec, COMMAND_GROUPS, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { PaletteActions } from '@/components/palette-actions';
+import { PaletteFilters } from '@/components/palette-filters';
 import { useResultCursor } from '@/components/use-result-cursor';
 import { WorkIcon } from '@/components/work-row';
-import { findWork, recentWork, searchTerms, type Destination } from '@/session/work-index';
+import { filterWork, findWork, recentWork, searchTerms, parseSearch, type Destination, type WorkFilter } from '@/session/work-index';
 
 type Result = { id: string; group: string } & ({ command: CommandSpec } | { item: Destination });
 const rows = (items: Destination[], group: string): Result[] => items.map((item) => ({ item, group, id: item.id }));
@@ -17,22 +19,29 @@ const rows = (items: Destination[], group: string): Result[] => items.map((item)
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const [acting, setActing] = useState<string>();
+  useLayoutEffect(() => { input.current?.focus(); }, [acting]);
   const { work, open: visit, waiting, pinned, pins } = useWorkspace();
   const commands = useCommandsOn().filter(({ id }) => id !== 'palette.open');
   const onlyCommands = query.trimStart().startsWith('>');
-  const words = searchTerms(query.replace(/^\s*>/, ''));
-  const matching: Result[] = COMMAND_GROUPS
+  const { words, selected } = onlyCommands
+    ? { words: searchTerms(query.replace(/^\s*>/, '')), selected: [] }
+    : parseSearch(query);
+  const matching: Result[] = selected.length ? [] : COMMAND_GROUPS
     .flatMap((group) => commands.filter((command) => command.group === group))
     .filter(({ title, group }) => words.every((word) => `${group} ${title}`.toLocaleLowerCase().includes(word)))
     .map((command) => ({ id: command.id, command, group: 'Commands' }));
-  const places = onlyCommands ? [] : words.length ? rows(findWork(work, words), 'Results') : [
-    ...rows(waiting, 'Needs you'),
-    ...rows(pinned.filter((item) => !item.request), 'Pinned'),
-    ...rows(recentWork(work, pins).slice(0, 4), 'Recent'),
-  ];
+  const places = onlyCommands ? [] : selected.length || words.length
+    ? rows(findWork(selected.length ? filterWork(work, selected, pins) : work, words), 'Results') : [
+      ...rows(waiting, 'Needs you'),
+      ...rows(pinned.filter((item) => !item.request), 'Pinned'),
+      ...rows(recentWork(work, pins).slice(0, 4), 'Recent'),
+    ];
   const results = [...places, ...matching];
   const run = (result: Result) => {
     onOpenChange(false);
+    // Opening a web link needs the current user gesture on WebKit.
+    if ('item' in result && result.item.kind === 'Link') return visit(result.item);
     // Let the dialog restore focus before the command asks for the keyboard.
     setTimeout(() => {
       if ('command' in result) runCommand(result.command.id as CommandId);
@@ -41,68 +50,123 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   };
 
   const cursor = useResultCursor(results, run);
+  const active = cursor.active && 'item' in cursor.active ? cursor.active.item : undefined;
+  const showActions = (item: Destination) => {
+    cursor.select(item.id);
+    setActing(item.id);
+  };
+  const apply = (filter?: WorkFilter) => {
+    const terms = query.trim().split(/\s+/).filter(Boolean);
+    const keep = terms.filter((word) => {
+      const match = selected.find((term) => term === word.toLowerCase());
+      if (!match) return true;
+      if (!filter || match === filter) return false;
+      if (filter === 'is:pinned' || match === 'is:pinned') return true;
+      return match.split(':')[0] !== filter.split(':')[0];
+    });
+    if (filter && !selected.includes(filter)) keep.unshift(filter);
+    setQuery(keep.length ? `${keep.join(' ')} ` : '');
+    cursor.reset();
+    requestAnimationFrame(() => input.current?.focus());
+  };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next, details) => {
+      if (!next && acting && details.reason === 'escape-key') {
+        details.cancel();
+        setActing(undefined);
+      } else onOpenChange(next);
+    }}>
       <DialogContent className='flex max-h-[min(34rem,calc(var(--app-height)-2rem))] w-[min(36rem,calc(100%-1.25rem))] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-xl'
         showCloseButton={false} initialFocus={input}>
         <DialogHeader className='sr-only'>
           <DialogTitle>Commands</DialogTitle>
-          <DialogDescription>Search by name, branch, path or last message. Start with &gt; for commands only. Use arrows and Return to choose.</DialogDescription>
+          <DialogDescription>Search by name, branch, path or last message. Start with &gt; for commands only. Use arrows and Return to choose. Press Command or Control and Return for result actions.</DialogDescription>
         </DialogHeader>
-        <div className='flex shrink-0 items-center gap-2 border-b px-3.5 py-1.5'>
-          <HugeiconsIcon icon={onlyCommands ? CommandIcon : Search01Icon} strokeWidth={1.8} className='size-[18px] shrink-0 text-muted-foreground' />
-          <Input ref={input} aria-label='Search work and commands' placeholder='Search Weave' autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
-            className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent'
-            {...cursor.input} onChange={(event) => { setQuery(event.target.value); cursor.reset(); }} />
-          <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={() => onOpenChange(false)} className='text-muted-foreground'>
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
-          </Button>
-        </div>
-        <ul id={cursor.listId} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
-          {results.map((result, at) => {
-            const first = results[at - 1]?.group !== result.group;
-            return (
-              <li key={result.id} role='presentation'>
-                {first && <div className='px-2.5 pt-2 pb-1.5 text-xs font-medium text-muted-foreground'>{result.group}</div>}
-                <div {...cursor.option(result, at)}
-                  className='flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted'>
-                  {'command' in result ? (
-                    <>
-                      <span className='w-14 shrink-0 text-xs text-muted-foreground'>{result.command.group}</span>
-                      <span className='min-w-0 flex-1 truncate'>{result.command.title}</span>
-                      {result.command.keys && <kbd className='shrink-0 font-sans text-xs text-muted-foreground'>{keysLabel(result.command.keys)}</kbd>}
-                    </>
-                  ) : (
-                    <>
-                      <WorkIcon item={result.item} />
-                      <span className='min-w-0 flex-1'>
-                        <span className='block truncate'>{result.item.title}</span>
-                        <span className='block truncate text-xs text-muted-foreground'>
-                          {result.item.request && <span className='text-warning'>{result.item.request} · </span>}{result.item.detail}
-                        </span>
-                      </span>
-                      <span className='shrink-0 text-xs text-muted-foreground'>{result.item.kind}</span>
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-          {!results.length && <li role='presentation' className='px-3 py-8 text-center text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : 'No matching work or commands.'}</li>}
-        </ul>
-        <div className='flex shrink-0 items-center gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground'>
-          <button type='button' className='rounded-sm outline-ring hover:text-foreground focus-visible:outline-2'
-            onClick={() => {
-              cursor.reset();
-              setQuery(onlyCommands ? query.replace(/^\s*>\s*/, '') : `> ${query}`);
-              input.current?.focus();
-            }}>
-            {onlyCommands ? 'Search everything' : <><kbd className='mr-1 rounded border px-1'>&gt;</kbd> Commands only</>}
-          </button>
-          <span className='ml-auto flex items-center gap-1.5' aria-live='polite'>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
-          <span className='hidden items-center gap-1 sm:flex'><HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5' strokeWidth={2} />Open</span>
-        </div>
+        {acting ? (
+          <PaletteActions input={input} item={work.find((item) => item.id === acting)}
+            back={() => setActing(undefined)} close={() => onOpenChange(false)} />
+        ) : (
+          <>
+            <div className='flex shrink-0 items-center gap-2 border-b px-3.5 py-1.5'>
+              <HugeiconsIcon icon={onlyCommands ? CommandIcon : Search01Icon} strokeWidth={1.8} className='size-[18px] shrink-0 text-muted-foreground' />
+              <Input ref={input} aria-label='Search work and commands' placeholder='Search Weave' autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
+                className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent'
+                {...cursor.input} onKeyDown={(event) => {
+                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                    event.preventDefault();
+                    if (active) showActions(active);
+                  } else cursor.input.onKeyDown(event);
+                }} onChange={(event) => { setQuery(event.target.value); cursor.reset(); }} />
+              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} />}
+              <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={() => onOpenChange(false)} className='text-muted-foreground'>
+                <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
+              </Button>
+            </div>
+            <ul id={cursor.listId} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
+              {results.map((result, at) => {
+                const first = results[at - 1]?.group !== result.group;
+                return (
+                  <li key={result.id} role='presentation'>
+                    {first && <div className='px-2.5 pt-2 pb-1.5 text-xs font-medium text-muted-foreground'>{result.group}</div>}
+                    <div {...cursor.option(result, at)} onContextMenu={(event) => {
+                      if ('item' in result) {
+                        event.preventDefault();
+                        showActions(result.item);
+                      }
+                    }}
+                      className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted'>
+                      {'command' in result ? (
+                        <>
+                          <span className='w-14 shrink-0 text-xs text-muted-foreground'>{result.command.group}</span>
+                          <span className='min-w-0 flex-1 truncate'>{result.command.title}</span>
+                          {result.command.keys && <kbd className='shrink-0 font-sans text-xs text-muted-foreground'>{keysLabel(result.command.keys)}</kbd>}
+                        </>
+                      ) : (
+                        <>
+                          <WorkIcon item={result.item} />
+                          <span className='min-w-0 flex-1'>
+                            <span className='block truncate'>{result.item.title}</span>
+                            <span className='block truncate text-xs text-muted-foreground'>
+                              {result.item.request && <span className='text-warning'>{result.item.request} · </span>}{result.item.detail}
+                            </span>
+                          </span>
+                          <span className='shrink-0 text-xs text-muted-foreground [@media(hover:hover)]:group-aria-selected/option:hidden'>{result.item.kind}</span>
+                          <span aria-hidden='true' title={`Actions for ${result.item.title}`}
+                            className='-my-1 -mr-1 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background/60 hover:text-foreground active:bg-background [@media(hover:hover)]:hidden [@media(hover:hover)]:group-aria-selected/option:flex'
+                            onClick={(event) => { event.stopPropagation(); showActions(result.item); }}>
+                            <HugeiconsIcon icon={MoreHorizontalIcon} className='size-4' strokeWidth={2} />
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+              {!results.length && <li role='presentation' className='px-3 py-8 text-center text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : 'No matching work or commands.'}</li>}
+            </ul>
+            <div className='flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground'>
+              <button type='button' className='rounded-sm outline-ring hover:text-foreground focus-visible:outline-2'
+                onClick={() => {
+                  cursor.reset();
+                  setQuery(onlyCommands ? query.replace(/^\s*>\s*/, '') : `> ${query}`);
+                  input.current?.focus();
+                }}>
+                {onlyCommands ? 'Search everything' : <><kbd className='mr-1 rounded border px-1'>&gt;</kbd> Commands only</>}
+              </button>
+              <span className='ml-auto hidden items-center gap-1.5 sm:flex' aria-live='polite'>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
+              {active ? (
+                <Button size='sm' variant='ghost' className='ml-auto h-7 gap-1.5 px-2 text-xs text-foreground sm:ml-1'
+                  onClick={() => showActions(active)}>
+                  Actions <kbd className='hidden rounded border px-1 font-sans text-xs text-muted-foreground sm:block'>{keysLabel('Mod+Enter')}</kbd>
+                </Button>
+              ) : (
+                <span className='hidden h-7 items-center gap-1 sm:flex'><HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5' strokeWidth={2} />Open</span>
+              )}
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

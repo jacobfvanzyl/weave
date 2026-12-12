@@ -1,0 +1,76 @@
+import type { AppModel, SessionSummary } from '@/app/app-controller';
+import type { NewSessionTarget } from '@/components/new-session-dialog';
+import type { Destination } from '@/session/work-index';
+import { containing } from '@/session/sessions';
+
+export const threadLink = (host: string, thread: string) => `weave://thread/${encodeURIComponent(host)}/${encodeURIComponent(thread)}`;
+
+export type Navigate = {
+  select(key?: string): void;
+  reveal(key: string): void;
+  start(target: NewSessionTarget): void;
+  links(projectId: string): void;
+  manageBot(key: string): void;
+  connections(): void;
+};
+
+export type WorkAction = { id: string; title: string } & (
+  | { kind: 'copy'; value: string }
+  | { kind: 'visit' | 'pin'; run(): void }
+);
+
+/** Never route actions through commands that act on the Block behind the dialog. */
+export function workActions(item: Destination, model: AppModel, sessions: readonly SessionSummary[],
+  navigate: Navigate, pinned: boolean, togglePin: (id: string) => void): WorkAction[] {
+  const actions: WorkAction[] = [
+    { id: 'pin', title: pinned ? 'Unpin from Home' : 'Pin to Home', kind: 'pin', run: () => togglePin(item.id) },
+  ];
+  const visit = (id: string, title: string, run: () => void) => actions.push({ id, title, kind: 'visit', run });
+  const copy = (id: string, title: string, value: string) => actions.push({ id, title, kind: 'copy', value });
+  const links = (id: string) => visit('links', 'Manage Project links…', () => navigate.links(id));
+  const host = (id: string) => model.hosts.find((value) => value.id === id && value.status === 'connected');
+  switch (item.kind) {
+    case 'Link':
+      copy('url', 'Copy link address', item.link.href);
+      links(item.link.projectId);
+      break;
+    case 'Thread':
+    case 'Session': {
+      if (item.kind === 'Thread') {
+        const thread = model.threads.find((thread) => thread.key === item.key);
+        if (thread) copy('thread', 'Copy thread link', threadLink(thread.hostId, thread.threadId));
+        visit('session', 'Open containing Session', () => navigate.select(item.session));
+      }
+      const session = sessions.find(({ key }) => key === (item.kind === 'Thread' ? item.session : item.key));
+      if (!session) break;
+      const { hostId, git, directory } = session;
+      const project = containing(model.projects ?? [], hostId, directory, git?.repo);
+      if (git && host(hostId)?.canWorktree) {
+        visit('worktree', 'New worktree from here…', () => navigate.start({
+          hostId, projectId: project?.id, directory: git.repo, newWorktree: true, localBase: git.branch,
+        }));
+      }
+      copy('directory', 'Copy directory', directory);
+      if (git?.branch) copy('branch', 'Copy branch name', git.branch);
+      if (project) links(project.id);
+      break;
+    }
+    case 'Project': {
+      const project = model.projects?.find(({ id }) => id === item.key);
+      if (project?.kind === 'git' && project.locations.some(({ hostId }) => host(hostId)?.canWorktree)) {
+        visit('worktree', 'New worktree…', () => navigate.start({ projectId: project.id, newWorktree: true }));
+      }
+      links(item.key);
+      break;
+    }
+    case 'Bot':
+      visit('bot', 'Manage Bot and schedules…', () => navigate.manageBot(item.key));
+      if (item.bot.thread) copy('thread', 'Copy thread link', threadLink(item.bot.hostId, item.bot.thread));
+      copy('directory', 'Copy home directory', item.bot.home);
+      break;
+    case 'Host':
+      if (host(item.key)) visit('start', 'New Session on this Host…', () => navigate.start({ hostId: item.key }));
+      break;
+  }
+  return actions;
+}

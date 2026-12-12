@@ -1,0 +1,144 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runCommand } from '@/app/commands';
+import { platform } from '@/app/platform';
+import { linkAddress } from '@/app/project-links';
+import { type MockScenario, useMockController } from '@/app/use-mock-controller';
+import { AppShell } from './app-shell';
+
+function Workspace({ scenario = 'list' }: { scenario?: MockScenario }) {
+  return <AppShell controller={useMockController(scenario)} />;
+}
+
+function search(query: string) {
+  act(() => runCommand('palette.open'));
+  const input = screen.getByRole('combobox', { name: 'Search work and commands' });
+  fireEvent.change(input, { target: { value: query } });
+  return input;
+}
+
+function actions(query: string) {
+  fireEvent.keyDown(search(query), { key: 'Enter', metaKey: true });
+  return screen.getByRole('combobox', { name: 'Search actions' });
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe('acting on search results', () => {
+  it('combines filters without re-listing a waiting thread as its Session', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    const input = search('is:waiting');
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Bots' }));
+    expect(input).toHaveValue('type:bot is:waiting ');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    expect(screen.getByRole('option', { name: /Sentinel/ })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: /Scout/ })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Clear filters' }));
+    expect(input).toHaveValue('');
+    expect(screen.getAllByRole('option').length).toBeGreaterThan(3);
+  });
+
+  it('uses the highlighted thread, preserves the search on Escape and resists IME Return', async () => {
+    const user = userEvent.setup();
+    const clipboard = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue(undefined);
+    render(<Workspace scenario='session' />);
+    const input = search('type:thread steer handling');
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229, metaKey: true });
+    expect(screen.queryByRole('combobox', { name: 'Search actions' })).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
+    const action = screen.getByRole('combobox', { name: 'Search actions' });
+    await user.type(action, 'copy thread{Enter}');
+    expect(clipboard).toHaveBeenCalledTimes(1);
+    expect(clipboard.mock.calls[0][0]).toMatch(/^weave:\/\/thread\/host-mac\/.+/);
+    expect(await screen.findByText('Copied to clipboard')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    const restored = screen.getByRole('combobox', { name: 'Search work and commands' });
+    expect(restored).toHaveValue('type:thread steer handling');
+    expect(restored).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
+  });
+
+  it('keeps pin actions bound to the same result and opens Bot management from Home', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    actions('type:bot reader');
+    await user.click(screen.getByRole('option', { name: 'Pin to Home' }));
+    expect(await screen.findByRole('option', { name: 'Unpin from Home' })).toBeInTheDocument();
+    await user.keyboard('{Escape}{Escape}');
+    expect(within(screen.getByRole('region', { name: 'Pinned' })).getByText('Reader')).toBeInTheDocument();
+    actions('is:pinned');
+    await user.click(screen.getByRole('option', { name: /Manage Bot and schedules/ }));
+    expect(await screen.findByRole('dialog', { name: /Reader/ })).toBeInTheDocument();
+  });
+
+  it('uses the Session of the result to start a worktree', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    const primary = search('type:thread flaky');
+    expect(primary).toBeInTheDocument();
+    fireEvent.contextMenu(screen.getByRole('option'));
+    await user.click(screen.getByRole('option', { name: /New worktree from here/ }));
+    expect(await screen.findByRole('tab', { name: 'New worktree' })).toHaveAttribute('aria-selected', 'true');
+  });
+});
+
+describe('local Project links', () => {
+  it.each(['file:///private', 'http://example.com', 'https://alice:secret@example.com', 'https://example.com/?TOKEN=secret',
+    'https://example.com/#access_token=secret', 'javascript:alert(1)', 'https://'])('rejects %s', (address) => {
+    expect(() => linkAddress(address)).toThrow();
+  });
+
+  it('creates, edits, searches, opens and forgets an explicit link without fetching it on save', async () => {
+    const user = userEvent.setup();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const app = render(<Workspace />);
+    actions('type:project weave');
+    await user.click(screen.getByRole('option', { name: /Manage Project links/ }));
+    const editor = within(await screen.findByRole('dialog', { name: 'Project links' }));
+    await user.type(editor.getByLabelText('Name'), 'Roadmap');
+    await user.type(editor.getByLabelText('Address'), 'https://work.example.org/?token=secret');
+    await user.click(editor.getByRole('button', { name: 'Add link' }));
+    expect(editor.getByRole('alert')).toHaveTextContent('Remove the login');
+    expect(localStorage.getItem('weave.links.dispatcher-homelab')).toBeNull();
+    await user.clear(editor.getByLabelText('Address'));
+    await user.type(editor.getByLabelText('Address'), 'https://work.example.org/tracker');
+    await user.click(editor.getByRole('button', { name: 'Add link' }));
+    await user.click(editor.getByRole('button', { name: 'Edit Roadmap' }));
+    await user.type(editor.getByLabelText('Name'), ' issues');
+    await user.click(editor.getByRole('button', { name: 'Save changes' }));
+    expect(open).not.toHaveBeenCalled();
+    app.unmount();
+    render(<Workspace />);
+    const input = search('type:link weave roadmap');
+    expect(screen.getByRole('option')).toHaveTextContent('Roadmap issues');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(open).toHaveBeenCalledWith('https://work.example.org/tracker', '_blank', 'noopener,noreferrer');
+    actions('type:link');
+    await user.click(screen.getByRole('option', { name: 'Pin to Home' }));
+    await user.click(screen.getByRole('option', { name: /Manage Project links/ }));
+    await user.click(await screen.findByRole('button', { name: 'Remove Roadmap issues' }));
+    await user.click(screen.getByRole('button', { name: 'Remove link' }));
+    await waitFor(() => expect(localStorage.getItem('weave.links.dispatcher-homelab')).toBeNull());
+    expect(localStorage.getItem('weave.pins.dispatcher-homelab')).toBe('[]');
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores corrupt, stale and cross-Dispatcher data', () => {
+    const link = { id: 'x', projectId: 'p-weave', name: 'Roadmap', href: 'https://work.example.org/' };
+    localStorage.setItem('weave.links.other', JSON.stringify([link]));
+    localStorage.setItem('weave.links.dispatcher-homelab', JSON.stringify([null, { ...link, href: 'data:text/html,hello' }, { ...link, projectId: 'gone' }]));
+    render(<Workspace />);
+    search('type:link');
+    expect(screen.queryByRole('option')).not.toBeInTheDocument();
+  });
+});

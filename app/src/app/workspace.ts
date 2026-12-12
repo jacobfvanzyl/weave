@@ -2,13 +2,8 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { type AppModel, type SessionSummary, threadKey } from './app-controller';
 import { useCommand } from './commands';
 import { type Destination, indexWork, nextWaiting, waitingWork } from '@/session/work-index';
-
-type Navigate = {
-  select(key?: string): void;
-  reveal(key: string): void;
-  project(id: string): void;
-  connections(): void;
-};
+import type { ProjectLink } from './project-links';
+import { type Navigate, type WorkAction, workActions } from './work-actions';
 
 type Workspace = {
   work: Destination[];
@@ -17,10 +12,12 @@ type Workspace = {
   pins: ReadonlySet<string>;
   togglePin(id: string): void;
   open(item: Destination): void;
+  actionsFor(item: Destination): WorkAction[];
+  editLinks?(id: string): void;
 };
 
 export const WorkspaceContext = createContext<Workspace>({
-  work: [], waiting: [], pinned: [], pins: new Set(), togglePin() {}, open() {},
+  work: [], waiting: [], pinned: [], pins: new Set(), togglePin() {}, open() {}, actionsFor: () => [],
 });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
@@ -36,7 +33,7 @@ function loadPins(dispatcher?: string): string[] {
 }
 
 /** Pins stay on this device, including while the Host which owns a destination is away. */
-export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate): Workspace {
+export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[]): Workspace {
   const dispatcher = model.dispatcher?.id;
   const [saved, setSaved] = useState<{ dispatcher?: string; ids: string[] }>();
   const pins = useMemo(() => new Set(saved && saved.dispatcher === dispatcher ? saved.ids : loadPins(dispatcher)), [saved, dispatcher]);
@@ -52,7 +49,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
     }
   };
 
-  const work = useMemo(() => indexWork(model, sessions), [model.hosts, model.bots, model.projects, model.known, model.threads, model.unread, sessions]);
+  const work = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.threads, model.unread, sessions]);
   const waiting = useMemo(() => waitingWork(work), [work]);
   const pinned = useMemo(() => {
     const indexed = new Map(work.map((item) => [item.id, item]));
@@ -66,13 +63,15 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
         else navigate.select(item.key);
         break;
       case 'Session': navigate.select(item.key); break;
-      case 'Project': navigate.project(item.key); break;
+      case 'Project': navigate.start({ projectId: item.key }); break;
+      case 'Link': window.open(item.link.href, '_blank', 'noopener,noreferrer'); break;
       case 'Host': navigate.connections(); break;
     }
   };
   const next = nextWaiting(waiting, selected, model.selectedKey);
   useCommand('work.waiting', () => next && open(next), !!next);
-  return { work, waiting, pinned, pins, togglePin, open };
+  const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
+  return { work, waiting, pinned, pins, togglePin, open, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 
 /** Session history is per window. A Session which has since ended is skipped on the way back. */

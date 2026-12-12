@@ -26,6 +26,8 @@ export function useResultCursor<T extends { id: string }>(results: readonly T[],
     }
   };
   return {
+    active,
+    select: setPicked,
     listId,
     reset: () => setPicked(undefined),
     input: {
