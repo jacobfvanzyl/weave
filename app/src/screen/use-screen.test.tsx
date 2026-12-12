@@ -112,12 +112,12 @@ describe('a screen on a Block', () => {
     await waitFor(() => expect(hostEnd.sockets).toHaveLength(2));
   });
 
-  it('attaches again after a drop, backing off', async () => {
+  it.each([1006, 1013])('backs off and requests a new ticket after a temporary close (%i)', async (code) => {
     const hostEnd = host();
     render(<Harness attach={hostEnd.attach} connect={hostEnd.connect} />);
     await waitFor(() => expect(hostEnd.sockets).toHaveLength(1));
     vi.useFakeTimers();
-    act(() => hostEnd.last().host.close(1006));
+    act(() => hostEnd.last().host.close(code));
     expect(stateText()).toBe('reconnecting');
     await act(async () => { await vi.advanceTimersByTimeAsync(499); });
     expect(hostEnd.attach).toHaveBeenCalledTimes(1);
@@ -125,7 +125,7 @@ describe('a screen on a Block', () => {
     expect(hostEnd.attach).toHaveBeenCalledTimes(2);
     expect(hostEnd.sockets).toHaveLength(2);
     // The second drop waits longer.
-    act(() => hostEnd.last().host.close(1006));
+    act(() => hostEnd.last().host.close(code));
     await act(async () => { await vi.advanceTimersByTimeAsync(999); });
     expect(hostEnd.sockets).toHaveLength(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });

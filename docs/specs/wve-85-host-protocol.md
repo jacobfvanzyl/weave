@@ -2179,6 +2179,8 @@ Each window streams over a WebSocket of its own, with subprotocol `weave-screen`
    stream to send [input](#input) to a window that may be shown elsewhere: its `size` sets the
    capture's only when it starts one, so a Block that shows the window keeps its size.
    A Virtual Desktop requires `ownDisplay: true`, including for a viewer joining a capture.
+   If the previous desktop is still restoring its windows, the Host closes with WebSocket
+   code 1013 (Try Again Later), without an error frame. Back off and request a fresh ticket.
 2. The Host answers `{"window": ScreenWindow, "codec": "hevc" | "h264"}`. A window is captured
    once for all its streams, in the codec the stream that started the capture chose; a client
    that can't decode it is sent `{"error": {"message"}}` instead and closed (4012).
@@ -2197,8 +2199,8 @@ Text frames from the Host:
 * `{"window": {"title", "width", "height", "scale"}}`, at the start and when the window changes;
 * `{"closed": {}}`: the window closed, and the Host closes the stream (4011);
 * `{"error": {"message"}}`: the capture failed, and the Host closes the stream (4012);
-* `{"display": ScreenDisplay}`: where the window is captured, only for a capture that asked for a
-  display of the window's own (below);
+* `{"display": ScreenDisplay}` reports where the window is captured if this viewer or the first
+  viewer requested a separate display.
 * `{"surfaces": {"service"}}`: where the window's surfaces are taken, only for a stream that asked
   for them (below);
 * `{"desktop": {"windows": number[], "error"?: string}}` lists the ids of windows the helper
@@ -2233,8 +2235,9 @@ any is; the helper encodes only while some stream takes frames. A stream the Dis
 never gets surfaces, nor does one whose helper offers none: it gets frames instead, so a client
 must not wait for `surfaces`.
 
-If the native layer fails to open or stops receiving pictures, the viewer sends
-`{"keyframe":{}}` on its existing stream to switch to encoded video. The Host enables the
+If the native layer fails to open, receives no initial picture within five seconds or closes,
+the viewer releases control and sends `{"keyframe":{}}` on its existing stream to switch
+to encoded video. A still window may have no further pictures. The Host enables the
 encoder if needed, sends the decoder format and starts this viewer at a keyframe. Other
 viewers keep their current video path. No new ticket, capture or desktop is needed.
 
@@ -2258,9 +2261,10 @@ type ScreenDisplay =
   | { virtual: false; reason: string };  // captured where it is: why, a sentence for the person
 ```
 
-The first stream chooses the presentation. Each joining viewer learns where the window is.
-For an individual window, `virtual: false` means the helper could not move it and capture
-continues in place. The helper puts a moved window back when capture stops.
+The first stream chooses the presentation. For an individual window, `virtual: false` means
+capture continues in place. The reason tells the viewer whether the helper could not move the
+window or another viewer already opened it in place. A second viewer cannot move the first
+viewer's window. The helper puts a moved window back when capture stops.
 
 **Virtual Desktop.** All viewers of window 0 on a Host share one dedicated display. It starts
 empty. Only a desktop stream accepts these requests.

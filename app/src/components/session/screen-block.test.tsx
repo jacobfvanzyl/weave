@@ -301,6 +301,9 @@ describe('a window on a display of its own (WVE-236)', () => {
     expect(within(terminal).queryByRole('img', { name: /display of its own/ })).not.toBeInTheDocument();
     await user.click(within(note.closest('[role=status]') as HTMLElement).getByRole('button', { name: 'Dismiss' }));
     expect(within(terminal).queryByText(/weave may not move windows/)).not.toBeInTheDocument();
+    const menu = await menuOf(user, terminal);
+    expect(within(menu).getByRole('menuitem', { name: 'Keep the window in place' })).toBeVisible();
+    expect(within(menu).queryByRole('menuitem', { name: "Move back to the Mac's screen" })).toBeNull();
   });
 });
 

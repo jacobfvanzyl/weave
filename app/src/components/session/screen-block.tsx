@@ -12,7 +12,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
 import { screenBlock, screenOf, screenSource } from '@/session/blocks';
-import { describeDisplay, onOwnDisplay, setPlacement, usePlacement } from '@/screen/display';
+import { describeDisplay, onOwnDisplay, placementOf, setPlacement, usePlacement } from '@/screen/display';
 import { describeMeasured, measuring, setMeasuring } from '@/screen/measure';
 import { type ScreenProps, windowName } from '@/screen/screens';
 import { useScreen } from '@/screen/use-screen';
@@ -169,7 +169,11 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
       document.removeEventListener('focusin', elsewhere, true);
     };
   }, [holding, send]);
-  const displayNote = ownDisplay && display && !display.virtual ? display.reason || 'The window is still in its original position.' : undefined;
+  const displayNote = ownDisplay && display && !display.virtual
+    ? display.reason || 'The window is still in its original position.'
+    : !ownDisplay && display?.virtual
+      ? 'Another view moved this window to a display of its own. It returns when all views disconnect.'
+      : undefined;
   const desktopEmpty = desktop && managed && !managed.windows.length;
   const inputNote = canControl && input && !input.available && !desktopEmpty ? input.reason || 'Control is unavailable on this Mac.' : undefined;
   const controlNote = control === 'released' ? 'Control was released. Select Control to take over again.'
@@ -324,9 +328,12 @@ export const screenBlockType: BlockType = {
     const on = measuring();
     const props = screenOf(block);
     const host = context.controller.model.hosts.find(({ id }) => id === context.session.hostId);
+    const current = placementOf(block.id);
     const display = props && !props.desktop && props.pid && host?.canScreenDisplays && context.onProps
       ? [{
-          title: props.ownDisplay ? "Move back to the Mac's screen" : 'Move to a display of its own',
+          title: props.ownDisplay
+            ? current?.virtual === false ? 'Keep the window in place' : "Move back to the Mac's screen"
+            : current?.virtual ? 'Use a separate display when reopening' : 'Move to a display of its own',
           run: () => {
             const { ownDisplay, ...rest } = props;
             context.onProps?.(ownDisplay ? rest : { ...rest, ownDisplay: true });

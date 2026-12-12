@@ -171,6 +171,12 @@ pub(crate) struct Screens {
     captures: Mutex<HashMap<u32, Arc<Capture>>>,
 }
 
+/// Only a capture returning windows to their displays can be joined by retrying.
+enum JoinError {
+    Stopping,
+    Failed(String),
+}
+
 /// A stream joined to its window's capture.
 pub(crate) struct Joined {
     pub(crate) capture: Arc<Capture>,
@@ -425,7 +431,7 @@ impl Screens {
     /// codec `codecs` prefers and on a display of the window's own when `own_display`; why not,
     /// for the client, when it can't. A running capture is joined as it is. With `surfaces` the
     /// stream takes the capture's surfaces in place of frames, where the helper offers them.
-    pub(crate) async fn join(
+    async fn join(
         self: &Arc<Self>,
         window: &Window,
         codecs: &[Codec],
@@ -433,20 +439,27 @@ impl Screens {
         stream: u64,
         fit: Fit,
         surfaces: bool,
-    ) -> Result<Joined, String> {
+    ) -> Result<Joined, JoinError> {
         if window.id == 0 && !own_display {
-            return Err("A Virtual Desktop requires its own display".to_owned());
+            return Err(JoinError::Failed(
+                "A Virtual Desktop requires its own display".to_owned(),
+            ));
         }
-        let serving = self.preflight().await.map_err(|error| error.message)?;
+        let serving = self
+            .preflight()
+            .await
+            .map_err(|error| JoinError::Failed(error.message))?;
         let mut captures = lock(&self.captures);
         if let Some(capture) = captures.get(&window.id).cloned() {
             if capture
                 .window()
                 .is_some_and(|running| running.pid != window.pid)
             {
-                return Err("The original window has closed. Choose it again.".to_owned());
+                return Err(JoinError::Failed(
+                    "The original window has closed. Choose it again.".to_owned(),
+                ));
             }
-            if let Some(joined) = capture.join(stream, fit, codecs, surfaces)? {
+            if let Some(joined) = capture.join(stream, fit, codecs, surfaces, own_display)? {
                 return Ok(joined);
             }
         }
@@ -462,7 +475,8 @@ impl Screens {
                 fit,
                 surfaces,
             },
-        )?;
+        )
+        .map_err(JoinError::Failed)?;
         captures.insert(window.id, Arc::clone(&joined.capture));
         Ok(joined)
     }

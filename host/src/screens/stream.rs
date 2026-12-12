@@ -28,6 +28,7 @@ use weave_host_protocol::screens::stream::Open;
 use weave_host_protocol::screens::stream::Opened;
 use weave_remote::websocket::RemoteConfig;
 
+use super::JoinError;
 use super::Screens;
 use super::capture::Capture;
 use super::capture::Fit;
@@ -110,7 +111,18 @@ pub(crate) async fn serve<T: Transport>(
         .await
     {
         Ok(joined) => joined,
-        Err(message) => {
+        Err(JoinError::Stopping) => {
+            // The last viewer is still returning windows. The client backs off
+            // and obtains a fresh ticket, leaving the single desktop reserved.
+            close(
+                &mut socket,
+                u16::from(CloseCode::Again),
+                "The Mac is returning windows.",
+            )
+            .await;
+            return;
+        }
+        Err(JoinError::Failed(message)) => {
             tracing::info!(window = window.id, %message, "a screen stream couldn't join");
             let text = serde_json::to_string(&Message::Error { message }).unwrap_or_default();
             if send_frame(&mut socket, Frame::text(text)).await.is_some() {

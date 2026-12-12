@@ -33,6 +33,8 @@ export const BACKOFF = [500, 1000, 2000, 5000, 10000];
 
 /** How long the Block's size settles before the Host hears it: a window being dragged sends one. */
 const RESIZE_DELAY = 200;
+/** A still window may send just one surface. Wait for that first picture only. */
+export const FIRST_PICTURE_DELAY = 5000;
 /** A Host that doesn't yet switch a surface viewer in place gets one encoded reconnect. */
 export const FALLBACK_DELAY = 5000;
 
@@ -192,6 +194,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
     let layerGeneration = 0;
     let placement: ScreenDisplay | undefined;
     let serviceName: string | undefined;
+    let pictureTimer: ReturnType<typeof setTimeout> | undefined;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const surface = canvas.current;
     const clearPicture = () => {
@@ -199,6 +202,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
       setFrame(undefined);
     };
     const unlayer = () => {
+      clearTimeout(pictureTimer);
       layerGeneration += 1;
       drawn?.close();
       const was = drawn;
@@ -268,15 +272,22 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
           decodeOnly.current = true;
           unlayer();
           clearPicture();
-          setState({ kind: 'waiting' });
+          // Changing delivery keeps the socket. Explicitly release any held
+          // keys or pointer before the new decoder is allowed to draw.
+          opened?.send({ focus: { focused: false } });
+          setSelected(false);
+          latest.current.onControl?.(false);
+          setState((was) => was.kind === 'waiting' && was.hidden ? was : { kind: 'waiting' });
           opened?.keyframe();
           fallbackTimer = setTimeout(() => {
             if (!stale) setAttempt((value) => value + 1);
           }, FALLBACK_DELAY);
         };
+        pictureTimer = setTimeout(fallback, FIRST_PICTURE_DELAY);
         layers.open(service, (event) => {
           if (!current()) return;
           if (event.type === 'picture') {
+            clearTimeout(pictureTimer);
             setFrame({ width: event.width, height: event.height });
             failures.current = 0;
             setState({ kind: 'showing' });
@@ -328,6 +339,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
             // Never let an old queued frame or a late surface restore control on a changed layout.
             clearPicture();
             setInput(undefined);
+            setSelected(false);
             setState({ kind: 'waiting' });
             latest.current.onControl?.(false);
             playing?.close();

@@ -9,7 +9,7 @@ import type { ScreenCodec, ScreenWindow } from '@/host/protocol';
 import type { LayerEvent, LayerPlace, ScreenLayers } from './layer';
 import type { DecoderFactory } from './player';
 import { screenSocket } from './testing';
-import { FALLBACK_DELAY, useScreen } from './use-screen';
+import { FALLBACK_DELAY, FIRST_PICTURE_DELAY, useScreen } from './use-screen';
 
 const WINDOW: ScreenWindow = { id: 42, title: 'Docs', app: 'Safari', pid: 7, width: 800, height: 600, scale: 2, onScreen: true };
 const SERVICE = 'com.veezee.weave.screen.surfaces.77';
@@ -44,7 +44,12 @@ function host(layers: ScreenLayers) {
   return { sockets, attach, connect, last: () => sockets[sockets.length - 1] };
 }
 
-function Harness({ attach, connect, shown }: { attach: ReturnType<typeof host>['attach']; connect: ReturnType<typeof host>['connect']; shown?: boolean }) {
+function Harness({ attach, connect, shown, onControl }: {
+  attach: ReturnType<typeof host>['attach'];
+  connect: ReturnType<typeof host>['connect'];
+  shown?: boolean;
+  onControl?(granted: boolean): void;
+}) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const { state, local, placed } = useScreen(box, canvas, {
@@ -55,6 +60,7 @@ function Harness({ attach, connect, shown }: { attach: ReturnType<typeof host>['
     codecs: async () => ['hevc'] as ScreenCodec[],
     attach,
     connect,
+    onControl,
     ...(shown === undefined ? {} : { shown }),
   });
   return (
@@ -113,10 +119,54 @@ describe('a screen on the local path', () => {
     expect(hostEnd.last().socket.close).not.toHaveBeenCalled();
   });
 
-  it('falls back to encoded video if the native layer unexpectedly ends', async () => {
+  it('falls back if the first surface never arrives, without replaying a late picture', async () => {
     const made = core();
     const hostEnd = host(made.layers);
     render(<Harness attach={hostEnd.attach} connect={hostEnd.connect} />);
+    await waitFor(() => expect(hostEnd.sockets).toHaveLength(1));
+    const first = hostEnd.last().host;
+    vi.useFakeTimers();
+    await act(async () => {
+      first.open();
+      first.say({ window: WINDOW, codec: 'hevc' });
+      first.say({ surfaces: { service: SERVICE } });
+    });
+    expect(stateText()).toBe('waiting local');
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_PICTURE_DELAY));
+    expect(stateText()).toBe('waiting');
+    expect(made.closed).toHaveBeenCalledOnce();
+    expect(first.said().at(-1)).toEqual({ keyframe: {} });
+    made.say({ type: 'picture', width: 800, height: 600 });
+    expect(stateText()).toBe('waiting');
+  });
+
+  it('allows a still window after the first picture and restarts the deadline for a new layer', async () => {
+    const made = core();
+    const hostEnd = host(made.layers);
+    render(<Harness attach={hostEnd.attach} connect={hostEnd.connect} />);
+    await waitFor(() => expect(hostEnd.sockets).toHaveLength(1));
+    const first = hostEnd.last().host;
+    vi.useFakeTimers();
+    await act(async () => {
+      first.open();
+      first.say({ window: WINDOW, codec: 'hevc' });
+      first.say({ surfaces: { service: SERVICE } });
+    });
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_PICTURE_DELAY - 1));
+    await act(async () => first.say({ surfaces: { service: SERVICE + '.next' } }));
+    await act(() => vi.advanceTimersByTimeAsync(2));
+    made.say({ type: 'picture', width: 800, height: 600 });
+    await act(() => vi.advanceTimersByTimeAsync(FIRST_PICTURE_DELAY * 3));
+    expect(first.said()).toHaveLength(1);
+    expect(stateText()).toMatch(/^showing local/);
+    expect(made.closed).toHaveBeenCalledOnce();
+  });
+
+  it('releases control before switching to encoded video if the native layer ends', async () => {
+    const made = core();
+    const hostEnd = host(made.layers);
+    const grants = vi.fn();
+    render(<Harness attach={hostEnd.attach} connect={hostEnd.connect} onControl={grants} />);
     await waitFor(() => expect(hostEnd.sockets).toHaveLength(1));
     const first = hostEnd.last().host;
     act(() => first.open());
@@ -124,10 +174,12 @@ describe('a screen on the local path', () => {
     act(() => first.say({ surfaces: { service: SERVICE } }));
     await waitFor(() => expect(stateText()).toBe('waiting local'));
     made.say({ type: 'picture', width: 800, height: 600 });
+    act(() => first.say({ control: { focused: true } }));
     vi.useFakeTimers();
     made.say({ type: 'ended' });
     expect(stateText()).toBe('waiting');
-    expect(first.said().at(-1)).toEqual({ keyframe: {} });
+    expect(grants.mock.calls).toEqual([[true], [false]]);
+    expect(first.said().slice(-2)).toEqual([{ focus: { focused: false } }, { keyframe: {} }]);
     made.say({ type: 'picture', width: 800, height: 600 });
     expect(stateText()).toBe('waiting');
     act(() => first.say({ format: { codec: 'hvc1.1.6.L120.B0', width: 800, height: 600, description: 'AQID' } }));

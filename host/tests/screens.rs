@@ -958,8 +958,8 @@ async fn a_stream_that_joins_gets_the_display_that_runs_whatever_it_asked() {
     assert_eq!(displays(&texts).len(), 1, "{texts:?}");
     assert_eq!(starts(&world.log(1)), 1);
 
-    // A window captured where it is gives one that asks for a display no display, and no
-    // failure.
+    // The first viewer's choice wins. Only the viewer that asked to move the
+    // window needs an explanation when it stays on its original display.
     let world = World::new();
     let client = world.client().await;
     let mut plain = world
@@ -971,7 +971,14 @@ async fn a_stream_that_joins_gets_the_display_that_runs_whatever_it_asked() {
         .await;
     let (texts, frame) = until_frame(&mut asking).await;
     assert!(frame.0, "{frame:?}");
-    assert!(displays(&texts).is_empty(), "{texts:?}");
+    let placed = displays(&texts);
+    assert_eq!(placed.len(), 1, "{texts:?}");
+    assert_eq!(placed[0]["virtual"], false);
+    assert!(
+        placed[0]["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("Another view"))
+    );
     let log = world.log(1);
     assert_eq!(starts(&log), 1, "{log:?}");
     assert!(!log[0].contains("display"), "{log:?}");
@@ -1804,8 +1811,9 @@ async fn a_desktop_returning_windows_keeps_its_reservation_until_the_helper_fini
         .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
         .await;
     let (updates, code) = until_closed(&mut next_viewer).await;
-    assert_eq!(code, Some(CLOSE_FAILED));
-    assert!(updates.iter().any(|message| message.get("error").is_some()));
+    // A temporary close, with no terminal failure event. Reopening is safe after END.
+    assert_eq!(code, Some(1013));
+    assert!(updates.is_empty(), "{updates:?}");
     assert_eq!(starts(&world.log(0)), 1);
     world
         .log_until(0, |log| log.iter().any(|line| line == "exit 0"))

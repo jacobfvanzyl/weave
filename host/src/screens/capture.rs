@@ -252,7 +252,7 @@ impl Capture {
             screens,
         });
         let joined = capture
-            .join(stream, fit, &[codec], surfaces)
+            .join(stream, fit, &[codec], surfaces, own_display)
             .ok()
             .flatten()
             .ok_or_else(|| "the capture couldn't be joined".to_owned())?;
@@ -292,13 +292,14 @@ impl Capture {
     /// window's own is the capture's, so the stream gets what runs whatever it asked. A stream
     /// that asks for `surfaces` is told where they are instead of the FORMAT, once the helper has
     /// said, and gets frames if it offers none.
-    pub(crate) fn join(
+    pub(super) fn join(
         self: &Arc<Self>,
         stream: u64,
         fit: Fit,
         codecs: &[Codec],
         surfaces: bool,
-    ) -> Result<Option<super::Joined>, String> {
+        requested_display: bool,
+    ) -> Result<Option<super::Joined>, super::JoinError> {
         let outbox = Arc::new(Outbox::joining());
         let window = {
             let mut state = lock(&self.state);
@@ -306,17 +307,24 @@ impl Capture {
                 return Ok(None);
             }
             if state.stopping {
-                return Err("The previous capture is stopping. Try again shortly.".to_owned());
+                return Err(super::JoinError::Stopping);
             }
             if !codecs.is_empty() && !codecs.contains(&self.codec) {
-                return Err(format!(
+                return Err(super::JoinError::Failed(format!(
                     "the window is captured in {}, which this client doesn't decode",
                     codec_name(self.codec)
-                ));
+                )));
             }
             let fresh = state.streams.is_empty() && state.format.is_none();
             if let Some(display) = &state.display {
                 outbox.text(display.clone());
+            } else if requested_display && !self.own_display {
+                // The first viewer chose in-place capture, so the helper emits
+                // no display event. Explain that choice only to this viewer.
+                outbox.text(text(&Message::Display(Display {
+                    reason: Some("Another view is keeping this window in place. Disconnect all views before moving it.".to_owned()),
+                    ..Display::default()
+                })));
             }
             let framed = takes_frames(surfaces, &state.surfaces);
             if framed {
