@@ -1,9 +1,10 @@
-import { useEffect, useId, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 
 /** Navigation shared by the workspace picker and thread outline. Results can reorder
  * live. Return must still open the row the person chose, or do nothing if it disappeared. */
 export function useResultCursor<T extends { id: string }>(results: readonly T[], choose: (item: T) => void, initial?: string) {
   const [picked, setPicked] = useState<string>();
+  const mouse = useRef<{ x: number; y: number }>(undefined);
   const target = picked ?? initial;
   const listId = useId();
   const index = target === undefined ? 0 : results.findIndex(({ id }) => id === target);
@@ -27,6 +28,7 @@ export function useResultCursor<T extends { id: string }>(results: readonly T[],
   };
   return {
     active,
+    index,
     select: setPicked,
     listId,
     reset: () => setPicked(undefined),
@@ -43,7 +45,13 @@ export function useResultCursor<T extends { id: string }>(results: readonly T[],
       id: optionId(at),
       'aria-selected': at === index,
       onPointerMove(event: PointerEvent) {
-        if (event.pointerType === 'mouse') setPicked(item.id);
+        if (event.pointerType !== 'mouse') return;
+        // WebKit dispatches pointermove under a stationary cursor when the list
+        // scrolls or a submenu closes. Keep the row selected with the keyboard.
+        const { clientX: x, clientY: y } = event;
+        if (mouse.current?.x === x && mouse.current?.y === y) return;
+        mouse.current = { x, y };
+        setPicked(item.id);
       },
       onClick: () => choose(item),
     }),

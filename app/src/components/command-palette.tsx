@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { type CommandId, type CommandSpec, COMMAND_GROUPS, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input';
 import { PaletteActions } from '@/components/palette-actions';
 import { PaletteFilters } from '@/components/palette-filters';
+import { usePaletteRows } from '@/components/use-palette-rows';
 import { useResultCursor } from '@/components/use-result-cursor';
 import { WorkIcon } from '@/components/work-row';
 import { filterWork, findWork, recentWork, searchTerms, parseSearch, type Destination, type WorkFilter } from '@/session/work-index';
@@ -25,19 +26,19 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const { work, open: visit, waiting, pinned, pins } = useWorkspace();
   const commands = useCommandsOn().filter(({ id }) => id !== 'palette.open');
   const onlyCommands = query.trimStart().startsWith('>');
-  const { words, selected } = onlyCommands
+  const { words, selected } = useMemo(() => onlyCommands
     ? { words: searchTerms(query.replace(/^\s*>/, '')), selected: [] }
-    : parseSearch(query);
+    : parseSearch(query), [query, onlyCommands]);
   const matching: Result[] = selected.length ? [] : COMMAND_GROUPS
     .flatMap((group) => commands.filter((command) => command.group === group))
     .filter(({ title, group }) => words.every((word) => `${group} ${title}`.toLocaleLowerCase().includes(word)))
     .map((command) => ({ id: command.id, command, group: 'Commands' }));
-  const places = onlyCommands ? [] : selected.length || words.length
+  const places = useMemo(() => onlyCommands ? [] : selected.length || words.length
     ? rows(findWork(selected.length ? filterWork(work, selected, pins) : work, words), 'Results') : [
       ...rows(waiting, 'Needs you'),
       ...rows(pinned.filter((item) => !item.request), 'Pinned'),
       ...rows(recentWork(work, pins).slice(0, 4), 'Recent'),
-    ];
+    ], [onlyCommands, selected, words, work, pins, waiting, pinned]);
   const results = [...places, ...matching];
   const run = (result: Result) => {
     onOpenChange(false);
@@ -52,6 +53,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const start = commands.find(({ id }) => id === 'session.new') ?? commands.find(({ id }) => id === 'project.add');
   const cursor = useResultCursor(results, run);
+  const list = usePaletteRows(results.length, places[0]?.group === 'Results' ? places.length : 0, cursor.index, query, !!acting);
   const active = cursor.active && 'item' in cursor.active ? cursor.active.item : undefined;
   const showActions = (item: Destination) => {
     cursor.select(item.id);
@@ -106,18 +108,21 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
               </Button>
             </div>
-            <ul id={cursor.listId} hidden={!results.length} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
-              {results.map((result, at) => {
+            <ul ref={list.ref} id={cursor.listId} hidden={!results.length} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
+              {list.indexes.map((at, row) => {
+                const result = results[at];
                 const first = results[at - 1]?.group !== result.group;
                 return (
-                  <li key={result.id} role='presentation'>
+                  <li key={result.id} role='presentation' style={list.gap(row)}>
                     {first && <div className='px-2.5 pt-2 pb-1.5 text-xs font-medium text-muted-foreground'>{result.group}</div>}
-                    <div {...cursor.option(result, at)} onContextMenu={(event) => {
-                      if ('item' in result) {
-                        event.preventDefault();
-                        showActions(result.item);
-                      }
-                    }}
+                    <div {...cursor.option(result, at)} style={list.optionStyle(at)}
+                      aria-setsize={results.length} aria-posinset={at + 1}
+                      onContextMenu={(event) => {
+                        if ('item' in result) {
+                          event.preventDefault();
+                          showActions(result.item);
+                        }
+                      }}
                       className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted pointer-coarse:min-h-11'>
                       {'command' in result ? (
                         <>
