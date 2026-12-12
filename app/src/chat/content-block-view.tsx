@@ -16,6 +16,8 @@ import {
 } from '@/components/ui/attachment';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { FileAttachment } from './file-attachment';
+import { ATTACHMENT_URI } from './prompt-text-files';
 
 const fileName = (uri: string) => {
   const tail = uri.split('/').filter(Boolean).at(-1);
@@ -66,6 +68,7 @@ function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'r
 function EmbeddedResourceView({ block }: { block: Extract<ContentBlock, { type: 'resource' }> }) {
   const resource = block.resource;
   if ('text' in resource) {
+    if (resource.uri.startsWith(ATTACHMENT_URI)) return <FileAttachment resource={resource} />;
     return (
       <div className="overflow-hidden rounded-md border bg-card">
         <div className="flex items-center gap-2 border-b px-2 py-1 text-xs text-muted-foreground">

@@ -1,0 +1,15 @@
+/* Find in thread (WVE-276). Search uses ranges so Markdown and code keep their DOM and selection. */
+::highlight(weave-find) {
+  background-color: var(--warning);
+  color: var(--background);
+}
+
+[data-slot="chat-pane"]:has([data-find-current="text"]) [data-find-excerpt="message"] {
+  display: none;
+}
+
+[data-transcript-entry][data-find-current="source"] [data-slot="bubble"] {
+  border-radius: var(--radius);
+  outline: 1px solid color-mix(in srgb, var(--warning) 48%, transparent);
+  outline-offset: 4px;
+}

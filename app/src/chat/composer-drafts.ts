@@ -1,6 +1,14 @@
+import type { PromptAttachment } from '@/app/app-controller';
+
+/** A file is a live selection in this webview only. Only draft text goes to storage. */
+export type DraftAttachment = { id: number; name: string; photo: boolean; size: number }
+  & ({ file: File } | { value: PromptAttachment });
+export type AttachmentSelection = { items: DraftAttachment[]; error?: string };
+
 export type ComposerDraft = {
   revision: number;
   text: string;
+  selection?: AttachmentSelection;
 };
 
 const STORAGE_KEY = 'weave.composerDrafts';
@@ -32,8 +40,9 @@ export const composerDrafts = storedDrafts();
 export const composerDraftListeners = new Map<string, Set<(draft: ComposerDraft) => void>>();
 
 export const writeComposerDraft = (key: string, draft: ComposerDraft) => {
+  const previous = composerDrafts.get(key);
   composerDrafts.set(key, draft);
-  store();
+  if (previous?.text !== draft.text) store();
   composerDraftListeners.get(key)?.forEach((listener) => listener(draft));
 };
 
@@ -46,4 +55,14 @@ export function moveComposerDraft(from: string, to: string) {
   const draft = composerDrafts.get(from);
   if (draft) writeComposerDraft(to, draft);
   discardComposerDraft(from);
+}
+
+/**
+ * Drop file handles and prepared bytes when the device forgets or changes its Dispatcher.
+ * Replace even a just-cleared draft so a late failed send can't reattach it after a switch.
+ */
+export function forgetDraftAttachments() {
+  for (const [key, { revision, text }] of composerDrafts) {
+    writeComposerDraft(key, { revision: revision + 1, text });
+  }
 }

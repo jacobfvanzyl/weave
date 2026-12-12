@@ -175,6 +175,28 @@ describe('runs of work', () => {
     expect(screen.getByRole('button', { name: /^Working/ })).toHaveTextContent('Working1m 5s');
   });
 
+  it('preserves a multi-line command at a permission decision and waits for an explicit choice', async () => {
+    const handlers = actions();
+    const user = userEvent.setup();
+    const command = 'cd packages\n' + 'bun test fixtures/' + 'nested/'.repeat(20) + 'example.ts';
+    const request = {
+      ...permission('check'),
+      toolCall: {
+        toolCallId: 'check', title: 'Run checks', kind: 'execute' as const,
+        rawInput: { command: ['/bin/zsh', '-lc', command] },
+      },
+    };
+    render(<ChatPane model={transcript(
+      { type: 'turn/started' }, { type: 'permission/requested', requestId: 'p-2', request },
+    )} actions={handlers} />);
+    const row = screen.getByText('Permission required').closest('[data-slot="tool-row"]')!;
+    const label = within(row as HTMLElement).getByText((_, node) => node?.textContent === command);
+    expect(label).toHaveClass('whitespace-pre-wrap', 'wrap-anywhere');
+    expect(handlers.respondToPermission).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Reject' }));
+    expect(handlers.respondToPermission).toHaveBeenCalledWith('p-2', 'reject');
+  });
+
   it('is the running turn\'s activity, with the step it\'s on, and never hides a request', async () => {
     const handlers = actions();
     const user = userEvent.setup();
@@ -188,7 +210,9 @@ describe('runs of work', () => {
       call('b', 'execute', 'in_progress'),
       { type: 'permission/requested', requestId: 'p-1', request: permission('b') },
     )} actions={handlers} />);
-    expect(screen.getByRole('button', { name: /^Working/ })).toHaveTextContent('WorkingWrite b.txt');
+    expect(screen.queryByRole('button', { name: /^Working/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Write b.txt')).toBeVisible();
+    expect(screen.getByText('Permission required')).toBeVisible();
     expect(screen.queryByText('Step a')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Allow' }));
     expect(handlers.respondToPermission).toHaveBeenCalledWith('p-1', 'allow');
@@ -417,11 +441,11 @@ describe('the composer', () => {
     ] } })} actions={actions()} />);
     const composer = screen.getByRole('textbox', { name: 'Message agent' });
     await user.type(composer, '/pl');
-    const commands = screen.getByRole('list', { name: 'Agent commands' });
-    expect(within(commands).getAllByRole('button').map((button) => button.textContent)).toEqual(['/planMake a plan']);
-    await user.click(within(commands).getByRole('button', { name: /\/plan/ }));
+    const commands = screen.getByRole('listbox', { name: 'Agent commands' });
+    expect(within(commands).getAllByRole('option').map((item) => item.textContent)).toEqual(['/planMake a plan']);
+    await user.click(within(commands).getByRole('option', { name: /\/plan/ }));
     expect(composer).toHaveValue('/plan ');
-    expect(screen.queryByRole('list', { name: 'Agent commands' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Agent commands' })).not.toBeInTheDocument();
   });
 
   it('attaches photos only for an agent that takes images, and sends them with the message', async () => {

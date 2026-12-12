@@ -24,6 +24,7 @@ import { cn } from '@/lib/utils';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { useTranscriptContext } from './transcript-context';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Field,
@@ -270,7 +271,7 @@ type CompanionRow = Companion & {
 function OptionLabel({ id, option, onClick }: { id: string; option: ChoiceOption; onClick?(event: MouseEvent): void }) {
   return (
     <FieldContent>
-      <FieldLabel htmlFor={id} className="font-normal" onClick={onClick}>{option.label}</FieldLabel>
+      <FieldLabel id={`${id}-label`} htmlFor={id} className="font-normal" onClick={onClick}>{option.label}</FieldLabel>
       {option.description && <FieldDescription>{option.description}</FieldDescription>}
     </FieldContent>
   );
@@ -395,7 +396,7 @@ function SingleChoice({
           const optionId = `${id}-${index}`;
           return (
             <Field key={option.value} orientation="horizontal">
-              <RadioGroupItem id={optionId} value={option.value} aria-invalid={Boolean(error)} onClick={tapOption(option.value)} />
+              <RadioGroupItem id={optionId} aria-labelledby={`${optionId}-label`} value={option.value} aria-invalid={Boolean(error)} onClick={tapOption(option.value)} />
               <OptionLabel id={optionId} option={option} onClick={tapOption(option.value)} />
             </Field>
           );
@@ -466,6 +467,7 @@ function MultiChoice({
               <Checkbox
                 aria-invalid={Boolean(error)}
                 id={optionId}
+                aria-labelledby={`${optionId}-label`}
                 disabled={disabled}
                 checked={picked.includes(option.value)}
                 // The picks go in the options' order, as the TUI sends them.
@@ -529,6 +531,7 @@ function ElicitationForm({
   form: FormRequest;
   onRespond(requestId: string, response: CreateElicitationResponse): void;
 }) {
+  const { title } = useTranscriptContext();
   const schema = form.requestedSchema;
   const properties = schema.properties ?? {};
   const required = new Set(schema.required ?? []);
@@ -582,7 +585,7 @@ function ElicitationForm({
 
   return (
     <form
-      aria-label={form.message}
+      aria-label={title ? `${form.message} in ${title}` : form.message}
       className="grid gap-3 rounded-md border bg-card p-3"
       onSubmit={(event) => {
         event.preventDefault();

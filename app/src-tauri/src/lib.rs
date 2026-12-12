@@ -289,6 +289,8 @@ pub fn run() {
             let window = window.with_input_accessory_view_builder(|_| None);
             #[cfg(desktop)]
             let window = window
+                // Let WebKit deliver dropped files to the composer under the pointer.
+                .disable_drag_drop_handler()
                 .title("Weave")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(720.0, 480.0);

@@ -267,7 +267,7 @@ describe('ChatPane', () => {
 
   });
 
-  it('uses a flat full-width composer with quiet controls', () => {
+  it('aligns a focused composer with the transcript and keeps its controls together', () => {
     const { container } = render(
       <ChatPane model={createAcpShowcaseTranscript()} actions={actions()} />,
     );
@@ -276,19 +276,8 @@ describe('ChatPane', () => {
       .toHaveClass('bg-chat-background');
 
     const composer = screen.getByRole('form', { name: 'Message composer' });
-    expect(composer).toHaveClass(
-      'w-full',
-      'bg-composer-background',
-    );
-    expect(composer).not.toHaveClass(
-      'max-w-4xl',
-      'rounded-lg',
-      'border',
-      'shadow-sm',
-      'pb-[env(safe-area-inset-bottom)]',
-      'focus-within:pb-0',
-      'sm:pb-0',
-    );
+    expect(composer.parentElement).toHaveClass('mx-auto', 'w-full', 'max-w-4xl');
+    expect(composer).toHaveClass('bg-composer-background', 'rounded-4xl', 'border', 'focus-within:border-ring/55');
 
     expect(screen.getByRole('textbox', { name: 'Message agent' }))
       .toHaveAttribute('data-variant', 'frameless');
@@ -296,7 +285,7 @@ describe('ChatPane', () => {
     expect(screen.getByRole('textbox', { name: 'Message agent' })
       .closest('[data-slot="field"]')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message agent' }))
-      .toHaveClass('text-sm/relaxed');
+      .toHaveClass('text-sm/relaxed', 'md:text-sm/relaxed', 'field-sizing-content');
     expect(screen.getByRole('textbox', { name: 'Message agent' }))
       .not.toHaveClass('text-base');
 
@@ -418,18 +407,19 @@ describe('ChatPane', () => {
     expect(handlers.setConfigOption).toHaveBeenCalledWith('fast', false);
   });
 
-  it('uses a paper plane with a mauve enabled state for Send', async () => {
+  it('gives the paper plane a filled primary state when there is a message to send', async () => {
     const user = userEvent.setup();
     const model = { ...createAcpShowcaseTranscript(), threadId: 'composer-send-style' };
     render(<ChatPane model={model} actions={actions()} />);
 
     const send = screen.getByRole('button', { name: 'Send message' });
     expect(send).toBeDisabled();
-    expect(send).toHaveClass('text-primary', 'disabled:text-icon-muted');
+    expect(send).toHaveClass('bg-secondary');
     expect(send.querySelector('[data-symbol="paper-plane"]')).toBeInTheDocument();
 
     await user.type(screen.getByRole('textbox', { name: 'Message agent' }), 'Hello');
     expect(send).toBeEnabled();
+    expect(send).toHaveClass('bg-primary', 'text-primary-foreground');
   });
 
   it('announces an active Agent response without adding visible chat chrome', () => {

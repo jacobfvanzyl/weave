@@ -2,6 +2,8 @@ import { createContext, useContext } from 'react';
 import type { AcpTranscript } from './acp-transcript';
 
 export type TranscriptContextValue = {
+  /** Distinguishes landmarks in adjacent Thread Blocks. */
+  title?: string;
   /** The thread's own transcript, which names its subagents and holds its terminals. */
   root?: AcpTranscript;
   /** Shows a subagent's own transcript instead. */

@@ -30,9 +30,11 @@ export function PromptInputTextarea({
 }: PromptInputTextareaProps) {
   const [isComposing, setIsComposing] = useState(false);
   const handleKeyDown: KeyboardEventHandler<HTMLTextAreaElement> = (event) => {
+    // The IME owns these keys, including Return to accept a composition in WebKit.
+    if (isComposing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
-    if (event.key !== 'Enter' || event.shiftKey || isComposing || event.nativeEvent.isComposing) {
+    if (event.key !== 'Enter' || event.shiftKey) {
       return;
     }
 

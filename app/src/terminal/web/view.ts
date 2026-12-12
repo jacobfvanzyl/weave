@@ -6,6 +6,7 @@
 // (`restore`, `write`, `resized`).
 import type { TerminalSize } from '@/host/protocol';
 import { CELL, CELL_WORDS, CURSOR, type Frame, type Ghostty, MODS, type TerminalCore } from './core';
+import { findInTerminal, noMatches, type TerminalMatch, type TerminalResult } from './find';
 import { keyFor } from './keys';
 import { addressAt, opens } from './links';
 import type { Restore } from './stream';
@@ -90,6 +91,9 @@ export class TerminalView {
   /** The mouse button held over the terminal, and whether it's the program's or a selection's. */
   #held: { button: number; program: boolean } | undefined;
   #selected = false;
+  /** Find is a paint overlay, independent of Ghostty's selection and clipboard. */
+  #match?: TerminalMatch;
+  #screenChanged?: () => void;
   /** The finger on the terminal: where it came down and was last, and what it's doing. */
   #touch: { id: number; x: number; y: number; lastY: number; lastAt: number; speed: number; doing: 'resting' | 'scrolling' | 'selecting'; hold?: ReturnType<typeof setTimeout> } | undefined;
   #glide: number | undefined;
@@ -146,6 +150,7 @@ export class TerminalView {
       this.#core.write(restore.bytes);
     }
     this.#selected = false;
+    this.#resetFind();
     this.#full = true;
     this.#invalidate();
     return true;
@@ -154,6 +159,7 @@ export class TerminalView {
   write(output: Uint8Array) {
     if (this.#disposed) return;
     this.#core.write(output);
+    this.#screenChanged?.();
     this.#options.probe?.written(output.length);
     this.#invalidate();
   }
@@ -162,6 +168,7 @@ export class TerminalView {
   resized(size: TerminalSize) {
     if (this.#disposed) return;
     this.#core.resize({ columns: size.cols, rows: size.rows }, this.#metrics);
+    this.#resetFind();
     this.#full = true;
     this.#invalidate();
   }
@@ -195,6 +202,28 @@ export class TerminalView {
   /** Holds Control for the next key, from the key bar or the keyboard, or lets it go. */
   holdControl(held: boolean) {
     this.#control = held;
+  }
+
+  /** Recheck Find on output without pushing the contents of the terminal into React. */
+  onScreenChange(notify: () => void) {
+    this.#screenChanged = notify;
+    return () => { this.#screenChanged = undefined; };
+  }
+
+  #resetFind() {
+    this.#match = undefined;
+    this.#screenChanged?.();
+  }
+
+  /** A fresh query starts at the newest match. Refreshing the count never moves the viewport. */
+  find(query: string, position?: number, reveal = true): TerminalResult {
+    if (this.#disposed) return noMatches;
+    const { match, ...result } = findInTerminal(this.#core, query, position, reveal);
+    this.#match = match;
+    // Reading frames consumed their dirty flags, including any output awaiting a draw.
+    this.#full = true;
+    this.#invalidate();
+    return result;
   }
 
   /** The rows on screen as text: for tests, and for what a screen reader is told. */
@@ -723,6 +752,21 @@ export class TerminalView {
       const wide = this.#left(x + 1) - left;
       if (flags & CELL.underline) context.fillRect(left, top + cellHeight - 2, wide, 1);
       if (flags & CELL.strike) context.fillRect(left, top + Math.floor(cellHeight / 2), wide, 1);
+    }
+    if (this.#match) {
+      const row = (frame.scroll.offset + y) * frame.columns;
+      const start = Math.max(0, this.#match.start - row);
+      const end = Math.min(columns, this.#match.end - row);
+      if (start < end) {
+        const left = this.#left(start);
+        const width = this.#left(end) - left;
+        // A translucent Mocha yellow wash preserves the program's own syntax colours.
+        context.fillStyle = '#f9e2af44';
+        context.fillRect(left, top, width, cellHeight);
+        context.strokeStyle = '#f9e2af';
+        context.lineWidth = 1;
+        context.strokeRect(left + 0.5, top + 0.5, width - 1, cellHeight - 1);
+      }
     }
     if (frame.cursor.visible && frame.cursor.y === y && frame.cursor.x < columns) this.#cursor(context, frame, top);
     context.restore();

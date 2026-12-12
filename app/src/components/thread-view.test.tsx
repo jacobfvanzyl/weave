@@ -55,6 +55,30 @@ const transcript = (...events: AcpTranscriptEvent[]) => events.reduce(reduceAcpE
 describe('ThreadView', () => {
   beforeEach(() => localStorage.clear());
 
+  it('completes paths on this thread’s connected Host only when it offers files/list', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    vi.mocked(handlers.listDirectory).mockResolvedValue({
+      path: '/work/project', home: '/home', files: ['README.md'], directories: [], truncated: false,
+    });
+    const thread: OpenThread = { key: 'h/paths', transcript: createTranscript('paths'), canSteer: true, queued: [] };
+    const view = (host: Partial<HostSummary>) => <ThreadView controller={controller(thread, handlers, host)} thread={thread} />;
+    const { rerender } = render(view({}));
+    const field = screen.getByRole('textbox', { name: 'Message agent' });
+    await user.type(field, 'See @');
+    expect(screen.queryByText('Looking up paths…')).not.toBeInTheDocument();
+    rerender(view({ canBrowse: true, status: 'reconnecting' }));
+    await user.keyboard('R');
+    expect(screen.queryByText('Looking up paths…')).not.toBeInTheDocument();
+    expect(handlers.listDirectory).not.toHaveBeenCalled();
+    rerender(view({ canBrowse: true }));
+    await user.keyboard('E');
+    await user.click(await screen.findByRole('option', { name: 'README.md' }));
+    expect(handlers.listDirectory).toHaveBeenCalledWith({ hostId: 'h', path: '/work/project' });
+    expect(field).toHaveValue('See @README.md ');
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
   it('says while its Host is away, and why when it stopped trying', () => {
     const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
     const { rerender } = render(<ThreadView controller={controller(thread, actions(), { status: 'reconnecting' })} thread={thread} />);

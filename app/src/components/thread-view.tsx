@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowLeft01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, InformationCircleIcon, MoreHorizontalIcon, SparklesIcon, StopIcon, UserMultiple02Icon } from '@hugeicons/core-free-icons';
+import { ArrowLeft01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, InformationCircleIcon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon, SparklesIcon, StopIcon, UserMultiple02Icon } from '@hugeicons/core-free-icons';
 import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, OpenThread, ThreadSummary } from '@/app/app-controller';
-import { dragsWindow } from '@/app/platform';
+import { useCommand } from '@/app/commands';
+import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
+import { ChangesSheet } from '@/chat/edit-view';
+import { dragsWindow, platform } from '@/app/platform';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { useUpdateNotice } from '@/app/use-update-notice';
 import { allSubagents, findSubagent, threadLabel, waitsForAnswer } from '@/chat/acp-transcript';
@@ -85,11 +88,11 @@ function RenameDialog({ thread, actions, open, onOpenChange }: {
 }
 
 /** What a thread's Block asks of its thread from the Block's own menu: the thread's view answers. */
-export type ThreadAsk = 'status' | 'delete';
+export type ThreadAsk = 'status' | 'delete' | 'find' | 'outline' | 'changes' | 'copyLink';
 
 const asks = new Map<string, Set<(what: ThreadAsk) => void>>();
 
-/** Asks the view of the thread `key`, wherever it's on screen, to show its status, or to delete it. */
+/** Asks the view of the thread `key`, wherever it's on screen, to carry out an action from its menu. */
 export function askThread(key: string, what: ThreadAsk) {
   for (const answer of [...(asks.get(key) ?? [])]) answer(what);
 }
@@ -110,7 +113,8 @@ function useThreadAsks(key: string, answer: (what: ThreadAsk) => void) {
   }, [key]);
 }
 
-function ThreadMenu({ thread, actions, canRename, onStatus }: {
+function ThreadMenu({ thread, actions, canRename, canReview, onStatus }: {
+  canReview: boolean;
   thread: ThreadSummary;
   actions: AppController['actions'];
   canRename?: boolean;
@@ -127,6 +131,24 @@ function ThreadMenu({ thread, actions, canRename, onStatus }: {
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
           <DropdownMenuGroup>
+            <DropdownMenuItem onClick={() => askThread(thread.key, 'find')}>
+              <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+              Find in thread…
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => askThread(thread.key, 'outline')}>
+              <HugeiconsIcon icon={LeftToRightListNumberIcon} strokeWidth={2} />
+              Thread outline…
+            </DropdownMenuItem>
+            {canReview && (
+              <DropdownMenuItem onClick={() => askThread(thread.key, 'changes')}>
+                <HugeiconsIcon icon={FileEditIcon} strokeWidth={2} />
+                Review changes…
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onClick={() => askThread(thread.key, 'copyLink')}>
+              <HugeiconsIcon icon={Link01Icon} strokeWidth={2} />
+              Copy thread link
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={onStatus}>
               <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} />
               Thread status
@@ -257,9 +279,10 @@ function ConnectionNotice({ host, dispatcher }: { host: HostSummary; dispatcher?
  * what it's doing, renames it in place, and has its menu, which asks here (`askThread`) for its
  * status, or to delete it.
  */
-export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 'full', onOpenThread, onDeleted }: {
+export function ThreadView({ controller, thread, focused = true, leading, onSwipeBack, chrome = 'full', onOpenThread, onDeleted }: {
   controller: AppController;
   thread: OpenThread;
+  focused?: boolean;
   leading?: ReactNode;
   onSwipeBack?: () => void;
   chrome?: 'full' | 'block';
@@ -287,8 +310,44 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
   useEffect(() => setStatusShown(false), [thread.key]);
   // In a Block, its rail has the thread's menu, which asks here for what needs the thread's view.
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [findRequest, setFindRequest] = useState<number>();
+  const [outlining, setOutlining] = useState(false);
+  const closeOutline = outlining ? () => setOutlining(false) : undefined;
+  const [reviewing, setReviewing] = useState(false);
+  const [linkResult, setLinkResult] = useState<string>();
+  const entries = (subagent?.transcript ?? thread.transcript).entries;
+  const canReview = useMemo(() => hasEdits(entries), [entries]);
+  const edits = useMemo(() => reviewing ? reportedEdits(entries) : [], [reviewing, entries]);
+  const [revealEdit, setRevealEdit] = useState<ReportedEdit>();
+  useEffect(() => setRevealEdit(undefined), [thread.key, subagent?.threadId]);
+  const copyLink = async () => {
+    if (!summary) return;
+    try {
+      await platform().writeClipboard(`weave://thread/${encodeURIComponent(summary.hostId)}/${encodeURIComponent(summary.threadId)}`);
+      setLinkResult('Thread link copied');
+    } catch {
+      setLinkResult('Couldn’t copy the thread link');
+    }
+  };
+  useEffect(() => {
+    if (!linkResult) return;
+    const timer = setTimeout(() => setLinkResult(undefined), 2500);
+    return () => clearTimeout(timer);
+  }, [linkResult]);
+  useEffect(() => {
+    setReviewing(false);
+    setOutlining(false);
+    setLinkResult(undefined);
+  }, [thread.key]);
+  useCommand('thread.outline', () => setOutlining(true), focused && !thread.loading && entries.some((entry) => entry.kind === 'message'));
+  useCommand('thread.changes', () => setReviewing(true), focused && canReview);
+  useCommand('thread.copyLink', () => void copyLink(), focused && !!summary);
   useThreadAsks(thread.key, (what) => {
     if (what === 'status') setStatusShown(true);
+    else if (what === 'find') setFindRequest((count) => (count ?? 0) + 1);
+    else if (what === 'outline') setOutlining(true);
+    else if (what === 'changes') setReviewing(true);
+    else if (what === 'copyLink') void copyLink();
     else setConfirmDelete(true);
   });
   const details = (
@@ -301,7 +360,7 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
         </Badge>
       )}
       {summary && (
-        <ThreadMenu thread={summary} actions={actions} canRename={host?.canRename} onStatus={() => setStatusShown(true)} />
+        <ThreadMenu canReview={canReview} thread={summary} actions={actions} canRename={host?.canRename} onStatus={() => setStatusShown(true)} />
       )}
     </>
   );
@@ -313,7 +372,7 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
       .map(({ threadId }) => threadId),
   ];
   return (
-    <section aria-label={summary?.title || 'New thread'} data-slot='thread-view' className='flex min-h-0 min-w-0 flex-1' {...swipe}>
+    <section aria-label={summary?.title || 'New thread'} data-slot='thread-view' className='relative flex min-h-0 min-w-0 flex-1' {...swipe}>
       <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
         {chrome === 'full'
           ? (
@@ -333,6 +392,15 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
             </ThreadHeader>
           )
           : summary && <DeleteThreadDialog thread={summary} actions={actions} open={confirmDelete} onOpenChange={setConfirmDelete} onDeleted={onDeleted} />}
+        {reviewing && <ChangesSheet edits={edits} onClose={() => setReviewing(false)} onReveal={(edit) => {
+          setReviewing(false);
+          setRevealEdit(edit);
+        }} />}
+        {linkResult && (
+          <div className='pointer-events-none absolute inset-x-0 top-3 z-30 flex justify-center' role='status'>
+            <span className='rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg'>{linkResult}</span>
+          </div>
+        )}
         <ThreadStatusSheet
           open={statusShown}
           onOpenChange={setStatusShown}
@@ -418,6 +486,11 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
                 </div>
                 <ChatPane
                   key={`${thread.key}/${subagent.threadId}`}
+                  focused={focused}
+                  closeOutline={closeOutline}
+                  findRequest={findRequest}
+                  revealEdit={revealEdit}
+                  title={threadLabel(thread.transcript, subagent.threadId)}
                   model={subagent.transcript}
                   root={thread.transcript}
                   actions={actions}
@@ -430,12 +503,21 @@ export function ThreadView({ controller, thread, leading, onSwipeBack, chrome = 
               <ChatPane
                 key={thread.key}
                 draftKey={thread.key}
+                title={summary?.title}
+                focused={focused}
+                closeOutline={closeOutline}
+                findRequest={findRequest}
+                revealEdit={revealEdit}
                 model={thread.transcript}
                 actions={actions}
                 queued={thread.queued}
                 queuePaused={thread.queuePaused}
                 canSteer={thread.canSteer}
                 canAttachImages={thread.canAttachImages}
+                canAttachTextFiles={thread.canAttachTextFiles}
+                files={summary && host?.canBrowse && host.status === 'connected'
+                  ? { hostId: host.id, cwd: summary.cwd, listDirectory: actions.listDirectory }
+                  : undefined}
                 loading={thread.loading}
                 onOpenSubagent={openSubagent}
               />

@@ -199,14 +199,16 @@ describe('deriveTimelineRows', () => {
     ]);
   });
 
-  it('never hides a pending permission during a running turn, while keeping activeStep on the live row', () => {
+  it('pins a permission once and keeps earlier work, without a duplicate live preview', () => {
     const pendingTool = tool('perm', 'execute', 'in_progress', {
       title: 'Write b.txt',
       permission: { requestId: 'p1', options: [], status: 'pending' },
     });
     const rows = deriveTimelineRows([message('ask', 'user'), tool('a'), pendingTool], true);
-    expect(rows.map(outlineRow)).toEqual(['message:ask', 'Working*[tool:a]', 'tool:perm']);
-    expect(workLogs(rows)[0].activeStep).toBe('Write b.txt');
+    expect(rows.map(outlineRow)).toEqual(['message:ask', 'Worked[tool:a]', 'tool:perm']);
+    expect(workLogs(rows)[0].activeStep).toBeUndefined();
+    expect(deriveTimelineRows([message('ask', 'user'), pendingTool], true).map(outlineRow))
+      .toEqual(['message:ask', 'tool:perm']);
   });
 
   it('splits a steered turn cleanly under Worked and Continued without hiding consecutive steers', () => {

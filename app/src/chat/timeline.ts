@@ -234,7 +234,7 @@ function projectOpenEntries(entries: readonly TranscriptEntry[], running: boolea
   let run: WorkLogStep[] = [];
   let before: TranscriptEntry | undefined;
 
-  const flushRun = (latest: boolean, pendingPreview?: string) => {
+  const flushRun = (latest: boolean) => {
     const [first] = run;
     if (!first) return;
     const working = running && latest;
@@ -244,7 +244,6 @@ function projectOpenEntries(entries: readonly TranscriptEntry[], running: boolea
       rows.push(buildWorkLog(`work-${first.id}`, working ? 'working' : 'worked', run, {
         since: working ? since : undefined,
         took: !working && since !== undefined && until !== undefined ? until - since : undefined,
-        activeStep: pendingPreview,
       }));
     } else {
       for (const step of run) rows.push(entryToRow(step.entry));
@@ -256,21 +255,10 @@ function projectOpenEntries(entries: readonly TranscriptEntry[], running: boolea
     const entry = entries[index];
     const isLast = index === entries.length - 1;
     if (entry.kind === 'tool' && entry.permission?.status === 'pending') {
-      const normalized = normalizeToolCall(entry);
-      if (running && isLast) {
-        if (run.length > 0) {
-          flushRun(true, toolCallSummaryText(normalized));
-        } else {
-          const since = before?.kind === 'message' ? (before.updatedAt ?? before.startedAt) : entry.startedAt;
-          rows.push(buildWorkLog(`work-${entry.id}`, 'working', [], {
-            since,
-            activeStep: toolCallSummaryText(normalized),
-          }));
-        }
-      } else {
-        flushRun(false);
-      }
-      rows.push({ kind: 'tool', id: entry.id, entry, normalized });
+      // Progress pauses at an approval. Keep the completed steps available, then
+      // show the full request once, without a second copy under a running timer.
+      flushRun(false);
+      rows.push({ kind: 'tool', id: entry.id, entry, normalized: normalizeToolCall(entry) });
       before = entry;
       continue;
     }

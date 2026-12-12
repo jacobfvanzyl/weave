@@ -1,0 +1,244 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runCommand } from '@/app/commands';
+import { platform } from '@/app/platform';
+import { createTranscript, type AcpTranscript, type TranscriptMessage } from './acp-transcript';
+import { ChatPane, type ChatPaneActions } from './chat-pane';
+import { discardComposerDraft } from './composer-drafts';
+import { messageText, quoteMessage } from './message-text';
+import { findMessages } from './thread-find';
+import { conversationMarkdown } from './thread-outline';
+import { deriveTimelineRows } from './timeline';
+
+const actions = (): ChatPaneActions => ({
+  send: vi.fn(),
+  setDraftText: vi.fn(),
+  cancelTurn: vi.fn(),
+  respondToPermission: vi.fn(),
+  respondToElicitation: vi.fn(),
+  setMode: vi.fn(),
+  setConfigOption: vi.fn(),
+});
+
+const message = (id: string, role: TranscriptMessage['role'], text: string): TranscriptMessage => ({
+  id, role, kind: 'message', optimistic: false, chunks: [{ kind: 'message', content: [{ type: 'text', text }] }],
+});
+
+const history = (name = 'find-test'): AcpTranscript => ({
+  ...createTranscript(name),
+  entries: [
+    { ...message('question', 'user', 'Check fixtures.'), startedAt: 1_700_000_000_000 },
+    message('intermediate', 'assistant', 'Checking the first **fixture**.'),
+    { id: 'tool', kind: 'tool', toolCallId: 'tool', title: 'Read fixture', toolKind: 'read', status: 'completed', content: [], locations: [], rawInput: 'untrusted' },
+    message('answer', 'assistant', 'The **fixture** and fixture list are ready.'),
+  ],
+});
+
+const field = () => screen.getByRole('textbox', { name: 'Find in thread' });
+const composer = () => screen.getByRole('textbox', { name: 'Message agent' });
+const copy = () => screen.getAllByRole('button', { name: 'Copy message' });
+const find = () => act(() => { expect(runCommand('thread.find')).toBe(true); });
+const selectContents = (element: Element) => act(() => {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  document.getSelection()?.removeAllRanges();
+  document.getSelection()?.addRange(range);
+  fireEvent(document, new Event('selectionchange'));
+});
+
+afterEach(() => {
+  document.getSelection()?.removeAllRanges();
+  vi.restoreAllMocks();
+  discardComposerDraft('find-test');
+});
+
+describe('the source of message actions and Find', () => {
+  it('preserves Markdown across streamed text blocks and excludes thoughts and attachment data', () => {
+    const mixed: TranscriptMessage = {
+      ...message('mixed', 'assistant', ''),
+      chunks: [
+        { kind: 'thought', content: [{ type: 'text', text: 'private' }] },
+        { kind: 'message', content: [
+          { type: 'text', text: '**st' }, { type: 'text', text: 'ream**' },
+          { type: 'image', data: 'ZG9n', mimeType: 'image/jpeg' },
+          { type: 'text', text: 'after' },
+          { type: 'resource', resource: { uri: 'file:///path', text: 'attachment' } },
+        ] },
+        { kind: 'message', content: [{ type: 'text', text: 'next' }] },
+      ],
+    };
+    expect(messageText(mixed)).toBe('**stream**\n\nafter\n\nnext');
+    expect(quoteMessage('one\r\n\r\ntwo')).toBe('> one\n>\n> two\n\n');
+    const rows = deriveTimelineRows([mixed], false);
+    expect(conversationMarkdown(rows)).toBe(`## Assistant\n\n${messageText(mixed)}`);
+    expect(findMessages(rows, '**STREAM**').count).toBe(1);
+    for (const query of ['private', 'ZG9n', 'attachment', 'file://', '']) expect(findMessages(rows, query).count).toBe(0);
+  });
+
+  it('matches each occurrence literally in message order, including folded commentary, never tools', () => {
+    const rows = deriveTimelineRows(history().entries, false);
+    expect(conversationMarkdown(rows)).toBe('## You\n\nCheck fixtures.\n\n## Assistant\n\nThe **fixture** and fixture list are ready.');
+    expect(findMessages(rows, 'Fixture').count).toBe(4);
+    expect([0, 1, 2, 3].map((index) => {
+      const { messageId, occurrence } = findMessages(rows, 'Fixture', index).current!;
+      return [messageId, occurrence];
+    })).toEqual([
+      ['question', 0], ['intermediate', 0], ['answer', 0], ['answer', 1],
+    ]);
+    expect(findMessages(rows, '.*').count).toBe(0);
+    expect(findMessages(rows, 'untrusted').count).toBe(0);
+    expect(findMessages(rows, '**').count).toBe(4);
+  });
+
+  it('retains the exact source position even for hidden link destinations, and clamps an obsolete index', () => {
+    const text = '[case](https://case.test) Case';
+    const rows = deriveTimelineRows([message('link', 'assistant', text)], false);
+    expect(findMessages(rows, 'case', 1)).toMatchObject({
+      count: 3, position: 1, current: { offset: text.indexOf('case.test'), match: 'case', occurrence: 1, occurrences: 3 },
+    });
+    expect(findMessages(rows, 'case', 12)).toMatchObject({
+      count: 3, position: 2, current: { offset: text.lastIndexOf('Case'), match: 'Case', occurrence: 2 },
+    });
+  });
+});
+
+describe('message actions', () => {
+  it('copies source Markdown via the device, reports both outcomes and shows journal time', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValueOnce().mockRejectedValueOnce(new Error('denied'));
+    const { container } = render(<ChatPane model={history()} actions={actions()} />);
+    expect(container.querySelector('time')).toHaveAttribute('datetime', '2023-11-14T22:13:20.000Z');
+    await user.click(copy()[1]);
+    expect(write).toHaveBeenCalledWith('The **fixture** and fixture list are ready.');
+    expect(screen.getByText('Copied')).toBeInTheDocument();
+    await user.click(copy()[1]);
+    expect(screen.getByText('Couldn’t copy')).toBeInTheDocument();
+  });
+
+  it('adds quotes or earlier prompts to the end of a draft and leaves it unsent', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    render(<ChatPane model={history()} actions={handlers} />);
+    await user.type(composer(), 'Already here');
+    await user.click(screen.getByRole('button', { name: 'Quote in reply' }));
+    const quoted = 'Already here\n\n> The **fixture** and fixture list are ready.\n\n';
+    expect(composer()).toHaveValue(quoted);
+    expect(composer()).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Reuse prompt' }));
+    expect(composer()).toHaveValue(quoted + 'Check fixtures.');
+    expect(handlers.setDraftText).toHaveBeenLastCalledWith('find-test', quoted + 'Check fixtures.');
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
+  it('omits actions for image-only messages, and keeps read-only transcripts copyable', () => {
+    const model = history();
+    model.entries.push({ ...message('image', 'user', ''), chunks: [{ kind: 'message', content: [{ type: 'image', mimeType: 'image/png', data: 'AAE=' }] }] });
+    render(<ChatPane model={model} actions={actions()} readOnly />);
+    expect(copy()).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /Reuse prompt|Quote in reply/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Message agent' })).not.toBeInTheDocument();
+    selectContents(screen.getByText('fixture'));
+    expect(screen.queryByRole('button', { name: 'Quote selection' })).not.toBeInTheDocument();
+  });
+
+  it('offers the selected passage only in its own pane and ignores text selected across entries', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const { container } = render(<>
+      <ChatPane model={history()} actions={handlers} />
+      <ChatPane model={createTranscript('other')} actions={actions()} focused={false} />
+    </>);
+    const quote = () => screen.queryByRole('button', { name: 'Quote selection' });
+    selectContents(container.querySelector('[data-slot="message-scroller-content"]')!);
+    expect(quote()).not.toBeInTheDocument();
+    selectContents(screen.getByText('fixture'));
+    await user.click(quote()!);
+    expect(screen.getAllByRole('textbox', { name: 'Message agent' })[0]).toHaveValue('> fixture\n\n');
+    expect(screen.getAllByRole('textbox', { name: 'Message agent' })[1]).toHaveValue('');
+    expect(quote()).not.toBeInTheDocument();
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps indentation and backticks when quoting selected code', async () => {
+    const user = userEvent.setup();
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', '~~~~\n    print("```")\n~~~~')] };
+    const { container } = render(<ChatPane model={model} actions={actions()} />);
+    selectContents(container.querySelector('pre code')!);
+    await user.click(screen.getByRole('button', { name: 'Quote selection' }));
+    expect(composer()).toHaveValue('> ````\n>     print("```")\n> ````\n\n');
+  });
+});
+
+describe('Find in thread', () => {
+  it('targets only the focused pane, including a read-only thread, and respects a menu request', () => {
+    const pair = (request?: number) => (
+      <>
+        <section aria-label="left"><ChatPane model={history('left')} actions={actions()} readOnly /></section>
+        <section aria-label="right"><ChatPane model={history('right')} actions={actions()} focused={false} findRequest={request} /></section>
+      </>
+    );
+    const view = render(pair());
+    find();
+    expect(field()).toHaveFocus();
+    expect(within(screen.getByRole('region', { name: 'left' })).getByRole('search')).toBeInTheDocument();
+    fireEvent.keyDown(field(), { key: 'Escape' });
+    expect(screen.queryByRole('search')).not.toBeInTheDocument();
+    view.rerender(pair(1));
+    expect(within(screen.getByRole('region', { name: 'right' })).getByRole('search')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close find' }));
+    view.rerender(pair(1));
+    expect(screen.queryByRole('search')).not.toBeInTheDocument();
+  });
+
+  it('steps through a fold and repeated occurrences, wraps both ways and returns focus on Escape', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ChatPane model={history()} actions={actions()} />);
+    const match = () => container.querySelector('[data-find-current]')?.getAttribute('data-transcript-entry');
+    const work = screen.getByRole('button', { name: /Worked/ });
+    await user.click(composer());
+    find();
+    await user.type(field(), 'fixture');
+    expect(screen.getByText('1 of 4')).toBeInTheDocument();
+    expect(match()).toBe('question');
+    expect(work).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard('{Enter}');
+    expect(match()).toBe('intermediate');
+    expect(work).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('In work log')).toBeInTheDocument();
+    await user.keyboard('{Enter}');
+    expect(work).toHaveAttribute('aria-expanded', 'false');
+    expect(match()).toBe('answer');
+    await user.click(screen.getByRole('button', { name: 'Next match' }));
+    expect(screen.getByText('4 of 4')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Next match' }));
+    expect(match()).toBe('question');
+    await user.click(screen.getByRole('button', { name: 'Previous match' }));
+    expect(match()).toBe('answer');
+    find();
+    expect(field()).toHaveFocus();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(screen.getByText('3 of 4')).toBeInTheDocument();
+    fireEvent.keyDown(field(), { key: 'Enter', isComposing: true });
+    expect(screen.getByText('3 of 4')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(match()).toBeUndefined();
+    expect(composer()).toHaveFocus();
+  });
+
+  it('leaves manually opened work logs open and clears stale matches when a query fails', async () => {
+    const user = userEvent.setup();
+    const { container } = render(<ChatPane model={history()} actions={actions()} />);
+    const work = screen.getByRole('button', { name: /Worked/ });
+    await user.click(work);
+    find();
+    await user.type(field(), 'first');
+    expect(screen.getByText('1 of 1')).toBeInTheDocument();
+    await user.type(field(), 'xyz');
+    expect(screen.getByText('No matches')).toBeInTheDocument();
+    expect(container.querySelector('[data-find-current]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Next match' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(work).toHaveAttribute('aria-expanded', 'true');
+  });
+});

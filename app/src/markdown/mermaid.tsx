@@ -26,6 +26,7 @@ const SECURE = [
  * colours, so the theme reads the app's own (the Catppuccin Mocha roles in `styles.css`).
  */
 function mermaidConfig(): MermaidConfig {
+  const darkMode = document.documentElement.dataset.theme !== 'light';
   const styles = getComputedStyle(document.documentElement);
   const read = (name: string, fallback: string) => styles.getPropertyValue(name).trim() || fallback;
   const background = read('--zed-editor-background', '#1e1e2e');
@@ -43,10 +44,10 @@ function mermaidConfig(): MermaidConfig {
     flowchart: { htmlLabels: false },
     suppressErrorRendering: true,
     theme: 'base',
-    darkMode: true,
+    darkMode,
     fontFamily,
     themeVariables: {
-      darkMode: true,
+      darkMode,
       fontFamily,
       background,
       primaryColor: element,

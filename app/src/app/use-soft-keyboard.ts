@@ -16,12 +16,16 @@ function measure() {
   const viewport = window.visualViewport;
   if (!viewport) return;
   const root = document.documentElement;
-  const covered = window.innerHeight - viewport.height;
+  // At pinch zoom the visible rectangle shrinks even with no keyboard. Convert back
+  // to the page scale, and never fight a person's pan while zoomed.
+  const scale = viewport.scale || 1;
+  const height = viewport.height * scale;
+  const covered = window.innerHeight - height;
   const now = covered > COVERS;
   if (now) {
-    root.style.setProperty('--app-height', `${Math.round(viewport.height)}px`);
+    root.style.setProperty('--app-height', `${Math.round(height)}px`);
     root.dataset.keyboard = '';
-    if (viewport.offsetTop > 0 || window.scrollY > 0) window.scrollTo(0, 0);
+    if (scale === 1 && (viewport.offsetTop > 0 || window.scrollY > 0)) window.scrollTo(0, 0);
   } else {
     root.style.removeProperty('--app-height');
     delete root.dataset.keyboard;

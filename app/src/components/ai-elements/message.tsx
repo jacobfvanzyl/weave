@@ -59,7 +59,7 @@ function LinkConfirmation({ isOpen, onClose, onConfirm, url }: LinkSafetyModalPr
   );
 }
 
-/** Code in the app's Catppuccin palette; the app is dark, so Mocha is the one shown. */
+/** Catppuccin Latte for light and Mocha for dark. */
 const plugins: StreamdownProps['plugins'] = {
   code: createCodePlugin({ themes: ['catppuccin-latte', 'catppuccin-mocha'] }),
   math: mathPlugin,

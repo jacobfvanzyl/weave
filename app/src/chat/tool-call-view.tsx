@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
   AiBrainIcon,
@@ -13,6 +13,7 @@ import {
   Loading03Icon,
   Search01Icon,
   Settings02Icon,
+  Shield01Icon,
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import {
@@ -26,6 +27,8 @@ import { cn } from '@/lib/utils';
 import type { TranscriptToolCall } from './acp-transcript';
 import { type NormalizedToolCall, normalizeToolCall, type ToolCategory } from './conventions';
 import { ContentBlockView } from './content-block-view';
+import type { ReportedEdit } from './changes';
+import { EditView } from './edit-view';
 import { requestEndText } from './pending-request';
 import { exitText, terminalText } from './terminal-text';
 import { useTranscriptContext } from './transcript-context';
@@ -67,7 +70,7 @@ function TerminalOutput({ terminalId, running }: { terminalId: string; running: 
   );
 }
 
-function AcpToolContent({ tool }: { tool: TranscriptToolCall }) {
+function AcpToolContent({ tool, reveal }: { tool: TranscriptToolCall; reveal?: ReportedEdit }) {
   return (
     <div className="mt-1.5 ml-5 flex flex-col gap-2" data-slot="tool-content">
       {tool.locations.map((location) => (
@@ -82,21 +85,7 @@ function AcpToolContent({ tool }: { tool: TranscriptToolCall }) {
           return <ContentBlockView key={`content-${index}`} block={item.content} />;
         }
         if (item.type === 'diff') {
-          return (
-            <div key={`diff-${index}`} className="overflow-hidden rounded-md border bg-input-background">
-              <div className="border-b px-2 py-1 text-xs text-muted-foreground">
-                <PathLabel path={item.path} />
-              </div>
-              {item.oldText != null && (
-                <pre className="overflow-x-auto bg-destructive-background px-2 py-1 font-mono text-xs/relaxed whitespace-pre-wrap">
-                  {item.oldText}
-                </pre>
-              )}
-              <pre className="overflow-x-auto bg-success-background px-2 py-1 font-mono text-xs/relaxed whitespace-pre-wrap">
-                {item.newText}
-              </pre>
-            </div>
-          );
+          return <EditView key={`diff-${index}`} diff={item} reveal={reveal?.index === index ? reveal : undefined} />;
         }
         // A link to the subagent's thread, which has a row of its own.
         if (item.type === 'session') return null;
@@ -129,16 +118,27 @@ export function ToolCallView({
   tool,
   normalized: given,
   onPermission,
+  reveal,
 }: {
   tool: TranscriptToolCall;
+  reveal?: ReportedEdit;
   normalized?: NormalizedToolCall;
   onPermission(requestId: string, optionId: string): void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!reveal);
+  useLayoutEffect(() => { if (reveal) setOpen(true); }, [reveal]);
   const detailsId = useId();
   const normalized = given ?? normalizeToolCall(tool);
   const permission = tool.permission;
-  const icon = normalized.active
+  const waiting = permission?.status === 'pending';
+  const busy = normalized.active && !waiting;
+  // The summary row is a single line. A decision needs the full command, including line breaks.
+  let label = normalized.label;
+  if (waiting) {
+    if (normalized.category === 'execute' && normalized.command) label = normalized.command;
+    else if (label === normalized.rawTitle && tool.title.trim()) label = tool.title;
+  }
+  const icon = busy
     ? Loading03Icon
     : normalized.failed
       ? AlertCircleIcon
@@ -148,24 +148,25 @@ export function ToolCallView({
     <>
       <HugeiconsIcon
         icon={icon}
-        strokeWidth={normalized.active ? 2 : 1.75}
+        strokeWidth={busy ? 2 : 1.75}
         className={cn(
           'size-3.5 shrink-0',
-          normalized.active && 'animate-spin text-muted-foreground motion-reduce:animate-none',
+          busy && 'animate-spin text-muted-foreground motion-reduce:animate-none',
           normalized.failed ? 'text-destructive' : 'text-muted-foreground',
         )}
       />
-      <span className="flex min-w-0 flex-1 items-baseline gap-1.5 truncate">
+      <span className={cn('flex min-w-0 flex-1 items-baseline gap-1.5', !waiting && 'truncate')}>
         {normalized.verb && (
           <span className={cn('shrink-0', normalized.failed ? 'text-destructive/80' : 'text-muted-foreground')}>
             {normalized.verb}
           </span>
         )}
-        <span className={cn('min-w-0 truncate font-medium', normalized.monospace && 'font-mono', normalized.failed ? 'text-destructive' : 'text-foreground')}>
-          {normalized.label}
+        <span className={cn('min-w-0 font-medium', waiting ? 'whitespace-pre-wrap wrap-anywhere select-text' : 'truncate',
+          (normalized.monospace || (waiting && normalized.category === 'execute')) && 'font-mono', normalized.failed ? 'text-destructive' : 'text-foreground')}>
+          {label}
         </span>
         {normalized.detail && (
-          <span className="min-w-0 shrink truncate text-muted-foreground">{normalized.detail}</span>
+          <span className={cn('min-w-0 shrink text-muted-foreground', waiting ? 'wrap-anywhere' : 'truncate')}>{normalized.detail}</span>
         )}
       </span>
       {normalized.hasDetails && (
@@ -180,50 +181,57 @@ export function ToolCallView({
 
   return (
     <div
-      className="min-w-0"
+      className={cn('min-w-0 text-xs', waiting && 'overflow-hidden rounded-xl border border-warning/30 bg-card')}
       data-slot="tool-row"
       data-category={normalized.category}
       data-status={tool.status}
     >
-      {normalized.hasDetails
-        ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-controls={detailsId}
-            onClick={() => setOpen((was) => !was)}
-            className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            {rowInner}
-          </button>
-        )
-        : (
-          <div className="flex min-h-6 w-full min-w-0 items-center gap-2 py-0.5 text-xs">
-            {rowInner}
+      {waiting && (
+        <Confirmation className="border-0 px-3.5 py-2.5">
+          <ConfirmationTitle className="flex items-center gap-2 font-medium">
+            <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.8} className="size-4" />
+            Permission required
+          </ConfirmationTitle>
+        </Confirmation>
+      )}
+      <div className={waiting ? 'px-3.5 pt-2.5' : undefined}>
+        {normalized.hasDetails
+          ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={detailsId}
+              onClick={() => setOpen((was) => !was)}
+              className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              {rowInner}
+            </button>
+          )
+          : (
+            <div className="flex min-h-6 w-full min-w-0 items-center gap-2 py-0.5 text-xs">
+              {rowInner}
+            </div>
+          )}
+        {open && normalized.hasDetails && (
+          <div id={detailsId}>
+            <AcpToolContent tool={tool} reveal={reveal} />
           </div>
         )}
-      {open && normalized.hasDetails && (
-        <div id={detailsId}>
-          <AcpToolContent tool={tool} />
-        </div>
-      )}
-      {permission?.status === 'pending' && (
-        <div className="mt-1.5 overflow-hidden rounded-md border bg-work-background">
-          <Confirmation>
-            <ConfirmationTitle>Permission required</ConfirmationTitle>
-            <ConfirmationActions>
-              {permission.options.map((option) => (
-                <ConfirmationAction
-                  key={option.optionId}
-                  variant={option.kind.startsWith('reject') ? 'ghost' : 'outline'}
-                  onClick={() => onPermission(permission.requestId, option.optionId)}
-                >
-                  {option.name}
-                </ConfirmationAction>
-              ))}
-            </ConfirmationActions>
-          </Confirmation>
-        </div>
+      </div>
+      {waiting && (
+        <ConfirmationActions className="gap-2 px-3.5 pt-2.5 pb-3">
+          {permission.options.map((option) => (
+            <ConfirmationAction
+              key={option.optionId}
+              variant={option.kind.startsWith('reject') ? 'ghost' : 'outline'}
+              size="lg"
+              className="h-auto min-h-8 max-w-full rounded-lg px-2.5 py-1.5 whitespace-normal wrap-anywhere pointer-coarse:min-h-11"
+              onClick={() => onPermission(permission.requestId, option.optionId)}
+            >
+              {option.name}
+            </ConfirmationAction>
+          ))}
+        </ConfirmationActions>
       )}
       {permission && permission.status !== 'pending' && (
         <p className="mt-0.5 ml-5 text-xs text-muted-foreground" data-slot="permission-outcome">
