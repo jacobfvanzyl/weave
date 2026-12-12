@@ -445,3 +445,84 @@ export const createMarkdownShowcaseTranscript = (): AcpTranscript => markdownRec
     type: 'session/update',
     update: { sessionUpdate: 'user_message_chunk', content: { type: 'text', text: '/markdown' } },
   }));
+
+/** A normal editing conversation with two reported changes, for checking both sizes of the review. */
+export function createReviewTranscript(threadId: string, start: number): AcpTranscript {
+  const edit = (toolCallId: string, path: string, oldText: string, newText: string): AcpTranscriptEvent => ({
+    type: 'session/update', update: {
+      sessionUpdate: 'tool_call', toolCallId, title: `Edit ${path}`, kind: 'edit', status: 'completed',
+      locations: [{ path }], content: [{ type: 'diff', path, oldText, newText }],
+    },
+  });
+  const original = `import type { Thread } from './thread';
+
+const MAX_RECENT = 8;
+
+export function mostRecent(threads: Thread[]) {
+  return threads
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, MAX_RECENT);
+}
+
+export function title(thread: Thread) {
+  return thread.title || 'New thread';
+}
+`;
+  const fixed = original.replace('return threads\n', "return threads\n    .filter((thread) => thread.state !== 'closed')\n");
+  const tests = `import { it, expect } from 'vitest';
+import { mostRecent } from './recent';
+import { sample } from './fixtures';
+
+it('puts the newest thread first', () => {
+  expect(mostRecent(sample())[0].id).toBe('latest');
+});
+`;
+  const journal: [number, AcpTranscriptEvent][] = [
+    [0, prompted('Why does a closed thread still show up in Recent?')],
+    [3, called('inspect-recent', 'Read src/recent.ts', 'read')],
+    [7, said('explain', '`mostRecent` sorts every thread by its last update. Closing a thread updates that timestamp, so it can jump straight to the top of the list.\n\nI’d filter closed threads **before sorting and limiting the list**. That keeps all eight places available for open work.')],
+    [9, { type: 'turn/ended', stopReason: 'end_turn' }],
+    [28, prompted('Make that change and add a regression test. Keep the original list intact.')],
+    [34, called('check-tests', 'Read src/recent.test.ts', 'read')],
+    [44, edit('update-test', 'src/recent.test.ts', tests, tests + `
+it('skips closed threads without changing the input', () => {
+  const source = sample();
+  const snapshot = structuredClone(source);
+  const recent = mostRecent(source);
+  expect(recent.some((t) => t.state === 'closed')).toBe(false);
+  expect(source).toEqual(snapshot);
+});
+`)],
+    [61, edit('update-recent', 'src/recent.ts', original, fixed)],
+    [65, called('run-tests', 'Run bun test src/recent.test.ts', 'execute')],
+    [71, said('result', 'Closed threads now disappear from **Recent**. Filtering creates a new array, so sorting leaves the original list untouched.\n\nThe regression test checks both behaviors. Both tests passed in `src/recent.test.ts`.')],
+    [72, { type: 'turn/ended', stopReason: 'end_turn' }],
+  ];
+  return journal.reduce((transcript, [seconds, event]) => reduceJournalEvent(transcript, event, start + seconds * 1_000), createTranscript(threadId));
+}
+
+
+/** A normal follow-up, with an optional outstanding decision. The fixture never executes its command. */
+export function createDeskTranscript(threadId: string, end: number, prompt: string, reply: string, command?: string) {
+  const events: AcpTranscriptEvent[] = [prompted(prompt), said('body', reply)];
+  if (command) {
+    events.push(
+      called('check', command, 'execute', 'in_progress'),
+      {
+        type: 'permission/requested', requestId: 'desk-permission',
+        request: {
+          sessionId: threadId, toolCall: { toolCallId: 'check', title: command, kind: 'execute', status: 'in_progress' },
+          options: [
+            { optionId: 'once', name: 'Allow once', kind: 'allow_once' },
+            { optionId: 'reject', name: 'Reject', kind: 'reject_once' },
+          ],
+        },
+      },
+    );
+  } else {
+    events.push({ type: 'turn/ended', stopReason: 'end_turn' });
+  }
+  const transcript = events.reduce((model, event, index) =>
+    reduceJournalEvent(model, event, end - (events.length - index - 1) * 6_000), createTranscript(threadId));
+  return command ? reduceAcpEvent(transcript, { type: 'turn/started' }) : transcript;
+}

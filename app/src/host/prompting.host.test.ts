@@ -101,6 +101,7 @@ describe.skipIf(!devHostAvailable())('prompting from the app with a dev Host', (
     expect(open.transcript.entries).toEqual([]);
     expect(model().threads.find(({ key }) => key === open.key)).toMatchObject({ agentId: 'fake', cwd: host.cwd, state: 'open' });
     expect(open.canAttachImages).toBe(true);
+    expect(open.canAttachTextFiles).toBe(true);
     await store.actions.send('hello there');
     expect(await until('the answer', (current) => current.includes('assistant: You said: hello there'))).toEqual([
       'user: hello there',
@@ -128,6 +129,21 @@ describe.skipIf(!devHostAvailable())('prompting from the app with a dev Host', (
     const shown = await until('the steer to be answered', (current) => current.includes('assistant: You steered: Mention the steer.'));
     expect(shown).toContain('user (steer): Mention the steer.');
     await until('the turn to end', (_, open) => open.transcript.turn.status === 'stopped');
+  });
+
+  it('honors Queue on a steering agent and starts the follow-up as its own turn', async () => {
+    expect(thread().canSteer).toBe(true);
+    expect(store.actions.canChooseQueue).toBe(true);
+    await store.actions.send('/slow 5');
+    await running();
+    const file = { resource: { uri: 'attachment:///Meeting%20notes.md', mimeType: 'text/markdown', text: 'A typed note' } };
+    await store.actions.send('After this turn.', [file], 'queue');
+    await waitFor(() => thread().queued.some((prompt) => prompt.text === 'After this turn.' && !prompt.steering), 'the explicit queue');
+    expect(thread().queued[0].attachments).toEqual([file]);
+    const shown = await until('the follow-up', (current) => current.includes('assistant: You said: After this turn. Attachments: embedded resource.'));
+    expect(shown).toContain('user: After this turn.');
+    expect(shown).not.toContain('user (steer): After this turn.');
+    expect(thread().queued).toHaveLength(0);
   });
 
   it('starts a turn with a steer that arrives after the turn ended', async () => {
@@ -172,6 +188,7 @@ describe.skipIf(!devHostAvailable())('prompting from the app with a dev Host', (
 
   it('queues a message while a turn runs in an agent that can\'t steer, and sends it after', async () => {
     await create('fake-minimal');
+    expect(thread().canAttachTextFiles).toBe(false);
     await store.actions.send('/slow 4');
     await running();
     expect(thread().canSteer).toBe(false);
@@ -276,6 +293,8 @@ describe.skipIf(!devHostAvailable())('prompting from the app with a dev Host', (
     await mkdir(join(host.cwd, 'picked', 'deeper'), { recursive: true });
     const listed = await store.actions.listDirectory({ hostId, path: join(host.cwd, 'picked', '..') });
     expect(listed).toMatchObject({ path: host.cwd, directories: ['picked'], truncated: false });
+    expect(listed.files).toContain('README.md');
+    expect(listed.files).not.toContain('picked');
     expect(listed.parent).toBe(dirname(host.cwd));
     const home = await store.actions.listDirectory({ hostId });
     expect(home.path).toBe(home.home);

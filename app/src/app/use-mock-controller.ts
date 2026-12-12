@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useReducer, useRef } from 'react';
-import { createAcpShowcaseTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript } from '@/chat/acp-showcase';
+import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript, createReviewTranscript } from '@/chat/acp-showcase';
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
-import type { ContentBlock, McpServerStatus, SessionLayout } from '@/host/protocol';
+import { promptBlocks } from '@/chat/prompt-blocks';
+import type { McpServerStatus, SessionLayout } from '@/host/protocol';
 import { terminalBlock, threadBlock } from '@/session/blocks';
 import { LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
 import { sessionOfThread } from '@/session/sessions';
@@ -15,9 +16,10 @@ import {
   type KnownSession,
   type OpenThread,
   type ProjectSummary,
-  type PromptImage,
+  type PromptAttachment,
   type QueuedPrompt,
   type RepositoryListing,
+  type ScheduleRun,
   type ScheduleSummary,
   type TerminalSummary,
   type ThreadActions,
@@ -36,7 +38,7 @@ import { ThreadReadState } from './thread-read-state';
  * listed; `session`, a Session someone arranged: two tabs, threads and terminals split, stacked
  * and floating, and a Block of a type the app doesn't have.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -50,6 +52,7 @@ export const mockScenarioFromLocation = (search = location.search): MockScenario
 const MAC = 'host-mac';
 const SERVER = 'host-server';
 const WEAVE = '/Users/jaco/Documents/VeeZee/weave';
+const RECONNECT = `${WEAVE}.fix-reconnect`;
 const MINUTE = 60_000;
 
 const AGENTS: AgentChoice[] = [
@@ -78,6 +81,7 @@ const hosts = (now: number, scenario: MockScenario): HostSummary[] => {
       canBrowse: true,
       canRename: true,
       canWorktree: true,
+      canListBases: true,
       canTerminals: true,
       canEndSessions: true,
     },
@@ -103,6 +107,10 @@ const DIRECTORIES: Record<string, Record<string, string[]>> = {
     '/Users/jaco/Documents': ['Notes', 'VeeZee'],
     '/Users/jaco/Documents/VeeZee': ['rex', 'weave'],
     [WEAVE]: ['.git', 'app', 'docs', 'host', 'protocol', 'tui'],
+    [RECONNECT]: ['.git', 'app', 'docs', 'host', 'protocol', 'tui'],
+    [`${RECONNECT}/app`]: ['docs', 'src', 'src-tauri'],
+    [`${WEAVE}/app`]: ['docs', 'src', 'src-tauri'],
+    [`${WEAVE}/tui`]: ['src', 'tests'],
   },
   [SERVER]: {
     '/': ['home', 'srv'],
@@ -111,6 +119,15 @@ const DIRECTORIES: Record<string, Record<string, string[]>> = {
     '/home/jaco/weave': ['.git', 'app', 'docs'],
     '/srv': ['odin'],
     '/srv/odin': ['uploads'],
+  },
+};
+const FILES: Record<string, Record<string, string[]>> = {
+  [MAC]: {
+    [WEAVE]: ['.gitignore', 'AGENTS.md', 'Cargo.toml', 'README.md'],
+    [RECONNECT]: ['.gitignore', 'AGENTS.md', 'Cargo.toml', 'README.md'],
+    [`${RECONNECT}/app`]: ['AGENTS.md', 'bun.lock', 'package.json', 'vite.config.ts'],
+    [`${WEAVE}/app`]: ['AGENTS.md', 'bun.lock', 'package.json', 'vite.config.ts'],
+    [`${WEAVE}/tui`]: ['AGENTS.md', 'Cargo.toml'],
   },
 };
 const HOMES: Record<string, string> = { [MAC]: '/Users/jaco', [SERVER]: '/home/jaco' };
@@ -124,8 +141,6 @@ type MockRepositories = Record<string, Record<string, { defaultBranch: string; r
 const WEAVE_REMOTE = 'github.com/veezee/weave';
 /** A clone of the weave repository on the build Host, which no Project has yet. */
 const WEAVE_CLONE = '/home/jaco/weave';
-
-const RECONNECT = `${WEAVE}.fix-reconnect`;
 
 const repositories = (): MockRepositories => ({
   [MAC]: {
@@ -288,19 +303,34 @@ const botThreads = (now: number): ThreadSummary[] => [
   }),
 ];
 
-/** The Bots' schedules and wake-ups, by Bot. */
-const botSchedules = (now: number): Record<string, ScheduleSummary[]> => ({
-  'b-scout': [
-    { id: 's-morning', name: 'morning-sweep', wakeUp: false, cron: '0 8 * * 1-5', zone: 'Africa/Johannesburg', prompt: 'Go through the new issues and tell me which need me.', next: 'Thu 12 Nov 08:00 SAST', nextAt: now + 11 * HOUR },
-    { id: 's-wake', name: 'wake-up-1a2b3c4d5e6f', wakeUp: true, cron: '', at: now + 3 * HOUR, zone: 'Africa/Johannesburg', prompt: 'Check whether the flaky reconnect test passed on main.' },
-  ],
-  'b-sentinel': [
-    { id: 's-disk', name: 'disk-watch', wakeUp: false, cron: '0 * * * *', zone: 'Africa/Johannesburg', prompt: 'Check free disk space on every Host.', paused: 'paused by you' },
-  ],
-  'b-gardener': [
-    { id: 's-weekly', name: 'weekly-prune', wakeUp: false, cron: '0 9 * * 1', zone: 'Africa/Johannesburg', prompt: 'Prune merged branches.', next: 'Mon 16 Nov 09:00 SAST', nextAt: now + 4 * 24 * HOUR },
-  ],
-});
+type MockSchedule = ScheduleSummary & { earlier?: ScheduleRun[] };
+
+/** The Bots' schedules and wake-ups, by Bot. The fixtures run at 08:00 and 09:00 SAST (UTC+2). */
+const botSchedules = (now: number): Record<string, MockSchedule[]> => {
+  const due = (hour: number, days: number[]) => {
+    const date = new Date(now);
+    date.setUTCHours(hour - 2, 0, 0, 0);
+    while (date.getTime() <= now || !days.includes(date.getUTCDay())) date.setUTCDate(date.getUTCDate() + 1);
+    return date.getTime();
+  };
+  const zone = 'Africa/Johannesburg';
+  const monday = due(9, [1]);
+  return {
+    'b-scout': [
+      { id: 's-morning', name: 'morning-sweep', wakeUp: false, cron: '0 8 * * 1-5', zone, missed: 'latest', prompt: 'Go through the new issues and tell me which need me.', nextAt: due(8, [1, 2, 3, 4, 5]) },
+      { id: 's-wake', name: 'wake-up-1a2b3c4d5e6f', wakeUp: true, cron: '', at: now + 3 * HOUR, zone, missed: 'latest', prompt: 'Check whether the flaky reconnect test passed on main.' },
+    ],
+    'b-sentinel': [
+      { id: 's-disk', name: 'disk-watch', wakeUp: false, cron: '0 * * * *', zone, missed: 'skip', prompt: 'Check free disk space on every Host.', paused: 'paused by you',
+        last: { id: 'r-disk', state: 'failed', at: now - 14 * HOUR, why: 'The agent needs you to sign in.' } },
+    ],
+    'b-gardener': [
+      { id: 's-weekly', name: 'weekly-prune', wakeUp: false, cron: '0 9 * * 1', zone, missed: 'latest', prompt: 'Prune merged branches.', nextAt: monday,
+        last: { id: 'r-prune', state: 'finished', outcome: 'ended', threadId: 'b-gardener-2', at: monday - 7 * 24 * HOUR },
+        earlier: [{ id: 'r-skip', state: 'skipped', at: monday - 14 * 24 * HOUR, why: 'A previous run was still in progress.' }] },
+    ],
+  };
+};
 
 /** The Sessions the Hosts keep: where something was prompted or started since they kept any. */
 const kept = (): KnownSession[] => [
@@ -385,7 +415,7 @@ type MockState = {
   /** A thread shown to read only, beside them. */
   peeked?: string;
   /** The Bots' schedules, by Bot. */
-  schedules: Record<string, ScheduleSummary[]>;
+  schedules: Record<string, MockSchedule[]>;
 };
 
 /** The person's Projects: weave, on the Mac. */
@@ -426,17 +456,63 @@ const arranged = (): SessionLayout => tidy({
 
 /** The `markdown` scenario's thread, which shows the fake agent's rich Markdown reply. */
 const MARKDOWN = 'rich-markdown';
+const REVIEW = 'recent-threads';
 
 const transcriptFor = (thread: ThreadSummary): AcpTranscript => {
   // Turns that finished before the showcase's, folded as the app shows them (WVE-218).
-  const showcase = thread.threadId === MARKDOWN
+  const showcase = thread.threadId === REVIEW
+    ? createReviewTranscript(REVIEW, (thread.lastActivityAt ?? Date.now()) - 72_000)
+    : thread.threadId === MARKDOWN
     ? createMarkdownShowcaseTranscript()
     : createAcpShowcaseTranscript(createFinishedTurnsTranscript('showcase', Date.now() - 20 * 60_000));
   const transcript = { ...showcase, threadId: thread.threadId, title: thread.title };
   return thread.activity === 'running' ? reduceAcpEvent(transcript, { type: 'turn/started' }) : transcript;
 };
 
+
+/** A saved, everyday layout. Every waiting row leads to its own real permission card,
+ * and no demo action calls a Host. Keep the exhaustive ACP showcase in its own fixtures. */
+const desk = (now: number): MockState => {
+  const state = initialState('review', now);
+  const main = sessionKey(MAC, WEAVE);
+  const focus = summary(MAC, 'focus', WEAVE, 'Keep focus after a tab switch', 'claude', 2, now, {
+    git: onMain, activity: 'waiting', waitingOn: 'Permission to run the keyboard tests',
+  });
+  const notes = summary(MAC, 'notes', WEAVE, 'Release notes', 'codex', 8, now, { git: onMain });
+  const samples: Record<string, [string, string, string?]> = {
+    focus: ['Check how tab switching works with a hardware keyboard. Can we keep focus on the selected tab?',
+      'Arrow keys now move focus along the tab strip. **Home** goes to the first tab and **End** to the last.\n\nI added a test for switching tabs with a draft open. Can I run it?', 'bun test src/keyboard.test.ts'],
+    notes: ['Draft release notes for the navigation changes.',
+      '### Finding your work\n\n- Open **Search** to jump to a project, thread or Bot.\n- Choose **Needs you** to answer a request.\n- Press `⌘[` to return to the previous Session.'],
+    'fix-reconnect': ['Why does the reconnect test sometimes fail?',
+      'The test checks connection state before the second handshake finishes. I changed it to wait for the handshake and kept the timeout as a failure bound.', 'cargo test reconnect'],
+    'upload-failures': ['Check the last batch of uploads.', 'The retry completed. All 18 files are present and their checksums match.'],
+    'b-scout-now': ['Find issues that still need triage.', 'I can check the latest open issues and group them by area. I’ll leave the tracker unchanged.', 'gh issue list'],
+    'b-reader-now': ['What should I read this morning?', 'The paper on **incremental layout** is the closest fit. The other two cover scrolling and font rendering.'],
+    'b-gardener-now': ['Tidy the docs.', 'I corrected three broken links and removed the old setup example.'],
+  };
+  const threads = [focus, notes, ...state.model.threads.filter(({ threadId }) => threadId === REVIEW || threadId in samples)];
+  const transcripts = Object.fromEntries(threads.flatMap(({ key, threadId, lastActivityAt }) => {
+    const sample = samples[threadId];
+    return sample ? [[key, createDeskTranscript(threadId, lastActivityAt ?? now, ...sample)]] : [];
+  }));
+  return {
+    ...state,
+    model: { ...state.model, threads, bots: state.model.bots?.filter((bot) => bot.thread && bot.thread in samples) },
+    layouts: {
+      [main]: tidy({ version: LAYOUT_VERSION, tabs: [
+        { id: 'implementation', title: 'Implementation', root: { kind: 'row', sizes: [0.55, 0.45], children: [
+          { kind: 'block', ...threadBlock(REVIEW, 'review') }, { kind: 'block', ...threadBlock('focus', 'focus') },
+        ] } },
+        { id: 'notes', root: { kind: 'block', ...threadBlock('notes', 'notes') } },
+      ] }),
+    },
+    shown: [threadKey(MAC, REVIEW), focus.key], saved: [main], transcripts,
+  };
+};
+
 const initialState = (scenario: MockScenario, now: number): MockState => {
+  if (scenario === 'desk') return desk(now);
   if (scenario === 'unpaired') {
     return { model: { hosts: [], threads: [], agents: {}, unread: new Set() }, transcripts: {}, queued: {}, repositories: {}, terminals: {}, layouts: {}, saved: [], shown: [], schedules: {} };
   }
@@ -444,11 +520,14 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
     return { model: { dispatcher: DISPATCHER, hosts: [], threads: [], agents: {}, unread: new Set() }, transcripts: {}, queued: {}, repositories: {}, terminals: {}, layouts: {}, saved: [], shown: [], schedules: {} };
   }
   const list = [
+    ...(scenario === 'review' ? [summary(MAC, REVIEW, WEAVE, 'Keep closed threads out of Recent', 'codex', 0, now, {
+      git: onMain, lastMessage: 'Closed threads now disappear from Recent.',
+    })] : []),
     ...(scenario === 'markdown' ? [summary(MAC, MARKDOWN, WEAVE, 'Render rich Markdown', 'claude', 0, now, { git: onMain })] : []),
     ...threads(now),
     ...botThreads(now),
   ];
-  const selectedKey = scenario === 'thread'
+  const selectedKey = scenario === 'review' ? threadKey(MAC, REVIEW) : scenario === 'thread'
     ? threadKey(MAC, 'fix-reconnect')
     : scenario === 'running'
       ? threadKey(MAC, 'protocol-spec')
@@ -579,21 +658,18 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     transcripts: { ...current.transcripts, [key]: events.reduce(reduceAcpEvent, transcript(key)) },
   }));
 
-  const userMessage = (text: string, images: PromptImage[] = [], steer = false): AcpTranscriptEvent => ({
+  const userMessage = (text: string, attachments: PromptAttachment[] = [], steer = false): AcpTranscriptEvent => ({
     type: 'prompt',
     own: true,
     ...(steer ? { steer } : {}),
-    prompt: [
-      ...(text ? [{ type: 'text', text } as ContentBlock] : []),
-      ...images.map(({ mimeType, data }): ContentBlock => ({ type: 'image', mimeType, data })),
-    ],
+    prompt: promptBlocks(text, attachments),
   });
 
-  const startTurn = (key: string, text: string, images?: PromptImage[]) => {
+  const startTurn = (key: string, text: string, attachments?: PromptAttachment[]) => {
     // A thread's first prompt makes its directory's Session, on a Host.
     const prompted = state.current.model.threads.find((thread) => thread.key === key);
     if (prompted) update((current) => withSession(current, sessionOfThread(prompted)));
-    reduce(key, userMessage(text, images), { type: 'turn/started' });
+    reduce(key, userMessage(text, attachments), { type: 'turn/started' });
     setThread(key, { activity: 'running', lastActivityAt: Date.now() });
     later(turnMs, () => finishTurn(key));
   };
@@ -611,7 +687,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     const [next, ...rest] = state.current.queued[key] ?? [];
     if (!next) return;
     update((current) => ({ ...current, queued: { ...current.queued, [key]: rest } }));
-    startTurn(key, next.text, next.images);
+    startTurn(key, next.text, next.attachments);
   };
 
   useEffect(() => {
@@ -637,6 +713,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       canSteer: steers(summary.agentId),
       queued: state.current.queued[key] ?? [],
       canAttachImages: true,
+      canAttachTextFiles: summary.threadId === REVIEW,
       mcpServers: MCP_SERVERS,
     };
   };
@@ -675,20 +752,22 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     });
     /** What's done in one thread: in the one `pick` gives when it's done. */
     const threadActions = (pick: () => string | undefined): ThreadActions => ({
-    send(text, images) {
+    canChooseQueue: true,
+    send(text, attachments, intent) {
       const key = pick();
       if (!key) return;
-      setThreadError(key, text.trim() === MOCK_FAILS ? "Couldn't start the turn: the mock was asked to fail." : undefined);
-      if (text.trim() === MOCK_FAILS) return;
+      const failure = text.trim() === MOCK_FAILS ? "Couldn't start the turn: the mock was asked to fail." : undefined;
+      setThreadError(key, failure);
+      if (failure) return Promise.reject(new Error(failure));
       const current = state.current.model.threads.find((item) => item.key === key);
       if (transcript(key).turn.status !== 'running') {
-        startTurn(key, text, images);
-      } else if (current && steers(current.agentId)) {
-        reduce(key, userMessage(text, images, true));
+        startTurn(key, text, attachments);
+      } else if (intent !== 'queue' && current && steers(current.agentId)) {
+        reduce(key, userMessage(text, attachments, true));
       } else {
         update((latest) => ({
           ...latest,
-          queued: { ...latest.queued, [key]: [...(latest.queued[key] ?? []), { id: localId('queued'), text, ...(images?.length ? { images } : {}) }] },
+          queued: { ...latest.queued, [key]: [...(latest.queued[key] ?? []), { id: localId('queued'), text, ...(attachments?.length ? { attachments } : {}) }] },
         }));
       }
     },
@@ -735,6 +814,15 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       const key = pick();
       if (!key) return;
       reduce(key, { type: 'permission/resolved', requestId, optionId });
+      if (requestId === 'desk-permission') {
+        const allowed = optionId === 'once';
+        reduce(key,
+          { type: 'session/update', update: { sessionUpdate: 'tool_call_update', toolCallId: 'check', status: allowed ? 'completed' : 'failed' } },
+          { type: 'session/update', update: { sessionUpdate: 'agent_message_chunk', messageId: 'result',
+            content: { type: 'text', text: allowed ? 'The simulated check passed.' : 'I left the command unrun.' } } },
+          { type: 'turn/ended', stopReason: 'end_turn' },
+          { type: 'turn/stopped', stopReason: 'end_turn' });
+      }
       setThread(key, { activity: transcript(key).turn.status === 'running' ? 'running' : 'idle', waitingOn: undefined });
     },
     respondToElicitation(requestId, response) {
@@ -842,6 +930,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
           ...(parent ? { parent } : {}),
           home,
           directories: directories.filter((name) => hidden || !name.startsWith('.')),
+          files: (FILES[hostId]?.[listed] ?? []).filter((name) => hidden || !name.startsWith('.')),
           truncated: false,
         };
       },
@@ -854,6 +943,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
           defaultBranch: found.defaultBranch,
           worktrees: found.worktrees.map((worktree, index) => ({
             ...worktree,
+            head: (index ? '48be7dc' : '734823f').padEnd(40, '0'),
             primary: index === 0,
             threads: state.current.model.threads
               .filter((thread) => thread.hostId === hostId && thread.git?.worktree === worktree.path)
@@ -861,12 +951,25 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
           })),
         };
       },
-      async createWorktree({ hostId, repo: dir, branch }) {
+      async listWorktreeBases({ hostId, repo: dir, query }) {
+        const [, found] = repositoryOf(state.current.repositories, hostId, dir) ?? [];
+        if (!found) throw new Error('No repository here.');
+        const branches = [
+          ...found.worktrees.flatMap(({ branch: name }, index) => name ? [{ name, remote: undefined, head: (index ? '48be7dc' : '734823f').padEnd(40, '0') }] : []),
+          { name: 'feature/terminal-tabs', head: 'c7ecb93'.padEnd(40, '0'), remote: undefined },
+          ...(found.remote ? ['main', 'release/v2', 'experiment/split-view'].map((name) => ({ name, remote: 'origin', head: '60eccd4'.padEnd(40, '0') })) : []),
+        ].filter(({ remote, name }) => !query || [remote, name].filter(Boolean).join('/').includes(query.toLowerCase()));
+        return { hasOrigin: Boolean(found.remote), branches };
+      },
+      async createWorktree({ hostId, repo: dir, branch, base, startFromOrigin }) {
         const [repo, found] = repositoryOf(state.current.repositories, hostId, dir) ?? [];
         if (!repo || !found) throw new Error(`Couldn't make the worktree: ${dir} isn't in a git repository`);
         if (!branch.trim() || /\s|\.\./.test(branch)) throw new Error(`Couldn't make the worktree: "${branch}" isn't a branch name`);
         const taken = found.worktrees.find((worktree) => worktree.branch === branch);
         if (taken) throw new Error(`Couldn't make the worktree: ${branch} is checked out in ${taken.path} already`);
+        if (startFromOrigin && !['main', 'release/v2', 'experiment/split-view'].includes(base ?? '')) {
+          throw new Error(`Couldn't fetch origin/${base}. Choose another branch or a local base.`);
+        }
         const path = `${repo}.${branch.replaceAll('/', '-')}`;
         update((current) => ({
           ...current,
@@ -1033,6 +1136,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       },
       async removeBot(id) {
         setBots((list) => list.filter((bot) => bot.id !== id));
+        update(({ schedules: { [id]: _removed, ...schedules }, ...rest }) => ({ ...rest, schedules }));
       },
       async newBotThread(id) {
         const bot = state.current.model.bots?.find((listed) => listed.id === id);
@@ -1084,22 +1188,43 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       async botSchedules(id) {
         return state.current.schedules[id] ?? [];
       },
-      async changeSchedule(id, action) {
+      async addBotSchedule(id, input) {
+        if (!state.current.model.bots?.some((bot) => bot.id === id)) throw new Error('That Bot is gone.');
+        if (Object.values(state.current.schedules).flat().some(({ name }) => name === input.name)) {
+          throw new Error(`There's a schedule called ${input.name} already.`);
+        }
+        const added: ScheduleSummary = { ...input, id: localId('schedule'), wakeUp: false, cron: input.cron ?? '' };
         update((current) => ({
-          ...current,
-          schedules: Object.fromEntries(Object.entries(current.schedules).map(([botId, list]) => [botId, list.flatMap((schedule): ScheduleSummary[] => {
-            if (schedule.id !== id) return [schedule];
-            switch (action) {
-              case 'remove': return [];
-              case 'pause': return [{ ...schedule, paused: 'paused by you' }];
-              case 'resume': {
-                const { paused: _paused, ...rest } = schedule;
-                return [rest];
-              }
-              case 'run': return [{ ...schedule, last: { state: 'started', at: Date.now() } }];
-            }
-          })])),
+          ...current, schedules: { ...current.schedules, [id]: [added, ...(current.schedules[id] ?? [])] },
         }));
+        return added;
+      },
+      async scheduleRuns(id) {
+        const schedule = Object.values(state.current.schedules).flat().find((item) => item.id === id);
+        return schedule?.last ? [schedule.last, ...(schedule.earlier ?? [])].slice(0, 10) : [];
+      },
+      async changeSchedule(id, action) {
+        const bot = state.current.model.bots?.find((owner) => state.current.schedules[owner.id]?.some((item) => item.id === id));
+        const schedule = bot && state.current.schedules[bot.id].find((item) => item.id === id);
+        if (!bot || !schedule) throw new Error('That schedule is gone.');
+        if (action === 'run') await actions.sendToBot?.(bot.id, schedule.prompt);
+        const changed = (item: MockSchedule): MockSchedule[] => {
+          if (item.id !== id) return [item];
+          switch (action) {
+            case 'remove': return [];
+            case 'pause': return [{ ...item, paused: 'paused by you' }];
+            case 'resume': {
+              const { paused: _paused, ...rest } = item;
+              return [rest];
+            }
+            case 'run': return [{
+              ...item,
+              earlier: item.last ? [item.last, ...(item.earlier ?? [])].slice(0, 9) : [],
+              last: { id: localId('run'), state: 'finished', outcome: 'ended', manual: true, at: Date.now(), threadId: bot.thread },
+            }];
+          }
+        };
+        update((current) => ({ ...current, schedules: { ...current.schedules, [bot.id]: current.schedules[bot.id].flatMap(changed) } }));
       },
       async markBotRead(id, readAt) {
         setBot(id, (bot) => {

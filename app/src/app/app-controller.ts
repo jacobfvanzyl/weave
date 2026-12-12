@@ -1,4 +1,4 @@
-import type { BotColor, CreateElicitationResponse, McpServerStatus, PermissionPolicy, ProgramStatus, SessionLayout } from '@/host/protocol';
+import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
 
 /**
@@ -37,12 +37,14 @@ export type HostSummary = {
   status: HostStatus;
   /** Why it isn't connected. */
   error?: string;
-  /** Whether it lists its directories (`files/list`), for picking where a thread runs. */
+  /** Whether it lists entries (`files/list`), for choosing directories and completing paths. */
   canBrowse?: boolean;
   /** Whether it renames threads (`thread/rename`). */
   canRename?: boolean;
   /** Whether it lists, makes and removes git worktrees (`worktrees`). */
   canWorktree?: boolean;
+  /** Searchable Git refs and explicit fresh origin bases (`worktree_bases`). */
+  canListBases?: boolean;
   /** Whether it has terminals to show beside a thread (`terminals`). */
   canTerminals?: boolean;
   /** Whether ending a Session there closes what's in it (`sessionsEnd`): the app ends none on a Host from before that. */
@@ -68,6 +70,8 @@ export type WorktreeSummary = {
   path: string;
   /** None when its HEAD is detached. */
   branch?: string;
+  /** None before the first commit. */
+  head?: string;
   /** The repository's own checkout, which can't be removed. */
   primary: boolean;
   /** Staged, unstaged or untracked changes. */
@@ -75,6 +79,11 @@ export type WorktreeSummary = {
   /** The ids of the threads the Host has in it. */
   threads: string[];
 };
+
+export type BranchRef = { name: string; remote?: string; head: string };
+export type WorktreeBases = { branches: BranchRef[]; nextCursor?: number; hasOrigin: boolean };
+export type ListBases = { hostId: string; repo: string; query?: string; cursor?: number };
+export type NewCheckout = { hostId: string; repo: string; branch: string; base?: string; startFromOrigin?: boolean };
 
 /** A git repository on a Host's computer and its worktrees. */
 export type RepositoryListing = {
@@ -93,7 +102,7 @@ export type WorktreeRemoval =
   | { outcome: 'removed'; branch?: string; branchDeleted: boolean }
   | { outcome: 'hasChanges' };
 
-/** A directory on a Host's computer and the directories in it, as `files/list` gives them. */
+/** A directory on a Host's computer and the names in it, as `files/list` gives them. */
 export type DirectoryListing = {
   /** Absolute on the Host's computer. */
   path: string;
@@ -103,6 +112,8 @@ export type DirectoryListing = {
   home: string;
   /** The names of the directories in it, in the Host's order. */
   directories: string[];
+  /** Ordinary file names for prompt completion. Never file contents. */
+  files?: string[];
   /** The Host listed only so many of its entries. */
   truncated: boolean;
 };
@@ -145,11 +156,14 @@ export type AgentChoice = { id: string; name: string };
 /** A photo for a prompt, downscaled and base64-encoded. */
 export type PromptImage = { mimeType: string; data: string; name?: string };
 
+/** Prepared for the agent in the same order the person picked the files. */
+export type PromptAttachment = PromptImage | { resource: TextResourceContents };
+
 /**
  * A message waiting to go: queued behind the running turn, or with `steering` on its way into it.
  * `origin` names the client that queued it, when it isn't this device.
  */
-export type QueuedPrompt = { id: string; text: string; images?: PromptImage[]; steering?: boolean; origin?: string };
+export type QueuedPrompt = { id: string; text: string; attachments?: PromptAttachment[]; steering?: boolean; origin?: string };
 
 /** A newer version of a thread's agent than the one it runs. */
 export type AgentUpdateNotice = {
@@ -226,6 +240,8 @@ export type OpenThread = {
   queuePaused?: boolean;
   /** Whether the agent takes images in prompts. */
   canAttachImages?: boolean;
+  /** Whether the agent accepts embedded text resources in prompts. */
+  canAttachTextFiles?: boolean;
   /** A newer version of its agent is out. */
   update?: AgentUpdateNotice;
   /** `updateAgent` is checking that the newest version starts, before the thread moves there. */
@@ -413,6 +429,27 @@ export type BotChange = {
   pauseAfter?: number;
 };
 
+/** One run of a schedule, including attempts skipped before the Host got a prompt. */
+export type ScheduleRun = {
+  id: string;
+  at: number;
+  state: OccurrenceState;
+  /** The thread that accepted the prompt, once the Host reports it. */
+  threadId?: string;
+  outcome?: TurnState;
+  why?: string;
+  manual?: boolean;
+  late?: boolean;
+};
+
+/** A Bot supplies its own Host, agent and policy. The person chooses one time or a recurrence. */
+export type NewBotSchedule = {
+  name: string;
+  prompt: string;
+  zone: string;
+  missed: Missed;
+} & ({ at: number; cron?: never } | { cron: string; at?: never });
+
 /** One of a Bot's schedules, or a wake-up it asked for, as the Dispatcher lists it. */
 export type ScheduleSummary = {
   id: string;
@@ -426,13 +463,15 @@ export type ScheduleSummary = {
   zone: string;
   /** What it prompts, as text. */
   prompt: string;
+  /** Whether to catch up on the latest missed run. */
+  missed: Missed;
   /** Why it's paused, when it is. */
   paused?: string;
   /** When it next runs, as people read it, unless it's paused or done. */
   next?: string;
   nextAt?: number;
   /** Its latest occurrence: how it stands, and why it was skipped or failed. */
-  last?: { state: string; outcome?: string; why?: string; at: number };
+  last?: ScheduleRun;
 };
 
 /** What can be done to a schedule from a Bot's page. */
@@ -501,8 +540,10 @@ export type ThreadNotice = {
 
 /** What's done in one thread: `AppActions` does them in the thread in front, `forThread` in another. */
 export type ThreadActions = {
-  /** Starts a turn, steers the running one, or queues the message, as `OpenThread` allows. */
-  send(text: string, images?: PromptImage[]): Promise<void> | void;
+  /** The person can queue a follow-up even when this agent supports steering. */
+  canChooseQueue?: boolean;
+  /** With no intent, steer when possible. When idle either choice starts the next turn. */
+  send(text: string, attachments?: PromptAttachment[], intent?: 'queue'): Promise<void> | void;
   removeQueued(id: string): void;
   /** Starts the thread's paused queue again (`queue/resume`). */
   resumeQueue(): Promise<void> | void;
@@ -567,12 +608,14 @@ export type AppActions = ThreadActions & {
    * saying why the Host couldn't list them.
    */
   listWorktrees(input: { hostId: string; path: string }): Promise<RepositoryListing | undefined>;
+  /** Local and remote-tracking branches, without fetching from the network. */
+  listWorktreeBases?(input: ListBases): Promise<WorktreeBases>;
   /**
    * Makes a worktree of the repository `repo` is in, beside it, for `branch`: a new branch from
    * `base` (else the default branch) when it doesn't exist. Resolves to the worktree's path, for a
    * thread to start in; rejects saying why not.
    */
-  createWorktree(input: { hostId: string; repo: string; branch: string; base?: string }): Promise<string>;
+  createWorktree(input: NewCheckout): Promise<string>;
   /**
    * Removes a worktree other than the primary one, closing its threads, and its branch when that's
    * merged. Rejects saying why not, as when a thread in it runs a turn or waits on the person.
@@ -640,6 +683,10 @@ export type AppActions = ThreadActions & {
   sendToBot?(id: string, text: string, images?: PromptImage[]): Promise<void>;
   /** A Bot's schedules, its wake-ups among them (`schedules/list`). */
   botSchedules?(id: string): Promise<ScheduleSummary[]>;
+  /** Adds a schedule that prompts this Bot in its current thread. */
+  addBotSchedule?(id: string, input: NewBotSchedule): Promise<ScheduleSummary>;
+  /** The most recent runs of one schedule, newest first (`occurrences/list`). */
+  scheduleRuns?(id: string): Promise<ScheduleRun[]>;
   /** Pauses, resumes, runs now or removes a schedule. */
   changeSchedule?(id: string, action: ScheduleAction): Promise<void>;
   /** Marks a Bot read up to `readAt` (or its latest message), synced across devices (WVE-265). */

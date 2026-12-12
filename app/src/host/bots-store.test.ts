@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { TransportEvents } from './connection';
 import { DISPATCHER, type SocketOpener } from './dispatcher';
 import { HOST_PROTOCOL } from './protocol';
-import type { Bot } from './protocol';
+import type { Bot, Occurrence, Schedule } from './protocol';
 import { HostStore } from './host-store';
 import { type DispatcherRecord, memoryStorage } from './storage';
 
@@ -57,6 +57,81 @@ const storeFor = (socket: SocketOpener) => new HostStore({
 });
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe("a Bot's schedules", () => {
+  const last: Occurrence = {
+    id: 'o-1', scheduleId: 's-1', state: 'finished', outcome: 'failed', why: 'Sign in again.',
+    threadId: 't-1', scheduledAt: 42, recordedAt: 43, late: true,
+  };
+  const schedule: Schedule = {
+    id: 's-1', name: 'Morning check', botId: 'b-1', hostId: 'host-1', hostName: 'mac', agentId: 'claude',
+    cwd: '/bots/scout', policy: { otherwise: 'ask' }, zone: 'Africa/Johannesburg', cron: '15 7 * * 1-5',
+    prompt: [{ type: 'text', text: 'Review the builds.' }], missed: 'skip', overlap: 'skip', failures: 1,
+    createdAt: 1, nextAt: 100, next: 'Friday 07:15', last,
+  };
+  const listed = { id: 'o-1', state: 'finished', outcome: 'failed', why: 'Sign in again.', threadId: 't-1', at: 42, late: true };
+
+  it.each([
+    { features: [BOTS], filter: {} },
+    { features: [BOTS, BOTS_HOME], filter: { bot: 'b-1' } },
+  ])('limits schedules and their recent runs to this Bot, with $features', async ({ features, filter }) => {
+    const requests: unknown[] = [];
+    const dispatcher = scriptedDispatcher(features, (method, params) => {
+      if (method === 'bots/list') return { bots: [bot('b-1', 'Scout')] };
+      requests.push([method, params]);
+      if (method === 'schedules/list') return { schedules: [
+        { ...schedule, prompt: [...schedule.prompt, { type: 'image', mimeType: 'image/png', data: 'mock' }] },
+        { ...schedule, id: 's-2', botId: 'b-2' }, { ...schedule, id: 's-3', botId: null },
+      ] };
+      if (method === 'occurrences/list') return { occurrences: [
+        last, { ...last, scheduleId: 's-2' }, { id: 'o-0', scheduleId: 's-1', scheduledAt: 12, state: 'skipped', why: 'Busy.', manual: true },
+      ] };
+    });
+    const store = storeFor(dispatcher.socket);
+    try {
+      await store.start();
+      await settle();
+      const schedules = await store.actions.botSchedules!('b-1');
+      expect(schedules).toEqual([{
+        id: 's-1', name: 'Morning check', wakeUp: false, cron: schedule.cron, zone: schedule.zone, missed: 'skip',
+        prompt: 'Review the builds. [image]', nextAt: 100, next: 'Friday 07:15', last: listed,
+      }]);
+      expect(await store.actions.scheduleRuns!(schedules[0].id)).toEqual([
+        listed, { id: 'o-0', state: 'skipped', why: 'Busy.', manual: true, at: 12 },
+      ]);
+      expect(requests).toEqual([['schedules/list', filter], ['occurrences/list', { schedule: 's-1', limit: 10 }]]);
+    } finally {
+      store.stop();
+    }
+  });
+
+  it('sends only the Bot and the schedule, choosing either an instant or a cron expression', async () => {
+    const requests: unknown[] = [];
+    const time = Date.now() + 86_400_000;
+    const dispatcher = scriptedDispatcher([BOTS, BOTS_HOME], (method, params) => {
+      if (method === 'bots/list') return { bots: [bot('b-1', 'Scout')] };
+      if (method === 'schedules/add') {
+        requests.push(params);
+        return { schedule: requests.length === 1 ? { ...schedule, cron: '', at: time, nextAt: time } : schedule };
+      }
+    });
+    const store = storeFor(dispatcher.socket);
+    try {
+      await store.start();
+      await settle();
+      const fields = { name: schedule.name, prompt: 'Review the builds.', zone: schedule.zone, missed: 'skip' as const };
+      const wire = { bot: 'b-1', name: fields.name, prompt: schedule.prompt, zone: fields.zone, missed: fields.missed, overlap: 'skip' };
+      expect(await store.actions.addBotSchedule!('b-1', { ...fields, at: time })).toMatchObject({ at: time, cron: '', prompt: fields.prompt });
+      expect(await store.actions.addBotSchedule!('b-1', { ...fields, cron: schedule.cron })).toMatchObject({ cron: schedule.cron });
+      expect(requests).toEqual([{ ...wire, at: time }, { ...wire, cron: schedule.cron }]);
+      dispatcher.close();
+      await expect(store.actions.addBotSchedule!('b-1', { ...fields, at: time })).rejects.toThrow(/couldn't create the schedule.*can't be reached/i);
+      await expect(store.actions.scheduleRuns!('s-1')).rejects.toThrow(/couldn't load recent runs.*can't be reached/i);
+    } finally {
+      store.stop();
+    }
+  });
+});
 
 describe("the store's Bots", () => {
   it('watches them, making what was told before the answer again on it, and keeps them up to date', async () => {

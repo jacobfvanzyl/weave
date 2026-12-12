@@ -6,6 +6,7 @@ import {
   reduceAcpEvent,
   reduceJournalEvent,
 } from '@/chat/acp-transcript';
+import { promptBlocks, queuedContent } from '@/chat/prompt-blocks';
 import type {
   AgentChoice,
   AgentUpdateNotice,
@@ -15,11 +16,14 @@ import type {
   CloneProjectInput,
   CloneProjectProgress,
   ScheduleAction,
+  ScheduleRun,
   ScheduleSummary,
   CreatedThread,
   DirectoryListing,
   AppModel,
   LayoutChange,
+  ListBases,
+  NewCheckout,
   OpenSession,
   OpenThread,
   ProjectChange,
@@ -28,7 +32,7 @@ import type {
   DispatcherStatus,
   HostStatus,
   HostSummary,
-  PromptImage,
+  PromptAttachment,
   QueuedPrompt,
   RepositoryListing,
   TerminalSummary,
@@ -60,6 +64,7 @@ import {
   type DispatcherHost,
   type GitLocation,
   type HostTerminal,
+  type Occurrence,
   type PendingRequest,
   type PendingResolvedNotification,
   type Project,
@@ -297,11 +302,18 @@ const nextFrame = (notify: () => void) => {
   else setTimeout(notify, 16);
 };
 
-/** A message as a prompt's content: the text, then any photos. */
-export const promptBlocks = (text: string, images: PromptImage[] = []): ContentBlock[] => [
-  ...(text ? [{ type: 'text' as const, text }] : []),
-  ...images.map(({ mimeType, data }) => ({ type: 'image' as const, mimeType, data })),
-];
+export { promptBlocks };
+
+/** Check the current agent again when sending, including a queued prompt after a reopen. */
+function threadPrompt(followed: Followed, prompt: QueuedPrompt): ContentBlock[] {
+  const capabilities = followed.state?.agent.initialize.agentCapabilities?.promptCapabilities;
+  for (const item of prompt.attachments ?? []) {
+    if ('resource' in item) {
+      if (!capabilities?.embeddedContext) throw new Error("This agent doesn't accept text files.");
+    } else if (!capabilities?.image) throw new Error("This agent doesn't accept photos.");
+  }
+  return promptBlocks(prompt.text, prompt.attachments);
+}
 
 /** Why the Dispatcher isn't connected to a Host, as it lists it. */
 const hostAway = (host: DispatcherHost) => {
@@ -345,6 +357,17 @@ const botSummary = (bot: Bot): BotSummary => ({
   updatedAt: bot.updatedAt,
 });
 
+const scheduleRun = (run: Occurrence): ScheduleRun => ({
+  id: run.id,
+  at: run.scheduledAt,
+  state: run.state,
+  ...(run.threadId ? { threadId: run.threadId } : {}),
+  ...(run.outcome ? { outcome: run.outcome } : {}),
+  ...(run.why ? { why: run.why } : {}),
+  ...(run.manual ? { manual: true } : {}),
+  ...(run.late ? { late: true } : {}),
+});
+
 /** A schedule as a Bot's page lists it. */
 const scheduleSummary = (schedule: Schedule): ScheduleSummary => ({
   id: schedule.id,
@@ -353,20 +376,14 @@ const scheduleSummary = (schedule: Schedule): ScheduleSummary => ({
   cron: schedule.cron,
   ...(schedule.at !== undefined && schedule.at !== null ? { at: schedule.at } : {}),
   zone: schedule.zone,
-  prompt: schedule.prompt.flatMap((block) => block.type === 'text' ? [block.text] : []).join(' '),
+  missed: schedule.missed,
+  // A manual run may include attachments added by another client. Name them in the preview
+  // without fetching a resource or rendering untrusted content.
+  prompt: schedule.prompt.map((block) => block.type === 'text' ? block.text : `[${block.type.replace('_', ' ')}]`).join(' '),
   ...(schedule.paused ? { paused: schedule.paused } : {}),
   ...(schedule.next ? { next: schedule.next } : {}),
   ...(schedule.nextAt !== undefined && schedule.nextAt !== null ? { nextAt: schedule.nextAt } : {}),
-  ...(schedule.last
-    ? {
-        last: {
-          state: schedule.last.state,
-          ...(schedule.last.outcome ? { outcome: schedule.last.outcome } : {}),
-          ...(schedule.last.why ? { why: schedule.last.why } : {}),
-          at: schedule.last.scheduledAt,
-        },
-      }
-    : {}),
+  ...(schedule.last ? { last: scheduleRun(schedule.last) } : {}),
 });
 
 /** What the Dispatcher refused, as the person should read it: its message says why. */
@@ -633,6 +650,7 @@ export class HostStore {
     createThread: (input) => this.#create(input),
     listDirectory: (input) => this.#listDirectory(input),
     listWorktrees: (input) => this.#listWorktrees(input),
+    listWorktreeBases: (input) => this.#listWorktreeBases(input),
     createWorktree: (input) => this.#createWorktree(input),
     removeWorktree: (input) => this.#removeWorktree(input),
     closeThread: (key) => this.#reportGone(() => this.#close(key)),
@@ -756,15 +774,37 @@ export class HostStore {
     },
     botSchedules: async (id) => {
       try {
-        const { schedules } = await this.#dispatcherApi().request('schedules/list', { bot: id });
-        return schedules.map(scheduleSummary);
+        const connection = this.#dispatcherApi();
+        // Before bots_home the Dispatcher listed every schedule, even those unrelated to a Bot.
+        const scoped = connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.botsHome);
+        const { schedules } = await connection.request('schedules/list', scoped ? { bot: id } : {});
+        return schedules.filter(({ botId }) => botId === id).map(scheduleSummary);
       } catch (error) {
         throw refused("Couldn't list its schedules", error);
       }
     },
-    changeSchedule: async (id, action: ScheduleAction) => {
-      const connection = this.#dispatcherApi();
+    addBotSchedule: async (bot, { name, prompt, zone, at, cron, missed }) => {
       try {
+        const { schedule } = await this.#dispatcherApi().request('schedules/add', {
+          bot, name, prompt: promptBlocks(prompt), zone, missed, overlap: 'skip',
+          ...(at === undefined ? { cron } : { at }),
+        });
+        return scheduleSummary(schedule);
+      } catch (error) {
+        throw refused("Couldn't create the schedule", error);
+      }
+    },
+    scheduleRuns: async (schedule) => {
+      try {
+        const { occurrences } = await this.#dispatcherApi().request('occurrences/list', { schedule, limit: 10 });
+        return occurrences.filter(({ scheduleId }) => scheduleId === schedule).map(scheduleRun);
+      } catch (error) {
+        throw refused("Couldn't load recent runs", error);
+      }
+    },
+    changeSchedule: async (id, action: ScheduleAction) => {
+      try {
+        const connection = this.#dispatcherApi();
         switch (action) {
           case 'pause': await connection.request('schedules/pause', { schedule: id }); break;
           case 'resume': await connection.request('schedules/resume', { schedule: id }); break;
@@ -772,7 +812,7 @@ export class HostStore {
           case 'remove': await connection.request('schedules/remove', { schedule: id }); break;
         }
       } catch (error) {
-        throw refused(`Couldn't ${action === 'run' ? 'run' : action} it`, error);
+        throw refused(`Couldn't ${action} the schedule`, error);
       }
     },
     markBotRead: async (id, readAt) => {
@@ -900,7 +940,8 @@ export class HostStore {
   /** What's done in one thread, in the one `pick` gives when it's done. */
   #threadActions(pick: () => Followed | undefined): ThreadActions {
     return {
-      send: (text, images) => this.#send(text, images, pick()),
+      canChooseQueue: true,
+      send: (text, attachments, intent) => this.#send(text, attachments, pick(), intent),
       removeQueued: (id) => {
         const followed = pick();
         if (!followed) return;
@@ -1698,13 +1739,10 @@ export class HostStore {
 
   /** A prompt in the Host's queue, as the composer shows it. */
   #heldPrompt(entry: HostEntry | undefined, queued: HostQueuedPrompt): QueuedPrompt {
-    const text = queued.prompt.flatMap((block) => block.type === 'text' ? [block.text] : []).join(' ');
-    const images = queued.prompt.flatMap((block) => block.type === 'image' ? [{ mimeType: block.mimeType, data: block.data }] : []);
     const own = entry ? this.#own(entry, queued.origin) : false;
     return {
       id: queued.id,
-      text,
-      ...(images.length > 0 ? { images } : {}),
+      ...queuedContent(queued.prompt),
       ...(own ? {} : { origin: originLabel(queued.origin) }),
     };
   }
@@ -2149,6 +2187,7 @@ export class HostStore {
         ...(listed.parent ? { parent: listed.parent } : {}),
         home: listed.home,
         directories: listed.entries.filter(({ kind }) => kind === 'directory').map(({ name }) => name),
+        files: listed.entries.filter(({ kind }) => kind === 'file').map(({ name }) => name),
         truncated: listed.truncated ?? false,
       };
     } catch (error) {
@@ -2177,6 +2216,7 @@ export class HostStore {
         worktrees: listed.worktrees.map((worktree) => ({
           path: worktree.path,
           ...(worktree.branch ? { branch: worktree.branch } : {}),
+          ...(worktree.head ? { head: worktree.head } : {}),
           primary: worktree.primary ?? false,
           changes: worktree.changes ?? false,
           threads: worktree.threads ?? [],
@@ -2188,10 +2228,30 @@ export class HostStore {
     }
   }
 
-  async #createWorktree({ hostId, repo, branch, base }: { hostId: string; repo: string; branch: string; base?: string }): Promise<string> {
+  async #listWorktreeBases({ hostId, ...request }: ListBases) {
     const connection = this.#requestable(hostId);
+    if (!connection.supports(HOST_PROTOCOL.features.worktreeBases)) throw new Error('Update the Host to search Git branches.');
     try {
-      const created = await connection.request('worktrees/create', { repo, branch, ...(base ? { base } : {}) });
+      const { branches, nextCursor, hasOrigin } = await connection.request('worktrees/bases', request);
+      return {
+        hasOrigin,
+        branches: branches.map(({ name, remote, head }) => ({ name, head, ...(remote ? { remote } : {}) })),
+        ...(nextCursor != null ? { nextCursor } : {}),
+      };
+    } catch (error) {
+      throw failed("Couldn't list Git branches", error);
+    }
+  }
+
+  async #createWorktree({ hostId, repo, branch, base, startFromOrigin }: NewCheckout): Promise<string> {
+    const connection = this.#requestable(hostId);
+    if (startFromOrigin && !connection.supports(HOST_PROTOCOL.features.worktreeBases)) {
+      throw new Error('Update the Host to fetch from origin, or choose a local base.');
+    }
+    try {
+      const created = await connection.request('worktrees/create', {
+        repo, branch, ...(base ? { base } : {}), ...(startFromOrigin ? { startFromOrigin } : {}),
+      });
       return created.path;
     } catch (error) {
       throw failed("Couldn't make the worktree", error);
@@ -2238,14 +2298,14 @@ export class HostStore {
     return { key, sessionKey: sessionKey(entry.hostId, git?.worktree ?? cwd) };
   }
 
-  async #send(text: string, images: PromptImage[] = [], followed: Followed | undefined) {
+  async #send(text: string, attachments: PromptAttachment[] = [], followed: Followed | undefined, intent?: 'queue') {
     if (!followed) return;
     this.#clearError(keyOf(followed));
-    const prompt: QueuedPrompt = { id: `prompt-${this.#nextLocal++}`, text, ...(images.length > 0 ? { images } : {}) };
+    const prompt: QueuedPrompt = { id: `prompt-${this.#nextLocal++}`, text, ...(attachments.length > 0 ? { attachments } : {}) };
     try {
       const connection = this.#connection(followed);
       if (followed.transcript.turn.status === 'running') {
-        if (!this.#canSteer(followed, connection)) {
+        if (intent === 'queue' || !this.#canSteer(followed, connection)) {
           await this.#enqueue(followed, connection, prompt);
           return;
         }
@@ -2264,7 +2324,7 @@ export class HostStore {
     followed.steering.push({ ...prompt, steering: true });
     this.#changed();
     try {
-      const answer = await connection.request('turn/steer', { threadId: followed.threadId, prompt: promptBlocks(prompt.text, prompt.images) });
+      const answer = await connection.request('turn/steer', { threadId: followed.threadId, prompt: threadPrompt(followed, prompt) });
       // A steer the agent took shows where it joined the turn, from the journal.
       return answer.outcome === 'steered';
     } finally {
@@ -2276,7 +2336,7 @@ export class HostStore {
   /** Starts a turn with the prompt, shown at once; one already running (another client's) queues it. */
   async #start(followed: Followed, connection: HostConnection, prompt: QueuedPrompt) {
     const localId = `${followed.threadId}:local:${prompt.id}`;
-    const blocks = promptBlocks(prompt.text, prompt.images);
+    const blocks = threadPrompt(followed, prompt);
     const before = followed.transcript.turn;
     followed.transcript = reduceAcpEvent(queueOptimisticPrompt(followed.transcript, localId, blocks), { type: 'turn/started' });
     this.#changed();
@@ -2301,9 +2361,10 @@ export class HostStore {
    * and the Host starts it, or here for a Host without one, `first` putting it at the front.
    */
   async #enqueue(followed: Followed, connection: HostConnection, prompt: QueuedPrompt, first = false) {
+    const blocks = threadPrompt(followed, prompt);
     if (connection.supports(HOST_PROTOCOL.features.queue)) {
       // It shows when the Host's `queued` event says so.
-      await connection.request('queue/add', { threadId: followed.threadId, prompt: promptBlocks(prompt.text, prompt.images) });
+      await connection.request('queue/add', { threadId: followed.threadId, prompt: blocks });
       return;
     }
     if (first) followed.queued.unshift(prompt);
@@ -2545,6 +2606,7 @@ export class HostStore {
       queued: [...followed.steering, ...followed.held, ...followed.queued],
       ...(followed.queuePaused && followed.held.length > 0 ? { queuePaused: true } : {}),
       canAttachImages: followed.state?.agent.initialize.agentCapabilities?.promptCapabilities?.image === true,
+      canAttachTextFiles: followed.state?.agent.initialize.agentCapabilities?.promptCapabilities?.embeddedContext === true,
       ...(followed.update
         ? { update: { ...this.#updateNotice(followed.update, this.#hosts.get(followed.hostId)), ...(followed.state?.blank ? { blank: true } : {}) } }
         : {}),
@@ -2597,6 +2659,7 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktrees) ? { canWorktree: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.worktreeBases) ? { canListBases: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.terminals) ? { canTerminals: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.sessionsEnd) ? { canEndSessions: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.reposClone) ? { canClone: true } : {}),

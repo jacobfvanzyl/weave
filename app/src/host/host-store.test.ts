@@ -162,6 +162,44 @@ const said = (store: HostStore) => store.snapshot().thread!.transcript.entries
   .join('');
 
 describe('HostStore', () => {
+  it('reconstructs text files in the Host queue and preserves mixed attachment order on send', async () => {
+    const host = scriptedHost(() => []);
+    const resource = { uri: 'attachment:///Notes%20%231.md', text: 'Contents of the file', mimeType: 'text/markdown' };
+    const image = { mimeType: 'image/png', data: 'cGhvdG8=' };
+    host.state.agent.initialize.agentCapabilities = { promptCapabilities: { embeddedContext: true, image: true } };
+    host.state.queue = [{
+      id: 'q1', queuedAt: 1, origin: { client: { id: 'c1', name: 'test' } },
+      prompt: [{ type: 'text', text: 'Look here' }, { type: 'resource', resource }, { type: 'image', ...image }],
+    }];
+    const store = storeFor(host.socket);
+    try {
+      await store.start();
+      store.actions.selectThread(threadKey(HOST, THREAD));
+      await settle();
+      const thread = store.snapshot().thread!;
+      expect(thread.canAttachTextFiles).toBe(true);
+      expect(thread.queued).toEqual([{ id: 'q1', text: 'Look here', attachments: [{ resource }, image] }]);
+      await store.actions.send('Look here', thread.queued[0].attachments);
+      expect(host.params['turn/start']).toEqual([{ threadId: THREAD, prompt: host.state.queue[0].prompt }]);
+    } finally { store.stop(); }
+  });
+
+  it('refuses a text resource before contacting an agent without embeddedContext', async () => {
+    const host = scriptedHost(() => []);
+    const store = storeFor(host.socket);
+    try {
+      await store.start();
+      store.actions.selectThread(threadKey(HOST, THREAD));
+      await settle();
+      expect(store.snapshot().thread?.canAttachTextFiles).toBe(false);
+      await expect(store.actions.send('Inspect', [{ resource: { uri: 'attachment:///file.txt', text: 'Private' } }]))
+        .rejects.toThrow("This agent doesn't accept text files.");
+      expect(host.asked).not.toContain('turn/start');
+      expect(host.asked).not.toContain('queue/add');
+      expect(store.snapshot().thread?.transcript.entries).toHaveLength(0);
+    } finally { store.stop(); }
+  });
+
   it('offers to move a thread to a newer agent only once the Host launches it', async () => {
     let launches = '0.86.0';
     const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', source: 'preset', version: launches, installed: true }]);

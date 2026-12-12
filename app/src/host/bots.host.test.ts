@@ -159,4 +159,32 @@ describe.skipIf(!devHostAvailable())('Bots in the app', () => {
     pad.actions.peekThread?.(undefined);
     await waitFor(() => !pad.snapshot().open?.[old], 'the earlier thread to leave the screen');
   }, 120_000);
+
+  it('schedules a prompt, runs it by hand while paused, and lists the result', async (context) => {
+    if (!bots) context.skip();
+    const reporter = await add('Reporter');
+    const { addBotSchedule, botSchedules, changeSchedule, scheduleRuns } = pad.actions;
+    const fields = { name: 'Build review', prompt: 'Review the build.', zone: 'Africa/Johannesburg', missed: 'skip' as const };
+    const at = Date.now() + 86_400_000;
+    const once = await addBotSchedule!(reporter.id, { ...fields, at });
+    expect(once).toMatchObject({ ...fields, at, cron: '', nextAt: at, wakeUp: false });
+    expect(await scheduleRuns!(once.id)).toEqual([]);
+    await changeSchedule!(once.id, 'pause');
+    expect((await botSchedules!(reporter.id))[0].paused).toBeTruthy();
+    await changeSchedule!(once.id, 'run');
+    await expect.poll(() => scheduleRuns!(once.id), { timeout: 30_000, interval: 100 })
+      .toMatchObject([{ manual: true, state: 'finished', outcome: 'ended' }]);
+    expect(await botSchedules!(reporter.id)).toMatchObject([{ id: once.id, last: { manual: true, state: 'finished' } }]);
+    await changeSchedule!(once.id, 'resume');
+    expect((await botSchedules!(reporter.id))[0].paused).toBeUndefined();
+    await changeSchedule!(once.id, 'remove');
+    expect(await botSchedules!(reporter.id)).toEqual([]);
+    // The same name is now free for a recurring schedule. Keep its first run away from this test.
+    const hour = (new Date().getUTCHours() + 12) % 24;
+    const cron = `15 ${hour} * * 1-5`;
+    const recurring = await addBotSchedule!(reporter.id, { ...fields, zone: 'UTC', cron });
+    expect(recurring).toMatchObject({ cron, zone: 'UTC', nextAt: expect.any(Number) });
+    expect(recurring.at).toBeUndefined();
+    await changeSchedule!(recurring.id, 'remove');
+  }, 60_000);
 });

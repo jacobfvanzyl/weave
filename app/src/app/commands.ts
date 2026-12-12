@@ -17,23 +17,30 @@ export type CommandSpec = {
   group: CommandGroup;
   /**
    * Its key: `Mod` is ⌘ on Apple's devices and Ctrl elsewhere, then `Alt` and `Shift`, then a
-   * letter, a digit, `[`, `]`, `=`, `-`, `Enter`, or `Left`, `Right`, `Up`, `Down`.
+   * letter, a digit, `[`, `]`, `,`, `=`, `-`, `Enter`, or `Left`, `Right`, `Up`, `Down`.
    */
   keys?: string;
 };
 
 const spec = (id: string, title: string, group: CommandGroup, keys?: string): CommandSpec => ({ id, title, group, ...(keys ? { keys } : {}) });
 
+export const tabDigits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+
 export const COMMANDS = [
   spec('thread.new', 'New Thread', 'Session', 'Mod+N'),
   spec('terminal.new', 'New Terminal', 'Session', 'Mod+Shift+N'),
   spec('block.add', 'New Block…', 'Session', 'Mod+O'),
   spec('session.new', 'New Session…', 'Session'),
+  spec('worktree.new', 'New Worktree…', 'Session', 'Mod+Alt+N'),
+  spec('bot.new', 'New Bot…', 'Session'),
   spec('session.end', 'End Session…', 'Session'),
   spec('project.add', 'Add Project…', 'Session'),
   spec('palette.open', 'Command Palette…', 'Session', 'Mod+K'),
+  spec('connections.open', 'Connections…', 'Session'),
+  spec('settings.open', 'Settings…', 'Session', 'Mod+,'),
   spec('tab.new', 'New Tab', 'Tab', 'Mod+T'),
   spec('tab.rename', 'Rename Tab…', 'Tab'),
+  spec('tab.balance', 'Balance Splits', 'Tab'),
   spec('tab.close', 'Close Tab', 'Tab'),
   spec('tab.moveLeft', 'Move Tab Left', 'Tab'),
   spec('tab.moveRight', 'Move Tab Right', 'Tab'),
@@ -47,6 +54,18 @@ export const COMMANDS = [
   spec('terminal.larger', 'Larger Terminal Text', 'Block', 'Mod+='),
   spec('terminal.smaller', 'Smaller Terminal Text', 'Block', 'Mod+-'),
   spec('terminal.actualSize', 'Actual Terminal Text Size', 'Block', 'Mod+0'),
+  spec('thread.find', 'Find in Block…', 'Block', 'Mod+F'),
+  spec('thread.outline', 'Thread Outline…', 'Block', 'Mod+Shift+O'),
+  spec('thread.changes', 'Review Thread Changes…', 'Block'),
+  spec('thread.pin', 'Pin Thread to Home', 'Block'),
+  spec('thread.unpin', 'Unpin Thread from Home', 'Block'),
+  spec('thread.copyLink', 'Copy Thread Link', 'Block'),
+  spec('home.open', 'Home', 'Go', 'Mod+Shift+H'),
+  spec('history.back', 'Go Back', 'Go', 'Mod+['),
+  spec('history.forward', 'Go Forward', 'Go', 'Mod+]'),
+  spec('work.waiting', 'Next Waiting Request', 'Go', 'Mod+Shift+U'),
+  spec('sidebar.toggle', 'Toggle Sidebar', 'Go', 'Mod+B'),
+  ...tabDigits.map((n) => spec(`tab.go${n}`, n === 9 ? 'Last Tab' : `Go to Tab ${n}`, 'Go', `Mod+${n}`)),
   spec('tab.next', 'Next Tab', 'Go', 'Mod+Shift+]'),
   spec('tab.previous', 'Previous Tab', 'Go', 'Mod+Shift+['),
   spec('block.focusLeft', 'Focus the Block to the Left', 'Go', 'Mod+Alt+Left'),
@@ -84,6 +103,13 @@ export function runCommand(id: CommandId): boolean {
   const latest = [...(handlers.get(id) ?? [])].at(-1);
   latest?.();
   return latest !== undefined;
+}
+
+/** A global accelerator must never close or change the workspace behind a modal.
+ * Menus and buttons inside a dialog can still explicitly invoke a command. */
+export function runShellCommand(id: CommandId): boolean {
+  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return false;
+  return runCommand(id);
 }
 
 /** Runs `handler` for `id` until the returned function stops it. */
@@ -125,6 +151,7 @@ const CODES: Record<string, string> = {
   BracketRight: ']',
   Equal: '=',
   Minus: '-',
+  Comma: ',',
   Enter: 'Enter',
   NumpadEnter: 'Enter',
   ArrowLeft: 'Left',
@@ -163,12 +190,13 @@ export function useCommandKeys(on = true) {
   useEffect(() => {
     if (!on) return;
     const pressed = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const keys = keysOf(event);
       const id = keys ? commandForKeys(keys) : undefined;
       if (!id || !commandOn(id)) return;
       event.preventDefault();
       event.stopPropagation();
-      runCommand(id);
+      runShellCommand(id);
     };
     window.addEventListener('keydown', pressed, true);
     return () => window.removeEventListener('keydown', pressed, true);
