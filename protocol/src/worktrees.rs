@@ -28,6 +28,9 @@ use crate::threads::ThreadId;
 /// The Host offers the `worktrees/*` methods, in `features`.
 pub const FEATURE: &str = "worktrees";
 
+/// The Host offers [`ListWorktreeBasesRequest`] and [`CreateWorktreeRequest::start_from_origin`].
+pub const WORKTREE_BASES_FEATURE: &str = "worktree_bases";
+
 /// The Host offers [`InitRepositoryRequest`], in `features`.
 pub const REPOS_INIT_FEATURE: &str = "repos_init";
 
@@ -137,6 +140,47 @@ pub struct Upstream {
     pub divergence: Divergence,
 }
 
+/// `worktrees/bases`: local and remote-tracking branches, without contacting a remote.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "worktrees/bases", response = ListWorktreeBasesResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct ListWorktreeBasesRequest {
+    /// Any directory in the repository.
+    pub repo: PathBuf,
+    /// A case-insensitive substring of the branch or remote/branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub query: Option<String>,
+    /// The previous page's `nextCursor` for the same query. Omit to start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ListWorktreeBasesResponse {
+    /// Up to 100 matches, the default branch first.
+    pub branches: Vec<WorktreeBase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<u32>,
+    /// Whether the repository has a remote named `origin`, even before its first fetch.
+    pub has_origin: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeBase {
+    /// The branch name without a remote prefix, such as `feature/auth`.
+    pub name: String,
+    /// Absent for a local branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<String>,
+    /// The full commit id as last seen in this repository.
+    pub head: String,
+}
+
 /// `worktrees/create`: a new worktree for `branch`, beside the repository as
 /// `<repo>.<branch>` with the branch made safe for a path (`feature/auth` becomes
 /// `weave.feature-auth`). A branch that doesn't exist is made from `base`. One that exists is
@@ -154,6 +198,10 @@ pub struct CreateWorktreeRequest {
     /// else the primary worktree's HEAD. Refused for a branch that exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
+    /// Fetch `base` (an unqualified branch name, by default origin's default branch) from
+    /// `origin` and start a new branch at that commit. Requires feature `worktree_bases`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub start_from_origin: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]

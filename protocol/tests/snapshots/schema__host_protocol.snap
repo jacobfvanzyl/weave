@@ -164,6 +164,10 @@ expression: schema()
       "params": "ListWorktreesRequest",
       "result": "ListWorktreesResponse"
     },
+    "worktrees/bases": {
+      "params": "ListWorktreeBasesRequest",
+      "result": "ListWorktreeBasesResponse"
+    },
     "worktrees/create": {
       "params": "CreateWorktreeRequest",
       "result": "CreateWorktreeResponse"
@@ -608,6 +612,7 @@ expression: schema()
       "listFiles": "files/list",
       "rename": "thread/rename",
       "worktrees": "worktrees",
+      "worktreeBases": "worktree_bases",
       "reposInit": "repos_init",
       "reposClone": "repos_clone",
       "credentials": "credentials",
@@ -7417,6 +7422,87 @@ expression: schema()
       ],
       "description": "Commits one side has that the other doesn't."
     },
+    "ListWorktreeBasesRequest": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string",
+          "description": "Any directory in the repository."
+        },
+        "query": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A case-insensitive substring of the branch or remote/branch."
+        },
+        "cursor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The previous page's `nextCursor` for the same query. Omit to start."
+        }
+      },
+      "required": [
+        "repo"
+      ],
+      "description": "`worktrees/bases`: local and remote-tracking branches, without contacting a remote."
+    },
+    "ListWorktreeBasesResponse": {
+      "type": "object",
+      "properties": {
+        "branches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/WorktreeBase"
+          },
+          "description": "Up to 100 matches, the default branch first."
+        },
+        "nextCursor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "hasOrigin": {
+          "type": "boolean",
+          "description": "Whether the repository has a remote named `origin`, even before its first fetch."
+        }
+      },
+      "required": [
+        "branches",
+        "hasOrigin"
+      ]
+    },
+    "WorktreeBase": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The branch name without a remote prefix, such as `feature/auth`."
+        },
+        "remote": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Absent for a local branch."
+        },
+        "head": {
+          "type": "string",
+          "description": "The full commit id as last seen in this repository."
+        }
+      },
+      "required": [
+        "name",
+        "head"
+      ]
+    },
     "CreateWorktreeRequest": {
       "type": "object",
       "properties": {
@@ -7433,6 +7519,10 @@ expression: schema()
             "null"
           ],
           "description": "What a new branch starts from: a branch, tag or commit. The default branch when absent,\nelse the primary worktree's HEAD. Refused for a branch that exists."
+        },
+        "startFromOrigin": {
+          "type": "boolean",
+          "description": "Fetch `base` (an unqualified branch name, by default origin's default branch) from\n`origin` and start a new branch at that commit. Requires feature `worktree_bases`."
         }
       },
       "required": [

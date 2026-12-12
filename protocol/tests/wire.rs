@@ -244,6 +244,8 @@ use weave_host_protocol::worktrees::FilesMade;
 use weave_host_protocol::worktrees::GitLocation;
 use weave_host_protocol::worktrees::InitRepositoryRequest;
 use weave_host_protocol::worktrees::InitRepositoryResponse;
+use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
+use weave_host_protocol::worktrees::ListWorktreeBasesResponse;
 use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::ListWorktreesResponse;
 use weave_host_protocol::worktrees::ReleaseWorktreeRequest;
@@ -253,6 +255,7 @@ use weave_host_protocol::worktrees::RemoveWorktreeResponse;
 use weave_host_protocol::worktrees::RepositoryFile;
 use weave_host_protocol::worktrees::Upstream;
 use weave_host_protocol::worktrees::Worktree;
+use weave_host_protocol::worktrees::WorktreeBase;
 
 /// A request or notification as sent: its method and params, after a round trip.
 fn message<M: JsonRpcMessage + Serialize + DeserializeOwned>(message: &M) -> Value {
@@ -1201,11 +1204,44 @@ fn worktrees() {
         })
     );
     insta::assert_json_snapshot!(
-        "create_worktree_request",
-        message(&CreateWorktreeRequest {
+        "list_worktree_bases_request",
+        message(&ListWorktreeBasesRequest {
             repo: "/Users/jaco/Projects/weave".into(),
-            branch: "feature/auth".to_owned(),
-            base: Some("main".to_owned()),
+            query: Some("main".to_owned()),
+            cursor: Some(100),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "list_worktree_bases_response",
+        round_trip(&ListWorktreeBasesResponse {
+            branches: vec![
+                WorktreeBase {
+                    name: "main".to_owned(),
+                    remote: None,
+                    head: "41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a".to_owned(),
+                },
+                WorktreeBase {
+                    name: "main".to_owned(),
+                    remote: Some("origin".to_owned()),
+                    head: "bf2017075240a57d328b88b55cb671c32c0ffb14".to_owned(),
+                },
+            ],
+            next_cursor: Some(200),
+            has_origin: true,
+        })
+    );
+    let create = CreateWorktreeRequest {
+        repo: "/Users/jaco/Projects/weave".into(),
+        branch: "feature/auth".to_owned(),
+        base: Some("main".to_owned()),
+        start_from_origin: false,
+    };
+    insta::assert_json_snapshot!("create_worktree_request", message(&create));
+    insta::assert_json_snapshot!(
+        "create_worktree_from_origin_request",
+        message(&CreateWorktreeRequest {
+            start_from_origin: true,
+            ..create
         })
     );
     insta::assert_json_snapshot!(

@@ -201,6 +201,8 @@ use weave_host_protocol::worktrees::FEATURE as WORKTREES_FEATURE;
 use weave_host_protocol::worktrees::GitLocation;
 use weave_host_protocol::worktrees::InitRepositoryRequest;
 use weave_host_protocol::worktrees::InitRepositoryResponse;
+use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
+use weave_host_protocol::worktrees::ListWorktreeBasesResponse;
 use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::ListWorktreesResponse;
 use weave_host_protocol::worktrees::REPOS_CLONE_FEATURE;
@@ -210,6 +212,7 @@ use weave_host_protocol::worktrees::ReleaseWorktreeRequest;
 use weave_host_protocol::worktrees::ReleaseWorktreeResponse;
 use weave_host_protocol::worktrees::RemoveWorktreeRequest;
 use weave_host_protocol::worktrees::RemoveWorktreeResponse;
+use weave_host_protocol::worktrees::WORKTREE_BASES_FEATURE;
 use weave_remote::websocket::Link;
 
 use crate::Agent;
@@ -501,6 +504,10 @@ async fn handlers(
         )
         .on_receive_request(
             answer!(connection, list_worktrees),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, list_worktree_bases),
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
@@ -1164,6 +1171,7 @@ impl Connection {
                 CONTEXT_FEATURE.to_owned(),
                 SERVICE_TOOLS_FEATURE.to_owned(),
                 WORKTREES_FEATURE.to_owned(),
+                WORKTREE_BASES_FEATURE.to_owned(),
                 REPOS_INIT_FEATURE.to_owned(),
                 REPOS_CLONE_FEATURE.to_owned(),
                 CREDENTIALS_FEATURE.to_owned(),
@@ -1484,10 +1492,19 @@ impl Connection {
         }
         Ok(ListWorktreesResponse {
             repo: repository.primary,
-            remote: repository.remote.map(|(_, identity)| identity),
+            remote: repository.remote,
             default_branch: default.map(|default| default.name),
             worktrees,
         })
+    }
+
+    /// `worktrees/bases`: branches known locally, including remote-tracking refs.
+    async fn list_worktree_bases(
+        &self,
+        request: ListWorktreeBasesRequest,
+    ) -> Result<ListWorktreeBasesResponse, Error> {
+        self.hello_info()?;
+        self.shared.git.bases(&request).await
     }
 
     /// `worktrees/create`: a new worktree beside the repository.
@@ -1498,8 +1515,15 @@ impl Connection {
         self.hello_info()?;
         let git = &self.shared.git;
         let repository = git.repository(&request.repo).await?;
-        git.create(&repository, &request.branch, request.base.as_deref())
-            .await
+        git.create(
+            &repository,
+            &request.branch,
+            request.base.as_deref(),
+            request
+                .start_from_origin
+                .then(|| git_environment(&self.shared)),
+        )
+        .await
     }
 
     /// `worktrees/remove`: refused while a thread in it is busy, or when it has changes
@@ -2694,12 +2718,25 @@ pub(crate) fn cancel_turn(
     Ok(Empty {})
 }
 
+/// Terminals and worktree fetches use the same Project-scoped helper as agents (ADR 0036).
+fn git_environment(shared: &Shared) -> BTreeMap<String, String> {
+    let mut env = shared.config.environment.vars();
+    if let (Some(socket), Some(helper)) = (
+        &shared.config.git_credentials_socket,
+        &shared.config.git_credential_helper,
+    ) {
+        let remotes = shared.credentials.git_remotes(journal::now_ms());
+        crate::git_credentials::apply_environment(&mut env, socket, helper, &remotes);
+    }
+    env
+}
+
 /// The environment of the terminal `id`'s program: the agents' (WVE-141), with the terminal's
 /// id in `WEAVE_TERMINAL` and, where the Host has a place for it, the socket its Neovim may
 /// listen on in `WEAVE_NVIM` (WVE-233). Made here, where the id is, so every owner's terminals
 /// have them.
 fn terminal_environment(shared: &Shared, id: &str) -> BTreeMap<String, String> {
-    let mut env = shared.config.environment.vars();
+    let mut env = git_environment(shared);
     env.insert(terminals::TERMINAL_VARIABLE.to_owned(), id.to_owned());
     if let Some(dir) = &shared.config.nvim_sockets {
         match (nvim::prepare(dir), nvim::socket(dir, id)) {
@@ -2713,13 +2750,6 @@ fn terminal_environment(shared: &Shared, id: &str) -> BTreeMap<String, String> {
                 tracing::warn!(dir = %dir.display(), %error, "couldn't make the directory for terminals' Neovim sockets");
             }
         }
-    }
-    if let (Some(socket), Some(helper)) = (
-        &shared.config.git_credentials_socket,
-        &shared.config.git_credential_helper,
-    ) {
-        let remotes = shared.credentials.git_remotes(journal::now_ms());
-        crate::git_credentials::apply_environment(&mut env, socket, helper, &remotes);
     }
     env
 }

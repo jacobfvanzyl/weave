@@ -185,6 +185,8 @@ request with `unauthenticated`.
   [Service tools](#service-tools)), and `carry` (WVE-195): `dispatcher/carry` and the
   `dispatcher` auth (see [Connections the Dispatcher carries](#connections-the-dispatcher-carries)),
   and `repos_init` (WVE-178): `repos/init` (see [A repository of its own](#a-repository-of-its-own)),
+  and `worktree_bases` (WVE-276) for `worktrees/bases` and a fresh start from origin in
+  `worktrees/create` (see [Worktrees](#worktrees)),
   and `credentials` (WVE-239): `credentials/sync` (see [Credentials](#credentials)),
   and `dotfiles` (WVE-243): `dotfiles/plan`, `dotfiles/put` and `dotfiles/apply` (see
   [Dotfiles](#dotfiles)),
@@ -1491,14 +1493,40 @@ ones; `divergence` is how far its HEAD is from the default branch; `upstream` is
 tracks; `threads` are the threads the Host has a record of in it (in its directory or below,
 the deepest worktree winning), open or not, blank ones aside, most recently active first.
 
-**`worktrees/create`** `{repo, branch, base?}` → `{path, branch, createdBranch?}`
+**`worktrees/bases`** `{repo, query?, cursor?}` →
+`{branches: {name, remote?, head}[], nextCursor?, hasOrigin}` (feature `worktree_bases`)
 
-A worktree for `branch`, beside the repository. A branch that doesn't exist is made from
-`base` (a branch, tag or commit; by default the default branch, else the primary worktree's
-HEAD) and `createdBranch` says so. One that exists locally, or only on a remote (which git then
-tracks), is checked out, and refuses a `base`. Invalid params when `branch` isn't a branch
-name (`git check-ref-format --branch`), another worktree has it checked out, or the directory
-exists; `git_failed` with git's own words when it refuses.
+Lists local and remote-tracking branches without contacting a remote. `name` is the branch
+name, including any slashes. Only remote-tracking branches have a `remote` name. `head` is
+the full commit id cached here. Tags and symbolic refs such as `origin/HEAD` are omitted.
+`hasOrigin` says whether a remote named `origin` is configured, even before its first fetch.
+
+`query` matches any part of the branch name or `remote/name`, ignoring case. The preferred
+remote is `origin`, else the first. Local and preferred remote copies of its default branch
+(cached remote HEAD, else `main` or `master`) come first, then other matches by full ref name.
+Omit `cursor` for the first page of up to 100 matches. When `nextCursor` is present, pass it
+as `cursor` with the same query for the next page. Restart when the query or branches change.
+
+**`worktrees/create`** `{repo, branch, base?, startFromOrigin?}` → `{path, branch, createdBranch?}`
+
+Makes a worktree for `branch` beside the repository. Without a base, git checks out a local
+branch that exists or tracks one that exists only on a remote. Otherwise the Host creates a
+branch from the repository's default branch, falling back to the primary worktree's HEAD.
+`createdBranch` says whether a new local branch was made. A supplied `base` requires a new
+local branch and can name a branch, tag or commit. To select a branch from `worktrees/bases`
+unambiguously, use `refs/heads/<name>` or `refs/remotes/<remote>/<name>`.
+
+Send `startFromOrigin: true` only to a Host advertising `worktree_bases`. It also requires
+a new local branch. Here `base` is an unqualified branch name such as `feature/auth`.
+Omit it to use origin's current HEAD. The Host fetches just that ref using its own git
+credentials without prompting, then starts the branch at the fetched commit. It leaves
+the primary checkout, remote-tracking refs and `FETCH_HEAD` alone. A missing origin or failed
+fetch returns `git_failed` without exposing transport diagnostics, creating a branch or
+worktree, or falling back to a cached commit.
+
+Invalid params when a branch name fails `git check-ref-format --branch`, another worktree
+has the branch checked out, the destination already exists, or a selected base would reuse
+a local branch. Git checkout failures return `git_failed`.
 
 **`worktrees/remove`** `{path, force?, deleteBranch?}` → `{closed: threadId[], branch?, branchDeleted?}`
 
@@ -2166,7 +2194,7 @@ returns the agent's error unchanged.
 | -32071 | `remote_unavailable` | remote access couldn't be turned on |
 | -32072 | `worktree_busy` | a thread in the worktree runs a turn or waits on a request; `data: {threads}` |
 | -32073 | `not_a_repository` | the path isn't in a git repository |
-| -32074 | `git_failed` | git refused or failed; the message is what it said |
+| -32074 | `git_failed` | git refused or failed. The Host withholds fetch diagnostics that may contain credentials. |
 | -32075 | `uncommitted_changes` | the worktree has changes that removing it would lose |
 | -32076 | `key_reused` | the request key was used for another request (see [Request keys](#request-keys)) |
 | -32077 | `host_stopping` | the Host is draining before it stops and starts no new turns (see `host/drain`) |

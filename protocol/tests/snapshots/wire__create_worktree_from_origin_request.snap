@@ -1,0 +1,13 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CreateWorktreeRequest { start_from_origin: true, ..create })"
+---
+{
+  "method": "worktrees/create",
+  "params": {
+    "repo": "/Users/jaco/Projects/weave",
+    "branch": "feature/auth",
+    "base": "main",
+    "startFromOrigin": true
+  }
+}

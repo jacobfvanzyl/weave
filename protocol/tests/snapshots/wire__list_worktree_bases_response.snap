@@ -1,0 +1,19 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&ListWorktreeBasesResponse\n{\n    branches:\n    vec![WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: None, head:\n        \"41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a\".to_owned(),\n    }, WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: Some(\"origin\".to_owned()), head:\n        \"bf2017075240a57d328b88b55cb671c32c0ffb14\".to_owned(),\n    },], next_cursor: Some(200), has_origin: true,\n})"
+---
+{
+  "branches": [
+    {
+      "name": "main",
+      "head": "41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a"
+    },
+    {
+      "name": "main",
+      "remote": "origin",
+      "head": "bf2017075240a57d328b88b55cb671c32c0ffb14"
+    }
+  ],
+  "nextCursor": 200,
+  "hasOrigin": true
+}

@@ -1,0 +1,12 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&ListWorktreeBasesRequest\n{\n    repo: \"/Users/jaco/Projects/weave\".into(), query: Some(\"main\".to_owned()),\n    cursor: Some(100),\n})"
+---
+{
+  "method": "worktrees/bases",
+  "params": {
+    "repo": "/Users/jaco/Projects/weave",
+    "query": "main",
+    "cursor": 100
+  }
+}

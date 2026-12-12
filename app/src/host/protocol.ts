@@ -5541,6 +5541,59 @@ export interface Upstream {
   behind: number;
 }
 /**
+ * `worktrees/bases`: local and remote-tracking branches, without contacting a remote.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListWorktreeBasesRequest".
+ */
+export interface ListWorktreeBasesRequest {
+  /**
+   * Any directory in the repository.
+   */
+  repo: string;
+  /**
+   * A case-insensitive substring of the branch or remote/branch.
+   */
+  query?: string | null;
+  /**
+   * The previous page's `nextCursor` for the same query. Omit to start.
+   */
+  cursor?: number | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListWorktreeBasesResponse".
+ */
+export interface ListWorktreeBasesResponse {
+  /**
+   * Up to 100 matches, the default branch first.
+   */
+  branches: WorktreeBase[];
+  nextCursor?: number | null;
+  /**
+   * Whether the repository has a remote named `origin`, even before its first fetch.
+   */
+  hasOrigin: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "WorktreeBase".
+ */
+export interface WorktreeBase {
+  /**
+   * The branch name without a remote prefix, such as `feature/auth`.
+   */
+  name: string;
+  /**
+   * Absent for a local branch.
+   */
+  remote?: string | null;
+  /**
+   * The full commit id as last seen in this repository.
+   */
+  head: string;
+}
+/**
  * `worktrees/create`: a new worktree for `branch`, beside the repository as
  * `<repo>.<branch>` with the branch made safe for a path (`feature/auth` becomes
  * `weave.feature-auth`). A branch that doesn't exist is made from `base`. One that exists is
@@ -5561,6 +5614,11 @@ export interface CreateWorktreeRequest {
    * else the primary worktree's HEAD. Refused for a branch that exists.
    */
   base?: string | null;
+  /**
+   * Fetch `base` (an unqualified branch name, by default origin's default branch) from
+   * `origin` and start a new branch at that commit. Requires feature `worktree_bases`.
+   */
+  startFromOrigin?: boolean;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9881,6 +9939,7 @@ export const HOST_PROTOCOL = {
     "listFiles": "files/list",
     "rename": "thread/rename",
     "worktrees": "worktrees",
+    "worktreeBases": "worktree_bases",
     "reposInit": "repos_init",
     "reposClone": "repos_clone",
     "credentials": "credentials",
@@ -9973,6 +10032,7 @@ export interface HostRequests {
   "queue/resume": { params: ResumeQueueRequest; result: Empty };
   "pending/answer": { params: AnswerPendingRequest; result: Empty };
   "worktrees/list": { params: ListWorktreesRequest; result: ListWorktreesResponse };
+  "worktrees/bases": { params: ListWorktreeBasesRequest; result: ListWorktreeBasesResponse };
   "worktrees/create": { params: CreateWorktreeRequest; result: CreateWorktreeResponse };
   "worktrees/remove": { params: RemoveWorktreeRequest; result: RemoveWorktreeResponse };
   "worktrees/release": { params: ReleaseWorktreeRequest; result: ReleaseWorktreeResponse };

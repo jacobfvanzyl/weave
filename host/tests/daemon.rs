@@ -118,10 +118,12 @@ use weave_host_protocol::worktrees::CreateWorktreeResponse;
 use weave_host_protocol::worktrees::Divergence;
 use weave_host_protocol::worktrees::FEATURE as WORKTREES_FEATURE;
 use weave_host_protocol::worktrees::GitLocation;
+use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
 use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::ReleaseWorktreeRequest;
 use weave_host_protocol::worktrees::RemoveWorktreeRequest;
 use weave_host_protocol::worktrees::RemoveWorktreeResponse;
+use weave_host_protocol::worktrees::WORKTREE_BASES_FEATURE;
 use weave_host_protocol::worktrees::Worktree;
 
 mod fake_nvim;
@@ -3853,6 +3855,7 @@ async fn a_client_makes_a_worktree_beside_the_repository_and_starts_a_thread_in_
         repo: repo.clone(),
         branch: branch.to_owned(),
         base: base.map(str::to_owned),
+        start_from_origin: false,
     };
 
     // Where worktrunk would put it, on a new branch from the default one.
@@ -3925,6 +3928,267 @@ async fn a_client_makes_a_worktree_beside_the_repository_and_starts_a_thread_in_
 }
 
 #[tokio::test]
+async fn worktree_bases_include_local_and_cached_branches_even_when_origin_is_offline() {
+    let world = World::new();
+    let repo = world.repository();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let client = world.client(&daemon).await;
+    assert!(
+        client
+            .connection
+            .hello()
+            .features
+            .iter()
+            .any(|f| f == WORKTREE_BASES_FEATURE)
+    );
+    let list = |query: Option<&str>| ListWorktreeBasesRequest {
+        repo: repo.clone(),
+        query: query.map(str::to_owned),
+        cursor: None,
+    };
+    let local = client
+        .connection
+        .send(list(None))
+        .await
+        .expect("local branches");
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    assert!(!local.has_origin);
+    assert_eq!(local.branches.len(), 1);
+    assert_eq!(local.branches[0].head, head);
+    assert_eq!(local.branches[0].remote, None);
+
+    git(&repo, &["remote", "add", "origin", "../offline"]);
+    git(&repo, &["remote", "add", "team/fork", "../also-offline"]);
+    git(&repo, &["branch", "aa"]);
+    git(&repo, &["branch", "trunk"]);
+    git(&repo, &["tag", "a-tag"]);
+    for name in [
+        "origin/trunk",
+        "origin/feature/Auth",
+        "team/fork/feature/Auth",
+    ] {
+        git(
+            &repo,
+            &["update-ref", &format!("refs/remotes/{name}"), "HEAD"],
+        );
+    }
+    git(&repo, &["remote", "set-head", "origin", "trunk"]);
+    let checkout = client
+        .connection
+        .send(ListWorktreesRequest { repo: repo.clone() })
+        .await
+        .expect("repository with a local path remote");
+    assert_eq!(checkout.default_branch.as_deref(), Some("trunk"));
+    assert_eq!(checkout.remote, None);
+    let all = client
+        .connection
+        .send(list(None))
+        .await
+        .expect("cached branches");
+    assert!(all.has_origin);
+    assert_eq!(all.next_cursor, None);
+    assert!(all.branches.iter().all(|base| base.head == head));
+    let names: Vec<_> = all
+        .branches
+        .iter()
+        .map(|base| (base.remote.as_deref(), base.name.as_str()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (None, "trunk"),
+            (Some("origin"), "trunk"),
+            (None, "aa"),
+            (None, "main"),
+            (Some("origin"), "feature/Auth"),
+            (Some("team/fork"), "feature/Auth"),
+        ]
+    );
+    let matched = client
+        .connection
+        .send(list(Some("ORIGIN/feature/a")))
+        .await
+        .expect("filtered branches");
+    assert_eq!(matched.branches, all.branches[4..5]);
+    let bad = client
+        .connection
+        .send(ListWorktreeBasesRequest {
+            repo: world.cwd(),
+            ..list(None)
+        })
+        .await
+        .expect_err("outside a repository");
+    assert!(errors::is(&bad, errors::NOT_A_REPOSITORY));
+}
+
+#[tokio::test]
+async fn a_fresh_worktree_uses_only_the_requested_origin_commit_and_leaves_the_checkout_alone() {
+    let world = World::new();
+    let repo = world.repository();
+    let origin = repo.with_file_name("upstream");
+    git(
+        &repo,
+        &["clone", "--quiet", "--no-hardlinks", ".", "../upstream"],
+    );
+    git(&repo, &["remote", "add", "origin", "../upstream"]);
+    git(&repo, &["fetch", "--quiet", "origin"]);
+    git(&repo, &["remote", "set-head", "origin", "main"]);
+    let cached = git(&repo, &["rev-parse", "refs/remotes/origin/main"]);
+    let fetch_head = std::fs::read(repo.join(".git/FETCH_HEAD")).expect("FETCH_HEAD");
+    git(&repo, &["commit", "--allow-empty", "-qm", "local ahead"]);
+    let local = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(repo.join("README.md"), "uncommitted").expect("local changes");
+    git(&origin, &["commit", "--allow-empty", "-qm", "origin ahead"]);
+    let main = git(&origin, &["rev-parse", "HEAD"]);
+    // The default has changed on origin since the last fetch.
+    git(&origin, &["switch", "-qc", "release/next"]);
+    git(&origin, &["commit", "--allow-empty", "-qm", "new default"]);
+    let default = git(&origin, &["rev-parse", "HEAD"]);
+    // The local transport stands in for a private Project. It refuses a fetch that can
+    // prompt or didn't get the Host's credential helper. No credential or server is needed.
+    git(
+        &repo,
+        &[
+            "config",
+            "remote.origin.uploadpack",
+            r#"test "$GIT_TERMINAL_PROMPT" = 0 && test -n "$WEAVE_GIT_CREDENTIAL_SOCKET" && git upload-pack"#,
+        ],
+    );
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    config.git_credentials_socket = Some(world.cwd().join("git-credentials.sock"));
+    config.git_credential_helper = Some(world.cwd().join("weave"));
+    let daemon = Daemon::new(config);
+    let client = world.client(&daemon).await;
+    for (branch, base, fresh, expected) in [
+        ("feature/auth", Some("main"), true, &main),
+        ("fresh-default", None, true, &default),
+        ("fresh-nested", Some("release/next"), true, &default),
+        ("cached", Some("refs/remotes/origin/main"), false, &cached),
+        ("local", Some("refs/heads/main"), false, &local),
+    ] {
+        let made = client
+            .connection
+            .send(CreateWorktreeRequest {
+                repo: repo.clone(),
+                branch: branch.to_owned(),
+                base: base.map(str::to_owned),
+                start_from_origin: fresh,
+            })
+            .await
+            .expect("worktree created");
+        assert!(made.created_branch);
+        assert_eq!(
+            made.path,
+            repo.with_file_name(format!("weave.{}", branch.replace('/', "-")))
+        );
+        assert_eq!(&git(&made.path, &["rev-parse", "HEAD"]), expected);
+        assert!(git(&made.path, &["status", "--porcelain"]).is_empty());
+    }
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"]), local);
+    assert_eq!(
+        git(&repo, &["rev-parse", "refs/remotes/origin/main"]),
+        cached
+    );
+    assert_eq!(
+        std::fs::read(repo.join(".git/FETCH_HEAD")).expect("FETCH_HEAD"),
+        fetch_head
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("README.md")).expect("dirty file"),
+        "uncommitted"
+    );
+    assert!(git(&repo, &["for-each-ref", "refs/weave"]).is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_origin_fetch_never_creates_a_worktree_or_falls_back_to_cached_refs() {
+    let world = World::new();
+    let repo = world.repository();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let client = world.client(&daemon).await;
+    let create = |base: Option<&str>| CreateWorktreeRequest {
+        repo: repo.clone(),
+        branch: "new".to_owned(),
+        base: base.map(str::to_owned),
+        start_from_origin: true,
+    };
+    // No origin, even if git could open a repository at that relative path.
+    git(
+        &repo,
+        &["clone", "--quiet", "--no-hardlinks", ".", "origin"],
+    );
+    let missing = client
+        .connection
+        .send(create(None))
+        .await
+        .expect_err("no origin");
+    assert!(errors::is(&missing, errors::GIT_FAILED));
+    git(
+        &repo,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/origin/*",
+        ],
+    );
+    client
+        .connection
+        .send(create(None))
+        .await
+        .expect_err("origin has no configured URL");
+    git(&repo, &["config", "remote.origin.url", "./origin"]);
+    git(&repo, &["update-ref", "refs/remotes/origin/gone", "HEAD"]);
+    let gone = client
+        .connection
+        .send(create(Some("gone")))
+        .await
+        .expect_err("branch deleted upstream");
+    assert!(errors::is(&gone, errors::GIT_FAILED));
+    for base in [
+        "refs/heads/main",
+        "origin/main",
+        "HEAD",
+        "main~1",
+        "-f",
+        "main:other",
+        "*",
+        "@{-1}",
+    ] {
+        client
+            .connection
+            .send(create(Some(base)))
+            .await
+            .expect_err("not a bare branch name");
+    }
+    git(&repo, &["branch", "exists"]);
+    client
+        .connection
+        .send(CreateWorktreeRequest {
+            branch: "exists".to_owned(),
+            ..create(None)
+        })
+        .await
+        .expect_err("fresh start requires a new branch");
+    assert!(!repo.with_file_name("weave.exists").exists());
+    git(&repo, &["remote", "set-url", "origin", "../offline-secret"]);
+    let failed = client
+        .connection
+        .send(create(Some("main")))
+        .await
+        .expect_err("unreachable origin");
+    assert!(errors::is(&failed, errors::GIT_FAILED));
+    assert!(!format!("{failed:?}").contains("offline-secret"));
+    assert!(!repo.with_file_name("weave.new").exists());
+    assert!(git(&repo, &["branch", "--list", "new"]).is_empty());
+    assert!(git(&repo, &["for-each-ref", "refs/weave"]).is_empty());
+}
+
+#[tokio::test]
 async fn worktrees_list_with_their_status_and_the_threads_in_each() {
     let world = World::new();
     let repo = world.repository();
@@ -3936,6 +4200,7 @@ async fn worktrees_list_with_their_status_and_the_threads_in_each() {
             repo: repo.clone(),
             branch: "feature/auth".to_owned(),
             base: None,
+            start_from_origin: false,
         })
         .await
         .expect("worktrees/create")
@@ -3998,6 +4263,7 @@ async fn removing_a_worktree_waits_for_its_threads_and_keeps_what_isnt_merged() 
         repo: repo.clone(),
         branch: branch.to_owned(),
         base: None,
+        start_from_origin: false,
     };
     let remove = |path: &Path, force: bool| RemoveWorktreeRequest {
         path: path.to_path_buf(),
@@ -6953,6 +7219,7 @@ mod sessions {
             repo: repo.clone(),
             branch: branch.to_owned(),
             base: None,
+            start_from_origin: false,
         };
 
         // Removed through the Host.

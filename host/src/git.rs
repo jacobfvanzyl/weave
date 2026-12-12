@@ -7,6 +7,7 @@
 //! remote's identity, the URL git would use, its rewrites applied, with an SSH host resolved
 //! as [`crate::remotes`] says (WVE-213).
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -24,6 +25,8 @@ use weave_host_protocol::worktrees::Worktree;
 
 use crate::remotes::Remotes;
 use crate::remotes::SshHosts;
+
+mod bases;
 
 /// How long git may take to read something.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -56,8 +59,10 @@ pub(crate) struct Git {
 pub(crate) struct Repository {
     /// Its primary worktree, or the repository itself when it's bare.
     pub(crate) primary: PathBuf,
-    /// The remote it's known by, and that remote's name.
-    pub(crate) remote: Option<(String, String)>,
+    /// Its public identity, absent for a remote that's a local path.
+    pub(crate) remote: Option<String>,
+    /// A path remote still has a name and a default branch.
+    remote_name: Option<String>,
     /// The primary worktree first.
     pub(crate) entries: Vec<Entry>,
 }
@@ -118,14 +123,17 @@ impl Git {
         }
     }
 
-    /// Run git in `dir`. Fails with what git said when it exits unsuccessfully.
-    async fn run(&self, dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, Error> {
+    fn command(
+        dir: &Path,
+        args: &[&str],
+        environment: BTreeMap<String, String>,
+    ) -> tokio::process::Command {
         let mut command = tokio::process::Command::new("git");
         command
             .arg("-C")
             .arg(dir)
             .args(args)
-            .envs(self.environment.vars())
+            .envs(environment)
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_OPTIONAL_LOCKS", "0")
             .stdin(Stdio::null())
@@ -135,6 +143,12 @@ impl Git {
         for variable in REPOSITORY_VARIABLES {
             command.env_remove(variable);
         }
+        command
+    }
+
+    /// Run git in `dir`. Fails with what git said when it exits unsuccessfully.
+    async fn run(&self, dir: &Path, args: &[&str], timeout: Duration) -> Result<Output, Error> {
+        let mut command = Self::command(dir, args, self.environment.vars());
         let output = tokio::time::timeout(timeout, command.output())
             .await
             .map_err(|_| errors::git_failed(format!("git {} took too long", args.join(" "))))?
@@ -182,7 +196,7 @@ impl Git {
             repo: repository.primary,
             worktree,
             branch,
-            remote: repository.remote.map(|(_, identity)| identity),
+            remote: repository.remote,
         })
     }
 
@@ -198,16 +212,17 @@ impl Git {
             .map(|entry| entry.path.clone())
             .ok_or_else(|| errors::not_a_repository(dir))?;
         // A repository without remotes has no `remote.*.url` to find.
-        let remote = match remotes.ok().as_deref().and_then(chosen_remote) {
-            Some((name, written)) => self
-                .remote_identity(dir, &name, &written)
-                .await
-                .map(|identity| (name, identity)),
-            None => None,
+        let (remote_name, remote) = match remotes.ok().as_deref().and_then(chosen_remote) {
+            Some((name, written)) => {
+                let identity = self.remote_identity(dir, &name, &written).await;
+                (Some(name), identity)
+            }
+            None => (None, None),
         };
         Ok(Repository {
             primary,
             remote,
+            remote_name,
             entries,
         })
     }
@@ -232,6 +247,17 @@ impl Git {
             || found.eq_ignore_ascii_case(&self.remotes.resolved(named).await)
     }
 
+    /// A remote's locally cached default branch, even when its URL is a path.
+    async fn remote_head(&self, dir: &Path, remote: &str) -> Option<String> {
+        let prefix = format!("refs/remotes/{remote}/");
+        self.read(dir, &["symbolic-ref", "--quiet", &format!("{prefix}HEAD")])
+            .await
+            .ok()?
+            .trim()
+            .strip_prefix(&prefix)
+            .map(str::to_owned)
+    }
+
     /// The branch new worktrees of `repository` start from: the remote's default branch, else
     /// `main` or `master`.
     pub(crate) async fn default_branch(&self, repository: &Repository) -> Option<DefaultBranch> {
@@ -248,23 +274,15 @@ impl Git {
             )
             .await
         };
-        if let Some((remote, _)) = &repository.remote {
-            let head = format!("refs/remotes/{remote}/HEAD");
-            if let Ok(target) = self
-                .read(dir, &["symbolic-ref", "--quiet", "--short", &head])
-                .await
-                && let Some(name) = target.trim().strip_prefix(&format!("{remote}/"))
-            {
-                let rev = if local(name).await {
-                    name.to_owned()
-                } else {
-                    target.trim().to_owned()
-                };
-                return Some(DefaultBranch {
-                    name: name.to_owned(),
-                    rev,
-                });
-            }
+        if let Some(remote) = &repository.remote_name
+            && let Some(name) = self.remote_head(dir, remote).await
+        {
+            let rev = if local(&name).await {
+                name.clone()
+            } else {
+                format!("refs/remotes/{remote}/{name}")
+            };
+            return Some(DefaultBranch { name, rev });
         }
         for name in ["main", "master"] {
             if local(name).await {
@@ -338,12 +356,14 @@ impl Git {
 
     /// Make a worktree of `repository` for `branch` beside it, as worktrunk would: a new
     /// branch from `base` (else the default branch, else the primary worktree's HEAD), or one
-    /// that exists, on a remote alone included.
+    /// that exists, on a remote alone included. With `fetch_env`, start a new branch at the
+    /// commit fetched from origin using the Host's git credentials.
     pub(crate) async fn create(
         &self,
         repository: &Repository,
         branch: &str,
         base: Option<&str>,
+        fetch_env: Option<BTreeMap<String, String>>,
     ) -> Result<CreateWorktreeResponse, Error> {
         let dir = &repository.primary;
         self.check_branch_name(dir, branch).await?;
@@ -380,16 +400,22 @@ impl Git {
                 ],
             )
             .await;
-        if local && base.is_some() {
+        let specified = base.is_some() || fetch_env.is_some();
+        if local && specified {
             return Err(Error::invalid_params().data(format!(
                 "{branch} exists already; a base is for a new branch"
             )));
         }
-        let remote_has_it = !local && base.is_none() && self.on_a_remote(dir, branch).await;
-        let default = if local || remote_has_it || base.is_some() {
+        let remote_has_it = !local && !specified && self.on_a_remote(dir, branch).await;
+        let default = if local || remote_has_it || specified {
             None
         } else {
             self.default_branch(repository).await
+        };
+        let fresh = if let Some(environment) = fetch_env {
+            Some(self.fetch_base(dir, base, environment).await?)
+        } else {
+            None
         };
         let mut args = vec!["worktree", "add"];
         if !local && !remote_has_it {
@@ -399,7 +425,11 @@ impl Git {
         if local || remote_has_it {
             // Git makes a branch only a remote has, tracking it.
             args.push(branch);
-        } else if let Some(base) = base.or(default.as_ref().map(|default| default.rev.as_str())) {
+        } else if let Some(base) = fresh
+            .as_deref()
+            .or(base)
+            .or(default.as_ref().map(|default| default.rev.as_str()))
+        {
             args.push(base);
         }
         self.run(dir, &args, WRITE_TIMEOUT).await?;
