@@ -52,6 +52,40 @@ beforeEach(() => {
 });
 
 describe('choosing where a new Session runs', () => {
+  it('uses an existing worktree immediately, even when its branch is also in the local search results', async () => {
+    const calls = actions();
+    const { user } = await open(calls);
+    await user.click(button('Worktree'));
+    const find = screen.getByRole('combobox', { name: 'Find a worktree' });
+    await user.type(find, 'fix-reconnect');
+    await waitFor(() => expect(screen.queryByText('Looking up local branches…')).toBeNull());
+    expect(screen.getAllByRole('option', { name: /fix-reconnect/ })).toHaveLength(1);
+    await user.keyboard('{Enter}');
+    expect(button('Worktree')).toHaveTextContent('fix-reconnect');
+    await user.click(button('Start'));
+    expect(calls.createWorktree).not.toHaveBeenCalled();
+    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: expect.stringMatching(/fix-reconnect$/) }));
+  });
+
+  it('offers an unchecked local branch for a separate checkout and never fetches or starts it while searching', async () => {
+    const calls = actions();
+    const { user } = await open(calls);
+    await user.click(button('Worktree'));
+    const find = screen.getByRole('combobox', { name: 'Find a worktree' });
+    await user.type(find, 'release/v2');
+    expect(await screen.findByText('No matching worktrees or local branches')).toBeInTheDocument();
+    expect(screen.queryByRole('listbox', { name: 'Worktrees' })).toBeNull();
+    await user.clear(find);
+    await user.type(find, 'terminal-tabs');
+    expect(await screen.findByRole('option', { name: /feature\/terminal-tabs.*Check out in a new worktree/ })).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(button('Worktree')).toHaveTextContent('feature/terminal-tabs');
+    expect(calls.createWorktree).not.toHaveBeenCalled();
+    await user.click(start());
+    expect(calls.createWorktree).toHaveBeenCalledWith({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs' });
+    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+  });
+
   it('does no Git writes when switching modes, choosing bases or cancelling', async () => {
     const calls = actions();
     const onClose = vi.fn();
@@ -99,6 +133,7 @@ describe('choosing where a new Session runs', () => {
     view.rerender(<Form {...props} />);
     expect(await screen.findByRole('button', { name: 'Start from' })).toHaveTextContent('origin/release/v2');
     expect(branch()).toHaveValue('feature/keyboard');
+    expect(button('Start from')).toHaveTextContent('Fetch on start');
     await user.click(start());
     expect(calls.createWorktree).toHaveBeenCalledWith({
       hostId: 'host-mac', repo: project, branch: 'feature/keyboard', base: 'release/v2', startFromOrigin: true,
@@ -243,7 +278,7 @@ describe('choosing where a new Session runs', () => {
     } else {
       await user.click(screen.getByRole('tab', { name: 'Local' }));
       await user.click(button('Worktree'));
-      await user.click(within(screen.getByRole('list', { name: 'Worktrees' })).getByRole('button', { name: /fix\/hook/ }));
+      await user.click(within(screen.getByRole('listbox', { name: 'Worktrees' })).getByRole('option', { name: /fix\/hook/ }));
     }
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(button('Worktree')).toHaveTextContent('linked-checkout');
@@ -298,7 +333,7 @@ describe('choosing where a new Session runs', () => {
       expect(button('Start')).toBeDisabled();
       expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
       await user.click(local);
-      await user.click(screen.getByRole('button', { name: /main.*primary/i }));
+      await user.click(screen.getByRole('option', { name: /main.*primary/i }));
       await user.click(button('Start'));
       expect(calls.createThread.mock.calls[1][0].cwd).toBe(project);
     }

@@ -36,7 +36,7 @@ export function WorktreeFields({ worktree: w, open }: {
   const remote = w.fromRemote || w.missingOrigin;
   const knownDefault = w.page?.branches.find((ref) => ref.remote === 'origin' && ref.name === repository.defaultBranch);
   const label = remote ? `origin/${w.originDefault ? knownDefault?.name ?? 'HEAD' : base.name}` : baseLabel(base);
-  const source = w.missingOrigin ? 'Unavailable' : remote ? (w.originDefault && knownDefault ? 'Last known' : 'Latest') : base.remote ? 'Cached' : 'Local';
+  const source = w.missingOrigin ? 'Unavailable' : remote ? (w.originDefault && knownDefault ? 'Last known' : 'Fetch on start') : base.remote ? 'Cached' : 'Local';
   const dirtyBase = !remote && !base.remote && !base.revision && repository.worktrees.some((tree) => tree.branch === base.name && tree.changes);
   const preview = worktreePreview(repository.repo, w.name);
   return (

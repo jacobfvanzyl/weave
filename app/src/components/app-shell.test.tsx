@@ -1113,7 +1113,7 @@ describe('New Session (WVE-220)', () => {
     expect(within(form).queryByLabelText('Host')).not.toBeInTheDocument();
     // Another of its worktrees, and a terminal instead of a thread.
     await user.click(await within(form).findByRole('button', { name: 'Worktree' }));
-    await user.click(within(within(dialog).getByRole('list', { name: 'Worktrees' })).getByRole('button', { name: /fix-reconnect/ }));
+    await user.click(within(within(dialog).getByRole('listbox', { name: 'Worktrees' })).getByRole('option', { name: /fix-reconnect/ }));
     await user.selectOptions(within(form).getByLabelText('Start with'), 'Terminal');
     await user.click(within(form).getByRole('button', { name: 'Start' }));
     const session = await screen.findByRole('region', { name: 'Session weave.fix-reconnect' });

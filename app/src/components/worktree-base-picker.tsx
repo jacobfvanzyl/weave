@@ -1,47 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { CloudDownloadIcon, GitBranchIcon, Search01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
-import type { AppActions, WorktreeBases } from '@/app/app-controller';
+import type { AppActions } from '@/app/app-controller';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Spinner } from '@/components/ui/spinner';
 import { useResultCursor } from '@/components/use-result-cursor';
 import { type Base, baseLabel, branchProblem } from '@/session/worktree';
+import { useBranchSearch } from './use-branch-search';
 import type { WorktreeChoice } from './use-worktree-choice';
 
 type Result = { id: string; base?: Base; source: string; fetch: boolean; head?: string };
-
-function useBranches(list: AppActions['listWorktreeBases'], hostId: string, repo: string, initial: WorktreeBases | undefined, query: string) {
-  const [page, setPage] = useState(initial);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
-  const [revision, setRevision] = useState(0);
-  const request = useRef(0);
-  const read = async (id: number, cursor?: number) => {
-    if (!list) return;
-    setLoading(true);
-    setError(undefined);
-    try {
-      const result = await list({ hostId, repo, query, cursor });
-      if (request.current !== id) return;
-      setPage((previous) => cursor === undefined ? result : { ...result, branches: [...(previous?.branches ?? []), ...result.branches] });
-    } catch (cause) {
-      if (request.current === id) setError(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      if (request.current === id) setLoading(false);
-    }
-  };
-  useEffect(() => {
-    const id = ++request.current;
-    setPage(query ? undefined : initial);
-    setError(undefined);
-    setLoading(!!query && !!list);
-    const timer = query && list ? setTimeout(() => void read(id), 180) : undefined;
-    return () => { request.current++; clearTimeout(timer); };
-  }, [query, initial, hostId, repo, revision]);
-  return { page, loading, error, more: () => void read(++request.current, page?.nextCursor), retry: () => setRevision((n) => n + 1) };
-}
 
 /** Querying refs only reads the Host's local Git database. Fetch happens on Start. */
 export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
@@ -53,7 +23,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
   const repository = worktree.repository!;
   const [input, setInput] = useState('');
   const query = input.trim();
-  const { page, loading, error, more, retry } = useBranches(list, hostId, repository.repo, worktree.page, query);
+  const { page, loading, error, more, retry } = useBranchSearch(list, hostId, repository.repo, worktree.page, query);
   const items = new Map<string, Result>();
   const current = worktree.fromRemote && worktree.originDefault ? undefined
     : worktree.base && (worktree.fromRemote ? `origin/${worktree.base.name}` : baseLabel(worktree.base));
@@ -62,7 +32,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
     items.set(id, { id, base, source, fetch, head });
   };
   if (list) {
-    if (worktree.hasOrigin && !query) items.set('default', { id: 'default', source: 'Latest', fetch: true });
+    if (worktree.hasOrigin && !query) items.set('default', { id: 'default', source: 'Fetch', fetch: true });
     for (const branch of page?.branches ?? []) {
       const latest = branch.remote === 'origin' && worktree.hasOrigin;
       add(branch, latest ? 'Fetch' : branch.remote ? 'Cached' : 'Local', latest, branch.head);
@@ -94,8 +64,8 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
           className='h-10 rounded-lg pl-9 md:text-sm pointer-coarse:h-11' aria-label='Find a base' placeholder='Branch, tag or commit'
           autoComplete='off' autoCapitalize='off' autoCorrect='off' spellCheck={false} />
       </div>
-      <ul id={cursor.listId} role='listbox' aria-label='Base branches' aria-busy={loading}
-        className='max-h-[min(45dvh,20rem)] min-w-0 overflow-y-auto overscroll-contain'>
+      <ul hidden={!results.length} id={cursor.listId} role='listbox' aria-label='Base branches' aria-busy={loading}
+        className='max-h-[clamp(5rem,calc(var(--app-height)-15rem),20rem)] min-w-0 overflow-y-auto overscroll-contain'>
         {results.map((item, index) => {
           const label = item.base ? baseLabel(item.base) : 'Origin default';
           const selected = item.base ? label === current : current === undefined;

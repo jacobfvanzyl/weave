@@ -265,8 +265,10 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
         {view === 'worktree' && repository && (
           <WorktreePicker
             repository={repository}
-            selected={chosen?.path}
-            onCheckout={(branch) => { worktree.checkout(branch); setView('form'); }}
+            selected={worktree.existingBranch ? undefined : chosen?.path}
+            hostId={hostId}
+            list={host?.canListBases ? actions.listWorktreeBases : undefined}
+            onCheckout={(branch) => { worktree.checkout(branch); setError(undefined); setView('form'); }}
             onChoose={(path) => {
               worktree.choose(path);
               setError(undefined);
