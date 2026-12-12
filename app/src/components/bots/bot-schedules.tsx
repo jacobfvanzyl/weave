@@ -152,6 +152,22 @@ function ScheduleRow({ schedule, actions, connected, disabled, working, refresh,
 
 type Confirmation = { schedule: ScheduleSummary; action: 'run' | 'remove' };
 
+// Check just after the earliest due time, then follow a pending run more closely.
+// An idle panel can also change when the Bot or another device edits a schedule.
+function nextCheck(schedules: ScheduleSummary[]) {
+  const now = Date.now();
+  let delay = 60_000;
+  for (const { last, paused, nextAt, at } of schedules) {
+    if (last?.state === 'started' || last?.state === 'waiting') delay = Math.min(delay, 15_000);
+    const due = nextAt ?? at;
+    if (paused || due === undefined) continue;
+    if (due > now) delay = Math.min(delay, due - now + 1_000);
+    // A Dispatcher with a slower clock may still report the same next run.
+    else if (nextAt !== undefined) delay = Math.min(delay, 15_000);
+  }
+  return delay;
+}
+
 /** The Dispatcher lists schedules on request, so refresh after each change and on reconnect. */
 export function BotSchedules({ controller, bot, onAsk, onRead }: {
   controller: AppController;
@@ -170,12 +186,13 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [refresh, setRefresh] = useState(0);
+  const [refresh, setRefresh] = useState({ version: 0, quiet: false });
+  const catchUp = useRef(false);
   const [loading, setLoading] = useState(false);
-  const disabled = !connected || loading || !!busy;
+  const disabled = !connected || (loading && !refresh.quiet) || !!busy;
   const reload = (message?: string) => {
     setNotice(message);
-    setRefresh((value) => value + 1);
+    setRefresh(({ version }) => ({ version: version + 1, quiet: false }));
   };
   useEffect(() => {
     if (!actions.botSchedules || !connected) return;
@@ -189,14 +206,20 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
     return () => { current = false; };
   }, [actions.botSchedules, bot.id, connected, refresh]);
 
-  // There is no schedule watch. Follow a pending occurrence while this panel is in front,
-  // leaving the controls stable while a person is confirming an action.
+  // There is no schedule watch. Don't disable a focused button to check in the
+  // background or replace a schedule while the person is confirming an action.
   useEffect(() => {
-    if (!active || disabled || error || adding || confirm || !schedules) return;
-    if (!schedules.some(({ last }) => last?.state === 'started' || last?.state === 'waiting')) return;
-    const timer = setTimeout(() => setRefresh((value) => value + 1), 15_000);
+    if (!active) {
+      catchUp.current = true;
+      return;
+    }
+    if (disabled || loading || error || adding || confirm || !schedules) return;
+    const timer = setTimeout(() => {
+      catchUp.current = false;
+      setRefresh(({ version }) => ({ version: version + 1, quiet: true }));
+    }, catchUp.current ? 0 : nextCheck(schedules));
     return () => clearTimeout(timer);
-  }, [schedules, active, disabled, error, adding, confirm]);
+  }, [schedules, active, disabled, loading, error, adding, confirm]);
 
   const act = async (schedule: ScheduleSummary, action: ScheduleAction) => {
     if (!actions.changeSchedule || disabled) return;
@@ -249,7 +272,7 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
       <ul aria-label='Schedules and wake-ups' className='grid min-w-0 gap-2'>
         {schedules?.map((schedule) => (
           <ScheduleRow key={schedule.id} schedule={schedule} actions={actions} connected={connected} disabled={disabled} working={busy === schedule.id}
-            refresh={refresh} onRead={actions.peekThread ? onRead : undefined} onChange={(action) => {
+            refresh={refresh.version} onRead={actions.peekThread ? onRead : undefined} onChange={(action) => {
               if (action === 'remove' || action === 'run') setConfirm({ schedule, action });
               else void act(schedule, action);
             }} />

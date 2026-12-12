@@ -446,7 +446,8 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
       <SettingsDialog open={settings} onOpenChange={setSettings} />
       {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
       {palette && <CommandPalette open={palette} onOpenChange={setPalette} />}
-      <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone} onBringIn={bringIn} onRemoved={removed} />
+      <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone}
+        onOpenThread={openThread} onBringIn={bringIn} onRemoved={removed} />
       <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />
     </ResizableSidebarProvider>
     </WorkspaceContext.Provider>

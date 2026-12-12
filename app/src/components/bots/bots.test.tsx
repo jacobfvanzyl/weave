@@ -2,8 +2,10 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppController } from '@/app/app-controller';
+import { runCommand } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
 import { useMockController } from '@/app/use-mock-controller';
+import { composerDrafts } from '@/chat/composer-drafts';
 import { AppShell } from '@/components/app-shell';
 import { BotList } from './bot-list';
 
@@ -17,7 +19,10 @@ const setIdiom = (idiom?: 'phone' | 'pad') => {
   else delete document.documentElement.dataset.deviceIdiom;
 };
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => {
+  localStorage.clear();
+  composerDrafts.clear();
+});
 afterEach(() => setIdiom());
 
 const bots = () => screen.getByRole('group', { name: 'Bots' });
@@ -221,6 +226,34 @@ describe("a Bot's page", () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /Gardener/ })).not.toBeInTheDocument());
     await waitFor(() => expect(composer).toHaveFocus());
     expect(composer).toHaveValue('Every Monday');
+  });
+
+  it.each([
+    ['phone', 'ask'], ['phone', 'read'], ['pad', 'ask'], ['pad', 'read'],
+  ] as const)('reveals the Bot’s thread from a full-size terminal on %s when choosing to %s in Schedules', async (idiom, choice) => {
+    setIdiom(idiom);
+    const user = userEvent.setup();
+    render(<MockApp change={({ actions, model }) => ({
+      model,
+      actions: { ...actions, scheduleRuns: async () => [
+        { id: 'today', state: 'finished', outcome: 'ended', threadId: 'b-gardener-now', at: Date.now() },
+      ] },
+    })} />);
+    await user.click(botRow('Gardener'));
+    await user.type(await screen.findByRole('textbox', { name: 'Message agent' }), 'Every Monday');
+    act(() => { runCommand('terminal.new'); });
+    if (idiom === 'pad') await user.click(await screen.findByRole('button', { name: 'Zoom gardener' }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Message agent' })).not.toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /^Gardener, .*: about this Bot/ }));
+    await user.click(await screen.findByRole('tab', { name: 'Schedules' }));
+    if (choice === 'ask') await user.click(await screen.findByRole('button', { name: 'Ask Gardener in chat' }));
+    else {
+      await user.click(await screen.findByRole('button', { name: 'History for weekly-prune' }));
+      await user.click(await screen.findByRole('button', { name: /View thread for weekly-prune/ }));
+    }
+    const composer = await screen.findByRole('textbox', { name: 'Message agent' });
+    expect(composer).toHaveValue('Every Monday');
+    if (choice === 'ask') await waitFor(() => expect(composer).toHaveFocus());
   });
 
   it('says when its schedules are paused, and why', async () => {

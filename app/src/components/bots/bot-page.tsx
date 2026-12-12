@@ -187,12 +187,13 @@ function ThreadRow({ thread, detail, onOpen }: { thread?: ThreadSummary; detail:
   );
 }
 
-export function BotPage({ controller, bot, open, onOpenChange, phone = false, onBringIn, onRemoved }: {
+export function BotPage({ controller, bot, open, onOpenChange, phone = false, onOpenThread, onBringIn, onRemoved }: {
   controller: AppController;
   bot?: BotSummary;
   open: boolean;
   onOpenChange(open: boolean): void;
   phone?: boolean;
+  onOpenThread(key: string): void;
   /** Gives a thread the Bot started elsewhere a Block in its directory's Session, and opens it. */
   onBringIn(thread: ThreadSummary): void;
   /** The Bot was removed. */
@@ -218,6 +219,13 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
   const earlier = earlierThreads(bot);
   const canPick = Boolean(model.canSetBotAvatars && actions.updateBot);
   const listed = (threadId: string) => model.threads.find(({ key }) => key === threadKey(bot.hostId, threadId));
+  // The Bot may be open with a terminal filling its tab. Reveal the conversation
+  // before the sheet closes and gives the keyboard back to the composer.
+  const showChat = (ask: boolean) => {
+    askInChat.current = ask;
+    if (bot.thread) onOpenThread(threadKey(bot.hostId, bot.thread));
+    onOpenChange(false);
+  };
   const run = async (what: () => Promise<void> | undefined) => {
     setError(undefined);
     try {
@@ -307,11 +315,8 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
               </div>
             </TabsContent>
             <TabsContent value='schedules' className={panel}>
-              <BotSchedules controller={controller} bot={bot} onAsk={() => {
-                askInChat.current = true;
-                onOpenChange(false);
-              }} onRead={(threadId, description) => {
-                if (threadId === bot.thread) onOpenChange(false);
+              <BotSchedules controller={controller} bot={bot} onAsk={() => showChat(true)} onRead={(threadId, description) => {
+                if (threadId === bot.thread) showChat(false);
                 else setReading({ key: threadKey(bot.hostId, threadId), title: listed(threadId)?.title || bot.name, description });
               }} />
             </TabsContent>

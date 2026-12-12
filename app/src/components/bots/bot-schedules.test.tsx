@@ -1,15 +1,16 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { AppActions } from '@/app/app-controller';
+import type { AppActions, ScheduleRun, ScheduleSummary } from '@/app/app-controller';
 import { useMockController } from '@/app/use-mock-controller';
 import { BotPage } from './bot-page';
+import { BotSchedules } from './bot-schedules';
 
 function Page({ name = 'Reader', actions, offline = false }: { name?: string; actions?: Partial<AppActions>; offline?: boolean }) {
   const controller = useMockController('list');
   const model = controller.model;
   return (
-    <BotPage open phone bot={model.bots?.find((bot) => bot.name === name)} onBringIn={() => {}} onOpenChange={() => {}} onRemoved={() => {}}
+    <BotPage open phone bot={model.bots?.find((bot) => bot.name === name)} onOpenThread={() => {}} onBringIn={() => {}} onOpenChange={() => {}} onRemoved={() => {}}
       controller={{
         actions: { ...controller.actions, ...actions },
         model: offline ? { ...model, dispatcher: { ...model.dispatcher!, status: 'reconnecting' } } : model,
@@ -27,7 +28,77 @@ const newSchedule = async (user: ReturnType<typeof userEvent.setup>) => {
   return within(await screen.findByRole('dialog', { name: 'New schedule' }));
 };
 
+function Panel({ actions }: { actions: Partial<AppActions> }) {
+  const controller = useMockController('list');
+  return <BotSchedules bot={controller.model.bots![0]} controller={{ model: controller.model, actions: { ...controller.actions, ...actions } }}
+    onRead={() => {}} onAsk={() => {}} />;
+}
+
 describe('Bot schedules', () => {
+  it('refreshes at a due time, follows a run into history and catches up once after the app returns', async () => {
+    vi.useFakeTimers();
+    try {
+      const at = Date.now() + 10_000;
+      const schedule: ScheduleSummary = {
+        id: 'one', name: 'Reminder', zone: 'UTC', wakeUp: false, cron: '', prompt: 'Check the build.',
+        at, nextAt: at, missed: 'latest',
+      };
+      let run: ScheduleRun | undefined;
+      const botSchedules = vi.fn(async () => [{ ...schedule, ...(run && { last: run, nextAt: undefined }) }]);
+      const scheduleRuns = vi.fn(async () => run ? [run] : []);
+      await act(async () => { render(<Panel actions={{ botSchedules, scheduleRuns }} />); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'History for Reminder' })); });
+      expect(screen.getByText('No runs yet.')).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(9_000));
+      expect(botSchedules).toHaveBeenCalledTimes(1);
+      run = { id: 'run', at, state: 'started' };
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      const history = screen.getByRole('list', { name: 'Recent runs of Reminder' });
+      expect(history).toHaveTextContent('Started');
+      run = { ...run, state: 'finished', outcome: 'ended' };
+      await act(() => vi.advanceTimersByTimeAsync(15_000));
+      expect(history).toHaveTextContent('Completed');
+      expect(botSchedules).toHaveBeenCalledTimes(3);
+      act(() => { window.dispatchEvent(new Event('blur')); });
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(botSchedules).toHaveBeenCalledTimes(3);
+      act(() => { window.dispatchEvent(new Event('focus')); });
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(botSchedules).toHaveBeenCalledTimes(4);
+      expect(scheduleRuns).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps keyboard focus during idle checks and waits while confirming a manual run', async () => {
+    vi.useFakeTimers();
+    try {
+      const items: ScheduleSummary[] = [{
+        id: 'daily', name: 'Report', zone: 'UTC', wakeUp: false, cron: '0 9 * * *', prompt: 'Review results.', missed: 'latest',
+      }];
+      let finish!: (items: ScheduleSummary[]) => void;
+      const botSchedules = vi.fn<NonNullable<AppActions['botSchedules']>>()
+        .mockResolvedValueOnce(items)
+        .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+      await act(async () => { render(<Panel actions={{ botSchedules }} />); });
+      const run = screen.getByRole('button', { name: 'Run Report now' });
+      run.focus();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(botSchedules).toHaveBeenCalledTimes(2);
+      expect(run).toBeEnabled();
+      expect(run).toHaveFocus();
+      await act(async () => { finish(items); });
+      expect(run).toHaveFocus();
+      fireEvent.click(run);
+      expect(screen.getByRole('alertdialog', { name: 'Run Report now?' })).toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(botSchedules).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('adds a one-off in the Bot’s zone, preserving the draft through a rejected name and keeping unsaved settings', async () => {
     const user = userEvent.setup();
     render(<Page />);
