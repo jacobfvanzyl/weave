@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowUpRight01Icon, Delete02Icon, Edit02Icon, Link01Icon } from '@hugeicons/core-free-icons';
 import type { ProjectSummary } from '@/app/app-controller';
+import { openExternal } from '@/app/external-links';
 import type { ProjectLink, useProjectLinks } from '@/app/project-links';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
@@ -64,7 +65,8 @@ export function ProjectLinksDialog({ project, store, onClose }: {
           <ul className='max-h-56 min-w-0 divide-y overflow-y-auto rounded-xl border' aria-label='Saved links' aria-live='polite'>
             {items.map((item) => (
               <li key={item.id} className='flex min-w-0 flex-wrap items-center gap-x-0.5 p-1.5'>
-                <a href={item.href} target='_blank' rel='noopener noreferrer' title={item.href}
+                <a href={item.href} target='_blank' rel='noopener noreferrer'
+                  onClick={(event) => { event.preventDefault(); void openExternal(item.href); }} title={item.href}
                   className='flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1 text-sm outline-ring hover:bg-muted focus-visible:outline-2'>
                   <span className='min-w-0'>
                     <span className='block truncate font-medium'>{item.name}</span>

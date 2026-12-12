@@ -14,6 +14,7 @@ import {
   AttachmentMedia,
   AttachmentTitle,
 } from '@/components/ui/attachment';
+import { LinkConfirmation } from '@/components/external-link';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { FileAttachment } from './file-attachment';
@@ -41,6 +42,7 @@ export const coalesceContentBlocks = (blocks: ContentBlock[]): ContentBlock[] =>
 };
 
 function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'resource_link' }> }) {
+  const [confirm, setConfirm] = useState(false);
   return (
     <Attachment size="sm">
       <AttachmentMedia>
@@ -51,11 +53,13 @@ function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'r
           <a
             className="underline-offset-4 hover:underline"
             href={block.uri}
+            onClick={(event) => { event.preventDefault(); setConfirm(true); }}
             rel="noreferrer"
             target="_blank"
           >
             {block.title || block.name}
           </a>
+          {confirm && <LinkConfirmation isOpen url={block.uri} onClose={() => setConfirm(false)} />}
         </AttachmentTitle>
         <AttachmentDescription>
           {block.description || block.mimeType || block.uri}

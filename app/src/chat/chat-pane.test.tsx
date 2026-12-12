@@ -151,6 +151,25 @@ describe('ChatPane', () => {
     open.mockRestore();
   });
 
+  it('asks about an agent resource and opens its exact address only after confirmation', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const user = userEvent.setup();
+    try {
+      render(<ChatPane model={createAcpShowcaseTranscript()} actions={actions()} />);
+      const resource = screen.getByRole('link', { name: 'ACP specification' });
+      const url = resource.getAttribute('href')!;
+      await user.click(resource);
+      const confirm = screen.getByRole('alertdialog');
+      expect(confirm).toHaveTextContent(new URL(url).host);
+      expect(confirm).toHaveTextContent(url);
+      expect(open).not.toHaveBeenCalled();
+      await user.click(within(confirm).getByRole('button', { name: 'Open' }));
+      expect(open).toHaveBeenCalledExactlyOnceWith(url, '_blank', 'noopener,noreferrer');
+    } finally {
+      open.mockRestore();
+    }
+  });
+
   it('declines a URL elicitation without opening it', async () => {
     const user = userEvent.setup();
     const handlers = actions();

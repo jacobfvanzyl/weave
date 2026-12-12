@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { openExternal } from '@/app/external-links';
 import type {
   CreateElicitationResponse,
   ElicitationContentValue,
@@ -698,9 +699,10 @@ function UrlElicitation({
   entry: TranscriptElicitation;
   url: UrlRequest;
   onRespond(requestId: string, response: CreateElicitationResponse): void;
-  onOpenUrl(url: string): void;
+  onOpenUrl(url: string): void | boolean | Promise<void | boolean>;
 }) {
   const { host, warnings } = urlCheck(url.url);
+  const [opening, setOpening] = useState(false);
   return (
     <Alert>
       <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} />
@@ -716,19 +718,24 @@ function UrlElicitation({
         {entry.status === 'pending'
           ? (
             <div className="flex flex-wrap justify-end gap-1.5 pt-1">
-              <Button size="sm" variant="ghost" onClick={() => onRespond(entry.requestId, { action: 'cancel' })}>
+              <Button size="sm" disabled={opening} variant="ghost" onClick={() => onRespond(entry.requestId, { action: 'cancel' })}>
                 Cancel
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => onRespond(entry.requestId, { action: 'decline' })}>
+              <Button size="sm" disabled={opening} variant="ghost" onClick={() => onRespond(entry.requestId, { action: 'decline' })}>
                 Decline
               </Button>
               {host && (
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => {
-                    onOpenUrl(url.url);
-                    onRespond(entry.requestId, { action: 'accept' });
+                  disabled={opening}
+                  onClick={async () => {
+                    setOpening(true);
+                    try {
+                      if (await onOpenUrl(url.url) !== false) onRespond(entry.requestId, { action: 'accept' });
+                    } finally {
+                      setOpening(false);
+                    }
                   }}
                 >
                   Open in browser
@@ -743,19 +750,14 @@ function UrlElicitation({
   );
 }
 
-/** Opens a page in the system browser: the app's shell hands a new window's URL to it. */
-const openInBrowser = (url: string) => {
-  window.open(url, '_blank', 'noopener,noreferrer');
-};
-
 export function ElicitationView({
   entry,
   onRespond,
-  onOpenUrl = openInBrowser,
+  onOpenUrl = openExternal,
 }: {
   entry: TranscriptElicitation;
   onRespond(requestId: string, response: CreateElicitationResponse): void;
-  onOpenUrl?(url: string): void;
+  onOpenUrl?(url: string): void | boolean | Promise<void | boolean>;
 }) {
   const form = formRequest(entry.request);
   if (form) return <ElicitationForm entry={entry} form={form} onRespond={onRespond} />;

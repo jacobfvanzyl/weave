@@ -5,20 +5,10 @@ import {
   defaultRehypePlugins,
   defaultRemarkPlugins,
   type ExtraProps,
-  type LinkSafetyModalProps,
   Streamdown,
   type StreamdownProps,
 } from 'streamdown';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { LinkConfirmation } from '@/components/external-link';
 import { cn } from '@/lib/utils';
 import { type AlertKind, alerts } from '@/markdown/alerts';
 import { imagesAsLinks } from '@/markdown/images-as-links';
@@ -32,32 +22,6 @@ const remarkPlugins = [...Object.values(defaultRemarkPlugins), inlineHtml, image
 // `raw` parses only the HTML `inlineHtml` kept; sanitizing to Markdown's elements and that HTML,
 // and hardening links, follow.
 const rehypePlugins = [defaultRehypePlugins.raw, sanitize, defaultRehypePlugins.harden];
-
-const hostOf = (url: string) => {
-  try {
-    return new URL(url).host || url;
-  } catch {
-    return url;
-  }
-};
-
-/** Asks before opening a link from an agent: its host, then the whole URL. Not opening is the default. */
-function LinkConfirmation({ isOpen, onClose, onConfirm, url }: LinkSafetyModalProps) {
-  return (
-    <AlertDialog open={isOpen} onOpenChange={(open) => { if (!open) onClose(); }}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Open a link to {hostOf(url)}?</AlertDialogTitle>
-          <AlertDialogDescription className='break-all font-mono text-xs'>{url}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel autoFocus>Don't open</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>Open</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
 
 /** Catppuccin Latte for light and Mocha for dark. */
 const plugins: StreamdownProps['plugins'] = {

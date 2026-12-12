@@ -53,6 +53,8 @@ export type Platform = {
    * a terminal's program (OSC 52) needs: the native clipboard, or on the Mac its core's.
    */
   writeClipboard(text: string): Promise<void>;
+  /** Hands an explicitly chosen link to the system. Never navigate this window. */
+  openExternal(value: string): Promise<void>;
   /** Shows a notification that isn't a thread's, as a terminal's program asks: the Mac's, while the app isn't in front. */
   notify?(notice: { title: string; body: string }): void;
   /** Install or update a menu bar item. Pass null to remove it. */
@@ -65,6 +67,7 @@ const clipboard = (write: (text: string) => Promise<void>) => ({ [HOST_PROTOCOL.
 
 // The web view lets a page write only while the person is clicking or typing in it, so the core writes.
 const macClipboard = (text: string) => tauriCore.invoke<void>('clipboard_write', { text });
+const coreOpen = (value: string) => tauriCore.invoke<void>('open_external', { value });
 // A browser's own, which may refuse without a click or key first.
 const pageClipboard = (text: string) => navigator.clipboard.writeText(text);
 
@@ -89,6 +92,7 @@ const mac: Platform = {
   notify: macNotify,
   quickMenu: (status) => tauriCore.invoke<void>('set_quick_menu', { status }),
   writeClipboard: macClipboard,
+  openExternal: coreOpen,
   store: () => coreStore('Mac'),
 };
 
@@ -101,6 +105,7 @@ const ios: Platform = {
   windows: 'one',
   titleBar: 'none',
   writeClipboard: macClipboard,
+  openExternal: coreOpen,
   store: () => coreStore(document.documentElement.dataset.deviceIdiom === 'phone' ? 'iPhone' : 'iPad'),
 };
 
@@ -120,6 +125,9 @@ const web: Platform = {
   windows: 'one',
   titleBar: 'none',
   writeClipboard: pageClipboard,
+  async openExternal(value) {
+    window.open(value, '_blank', 'noopener,noreferrer');
+  },
   store: () => ({
     storage: pageStorage,
     keyFor: (keyId) => browserKeys.get(keyId) ?? lostKey(),

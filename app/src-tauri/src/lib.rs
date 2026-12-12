@@ -24,6 +24,7 @@ use tauri::WebviewWindowBuilder;
 use tauri::ipc::Channel;
 use tauri::webview::NewWindowResponse;
 use tauri::webview::PageLoadEvent;
+use tauri_plugin_opener::OpenerExt as _;
 use weave_host_protocol::hello::ClientInfo;
 
 use crate::core::Core;
@@ -252,14 +253,29 @@ fn own_page(url: &tauri::Url) -> bool {
     }
 }
 
-/// Opens a link the page asked for in the browser, or the app it's for: agent text never
-/// navigates the app's own window.
-fn open_elsewhere(url: &tauri::Url) {
-    if matches!(url.scheme(), "http" | "https" | "mailto")
-        && let Err(error) = tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
-    {
-        tracing::warn!(%error, %url, "couldn't open a link");
+// Keep the same small allowlist in every shell. The page has no opener plugin
+// permissions and cannot choose an application, a file, or a custom scheme.
+fn external_url(value: &str) -> Result<tauri::Url, &'static str> {
+    let url = tauri::Url::parse(value).map_err(|_| "Invalid link")?;
+    match url.scheme() {
+        "http" | "https" | "mailto" => Ok(url),
+        _ => Err("Unsupported link"),
     }
+}
+
+/// Only explicit actions in the page open links. Wry drops new-window requests on
+/// iOS, and only the app's opener reaches UIApplication there. Run off the UI
+/// thread as the mobile plugin waits for the result of its call.
+#[tauri::command]
+async fn open_external(app: tauri::AppHandle, value: String) -> Result<(), &'static str> {
+    let url = external_url(&value)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.opener()
+            .open_url(url.as_str(), None::<&str>)
+            .map_err(|_| "Could not open link")
+    })
+    .await
+    .map_err(|_| "Could not start opener")?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -274,7 +290,11 @@ pub fn run() {
         |check| format!("index.html?terminal-check={}", check.terminal),
     );
     let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_deep_link::init())
         .manage(core)
@@ -315,6 +335,7 @@ pub fn run() {
             screen_layer_place,
             #[cfg(target_os = "macos")]
             screen_layer_close,
+            open_external,
             clipboard_write,
             terminal_check_poll,
             terminal_check_report,
@@ -358,17 +379,8 @@ pub fn run() {
                     .traffic_light_position(TRAFFIC_LIGHTS)
             };
             let window = window
-                .on_navigation(|url| {
-                    if own_page(url) {
-                        return true;
-                    }
-                    open_elsewhere(url);
-                    false
-                })
-                .on_new_window(|url, _| {
-                    open_elsewhere(&url);
-                    NewWindowResponse::Deny
-                })
+                .on_navigation(own_page)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
                 // A page that loads again starts its connections afresh: the old ones go.
                 .on_page_load(move |_, payload| {
                     if payload.event() == PageLoadEvent::Started {
@@ -405,6 +417,33 @@ pub fn run() {
         Err(error) => {
             eprintln!("weave: couldn't start the app: {error}");
             std::process::exit(1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::external_url;
+
+    #[test]
+    fn opens_only_web_and_mail_links_without_echoing_private_data() {
+        for url in [
+            "https://example.org/a?message=one#two",
+            "http://localhost:8080/",
+            "mailto:person@example.org",
+        ] {
+            assert_eq!(external_url(url).unwrap().as_str(), url);
+        }
+        for url in [
+            "file:///private/secret",
+            "javascript:secret",
+            "weave://pair/secret",
+            "tauri://localhost/secret",
+            "data:text/plain,secret",
+            "relative/secret",
+            "tel:secret",
+        ] {
+            assert!(!external_url(url).unwrap_err().contains("secret"));
         }
     }
 }

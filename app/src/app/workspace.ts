@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { type AppModel, type SessionSummary, threadKey } from './app-controller';
 import { useCommand } from './commands';
 import { type Destination, indexWork, nextWaiting, waitingWork } from '@/session/work-index';
+import { openExternal } from './external-links';
 import type { ProjectLink } from './project-links';
 import { type Navigate, type WorkAction, workActions } from './work-actions';
 
@@ -66,7 +67,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
         break;
       case 'Session': navigate.select(item.key); break;
       case 'Project': navigate.start({ projectId: item.key }); break;
-      case 'Link': window.open(item.link.href, '_blank', 'noopener,noreferrer'); break;
+      case 'Link': void openExternal(item.link.href); break;
       case 'Host': navigate.connections(); break;
     }
   };

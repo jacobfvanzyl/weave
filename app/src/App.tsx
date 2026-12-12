@@ -2,6 +2,7 @@ import { useHostController } from '@/app/use-host-controller';
 import { mockScenarioFromLocation, useMockController } from '@/app/use-mock-controller';
 import { watchSoftKeyboard } from '@/app/use-soft-keyboard';
 import { useEffect } from 'react';
+import { LinkFailure } from '@/components/external-link';
 import { AppShell } from '@/components/app-shell';
 import { useMacShell } from '@/mac/shell';
 import { TerminalCheck } from '@/mac/terminal-check';
@@ -49,6 +50,7 @@ function DeviceApp({ mock }: { mock: boolean }) {
   return (
     <TooltipProvider>
       {mock ? <MockApp /> : <HostApp />}
+      <LinkFailure />
     </TooltipProvider>
   );
 }

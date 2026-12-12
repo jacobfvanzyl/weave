@@ -6,6 +6,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, BubbleChatIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons';
 import { type AppController, type OpenSession, type TerminalSummary, type ThreadSummary, threadController, threadKey } from '@/app/app-controller';
 import { useCommand } from '@/app/commands';
+import { openExternal } from '@/app/external-links';
 import { platform } from '@/app/platform';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
 import { hasEdits } from '@/chat/changes';
@@ -251,7 +252,7 @@ function PageTerminal({ blockId, terminal, attach, focused }: DrawnProps) {
     attach,
     onNotice: setNotice,
     // The shell opens it in the browser: the app's own window goes nowhere.
-    open: (address) => { window.open(address, '_blank', 'noopener'); },
+    open: (address) => { void openExternal(address); },
     copy: (text) => platform().writeClipboard(text),
     notify: (title, body) => platform().notify?.({ title: title || terminalName(terminal), body }),
   });
