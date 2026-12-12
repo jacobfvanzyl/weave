@@ -979,9 +979,20 @@ async fn a_stream_that_joins_gets_the_display_that_runs_whatever_it_asked() {
             .as_str()
             .is_some_and(|reason| reason.contains("Another view"))
     );
+    // Both viewers see the same new keyframe. The original viewer should
+    // never see the other viewer's placement warning.
+    loop {
+        let (updates, received) = until_frame(&mut plain).await;
+        assert!(displays(&updates).is_empty(), "{updates:?}");
+        if received.0 {
+            assert_eq!(received, frame);
+            break;
+        }
+    }
     let log = world.log(1);
     assert_eq!(starts(&log), 1, "{log:?}");
     assert!(!log[0].contains("display"), "{log:?}");
+    assert!(resizes(&log).is_empty(), "{log:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
