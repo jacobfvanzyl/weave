@@ -2,7 +2,7 @@ import { useState, type RefObject } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, Cancel01Icon, Copy01Icon, PinIcon, PinOffIcon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
 import { platform } from '@/app/platform';
-import type { WorkAction } from '@/app/work-actions';
+import { primaryAction, type WorkAction } from '@/app/work-actions';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,15 +10,20 @@ import { useResultCursor } from '@/components/use-result-cursor';
 import { WorkIcon } from '@/components/work-row';
 import { searchTerms, type Destination } from '@/session/work-index';
 
-export function PaletteActions({ item, input, back, close }: {
-  item?: Destination; input: RefObject<HTMLInputElement | null>; back(): void; close(): void;
+type PrimaryAction = { id: 'open'; kind: 'primary'; title: string; item: Destination };
+
+export function PaletteActions({ item, input, back, close, open }: {
+  item?: Destination; input: RefObject<HTMLInputElement | null>; back(): void; close(): void; open(item: Destination): void;
 }) {
   const { actionsFor, pins } = useWorkspace();
   const [query, setQuery] = useState('');
   const [result, setResult] = useState('');
   const words = searchTerms(query);
-  const actions = (item ? actionsFor(item) : []).filter(({ title }) => words.every((word) => title.toLocaleLowerCase().includes(word)));
-  const run = async (action: WorkAction) => {
+  const available: (WorkAction | PrimaryAction)[] = item
+    ? [{ id: 'open', kind: 'primary', title: primaryAction(item), item }, ...actionsFor(item)] : [];
+  const actions = available.filter(({ title }) => words.every((word) => title.toLocaleLowerCase().includes(word)));
+  const run = async (action: WorkAction | PrimaryAction) => {
+    if (action.kind === 'primary') return open(action.item);
     if (action.kind === 'copy') {
       try {
         await platform().writeClipboard(action.value);
@@ -45,7 +50,7 @@ export function PaletteActions({ item, input, back, close }: {
           <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.8} />
         </Button>
         <Input ref={input} aria-label='Search actions' placeholder='Search actions' autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
-          className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent'
+          className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-base shadow-none md:text-sm focus-visible:ring-0 dark:bg-transparent'
           {...cursor.input} onChange={(event) => { setQuery(event.target.value); setResult(''); cursor.reset(); }} />
         <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={close} className='text-muted-foreground'>
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
@@ -64,7 +69,7 @@ export function PaletteActions({ item, input, back, close }: {
         {actions.map((action, at) => (
           <li key={action.id} {...cursor.option(action, at)} className='flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm aria-selected:bg-muted'>
             <HugeiconsIcon className='size-[17px] shrink-0 text-muted-foreground' strokeWidth={1.8}
-              icon={action.kind === 'copy' ? Copy01Icon : action.kind === 'visit' ? ArrowUpRight01Icon : item && pins.has(item.id) ? PinOffIcon : PinIcon} />
+              icon={action.kind === 'copy' ? Copy01Icon : action.kind === 'visit' || action.kind === 'primary' ? ArrowUpRight01Icon : item && pins.has(item.id) ? PinOffIcon : PinIcon} />
             {action.title}
           </li>
         ))}

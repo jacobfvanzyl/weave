@@ -8,13 +8,17 @@ import { cn } from '@/lib/utils';
 /** A native select, which gives iOS its own picker. */
 export function NativeSelect({ className, ...props }: React.ComponentProps<'select'>) {
   return (
-    <select
-      className={cn(
-        'h-9 w-full min-w-0 truncate rounded-lg border border-input bg-input-background px-2.5 text-base pointer-coarse:h-11 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-sm/relaxed',
-        className,
-      )}
-      {...props}
-    />
+    <span className='relative flex w-full min-w-0 items-center'>
+      <select
+        className={cn(
+          'peer h-9 w-full min-w-0 appearance-none truncate rounded-lg border border-input bg-input-background pl-2.5 pr-8 text-base outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 disabled:opacity-60 md:text-sm/relaxed pointer-coarse:h-11 forced-colors:appearance-auto',
+          className,
+        )}
+        {...props}
+      />
+      <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} aria-hidden
+        className='pointer-events-none absolute right-2.5 size-3.5 text-muted-foreground peer-disabled:opacity-60 forced-colors:hidden' />
+    </span>
   );
 }
 

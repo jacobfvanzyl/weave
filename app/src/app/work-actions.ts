@@ -19,6 +19,19 @@ export type WorkAction = { id: string; title: string } & (
   | { kind: 'visit' | 'pin'; run(): void }
 );
 
+/** Label Return with the operation it will perform, especially when opening a result starts a flow. */
+export function primaryAction(item: Destination) {
+  if (item.request) return 'Review request';
+  switch (item.kind) {
+    case 'Host': return 'Show connections';
+    case 'Project': return 'New Session…';
+    case 'Link': return 'Open in browser';
+    case 'Thread': return 'Open thread';
+    case 'Session': return 'Open Session';
+    case 'Bot': return 'Open Bot';
+  }
+}
+
 /** Never route actions through commands that act on the Block behind the dialog. */
 export function workActions(item: Destination, model: AppModel, sessions: readonly SessionSummary[],
   navigate: Navigate, pinned: boolean, togglePin: (id: string) => void): WorkAction[] {

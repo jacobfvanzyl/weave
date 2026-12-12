@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { type CommandId, type CommandSpec, COMMAND_GROUPS, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
+import { primaryAction } from '@/app/work-actions';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -86,13 +87,13 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         </DialogHeader>
         {acting ? (
           <PaletteActions input={input} item={work.find((item) => item.id === acting)}
-            back={() => setActing(undefined)} close={() => onOpenChange(false)} />
+            open={(item) => run({ id: item.id, group: 'Results', item })} back={() => setActing(undefined)} close={() => onOpenChange(false)} />
         ) : (
           <>
             <div className='flex shrink-0 items-center gap-2 border-b px-3.5 py-1.5'>
               <HugeiconsIcon icon={onlyCommands ? CommandIcon : Search01Icon} strokeWidth={1.8} className='size-[18px] shrink-0 text-muted-foreground' />
               <Input ref={input} aria-label='Search work and commands' placeholder='Search Weave' autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
-                className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0 dark:bg-transparent'
+                className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-base shadow-none md:text-sm focus-visible:ring-0 dark:bg-transparent'
                 {...cursor.input} onKeyDown={(event) => {
                   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
                     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -117,7 +118,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                         showActions(result.item);
                       }
                     }}
-                      className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted'>
+                      className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted pointer-coarse:min-h-11'>
                       {'command' in result ? (
                         <>
                           <span className='w-14 shrink-0 text-xs text-muted-foreground'>{result.command.group}</span>
@@ -172,13 +173,17 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                 {onlyCommands ? 'Search everything' : <><kbd className='mr-1 rounded border px-1'>&gt;</kbd> Commands only</>}
               </button>
               <span className='ml-auto hidden items-center gap-1.5 sm:flex' aria-live='polite'>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
-              {active ? (
-                <Button size='sm' variant='ghost' className='ml-auto h-7 gap-1.5 px-2 text-xs text-foreground sm:ml-1'
+              {cursor.active && (
+                <span className='hidden h-7 items-center gap-1 text-foreground sm:flex'>
+                  {active ? primaryAction(active) : 'Run command'}
+                  <HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5 text-muted-foreground' strokeWidth={2} />
+                </span>
+              )}
+              {active && (
+                <Button size='sm' variant='ghost' className='ml-auto h-7 gap-1.5 px-2 text-xs text-foreground sm:ml-1 pointer-coarse:h-9'
                   onClick={() => showActions(active)}>
                   Actions <kbd className='hidden rounded border px-1 font-sans text-xs text-muted-foreground sm:block'>{keysLabel('Mod+Enter')}</kbd>
                 </Button>
-              ) : cursor.active && (
-                <span className='hidden h-7 items-center gap-1 sm:flex'><HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5' strokeWidth={2} />Open</span>
               )}
             </div>
           </>

@@ -117,6 +117,17 @@ describe('acting on search results', () => {
     expect(await screen.findByRole('dialog', { name: /Reader/ })).toBeInTheDocument();
   });
 
+  it('names Return for the selected Project and keeps its primary action first', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    const input = search('type:project weave');
+    expect(within(screen.getByRole('dialog', { name: 'Commands' })).getByText('New Session…')).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('New Session…');
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog', { name: 'New Session' })).toHaveTextContent('weave');
+  });
+
   it('uses the Session of the result to start a worktree', async () => {
     const user = userEvent.setup();
     render(<Workspace />);
@@ -132,6 +143,20 @@ describe('local Project links', () => {
   it.each(['file:///private', 'http://example.com', 'https://alice:secret@example.com', 'https://example.com/?TOKEN=secret',
     'https://example.com/#access_token=secret', 'javascript:alert(1)', 'https://'])('rejects %s', (address) => {
     expect(() => linkAddress(address)).toThrow();
+  });
+
+  it('opens the highlighted link directly in the Return gesture from the actions panel', () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    localStorage.setItem('weave.links.dispatcher-homelab', JSON.stringify([
+      { id: 'roadmap', name: 'Plan', href: 'https://work.example.org/plan', projectId: 'p-weave' },
+    ]));
+    render(<Workspace />);
+    const action = actions('type:link Plan');
+    expect(screen.getAllByRole('option')[0]).toHaveTextContent('Open in browser');
+    fireEvent.keyDown(action, { key: 'Enter' });
+    expect(open).toHaveBeenCalledWith('https://work.example.org/plan', '_blank', 'noopener,noreferrer');
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
   });
 
   it('creates, edits, searches, opens and forgets an explicit link without fetching it on save', async () => {
