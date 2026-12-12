@@ -67,8 +67,12 @@ describe('a dedicated desktop', () => {
     act(() => host.say({ surfaces: { service: 'opaque' } }));
     const control = screen.getByRole('button', { name: 'Control' });
     await waitFor(() => expect(control).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Zoom view' }));
+    await user.click(screen.getByRole('menuitemradio', { name: '200%' }));
+    expect(screen.queryByRole('menuitemradio')).toBeNull();
     expect(host.said()).toHaveLength(1);
     await user.click(control);
+    expect(screen.queryByRole('button', { name: 'Zoom view' })).toBeNull();
     expect(host.said().at(-1)).toEqual({ focus: { focused: true } });
     expect(screen.queryByRole('application')).toBeNull();
     act(() => host.say({ control: { focused: true } }));

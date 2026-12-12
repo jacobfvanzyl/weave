@@ -1,7 +1,7 @@
 // The local path through the Block's hook (WVE-236): a ticket that offers the core's layers asks
 // the Host for surfaces, opens a layer on the service the Host names, shows once it has a
 // picture, places it, and closes it with the stream; a core that can't makes the Block decode.
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScreenTicket } from '@/app/app-controller';
@@ -97,6 +97,19 @@ describe('a screen on the local path', () => {
     made.say({ type: 'picture', width: 800, height: 600 });
     expect(stateText()).toBe('showing local 400x300');
     await waitFor(() => expect(made.places.at(-1)).toMatchObject({ visible: true, picture: { x: 0, y: 0, width: 400, height: 300 } }));
+
+    // Magnifying stays local. The native layer uses the same clipping rectangle
+    // and the same centre as a 2x canvas, without resizing the shared display.
+    const before = end.said().length;
+    fireEvent.doubleClick(screen.getByTestId('state'), { clientX: 200, clientY: 150 });
+    expect(stateText()).toBe('showing local 800x600');
+    await waitFor(() => expect(made.places.at(-1)).toMatchObject({
+      visible: true,
+      box: { x: 0, y: 0, width: 400, height: 300 },
+      picture: { x: -200, y: -150, width: 800, height: 600 },
+    }));
+    expect(end.said()).toHaveLength(before);
+    expect(hostEnd.sockets).toHaveLength(1);
 
     // Hidden, the stream closes, and the layer with it.
     rerender(<Harness attach={hostEnd.attach} connect={hostEnd.connect} shown={false} />);

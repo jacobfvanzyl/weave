@@ -26,6 +26,7 @@ import { type DecoderFactory, type PlayerCounts, ScreenPlayer } from './player';
 import { type DesktopWindows, type ScreenProps, type ScreenState, screenErrorKind } from './screens';
 import { SCREEN_CLOSE, type ScreenStream, openScreenStream } from './stream';
 import { useLayerPlace } from './use-layer-place';
+import { useScreenZoom } from './use-screen-zoom';
 import { webCodecsDecoder } from './webcodecs';
 
 /** Delays before attaching again after a stream drops, in milliseconds; the last repeats. */
@@ -62,6 +63,8 @@ export type ScreenOptions = {
   canDesktop?: boolean;
   /** Let the software keyboard cover the view without resizing the actual desktop under it. */
   holdSize?: boolean;
+  /** Input gestures are reserved while Control is pending or active. */
+  controlling?: boolean;
   onControl?(focused: boolean): void;
   attach?(hostId: string, window: number, pid?: number): Promise<ScreenTicket>;
   /** Tests give their own. */
@@ -440,12 +443,13 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
     return () => clearInterval(timer);
   }, [stats]);
 
-  const placed = frame ? letterbox(size, frame, pixelRatio) : undefined;
+  const fit = frame ? letterbox(size, frame, pixelRatio) : undefined;
+  const { placed, scale, setScale } = useScreenZoom(box, fit, state.kind === 'showing' && !options.controlling);
   useLayerPlace(layer, box, placed);
   const send = useCallback((message: ScreenStreamClientMessage) => {
     if ('focus' in message || ('pointer' in message && message.pointer.action === 'down')) setSelected(false);
     stream.current?.send(message);
   }, []);
-  return { state, placed, measured, retry, display, ownDisplay, local: layer !== undefined,
+  return { state, placed, scale, setScale, measured, retry, display, ownDisplay, local: layer !== undefined,
     input, send, managed, title, keyboardReady: !desktop || selected };
 }

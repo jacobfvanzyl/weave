@@ -99,6 +99,30 @@ describe('touches', () => {
     ]);
   });
 
+  it('maps a quick second and third tap near the first to Mac click counts', () => {
+    const { sent, touch } = touched();
+    for (const [x, time] of [[150, 0], [146, 100], [150, 250], [185, 370], [185, 1900]]) {
+      touch.down(1, { x, y: 50 }, PLACED, time);
+      touch.up(1, { x, y: 50 }, PLACED, time + 30);
+    }
+    expect(sent.map((event) => 'pointer' in event ? event.pointer.clicks : undefined))
+      .toEqual([1, 1, 2, 2, 3, 3, 1, 1, 1, 1]);
+  });
+
+  it('retains the original drag when another finger briefly touches the screen', () => {
+    const { sent, touch } = touched();
+    touch.down(1, { x: 50, y: 50 }, PLACED, 0);
+    touch.move(1, { x: 150, y: 50 }, PLACED);
+    touch.down(2, { x: 200, y: 50 }, PLACED, 50);
+    touch.up(2, { x: 200, y: 50 }, PLACED, 90);
+    touch.up(1, { x: 150, y: 50 }, PLACED, 170);
+    expect(sent).toEqual([
+      { pointer: { action: 'down', x: 0, y: 0.5, clicks: 1 } },
+      { pointer: { action: 'move', x: 0.5, y: 0.5 } },
+      { pointer: { action: 'up', x: 0.5, y: 0.5, clicks: 1 } },
+    ]);
+  });
+
   it('scrolls with two fingers by how far their middle moves, and clicks nothing', () => {
     const { sent, touch } = touched();
     touch.down(1, { x: 100, y: 60 }, PLACED, 0);

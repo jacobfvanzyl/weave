@@ -98,6 +98,10 @@ export const appCommand = (event: Pick<KeyboardEvent, 'code' | 'metaKey' | 'ctrl
 export const TAP_SLOP = 10;
 export const TAP_TIME = 500;
 
+/** How soon a nearby press may follow the last and count as a double or triple click. */
+export const CLICK_TIME = 500;
+export const CLICK_SLOP = 4;
+
 type Finger = { id: number; start: Point; at: Point; since: number };
 
 /**
@@ -109,6 +113,7 @@ type Finger = { id: number; start: Point; at: Point; since: number };
  */
 export class TouchInput {
   #fingers = new Map<number, Finger>();
+  #tap?: { point: Point; at: number; clicks: number };
   /** The first finger's press, once it was sent: it moved, so it's a drag. */
   #dragging = false;
   /** Two fingers are down, or were: a scroll, until every finger has lifted. */
@@ -122,12 +127,12 @@ export class TouchInput {
   }
 
   down(id: number, at: Point, placed: Placed | undefined, now: number) {
-    if (this.#fingers.size === 0) {
-      this.#dragging = false;
-      this.#scrolling = false;
-    }
+    // Once a drag has begun, a second finger mustn't release it or become an extra click.
+    if (this.#dragging) return;
+    if (this.#fingers.size === 0) this.#scrolling = false;
     this.#fingers.set(id, { id, start: at, at, since: now });
-    if (this.#fingers.size === 2 && !this.#dragging) {
+    if (this.#fingers.size === 2) {
+      this.#tap = undefined;
       this.#scrolling = true;
       this.#middle = this.#centre();
       const point = this.#middle && pictureFraction(this.#middle, placed, true);
@@ -155,6 +160,7 @@ export class TouchInput {
       if (Math.hypot(at.x - finger.start.x, at.y - finger.start.y) < TAP_SLOP) return;
       const start = pictureFraction(finger.start, placed);
       if (!start) return;
+      this.#tap = undefined;
       this.#dragging = true;
       this.#send({ pointer: { action: 'down', ...start, clicks: 1 } });
     }
@@ -182,18 +188,25 @@ export class TouchInput {
       this.#dragging = false;
       return;
     }
+    const prior = this.#tap;
+    this.#tap = undefined;
     const moved = Math.hypot(at.x - finger.start.x, at.y - finger.start.y);
     if (moved >= TAP_SLOP || now - finger.since > TAP_TIME) return;
     const point = pictureFraction(finger.start, placed);
     if (!point) return;
-    this.#send({ pointer: { action: 'down', ...point, clicks: 1 } });
-    this.#send({ pointer: { action: 'up', ...point, clicks: 1 } });
+    const clicks = prior && now - prior.at < CLICK_TIME
+      && Math.hypot(finger.start.x - prior.point.x, finger.start.y - prior.point.y) <= TAP_SLOP
+      ? Math.min(3, prior.clicks + 1) : 1;
+    this.#tap = { point: finger.start, at: now, clicks };
+    this.#send({ pointer: { action: 'down', ...point, clicks } });
+    this.#send({ pointer: { action: 'up', ...point, clicks } });
   }
 
   /** A touch the system took back: a drag lets go where it was; nothing else is sent. */
   cancel(id: number, placed: Placed | undefined) {
     const finger = this.#fingers.get(id);
     if (!finger) return;
+    this.#tap = undefined;
     if (this.#dragging && !this.#scrolling) {
       this.up(id, finger.at, placed, Number.POSITIVE_INFINITY);
       return;

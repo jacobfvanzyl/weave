@@ -2,13 +2,13 @@
 // remembers the chosen source. Stream tickets, viewing state and control never go in it.
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, GridViewIcon, KeyboardIcon, Layers01Icon, MonitorDotIcon, PowerIcon, Undo03Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, GridViewIcon, KeyboardIcon, Layers01Icon, MonitorDotIcon, PowerIcon, Undo03Icon, ZoomInIcon } from '@hugeicons/core-free-icons';
 import type { BlockContext, BlockType } from '@/components/session/blocks';
 import { ScreenKeyboard } from '@/components/session/screen-keyboard';
 import { ScreenNotice, ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { WindowPicker } from '@/components/session/window-picker';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
 import { screenBlock, screenOf, screenSource } from '@/session/blocks';
@@ -17,6 +17,28 @@ import { describeMeasured, measuring, setMeasuring } from '@/screen/measure';
 import { type ScreenProps, windowName } from '@/screen/screens';
 import { useScreen } from '@/screen/use-screen';
 import { useScreenInput } from '@/screen/use-screen-input';
+
+function ZoomMenu({ scale, onChange }: { scale: number; onChange(scale: number): void }) {
+  const zoomed = scale > 1;
+  const percent = Math.round(scale * 100);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant={zoomed ? 'secondary' : 'ghost'} size='icon' aria-label='Zoom view'
+        title={`Zoom view · ${percent}%`} className={cn(zoomed && 'w-auto min-w-10 px-1.5 text-xs tabular-nums')} />}>
+        {zoomed ? `${percent}%` : <HugeiconsIcon icon={ZoomInIcon} strokeWidth={1.8} />}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent portalLabel='View size' align='end' className='w-48 pointer-coarse:[&_[role=menuitemradio]]:min-h-11'>
+        <DropdownMenuRadioGroup value={percent} onValueChange={(value) => onChange(Number(value) / 100)} aria-label='View size'>
+          {[100, 150, 200, 300, 400].map((size) => (
+            <DropdownMenuRadioItem value={size} key={size} closeOnClick>{size === 100 ? 'Fit to Block' : `${size}%`}</DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <p className='px-2 py-1.5 text-xs/relaxed text-muted-foreground'>Pinch to zoom. Drag or use the arrow keys to move around. Only your view changes.</p>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 function OwnDisplayMark({ blockId }: { blockId: string }) {
   const display = usePlacement(blockId);
@@ -102,9 +124,10 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const [typing, setTyping] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const controlButton = useRef<HTMLButtonElement>(null);
-  const { state, placed, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady } = useScreen(box, canvas, {
+  const { state, placed, scale, setScale, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady } = useScreen(box, canvas, {
     hostId: session.hostId, props: source, canScreens: true, canOwnDisplay: canDisplay, canDesktop: desktop,
     attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing,
+    controlling: control === 'pending' || control === 'on',
     onControl: (granted) => setControl((was) => {
       if (was !== 'pending' && was !== 'on') return was;
       return granted ? 'on' : 'released';
@@ -250,6 +273,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
             </DropdownMenuContent>
           </DropdownMenu>
         ))}
+        {!holding && state.kind === 'showing' && <ZoomMenu scale={scale} onChange={setScale} />}
         {inputOn && (
           <Button variant={typing ? 'secondary' : 'ghost'} size='icon' aria-label='Type text' aria-pressed={typing} title='Type text'
             onClick={() => { setTyping(!typing); if (typing) box.current?.focus({ preventScroll: true }); }}>
@@ -260,7 +284,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           <Button ref={controlButton} variant={holding ? 'secondary' : 'ghost'} disabled={!enabled} aria-pressed={inputOn}
             aria-label={requesting ? 'Cancel request' : inputOn ? 'Stop controlling' : 'Control'}
             title={holding ? 'Stop controlling (Esc)' : input?.reason || 'Send clicks and keys to this view'}
-            className='@max-[20rem]/screen:px-1.5'
+            className='@max-[21rem]/screen:px-1.5'
             onClick={() => {
               if (holding) return stop();
               setDismissed(undefined);
@@ -268,7 +292,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
               send({ focus: { focused: true } });
             }}>
             <HugeiconsIcon icon={Cursor01Icon} strokeWidth={1.8} />
-            <span className='@max-[20rem]/screen:hidden'>{requesting ? 'Cancel' : inputOn ? 'Stop' : 'Control'}</span>
+            <span className={holding ? '@max-[20rem]/screen:hidden' : '@max-[21rem]/screen:hidden'}>{requesting ? 'Cancel' : inputOn ? 'Stop' : 'Control'}</span>
           </Button>
         )}
         <Button variant='ghost' size='icon' aria-label='Disconnect screen' title='Disconnect screen' onClick={disconnect}>
@@ -283,8 +307,12 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           must not itself resize the desktop or take the size from another viewer. */}
       <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
         <div ref={box} data-slot='screen' role={inputOn ? 'application' : 'group'} aria-label={desktop ? 'Virtual Desktop' : `Window ${windowName(source)}`}
-          tabIndex={inputOn ? 0 : undefined} data-focused={focused || undefined}
-          className={cn('relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black/90 outline-none', inputOn && 'touch-none select-none ring-2 ring-warning ring-inset')}>
+          tabIndex={inputOn || (scale > 1 && !holding) ? 0 : undefined} data-focused={focused || undefined}
+          aria-description={scale > 1 && !holding ? 'Arrow keys move the view. Escape fits it to the Block.' : undefined}
+          className={cn('relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black/90 outline-none',
+            state.kind === 'showing' && 'touch-none select-none',
+            !holding && scale > 1 && 'cursor-grab focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset active:cursor-grabbing',
+            inputOn && 'ring-2 ring-warning ring-inset')}>
           <canvas ref={canvas} data-slot='screen-canvas' aria-hidden
             className={cn('absolute', (state.kind !== 'showing' || !placed || local) && 'invisible')}
             style={placed ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height } : undefined} />

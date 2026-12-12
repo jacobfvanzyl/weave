@@ -3,12 +3,8 @@
 // pastes while the Block has the keyboard. The Block asks the Host for control explicitly
 // and enables these handlers only while this viewer holds it.
 import { type RefObject, useEffect, useRef, useState } from 'react';
-import { MAX_TEXT, type Point, type ScreenInputMessage, TouchInput, keyMessage, modifiersOf, pictureFraction, pointerButton, wheelDistance } from './input';
+import { CLICK_SLOP, CLICK_TIME, MAX_TEXT, type Point, type ScreenInputMessage, TouchInput, keyMessage, modifiersOf, pictureFraction, pointerButton, wheelDistance } from './input';
 import type { Placed } from './letterbox';
-
-/** How soon, and how near, a press must follow the last to count as its double or triple click. */
-export const CLICK_TIME = 500;
-export const CLICK_SLOP = 4;
 
 export type ScreenInputOptions = {
   /** The Host passes input and says it reaches the window. */
