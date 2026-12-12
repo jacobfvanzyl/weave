@@ -93,6 +93,8 @@ pub(crate) struct Seen {
     pub(crate) connected_at: Option<u64>,
     /// The connection, while there's one, for calls from other Hosts' agents.
     pub(crate) handle: Option<HostHandle>,
+    /// Whether the Host accepted `threads/watch` and will report activity in order.
+    pub(crate) watching_threads: bool,
     pub(crate) threads: HashMap<ThreadId, ThreadListing>,
 }
 
@@ -104,6 +106,7 @@ impl Default for Seen {
             why: None,
             connected_at: None,
             handle: None,
+            watching_threads: false,
             threads: HashMap::new(),
         }
     }
@@ -322,7 +325,9 @@ async fn follow(
                     remotes(shared, host, reported, listing);
                 }
             }
-            lock(seen).threads = watched
+            let mut seen = lock(seen);
+            seen.watching_threads = true;
+            seen.threads = watched
                 .threads
                 .into_iter()
                 .map(|listing| (listing.info.session_id.clone(), listing))
@@ -405,6 +410,7 @@ async fn follow(
         let mut seen = lock(seen);
         seen.connected = false;
         seen.handle = None;
+        seen.watching_threads = false;
         seen.threads.clear();
     }
     shared.bots_changed();

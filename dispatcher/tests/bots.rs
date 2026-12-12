@@ -1466,6 +1466,8 @@ async fn a_bot_pauses_while_its_thread_waits_on_the_person() {
         .dispatcher
         .add_schedule(schedule("tick", "odin", Some("0 10 * * *"), None, "tick"))
         .expect("schedules/add");
+    let mut watcher = ask(setup.dir.path()).await;
+    watcher.send(WatchBotsRequest {}).await.expect("bots/watch");
     let target = setup.studio.home().join("odin").join("out.txt");
     setup
         .send(&format!("write {} hello", target.display()))
@@ -1478,6 +1480,26 @@ async fn a_bot_pauses_while_its_thread_waits_on_the_person() {
     let why = "its thread has waited on the person since Wed 4 Nov 08:30 UTC";
     let paused = setup.odin_until(|bot| bot.paused.is_some()).await;
     assert_eq!(paused.paused.as_deref(), Some(why));
+    // Even a restart of the timer in the same clock tick would be a false resume
+    // for someone watching the Bot.
+    let changes = changes_until(
+        &mut watcher,
+        |change| matches!(change, BotChange::Updated(bot) if bot.paused.is_some()),
+    )
+    .await;
+    let mut started = false;
+    for change in &changes {
+        let BotChange::Updated(bot) = change else {
+            panic!("unexpected change: {change:?}");
+        };
+        started |= bot.waiting_since.is_some();
+        if started {
+            assert_eq!(bot.waiting_since, waiting.waiting_since, "{changes:#?}");
+            assert_eq!(bot.state, BotState::NeedsYou, "{changes:#?}");
+        }
+    }
+    assert!(started, "the watcher saw the Bot wait: {changes:#?}");
+    watcher.shutdown().await;
     setup.clock.set("2026-11-04T10:00:00Z");
     let skipped = setup
         .occurrences_until("tick", |all| !all.is_empty())

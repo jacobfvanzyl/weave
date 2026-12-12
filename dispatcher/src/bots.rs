@@ -50,6 +50,8 @@ use weave_host_protocol::threads::RunRequest;
 use weave_host_protocol::threads::ServiceOrigin;
 use weave_host_protocol::threads::SetSuccessorRequest;
 use weave_host_protocol::threads::ThreadId;
+use weave_host_protocol::threads::ThreadListing;
+use weave_host_protocol::threads::ThreadStatus;
 use weave_host_protocol::threads::TurnState;
 use weave_host_protocol::turns::MAX_KEY;
 use weave_host_protocol::worktrees::InitRepositoryResponse;
@@ -590,13 +592,32 @@ pub(crate) async fn delivered(
         })
         .await;
     match read {
-        Ok(got) => {
-            lock(seen)
-                .threads
-                .insert(got.thread.info.session_id.clone(), got.thread);
-        }
+        Ok(got) => note_run(seen, got.thread),
         Err(error) => tracing::debug!(%thread, %error, "reading a Bot's thread failed"),
     }
+}
+
+/// A successful `thread/run` tells us the turn started. Use the read to route the next
+/// prompt, but leave subsequent activity to the ordered watch. The read can already say
+/// Waiting while Running and Waiting are both queued on the link. Applying them after
+/// the read would clear the Bot's wait and start its pause timer a second time.
+/// If the watch failed, the read is the only activity we have.
+fn note_run(seen: &Mutex<Seen>, mut thread: ThreadListing) {
+    let mut seen = lock(seen);
+    let id = thread.info.session_id.clone();
+    if seen.watching_threads && thread.state == ThreadStatus::Open {
+        // A repeated delivery after reconnect can name a thread the watch already
+        // knows. There needn't be another update for it.
+        if seen
+            .threads
+            .get(&id)
+            .is_some_and(|known| known.state == ThreadStatus::Open)
+        {
+            return;
+        }
+        thread.activity = Some(Activity::Running);
+    }
+    seen.threads.insert(id, thread);
 }
 
 /// Carry on with what the Bots on `host` are doing, those whose threads `only` names or all:
@@ -1075,8 +1096,44 @@ pub(crate) fn consider(shared: &Shared, now: u64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
+    use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_bots_activity_follows_the_watch_even_when_the_read_arrives_first() {
+        let seen = Mutex::new(Seen {
+            watching_threads: true,
+            ..Seen::default()
+        });
+        let waiting: ThreadListing = serde_json::from_value(json!({
+            "info": {"sessionId":"t", "cwd":"/bot"},
+            "agentId":"fake", "state":"open", "activity":"waiting"
+        }))
+        .expect("the Host's listing");
+        let mut running = waiting.clone();
+        running.activity = Some(Activity::Running);
+        let id = waiting.info.session_id.clone();
+
+        // The reply to threads/get is ahead of both updates. The next prompt must
+        // already queue, but the pause timer mustn't start before those updates.
+        note_run(&seen, waiting.clone());
+        assert_eq!(lock(&seen).threads[&id].state, ThreadStatus::Open);
+        assert_eq!(activity(&seen, "t"), Some(Activity::Running));
+        lock(&seen).threads.insert(id.clone(), running.clone());
+        assert_eq!(activity(&seen, "t"), Some(Activity::Running));
+        lock(&seen).threads.insert(id, waiting.clone());
+        assert_eq!(activity(&seen, "t"), Some(Activity::Waiting));
+
+        // A keyed replay after reconnect doesn't start the turn again.
+        note_run(&seen, running);
+        assert_eq!(activity(&seen, "t"), Some(Activity::Waiting));
+
+        // Without a watch the read is all we have.
+        let unwatched = Mutex::new(Seen::default());
+        note_run(&unwatched, waiting);
+        assert_eq!(activity(&unwatched, "t"), Some(Activity::Waiting));
+    }
 
     #[test]
     fn a_time_of_day_is_hh_mm() {
