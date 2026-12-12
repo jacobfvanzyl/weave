@@ -57,6 +57,8 @@ export type HostSummary = {
   projectsRoot?: string;
   /** Whether it shows its computer's windows (`screens`, WVE-236): a Host on a Mac with `weave-screen`. */
   canScreens?: boolean;
+  /** The Host supports screens, but this viewer cannot receive a stream. Permission checks still work. */
+  screenIssue?: string;
   /** Whether it moves a window onto a display of its own when its Block asks (`screens_display`). */
   canScreenDisplays?: boolean;
   /** A shared Virtual Desktop, isolated from the physical display (screens_desktop). */

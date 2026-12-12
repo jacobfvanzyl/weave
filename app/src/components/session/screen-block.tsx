@@ -66,7 +66,7 @@ function ScreenBody({ block, context }: ViewProps) {
     </div>
   );
   const desktop = source.desktop;
-  const available = host?.canScreens && (!desktop || host.canScreenDesktop);
+  const available = host?.canScreens && !host.screenIssue && (!desktop || host.canScreenDesktop);
   const choose = !desktop && list && (
     <Button size='sm' variant='outline' onClick={() => setPicking(true)}>Pick another window</Button>
   );
@@ -81,14 +81,14 @@ function ScreenBody({ block, context }: ViewProps) {
       {!available ? (
         <ScreenNotice desktop={desktop} title={host?.status === 'connected' ? 'Screen sharing unavailable' : `Waiting for ${name}`} actions={close}>
           {host?.status === 'connected'
-            ? 'Update weave and install weave-screen beside it on the Mac, then restart the Host.'
+            ? host?.screenIssue ?? 'Update weave and install weave-screen beside it on the Mac, then restart the Host.'
             : 'The picture will be available when the Host reconnects.'}
         </ScreenNotice>
       ) : !context.viewing || (!desktop && !source.pid) ? (
         <ScreenNotice desktop={desktop} title={desktop ? 'Virtual Desktop' : windowName(source)}
           actions={<>{(desktop || !!source.pid) && primary}{choose}</>}>
           {desktop
-            ? `Create or join a separate display on ${name}. Bring windows here and return them when the last viewer disconnects.`
+            ? `An extra display in the current login on ${name}. Viewers can see anything macOS puts there. Your Mac may rearrange windows. Control starts off.`
             : !source.pid ? 'Pick the window again to verify which app owns it.'
               : `View this window on ${name}${source.ownDisplay ? ' on a display of its own' : ' in place'}. Control starts off.`}
         </ScreenNotice>
@@ -363,7 +363,7 @@ export const screenBlockType: BlockType = {
     const props = screenOf(block);
     const host = context.controller.model.hosts.find(({ id }) => id === context.session.hostId);
     const current = placementOf(block.id);
-    const display = props && !props.desktop && props.pid && host?.canScreenDisplays && context.onProps
+    const display = props && !props.desktop && props.pid && host?.canScreenDisplays && !host.screenIssue && context.onProps
       ? [{
           title: props.ownDisplay
             ? current?.virtual === false ? 'Keep the window in place' : "Move back to the Mac's screen"

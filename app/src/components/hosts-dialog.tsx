@@ -98,16 +98,18 @@ function ScreenAccess({ host, check }: { host: HostSummary; check: CheckAccess }
       setPending(false);
     }
   };
+  const label = access || error ? 'Check again' : 'Check access';
   const ready = access?.screenRecording && access.accessibility;
   return (
     <section aria-label={`Screen sharing on ${host.name}`} className='mt-0.5 grid min-w-0 gap-1'>
       <div className='flex min-w-0 flex-wrap items-center justify-between gap-1'>
         <span className='text-muted-foreground'>{host.canScreenDesktop ? 'Windows and Virtual Desktop' : 'Window sharing'}</span>
         <Button variant='outline' size='sm' disabled={pending} className='pointer-coarse:h-9'
-          aria-label={`Check screen access on ${host.name}`} onClick={() => void read()}>
-          {pending && <Spinner />} {access || error ? 'Check again' : 'Check access'}
+          aria-label={`${label} on ${host.name}`} onClick={() => void read()}>
+          {pending && <Spinner />} {label}
         </Button>
       </div>
+      {host.screenIssue && <p className='wrap-anywhere text-muted-foreground'>{host.screenIssue}</p>}
       {error && <p role='alert' className='wrap-anywhere text-destructive'>{error}</p>}
       {access && <div role='status' className='min-w-0 rounded-lg bg-muted/40 px-2.5 py-2 text-xs/relaxed'>
         <div className='flex flex-wrap justify-between gap-x-2'>Screen Recording <span className={access.screenRecording ? 'text-success' : 'text-warning'}>{access.screenRecording ? 'Allowed' : 'Needed to view'}</span></div>

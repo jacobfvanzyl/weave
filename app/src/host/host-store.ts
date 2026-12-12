@@ -2113,8 +2113,28 @@ export class HostStore {
     return connection;
   }
 
+  // Check the entire route before offering a new Block, asking for window titles or issuing a
+  // ticket. Permission checks are plain requests and still work through an older Dispatcher.
+  #screenRoute(hostId: string) {
+    const stream = this.#routes.screenStream;
+    if (!stream) return { issue: 'Use the Weave app on Mac, iPad or iPhone to view Mac windows and desktops.' };
+    const local = this.#hosts.get(hostId)?.local === true;
+    if (!local) {
+      const dispatcher = this.#dispatcher;
+      if (!dispatcher?.connection || dispatcher.connection.closed) {
+        return { issue: 'Reconnect to the Dispatcher to view Mac windows and desktops.' };
+      }
+      if (!dispatcher.connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.carryScreens)) {
+        return { issue: `Update the Dispatcher on ${dispatcher.record.name} to view Mac windows and desktops.` };
+      }
+    }
+    return { local, stream };
+  }
+
   async #listScreens(hostId: string): Promise<ScreenWindow[]> {
     const connection = this.#screensOf(hostId);
+    const route = this.#screenRoute(hostId);
+    if (!route.stream) throw new ScreenError('unavailable', route.issue);
     try {
       return (await connection.request('screens/list', {})).windows;
     } catch (error) {
@@ -2130,12 +2150,9 @@ export class HostStore {
     if (window !== 0 && (!pid || pid < 0)) {
       throw new ScreenError('unknownWindow', 'Select the window again to verify its owner.');
     }
-    const local = this.#hosts.get(hostId)?.local === true;
-    if (!this.#routes.screenStream) throw new ScreenError('unavailable', 'A browser doesn\'t show windows: the app does, on the Mac, the iPad and the iPhone.');
-    // Another Host's stream goes through the Dispatcher, which has to know to carry one.
-    if (!local && !this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.carryScreens)) {
-      throw new ScreenError('unavailable', 'The Dispatcher is older than this app and doesn\'t carry windows\' streams: update weave on its computer.');
-    }
+    const route = this.#screenRoute(hostId);
+    if (!route.stream) throw new ScreenError('unavailable', route.issue);
+    const { local, stream } = route;
     let ticket: string;
     try {
       ({ ticket } = await connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}) }));
@@ -2145,7 +2162,7 @@ export class HostStore {
     // This Mac's own Host hands its windows' surfaces to the core's layers (WVE-236, the local path).
     const layers = local && connection.supports(HOST_PROTOCOL.features.screensSurfaces) ? this.#routes.screenLayers : undefined;
     try {
-      return { url: await this.#routes.screenStream({ hostId, local }), ticket, ...(layers ? { layers } : {}) };
+      return { url: await stream.call(this.#routes, { hostId, local }), ticket, ...(layers ? { layers } : {}) };
     } catch (error) {
       throw new ScreenError('other', describe(error));
     }
@@ -2742,7 +2759,7 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.sessionsEnd) ? { canEndSessions: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.reposClone) ? { canClone: true } : {}),
         ...(entry.connection?.hello.host.projectsRoot ? { projectsRoot: entry.connection.hello.host.projectsRoot } : {}),
-        ...(entry.connection?.supports(HOST_PROTOCOL.features.screens) ? { canScreens: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screens) ? { canScreens: true, screenIssue: this.#screenRoute(hostId).issue } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDesktop) ? { canScreenDesktop: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDisplay) ? { canScreenDisplays: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensInput) ? { canScreenInput: true } : {}),

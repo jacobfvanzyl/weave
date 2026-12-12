@@ -9,6 +9,7 @@ import type { TransportEvents } from './connection';
 import { APP_PROTOCOL } from './connection';
 import { DISPATCHER, type SocketOpener } from './dispatcher';
 import { HOST_PROTOCOL } from './protocol';
+import { webRoutes } from './routes';
 import { HostStore, type HostStoreOptions } from './host-store';
 import type { AgentSummary, DispatcherHost, PendingRequest, ThreadListing, ThreadState } from './protocol';
 import { type DispatcherRecord, memoryStorage } from './storage';
@@ -120,6 +121,17 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
   return { socket, asked, askedDispatcher, params, connects, notify, close, closeApi, state, dispatcher };
 }
 
+const screenHost = () => scriptedHost(() => [], {
+  'host/hello': () => ({ result: {
+    protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
+    features: [HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDesktop],
+    acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' },
+  } }),
+  'screens/permissions': () => ({ result: { screenRecording: true, accessibility: false } }),
+  'screens/list': () => ({ result: { windows: [] } }),
+  'screens/attach': () => ({ result: { ticket: 'local' } }),
+});
+
 const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const PAIRED: DispatcherRecord = { dispatcherId: DISPATCHER_ID, name: 'homelab', url: 'wss://homelab', deviceId: 'd-1', keyId: 'k' };
@@ -162,6 +174,41 @@ const said = (store: HostStore) => store.snapshot().thread!.transcript.entries
   .join('');
 
 describe('HostStore', () => {
+  it.each(['older Dispatcher', 'browser'] as const)('explains an unavailable screen route before listing windows or issuing tickets (%s)', async (mode) => {
+    const host = screenHost();
+    const routes = webRoutes(host.socket);
+    if (mode === 'older Dispatcher') routes.screenStream = async () => 'ws://fixture.invalid';
+    const store = storeFor(host.socket, { routes });
+    try {
+      await store.start();
+      await settle();
+      const { canScreens, screenIssue } = store.snapshot().hosts[0];
+      expect(canScreens).toBe(true);
+      expect(screenIssue).toMatch(mode === 'browser' ? /Weave app/ : /Dispatcher on homelab/);
+      await expect(store.actions.listScreens!(HOST)).rejects.toMatchObject({ kind: 'unavailable', message: screenIssue });
+      await expect(store.actions.attachScreen!(HOST, 8, 100)).rejects.toMatchObject({ kind: 'unavailable', message: screenIssue });
+      await expect(store.actions.attachScreen!(HOST, 0)).rejects.toMatchObject({ kind: 'unavailable', message: screenIssue });
+      expect(await store.actions.screenPermissions!(HOST)).toEqual({ screenRecording: true, accessibility: false });
+      expect(host.asked.filter((method) => method.startsWith('screens/'))).toEqual(['screens/permissions']);
+    } finally { store.stop(); }
+  });
+
+  it('still reaches this Mac’s local stream when its Dispatcher cannot carry one', async () => {
+    const host = screenHost();
+    const store = storeFor(host.socket, { routes: {
+      ...webRoutes(host.socket),
+      local: { find: async () => HOST, connector: host.socket('local', 'local') },
+      screenStream: async ({ local }) => local ? 'ws://local.invalid' : 'ws://remote.invalid',
+    } });
+    try {
+      await store.start();
+      await settle();
+      expect(store.snapshot().hosts[0].screenIssue).toBeUndefined();
+      expect(await store.actions.listScreens!(HOST)).toEqual([]);
+      expect(await store.actions.attachScreen!(HOST, 0)).toEqual({ url: 'ws://local.invalid', ticket: 'local' });
+    } finally { store.stop(); }
+  });
+
   it('reconstructs text files in the Host queue and preserves mixed attachment order on send', async () => {
     const host = scriptedHost(() => []);
     const resource = { uri: 'attachment:///Notes%20%231.md', text: 'Contents of the file', mimeType: 'text/markdown' };

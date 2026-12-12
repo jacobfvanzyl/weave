@@ -42,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, onNewThread, onNewTerminal, onThread, onTerminal, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -55,6 +55,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   /** What's in its directory and not the Session's, which a Block brings into it: started from a terminal, a schedule or another client. */
   elsewhere: { threads: ThreadSummary[]; terminals: TerminalSummary[] };
   canTerminals: boolean;
+  screenIssue?: string;
   onNewThread(agentId: string): void;
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
@@ -76,7 +77,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
     ...elsewhere.terminals.map(terminalRow),
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
-  const fresh = ordered.length > 0 || canTerminals || onWindow || onDesktop;
+  const fresh = ordered.length > 0 || canTerminals || onWindow || onDesktop || screenIssue;
   const more = reopen.length > 0 || directory.length > 0;
 
   const item = (row: Row) => (
@@ -108,6 +109,15 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
           <DropdownMenuItem onClick={onNewTerminal}>
             <HugeiconsIcon icon={ComputerTerminal01Icon} strokeWidth={2} className='text-icon-muted' aria-hidden />
             New terminal
+          </DropdownMenuItem>
+        )}
+        {screenIssue && (
+          <DropdownMenuItem disabled className='max-w-64 items-start data-disabled:opacity-100'>
+            <HugeiconsIcon icon={MonitorDotIcon} strokeWidth={1.8} className='mt-0.5 text-icon-muted' aria-hidden />
+            <span className='grid min-w-0 text-muted-foreground'>
+              Screen sharing
+              <span className='whitespace-normal wrap-anywhere'>{screenIssue}</span>
+            </span>
           </DropdownMenuItem>
         )}
         {onDesktop && (

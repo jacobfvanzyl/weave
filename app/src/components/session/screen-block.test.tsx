@@ -174,6 +174,31 @@ describe('a dedicated desktop', () => {
     expect(host.said()).toHaveLength(2);
   });
 
+  it('explains an old Dispatcher in saved Blocks and New Block without offering unusable commands', async () => {
+    const user = userEvent.setup();
+    const issue = 'Update the Dispatcher on homelab to view Mac windows and desktops.';
+    const attachScreen = vi.fn();
+    const listScreens = vi.fn();
+    function OlderRoute() {
+      const { model, actions } = useMockController('screens');
+      const hosts = model.hosts.map((host) => ({ ...host, screenIssue: issue }));
+      return <AppShell controller={{ model: { ...model, hosts }, actions: { ...actions, attachScreen, listScreens } }} />;
+    }
+    render(<OlderRoute />);
+    const safari = within(screen.getByRole('group', { name: 'Block, Safari — weave — docs' }));
+    expect(safari.getByText(issue)).toBeInTheDocument();
+    expect(safari.queryByRole('button', { name: 'View window' })).toBeNull();
+    expect(runCommand('screen.window')).toBe(false);
+    expect(runCommand('screen.desktop')).toBe(false);
+    await user.click(safari.getByRole('button', { name: 'Split Safari — weave — docs right' }));
+    const menu = within(await newBlock());
+    expect(menu.queryByRole('menuitem', { name: 'Window…' })).toBeNull();
+    expect(menu.queryByRole('menuitem', { name: 'Virtual Desktop' })).toBeNull();
+    expect(menu.getByRole('menuitem', { name: /Screen sharing/ })).toHaveTextContent(issue);
+    expect(attachScreen).not.toHaveBeenCalled();
+    expect(listScreens).not.toHaveBeenCalled();
+  });
+
   it('opens the Virtual Desktop already in the layout without creating a duplicate', async () => {
     const user = userEvent.setup();
     render(<MockApp scenario='desktop' />);

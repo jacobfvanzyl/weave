@@ -120,7 +120,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const [view, changeView] = useSessionView(session.key);
   const host = model.hosts.find(({ id }) => id === session.hostId);
   const canTerminals = Boolean(host?.canTerminals);
-  const canScreens = Boolean(host?.canScreens && actions.listScreens && actions.attachScreen);
+  const canScreens = Boolean(host?.canScreens && !host.screenIssue && actions.listScreens && actions.attachScreen);
   const canDesktop = Boolean(canScreens && host?.canScreenDesktop);
   const [windowTarget, setWindowTarget] = useState<Target>();
   // A layout from another device can name a source, never grant access to it on this one.
@@ -853,6 +853,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
         terminals={hiddenTerminals}
         elsewhere={bot ? { threads: [], terminals: elsewhere.terminals } : elsewhere}
         canTerminals={canTerminals}
+        screenIssue={host?.screenIssue}
         agents={bot ? [] : model.agents[session.hostId] ?? []}
         onNewThread={(agentId) => {
           const target = adding?.target ?? here();
