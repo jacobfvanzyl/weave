@@ -107,10 +107,12 @@ export function runCommand(id: CommandId): boolean {
   return latest !== undefined;
 }
 
+export const modalOpen = () => Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
+
 /** A global accelerator must never close or change the workspace behind a modal.
  * Menus and buttons inside a dialog can still explicitly invoke a command. */
 export function runShellCommand(id: CommandId): boolean {
-  if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return false;
+  if (modalOpen()) return false;
   return runCommand(id);
 }
 

@@ -3,7 +3,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
 import { blockReveal, sessionKey, sessionOfKey, terminalReveal } from '@/app/app-controller';
-import { useCommand, useCommandKeys } from '@/app/commands';
+import { modalOpen, useCommand, useCommandKeys } from '@/app/commands';
+import type { SearchRequest } from '@/app/search-link';
 import { useProjectLinks } from '@/app/project-links';
 import { ProjectLinksDialog } from '@/components/project-links-dialog';
 import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
@@ -220,11 +221,13 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
  * the device, not the window's width. Until the app is paired with the Dispatcher, or once the
  * Dispatcher revoked it, it shows the pairing screen instead.
  */
-export function AppShell({ controller, pairingOffer, onOfferShown }: {
+export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest, onSearchHandled }: {
   controller: AppController;
   /** A `weave pair` link the app was opened with, for the person to confirm. */
   pairingOffer?: { url: string; code: string };
   onOfferShown?(): void;
+  searchRequest?: SearchRequest;
+  onSearchHandled?(): void;
 }) {
   const phone = usePhoneLayout();
   const { model, actions } = controller;
@@ -247,7 +250,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   // Clone Project, and whether New Session asked for it, so opens again with the cloned Host selected.
   const [cloneProject, setCloneProject] = useState<CloneProjectTarget & { forSession?: boolean }>();
   const [settings, setSettings] = useState(false);
-  const [palette, setPalette] = useState(false);
+  const [palette, setPalette] = useState<{ dispatcher?: string; query?: string }>();
   // The Session the person asked to end, until they confirm or don't.
   const [ending, setEnding] = useState<SessionSummary>();
   const [botPage, setBotPage] = useState(false);
@@ -356,6 +359,19 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
     onOfferShown?.();
   }, [pairingOffer, model.starting, unpaired, onOfferShown]);
 
+  useEffect(() => {
+    if (!searchRequest || model.starting) return;
+    // Don't replace a pairing offer, another search or a form the person is editing.
+    // Drop the request here so it cannot pop up later against a different pairing.
+    if (pairedWith && !pairingOffer && !modalOpen()) {
+      setPalette({ dispatcher: pairedWith, query: searchRequest.query });
+    }
+    onSearchHandled?.();
+  }, [searchRequest, model.starting, pairedWith, pairingOffer, onSearchHandled]);
+  useEffect(() => {
+    if (palette && palette.dispatcher !== pairedWith) setPalette(undefined);
+  }, [palette, pairedWith]);
+
   // On the Mac the menu bar has the keys; elsewhere a hardware keyboard's reach the page.
   useCommandKeys(platform().keys === 'page' && !unpaired);
   const ordered = useMemo(() => {
@@ -399,7 +415,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
     manageBot: (key) => { select(key); setBotPage(true); },
   }, projectLinks.links);
   useSessionHistory(selected, ordered, select);
-  useCommand('palette.open', () => setPalette(true), !unpaired);
+  useCommand('palette.open', () => setPalette({ dispatcher: pairedWith }), !unpaired);
   useCommand('settings.open', () => setSettings(true), !unpaired);
   useCommand('connections.open', openHosts, !unpaired);
   const sidebarView = useSidebarView();
@@ -461,7 +477,9 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
       <SettingsDialog open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
       {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
-      {palette && <CommandPalette open={palette} onOpenChange={setPalette} />}
+      {palette && palette.dispatcher === pairedWith && (
+        <CommandPalette open linkedQuery={palette.query} onOpenChange={(next) => { if (!next) setPalette(undefined); }} />
+      )}
       <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone}
         onOpenThread={openThread} onBringIn={bringIn} onRemoved={removed} />
       <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />

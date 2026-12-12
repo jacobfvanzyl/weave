@@ -1,16 +1,29 @@
 import { HugeiconsIcon } from '@hugeicons/react';
-import { FilterIcon } from '@hugeicons/core-free-icons';
+import { FilterIcon, Link01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { filters, type WorkFilter } from '@/session/work-index';
 
-export function PaletteFilters({ selected, apply }: { selected: WorkFilter[]; apply(filter?: WorkFilter): void }) {
+export function PaletteFilters({ selected, apply, copy }: {
+  selected: WorkFilter[];
+  apply(filter?: WorkFilter): void;
+  copy?(): void;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<Button size='icon-lg' variant={selected.length ? 'secondary' : 'ghost'} aria-label='Filter results' title='Filter results' />}>
         <HugeiconsIcon icon={FilterIcon} strokeWidth={1.8} className={selected.length ? 'text-primary' : 'text-muted-foreground'} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align='end' portalLabel='Search filters' className='min-w-44 pointer-coarse:[&_[role^=menuitem]]:min-h-10'>
+        {copy && (
+          <>
+            <DropdownMenuItem onClick={copy}>
+              <HugeiconsIcon icon={Link01Icon} strokeWidth={1.8} aria-hidden />
+              Copy search link
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        )}
         {selected.length > 0 && <DropdownMenuItem onClick={() => apply()}>Clear filters</DropdownMenuItem>}
         {(['is:', 'type:'] as const).map((group) => (
           <div key={group} role='group' aria-label={group === 'is:' ? 'Activity' : 'Kind'}>

@@ -1,6 +1,6 @@
 // What the Mac's shell adds around the app (ADR 0032): its menu bar, built from the app's commands
 // and their keys; notifications for threads that need the person or finished while the app isn't
-// in front; and `weave://` links, which open a thread or offer a pairing.
+// in front; and `weave://` links, which find work, open a thread or offer a pairing.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -10,6 +10,7 @@ import { isPermissionGranted, onAction, requestPermission, sendNotification } fr
 import type { AppController, ThreadSummary } from '@/app/app-controller';
 import { COMMAND_GROUPS, COMMANDS, type CommandSpec, isCommand, runShellCommand, useCommandKeys } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
+import { searchRequest, type SearchRequest } from '@/app/search-link';
 import { pairingLink } from '@/host/storage';
 import { ownThreads } from '@/session/sessions';
 import { noticesFor, threadLink } from './notices';
@@ -82,14 +83,24 @@ function useNotifications(controller: AppController) {
   }, [threads]);
 }
 
-/** `weave://thread/…` shows the thread, in its Session; a pairing link is offered, as the Camera's is on the iPad. */
+/** A search link only prefills the palette. Thread and pairing links have their own handlers. */
 function useLinks() {
+  const [search, setSearch] = useState<SearchRequest>();
   const [offer, setOffer] = useState<{ url: string; code: string }>();
   useEffect(() => {
     // The iPad and iPhone open the app with a link too (WVE-221).
     if (!inShell()) return;
+    let live = true;
+    let opened = false;
     const take = (urls: string[] | null) => {
+      if (!live) return;
       for (const url of urls ?? []) {
+        const request = searchRequest(url);
+        if (request) {
+          setSearch(request);
+          void front();
+          continue;
+        }
         const key = threadLink(url);
         if (key) {
           requestOpenThread(key);
@@ -103,13 +114,19 @@ function useLinks() {
         }
       }
     };
-    void getCurrent().then(take).catch(() => {});
-    const listening = onOpenUrl(take);
-    return () => { void listening.then((unlisten) => unlisten()).catch(() => {}); };
+    // A slow startup read must not replace a newer link delivered to the running window.
+    const listening = onOpenUrl((urls) => { opened = true; take(urls); });
+    void getCurrent().then((urls) => { if (!opened) take(urls); }).catch(() => {});
+    return () => {
+      live = false;
+      void listening.then((unlisten) => unlisten()).catch(() => {});
+    };
   }, []);
   // The form owns an offer as soon as it has been shown. Don't keep its one-time code in
   // the shell after Pair, Forget or a later manual visit to Connections.
   return {
+    searchRequest: search,
+    onSearchHandled: () => setSearch((current) => current === search ? undefined : current),
     pairingOffer: offer,
     onOfferShown: () => setOffer((current) => current === offer ? undefined : current),
   };

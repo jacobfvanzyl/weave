@@ -265,6 +265,62 @@ describe('focused tools and keyboard navigation', () => {
   });
 });
 
+describe('a search opened from a link', () => {
+  function Launched({ starting = false, query, paired = true }: { starting?: boolean; query?: string; paired?: boolean }) {
+    const controller = useMockController(paired ? 'list' : 'unpaired');
+    const [seen, setSeen] = useState<string>();
+    const pending = query !== undefined && seen !== query;
+    return <AppShell controller={{ ...controller, model: { ...controller.model, starting } }}
+      searchRequest={pending ? { query } : undefined} onSearchHandled={() => setSeen(query)} />;
+  }
+
+  it('waits for startup, offers matching work once and leaves the current Session alone', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Launched starting query='type:bot is:waiting' />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(<Launched query='type:bot is:waiting' />);
+    const input = await screen.findByRole('combobox', { name: 'Search work and commands' });
+    expect(input).toHaveValue('type:bot is:waiting');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    await user.keyboard('{Escape}');
+    expect(screen.getByRole('region', { name: 'Recent' })).toBeInTheDocument();
+    act(() => runCommand('palette.open'));
+    expect(screen.getByRole('combobox', { name: 'Search work and commands' })).toHaveValue('');
+  });
+
+  it('never offers a command for incoming text, even if no work matches', async () => {
+    const user = userEvent.setup();
+    render(<Launched query='New Worktree' />);
+    const input = await screen.findByRole('combobox', { name: 'Search work and commands' });
+    expect(screen.queryByRole('option', { name: /New Worktree/ })).toBeNull();
+    await user.keyboard('{Enter}');
+    expect(input).toHaveValue('New Worktree');
+    fireEvent.change(input, { target: { value: '> New Worktree' } });
+    expect(screen.getByRole('option', { name: /New Worktree/ })).toBeInTheDocument();
+  });
+
+  it('leaves a modal in progress alone and drops the request instead of replaying it', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Launched />);
+    act(() => runCommand('settings.open'));
+    rerender(<Launched query='type:bot' />);
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('never carries a request through pairing', async () => {
+    const user = userEvent.setup();
+    render(<Launched paired={false} query='old workspace' />);
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
+    await user.type(screen.getByLabelText('URL'), 'wss://example.test:7342');
+    await user.type(screen.getByLabelText('Code'), 'ABCD-1234');
+    await user.click(screen.getByRole('button', { name: 'Pair' }));
+    await screen.findByRole('region', { name: 'Recent' });
+    expect(screen.queryByRole('dialog', { name: 'Commands' })).toBeNull();
+  });
+});
+
 describe('one-time pairing links', () => {
   function Launched({ starting = false, paired = false }: { starting?: boolean; paired?: boolean }) {
     const controller = useMockController(paired ? 'list' : 'unpaired');

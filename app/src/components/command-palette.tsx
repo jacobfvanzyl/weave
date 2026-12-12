@@ -1,7 +1,9 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { type CommandId, type CommandSpec, COMMAND_GROUPS, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
+import { platform } from '@/app/platform';
+import { searchLink } from '@/app/search-link';
 import { primaryAction } from '@/app/work-actions';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
@@ -18,8 +20,13 @@ type Result = { id: string; group: string } & ({ command: CommandSpec } | { item
 const rows = (items: Destination[], group: string): Result[] => items.map((item) => ({ item, group, id: item.id }));
 
 /** Search here only touches the summaries this device already has. Full message search lives in a thread. */
-export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange(open: boolean): void }) {
-  const [query, setQuery] = useState('');
+export function CommandPalette({ open, onOpenChange, linkedQuery }: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  linkedQuery?: string;
+}) {
+  const [query, setQuery] = useState(linkedQuery ?? '');
+  const [copyResult, setCopyResult] = useState<{ link: string; message: string }>();
   const input = useRef<HTMLInputElement>(null);
   const [acting, setActing] = useState<string>();
   useLayoutEffect(() => { input.current?.focus(); }, [acting]);
@@ -29,7 +36,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const { words, selected } = useMemo(() => onlyCommands
     ? { words: searchTerms(query.replace(/^\s*>/, '')), selected: [] }
     : parseSearch(query), [query, onlyCommands]);
-  const matching: Result[] = selected.length ? [] : COMMAND_GROUPS
+  // A search from outside the app must never preselect a command, even before the
+  // first Host has connected. Typing a new query returns to normal search.
+  const linked = !!linkedQuery && query === linkedQuery;
+  const matching: Result[] = linked || selected.length ? [] : COMMAND_GROUPS
     .flatMap((group) => commands.filter((command) => command.group === group))
     .filter(({ title, group }) => words.every((word) => `${group} ${title}`.toLocaleLowerCase().includes(word)))
     .map((command) => ({ id: command.id, command, group: 'Commands' }));
@@ -59,6 +69,22 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     cursor.select(item.id);
     setActing(item.id);
   };
+  const link = searchLink(query);
+  const copySearch = async () => {
+    if (!link) return;
+    requestAnimationFrame(() => input.current?.focus());
+    try {
+      await platform().writeClipboard(link);
+      setCopyResult({ link, message: 'Search link copied' });
+    } catch {
+      setCopyResult({ link, message: 'Couldn’t copy the search link' });
+    }
+  };
+  useEffect(() => {
+    if (!copyResult) return;
+    const timer = setTimeout(() => setCopyResult(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [copyResult]);
   const apply = (filter?: WorkFilter) => {
     const terms = query.trim().split(/\s+/).filter(Boolean);
     const keep = terms.filter((word) => {
@@ -103,11 +129,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                     if (active) showActions(active);
                   } else cursor.input.onKeyDown(event);
                 }} onChange={(event) => { setQuery(event.target.value); cursor.reset(); }} />
-              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} />}
+              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} copy={link ? copySearch : undefined} />}
               <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={() => onOpenChange(false)} className='text-muted-foreground'>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
               </Button>
             </div>
+            {copyResult && copyResult.link === link && (
+              <p role='status' className='shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground'>{copyResult.message}</p>
+            )}
             <ul ref={list.ref} id={cursor.listId} hidden={!results.length} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
               {list.indexes.map((at, row) => {
                 const result = results[at];
@@ -154,7 +183,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             </ul>
             {!results.length && (
               <div className='min-h-0 overflow-auto px-3 py-7 text-center'>
-                <p role='status' className='text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : 'No matching work or commands.'}</p>
+                <p role='status' className='text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : linked ? 'No matching work.' : 'No matching work or commands.'}</p>
                 <div className='mt-3 flex flex-wrap items-center justify-center gap-2'>
                   <Button variant='outline' className='pointer-coarse:h-10' onClick={() => {
                     if (selected.length) apply();
@@ -164,7 +193,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                       input.current?.focus();
                     }
                   }}>{selected.length ? 'Clear filters' : 'Clear search'}</Button>
-                  {start && !onlyCommands && <Button className='pointer-coarse:h-10' onClick={() => run({ id: start.id, group: 'Commands', command: start })}>{start.title}</Button>}
+                  {start && !onlyCommands && !linked && <Button className='pointer-coarse:h-10' onClick={() => run({ id: start.id, group: 'Commands', command: start })}>{start.title}</Button>}
                 </div>
               </div>
             )}

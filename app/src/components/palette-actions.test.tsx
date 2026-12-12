@@ -24,6 +24,39 @@ function actions(query: string) {
 }
 
 beforeEach(() => localStorage.clear());
+
+describe('reusable searches', () => {
+  it('copies only the typed work search on request, retaining the query and selection', async () => {
+    const user = userEvent.setup();
+    const copy = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue(undefined);
+    render(<Workspace />);
+    const input = search('type:bot is:waiting');
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    const before = input.getAttribute('aria-activedescendant');
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    expect(copy).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy search link' }));
+    expect(copy).toHaveBeenCalledWith('weave://search?q=type%3Abot+is%3Awaiting');
+    expect(await screen.findByText('Search link copied')).toBeVisible();
+    expect(input).toHaveValue('type:bot is:waiting');
+    expect(input).toHaveAttribute('aria-activedescendant', before);
+    await waitFor(() => expect(input).toHaveFocus());
+    fireEvent.change(input, { target: { value: 'different' } });
+    expect(screen.queryByText('Search link copied')).toBeNull();
+  });
+
+  it('keeps a search available if copying fails', async () => {
+    const user = userEvent.setup();
+    vi.spyOn(platform(), 'writeClipboard').mockRejectedValue(new Error('unavailable'));
+    render(<Workspace />);
+    const input = search('is:running');
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy search link' }));
+    expect(await screen.findByText('Couldn’t copy the search link')).toBeVisible();
+    expect(input).toHaveValue('is:running');
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
