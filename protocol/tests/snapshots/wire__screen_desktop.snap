@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::default()), \"prompt\":\n    message(&ScreenPermissionsRequest { allow_prompt: true }), \"reply\":\n    round_trip(&ScreenPermissionsResponse\n    { screen_recording: true, accessibility: false }), \"bring\":\n    round_trip(&stream::ClientMessage::Bring { window: 4127, pid: 81_734 }),\n    \"returnWindow\":\n    round_trip(&stream::ClientMessage::ReturnWindow\n    { window: 4127, pid: 81_734 }), \"tile\":\n    round_trip(&stream::ClientMessage::Tile {}), \"cascade\":\n    round_trip(&stream::ClientMessage::Cascade {}), \"restore\":\n    round_trip(&stream::ClientMessage::Restore {}), \"keyboard\":\n    round_trip(&stream::Message::Keyboard { ready: true }), \"managed\":\n    round_trip(&stream::Message::Desktop\n    { windows: vec![4127], error: None }), \"acquired\":\n    round_trip(&stream::Message::Control { focused: true }), \"revoked\":\n    round_trip(&stream::Message::Control { focused: false }),\n})"
+expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::default()), \"prompt\":\n    message(&ScreenPermissionsRequest { allow_prompt: true }), \"reply\":\n    round_trip(&ScreenPermissionsResponse\n    { screen_recording: true, accessibility: false }), \"bring\":\n    round_trip(&stream::ClientMessage::Bring { window: 4127, pid: 81_734 }),\n    \"returnWindow\":\n    round_trip(&stream::ClientMessage::ReturnWindow\n    { window: 4127, pid: 81_734 }), \"tile\":\n    round_trip(&stream::ClientMessage::Tile {}), \"cascade\":\n    round_trip(&stream::ClientMessage::Cascade {}), \"restore\":\n    round_trip(&stream::ClientMessage::Restore {}), \"keyboard\":\n    round_trip(&stream::Message::Keyboard { ready: true }), \"managed\":\n    round_trip(&stream::Message::Desktop\n    { windows: vec![4127], can_open_apps: false, error: None }), \"launcher\":\n    round_trip(&stream::Message::Desktop\n    { windows: vec![], can_open_apps: true, error: None }), \"applications\":\n    round_trip(&stream::ClientMessage::Applications(stream::ApplicationsRequest\n    {})), \"choices\":\n    round_trip(&stream::Message::Applications\n    {\n        items:\n        vec![stream::Application\n        {\n            id: \"5b973829-aab8-471e-84ff-a702398fd3e8\".to_owned(), name:\n            \"Notes\".to_owned(), bundle_id: \"com.apple.Notes\".to_owned(),\n        }], error: None,\n    }), \"openApplication\":\n    round_trip(&stream::ClientMessage::OpenApplication(stream::OpenApplication\n    { id: \"5b973829-aab8-471e-84ff-a702398fd3e8\".to_owned(), })),\n    \"applicationOpened\":\n    round_trip(&stream::Message::ApplicationOpened\n    { id: \"5b973829-aab8-471e-84ff-a702398fd3e8\".to_owned(), error: None, }),\n    \"acquired\": round_trip(&stream::Message::Control { focused: true }),\n    \"revoked\": round_trip(&stream::Message::Control { focused: false }),\n})"
 ---
 {
   "permissions": {
@@ -48,6 +48,36 @@ expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::de
       "windows": [
         4127
       ]
+    }
+  },
+  "launcher": {
+    "desktop": {
+      "windows": [],
+      "canOpenApps": true
+    }
+  },
+  "applications": {
+    "applications": {}
+  },
+  "choices": {
+    "applications": {
+      "items": [
+        {
+          "id": "5b973829-aab8-471e-84ff-a702398fd3e8",
+          "name": "Notes",
+          "bundleId": "com.apple.Notes"
+        }
+      ]
+    }
+  },
+  "openApplication": {
+    "openApplication": {
+      "id": "5b973829-aab8-471e-84ff-a702398fd3e8"
+    }
+  },
+  "applicationOpened": {
+    "applicationOpened": {
+      "id": "5b973829-aab8-471e-84ff-a702398fd3e8"
     }
   },
   "acquired": {

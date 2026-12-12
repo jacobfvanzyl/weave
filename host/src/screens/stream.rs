@@ -229,6 +229,8 @@ fn message(capture: &Capture, stream: u64, text: &str) {
         }) => capture.resize(stream, bounded(ScreenSize { width, height }, scale)),
         Ok(ClientMessage::Keyframe {}) => capture.request_frames(stream),
         Ok(ClientMessage::Focus { focused }) => capture.focus(stream, focused),
+        Ok(ClientMessage::Applications(_)) => capture.applications(stream, None),
+        Ok(ClientMessage::OpenApplication(app)) => capture.applications(stream, Some(app.id)),
         Ok(
             command @ (ClientMessage::Bring { .. }
             | ClientMessage::ReturnWindow { .. }

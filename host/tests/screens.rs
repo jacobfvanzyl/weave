@@ -1628,6 +1628,240 @@ async fn viewing_without_accessibility_cannot_move_or_control_windows() {
     );
 }
 
+fn app_orders(log: &[String]) -> Vec<Value> {
+    log.iter()
+        .filter_map(|line| serde_json::from_str::<Value>(line.strip_prefix("stdin ")?).ok())
+        .filter(|order| {
+            matches!(
+                order["type"].as_str(),
+                Some("applications" | "openApplication" | "forgetApplications")
+            )
+        })
+        .collect()
+}
+
+async fn offered_app(socket: &mut Socket) -> Value {
+    send(socket, json!({"applications":{}})).await;
+    let reply = update(socket, "applications").await;
+    assert!(reply.get("viewer").is_none());
+    let app = &reply["items"][0];
+    assert_eq!(app["name"], "Notes");
+    assert_eq!(app["bundleId"], "com.example.Notes");
+    assert!(app["id"].is_string());
+    app["id"].clone()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desktop_applications_are_private_and_only_the_latest_list_can_launch_once() {
+    let world = World::new();
+    world.order(0, "apps");
+    let client = world.client().await;
+    let mut first = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    let (initial, _) = until_frame(&mut first).await;
+    assert!(initial.iter().any(|m| m["desktop"]["canOpenApps"] == true));
+    assert_eq!(input_states(&initial)[0]["available"], false);
+    send(&mut first, json!({"applications":{"viewer":123}})).await;
+    keyframe(&mut first).await;
+    assert!(app_orders(&world.log(0)).is_empty());
+    let old = offered_app(&mut first).await;
+    let mut second = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    let (joined, _) = until_frame(&mut second).await;
+    assert!(joined.iter().any(|m| m["desktop"]["canOpenApps"] == true));
+    assert!(joined.iter().all(|m| m.get("applications").is_none()));
+    let other = offered_app(&mut second).await;
+    let id = offered_app(&mut first).await;
+    assert_ne!(old, id);
+    assert_ne!(other, id);
+    for invalid in [
+        json!({"id":other}),
+        json!({"id":old}),
+        json!({"id":"../../Notes.app"}),
+        json!({"id":id,"viewer":1}),
+        json!({"id":id,"path":"/Applications/Notes.app"}),
+        json!({"id":id,"args":["ignored"]}),
+    ] {
+        send(&mut first, json!({"openApplication":invalid})).await;
+    }
+    keyframe(&mut first).await;
+    assert_eq!(app_orders(&world.log(0)).len(), 3);
+    let (other_updates, _) = until_frame(&mut second).await;
+    assert!(
+        other_updates
+            .iter()
+            .all(|m| m.get("applications").is_none())
+    );
+    let open = json!({"openApplication":{"id":id}});
+    send(&mut first, open.clone()).await;
+    send(&mut first, open.clone()).await;
+    assert_eq!(
+        update(&mut first, "applicationOpened").await,
+        json!({"id":id})
+    );
+    send(&mut first, open).await;
+    keyframe(&mut first).await;
+    // The managed window is shared. The list, selection and result are not.
+    let (other_updates, _) = until_frame(&mut second).await;
+    assert!(
+        other_updates
+            .iter()
+            .any(|m| m["desktop"]["windows"] == json!([1]))
+    );
+    assert!(
+        other_updates
+            .iter()
+            .all(|m| m.get("applications").is_none() && m.get("applicationOpened").is_none())
+    );
+    let sent = app_orders(&world.log(0));
+    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_ne!(sent[0]["viewer"], sent[1]["viewer"]);
+    assert_eq!(sent[0], sent[2]);
+    assert_eq!(
+        sent[3],
+        json!({"type":"openApplication","id":id,"viewer":sent[0]["viewer"]})
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desktop_applications_listing_keeps_control_but_opening_releases_it_before_launch() {
+    let world = World::new();
+    world.order(0, "apps");
+    world.order(0, "appfailure");
+    let client = world.client().await;
+    let mut viewer = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    until_frame(&mut viewer).await;
+    send(&mut viewer, json!({"bring":{"window":1,"pid":4001}})).await;
+    assert_eq!(update(&mut viewer, "input").await["available"], true);
+    send(&mut viewer, json!({"focus":{"focused":true}})).await;
+    assert_eq!(update(&mut viewer, "control").await["focused"], true);
+    let id = offered_app(&mut viewer).await;
+    send(&mut viewer, json!({"text":{"text":"still in control"}})).await;
+    send(&mut viewer, json!({"openApplication":{"id":id}})).await;
+    assert_eq!(update(&mut viewer, "control").await["focused"], false);
+    let result = update(&mut viewer, "applicationOpened").await;
+    assert_eq!(
+        result,
+        json!({"id":id,"error":"Notes did not open a window."})
+    );
+    let log = world.log(0);
+    assert_eq!(inputs(&log)[1]["text"], "still in control");
+    let blur = log
+        .iter()
+        .position(|line| line.contains("\"focused\":false"))
+        .expect("blur");
+    let launch = log
+        .iter()
+        .position(|line| line.contains("openApplication"))
+        .expect("launch");
+    assert!(blur < launch);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desktop_applications_require_a_ready_permitted_desktop_and_a_current_helper() {
+    let world = World::new();
+    let client = world.client().await;
+    for window in [1, 0] {
+        let mut viewer = world
+            .own_display(&world.ticket(&client, window).await, (800, 600), 2.0)
+            .await;
+        let (initial, _) = until_frame(&mut viewer).await;
+        assert!(
+            initial
+                .iter()
+                .all(|m| m["desktop"].get("canOpenApps").is_none())
+        );
+        send(&mut viewer, json!({"applications":{}})).await;
+        send(
+            &mut viewer,
+            json!({"openApplication":{"id":"a347cd4f-2e0d-4a01-b012-1234567890ab"}}),
+        )
+        .await;
+        keyframe(&mut viewer).await;
+        assert!(app_orders(&world.log(window)).is_empty());
+    }
+
+    let world = World::new();
+    world.order(0, "apps");
+    world.order(0, "noinput");
+    let client = world.client().await;
+    let mut viewer = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    until_frame(&mut viewer).await;
+    send(&mut viewer, json!({"applications":{}})).await;
+    keyframe(&mut viewer).await;
+    assert!(app_orders(&world.log(0)).is_empty());
+    world.withdraw(0, "noinput");
+    world.order(0, "ready");
+    assert_eq!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    let id = offered_app(&mut viewer).await;
+    world.order(0, "staleinput");
+    send(&mut viewer, json!({"resize":{"width":960,"height":640}})).await;
+    assert_ne!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    assert_eq!(update(&mut viewer, "display").await["width"], 960);
+    until_frame(&mut viewer).await;
+    assert_ne!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    send(&mut viewer, json!({"applications":{}})).await;
+    keyframe(&mut viewer).await;
+    world.order(0, "ready");
+    assert_eq!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    send(&mut viewer, json!({"openApplication":{"id":id}})).await;
+    keyframe(&mut viewer).await;
+    let sent = app_orders(&world.log(0));
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["type"], "forgetApplications");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn desktop_applications_cancel_pending_requests_on_restore_revocation_and_disconnect() {
+    let world = World::new();
+    world.order(0, "apps");
+    world.order(0, "badapps");
+    let client = world.client().await;
+    let mut viewer = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    until_frame(&mut viewer).await;
+    send(&mut viewer, json!({"applications":{}})).await;
+    let bad = update(&mut viewer, "applications").await;
+    assert_eq!(bad["items"], json!([]));
+    assert!(bad["error"].is_string());
+    world.withdraw(0, "badapps");
+    world.order(0, "pendingopen");
+    let id = offered_app(&mut viewer).await;
+    send(&mut viewer, json!({"openApplication":{"id":id}})).await;
+    send(&mut viewer, json!({"restore":{}})).await;
+    let cancelled = update(&mut viewer, "applicationOpened").await;
+    assert_eq!(cancelled["id"], id);
+    assert!(cancelled["error"].is_string());
+    assert_eq!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    world.order(0, "pendingapps");
+    send(&mut viewer, json!({"applications":{}})).await;
+    keyframe(&mut viewer).await;
+    world.order(0, "dropinput");
+    assert!(update(&mut viewer, "applications").await["error"].is_string());
+    assert_ne!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    world.order(0, "ready");
+    assert_eq!(update(&mut viewer, "desktop").await["canOpenApps"], true);
+    send(&mut viewer, json!({"applications":{}})).await;
+    keyframe(&mut viewer).await;
+    viewer.close(None).await.expect("disconnect");
+    let log = world.log_until(0, stopped).await;
+    let sent = app_orders(&log);
+    assert_eq!(
+        sent.iter()
+            .filter(|order| order["type"] == "forgetApplications")
+            .count(),
+        4
+    );
+    assert_eq!(sent.last().expect("forget")["type"], "forgetApplications");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn arranging_and_returning_one_window_never_acts_on_an_unmanaged_or_reused_id() {
     let world = World::new();

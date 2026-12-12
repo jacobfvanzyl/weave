@@ -1482,6 +1482,22 @@ export type ScreenStreamMessage =
   | {
       desktop: {
         windows: number[];
+        /**
+         * Only a live desktop whose helper advertises this can list and open apps.
+         */
+        canOpenApps?: boolean;
+        error?: string | null;
+      };
+    }
+  | {
+      applications: {
+        items: ScreenApplication[];
+        error?: string | null;
+      };
+    }
+  | {
+      applicationOpened: {
+        id: string;
         error?: string | null;
       };
     }
@@ -1565,6 +1581,12 @@ export type ScreenStreamClientMessage =
     }
   | {
       restore: {};
+    }
+  | {
+      applications: ScreenApplicationsRequest;
+    }
+  | {
+      openApplication: ScreenOpenApplication;
     }
   | {
       focus: {
@@ -10190,6 +10212,20 @@ export interface ScreenStreamOpened {
   codec: ScreenCodec;
 }
 /**
+ * An app the Mac offers to open on the Virtual Desktop. Only `id` selects it.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenApplication".
+ */
+export interface ScreenApplication {
+  /**
+   * A single-use UUID from this viewer's latest list.
+   */
+  id: string;
+  name: string;
+  bundleId: string;
+}
+/**
  * Where a window asked onto a display of its own is captured, as `weave-screen` says it.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10305,6 +10341,22 @@ export interface ScreenKey {
    */
   repeat?: boolean;
   modifiers?: ScreenModifier[];
+}
+/**
+ * Only the Host identifies the viewer. The client supplies no launch options.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenApplicationsRequest".
+ */
+export interface ScreenApplicationsRequest {}
+/**
+ * Select an app by its offered id, never by a client-supplied path or command.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenOpenApplication".
+ */
+export interface ScreenOpenApplication {
+  id: string;
 }
 
 /** Versions, the WebSocket's subprotocol and close codes, error codes, features and client tools. */

@@ -20,6 +20,8 @@
 //! the start and its `encode` command), so a window only the Mac's app shows costs no encoder. A helper that offers
 //! none, or says why not, or sends a FORMAT first, has its streams that asked sent frames instead.
 
+mod applications;
+
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -109,9 +111,9 @@ struct State {
     /// Only the helper's current resize generation can re-enable desktop input.
     generation: u32,
     /// A desktop's latest managed windows, without a transient command error.
-    desktop: Option<Utf8Bytes>,
-    /// An empty desktop has no target for control, even if Accessibility is allowed.
-    managed: bool,
+    desktop: Option<Vec<u32>>,
+    /// Independent of input. Even an empty desktop can offer to open an app.
+    can_open_apps: bool,
     /// Control is opt-in, exclusive to one live stream and lost on any loss of permission.
     available: bool,
     controller: Option<u64>,
@@ -144,12 +146,23 @@ struct State {
 
 struct Viewer {
     outbox: Arc<Outbox>,
+    applications: applications::Choices,
     /// It asked for surfaces in place of frames.
     surfaces: bool,
     fit: Fit,
     /// When it last opened or resized, by the capture's count, so the next most recent can take
     /// over the size when the last leaves.
     acted: u64,
+}
+
+impl State {
+    fn desktop_status(&self, error: Option<&str>) -> Option<Utf8Bytes> {
+        Some(text(&Message::Desktop {
+            windows: self.desktop.clone()?,
+            can_open_apps: self.can_open_apps,
+            error: error.map(str::to_owned),
+        }))
+    }
 }
 
 /// How a capture ended.
@@ -232,7 +245,7 @@ impl Capture {
                 desktop_display: None,
                 generation: 0,
                 desktop: None,
-                managed: false,
+                can_open_apps: false,
                 available: false,
                 controller: None,
                 selection: 0,
@@ -334,8 +347,8 @@ impl Capture {
             } else if let Some(Ok(offered)) = &state.surfaces {
                 outbox.text(offered.clone());
             }
-            if let Some(desktop) = &state.desktop {
-                outbox.text(desktop.clone());
+            if let Some(desktop) = state.desktop_status(None) {
+                outbox.text(desktop);
             }
             if let Some(input) = &state.input {
                 outbox.text(input.clone());
@@ -344,6 +357,7 @@ impl Capture {
                 stream,
                 Viewer {
                     outbox: Arc::clone(&outbox),
+                    applications: applications::Choices::default(),
                     surfaces,
                     fit,
                     acted: 0,
@@ -369,7 +383,11 @@ impl Capture {
         if state.controller == Some(stream) {
             self.blur(&mut state);
         }
-        state.streams.remove(&stream);
+        if let Some(viewer) = state.streams.remove(&stream)
+            && !viewer.applications.is_idle()
+        {
+            self.forget_applications(stream);
+        }
         if state.stopping || state.ended {
             return false;
         }
@@ -474,7 +492,9 @@ impl Capture {
     }
 
     fn controllable(&self, state: &State) -> bool {
-        self.ready(state) && state.available && (self.window_id != 0 || state.managed)
+        self.ready(state)
+            && state.available
+            && (self.window_id != 0 || state.desktop.as_ref().is_some_and(|ids| !ids.is_empty()))
     }
 
     fn availability(&self, state: &mut State, input: Input) {
@@ -493,6 +513,9 @@ impl Capture {
     }
 
     fn pause_desktop(&self, state: &mut State) {
+        if state.can_open_apps {
+            self.desktop_status(state, false, None);
+        }
         if state.available {
             self.availability(
                 state,
@@ -501,6 +524,19 @@ impl Capture {
                     reason: Some("The virtual desktop is resizing.".to_owned()),
                 },
             );
+        }
+    }
+
+    /// New viewers receive the shared status, never another viewer's app list or error.
+    fn desktop_status(&self, state: &mut State, can_open_apps: bool, error: Option<&str>) {
+        if state.can_open_apps && !can_open_apps {
+            self.cancel_applications(state, false);
+        }
+        state.can_open_apps = can_open_apps;
+        if let Some(update) = state.desktop_status(error) {
+            for viewer in state.streams.values() {
+                viewer.outbox.text(update.clone());
+            }
         }
     }
 
@@ -542,6 +578,7 @@ impl Capture {
     /// Moving a window is a separate action: an empty desktop has no input target.
     /// The helper rechecks ownership and Accessibility at the point of the move.
     pub(crate) fn desktop(&self, stream: u64, command: ClientMessage) {
+        let restoring = matches!(command, ClientMessage::Restore {});
         let line = match command {
             ClientMessage::Bring { window, pid } if window > 0 && pid > 0 => {
                 json!({"type":"bring", "window":window, "pid":pid})
@@ -557,6 +594,10 @@ impl Capture {
         let mut state = lock(&self.state);
         if self.window_id != 0 || !self.ready(&state) || !state.streams.contains_key(&stream) {
             return;
+        }
+        if restoring {
+            // An unfinished launch must not bring a new window just after Restore.
+            self.cancel_applications(&mut state, true);
         }
         self.release(&mut state);
         self.send(line);
@@ -818,27 +859,17 @@ impl Capture {
                 if !self.ready(&state) || windows.contains(&0) {
                     return;
                 }
-                state.managed = !windows.is_empty();
-                let snapshot = text(&Message::Desktop {
-                    windows: windows.clone(),
-                    error: None,
-                });
-                if state.desktop.as_ref() != Some(&snapshot) {
+                if state.desktop.as_ref() != Some(&windows) {
                     // A managed window may also have disappeared on the Mac.
                     self.release(&mut state);
                 }
-                state.desktop = Some(snapshot.clone());
-                let update = match event["error"].as_str() {
-                    Some(error) => text(&Message::Desktop {
-                        windows,
-                        error: Some(error.to_owned()),
-                    }),
-                    None => snapshot,
-                };
-                for viewer in state.streams.values() {
-                    viewer.outbox.text(update.clone());
-                }
+                state.desktop = Some(windows);
+                let can_open_apps = event["canOpenApps"] == true
+                    && event.get("generation").map_or(Some(0), Value::as_u64)
+                        == Some(u64::from(state.generation));
+                self.desktop_status(&mut state, can_open_apps, event["error"].as_str());
             }
+            Some("applications" | "applicationOpened") => self.application_reply(&event),
             Some("surfaces") => {
                 let mut state = lock(&self.state);
                 if !self.ready(&state) {

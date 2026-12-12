@@ -16,7 +16,8 @@
 //! - Stdout is frames of a big-endian u32 id, a kind byte, a big-endian u32 length and a payload.
 //!   For a capture's id: `0x01` FORMAT (JSON `{codec, width, height, description}`), `0x02` FRAME
 //!   (flags, a big-endian u64 timestamp in microseconds, the access unit), `0x03` EVENT (JSON
-//!   `{"type": "window" | "closed" | "error" | "display" | "desktop" | "surfaces" | "input", …}`) and `0x04`
+//!   `{"type": "window" | "closed" | "error" | "display" | "desktop" | "applications" |
+//!   "applicationOpened" | "surfaces" | "input" | "keyboard", …}`) and `0x04`
 //!   END (JSON `{code}`: 0 done, 1 failed, 2 a start that didn't parse, 3 Screen Recording not
 //!   granted, 4 no such window), after which nothing comes for that id. For a request's id: `0x05`
 //!   REPLY, JSON.
@@ -39,8 +40,12 @@
 //! - Window 0 requires a dedicated virtual display. Its nonzero identity must stay fixed. Never
 //!   fall back to capturing another display. Each viewer can ask to `bring` a window by id
 //!   and pid, `returnWindow` by the same pair, `tile`, `cascade` or `restore` the managed
-//!   windows. A `desktop` EVENT updates their ids. Replay only
-//!   those ids to new viewers, without the transient error from a failed command.
+//!   windows. A `desktop` EVENT updates their ids and optional `canOpenApps` for the
+//!   current resize `generation`. Replay this state without transient command errors.
+//! - A ready desktop can list `applications` and `openApplication` by an offered id.
+//!   The Host adds the stream's `viewer` id to both commands. Route `applications`
+//!   and `applicationOpened` EVENTs only to that viewer. `forgetApplications` cancels
+//!   the viewer's pending request and discards its choices in the helper.
 //! - Input ([`input`]): lines `{"type": "pointer", action, x, y, button, clicks?, modifiers}`,
 //!   `{"type": "scroll", x, y, dx, dy, phase?, modifiers}`, `{"type": "key", action, code,
 //!   repeat, modifiers}`, `{"type": "text", text}` and `{"type": "focus", focused}`, with

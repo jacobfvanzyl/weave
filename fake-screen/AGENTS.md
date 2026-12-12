@@ -40,6 +40,12 @@ of its own, its frames after the capture's id and an END when it's over, and a R
 - `0.staleinput` reports the previous generation as ready after a desktop resize. `0.ready`
   reports availability for the current generation. `0.geometry` sends a display geometry
   change from the Mac without any client resizing first.
+- `0.apps` enables the optional desktop app picker. The fake offers a synthetic Notes id
+  per viewer and listing. Opening it once adds window 1. No app runs. Without this file
+  the fake behaves like a helper predating the picker. `0.badapps` sends an invalid name,
+  `0.pendingapps` withholds the list, `0.pendingopen` withholds a launch result,
+  and `0.appfailure` reports a failed open.
+  `0.dropinput` withdraws the capability and `0.ready` reports it again if permitted.
 - It says whether input reaches the window in an `input` event after the `window` event (and the
   `surfaces` event, if any): `{"available": true}`, or with a file `<window>.noinput`, `false` and a
   reason. Empty desktops also report unavailable. A file `<window>.dropinput` revokes

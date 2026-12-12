@@ -3110,7 +3110,24 @@ fn screens() {
             "cascade": round_trip(&stream::ClientMessage::Cascade {}),
             "restore": round_trip(&stream::ClientMessage::Restore {}),
             "keyboard": round_trip(&stream::Message::Keyboard { ready: true }),
-            "managed": round_trip(&stream::Message::Desktop { windows: vec![4127], error: None }),
+            "managed": round_trip(&stream::Message::Desktop { windows: vec![4127], can_open_apps: false, error: None }),
+            "launcher": round_trip(&stream::Message::Desktop { windows: vec![], can_open_apps: true, error: None }),
+            "applications": round_trip(&stream::ClientMessage::Applications(stream::ApplicationsRequest {})),
+            "choices": round_trip(&stream::Message::Applications {
+                items: vec![stream::Application {
+                    id: "5b973829-aab8-471e-84ff-a702398fd3e8".to_owned(),
+                    name: "Notes".to_owned(),
+                    bundle_id: "com.apple.Notes".to_owned(),
+                }],
+                error: None,
+            }),
+            "openApplication": round_trip(&stream::ClientMessage::OpenApplication(stream::OpenApplication {
+                id: "5b973829-aab8-471e-84ff-a702398fd3e8".to_owned(),
+            })),
+            "applicationOpened": round_trip(&stream::Message::ApplicationOpened {
+                id: "5b973829-aab8-471e-84ff-a702398fd3e8".to_owned(),
+                error: None,
+            }),
             "acquired": round_trip(&stream::Message::Control { focused: true }),
             "revoked": round_trip(&stream::Message::Control { focused: false }),
         })

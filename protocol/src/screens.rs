@@ -262,6 +262,21 @@ pub mod stream {
         /// The windows managed on the dedicated desktop. A command failure is sent once.
         Desktop {
             windows: Vec<u32>,
+            /// Only a live desktop whose helper advertises this can list and open apps.
+            #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+            can_open_apps: bool,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            error: Option<String>,
+        },
+        /// Private to the viewer that requested this list. Replaces its previous list.
+        Applications {
+            items: Vec<Application>,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            error: Option<String>,
+        },
+        /// The result of this viewer's request to open one listed app.
+        ApplicationOpened {
+            id: String,
             #[serde(default, skip_serializing_if = "Option::is_none")]
             error: Option<String>,
         },
@@ -290,6 +305,34 @@ pub mod stream {
         /// capture and when that changes, and the latest to a stream that joins. Input sent while
         /// it doesn't is dropped; the stream goes on.
         Input(Input),
+    }
+
+    /// An app the Mac offers to open on the Virtual Desktop. Only `id` selects it.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "schema", schemars(rename = "ScreenApplication"))]
+    #[serde(rename_all = "camelCase")]
+    pub struct Application {
+        /// A single-use UUID from this viewer's latest list.
+        pub id: String,
+        pub name: String,
+        pub bundle_id: String,
+    }
+
+    /// Only the Host identifies the viewer. The client supplies no launch options.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "schema", schemars(rename = "ScreenApplicationsRequest"))]
+    #[serde(deny_unknown_fields)]
+    pub struct ApplicationsRequest {}
+
+    /// Select an app by its offered id, never by a client-supplied path or command.
+    #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+    #[cfg_attr(feature = "schema", schemars(rename = "ScreenOpenApplication"))]
+    #[serde(deny_unknown_fields)]
+    pub struct OpenApplication {
+        pub id: String,
     }
 
     /// Whether a window takes input, as `weave-screen` says it.
@@ -379,6 +422,10 @@ pub mod stream {
         Cascade {},
         /// Return all managed windows to their original displays.
         Restore {},
+        /// Request a private list of apps on this Virtual Desktop.
+        Applications(ApplicationsRequest),
+        /// Open one of the apps offered on this stream.
+        OpenApplication(OpenApplication),
         /// Explicitly opt this stream in or out of control. A stream starts view-only.
         Focus { focused: bool },
     }

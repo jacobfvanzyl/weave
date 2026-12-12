@@ -28,6 +28,8 @@ pub(crate) fn line(message: &ClientMessage) -> Option<Value> {
     match message {
         ClientMessage::Resize { .. }
         | ClientMessage::Keyframe {}
+        | ClientMessage::Applications(_)
+        | ClientMessage::OpenApplication(_)
         | ClientMessage::Bring { .. }
         | ClientMessage::ReturnWindow { .. }
         | ClientMessage::Tile {}

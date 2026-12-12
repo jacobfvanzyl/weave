@@ -239,6 +239,8 @@ fn start(id: u32, order: &Value, dir: Option<PathBuf>, told: mpsc::Receiver<Opti
         codec: order["codec"].as_str().unwrap_or("hevc").to_owned(),
         next: 0,
         managed: Vec::new(),
+        choices: HashMap::new(),
+        listing: 0,
         generation: 0,
         display: own_display.then_some(scale),
         surfaces,
@@ -258,6 +260,9 @@ struct Capture {
     id: u32,
     window: u32,
     managed: Vec<u32>,
+    /// One synthetic app per viewer. Tests opt into the launcher with `0.apps`.
+    choices: HashMap<u64, String>,
+    listing: u64,
     generation: u64,
     log: Option<PathBuf>,
     codec: String,
@@ -327,6 +332,11 @@ impl Capture {
                     self.note(&format!("stdin {line}"));
                     let order: Value = serde_json::from_str(&line).unwrap_or_default();
                     let answered = match order["type"].as_str() {
+                        Some("applications" | "openApplication" | "forgetApplications")
+                            if self.window == 0 && self.order_given("apps") =>
+                        {
+                            self.application(&order)
+                        }
                         Some("pointer") if self.window == 0 && order["action"] == "down" => {
                             // The centre of the fake desktop holds a managed window.
                             let ready = !self.managed.is_empty()
@@ -400,9 +410,16 @@ impl Capture {
                                     || (self.format(width, height) && self.frame(true, 16)))
                                 && (self.window != 0
                                     || if self.order_given("staleinput") {
+                                        if self.order_given("apps") {
+                                            self.event(
+                                                json!({"type":"desktop", "windows":self.managed,
+                                                "canOpenApps":true, "generation":previous}),
+                                            );
+                                        }
                                         self.event(json!({"type":"input", "available":true, "generation":previous}))
                                     } else {
-                                        self.input()
+                                        (!self.order_given("apps") || self.desktop(None))
+                                            && self.input()
                                     })
                         }
                         Some("stop") if self.window != STUBBORN => return self.linger(),
@@ -510,10 +527,59 @@ impl Capture {
 
     fn desktop(&mut self, error: Option<&str>) -> bool {
         let mut message = json!({"type":"desktop", "windows": self.managed});
+        if self.order_given("apps") {
+            message["canOpenApps"] = json!(self.can_control());
+            message["generation"] = json!(self.generation);
+        }
         if let Some(error) = error {
             message["error"] = json!(error);
         }
         self.event(message)
+    }
+
+    fn application(&mut self, order: &Value) -> bool {
+        let Some(viewer) = order["viewer"].as_u64().filter(|id| *id > 0) else {
+            return true;
+        };
+        let old = self.choices.remove(&viewer);
+        match order["type"].as_str() {
+            Some("applications") => {
+                self.listing += 1;
+                let id = format!("{:08x}-1234-4abc-8def-{:012x}", self.id, self.listing);
+                self.choices.insert(viewer, id.clone());
+                if self.order_given("pendingapps") {
+                    return true;
+                }
+                let name = if self.order_given("badapps") {
+                    "Bad\nname"
+                } else {
+                    "Notes"
+                };
+                self.event(json!({"type":"applications","viewer":viewer,
+                    "items":[{"id":id, "name":name, "bundleId":"com.example.Notes"}]}))
+            }
+            Some("openApplication") => {
+                let id = &order["id"];
+                if old.is_none() || old.as_deref() != id.as_str() || !self.can_control() {
+                    return self.event(json!({"type":"applicationOpened","viewer":viewer,
+                        "id":id,"error":"Refresh the app list."}));
+                }
+                if self.order_given("pendingopen") {
+                    return true;
+                }
+                if self.order_given("appfailure") {
+                    return self.event(json!({"type":"applicationOpened","viewer":viewer,
+                        "id":id,"error":"Notes did not open a window."}));
+                }
+                if !self.managed.contains(&1) {
+                    self.managed.push(1);
+                }
+                self.desktop(None)
+                    && self.input()
+                    && self.event(json!({"type":"applicationOpened","viewer":viewer,"id":id}))
+            }
+            _ => true,
+        }
     }
 
     fn can_control(&self) -> bool {
@@ -556,6 +622,9 @@ impl Capture {
     fn ordered(&mut self) -> Option<u8> {
         let dir = self.log.as_deref().and_then(Path::parent)?;
         if std::fs::remove_file(dir.join(format!("{}.ready", self.window))).is_ok() {
+            if self.window == 0 && self.order_given("apps") {
+                self.desktop(None);
+            }
             self.input();
             return None;
         }
@@ -571,6 +640,9 @@ impl Capture {
             return None;
         }
         if std::fs::remove_file(dir.join(format!("{}.dropinput", self.window))).is_ok() {
+            if self.window == 0 && self.order_given("apps") {
+                self.event(json!({"type":"desktop","windows":self.managed,"canOpenApps":false,"generation":self.generation}));
+            }
             self.event(json!({"type":"input", "available":false, "generation":self.generation, "reason":"Access was lost."}));
             return None;
         }

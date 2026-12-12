@@ -15444,6 +15444,10 @@ expression: schema()
                     "minimum": 0
                   }
                 },
+                "canOpenApps": {
+                  "description": "Only a live desktop whose helper advertises this can list and open apps.",
+                  "type": "boolean"
+                },
                 "error": {
                   "type": [
                     "string",
@@ -15461,6 +15465,63 @@ expression: schema()
           ],
           "additionalProperties": false,
           "description": "The windows managed on the dedicated desktop. A command failure is sent once."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "applications": {
+              "type": "object",
+              "properties": {
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/ScreenApplication"
+                  }
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "items"
+              ]
+            }
+          },
+          "required": [
+            "applications"
+          ],
+          "additionalProperties": false,
+          "description": "Private to the viewer that requested this list. Replaces its previous list."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "applicationOpened": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id"
+              ]
+            }
+          },
+          "required": [
+            "applicationOpened"
+          ],
+          "additionalProperties": false,
+          "description": "The result of this viewer's request to open one listed app."
         },
         {
           "type": "object",
@@ -15587,6 +15648,27 @@ expression: schema()
         }
       ],
       "description": "The Host's later text frames."
+    },
+    "ScreenApplication": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "A single-use UUID from this viewer's latest list."
+        },
+        "name": {
+          "type": "string"
+        },
+        "bundleId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "bundleId"
+      ],
+      "description": "An app the Mac offers to open on the Virtual Desktop. Only `id` selects it."
     },
     "ScreenDisplay": {
       "type": "object",
@@ -15894,6 +15976,32 @@ expression: schema()
         {
           "type": "object",
           "properties": {
+            "applications": {
+              "$ref": "#/$defs/ScreenApplicationsRequest"
+            }
+          },
+          "required": [
+            "applications"
+          ],
+          "additionalProperties": false,
+          "description": "Request a private list of apps on this Virtual Desktop."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "openApplication": {
+              "$ref": "#/$defs/ScreenOpenApplication"
+            }
+          },
+          "required": [
+            "openApplication"
+          ],
+          "additionalProperties": false,
+          "description": "Open one of the apps offered on this stream."
+        },
+        {
+          "type": "object",
+          "properties": {
             "focus": {
               "type": "object",
               "properties": {
@@ -16084,6 +16192,24 @@ expression: schema()
           "description": "Down, then up."
         }
       ]
+    },
+    "ScreenApplicationsRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Only the Host identifies the viewer. The client supplies no launch options."
+    },
+    "ScreenOpenApplication": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "description": "Select an app by its offered id, never by a client-supplied path or command."
     }
   }
 }

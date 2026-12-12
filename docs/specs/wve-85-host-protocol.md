@@ -2203,9 +2203,11 @@ Text frames from the Host:
   viewer requested a separate display.
 * `{"surfaces": {"service"}}`: where the window's surfaces are taken, only for a stream that asked
   for them (below);
-* `{"desktop": {"windows": number[], "error"?: string}}` lists the ids of windows the helper
-  manages on the Virtual Desktop. Joining viewers receive the latest ids. Only current viewers
-  receive an error from a move or restore command.
+* `{"desktop": {"windows": number[], "canOpenApps"?: boolean, "error"?: string}}` lists the
+  windows the helper manages on the Virtual Desktop and whether it can open apps. Joining
+  viewers receive the latest status. Only current viewers receive move or restore errors.
+* `applications` and `applicationOpened` are private replies to the requesting desktop viewer
+  (see [Opening an app](#opening-an-app)). Neither is replayed.
 * `{"input": {"available", "reason"?}}` reports whether the helper can deliver [input](#input).
 * `{"control": {"focused": boolean}}` tells this viewer whether its own request for control
   succeeded, or that it has lost control. The Host never replays it to a new viewer.
@@ -2285,6 +2287,32 @@ The Host requires the helper to confirm a nonzero dedicated display id before al
 frames or surfaces. The id must stay the same after a resize. Failure, lock, mirroring or
 loss of that display ends capture. The helper never substitutes the physical desktop. The last
 viewer leaving returns the windows and releases the display.
+
+### Opening an app
+
+Offer **Open an app** only while a live Virtual Desktop reports `canOpenApps: true`.
+An older Host or helper omits this flag. A desktop must have a verified picture and
+permission to move windows before offering apps. An empty desktop can offer apps even
+though it has no target for keyboard input. A window stream cannot open apps.
+
+1. On the person's request, send `{"applications":{}}` on that stream. Listing leaves
+   control alone. The reply is `{"applications":{"items":[{"id","name","bundleId"}],"error"?:string}}`.
+   A list contains at most 256 entries. Each name and bundle id is nonempty, contains no
+   control characters and takes at most 256 UTF-8 bytes. A failed listing returns an empty
+   list and an explanation.
+2. After the person chooses an app, send `{"openApplication":{"id":"…"}}`. The helper
+   issues a unique lowercase, hyphenated UUIDv4 for each choice. Only the latest list
+   on this stream is valid, for up to 60 seconds. Neither request accepts a path, arguments
+   or a viewer id. A choice spends the entire list before the Host releases control and
+   asks the helper to open the app. The result is `{"applicationOpened":{"id":"…","error"?:string}}`.
+   Other viewers see changes to the managed windows through `desktop` as usual.
+
+Keep one request outstanding per viewer. Refreshing the list replaces all choices.
+After a lost reply the viewer may explicitly refresh, never automatically retry a launch.
+An app may already be running even if moving its window failed. Restore cancels pending
+requests. Resizing the desktop, losing permission or disconnecting also invalidates the list.
+The Host ignores stale, malformed and other viewers' selections. Do not save choices in
+the Session layout or reuse them on reconnect.
 
 ### Input
 
