@@ -497,6 +497,37 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createThread).not.toHaveBeenCalled();
   });
 
+  it('shows a verifiable local base and an upgrade hint on a Host without branch lookup', async () => {
+    const calls = actions();
+    const listWorktrees = async () => ({ ...listing(), defaultBranch: 'remote-only' });
+    const { user } = await open({ ...calls, listWorktrees, listWorktreeBases: undefined }, { newWorktree: true });
+    expect(button('Start from')).toHaveTextContent('mainLocal');
+    expect(screen.getByText(/Update Weave on mac to search branches/)).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    await user.click(start());
+    const input = calls.createWorktree.mock.calls[0][0];
+    expect(input.base).toBe('refs/heads/main');
+    expect(input).not.toHaveProperty('startFromOrigin');
+  });
+
+  it('requires a new choice when the initially displayed Local checkout changed before Start', async () => {
+    const calls = actions();
+    const switched = listing();
+    switched.worktrees[0].branch = 'unrelated';
+    const listWorktrees = vi.fn<AppActions['listWorktrees']>().mockResolvedValueOnce(listing()).mockResolvedValue(switched);
+    const { user } = await open({ ...calls, listWorktrees });
+    expect(button('Worktree')).toHaveTextContent('main');
+    await user.click(button('Start'));
+    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createWorktree).not.toHaveBeenCalled();
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Choose a worktree again/);
+    expect(button('Start')).toBeDisabled();
+    await user.click(button('Worktree'));
+    await user.click(screen.getByRole('option', { name: /unrelated/ }));
+    await user.click(button('Start'));
+    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: project }));
+  });
+
   it('supports a directly entered commit even when the Host cannot search branches', async () => {
     const calls = actions();
     const { user } = await open({ ...calls, listWorktreeBases: undefined }, { newWorktree: true });

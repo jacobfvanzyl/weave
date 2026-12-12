@@ -27,7 +27,11 @@ describe('Git worktree choices', () => {
   });
 
   it('uses the advertised default, falling back to the primary branch or HEAD', () => {
-    expect(initialBase({ ...project, defaultBranch: 'trunk' })).toEqual({ name: 'trunk' });
+    const trunk = { ...project, defaultBranch: 'trunk' };
+    expect(initialBase(trunk, { hasOrigin: true, branches: [{ name: 'trunk', head: '1234567' }] })).toEqual({ name: 'trunk' });
+    expect(initialBase(trunk, { hasOrigin: true, branches: [{ name: 'trunk', head: '1234567', remote: 'origin' }] }))
+      .toEqual({ name: 'trunk', remote: 'origin' });
+    expect(initialBase(trunk)).toEqual({ name: 'main' });
     expect(initialBase(project)).toEqual({ name: 'main' });
     expect(initialBase({ repo: project.repo, worktrees: [] })).toEqual({ name: 'HEAD', revision: true });
   });

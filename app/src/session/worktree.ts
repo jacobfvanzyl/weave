@@ -30,14 +30,15 @@ export const inside = (repository: RepositoryListing, cwd: string) =>
 export type Base = Pick<BranchRef, 'name' | 'remote'> & { revision?: boolean };
 
 /** The Host lists both copies of its preferred default first. A clone can have only
- * the remote-tracking copy, or a stale remote HEAD that no longer names any ref. */
+ * the remote-tracking copy, or a stale remote HEAD that no longer names any ref.
+ * An older Host only knows the name. Prefer a verified checkout to inventing a local ref. */
 export function initialBase(repository: RepositoryListing, page?: WorktreeBases): Base {
   const primary = repository.worktrees.find((tree) => tree.primary);
   const name = repository.defaultBranch;
   if (name) {
-    if (!page || page.branches.some((ref) => ref.name === name && !ref.remote)
+    if (page?.branches.some((ref) => ref.name === name && !ref.remote)
       || repository.worktrees.some((tree) => tree.branch === name)) return { name };
-    const cached = page.branches.find((ref) => ref.name === name && (!page.hasOrigin || ref.remote === 'origin'));
+    const cached = page?.branches.find((ref) => ref.name === name && (!page.hasOrigin || ref.remote === 'origin'));
     if (cached) return { name, remote: cached.remote };
   }
   return primary?.branch ? { name: primary.branch } : { name: 'HEAD', revision: true };

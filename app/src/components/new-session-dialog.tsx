@@ -124,6 +124,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     // Choices reset only when the dialog opens for a new target, not as the lists change.
   }, [target, dispatcher]);
 
+  const listBases = host?.canListBases ? actions.listWorktreeBases : undefined;
   const worktree = useWorktreeChoice({
     actions,
     on: target !== undefined && view !== 'projects',
@@ -131,7 +132,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     cwd,
     canWorktree: Boolean(online && host?.canWorktree),
     immediate: Boolean(project || host?.canBrowse),
-    canListBases: Boolean(host?.canListBases),
+    list: listBases,
     preferNew: target?.newWorktree,
     localBase: target?.hostId === hostId && (target.projectId ? target.projectId === projectId : target.directory === cwd) ? target.localBase : undefined,
   });
@@ -285,7 +286,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
             repository={repository}
             selected={worktree.existingBranch ? undefined : chosen?.path}
             hostId={hostId}
-            list={host?.canListBases ? actions.listWorktreeBases : undefined}
+            list={listBases}
             onCheckout={(branch) => { worktree.checkout(branch); setError(undefined); setView('form'); }}
             onChoose={(path) => {
               worktree.choose(path);
@@ -296,7 +297,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
           />
         )}
         {view === 'base' && repository && (
-          <WorktreeBasePicker worktree={worktree} hostId={hostId} list={host?.canListBases ? actions.listWorktreeBases : undefined}
+          <WorktreeBasePicker worktree={worktree} hostId={hostId} list={listBases}
             onBack={() => setView('form')} />
         )}
         <form aria-label='New Session' className={cn('flex min-h-0 min-w-0 flex-col', !form && 'hidden')} onSubmit={create}>
@@ -374,7 +375,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
                       )}
                 </div>
               )}
-              <WorktreeFields worktree={worktree} open={setView} />
+              <WorktreeFields worktree={worktree} open={setView} limitedHost={!listBases ? host?.name : undefined} />
               {missingRepo && <p role='alert' className='text-warning'>Choose a Git repository on a Host that supports worktrees.</p>}
               <div className='grid gap-1.5'>
                 <Label htmlFor='new-session-start'>Start with</Label>

@@ -25,8 +25,9 @@ function Failed({ text, retry }: { text: string; retry(): void }) {
 }
 
 /** Choosing a base, editing a name and switching modes are all draft operations. */
-export function WorktreeFields({ worktree: w, open }: {
+export function WorktreeFields({ worktree: w, open, limitedHost }: {
   worktree: WorktreeChoice;
+  limitedHost?: string;
   open(view: 'base' | 'worktree'): void;
 }) {
   const { repository, chosen, base, existingBranch } = w;
@@ -71,6 +72,11 @@ export function WorktreeFields({ worktree: w, open }: {
                 <span className='ml-auto shrink-0 text-xs text-muted-foreground'>{source}</span>
               </PickerField>
               {w.missingOrigin && <p role='alert' className='text-destructive'>Origin is unavailable. Choose a local or cached base.</p>}
+              {limitedHost && !w.missingOrigin && (
+                <p className='text-xs/relaxed wrap-anywhere text-muted-foreground'>
+                  Using local commits. Update Weave on {limitedHost} to search branches and fetch from origin.
+                </p>
+              )}
               {dirtyBase && <p className='text-xs text-muted-foreground'>Uncommitted changes stay in the original checkout.</p>}
               {w.canFetch && (
                 <Label className='flex min-h-6 cursor-pointer items-center gap-2 font-normal text-muted-foreground pointer-coarse:min-h-10'>

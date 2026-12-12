@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppActions, NewCheckout, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
 import { type Base, automaticBranch, baseRequest, branchProblem, initialBase, inside, worktreeSettings } from '@/session/worktree';
 
-type Actions = Pick<AppActions, 'listWorktrees' | 'listWorktreeBases' | 'createWorktree'>;
+type Actions = Pick<AppActions, 'listWorktrees' | 'createWorktree'>;
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 /** A branch can advance normally. A detached checkout is identified by the exact commit. */
@@ -43,13 +43,13 @@ function useRepository(actions: Actions, hostId: string, cwd: string, enabled: b
 }
 
 /** Resolve the checkout only on Start. A second attempt after agent launch failure reuses it. */
-export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canListBases, immediate, preferNew, localBase }: {
+export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, list, immediate, preferNew, localBase }: {
   actions: Actions;
   on: boolean;
   hostId: string;
   cwd: string;
   canWorktree: boolean;
-  canListBases: boolean;
+  list?: AppActions['listWorktreeBases'];
   immediate: boolean;
   preferNew?: boolean;
   localBase?: string;
@@ -86,7 +86,6 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
 
   const making = Boolean(repository && (newTree ?? preferences.useWorktree));
   const requiresRepository = Boolean(preferNew || newTree || place || existingBranch || selectedBase || branch || firstPage);
-  const list = canListBases && actions.listWorktreeBases;
   const loaded = firstPage?.lookup === info.lookup ? firstPage : undefined;
   useEffect(() => {
     if (!repository || !making || !list || loaded) return;
@@ -165,16 +164,20 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
       if (!canStart) throw new Error('Check the selected worktree before starting.');
       if (!repository) return directory;
       if (!making && !existingBranch) {
-        if (!place) return directory;
-        // A person or hook may have switched or removed this checkout
-        // since it was picked, including between a failed launch and Retry.
+        // Recheck the checkout shown on the form, even if the person accepted the
+        // preselected one. A branch can change while the form is open or before Retry.
+        const expected = place ?? (here && { ...here, repo: repository.repo });
+        if (!expected) return directory;
         const latest = await actions.listWorktrees({ hostId, path: cwd });
         if (!active()) return;
         if (!info.isCurrent()) throw new Error('The Host connection changed. Check the selected worktree and try again.');
         info.replace(latest);
-        if (latest?.repo !== place.repo || !latest.worktrees.some((tree) => sameCheckout(tree, place))) return;
+        if (latest?.repo !== expected.repo || !latest.worktrees.some((tree) => sameCheckout(tree, expected))) {
+          setPlace(expected);
+          return;
+        }
         // Preserve a subdirectory only if it still belongs to this checkout.
-        return place.path === inside(latest, cwd)?.path ? cwd : place.path;
+        return expected.path === inside(latest, cwd)?.path ? cwd : expected.path;
       }
       const input: NewCheckout = { hostId, repo: repository.repo, branch: making ? name : existingBranch! };
       if (making && base) {
