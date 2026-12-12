@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } f
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, FilterHorizontalIcon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon, Home01Icon, LaptopIcon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostStatus, HostSummary, ProjectSummary, SessionSummary, ThreadActivity } from '@/app/app-controller';
-import { keysLabel, runCommand } from '@/app/commands';
+import { type CommandId, keysLabel, runCommand } from '@/app/commands';
 import { useWorkspace } from '@/app/workspace';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { dragsWindow, platform } from '@/app/platform';
@@ -29,6 +29,7 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarSeparator,
+  useSidebar,
 } from '@/components/ui/sidebar';
 import { cn } from '@/lib/utils';
 import type { AddProjectTarget } from '@/components/add-project-dialog';
@@ -311,6 +312,13 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
   const filterInput = useRef<HTMLInputElement>(null);
   const phone = usePhoneLayout();
   const { waiting, pinned } = useWorkspace();
+  const { isMobile, setOpenMobile } = useSidebar();
+  function navigate(id: CommandId) {
+    // A narrow tablet presents the sidebar as a modal sheet. Move focus to the
+    // destination, so the sheet cannot keep the workspace covered after navigation.
+    if (isMobile) setOpenMobile(false);
+    runCommand(id);
+  }
   const filterButton = useRef<HTMLButtonElement>(null);
   const showFilter = (show: boolean) => {
     setFiltering(show);
@@ -387,7 +395,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           <>
             <span className='ml-1 min-w-0 truncate text-lg font-semibold tracking-tight'>Weave</span>
             {waiting.length > 0 && (
-              <Button variant='ghost' size='lg' className='h-10 gap-1.5 rounded-lg px-1.5 text-warning' onClick={() => runCommand('work.waiting')}>
+              <Button variant='ghost' size='lg' className='h-10 gap-1.5 rounded-lg px-1.5 text-warning' onClick={() => navigate('work.waiting')}>
                 <span className='size-1.5 rounded-full bg-warning' />{waiting.length} waiting
               </Button>
             )}
@@ -395,13 +403,13 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         ) : (
           <Button size='icon' variant='ghost' aria-label='Home' title={`Home (${keysLabel('Mod+Shift+H')})`}
             className='relative shrink-0 rounded-lg aria-[current=page]:bg-sidebar-accent' aria-current={selected ? undefined : 'page'}
-            onClick={() => runCommand('home.open')}>
+            onClick={() => navigate('home.open')}>
             <HugeiconsIcon icon={Home01Icon} strokeWidth={1.8} />
             {selected && waiting.length > 0 && <span className='absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning' />}
           </Button>
         )}
         <Button size='icon' variant='ghost' aria-label='Quick search' title={`Search work and commands (${keysLabel('Mod+K')})`}
-          className='ml-auto shrink-0 rounded-lg' onClick={() => runCommand('palette.open')}>
+          className='ml-auto shrink-0 rounded-lg' onClick={() => navigate('palette.open')}>
           <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} />
         </Button>
         {model.hosts.length > 0 && (
@@ -549,7 +557,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           )}
         </Button>
         {model.hosts.length > 0 && <ViewToggle view={sidebar.view} onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
-        <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto rounded-lg' onClick={() => runCommand('settings.open')}>
+        <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto rounded-lg' onClick={() => navigate('settings.open')}>
           <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
         </Button>
       </SidebarFooter>

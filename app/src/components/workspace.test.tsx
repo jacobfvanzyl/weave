@@ -25,6 +25,25 @@ afterEach(() => {
 });
 
 describe('finding work', () => {
+  it('dismisses the sidebar sheet when going Home or navigating from search on a narrow iPad', async () => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.deviceIdiom = 'pad';
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(740);
+    render(<Workspace />);
+    await user.click(await screen.findByRole('button', { name: /Show Sessions/ }));
+    const sidebar = await screen.findByRole('dialog', { name: 'Sidebar' });
+    await user.click(within(sidebar).getByRole('button', { name: 'Quick search' }));
+    const search = await screen.findByRole('combobox', { name: 'Search work and commands' });
+    await user.type(search, 'mac reconnect flaky{Enter}');
+    expect(await screen.findByRole('region', { name: 'Fix the flaky reconnect test' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(screen.getByRole('button', { name: /Show Sessions/ }));
+    await user.click(await screen.findByRole('button', { name: 'Home' }));
+    expect(await screen.findByRole('region', { name: 'Needs you' })).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+
   it('opens an exact waiting thread, steps to a Bot, and can go back and forward again', async () => {
     const user = userEvent.setup();
     render(<Workspace />);
