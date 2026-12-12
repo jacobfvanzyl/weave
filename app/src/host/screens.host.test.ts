@@ -8,7 +8,39 @@ import { describe, expect, it, vi } from 'vitest';
 import { websocketConnector } from './connection';
 import { webRoutes } from './routes';
 import { devStore, startDevDispatcher, type DevDispatcher } from './testing/dev-dispatcher';
-import { devHostHasScreens, startDevHost } from './testing/dev-host';
+import { devHostHasScreens, startDevHost, weave } from './testing/dev-host';
+
+describe.skipIf(!devHostHasScreens())('the local screen permission command', () => {
+  it('checks without prompting unless requested, on the same fake helper as the Host', async () => {
+    const host = await startDevHost({ screens: true });
+    const fixture = join(dirname(host.cwd), 'screen');
+    const log = () => readFile(join(fixture, 'serve.log'), 'utf8');
+    const run = async (...args: string[]) => {
+      const child = Bun.spawn([weave, 'screens', ...args], {
+        env: { ...process.env, WEAVE_DAEMON_DIR: host.dir },
+        stdout: 'pipe', stderr: 'pipe',
+      });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect(code, stderr).toBe(0);
+      return stdout;
+    };
+    try {
+      await writeFile(join(fixture, 'noaccessibility'), '');
+      expect(JSON.parse(await run('--json'))).toEqual({ screenRecording: true, accessibility: false });
+      const status = await run('permissions');
+      expect(status).toContain('Accessibility     not granted');
+      expect(status).toContain('weave screens permissions --request');
+      // Confirm the isolated fake saw both checks before exercising the explicit option.
+      expect((await log()).trim().split('\n')).toEqual([expect.stringMatching(/^serve \d+$/), 'permissions', 'permissions']);
+      await writeFile(join(fixture, 'denied'), '');
+      expect(JSON.parse(await run('permissions', '--request', '--json'))).toEqual({ screenRecording: false, accessibility: false });
+      // The explicit request preflights too. An old helper must never be prompted as a probe.
+      expect((await log()).trim().split('\n').slice(1)).toEqual(['permissions', 'permissions', 'permissions', 'prompt']);
+    } finally {
+      await host.stop();
+    }
+  }, 30_000);
+});
 
 describe.skipIf(!devHostHasScreens())('a paired device asking a Mac to share', () => {
   it('preflights permissions, verifies ownership and requests separate tickets without opening a picture or prompt', async () => {
