@@ -38,6 +38,7 @@ use weave_host_protocol::screens::ScreenSize;
 use weave_host_protocol::screens::Window;
 use weave_host_protocol::screens::stream::CLOSE_CLOSED;
 use weave_host_protocol::screens::stream::CLOSE_FAILED;
+use weave_host_protocol::screens::stream::ClientMessage;
 use weave_host_protocol::screens::stream::Codec;
 use weave_host_protocol::screens::stream::Display;
 use weave_host_protocol::screens::stream::FRAME;
@@ -532,17 +533,25 @@ impl Capture {
 
     /// Moving a window is a separate action: an empty desktop has no input target.
     /// The helper rechecks ownership and Accessibility at the point of the move.
-    pub(crate) fn desktop(&self, stream: u64, bring: Option<(u32, i32)>) {
+    pub(crate) fn desktop(&self, stream: u64, command: ClientMessage) {
+        let line = match command {
+            ClientMessage::Bring { window, pid } if window > 0 && pid > 0 => {
+                json!({"type":"bring", "window":window, "pid":pid})
+            }
+            ClientMessage::ReturnWindow { window, pid } if window > 0 && pid > 0 => {
+                json!({"type":"returnWindow", "window":window, "pid":pid})
+            }
+            ClientMessage::Tile {} => json!({"type":"tile"}),
+            ClientMessage::Cascade {} => json!({"type":"cascade"}),
+            ClientMessage::Restore {} => json!({"type":"restore"}),
+            _ => return,
+        };
         let mut state = lock(&self.state);
         if self.window_id != 0 || !self.ready(&state) || !state.streams.contains_key(&stream) {
             return;
         }
         self.release(&mut state);
-        if let Some((window, pid)) = bring {
-            self.send(json!({"type":"bring", "window": window, "pid": pid}));
-        } else {
-            self.send(json!({"type":"restore"}));
-        }
+        self.send(line);
     }
 
     /// Stops the capture. One that hasn't ended after its linger is given up on.

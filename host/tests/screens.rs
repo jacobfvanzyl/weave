@@ -1611,6 +1611,51 @@ async fn viewing_without_accessibility_cannot_move_or_control_windows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn arranging_and_returning_one_window_never_acts_on_an_unmanaged_or_reused_id() {
+    let world = World::new();
+    let client = world.client().await;
+    let mut screen = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    until_frame(&mut screen).await;
+    for id in [1, 2] {
+        send(&mut screen, json!({"bring":{"window":id,"pid":4000 + id}})).await;
+        let listed = update(&mut screen, "desktop").await;
+        assert_eq!(listed["windows"].as_array().expect("window ids").len(), id);
+    }
+
+    send(&mut screen, json!({"focus":{"focused":true}})).await;
+    assert_eq!(update(&mut screen, "control").await["focused"], true);
+    send(&mut screen, json!({"returnWindow":{"window":1,"pid":0}})).await;
+    send(&mut screen, json!({"tile":{}})).await;
+    assert_eq!(update(&mut screen, "control").await["focused"], false);
+    assert_eq!(
+        update(&mut screen, "desktop").await,
+        json!({"windows":[1,2]})
+    );
+    send(&mut screen, json!({"cascade":{}})).await;
+    assert_eq!(
+        update(&mut screen, "desktop").await,
+        json!({"windows":[1,2]})
+    );
+    for (id, owner) in [(1, 8123), (3, 4003)] {
+        send(
+            &mut screen,
+            json!({"returnWindow":{"window":id,"pid":owner}}),
+        )
+        .await;
+        let refused = update(&mut screen, "desktop").await;
+        assert_eq!(refused["windows"], json!([1, 2]));
+        assert!(refused["error"].is_string());
+    }
+    send(&mut screen, json!({"returnWindow":{"window":1,"pid":4001}})).await;
+    assert_eq!(update(&mut screen, "desktop").await, json!({"windows":[2]}));
+    send(&mut screen, json!({"restore":{}})).await;
+    assert_eq!(update(&mut screen, "desktop").await, json!({"windows":[]}));
+    assert!(!world.log(0).iter().any(|line| line.contains("\"pid\":0")));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn only_the_current_controller_hears_about_the_latest_desktop_keyboard_target() {
     let world = World::new();
     let client = world.client().await;

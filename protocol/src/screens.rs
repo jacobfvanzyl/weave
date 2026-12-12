@@ -371,6 +371,12 @@ pub mod stream {
         /// Ask the helper to move this window to the dedicated desktop. Its process
         /// must still own the same window id.
         Bring { window: u32, pid: i32 },
+        /// Return one of the windows the person brought, if it still has that owner.
+        ReturnWindow { window: u32, pid: i32 },
+        /// Fit the managed windows into a grid on this desktop.
+        Tile {},
+        /// Offset their title bars and use their original sizes where they fit.
+        Cascade {},
         /// Return all managed windows to their original displays.
         Restore {},
         /// Explicitly opt this stream in or out of control. A stream starts view-only.

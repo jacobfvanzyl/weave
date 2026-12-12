@@ -34,6 +34,7 @@ final class DesktopWindows {
     private var keyboard: (window: CGWindowID, selection: UInt32)?
     private var posters: [CGWindowID: InputPoster] = [:]
     private var availability: Wire.Event?
+    private var tiled = false
     private(set) var adjusting = false
 
     init(display: VirtualDisplay, sink: Sink, readiness: DesktopReadiness) {
@@ -129,6 +130,7 @@ final class DesktopWindows {
             for _ in 0..<25 {
                 guard canMove else { break }
                 if let current = Windows.live(id), current.pid == pid, current.onScreen, display.bounds.contains(current.bounds) {
+                    tiled = false
                     return report()
                 }
                 try? await Task.sleep(for: .milliseconds(20))
@@ -138,26 +140,76 @@ final class DesktopWindows {
         report(error: "The window didn't move onto the virtual desktop. Check the window on your Mac.")
     }
 
+    /// Rearrange only identified, visible windows that still belong to the desktop.
+    /// The fixed-size windows must all fit before any window is moved.
+    func arrange(tiled: Bool) async {
+        refresh()
+        guard canMove, !adjusting else { return report(error: "Allow Accessibility on the Mac to arrange windows.") }
+        guard !moved.isEmpty else { return report(error: "Bring a window here first.") }
+        guard moved.allSatisfy({ window in
+            guard let live = Windows.live(window.id), live.pid == window.pid, live.onScreen, window.matches else { return false }
+            return display.bounds.contains(live.bounds)
+        }) else { return report(error: "Show all the managed windows on the desktop before arranging them.") }
+        guard let frames = targets(tiled: tiled) else {
+            return report(error: "The windows won't fit in that layout. Enlarge the desktop or return a window first.")
+        }
+        blur()
+        self.tiled = false
+        if await apply(frames, arranging: true) {
+            self.tiled = tiled
+            report()
+        } else {
+            report(error: "An app couldn't use the requested size or position. Try a larger desktop or a different layout.")
+        }
+    }
+
+    private func targets(tiled: Bool) -> [CGRect]? {
+        if tiled {
+            return DesktopLayout.tiles(visible: visible, fixed: moved.map { $0.resizable ? nil : $0.original.size })
+        }
+        var frames: [CGRect] = []
+        for (index, window) in moved.enumerated() {
+            guard let frame = target(window, index: index) else { return nil }
+            frames.append(frame)
+        }
+        return frames
+    }
+
     /// A mode switch can change both the size and origin of the display.
     func fit() async {
         guard canMove, !adjusting else { return }
+        if tiled, let frames = targets(tiled: true), await apply(frames, arranging: false) { return }
+        tiled = false
+        // A fixed-size window may no longer fit. Keep the others reachable.
+        let frames = moved.enumerated().map { target($0.element, index: $0.offset) ?? .zero }
+        _ = await apply(frames, arranging: false)
+    }
+
+    private func apply(_ frames: [CGRect], arranging: Bool) async -> Bool {
+        guard canMove, frames.count == moved.count else { return false }
         adjusting = true
         defer { adjusting = false }
-        for (index, window) in moved.enumerated() {
-            if let frame = target(window, index: index), window.matches, canMove {
-                _ = window.move(to: frame) { self.canMove && self.display.bounds.contains(frame) }
+        for (window, frame) in zip(moved, frames) {
+            guard !frame.isEmpty, window.matches, canMove else { continue }
+            if arranging {
+                guard let live = Windows.live(window.id), live.pid == window.pid,
+                      live.onScreen, display.bounds.contains(live.bounds) else { continue }
             }
+            _ = window.move(to: frame) { self.canMove && self.display.bounds.contains(frame) }
         }
-        // AX writes can be acknowledged ahead of WindowServer. Don't drop a
-        // window still at the previous origin before that update arrives.
+        // AX can acknowledge a move ahead of WindowServer, or an app can refuse
+        // to shrink. Avoid reporting success for overlapping or offscreen tiles.
         let deadline = Date().addingTimeInterval(0.5)
-        while Date() < deadline, canMove,
-              moved.contains(where: { window in
-                  guard let now = Windows.live(window.id), now.pid == window.pid else { return false }
-                  return !display.bounds.intersects(now.bounds)
-              }) {
+        while Date() < deadline, canMove {
+            let settled = zip(moved, frames).allSatisfy { window, frame in
+                guard let live = Windows.live(window.id), live.pid == window.pid else { return false }
+                return display.bounds.contains(live.bounds)
+                    && (!arranging || frame.insetBy(dx: -2, dy: -2).contains(live.bounds))
+            }
+            if settled { return true }
             try? await Task.sleep(for: .milliseconds(20))
         }
+        return false
     }
 
     private func returnHome(_ window: Moved) -> Bool {
@@ -167,12 +219,20 @@ final class DesktopWindows {
         return error == .success || error == .invalidUIElement
     }
 
-    func restore(ending: Bool = false) async {
+    func restore(only: (id: CGWindowID, pid: pid_t)? = nil, ending: Bool = false) async {
         if display.identity.permitsDesktop { refresh() }
+        let previous: [Moved]
+        if let only {
+            guard let window = moved.first(where: { $0.id == only.id && $0.pid == only.pid }), window.matches else {
+                return report(error: "This window no longer belongs to the desktop.")
+            }
+            previous = [window]
+        } else {
+            previous = moved
+        }
         adjusting = true
         defer { adjusting = false }
         blur()
-        let previous = moved
         let area = display.bounds
         for window in previous { _ = returnHome(window) }
         // Let the window server settle before releasing the display. macOS
@@ -195,7 +255,8 @@ final class DesktopWindows {
             for window in moved { Stage.unclaim(window.id) }
             moved.removeAll()
         } else {
-            report(error: moved.isEmpty ? nil : "Some windows couldn't be returned. Check Accessibility and try again.")
+            let failed = previous.contains { item in moved.contains { $0.id == item.id } }
+            report(error: failed ? "A window couldn't be returned. Check Accessibility and try again." : nil)
         }
     }
 
@@ -211,6 +272,7 @@ final class DesktopWindows {
     private func forget(_ id: CGWindowID) {
         deselect(id)
         moved.removeAll { $0.id == id }
+        if moved.count < 2 { tiled = false }
         Stage.unclaim(id)
     }
 

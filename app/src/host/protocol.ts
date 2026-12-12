@@ -1552,6 +1552,18 @@ export type ScreenStreamClientMessage =
       };
     }
   | {
+      returnWindow: {
+        window: number;
+        pid: number;
+      };
+    }
+  | {
+      tile: {};
+    }
+  | {
+      cascade: {};
+    }
+  | {
       restore: {};
     }
   | {

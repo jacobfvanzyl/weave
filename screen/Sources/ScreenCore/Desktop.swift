@@ -39,6 +39,47 @@ public enum DesktopLayout {
                      height: max(minimum.height, Int((factor * height).rounded())))
     }
 
+    /// A balanced grid in the display's visible area, with a full last row. A nil
+    /// size can be resized. Try different column counts before giving up on a
+    /// fixed-size window, and never move it across the edge of its cell.
+    public static func tiles(visible: CGRect, fixed: [CGSize?]) -> [CGRect]? {
+        guard !visible.isEmpty, !visible.isInfinite else { return nil }
+        let n = fixed.count
+        guard n > 0 else { return [] }
+        let gap: CGFloat = 10
+        var best: [CGRect]?
+        var score = CGFloat.infinity
+        for columns in 1...n {
+            let rows = (n + columns - 1) / columns
+            let height = ((visible.height - gap) / CGFloat(rows)).rounded(.down)
+            let width = ((visible.width - gap) / CGFloat(columns)).rounded(.down)
+            guard width > gap, height > gap else { continue }
+            // Favor landscape cells and avoid a nearly empty final row.
+            let unused = CGFloat(rows * columns - n) / CGFloat(n)
+            let cost = abs(log((width - gap) / (height - gap) / 1.4)) + unused
+            guard cost < score else { continue }
+            var frames: [CGRect] = []
+            for (index, size) in fixed.enumerated() {
+                let row = index / columns
+                let across = min(columns, n - row * columns)
+                let step = ((visible.width - gap) / CGFloat(across)).rounded(.down)
+                let cell = CGRect(x: visible.minX + gap + CGFloat(index % columns) * step,
+                                  y: visible.minY + gap + CGFloat(row) * height,
+                                  width: step - gap, height: height - gap)
+                guard let size else { frames.append(cell); continue }
+                guard size.width > 0, size.height > 0, size.width <= cell.width, size.height <= cell.height else { break }
+                frames.append(CGRect(x: cell.minX + ((cell.width - size.width) / 2).rounded(.down),
+                                     y: cell.minY + ((cell.height - size.height) / 2).rounded(.down),
+                                     width: size.width, height: size.height))
+            }
+            if frames.count == n {
+                best = frames
+                score = cost
+            }
+        }
+        return best
+    }
+
     /// A newly brought window keeps its size when possible. Leave the title
     /// bars of earlier windows reachable, even on a narrow display.
     public static func placement(original: CGRect, visible: CGRect, index: Int) -> CGRect {

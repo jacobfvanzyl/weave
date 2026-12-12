@@ -2,12 +2,13 @@
 // remembers the chosen source. Stream tickets, viewing state and control never go in it.
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, KeyboardIcon, MonitorDotIcon, PowerIcon, Undo03Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, GridViewIcon, KeyboardIcon, Layers01Icon, MonitorDotIcon, PowerIcon, Undo03Icon } from '@hugeicons/core-free-icons';
 import type { BlockContext, BlockType } from '@/components/session/blocks';
 import { ScreenKeyboard } from '@/components/session/screen-keyboard';
 import { ScreenNotice, ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { WindowPicker } from '@/components/session/window-picker';
 import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
 import { screenBlock, screenOf, screenSource } from '@/session/blocks';
@@ -114,7 +115,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
     return () => setPlacement(block.id, undefined);
   }, [block.id, display]);
 
-  const [bringing, setBringing] = useState(false);
+  const [picking, setPicking] = useState<'bring' | 'return'>();
   const [dismissed, setDismissed] = useState<string>();
   const live = state.kind === 'showing' || state.kind === 'waiting';
   const enabled = canControl && input?.available === true && state.kind === 'showing';
@@ -134,7 +135,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   useEffect(() => {
     if (!enabled) setControl('off');
     if (!inputOn) setTyping(false);
-    if (!live) setBringing(false);
+    if (!live) setPicking(undefined);
   }, [enabled, inputOn, live]);
   useEffect(() => {
     if (!requesting) return;
@@ -214,16 +215,37 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
         </span>
         {desktop && live && actions.listScreens && (
           <Button variant='outline' className='@max-[27rem]/screen:px-1.5' aria-label='Bring a window here' title='Bring a window here'
-            onClick={() => { stop(); setDismissed(undefined); setBringing(true); }}>
+            onClick={() => { stop(); setDismissed(undefined); setPicking('bring'); }}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.9} /><span className={cn('@max-[16rem]/screen:hidden', !desktopEmpty && '@max-[21rem]/screen:hidden')}>Bring<span className='@max-[27rem]/screen:hidden'> a window</span></span>
           </Button>
         )}
-        {desktop && !!managed?.windows.length && (
-          <Button variant='ghost' size='icon' aria-label='Restore windows' title='Return all managed windows to their original positions'
+        {desktop && !!managed?.windows.length && (managed.windows.length === 1 ? (
+          <Button variant='ghost' size='icon' aria-label='Restore windows' title='Return the window to its original position'
             onClick={() => { stop(); setDismissed(undefined); send({ restore: {} }); }}>
             <HugeiconsIcon icon={Undo03Icon} strokeWidth={1.8} />
           </Button>
-        )}
+        ) : (
+          <DropdownMenu onOpenChange={(open) => { if (open) { stop(); setDismissed(undefined); } }}>
+            <DropdownMenuTrigger render={<Button variant='ghost' size='icon' aria-label='Manage windows' title='Arrange or return windows' />}>
+              <HugeiconsIcon icon={GridViewIcon} strokeWidth={1.8} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align='end' className='w-52 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
+              <DropdownMenuItem onClick={() => send({ tile: {} })}>
+                <HugeiconsIcon icon={GridViewIcon} strokeWidth={1.8} />Tile windows
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={() => send({ cascade: {} })}>
+                <HugeiconsIcon icon={Layers01Icon} strokeWidth={1.8} />Cascade windows
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              {actions.listScreens && <DropdownMenuItem onClick={() => setPicking('return')}>
+                <HugeiconsIcon icon={AppWindowMacIcon} strokeWidth={1.8} />Return a window…
+              </DropdownMenuItem>}
+              <DropdownMenuItem onClick={() => send({ restore: {} })}>
+                <HugeiconsIcon icon={Undo03Icon} strokeWidth={1.8} />Return all windows
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ))}
         {inputOn && (
           <Button variant={typing ? 'secondary' : 'ghost'} size='icon' aria-label='Type text' aria-pressed={typing} title='Type text'
             onClick={() => { setTyping(!typing); if (typing) box.current?.focus({ preventScroll: true }); }}>
@@ -274,11 +296,12 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           </p>
         )}
       </div>
-      {bringing && actions.listScreens && (
+      {picking && actions.listScreens && (
         <WindowPicker host={hostName} load={() => actions.listScreens!(session.hostId)} managed={managed?.windows ?? []}
-          onClose={() => setBringing(false)} onPick={(chosen) => {
-            setBringing(false);
-            send({ bring: { window: chosen.id, pid: chosen.pid } });
+          returning={picking === 'return'} onClose={() => setPicking(undefined)} onPick={(chosen) => {
+            setPicking(undefined);
+            const target = { window: chosen.id, pid: chosen.pid };
+            send(picking === 'return' ? { returnWindow: target } : { bring: target });
           }} />
       )}
     </div>

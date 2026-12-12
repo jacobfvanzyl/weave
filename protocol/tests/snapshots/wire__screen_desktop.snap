@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::default()), \"prompt\":\n    message(&ScreenPermissionsRequest { allow_prompt: true }), \"reply\":\n    round_trip(&ScreenPermissionsResponse\n    { screen_recording: true, accessibility: false }), \"bring\":\n    round_trip(&stream::ClientMessage::Bring { window: 4127, pid: 81_734 }),\n    \"restore\": round_trip(&stream::ClientMessage::Restore {}), \"managed\":\n    round_trip(&stream::Message::Desktop\n    { windows: vec![4127], error: None }), \"acquired\":\n    round_trip(&stream::Message::Control { focused: true }), \"revoked\":\n    round_trip(&stream::Message::Control { focused: false }),\n})"
+expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::default()), \"prompt\":\n    message(&ScreenPermissionsRequest { allow_prompt: true }), \"reply\":\n    round_trip(&ScreenPermissionsResponse\n    { screen_recording: true, accessibility: false }), \"bring\":\n    round_trip(&stream::ClientMessage::Bring { window: 4127, pid: 81_734 }),\n    \"returnWindow\":\n    round_trip(&stream::ClientMessage::ReturnWindow\n    { window: 4127, pid: 81_734 }), \"tile\":\n    round_trip(&stream::ClientMessage::Tile {}), \"cascade\":\n    round_trip(&stream::ClientMessage::Cascade {}), \"restore\":\n    round_trip(&stream::ClientMessage::Restore {}), \"keyboard\":\n    round_trip(&stream::Message::Keyboard { ready: true }), \"managed\":\n    round_trip(&stream::Message::Desktop\n    { windows: vec![4127], error: None }), \"acquired\":\n    round_trip(&stream::Message::Control { focused: true }), \"revoked\":\n    round_trip(&stream::Message::Control { focused: false }),\n})"
 ---
 {
   "permissions": {
@@ -23,8 +23,25 @@ expression: "json!({\n    \"permissions\": message(&ScreenPermissionsRequest::de
       "pid": 81734
     }
   },
+  "returnWindow": {
+    "returnWindow": {
+      "window": 4127,
+      "pid": 81734
+    }
+  },
+  "tile": {
+    "tile": {}
+  },
+  "cascade": {
+    "cascade": {}
+  },
   "restore": {
     "restore": {}
+  },
+  "keyboard": {
+    "keyboard": {
+      "ready": true
+    }
   },
   "managed": {
     "desktop": {

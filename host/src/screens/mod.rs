@@ -38,7 +38,8 @@
 //!   goes on with the window where it is.
 //! - Window 0 requires a dedicated virtual display. Its nonzero identity must stay fixed. Never
 //!   fall back to capturing another display. Each viewer can ask to `bring` a window by id
-//!   and pid or `restore` all managed windows. A `desktop` EVENT updates their ids. Replay only
+//!   and pid, `returnWindow` by the same pair, `tile`, `cascade` or `restore` the managed
+//!   windows. A `desktop` EVENT updates their ids. Replay only
 //!   those ids to new viewers, without the transient error from a failed command.
 //! - Input ([`input`]): lines `{"type": "pointer", action, x, y, button, clicks?, modifiers}`,
 //!   `{"type": "scroll", x, y, dx, dy, phase?, modifiers}`, `{"type": "key", action, code,

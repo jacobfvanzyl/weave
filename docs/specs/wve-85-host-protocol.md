@@ -2263,10 +2263,19 @@ For an individual window, `virtual: false` means the helper could not move it an
 continues in place. The helper puts a moved window back when capture stops.
 
 **Virtual Desktop.** All viewers of window 0 on a Host share one dedicated display. It starts
-empty. The client sends `{"bring": {"window": 123, "pid": 456}}` to move a selected window to it
-or `{"restore": {}}` to return managed windows. Only a desktop stream can request either action.
-The helper checks the window's owner at the time of the move. These actions work independently
-of keyboard focus so the first window can be brought to an empty desktop.
+empty. Only a desktop stream accepts these requests.
+
+* `{"bring":{"window":123,"pid":456}}` moves an identified window to the dedicated display.
+* `{"returnWindow":{"window":123,"pid":456}}` returns one managed window to its original position.
+  `{"restore":{}}` returns them all. The helper checks the window's owner before moving it.
+* `{"tile":{}}` arranges managed windows in a grid. A fixed-size window must fit its cell.
+  `{"cascade":{}}` offsets their title bars and preserves the original sizes where they fit.
+  An app can refuse a frame. On failure the helper describes the problem in `desktop.error`.
+
+These requests release control before changing the layout. They work independently of keyboard
+focus so the first window can be brought to an empty desktop. The helper checks ownership and
+the original Accessibility element again. Rearranging windows never replaces the original
+frame the helper remembers for each one.
 
 The Host requires the helper to confirm a nonzero dedicated display id before allowing desktop
 frames or surfaces. The id must stay the same after a resize. Failure, lock, mirroring or
@@ -2391,8 +2400,8 @@ and local service capabilities.
 * A desktop starts with `window: 0`, `virtualDisplay: true` and both dimensions. The
   helper emits an affirmative `display` before video or surfaces. A `0x03` desktop event is
   `{"type":"desktop","windows":number[],"error"?:string}`. The capture accepts
-  `{"type":"bring","capture":number,"window":number,"pid":number}` and
-  `{"type":"restore","capture":number}`.
+  `{"type":"bring","capture":number,"window":number,"pid":number}` and `returnWindow`
+  with the same fields. `restore`, `tile` and `cascade` take only `type` and `capture`.
 * The Host stamps each desktop pointer down with a positive `selection` number. A
   `{"type":"keyboard","selection":number,"ready":boolean}` event refers to that press.
   The Host ignores earlier selections and invalidates them on control transfer or blur.

@@ -4,7 +4,7 @@ import { HOST_PROTOCOL, type ScreenWindow } from '@/host/protocol';
 
 type Size = { width: number; height: number };
 
-function picture(windows: ScreenWindow[], typed: string, { width, height }: Size) {
+function picture(windows: ScreenWindow[], typed: string, { width, height }: Size, tiled: boolean) {
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -33,14 +33,25 @@ function picture(windows: ScreenWindow[], typed: string, { width, height }: Size
   pen.fillStyle = '#eeefff';
   pen.font = `500 ${Math.max(14, Math.min(28, width / 24, height / 14))}px system-ui`;
   pen.fillText('Simulated desktop', 24, Math.min(45, height * .08));
-  pen.translate(width / 2, height / 2);
-  pen.scale(scale, scale);
+  const columns = width > height ? windows.length : 1;
+  const rows = columns === 1 ? windows.length : 1;
   for (const [index, win] of windows.entries()) {
     const calc = win.app === 'Calculator';
     const wide = calc ? 376 : 740;
     pen.save();
     const offset = index - (windows.length - 1) / 2;
-    pen.translate(-wide / 2 + offset * 236, -269 + offset * 36);
+    if (tiled) {
+      const w = width / columns;
+      const h = (height - 58) / rows;
+      const fit = Math.min((w - 26) / wide, (h - 26) / 538);
+      pen.translate(w * (index % columns + 0.5), 58 + h * (Math.floor(index / columns) + 0.5));
+      pen.scale(fit, fit);
+      pen.translate(-wide / 2, -269);
+    } else {
+      pen.translate(width / 2, height / 2);
+      pen.scale(scale, scale);
+      pen.translate(-wide / 2 + offset * 236, -269 + offset * 36);
+    }
     pen.shadowColor = '#10102999';
     pen.shadowBlur = 48;
     pen.shadowOffsetY = 15;
@@ -89,8 +100,8 @@ function picture(windows: ScreenWindow[], typed: string, { width, height }: Size
 }
 
 /** Encode an independent picture for each change in the scripted stream. */
-export async function demoFrame(windows: ScreenWindow[], typed: string, { width, height }: Size, deliver: (data: string | ArrayBuffer) => void) {
-  const canvas = picture(windows, typed, { width, height });
+export async function demoFrame(windows: ScreenWindow[], typed: string, { width, height }: Size, tiled: boolean, deliver: (data: string | ArrayBuffer) => void) {
+  const canvas = picture(windows, typed, { width, height }, tiled);
   if (!canvas) return;
   const encoder = new VideoEncoder({
     error: () => {},

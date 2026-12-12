@@ -15827,6 +15827,60 @@ expression: schema()
         {
           "type": "object",
           "properties": {
+            "returnWindow": {
+              "type": "object",
+              "properties": {
+                "window": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "pid": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              },
+              "required": [
+                "window",
+                "pid"
+              ]
+            }
+          },
+          "required": [
+            "returnWindow"
+          ],
+          "additionalProperties": false,
+          "description": "Return one of the windows the person brought, if it still has that owner."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tile": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "tile"
+          ],
+          "additionalProperties": false,
+          "description": "Fit the managed windows into a grid on this desktop."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cascade": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "cascade"
+          ],
+          "additionalProperties": false,
+          "description": "Offset their title bars and use their original sizes where they fit."
+        },
+        {
+          "type": "object",
+          "properties": {
             "restore": {
               "type": "object"
             }

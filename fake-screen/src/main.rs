@@ -356,6 +356,19 @@ impl Capture {
                                 self.desktop(None) && self.input()
                             }
                         }
+                        Some("tile" | "cascade") if self.window == 0 => self.desktop(None),
+                        Some("returnWindow") if self.window == 0 => {
+                            let id = order["window"].as_u64().and_then(|n| u32::try_from(n).ok());
+                            if let Some(id) = id
+                                && self.managed.contains(&id)
+                                && order["pid"] == 4000 + id
+                            {
+                                self.managed.retain(|other| *other != id);
+                                self.desktop(None) && self.input()
+                            } else {
+                                self.desktop(Some("This window no longer belongs to the desktop."))
+                            }
+                        }
                         Some("restore") if self.window == 0 => {
                             self.managed.clear();
                             self.desktop(None) && self.input()

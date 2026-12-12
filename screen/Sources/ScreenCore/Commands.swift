@@ -11,6 +11,9 @@ public enum Command: Equatable, Sendable {
     case stop
     /// A window the person selected for a dedicated virtual desktop.
     case bring(window: UInt32, pid: Int32)
+    case returnWindow(window: UInt32, pid: Int32)
+    case tile
+    case cascade
     /// Return every window brought to that desktop.
     case restore
     /// Encode the captured frames (`on`), or stop encoding them while only the weave app on this
@@ -32,10 +35,12 @@ public enum Command: Equatable, Sendable {
         switch type {
         case "keyframe": return .keyframe
         case "stop": return .stop
-        case "bring":
+        case "bring", "returnWindow":
             guard let window = ServeCommand.id(object["window"]),
                   let pid = ServeCommand.id(object["pid"]), let process = Int32(exactly: pid) else { return nil }
-            return .bring(window: window, pid: process)
+            return type == "bring" ? .bring(window: window, pid: process) : .returnWindow(window: window, pid: process)
+        case "tile": return .tile
+        case "cascade": return .cascade
         case "restore": return .restore
         case "encode":
             guard let on = object["on"] as? NSNumber, CFGetTypeID(on) == CFBooleanGetTypeID() else { return nil }

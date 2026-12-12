@@ -147,7 +147,7 @@ final class DedicatedDesktop {
                 }
                 if changing {
                     switch command {
-                    case .bring, .restore: windows.report(error: "Wait for the virtual desktop to finish resizing and try again.")
+                    case .bring, .returnWindow, .tile, .cascade, .restore: windows.report(error: "Wait for the virtual desktop to finish resizing and try again.")
                     default: break
                     }
                     continue
@@ -155,6 +155,9 @@ final class DedicatedDesktop {
                 guard valid, access.allows() else { invalidate(); return }
                 switch command {
                 case .bring(let id, let pid): await windows.bring(id: id, pid: pid)
+                case .returnWindow(let id, let pid): await windows.restore(only: (id, pid))
+                case .tile: await windows.arrange(tiled: true)
+                case .cascade: await windows.arrange(tiled: false)
                 case .restore: await windows.restore()
                 case .input(let input): windows.handle(input, picture: picture(), control: control)
                 default: break

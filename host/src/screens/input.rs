@@ -29,6 +29,9 @@ pub(crate) fn line(message: &ClientMessage) -> Option<Value> {
         ClientMessage::Resize { .. }
         | ClientMessage::Keyframe {}
         | ClientMessage::Bring { .. }
+        | ClientMessage::ReturnWindow { .. }
+        | ClientMessage::Tile {}
+        | ClientMessage::Cascade {}
         | ClientMessage::Restore {} => None,
         ClientMessage::Pointer(pointer) => {
             let mut line = json!({

@@ -47,12 +47,16 @@ import Testing
     @Test func managementRequiresAnExactTargetAndReportsTheDesktop() throws {
         #expect(ServeCommand.parse(#"{"type":"bring","capture":7,"window":37,"pid":221}"#) == .capture(7, .bring(window: 37, pid: 221)))
         #expect(ServeCommand.parse(#"{"type":"restore","capture":7}"#) == .capture(7, .restore))
+        #expect(ServeCommand.parse(#"{"type":"returnWindow","capture":7,"window":37,"pid":221}"#) == .capture(7, .returnWindow(window: 37, pid: 221)))
+        #expect(ServeCommand.parse(#"{"type":"tile","capture":7}"#) == .capture(7, .tile))
+        #expect(ServeCommand.parse(#"{"type":"cascade","capture":7}"#) == .capture(7, .cascade))
         for fields in [
             #""window":37"#, #""pid":221"#, #""window":37,"pid":true"#, #""window":37,"pid":-1"#,
             #""window":37,"pid":2147483648"#, #""window":37,"pid":1.5"#, #""window":0,"pid":221"#,
             #""window":4294967296,"pid":221"#, #""window":"37","pid":221"#,
         ] {
             #expect(ServeCommand.parse(#"{"type":"bring","capture":7,"# + fields + "}") == nil)
+            #expect(ServeCommand.parse(#"{"type":"returnWindow","capture":7,"# + fields + "}") == nil)
         }
         let frame = Serve.prefix(7) + Wire.eventFrame(.desktop(windows: [37, 44], error: "Unable to move window"))
         let parsed = try #require(Serve.parse(frame).first)
@@ -85,6 +89,39 @@ import Testing
         ] {
             #expect(!display.permits(other, online: true, mirrored: false, main: false, unlocked: true))
         }
+    }
+
+    @Test func tiledFramesStayApartAndInsideTheVisibleArea() throws {
+        for visible in [CGRect(x: -1914, y: -80, width: 1711, height: 960), CGRect(x: 880, y: 44, width: 724, height: 1220)] {
+            for count in 1...17 {
+                let frames = try #require(DesktopLayout.tiles(visible: visible, fixed: Array(repeating: nil, count: count)))
+                #expect(frames.count == count)
+                for (index, frame) in frames.enumerated() {
+                    #expect(!frame.isEmpty && visible.contains(frame))
+                    #expect(!frames.prefix(index).contains { $0.intersects(frame) })
+                }
+                if count == 2 {
+                    if visible.width > visible.height {
+                        #expect(frames[0].maxX < frames[1].minX)
+                    } else {
+                        #expect(frames[0].maxY < frames[1].minY)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test func fixedSizeWindowsNeverResizeOrOverflowTheirTiles() throws {
+        let area = CGRect(x: -1220, y: 10, width: 1180, height: 784)
+        let fixed = CGSize(width: 312, height: 497)
+        let row = try #require(DesktopLayout.tiles(visible: area, fixed: [fixed, nil]))
+        #expect(row[0].size == fixed && row[0].maxX < row[1].minX)
+        let wide = CGSize(width: 730, height: 255)
+        let column = try #require(DesktopLayout.tiles(visible: area, fixed: [wide, nil]))
+        #expect(column[0].size == wide && column[0].maxY < column[1].minY)
+        #expect(DesktopLayout.tiles(visible: area, fixed: [nil, area.size]) == nil)
+        #expect(DesktopLayout.tiles(visible: area, fixed: []) == [])
+        #expect(DesktopLayout.tiles(visible: .zero, fixed: [nil]) == nil)
     }
 
     @Test func wholeDisplayFitsPortraitLandscapeAndHiDPI() {

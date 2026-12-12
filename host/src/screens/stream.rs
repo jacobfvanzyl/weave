@@ -217,10 +217,13 @@ fn message(capture: &Capture, stream: u64, text: &str) {
         }) => capture.resize(stream, bounded(ScreenSize { width, height }, scale)),
         Ok(ClientMessage::Keyframe {}) => capture.request_frames(stream),
         Ok(ClientMessage::Focus { focused }) => capture.focus(stream, focused),
-        Ok(ClientMessage::Bring { window, pid }) if window > 0 && pid > 0 => {
-            capture.desktop(stream, Some((window, pid)));
-        }
-        Ok(ClientMessage::Restore {}) => capture.desktop(stream, None),
+        Ok(
+            command @ (ClientMessage::Bring { .. }
+            | ClientMessage::ReturnWindow { .. }
+            | ClientMessage::Tile {}
+            | ClientMessage::Cascade {}
+            | ClientMessage::Restore {}),
+        ) => capture.desktop(stream, command),
         Ok(input) => {
             if let Some(line) = super::input::line(&input) {
                 capture.input(stream, line);

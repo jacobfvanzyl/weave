@@ -34,11 +34,13 @@ function useWindows(list: () => Promise<ScreenWindow[]>) {
 }
 
 /** An explicit picker. Do not list titles in the background or select a replacement automatically. */
-export function WindowPicker({ host, load, managed, onPick, onClose }: {
+export function WindowPicker({ host, load, managed, returning = false, onPick, onClose }: {
   host: string;
   load(): Promise<ScreenWindow[]>;
   /** Present on a dedicated desktop. A choice there moves the window. */
   managed?: number[];
+  /** Select one of the managed windows to put it back on the Mac. */
+  returning?: boolean;
   onPick(window: ScreenWindow): void;
   onClose(): void;
 }) {
@@ -48,7 +50,7 @@ export function WindowPicker({ host, load, managed, onPick, onClose }: {
   const terms = searchTerms(query);
   const windows = listing.kind === 'listed' ? listing.windows : [];
   const matches = windows.filter((item) => {
-    if (managed && (!item.onScreen || managed.includes(item.id))) return false;
+    if (returning ? !managed?.includes(item.id) : managed && (!item.onScreen || managed.includes(item.id))) return false;
     const text = `${item.app} ${item.title}`.toLocaleLowerCase();
     return terms.every((term) => text.includes(term));
   }).map((window) => ({ id: `${window.pid}:${window.id}`, window }));
@@ -57,10 +59,11 @@ export function WindowPicker({ host, load, managed, onPick, onClose }: {
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className='flex max-h-[min(32rem,calc(var(--app-height)-2rem))] w-[min(29rem,calc(100%-1.25rem))] flex-col gap-3 overflow-hidden sm:max-w-lg' initialFocus={input}>
         <DialogHeader className='pr-6'>
-          <DialogTitle>{managed ? 'Bring a window here' : 'Choose a window'}</DialogTitle>
+          <DialogTitle>{returning ? 'Return a window' : managed ? 'Bring a window here' : 'Choose a window'}</DialogTitle>
           <DialogDescription className='wrap-anywhere'>
-            {managed
-              ? `Move a visible window from ${host} to this Virtual Desktop. Other viewers of this desktop will see it too.`
+            {returning
+              ? `Return one window to its original position on ${host}. The others stay on the Virtual Desktop.`
+              : managed ? `Move a visible window from ${host} to this Virtual Desktop. Other viewers of this desktop will see it too.`
               : `View one window on ${host}. Its position stays the same.`}
           </DialogDescription>
         </DialogHeader>
@@ -85,7 +88,7 @@ export function WindowPicker({ host, load, managed, onPick, onClose }: {
           )}
           {listing.kind === 'listed' && !matches.length && (
             <p role='status' className='px-2 py-5 text-center text-sm text-muted-foreground'>
-              {terms.length ? 'No windows match that search.' : managed ? 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
+              {terms.length ? 'No windows match that search.' : returning ? 'No managed windows are available. Refresh or return all windows.' : managed ? 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
             </p>
           )}
           <ul hidden={!matches.length} role='listbox' aria-label='Windows on the Mac' id={cursor.listId}>
@@ -96,7 +99,7 @@ export function WindowPicker({ host, load, managed, onPick, onClose }: {
                   <div className='truncate text-sm font-medium'>{item.window.title || item.window.app}</div>
                   <div className='truncate text-xs text-muted-foreground'>{item.window.app} · {item.window.width} × {item.window.height}{!item.window.onScreen && ' · Hidden'}</div>
                 </div>
-                <span className='shrink-0 text-xs text-muted-foreground'>{managed ? 'Move' : 'View'}</span>
+                <span className='shrink-0 text-xs text-muted-foreground'>{returning ? 'Return' : managed ? 'Move' : 'View'}</span>
               </li>
             ))}
           </ul>

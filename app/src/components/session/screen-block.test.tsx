@@ -125,6 +125,31 @@ describe('a dedicated desktop', () => {
     expect(screen.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
   });
 
+  it('arranges managed windows and returns just the selected one without enabling control', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='desktop' />);
+    const desktop = within(screen.getByRole('group', { name: 'Block, Virtual Desktop' }));
+    await user.click(desktop.getByRole('button', { name: 'Open desktop' }));
+    for (const name of [/Calculator/, /Notes/]) {
+      await user.click(await desktop.findByRole('button', { name: 'Bring a window here' }));
+      await user.click(await screen.findByRole('option', { name }));
+    }
+    const manage = () => desktop.getByRole('button', { name: 'Manage windows' });
+    for (const name of ['Tile windows', 'Cascade windows', 'Return a window…']) {
+      await user.click(manage());
+      await user.click(await screen.findByRole('menuitem', { name }));
+    }
+    const dialog = within(await screen.findByRole('dialog', { name: 'Return a window' }));
+    expect(await dialog.findAllByRole('option')).toHaveLength(2);
+    expect(dialog.queryByRole('option', { name: /Safari/ })).toBeNull();
+    await user.click(dialog.getByRole('option', { name: /Notes/ }));
+    expect(await desktop.findByText('1 window')).toBeVisible();
+    expect(desktop.getByRole('button', { name: 'Control' })).toHaveAttribute('aria-pressed', 'false');
+    await user.click(desktop.getByRole('button', { name: 'Bring a window here' }));
+    expect(await screen.findByRole('option', { name: /Notes/ })).toBeVisible();
+    expect(screen.queryByRole('option', { name: /Calculator/ })).toBeNull();
+  });
+
   it('requires a local choice after restore and can bring and return windows without granting control', async () => {
     const user = userEvent.setup();
     render(<MockApp scenario='desktop' />);

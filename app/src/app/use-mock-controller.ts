@@ -485,6 +485,7 @@ function scriptedScreen(url: string): StreamSocket {
   let desktop: number[] = [];
   let typed = '';
   let controlling = false;
+  let tiled = false;
   let generation = 0;
   let size = { width: 1280, height: 800 };
   const fit = (requested: { width: number; height: number }) => {
@@ -497,7 +498,7 @@ function scriptedScreen(url: string): StreamSocket {
     if (typeof VideoEncoder !== 'function') return;
     const current = ++generation;
     const windows = desktop.flatMap((id) => WINDOWS.filter((win) => id === win.id));
-    void import('@/screen/demo-frame').then(({ demoFrame }) => demoFrame(windows, typed, size, (data) => {
+    void import('@/screen/demo-frame').then(({ demoFrame }) => demoFrame(windows, typed, size, tiled, (data) => {
       if (current === generation && state === 1) socket.onmessage?.({ data });
     })).catch(() => {
       if (current === generation && state === 1) socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop, error: 'This web view can’t encode the simulated desktop.' } }) });
@@ -526,9 +527,20 @@ function scriptedScreen(url: string): StreamSocket {
         report();
       } else if (request.bring && WINDOWS.some((window) => window.id === request.bring.window && window.pid === request.bring.pid)) {
         typed = '';
+        tiled = false;
         desktop = [...new Set([...desktop, request.bring.window])];
         report();
+      } else if (request.tile || request.cascade) {
+        tiled = Boolean(request.tile);
+        report();
+      } else if (request.returnWindow) {
+        const { window, pid } = request.returnWindow;
+        if (!WINDOWS.some((win) => win.id === window && win.pid === pid)) return;
+        desktop = desktop.filter((id) => id !== window);
+        if (desktop.length < 2) tiled = false;
+        report();
       } else if (request.restore) {
+        tiled = false;
         typed = '';
         desktop = [];
         report();
