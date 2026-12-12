@@ -91,6 +91,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
   /** Whether input reaches the window, as the stream last heard (`screens_input`). */
   const [input, setInput] = useState<ScreenInput>();
   const [managed, setManaged] = useState<DesktopWindows>();
+  const [selected, setSelected] = useState(false);
   const [title, setTitle] = useState<string>();
   const latest = useRef(options);
   latest.current = options;
@@ -155,6 +156,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
     // What a stream hears of a display is its own: another may join a capture without one.
     setDisplay(undefined);
     setInput(undefined);
+    setSelected(false);
     setManaged(undefined);
     setTitle(undefined);
     if (!canScreens) {
@@ -336,7 +338,12 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
           setDisplay(placed);
         },
         input: (said) => { if (!stale) setInput(said); },
-        control: (focused) => { if (!stale) latest.current.onControl?.(focused); },
+        control: (focused) => {
+          if (stale) return;
+          if (!focused) setSelected(false);
+          latest.current.onControl?.(focused);
+        },
+        keyboard: (ready) => { if (!stale && desktop) setSelected(ready); },
         surfaces: (service) => { if (isolated()) openLayer(service); },
         closed: ({ code, reason, end }) => {
           if (stale) return;
@@ -423,6 +430,10 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
 
   const placed = frame ? letterbox(size, frame, pixelRatio) : undefined;
   useLayerPlace(layer, box, placed);
-  const send = useCallback((message: ScreenStreamClientMessage) => stream.current?.send(message), []);
-  return { state, placed, measured, retry, display, ownDisplay, local: layer !== undefined, input, send, managed, title };
+  const send = useCallback((message: ScreenStreamClientMessage) => {
+    if ('focus' in message || ('pointer' in message && message.pointer.action === 'down')) setSelected(false);
+    stream.current?.send(message);
+  }, []);
+  return { state, placed, measured, retry, display, ownDisplay, local: layer !== undefined,
+    input, send, managed, title, keyboardReady: !desktop || selected };
 }

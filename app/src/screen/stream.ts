@@ -31,6 +31,8 @@ export type ScreenStreamEvents = {
   input?(input: ScreenInput): void;
   /** Private to this viewer. A different device taking control revokes its previous grant. */
   control?(focused: boolean): void;
+  /** A private desktop hit test, not inferred from a click on this device. */
+  keyboard?(ready: boolean): void;
   desktop?(status: DesktopWindows): void;
   /** The stream ended: the WebSocket's close code, 0 when it failed, and what the Host said. */
   closed(close: { code: number; reason: string; end?: ScreenEnd }): void;
@@ -115,6 +117,7 @@ export function openScreenStream(
     else if ('desktop' in later) events.desktop?.(later.desktop);
     else if ('input' in later) events.input?.(later.input);
     else if ('control' in later) events.control?.(later.control.focused);
+    else if ('keyboard' in later) events.keyboard?.(later.keyboard?.ready === true);
     else if ('closed' in later) end = { kind: 'closed' };
     else if ('error' in later) end = { kind: 'failed', message: later.error.message };
   };

@@ -7,7 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { MAX_TEXT, type ScreenInputMessage } from '@/screen/input';
 
-export function ScreenKeyboard({ send, close }: {
+export function ScreenKeyboard({ send, close, ready }: {
+  ready: boolean;
   send(message: ScreenInputMessage): void;
   close(): void;
 }) {
@@ -17,7 +18,7 @@ export function ScreenKeyboard({ send, close }: {
     <form className='flex min-w-0 shrink-0 items-center gap-1 border-b bg-background p-1.5' aria-label='Screen keyboard'
       onSubmit={(event) => {
         event.preventDefault();
-        if (!draft) return;
+        if (!ready || !draft) return;
         send({ text: { text: draft } });
         setDraft('');
         field.current?.focus();
@@ -28,9 +29,9 @@ export function ScreenKeyboard({ send, close }: {
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault();
         }} />
-      <Button type='submit' disabled={!draft} className='h-8 px-3 pointer-coarse:h-9'>Type</Button>
+      <Button type='submit' disabled={!ready || !draft} className='h-8 px-3 pointer-coarse:h-9'>Type</Button>
       <Button type='button' size='icon-lg' variant='outline' aria-label='Press Return on the Mac' title='Press Return on the Mac'
-        disabled={!!draft} onClick={() => { send({ key: { action: 'press', code: 'Enter' } }); field.current?.focus(); }}>
+        disabled={!ready || !!draft} onClick={() => { send({ key: { action: 'press', code: 'Enter' } }); field.current?.focus(); }}>
         <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={1.8} />
       </Button>
       <Button type='button' size='icon-lg' variant='ghost' aria-label='Hide keyboard' onClick={close}>

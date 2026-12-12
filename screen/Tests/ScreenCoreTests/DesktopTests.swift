@@ -194,6 +194,34 @@ import Testing
     let managed: [UInt32: Int32] = [6: 10, 7: 11]
     let click = Input.pointer(.init(action: .down, x: 0.3, y: 0.3))
 
+    @Test func onlyPressesCarryTheHostsSelectionIntoTheKeyboardReply() throws {
+        for action in ["down", "up", "move"] {
+            let line = #"{"type":"pointer","capture":7,"action":""# + action + #"","x":0.3,"y":0.3,"selection":4294967295}"#
+            guard case .capture(7, .input(.pointer(let pointer))) = ServeCommand.parse(line) else {
+                Issue.record("valid pointer refused")
+                continue
+            }
+            #expect(pointer.selection == (action == "down" ? UInt32.max : nil))
+        }
+        let reply = Wire.eventJSON(.keyboard(selection: 54, ready: false))
+        #expect(String(decoding: reply, as: UTF8.self) == #"{"ready":false,"selection":54,"type":"keyboard"}"#)
+    }
+
+    @Test func selectingEmptySpaceOrLosingAWindowWithdrawsTheKeyboardTarget() {
+        var input = DesktopInput()
+        input.focus(true)
+        func route(_ event: Input) -> DesktopInput.Routed? {
+            input.route(event, display: area, picture: picture, windows: [left, right], managed: managed)
+        }
+        #expect(route(click)?.target.id == left.id)
+        _ = route(.pointer(.init(action: .up, x: 0.3, y: 0.3)))
+        #expect(route(.pointer(.init(action: .down, x: 0, y: 0))) == nil)
+        #expect(route(.text("no target")) == nil)
+        #expect(route(click)?.target.id == left.id)
+        input.forget(left.id)
+        #expect(route(.text("window was hidden")) == nil)
+    }
+
     @Test func pointerCoordinatesAndKeysBelongOnlyToTheSelectedWindow() throws {
         var input = DesktopInput()
         func route(_ event: Input) -> DesktopInput.Routed? {

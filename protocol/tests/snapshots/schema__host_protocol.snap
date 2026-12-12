@@ -15486,6 +15486,27 @@ expression: schema()
         {
           "type": "object",
           "properties": {
+            "keyboard": {
+              "type": "object",
+              "properties": {
+                "ready": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "ready"
+              ]
+            }
+          },
+          "required": [
+            "keyboard"
+          ],
+          "additionalProperties": false,
+          "description": "On a desktop only, a click selected a managed window for keyboard input or\ncleared that selection. Like control, never replayed or shown to other viewers."
+        },
+        {
+          "type": "object",
+          "properties": {
             "closed": {
               "type": "object"
             }

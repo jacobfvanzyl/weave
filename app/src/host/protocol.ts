@@ -1491,6 +1491,11 @@ export type ScreenStreamMessage =
       };
     }
   | {
+      keyboard: {
+        ready: boolean;
+      };
+    }
+  | {
       closed: {};
     }
   | {

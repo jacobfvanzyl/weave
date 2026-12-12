@@ -2322,6 +2322,14 @@ helper to release held keys and buttons. The displaced viewer receives a private
 `{"control":{"focused":false}}` while connected and must opt in again. Other viewers keep
 their current view of the helper's shared availability.
 
+On a Virtual Desktop, control alone gives keys no target. After a press, only the
+controller receives `{"keyboard":{"ready":true}}` if the Mac identified a managed
+window there. Clicking empty space, an obstruction or a window the person hasn't
+brought gives `ready: false`. A window leaving the usable desktop withdraws its
+selection too. A touch keyboard waits for confirmation before offering Type or Return,
+and preserves the unsent draft during selection. Start over on every control grant.
+This identifies a target, without guaranteeing an application will accept a keystroke.
+
 Resizing the Virtual Desktop releases control and temporarily disables input. Changing
 the desktop's display geometry on the Mac does the same. The helper must confirm readiness
 for the new geometry before the Host accepts a new request for control. Repeating the same
@@ -2385,6 +2393,10 @@ and local service capabilities.
   `{"type":"desktop","windows":number[],"error"?:string}`. The capture accepts
   `{"type":"bring","capture":number,"window":number,"pid":number}` and
   `{"type":"restore","capture":number}`.
+* The Host stamps each desktop pointer down with a positive `selection` number. A
+  `{"type":"keyboard","selection":number,"ready":boolean}` event refers to that press.
+  The Host ignores earlier selections and invalidates them on control transfer or blur.
+  The serial never leaves the Mac.
 * The Host adds a `generation` number to each desktop resize sent to the helper. The initial
   generation is zero. Desktop `input` events include that number, with an omitted number
   treated as zero. The Host ignores input status for any earlier resize. The helper can

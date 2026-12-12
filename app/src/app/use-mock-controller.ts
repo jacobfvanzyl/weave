@@ -535,6 +535,10 @@ function scriptedScreen(url: string): StreamSocket {
       } else if (request.focus) {
         controlling = Boolean(request.focus.focused && desktop.length);
         if (request.focus.focused) socket.onmessage?.({ data: JSON.stringify({ control: { focused: controlling } }) });
+      } else if (controlling && request.pointer?.action === 'down') {
+        const { x, y } = request.pointer;
+        const ready = x > 0.25 && x < 0.75 && y > 0.1 && y < 0.9;
+        socket.onmessage?.({ data: JSON.stringify({ keyboard: { ready } }) });
       } else if (request.keyframe) {
         paint();
       } else if (controlling && request.text) {

@@ -327,6 +327,19 @@ impl Capture {
                     self.note(&format!("stdin {line}"));
                     let order: Value = serde_json::from_str(&line).unwrap_or_default();
                     let answered = match order["type"].as_str() {
+                        Some("pointer") if self.window == 0 && order["action"] == "down" => {
+                            // The centre of the fake desktop holds a managed window.
+                            let ready = !self.managed.is_empty()
+                                && order["x"].as_f64().is_some_and(|x| (0.1..0.9).contains(&x));
+                            if self.order_given("stale-keyboard") {
+                                self.event(
+                                    json!({"type":"keyboard", "selection":1, "ready":!ready}),
+                                );
+                            }
+                            self.event(json!({
+                                "type":"keyboard", "selection":order["selection"], "ready":ready,
+                            }))
+                        }
                         Some("bring") if self.window == 0 => {
                             let window = order["window"]
                                 .as_u64()

@@ -82,6 +82,8 @@ public enum Wire {
         /// IDs of the windows currently managed on a dedicated desktop. A failed action
         /// leaves the stream open and explains why it couldn't be carried out.
         case desktop(windows: [UInt32], error: String? = nil)
+        /// Only the controller that made this selection may receive its outcome.
+        case keyboard(selection: UInt32, ready: Bool)
         /// `--surfaces`: the Mach service the weave app on this Mac subscribes to for the
         /// window's surfaces, or why there is none.
         case surfaces(service: String?, error: String?)
@@ -135,6 +137,9 @@ public enum Wire {
             return json(Failure(message: message))
         case .display(let display):
             return json(display)
+        case .keyboard(let selection, let ready):
+            struct Keyboard: Encodable { let type = "keyboard"; let selection: UInt32; let ready: Bool }
+            return json(Keyboard(selection: selection, ready: ready))
         case .desktop(let windows, let error):
             struct Desktop: Encodable { let type = "desktop"; let windows: [UInt32]; let error: String? }
             return json(Desktop(windows: windows, error: error))

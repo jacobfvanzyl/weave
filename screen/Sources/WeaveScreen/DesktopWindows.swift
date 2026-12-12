@@ -31,6 +31,7 @@ final class DesktopWindows {
     private let readiness: DesktopReadiness
     private var moved: [Moved] = []
     private var routing = DesktopInput()
+    private var keyboard: (window: CGWindowID, selection: UInt32)?
     private var posters: [CGWindowID: InputPoster] = [:]
     private var availability: Wire.Event?
     private(set) var adjusting = false
@@ -198,9 +199,17 @@ final class DesktopWindows {
         }
     }
 
-    private func forget(_ id: CGWindowID) {
+    private func deselect(_ id: CGWindowID) {
         routing.forget(id)
         posters.removeValue(forKey: id)?.finish(waitForApp: false)
+        if let keyboard, keyboard.window == id {
+            self.keyboard = nil
+            sink.sendControl(Wire.eventFrame(.keyboard(selection: keyboard.selection, ready: false)))
+        }
+    }
+
+    private func forget(_ id: CGWindowID) {
+        deselect(id)
         moved.removeAll { $0.id == id }
         Stage.unclaim(id)
     }
@@ -212,12 +221,18 @@ final class DesktopWindows {
         let area = display.bounds
         for window in moved {
             guard let current = Windows.live(window.id), current.pid == window.pid else { forget(window.id); continue }
-            if current.onScreen, !area.intersects(current.bounds) { forget(window.id) }
+            if current.onScreen, !area.intersects(current.bounds) {
+                forget(window.id)
+            } else if keyboard?.window == window.id,
+                      !current.onScreen || current.layer != 0 || !area.contains(current.bounds) || !window.matches {
+                deselect(window.id)
+            }
         }
         if moved.count != before { report() } else { reportInput() }
     }
 
     func blur() {
+        keyboard = nil
         routing.focus(false)
         for poster in posters.values { poster.finish(waitForApp: false) }
         posters.removeAll()
@@ -231,11 +246,24 @@ final class DesktopWindows {
             return
         }
         guard routing.focused else { return }
+        // Reply after resolving the actual hit, including a click on empty space.
+        // An old press cannot enable the keyboard on a different viewer.
+        var serial: UInt32?
+        if case .pointer(let pointer) = input, pointer.action == .down {
+            serial = pointer.selection
+            keyboard = nil
+        }
+        defer {
+            if let serial {
+                sink.sendControl(Wire.eventFrame(.keyboard(selection: serial, ready: keyboard != nil)))
+            }
+        }
         let area = display.bounds
         let managed = Dictionary(uniqueKeysWithValues: moved.map { ($0.id, $0.pid) })
         guard let route = routing.route(input, display: area, picture: picture, windows: Windows.frontToBack(on: area), managed: managed),
               let window = moved.first(where: { $0.id == route.target.id && $0.pid == route.target.pid }), window.matches else { return }
         let id = window.id
+        if let serial { keyboard = (id, serial) }
         if case .pointer(let pointer) = route.event, pointer.action == .down {
             for other in Array(posters.keys) where other != id {
                 posters.removeValue(forKey: other)?.finish(waitForApp: false)

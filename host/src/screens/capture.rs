@@ -114,6 +114,9 @@ struct State {
     /// Control is opt-in, exclusive to one live stream and lost on any loss of permission.
     available: bool,
     controller: Option<u64>,
+    /// Private to this control grant. Only the last desktop click can select a
+    /// keyboard target, even if a reply arrives after a transfer or a reconnect.
+    selection: u32,
     stopping: bool,
     /// The latest `input` event, as the [`Message::Input`] streams are sent.
     input: Option<Utf8Bytes>,
@@ -231,6 +234,7 @@ impl Capture {
                 managed: false,
                 available: false,
                 controller: None,
+                selection: 0,
                 stopping: false,
                 input: None,
                 surfaces: None,
@@ -442,6 +446,7 @@ impl Capture {
 
     fn blur(&self, state: &mut State) {
         if state.controller.take().is_some() {
+            state.selection = state.selection.wrapping_add(1);
             self.send(json!({"type": "focus", "focused": false}));
         }
     }
@@ -513,11 +518,16 @@ impl Capture {
         outbox.text(text(&Message::Control { focused }));
     }
 
-    pub(crate) fn input(&self, stream: u64, line: Value) {
-        let state = lock(&self.state);
-        if self.controllable(&state) && state.controller == Some(stream) {
-            self.send(line);
+    pub(crate) fn input(&self, stream: u64, mut line: Value) {
+        let mut state = lock(&self.state);
+        if !self.controllable(&state) || state.controller != Some(stream) {
+            return;
         }
+        if self.window_id == 0 && line["type"] == "pointer" && line["action"] == "down" {
+            state.selection = state.selection.wrapping_add(1).max(1);
+            line["selection"] = json!(state.selection);
+        }
+        self.send(line);
     }
 
     /// Moving a window is a separate action: an empty desktop has no input target.
@@ -769,6 +779,17 @@ impl Capture {
                 state.display = Some(text.clone());
                 for viewer in state.streams.values() {
                     viewer.outbox.text(text.clone());
+                }
+            }
+            Some("keyboard") if self.window_id == 0 => {
+                let state = lock(&self.state);
+                if self.controllable(&state)
+                    && event["selection"].as_u64() == Some(u64::from(state.selection))
+                    && let Some(ready) = event["ready"].as_bool()
+                    && let Some(stream) = state.controller
+                    && let Some(viewer) = state.streams.get(&stream)
+                {
+                    viewer.outbox.text(text(&Message::Keyboard { ready }));
                 }
             }
             Some("desktop") if self.window_id == 0 => {

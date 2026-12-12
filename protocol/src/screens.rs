@@ -268,6 +268,9 @@ pub mod stream {
         /// A private reply to a request for control, or notice that the viewer lost it.
         /// The helper's shared input availability is independent of this viewer's focus.
         Control { focused: bool },
+        /// On a desktop only, a click selected a managed window for keyboard input or
+        /// cleared that selection. Like control, never replayed or shown to other viewers.
+        Keyboard { ready: bool },
         /// The window closed; the Host closes the stream after it ([`CLOSE_CLOSED`]).
         Closed {},
         /// The capture failed; the Host closes the stream after it ([`CLOSE_FAILED`]).

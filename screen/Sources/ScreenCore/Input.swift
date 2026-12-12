@@ -57,6 +57,8 @@ public enum Input: Equatable, Sendable {
         /// 1 for a click, 2 for the second of a double click, and so on.
         public var clicks: Int
         public var modifiers: Modifiers
+        /// A desktop press's Host-assigned serial. Never a target chosen by the viewer.
+        public var selection: UInt32?
 
         public init(action: Action, x: Double, y: Double, button: Button = .left, clicks: Int = 1, modifiers: Modifiers = []) {
             self.action = action
@@ -131,8 +133,10 @@ public enum Input: Equatable, Sendable {
                   let x = fraction(object["x"]), let y = fraction(object["y"]) else { return nil }
             let button = (object["button"] as? String).flatMap(Button.init(rawValue:)) ?? .left
             let clicks = Command.positiveInt(object["clicks"]).map { min($0, 3) } ?? 1
-            return .pointer(Pointer(action: action, x: x, y: y, button: button, clicks: clicks,
-                                    modifiers: Modifiers.parse(object["modifiers"])))
+            var pointer = Pointer(action: action, x: x, y: y, button: button, clicks: clicks,
+                                  modifiers: Modifiers.parse(object["modifiers"]))
+            if action == .down { pointer.selection = ServeCommand.id(object["selection"]) }
+            return .pointer(pointer)
         case "scroll":
             guard let x = fraction(object["x"]), let y = fraction(object["y"]) else { return nil }
             let dx = number(object["dx"]) ?? 0

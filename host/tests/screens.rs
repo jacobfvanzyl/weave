@@ -1611,6 +1611,51 @@ async fn viewing_without_accessibility_cannot_move_or_control_windows() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn only_the_current_controller_hears_about_the_latest_desktop_keyboard_target() {
+    let world = World::new();
+    let client = world.client().await;
+    let mut first = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    until_frame(&mut first).await;
+    send(&mut first, json!({"bring":{"window":1,"pid":4001}})).await;
+    assert_eq!(update(&mut first, "input").await["available"], true);
+    let focus = json!({"focus":{"focused":true}});
+    let hit = json!({"pointer":{"action":"down","x":0.5,"y":0.5}});
+    let miss = json!({"pointer":{"action":"down","x":0,"y":0}});
+    send(&mut first, focus.clone()).await;
+    assert_eq!(update(&mut first, "control").await["focused"], true);
+    send(&mut first, hit.clone()).await;
+    assert_eq!(update(&mut first, "keyboard").await, json!({"ready":true}));
+
+    let mut second = world
+        .own_display(&world.ticket(&client, 0).await, (800, 600), 2.0)
+        .await;
+    let (joined, _) = until_frame(&mut second).await;
+    assert!(joined.iter().all(|event| event.get("keyboard").is_none()));
+    send(&mut first, miss.clone()).await;
+    assert_eq!(update(&mut first, "keyboard").await, json!({"ready":false}));
+    send(&mut second, focus).await;
+    loop {
+        match next(&mut second).await {
+            Got::Text(message) if message.get("control").is_some() => break,
+            Got::Text(message) => assert!(message.get("keyboard").is_none()),
+            Got::Closed(code) => panic!("closed ({code:?}) before transfer"),
+            _ => {}
+        }
+    }
+    assert_eq!(update(&mut first, "control").await["focused"], false);
+    world.order(0, "stale-keyboard");
+    send(&mut second, miss).await;
+    assert_eq!(
+        update(&mut second, "keyboard").await,
+        json!({"ready":false})
+    );
+    send(&mut second, hit).await;
+    assert_eq!(update(&mut second, "keyboard").await, json!({"ready":true}));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn desktop_viewers_share_windows_but_later_viewers_do_not_replay_command_errors() {
     let world = World::new();
     let client = world.client().await;

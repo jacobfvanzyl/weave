@@ -101,7 +101,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const [typing, setTyping] = useState(false);
   const canvas = useRef<HTMLCanvasElement>(null);
   const controlButton = useRef<HTMLButtonElement>(null);
-  const { state, placed, measured, retry, display, ownDisplay, local, input, send, managed, title } = useScreen(box, canvas, {
+  const { state, placed, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady } = useScreen(box, canvas, {
     hostId: session.hostId, props: source, canScreens: true, canOwnDisplay: canDisplay, canDesktop: desktop,
     attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing,
     onControl: (granted) => setControl((was) => {
@@ -173,7 +173,9 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const inputNote = canControl && input && !input.available && !desktopEmpty ? input.reason || 'Control is unavailable on this Mac.' : undefined;
   const controlNote = control === 'released' ? 'Control was released. Select Control to take over again.'
     : control === 'timeout' ? 'The Mac didn’t confirm control. Try again.' : undefined;
-  const note = managed?.error || displayNote || inputNote || controlNote;
+  const selectWindow = inputOn && !keyboardReady;
+  const note = managed?.error || displayNote || inputNote || controlNote ||
+    (typing && selectWindow ? 'Select a window on the desktop to type.' : undefined);
   const again = <Button size='sm' variant='outline' onClick={retry}>Try again</Button>;
   const disconnect = () => context.onViewing?.(false);
   const target = desktop ? 'Virtual Desktop' : 'window';
@@ -205,12 +207,15 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
       <div className='flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b px-1.5 py-1 text-xs pointer-coarse:[&_button]:min-h-9 @max-[18rem]/screen:gap-0 pointer-coarse:[&_button]:min-w-9' role='group' aria-label='Screen controls'>
         <span className='mr-auto flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 text-muted-foreground' title={title || hostName}>
           <span className={cn('size-1.5 shrink-0 rounded-full', inputOn ? 'bg-warning' : live ? 'bg-green' : 'bg-muted-foreground/60')} />
-          <span className='truncate @max-[18rem]/screen:sr-only' role='status'>{requesting ? 'Requesting…' : inputOn ? 'Control on' : desktop && managed?.windows.length ? `${managed.windows.length} ${managed.windows.length === 1 ? 'window' : 'windows'}` : 'View only'}</span>
+          <span className='truncate @max-[18rem]/screen:sr-only' role='status'>
+            {requesting ? 'Requesting…' : inputOn ? 'Control on' : desktop && managed?.windows.length ? `${managed.windows.length} ${managed.windows.length === 1 ? 'window' : 'windows'}` : 'View only'}
+            {selectWindow && !typing && <span className='@max-[37rem]/screen:sr-only'> · Select a window to type</span>}
+          </span>
         </span>
         {desktop && live && actions.listScreens && (
           <Button variant='outline' className='@max-[27rem]/screen:px-1.5' aria-label='Bring a window here' title='Bring a window here'
             onClick={() => { stop(); setDismissed(undefined); setBringing(true); }}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.9} /><span className='@max-[21rem]/screen:hidden'>Bring<span className='@max-[27rem]/screen:hidden'> a window</span></span>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.9} /><span className={cn('@max-[16rem]/screen:hidden', !desktopEmpty && '@max-[21rem]/screen:hidden')}>Bring<span className='@max-[27rem]/screen:hidden'> a window</span></span>
           </Button>
         )}
         {desktop && !!managed?.windows.length && (
@@ -252,7 +257,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           </Button>
         </div>
       )}
-      {typing && inputOn && <ScreenKeyboard send={send} close={() => {
+      {typing && inputOn && <ScreenKeyboard send={send} ready={keyboardReady} close={() => {
         setTyping(false);
         box.current?.focus({ preventScroll: true });
       }} />}
