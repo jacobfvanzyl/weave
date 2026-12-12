@@ -11,6 +11,7 @@ import { Home } from '@/components/home';
 import { useOpenThreadRequests } from '@/app/open-thread';
 import { platform } from '@/app/platform';
 import { useQuickMenu } from '@/app/use-quick-menu';
+import { useSidebarView } from '@/app/sidebar-view';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { forgetDraftAttachments } from '@/chat/composer-drafts';
 import { BotPage } from '@/components/bots/bot-page';
@@ -122,6 +123,7 @@ const membersOf = (sessions: readonly SessionSummary[], key: string) => sessions
 
 type ShellProps = {
   controller: AppController;
+  sidebarView: ReturnType<typeof useSidebarView>;
   sessions: SessionSummary[];
   /** The Session on screen, once its Host has listed what's in it. */
   session?: OpenSession;
@@ -154,11 +156,11 @@ type ShellProps = {
   onSessionEnded(key: string): void;
 };
 
-function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
+function PhoneShell({ controller, sidebarView, sessions, session, selected, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const back = () => onOpenSession(undefined);
   const leading = <BackButton count={waiting} onBack={back} />;
   if (!selected) {
-    return <SessionList controller={controller} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
+    return <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
       onOpenHosts={onOpenHosts} onNewSession={onNewSession} onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} />;
   }
   if (bot) {
@@ -175,7 +177,7 @@ function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFron
   );
 }
 
-function SplitShell({ controller, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
+function SplitShell({ controller, sidebarView, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const { setOpenMobile, toggleSidebar } = useSidebar();
   useCommand('sidebar.toggle', toggleSidebar);
   // The toggle is in the list's rail while the list shows, and in the Session's while it doesn't.
@@ -190,7 +192,7 @@ function SplitShell({ controller, sessions, session, selected, frontTab, onOpenT
       {/* No line at its edge beside a Session, whose Blocks have edges: the resize handle shows one
           under the pointer and while it drags. Beside nothing, the line is what sets the list apart. */}
       <Sidebar collapsible='offcanvas' className={cn(Boolean(bot || session) && 'group-data-[side=left]:border-r-0')}>
-        <SessionList controller={controller} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts} onNewSession={onNewSession}
+        <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts} onNewSession={onNewSession}
           onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
           onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={onNewBot}
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
@@ -399,7 +401,12 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   useCommand('palette.open', () => setPalette(true), !unpaired);
   useCommand('settings.open', () => setSettings(true), !unpaired);
   useCommand('connections.open', openHosts, !unpaired);
-  useCommand('home.open', () => select(), !unpaired && !!selected);
+  const sidebarView = useSidebarView();
+  const [sidebar, changeSidebar] = sidebarView;
+  useCommand('home.open', () => {
+    if (phone) changeSidebar((current) => ({ ...current, view: 'home' }));
+    select();
+  }, !unpaired && (!!selected || (phone && sidebar.view !== 'home' && model.hosts.length > 0)));
   useCommand('bot.new', () => setNewBot(true), !unpaired && canStart && !!model.canAddBots && !!actions.addBot);
 
   const quickMenu = useQuickMenu(platform().quickMenu, {
@@ -411,6 +418,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   const shown = model.session?.key === selected && sessions.some(({ key }) => key === selected) ? model.session : undefined;
   const shell: ShellProps = {
     controller,
+    sidebarView,
     sessions,
     session: shown,
     selected,

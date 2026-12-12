@@ -25,6 +25,33 @@ afterEach(() => {
 });
 
 describe('finding work', () => {
+  it('keeps waiting, pinned and recent work together on a phone and returns to that view', async () => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.deviceIdiom = 'phone';
+    const { unmount } = render(<Workspace />);
+    const view = (label: string) => screen.getByRole('tab', { name: label });
+    expect(view('Sessions')).toHaveAttribute('aria-selected', 'true');
+    await user.click(view('Home'));
+    expect(screen.getByRole('region', { name: 'Needs you' })).toHaveTextContent('Fix the flaky reconnect test');
+    expect(screen.getByRole('region', { name: 'Recent' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Filter Sessions' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Pin Bring Alpha back' }));
+    expect(screen.getByRole('region', { name: 'Pinned' })).toHaveTextContent('Bring Alpha back');
+    await user.click(screen.getByRole('button', { name: /Open Thread.*Fix the flaky reconnect test/ }));
+    expect(await screen.findByRole('region', { name: 'Fix the flaky reconnect test' })).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /^Sessions,/ }));
+    expect(view('Home')).toHaveAttribute('aria-selected', 'true');
+    await user.click(view('Threads'));
+    expect(screen.getByRole('group', { name: 'Threads' })).toBeInTheDocument();
+    act(() => { runShellCommand('home.open'); });
+    expect(view('Home')).toHaveAttribute('aria-selected', 'true');
+    unmount();
+    render(<Workspace />);
+    expect(view('Home')).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('button', { name: 'Search work and commands' }));
+    expect(await screen.findByRole('combobox', { name: 'Search work and commands' })).toBeVisible();
+  });
+
   it('dismisses the sidebar sheet when going Home or navigating from search on a narrow iPad', async () => {
     const user = userEvent.setup();
     document.documentElement.dataset.deviceIdiom = 'pad';

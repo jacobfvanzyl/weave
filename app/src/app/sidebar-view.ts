@@ -1,12 +1,12 @@
-// What this device keeps of the sidebar (WVE-231): which of its two views shows below the Bots,
+// What this device keeps of the sidebar (WVE-231): which view it shows,
 // and which Projects' and Hosts' headings are collapsed. The device's own, in the web view's
 // storage, as its width is (`sidebar-width.ts`).
 import { useCallback, useState } from 'react';
 
 const STORAGE_KEY = 'weave.sidebarView';
 
-/** Sessions under their Projects and Hosts, or a tab at a time for those with threads. */
-export type SidebarViewName = 'sessions' | 'threads';
+/** The two sidebar views, plus Home on a phone where it cannot sit beside them. */
+export type SidebarViewName = 'sessions' | 'threads' | 'home';
 
 export type SidebarView = {
   view: SidebarViewName;
@@ -27,7 +27,7 @@ export function loadSidebarView(storage: Pick<Storage, 'getItem'> | undefined = 
     const stored = JSON.parse(storage?.getItem(STORAGE_KEY) ?? 'null') as Partial<SidebarView> | null;
     if (typeof stored !== 'object' || stored === null) return initial();
     return {
-      view: stored.view === 'threads' ? 'threads' : 'sessions',
+      view: stored.view === 'threads' || stored.view === 'home' ? stored.view : 'sessions',
       collapsed: Array.isArray(stored.collapsed) ? stored.collapsed.filter((group): group is string => typeof group === 'string') : [],
     };
   } catch {

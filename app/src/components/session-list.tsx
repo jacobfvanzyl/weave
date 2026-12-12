@@ -6,10 +6,10 @@ import { type CommandId, keysLabel, runCommand } from '@/app/commands';
 import { useWorkspace } from '@/app/workspace';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { dragsWindow, platform } from '@/app/platform';
-import { type SidebarViewName, hostGroup, projectGroup, sectionGroup, toggleGroup, useSidebarView } from '@/app/sidebar-view';
+import { type SidebarViewName, hostGroup, projectGroup, sectionGroup, toggleGroup, type useSidebarView } from '@/app/sidebar-view';
 import { type GroupFold, GroupHeading, SectionHeading } from '@/components/group-heading';
 import { ActivityIndicator } from '@/components/activity-indicator';
-import { FirstHost } from '@/components/home';
+import { FirstHost, Home } from '@/components/home';
 import { WorkRow } from '@/components/work-row';
 import { SidebarResizeHandle } from '@/components/sidebar-resize';
 import { BotList } from '@/components/bots/bot-list';
@@ -250,17 +250,18 @@ function usePullToRefresh(onRefresh?: () => Promise<void> | void) {
   };
 }
 
-const VIEWS: { name: SidebarViewName; label: string }[] = [{ name: 'sessions', label: 'Sessions' }, { name: 'threads', label: 'Threads' }];
+const VIEWS = [{ name: 'sessions', label: 'Sessions' }, { name: 'threads', label: 'Threads' }] as const;
+const PHONE_VIEWS = [{ name: 'home', label: 'Home' }, ...VIEWS] as const;
 
-/** The sidebar's two views, as a pill of two in the style of a Session's tab rail (WVE-231). */
-function ViewToggle({ view, onChange }: { view: SidebarViewName; onChange(view: SidebarViewName): void }) {
+/** On a phone Home shares the bottom rail with Sessions and Threads. */
+function ViewToggle({ phone, view, onChange }: { phone: boolean; view: SidebarViewName; onChange(view: SidebarViewName): void }) {
   return (
     <Tabs className='min-w-0 flex-1' value={view} onValueChange={(name) => {
-      if (name === 'sessions' || name === 'threads') onChange(name);
+      if (name === 'sessions' || name === 'threads' || (phone && name === 'home')) onChange(name);
     }}>
       <TabsList aria-label='View' activateOnFocus loopFocus
         className='w-full gap-0.5 rounded-full bg-muted/50 p-1 group-data-horizontal/tabs:h-9 pointer-coarse:p-0.5 pointer-coarse:group-data-horizontal/tabs:h-12'>
-        {VIEWS.map(({ name, label }) => (
+        {(phone ? PHONE_VIEWS : VIEWS).map(({ name, label }) => (
           <TabsTrigger key={name} value={name}
             className='h-full min-w-0 flex-auto rounded-full px-0.5 font-normal text-muted-foreground data-active:border-foreground/10 data-active:bg-muted data-active:text-foreground dark:data-active:bg-muted'>
             {label}
@@ -280,8 +281,9 @@ function ViewToggle({ view, onChange }: { view: SidebarViewName; onChange(view: 
  * a Thread Block, under no heading. While the Dispatcher can't be reached, a banner says so, and
  * the Sessions of the Hosts it last listed stay, greyed out unless their Host is still connected.
  */
-export function SessionList({ controller, sessions, selected, selectedBot, frontTab, leading, onOpen, onOpenTab, onOpenBot, onNewBot, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession }: {
+export function SessionList({ controller, sidebarView, sessions, selected, selectedBot, frontTab, leading, onOpen, onOpenTab, onOpenBot, onNewBot, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession }: {
   controller: AppController;
+  sidebarView: ReturnType<typeof useSidebarView>;
   /** First in its top rail: the toggle that hides it, beside a Session. */
   leading?: ReactNode;
   sessions: SessionSummary[];
@@ -330,8 +332,10 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
     if (filtering) filterInput.current?.focus();
   }, [filtering]);
   const pull = usePullToRefresh(actions.refresh);
-  const [sidebar, changeSidebar] = useSidebarView();
-  const threadsView = sidebar.view === 'threads';
+  const [sidebar, changeSidebar] = sidebarView;
+  const selectedView = !phone && sidebar.view === 'home' ? 'sessions' : sidebar.view;
+  const home = selectedView === 'home' && model.hosts.length > 0;
+  const threadsView = selectedView === 'threads';
   const view = sessionListView(sessions, model.hosts, model.projects, { query });
   const tabs = threadsView ? threadTabs(sessions, model, { query }) : [];
   const listed = threadsView ? tabs.length > 0 : view.projects.length > 0 || view.hosts.length > 0;
@@ -397,7 +401,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           <>
             <span className='ml-1 min-w-0 truncate text-lg font-semibold tracking-tight'>Weave</span>
             {waiting.length > 0 && (
-              <Button variant='ghost' size='lg' className='h-10 gap-1.5 rounded-lg px-1.5 text-warning' onClick={() => navigate('work.waiting')}>
+              <Button variant='ghost' size='lg' className='h-11 gap-1.5 rounded-lg px-1.5 text-warning' onClick={() => navigate('work.waiting')}>
                 <span className='size-1.5 rounded-full bg-warning' />{waiting.length} waiting
               </Button>
             )}
@@ -410,23 +414,23 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
             {selected && waiting.length > 0 && <span className='absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning' />}
           </Button>
         )}
-        <Button size='icon' variant='ghost' aria-label='Quick search' title={`Search work and commands (${keysLabel('Mod+K')})`}
+        {!home && <Button size='icon' variant='ghost' aria-label='Quick search' title={`Search work and commands (${keysLabel('Mod+K')})`}
           className='ml-auto shrink-0 rounded-lg' onClick={() => navigate('palette.open')}>
           <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} />
-        </Button>
-        {model.hosts.length > 0 && (
+        </Button>}
+        {!home && model.hosts.length > 0 && (
           <Button ref={filterButton} size='icon' variant='ghost' aria-label='Filter Sessions' title='Filter Sessions' aria-expanded={filtering} aria-controls={filterId}
             data-sidebar='header-action' className='shrink-0 rounded-lg aria-expanded:bg-sidebar-accent' onClick={() => showFilter(!filtering)}>
             <HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.8} />
           </Button>
         )}
         {phone && canStart && (
-          <Button size='icon-lg' className='ml-0.5 shrink-0 rounded-full' aria-label='Start a new Session' onClick={() => onNewSession({})}>
+          <Button size='icon-lg' className={cn('shrink-0 rounded-full', home ? 'ml-auto' : 'ml-0.5')} aria-label='Start a new Session' onClick={() => onNewSession({})}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
           </Button>
         )}
       </SidebarHeader>
-      {filtering && model.hosts.length > 0 && (
+      {!home && filtering && model.hosts.length > 0 && (
         <div className='relative mx-2 mb-1.5 shrink-0'>
           <HugeiconsIcon icon={Search01Icon} strokeWidth={2}
             className='pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-icon-muted' />
@@ -441,7 +445,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         </div>
       )}
 
-      <SidebarContent {...pull.handlers}>
+      <SidebarContent key={selectedView} {...pull.handlers}>
         {pull.state !== 'idle' && (
           <p role='status' className='py-2 text-center text-xs text-muted-foreground'>
             {pull.state === 'pulled' ? 'Release to refresh' : 'Refreshing…'}
@@ -456,98 +460,102 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         {dispatcher && !away && model.hosts.length === 0 && (phone
           ? <div className='min-w-0 px-2'><FirstHost /></div>
           : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
-        {phone && !query && pinned.length > 0 && (
-          <section aria-label='Pinned' className='min-w-0 px-2 pt-1.5'>
-            <h2 className='px-2 py-1 text-xs font-medium text-muted-foreground'>Pinned</h2>
-            <ul>{pinned.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
-          </section>
-        )}
-        {model.bots && (model.hosts.length > 0 || model.bots.length > 0) && (
-          <BotList bots={model.bots} unread={model.unread} canAdd={Boolean(model.canAddBots && onNewBot)} canStart={canStart} query={query}
-            selected={selectedBot} fold={botsFold} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
-        )}
-        {/* What's the person's own to arrange, apart from their Bots: the Projects, under a heading
-            that adds one, where the first is added too. */}
-        {model.bots && !query && model.hosts.length > 0 && <SidebarSeparator className='my-1' />}
-        {!threadsView && projectsHeading && (
-          <div data-slot='projects-heading' className='relative px-2 pt-1'>
-            <SectionHeading name='Projects' fold={projectsFold} />
-            {canAddProject && (
-              <Button size='icon' variant='ghost' aria-label='Add Project' title='Add Project' className='absolute top-1.5 right-2.5 size-7 text-muted-foreground'
-                disabled={!canStart} onClick={() => onAddProject?.()}>
-                <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.75} />
-              </Button>
+        {home ? <Home model={model} inline /> : (
+          <>
+            {phone && !query && pinned.length > 0 && (
+              <section aria-label='Pinned' className='min-w-0 px-2 pt-1.5'>
+                <h2 className='px-2 py-1 text-xs font-medium text-muted-foreground'>Pinned</h2>
+                <ul>{pinned.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
+              </section>
             )}
-          </div>
-        )}
-        {!threadsView && projectsFold?.open && view.projects.map(({ project, sessions: under }) => {
-          const folded = fold(projectGroup(project.id), under.map(({ session }) => session));
-          return (
-            <SidebarGroup key={project.id} role='group' aria-label={project.name} className='py-1.5'>
-              <ProjectHeading controller={controller} project={project} fold={folded}
-                onNewSession={startable(project) ? () => onNewSession({ projectId: project.id }) : undefined}
-                onNewWorktree={project.kind === 'git' && project.locations.some(({ hostId }) => model.hosts.some((host) => host.id === hostId && host.status === 'connected' && host.canWorktree))
-                  ? () => onNewSession({ projectId: project.id, newWorktree: true }) : undefined}
-                onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined}
-                onClone={onCloneProject ? () => onCloneProject({ project }) : undefined} />
-              {folded.open && <SidebarMenu className='gap-0.5'>{under.map((listedSession) => row(listedSession, true))}</SidebarMenu>}
-              {folded.open && under.length === 0 && <p className='px-2 pb-1 text-xs text-muted-foreground'>No Sessions yet</p>}
-            </SidebarGroup>
-          );
-        })}
-        {!threadsView && view.hosts.length > 0 && (
-          <div data-slot='hosts-heading' className='relative px-2 pt-1'>
-            <SectionHeading name='Hosts' fold={hostsFold} />
-          </div>
-        )}
-        {!threadsView && hostsFold.open && view.hosts.map(({ host, sessions: under }) => {
-          // A Host with no Session of its own to show has nothing to fold, and no chevron.
-          const folded = under.length > 0 ? fold(hostGroup(host.id), under) : undefined;
-          return (
-            <SidebarGroup key={host.id} role='group' aria-label={host.name} data-away={hostAway(host) || undefined}
-              className='py-1.5'>
-              <HostHeading host={host} fold={folded} onNewSession={() => onNewSession({ hostId: host.id })} />
-              {!hostAway(host) && host.status !== 'connected' && host.error && (
-                <p className='px-2 pb-1 text-xs text-muted-foreground'>{host.error}</p>
-              )}
-              {folded?.open && <SidebarMenu className='gap-0.5'>{under.map((session) => row({ session, host }, false))}</SidebarMenu>}
-            </SidebarGroup>
-          );
-        })}
-        {threadsView && listed && (
-          <SidebarGroup role='group' aria-label='Threads' className='py-1.5'>
-            <div data-slot='threads-heading' className='flex h-8 items-center px-2 pt-1'>
-              <h2 className='text-xs font-medium tracking-wide text-muted-foreground'>Threads</h2>
-            </div>
-            <SidebarMenu className='gap-0.5'>
-              {tabs.map((tab) => {
-                const { session, host } = tab;
-                const front = session.key === selected && tab.tabId === frontTab;
-                return (
-                  <SidebarMenuItem key={tab.key} data-away={hostAway(host) || undefined}>
-                    <Tile name={tab.name} title={session.directory}
-                      label={[session.name, host?.name, session.git ? sessionLabel(session) : undefined].filter(Boolean).join(' · ')}
-                      activity={tab.waiting > 0 ? 'waiting' : tab.running > 0 ? 'running' : undefined} unread={tab.unread} state={stateOf(tab)}
-                      at={tab.lastActivityAt} selected={front} onOpen={() => onOpenTab(tab)} />
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-          </SidebarGroup>
-        )}
-        {model.hosts.length > 0 && !listed && (
-          <Empty className='p-6'>
-            <EmptyHeader>
-              <EmptyTitle>{threadsView ? (query ? 'No matching threads' : 'No threads') : query ? 'No matching Sessions' : 'No Sessions'}</EmptyTitle>
-              <EmptyDescription>
-                {query
-                  ? 'Try another filter.'
-                  : threadsView
-                    ? 'A tab with a thread in it shows here.'
-                    : 'A Session is a directory you work in. Start one with New Session.'}
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+            {model.bots && (model.hosts.length > 0 || model.bots.length > 0) && (
+              <BotList bots={model.bots} unread={model.unread} canAdd={Boolean(model.canAddBots && onNewBot)} canStart={canStart} query={query}
+                selected={selectedBot} fold={botsFold} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
+            )}
+            {/* What's the person's own to arrange, apart from their Bots: the Projects, under a heading
+                that adds one, where the first is added too. */}
+            {model.bots && !query && model.hosts.length > 0 && <SidebarSeparator className='my-1' />}
+            {!threadsView && projectsHeading && (
+              <div data-slot='projects-heading' className='relative px-2 pt-1'>
+                <SectionHeading name='Projects' fold={projectsFold} />
+                {canAddProject && (
+                  <Button size='icon' variant='ghost' aria-label='Add Project' title='Add Project' className='absolute top-1.5 right-2.5 size-7 text-muted-foreground'
+                    disabled={!canStart} onClick={() => onAddProject?.()}>
+                    <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.75} />
+                  </Button>
+                )}
+              </div>
+            )}
+            {!threadsView && projectsFold?.open && view.projects.map(({ project, sessions: under }) => {
+              const folded = fold(projectGroup(project.id), under.map(({ session }) => session));
+              return (
+                <SidebarGroup key={project.id} role='group' aria-label={project.name} className='py-1.5'>
+                  <ProjectHeading controller={controller} project={project} fold={folded}
+                    onNewSession={startable(project) ? () => onNewSession({ projectId: project.id }) : undefined}
+                    onNewWorktree={project.kind === 'git' && project.locations.some(({ hostId }) => model.hosts.some((host) => host.id === hostId && host.status === 'connected' && host.canWorktree))
+                      ? () => onNewSession({ projectId: project.id, newWorktree: true }) : undefined}
+                    onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined}
+                    onClone={onCloneProject ? () => onCloneProject({ project }) : undefined} />
+                  {folded.open && <SidebarMenu className='gap-0.5'>{under.map((listedSession) => row(listedSession, true))}</SidebarMenu>}
+                  {folded.open && under.length === 0 && <p className='px-2 pb-1 text-xs text-muted-foreground'>No Sessions yet</p>}
+                </SidebarGroup>
+              );
+            })}
+            {!threadsView && view.hosts.length > 0 && (
+              <div data-slot='hosts-heading' className='relative px-2 pt-1'>
+                <SectionHeading name='Hosts' fold={hostsFold} />
+              </div>
+            )}
+            {!threadsView && hostsFold.open && view.hosts.map(({ host, sessions: under }) => {
+              // A Host with no Session of its own to show has nothing to fold, and no chevron.
+              const folded = under.length > 0 ? fold(hostGroup(host.id), under) : undefined;
+              return (
+                <SidebarGroup key={host.id} role='group' aria-label={host.name} data-away={hostAway(host) || undefined}
+                  className='py-1.5'>
+                  <HostHeading host={host} fold={folded} onNewSession={() => onNewSession({ hostId: host.id })} />
+                  {!hostAway(host) && host.status !== 'connected' && host.error && (
+                    <p className='px-2 pb-1 text-xs text-muted-foreground'>{host.error}</p>
+                  )}
+                  {folded?.open && <SidebarMenu className='gap-0.5'>{under.map((session) => row({ session, host }, false))}</SidebarMenu>}
+                </SidebarGroup>
+              );
+            })}
+            {threadsView && listed && (
+              <SidebarGroup role='group' aria-label='Threads' className='py-1.5'>
+                <div data-slot='threads-heading' className='flex h-8 items-center px-2 pt-1'>
+                  <h2 className='text-xs font-medium tracking-wide text-muted-foreground'>Threads</h2>
+                </div>
+                <SidebarMenu className='gap-0.5'>
+                  {tabs.map((tab) => {
+                    const { session, host } = tab;
+                    const front = session.key === selected && tab.tabId === frontTab;
+                    return (
+                      <SidebarMenuItem key={tab.key} data-away={hostAway(host) || undefined}>
+                        <Tile name={tab.name} title={session.directory}
+                          label={[session.name, host?.name, session.git ? sessionLabel(session) : undefined].filter(Boolean).join(' · ')}
+                          activity={tab.waiting > 0 ? 'waiting' : tab.running > 0 ? 'running' : undefined} unread={tab.unread} state={stateOf(tab)}
+                          at={tab.lastActivityAt} selected={front} onOpen={() => onOpenTab(tab)} />
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroup>
+            )}
+            {model.hosts.length > 0 && !listed && (
+              <Empty className='p-6'>
+                <EmptyHeader>
+                  <EmptyTitle>{threadsView ? (query ? 'No matching threads' : 'No threads') : query ? 'No matching Sessions' : 'No Sessions'}</EmptyTitle>
+                  <EmptyDescription>
+                    {query
+                      ? 'Try another filter.'
+                      : threadsView
+                        ? 'A tab with a thread in it shows here.'
+                        : 'A Session is a directory you work in. Start one with New Session.'}
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            )}
+          </>
         )}
       </SidebarContent>
 
@@ -558,7 +566,8 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
             <Badge variant='destructive' className='absolute -top-1 -right-1' aria-label={`${unreachable} unreachable`}>{unreachable}</Badge>
           )}
         </Button>
-        {model.hosts.length > 0 && <ViewToggle view={sidebar.view} onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
+        {model.hosts.length > 0 && <ViewToggle phone={phone} view={selectedView}
+          onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
         <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto shrink-0 rounded-lg pointer-coarse:size-11' onClick={() => navigate('settings.open')}>
           <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
         </Button>

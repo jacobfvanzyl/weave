@@ -8,10 +8,11 @@ import { SetupCommand } from '@/components/setup-command';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { WorkRow } from '@/components/work-row';
+import { cn } from '@/lib/utils';
 import { recentWork, type Destination } from '@/session/work-index';
 import icon from '../../assets/app-icon.svg';
 
-/** On a phone the workspace list takes the place of Home. Both can set up the first Host. */
+/** Home and the phone's workspace list both offer the command that adds the first Host. */
 export function FirstHost() {
   return (
     <section className='mx-2.5 grid max-w-lg min-w-0 gap-3 py-4'>
@@ -70,7 +71,7 @@ function WorkGroup({ title, items, action }: { title: string; items: Destination
 }
 
 /** A place to come back to. Everything here comes from the same live listings as the sidebar. */
-export function Home({ model }: { model: AppModel }) {
+export function Home({ model, inline = false }: { model: AppModel; inline?: boolean }) {
   const { work, waiting, pinned, pins } = useWorkspace();
   const [all, setAll] = useState(false);
   const connected = model.hosts.filter(({ status }) => status === 'connected');
@@ -80,9 +81,11 @@ export function Home({ model }: { model: AppModel }) {
   const empty = waiting.length + favorites.length + recent.length === 0;
   const start = () => runCommand('session.new');
   return (
-    <div data-slot='no-session' className='@container/home min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(2rem,env(safe-area-inset-bottom))]'>
-      <div className='mx-auto flex w-full max-w-2xl flex-col gap-5 pt-[clamp(0.5rem,calc(12vh-5rem),4rem)] [@media(min-height:920px)]:gap-6 @xl/home:px-6'>
-        <div className='mx-2.5 flex items-center gap-3'>
+    <div data-slot={inline ? 'phone-home' : 'no-session'} className={cn('@container/home',
+      inline ? 'shrink-0 px-1.5 pt-2 pb-5' : 'min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(2rem,env(safe-area-inset-bottom))]')}>
+      <div className={cn('mx-auto flex w-full max-w-2xl flex-col @xl/home:px-6',
+        inline ? 'gap-3' : 'gap-5 pt-[clamp(0.5rem,calc(12vh-5rem),4rem)] [@media(min-height:920px)]:gap-6')}>
+        {inline ? <h2 className='sr-only'>Home</h2> : <div className='mx-2.5 flex items-center gap-3'>
           <img src={icon} alt='' className='size-10 rounded-xl ring-1 ring-border' />
           <h2 className='text-2xl font-semibold tracking-tight'>Weave</h2>
           {connected.length > 0 && (
@@ -90,12 +93,12 @@ export function Home({ model }: { model: AppModel }) {
               <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />New Session
             </Button>
           )}
-        </div>
-        {connected.length > 0 && !empty && <Button variant='outline' title={keysLabel('Mod+K')} className='mx-2.5 h-11 min-w-0 justify-start gap-2.5 rounded-xl bg-card px-3.5 text-sm font-normal text-muted-foreground shadow-xs dark:bg-card'
+        </div>}
+        {(inline || (connected.length > 0 && !empty)) && <Button variant='outline' title={keysLabel('Mod+K')} className='mx-2.5 h-11 min-w-0 justify-start gap-2.5 rounded-xl bg-card px-3.5 text-sm font-normal text-muted-foreground shadow-xs dark:bg-card'
           onClick={() => runCommand('palette.open')}>
           <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} className='size-4' />
           <span className='truncate'>Search work and commands</span>
-          <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>
+          {!inline && <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>}
         </Button>}
         {connecting ? (
           <div role='status' className='flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground'>
@@ -106,6 +109,7 @@ export function Home({ model }: { model: AppModel }) {
         ) : empty ? (
           <div className='mx-2.5 flex flex-col items-start gap-2 pt-3'>
             <h3 className='font-medium'>Start your first Session</h3>
+            {inline && <Button variant='secondary' className='min-h-11' onClick={start}>New Session</Button>}
             <p className='text-sm/relaxed text-muted-foreground'>Choose a directory on {connected.length === 1 ? connected[0].name : 'a connected Host'}, then open a thread or a terminal. You can return to it here.</p>
             {model.canManageProjects && <Button variant='outline' size='lg' onClick={() => runCommand('project.add')}>Add a Project</Button>}
           </div>
