@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AppWindowMacIcon, RefreshIcon, Search01Icon } from '@hugeicons/core-free-icons';
+import { softKeyboard } from '@/app/use-soft-keyboard';
 import { ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { screenErrorKind, windowsInOrder } from '@/screen/screens';
 import { Button } from '@/components/ui/button';
@@ -34,13 +35,15 @@ function useWindows(list: () => Promise<ScreenWindow[]>) {
 }
 
 /** An explicit picker. Do not list titles in the background or select a replacement automatically. */
-export function WindowPicker({ host, load, managed, returning = false, onPick, onClose }: {
+export function WindowPicker({ host, load, managed, returning = false, onApplications, onPick, onClose }: {
   host: string;
   load(): Promise<ScreenWindow[]>;
   /** Present on a dedicated desktop. A choice there moves the window. */
   managed?: number[];
   /** Select one of the managed windows to put it back on the Mac. */
   returning?: boolean;
+  /** Only for a live desktop whose Mac offered an app list. */
+  onApplications?(): void;
   onPick(window: ScreenWindow): void;
   onClose(): void;
 }) {
@@ -57,7 +60,7 @@ export function WindowPicker({ host, load, managed, returning = false, onPick, o
   const cursor = useResultCursor(matches, ({ window }) => onPick(window));
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className='flex max-h-[min(32rem,calc(var(--app-height)-2rem))] w-[min(29rem,calc(100%-1.25rem))] flex-col gap-3 overflow-hidden sm:max-w-lg' initialFocus={input}>
+      <DialogContent className='flex max-h-[min(32rem,calc(var(--app-height)-2rem))] w-[min(29rem,calc(100%-1.25rem))] flex-col gap-3 overflow-hidden sm:max-w-lg' initialFocus={softKeyboard() ? false : input}>
         <DialogHeader className='pr-6'>
           <DialogTitle>{returning ? 'Return a window' : managed ? 'Bring a window here' : 'Choose a window'}</DialogTitle>
           <DialogDescription className='wrap-anywhere'>
@@ -70,7 +73,7 @@ export function WindowPicker({ host, load, managed, returning = false, onPick, o
         <div className='flex shrink-0 items-center gap-2'>
           <div className='relative min-w-0 flex-1'>
             <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} className='pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground' />
-            <Input ref={input} aria-label='Filter windows' className='pl-8 text-base md:text-sm' value={query} autoComplete='off' autoCapitalize='off' placeholder='App or window title'
+            <Input ref={input} aria-label='Filter windows' className='h-10 rounded-lg pl-8 text-base md:text-sm pointer-coarse:h-11' value={query} autoComplete='off' autoCapitalize='off' placeholder='App or window title'
               {...cursor.input} onChange={(event) => { cursor.reset(); setQuery(event.target.value); }} />
           </div>
           <Button size='icon-lg' variant='ghost' aria-label='Refresh windows' title='Refresh windows' disabled={listing.kind === 'listing'}
@@ -88,7 +91,7 @@ export function WindowPicker({ host, load, managed, returning = false, onPick, o
           )}
           {listing.kind === 'listed' && !matches.length && (
             <p role='status' className='px-2 py-5 text-center text-sm text-muted-foreground'>
-              {terms.length ? 'No windows match that search.' : returning ? 'No managed windows are available. Refresh or return all windows.' : managed ? 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
+              {terms.length ? 'No windows match that search.' : returning ? 'No managed windows are available. Refresh or return all windows.' : managed ? onApplications ? 'No other visible windows. Open an app to bring its window here.' : 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
             </p>
           )}
           <ul hidden={!matches.length} role='listbox' aria-label='Windows on the Mac' id={cursor.listId}>
@@ -104,6 +107,12 @@ export function WindowPicker({ host, load, managed, returning = false, onPick, o
             ))}
           </ul>
         </div>
+        {onApplications && (
+          <div className='flex shrink-0 items-center justify-between gap-3 border-t pt-3'>
+            <span className='text-xs text-muted-foreground'>Need another app?</span>
+            <Button variant='outline' className='pointer-coarse:min-h-11' onClick={onApplications}>Open an app…</Button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );

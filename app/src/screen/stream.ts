@@ -5,6 +5,7 @@
 // stream, on this Mac's socket or through the Dispatcher; nothing here knows which.
 import { HOST_PROTOCOL, type ScreenCodec, type ScreenDisplay, type ScreenInput, type ScreenSize, type ScreenStreamClientMessage, type ScreenStreamMessage, type ScreenStreamOpen, type ScreenStreamOpened, type ScreenWindow } from '@/host/protocol';
 import type { StreamSocket } from '@/terminal/web/stream';
+import { ApplicationRequests, type DesktopApplications } from './applications';
 import type { DesktopWindows } from './screens';
 import { type ScreenFrame, parseFrame } from './frame';
 
@@ -39,6 +40,8 @@ export type ScreenStreamEvents = {
 };
 
 export type ScreenStream = {
+  /** Temporary choices valid for this stream alone, when the Mac offers them. */
+  applications: DesktopApplications;
   /** The Block's new size in device pixels, which the frames fit from then on, and this device's pixels per CSS pixel. */
   resize(size: ScreenSize, scale?: number): void;
   /** Asks for a keyframe, as after the decoder fell behind or failed. */
@@ -74,7 +77,12 @@ export function openScreenStream(
   let initialScale = options.scale;
   let end: ScreenEnd | undefined;
 
+  const applications = new ApplicationRequests((message) => {
+    if (!opened || closed || end || socket?.readyState !== 1) throw new Error('Desktop disconnected');
+    say(message);
+  });
   const detach = () => {
+    applications.available(false);
     const ending = socket;
     socket = undefined;
     if (!ending) return;
@@ -118,7 +126,11 @@ export function openScreenStream(
     else if ('window' in later) events.window?.(later.window);
     else if ('display' in later) events.display?.(later.display);
     else if ('surfaces' in later) events.surfaces?.(later.surfaces.service);
-    else if ('desktop' in later) events.desktop?.(later.desktop);
+    else if ('desktop' in later) {
+      applications.available(later.desktop.canOpenApps === true);
+      events.desktop?.(later.desktop);
+    } else if ('applications' in later) applications.choices(later.applications);
+    else if ('applicationOpened' in later) applications.opened(later.applicationOpened);
     else if ('input' in later) events.input?.(later.input);
     else if ('control' in later) events.control?.(later.control.focused);
     else if ('keyboard' in later) events.keyboard?.(later.keyboard?.ready === true);
@@ -140,7 +152,7 @@ export function openScreenStream(
     socket = connect(options.url, HOST_PROTOCOL.screenStream.subprotocol);
   } catch (error) {
     queueMicrotask(() => finish({ code: 0, reason: error instanceof Error ? error.message : String(error) }));
-    return { resize() {}, keyframe() {}, send() {}, close() { closed = true; } };
+    return { applications, resize() {}, keyframe() {}, send() {}, close() { closed = true; } };
   }
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => say({
@@ -161,6 +173,7 @@ export function openScreenStream(
   socket.onerror = () => finish({ code: 0, reason: "Couldn't reach the window's stream." });
 
   return {
+    applications,
     resize(size, scale) {
       if (socket?.readyState === 0) {
         initialSize = size;

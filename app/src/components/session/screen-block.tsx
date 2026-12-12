@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, GridViewIcon, KeyboardIcon, Layers01Icon, MonitorDotIcon, PowerIcon, Undo03Icon, ZoomInIcon } from '@hugeicons/core-free-icons';
 import type { BlockContext, BlockType } from '@/components/session/blocks';
+import { ApplicationPicker } from '@/components/session/application-picker';
 import { ScreenKeyboard } from '@/components/session/screen-keyboard';
 import { ScreenNotice, ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { WindowPicker } from '@/components/session/window-picker';
@@ -23,7 +24,7 @@ function ZoomMenu({ scale, onChange }: { scale: number; onChange(scale: number):
   const percent = Math.round(scale * 100);
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant={zoomed ? 'secondary' : 'ghost'} size='icon' aria-label='Zoom view'
+      <DropdownMenuTrigger render={<Button variant={zoomed ? 'secondary' : 'ghost'} size='icon' aria-label={zoomed ? `Zoom view, ${percent}%` : 'Zoom view'}
         title={`Zoom view · ${percent}%`} className={cn(zoomed && 'w-auto min-w-10 px-1.5 text-xs tabular-nums')} />}>
         {zoomed ? `${percent}%` : <HugeiconsIcon icon={ZoomInIcon} strokeWidth={1.8} />}
       </DropdownMenuTrigger>
@@ -122,11 +123,12 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const box = useRef<HTMLDivElement>(null);
   const [control, setControl] = useState<'off' | 'pending' | 'on' | 'released' | 'timeout'>('off');
   const [typing, setTyping] = useState(false);
+  const [picking, setPicking] = useState<'bring' | 'return' | 'apps'>();
   const canvas = useRef<HTMLCanvasElement>(null);
   const controlButton = useRef<HTMLButtonElement>(null);
-  const { state, placed, scale, setScale, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady } = useScreen(box, canvas, {
+  const { state, placed, scale, setScale, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady, applications } = useScreen(box, canvas, {
     hostId: session.hostId, props: source, canScreens: true, canOwnDisplay: canDisplay, canDesktop: desktop,
-    attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing,
+    attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing || !!picking,
     controlling: control === 'pending' || control === 'on',
     onControl: (granted) => setControl((was) => {
       if (was !== 'pending' && was !== 'on') return was;
@@ -138,7 +140,6 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
     return () => setPlacement(block.id, undefined);
   }, [block.id, display]);
 
-  const [picking, setPicking] = useState<'bring' | 'return'>();
   const [dismissed, setDismissed] = useState<string>();
   const live = state.kind === 'showing' || state.kind === 'waiting';
   const enabled = canControl && input?.available === true && state.kind === 'showing';
@@ -158,8 +159,8 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   useEffect(() => {
     if (!enabled) setControl('off');
     if (!inputOn) setTyping(false);
-    if (!live) setPicking(undefined);
-  }, [enabled, inputOn, live]);
+    if (!live || (picking === 'apps' && !applications)) setPicking(undefined);
+  }, [enabled, inputOn, live, picking, applications]);
   useEffect(() => {
     if (!requesting) return;
     const timer = setTimeout(() => {
@@ -333,8 +334,13 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           </div>
         )}
       </div>
-      {picking && actions.listScreens && (
+      {picking === 'apps' && applications && (
+        <ApplicationPicker host={hostName} applications={applications}
+          onWindows={() => setPicking('bring')} onClose={() => setPicking(undefined)} />
+      )}
+      {picking && picking !== 'apps' && actions.listScreens && (
         <WindowPicker host={hostName} load={() => actions.listScreens!(session.hostId)} managed={managed?.windows ?? []}
+          onApplications={picking === 'bring' && applications ? () => setPicking('apps') : undefined}
           returning={picking === 'return'} onClose={() => setPicking(undefined)} onPick={(chosen) => {
             setPicking(undefined);
             const target = { window: chosen.id, pid: chosen.pid };

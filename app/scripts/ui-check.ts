@@ -148,6 +148,47 @@ const flows: Record<string, Flow> = {
       await button('Pause weekly-prune').waitFor();
     },
   },
+  apps: {
+    mock: 'desktop',
+    async run({ page, phone, role, button, capture }) {
+      if (phone) await role('tab', /Virtual Desktop/).click();
+      await button('Open desktop').click();
+      await button('Zoom view').waitFor();
+      await button('Bring a window here').click();
+      await button('Open an app…').click();
+      const query = role('combobox', 'Filter apps');
+      await role('option', /TextEdit/).waitFor();
+      await capture('picker');
+      await query.fill('Preview');
+      await query.press('Enter');
+      await button('Open app').waitFor();
+      await capture('confirm');
+      assert(await button('Back').evaluate((node) => node === document.activeElement));
+      await button('Back').click();
+      assert.equal(await query.inputValue(), 'Preview');
+      await role('option', /Preview/).click();
+      await button('Open app').click();
+      await page.getByText(/Preview started without/).waitFor();
+      await capture('no-window');
+      await button('Refresh apps').click();
+      assert.equal(await query.inputValue(), 'Preview');
+      await query.fill('TextEdit');
+      await role('option', /TextEdit/).click();
+      await button('Open app').click();
+      await page.getByText('1 window', { exact: true }).waitFor();
+      await button('Restore windows').click();
+      await button('Bring a window here').click();
+      await role('option', /TextEdit/).waitFor();
+      await button('Open an app…').click();
+      await role('option', /Preview/).waitFor();
+      assert.equal(await role('option', /TextEdit/).count(), 0);
+      await button('Choose a window').click();
+      await role('option', /TextEdit/).waitFor();
+      await page.keyboard.press('Escape');
+      await button('Disconnect screen').click();
+      await button('Open desktop').waitFor();
+    },
+  },
   desktop: {
     mock: 'desktop',
     async run({ page, phone, role, button, capture }) {
@@ -171,6 +212,7 @@ const flows: Record<string, Flow> = {
       await button('Zoom view').click();
       await role('menuitemradio', '200%').click();
       await waitForWidth(fit * 2);
+      await button('Zoom view, 200%').waitFor();
       await desktop.press('Escape');
       await waitForWidth(fit);
       await button('Control').click();

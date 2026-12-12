@@ -450,6 +450,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
     if ('focus' in message || ('pointer' in message && message.pointer.action === 'down')) setSelected(false);
     stream.current?.send(message);
   }, []);
-  return { state, placed, scale, setScale, measured, retry, display, ownDisplay, local: layer !== undefined,
+  const applications = desktop && managed?.canOpenApps && state.kind === 'showing' ? stream.current?.applications : undefined;
+  return { state, placed, scale, setScale, measured, retry, display, ownDisplay, local: layer !== undefined, applications,
     input, send, managed, title, keyboardReady: !desktop || selected };
 }

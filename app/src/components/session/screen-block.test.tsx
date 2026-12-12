@@ -53,8 +53,14 @@ describe('a dedicated desktop', () => {
       viewing: true,
     } as unknown as BlockContext;
     const Body = screenBlockType.Body;
-    render(<><Body block={desktopBlock()} context={context} /><button>Elsewhere</button></>);
-    await waitFor(() => expect(attachScreen).toHaveBeenCalled());
+    // Give the initial picture a real size in jsdom so zoom can change its placement.
+    const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 400));
+    try {
+      render(<><Body block={desktopBlock()} context={context} /><button>Elsewhere</button></>);
+      await waitFor(() => expect(host.subprotocol()).not.toBe(''));
+    } finally {
+      bounds.mockRestore();
+    }
     act(() => {
       host.open();
       host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
@@ -70,9 +76,10 @@ describe('a dedicated desktop', () => {
     await user.click(screen.getByRole('button', { name: 'Zoom view' }));
     await user.click(screen.getByRole('menuitemradio', { name: '200%' }));
     expect(screen.queryByRole('menuitemradio')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Zoom view, 200%' })).toBeInTheDocument();
     expect(host.said()).toHaveLength(1);
     await user.click(control);
-    expect(screen.queryByRole('button', { name: 'Zoom view' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Zoom view/ })).toBeNull();
     expect(host.said().at(-1)).toEqual({ focus: { focused: true } });
     expect(screen.queryByRole('application')).toBeNull();
     act(() => host.say({ control: { focused: true } }));
@@ -117,6 +124,54 @@ describe('a dedicated desktop', () => {
     await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
     expect(screen.queryByRole('application')).toBeNull();
     expect(host.said().at(-1)).toEqual({ focus: { focused: false } });
+  });
+
+  it('lists apps only by request and discards the choices when the Host withdraws access', async () => {
+    const user = userEvent.setup();
+    const { host, connect } = screenSocket();
+    const layers: ScreenLayers = {
+      async open(_service, events) {
+        events({ type: 'picture', width: 1280, height: 800 });
+        return { close: vi.fn(), place: vi.fn() };
+      },
+    };
+    const attachScreen = vi.fn(async () => ({ url: 'ws://screen.invalid', ticket: 'test', layers }));
+    const context = {
+      controller: {
+        model: { hosts: [{ id: 'h', name: 'Studio', status: 'connected', canScreens: true, canScreenDesktop: true }] },
+        actions: { attachScreen, connectScreen: connect, listScreens: async () => [] },
+      },
+      session: { hostId: 'h' },
+      viewing: true,
+    } as unknown as BlockContext;
+    const Body = screenBlockType.Body;
+    render(<Body block={desktopBlock()} context={context} />);
+    await waitFor(() => expect(attachScreen).toHaveBeenCalled());
+    act(() => {
+      host.open();
+      host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+      host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
+      host.say({ desktop: { windows: [] } });
+      host.say({ surfaces: { service: 'opaque' } });
+    });
+    await user.click(await screen.findByRole('button', { name: 'Bring a window here' }));
+    expect(screen.queryByRole('button', { name: 'Open an app…' })).toBeNull();
+    act(() => host.say({ desktop: { windows: [], canOpenApps: true } }));
+    const open = await screen.findByRole('button', { name: 'Open an app…' });
+    expect(host.said()).toHaveLength(1);
+    await user.click(open);
+    expect(host.said().slice(1)).toEqual([{ applications: {} }]);
+    const item = { id: '41df9312-93ce-4a61-80d3-530214fd519a', bundleId: 'com.apple.TextEdit', name: 'TextEdit' };
+    act(() => host.say({ applications: { items: [item] } }));
+    await user.click(await screen.findByRole('option', { name: /TextEdit/ }));
+    expect(screen.getByRole('button', { name: 'Back' })).toHaveFocus();
+    expect(screen.getByRole('dialog', { name: 'Open TextEdit on Studio?' })).toHaveTextContent(item.bundleId);
+    expect(host.said()).toHaveLength(2);
+    act(() => host.say({ desktop: { windows: [] } }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    act(() => host.say({ desktop: { windows: [], canOpenApps: true } }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(host.said()).toHaveLength(2);
   });
 
   it('opens the Virtual Desktop already in the layout without creating a duplicate', async () => {

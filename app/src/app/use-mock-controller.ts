@@ -2,7 +2,7 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript, createReviewTranscript } from '@/chat/acp-showcase';
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { promptBlocks } from '@/chat/prompt-blocks';
-import type { McpServerStatus, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
+import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
 import { ScreenError } from '@/screen/screens';
 import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
 import { LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
@@ -478,9 +478,11 @@ const MOCK_DISPLAYS: Record<number, ScreenDisplay> = {
 };
 
 /** The desktop fixture sends a synthetic keyframe. The window fixtures exercise notices. */
-function scriptedScreen(url: string): StreamSocket {
+function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
   const id = Number(url.split('/').pop());
-  const window = [...WINDOWS, KEPT_WINDOW, VIRTUAL_DESKTOP].find((listed) => listed.id === id);
+  const visible = () => [...WINDOWS, ...launched];
+  const window = [...visible(), KEPT_WINDOW, VIRTUAL_DESKTOP].find((listed) => listed.id === id);
+  let listed: ScreenApplication[] = [];
   let state = 0;
   let desktop: number[] = [];
   let typed = '';
@@ -497,7 +499,7 @@ function scriptedScreen(url: string): StreamSocket {
   const paint = () => {
     if (typeof VideoEncoder !== 'function') return;
     const current = ++generation;
-    const windows = desktop.flatMap((id) => WINDOWS.filter((win) => id === win.id));
+    const windows = desktop.flatMap((id) => visible().filter((win) => id === win.id));
     void import('@/screen/demo-frame').then(({ demoFrame }) => demoFrame(windows, typed, size, tiled, (data) => {
       if (current === generation && state === 1) socket.onmessage?.({ data });
     })).catch(() => {
@@ -508,7 +510,7 @@ function scriptedScreen(url: string): StreamSocket {
     if (controlling) socket.onmessage?.({ data: JSON.stringify({ control: { focused: false } }) });
     controlling = false;
     paint();
-    socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop } }) });
+    socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop, canOpenApps: true } }) });
     socket.onmessage?.({ data: JSON.stringify({ input: desktop.length ? { available: true } : { available: false, reason: 'Bring a window here to control it.' } }) });
   };
   const socket: StreamSocket = {
@@ -525,7 +527,25 @@ function scriptedScreen(url: string): StreamSocket {
         size = next;
         placed();
         report();
-      } else if (request.bring && WINDOWS.some((window) => window.id === request.bring.window && window.pid === request.bring.pid)) {
+      } else if (request.applications) {
+        listed = ['Preview', 'TextEdit'].filter((name) => !launched.some((item) => item.app === name))
+          .map((name) => ({ id: crypto.randomUUID(), name, bundleId: `com.apple.${name}` }));
+        socket.onmessage?.({ data: JSON.stringify({ applications: { items: listed } }) });
+      } else if (request.openApplication) {
+        const { id } = request.openApplication;
+        const match = listed.find((item) => item.id === id);
+        listed = [];
+        if (!match || match.name === 'Preview') {
+          const error = match ? 'Preview started without a movable window. Choose a window when one appears.' : 'Refresh the app list.';
+          socket.onmessage?.({ data: JSON.stringify({ applicationOpened: { id, error } }) });
+          return;
+        }
+        launched.push({ ...WINDOWS[1], app: match.name, title: 'Session guide', bundleId: match.bundleId, id: 104, pid: 504 });
+        tiled = false;
+        desktop = [...new Set([...desktop, 104])];
+        report();
+        socket.onmessage?.({ data: JSON.stringify({ applicationOpened: { id } }) });
+      } else if (request.bring && visible().some((window) => window.id === request.bring.window && window.pid === request.bring.pid)) {
         typed = '';
         tiled = false;
         desktop = [...new Set([...desktop, request.bring.window])];
@@ -535,7 +555,7 @@ function scriptedScreen(url: string): StreamSocket {
         report();
       } else if (request.returnWindow) {
         const { window, pid } = request.returnWindow;
-        if (!WINDOWS.some((win) => win.id === window && win.pid === pid)) return;
+        if (!visible().some((win) => win.id === window && win.pid === pid)) return;
         desktop = desktop.filter((id) => id !== window);
         if (desktop.length < 2) tiled = false;
         report();
@@ -773,6 +793,7 @@ const localId = (prefix: string) => `${prefix}-${++nextId}`;
 /** A controller over fixtures: turns end on their own after a moment, as a fake agent's would. */
 export function useMockController(scenario: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
   const { turnMs = 1500, bannerMs = 2500 } = options;
+  const launched = useRef<ScreenWindow[]>([]);
   const state = useRef<MockState>(undefined as unknown as MockState);
   state.current ??= initialState(scenario, Date.now());
   const readState = useRef<ThreadReadState>(undefined as unknown as ThreadReadState);
@@ -1481,7 +1502,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       // In the windows fixture it stands for a hidden window.
       async listScreens(hostId) {
         if (!state.current.model.hosts.find(({ id }) => id === hostId)?.canScreens) throw new ScreenError('unavailable', 'This Host shows no windows.');
-        return scenario === 'desktop' ? WINDOWS.map((window) => ({ ...window, onScreen: true })) : WINDOWS;
+        return scenario === 'desktop' ? [...WINDOWS, ...launched.current].map((window) => ({ ...window, onScreen: true })) : WINDOWS;
       },
       async screenPermissions() { return { screenRecording: true, accessibility: true }; },
       attachScreen(_hostId, window) {
@@ -1490,10 +1511,10 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
           return Promise.reject(new ScreenError('permission', "The Host's computer doesn't let weave record its screen: allow weave in System Settings, Privacy & Security, Screen & System Audio Recording"));
         }
         if (window === GONE_WINDOW) return Promise.reject(new ScreenError('unknownWindow', `The Host's computer has no window ${window}`));
-        if (window === 0 || window === WINDOWS[2].id || window === KEPT_WINDOW.id) return Promise.resolve({ url: `mock://window/${window}`, ticket: `mock-${window}` });
+        if (window === 0 || window === WINDOWS[2].id || window === KEPT_WINDOW.id || launched.current.some(({ id }) => id === window)) return Promise.resolve({ url: `mock://window/${window}`, ticket: `mock-${window}` });
         return Promise.reject(new ScreenError('other', 'The mock has no Host to stream windows from.'));
       },
-      connectScreen: (url) => scriptedScreen(url),
+      connectScreen: (url) => scriptedScreen(url, launched.current),
     };
     // The actions read the latest state through refs, so they never change.
   }, []);
