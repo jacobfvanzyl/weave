@@ -1,5 +1,5 @@
 // A Bot's schedule is in its own time zone, which may be neither this device's nor its Host's.
-// Recurrences stay in wall time. Only a one-off needs converting to an instant on this device.
+// Recurrences stay in wall time. Only a one-off sends an instant to the Dispatcher.
 import type { NewBotSchedule, ScheduleSummary } from '@/app/app-controller';
 
 export const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -55,16 +55,19 @@ export function initialSchedule(zone: string, now = Date.now()): ScheduleDraft {
   };
 }
 
-/**
- * The offsets either side of a clock change give possible instants. A round trip rejects a
- * skipped time, or one that could mean two different instants, instead of silently moving a job.
- */
+/** The offsets on either side of a clock change give every possible instant for this wall time. */
+function candidates(format: Intl.DateTimeFormat, wall: number) {
+  const offsets = new Set([wall - DAY, wall, wall + DAY].map((sample) => wallTime(format, sample) - sample));
+  const nearby = [...offsets].map((offset) => wall - offset).sort((a, b) => a - b);
+  return { nearby, matches: nearby.filter((at) => wallTime(format, at) === wall) };
+}
+
+/** Reject a skipped or ambiguous one-off instead of silently moving the person's request. */
 function onceAt(format: Intl.DateTimeFormat, date: string, time: string, now: number): number {
   const stamp = `${date}T${time}:00.000Z`;
   const wall = Date.parse(stamp);
   if (!Number.isFinite(wall) || new Date(wall).toISOString() !== stamp) throw new Error('Choose a valid date.');
-  const offsets = new Set([wall - DAY, wall, wall + DAY].map((sample) => wallTime(format, sample) - sample));
-  const matches = [...offsets].map((offset) => wall - offset).filter((at) => wallTime(format, at) === wall);
+  const { matches } = candidates(format, wall);
   if (!matches.length) throw new Error('The clocks skip this time. Choose another time.');
   if (matches.length > 1) throw new Error('The clocks repeat this time. Choose another time or use UTC.');
   if (matches[0] <= now) throw new Error('Choose a date and time in the future.');
@@ -76,12 +79,20 @@ export function scheduleInput(draft: ScheduleDraft, now = Date.now()): NewBotSch
   const prompt = draft.prompt.trim();
   const zone = draft.zone.trim();
   if (!name || !prompt) throw new Error('Give the schedule a name and a message.');
-  const format = clock(zone);
-  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time)) throw new Error('Choose a valid time.');
+  const { hour, minute, at, month, day } = timing(draft, now);
   const fields = { name, prompt, zone, missed: draft.missed };
-  if (draft.repeat === 'once') return { ...fields, at: onceAt(format, draft.date, draft.time, now) };
+  if (at !== undefined) return { ...fields, at };
+  const weekday = draft.repeat === 'weekly' ? draft.weekday : draft.repeat === 'weekdays' ? '1-5' : '*';
+  return { ...fields, cron: `${minute} ${hour} ${day} ${month} ${weekday}` };
+}
 
+export type ScheduleTiming = Omit<ScheduleDraft, 'name' | 'prompt' | 'missed'>;
+
+function timing(draft: ScheduleTiming, now: number) {
+  const format = clock(draft.zone.trim());
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(draft.time)) throw new Error('Choose a valid time.');
   const [hour, minute] = draft.time.split(':').map(Number);
+  const at = draft.repeat === 'once' ? onceAt(format, draft.date, draft.time, now) : undefined;
   const month = draft.repeat === 'yearly' ? draft.month : '*';
   const day = draft.repeat === 'monthly' || draft.repeat === 'yearly' ? draft.day : '*';
   if (month !== '*' && !months[month - 1]) throw new Error('Choose a month.');
@@ -89,8 +100,42 @@ export function scheduleInput(draft: ScheduleDraft, now = Date.now()): NewBotSch
     throw new Error('Choose a valid day of the month.');
   }
   if (draft.repeat === 'weekly' && !weekdays[draft.weekday]) throw new Error('Choose a day of the week.');
-  const weekday = draft.repeat === 'weekly' ? draft.weekday : draft.repeat === 'weekdays' ? '1-5' : '*';
-  return { ...fields, cron: `${minute} ${hour} ${day} ${month} ${weekday}` };
+  return { format, hour, minute, at, month, day };
+}
+
+const MINUTE = 60_000;
+
+/** Match the Dispatcher's rule for a recurrence in a repeated or skipped hour.
+ * Take the earlier occurrence, or find the first valid minute after the gap. */
+function occurrence(format: Intl.DateTimeFormat, wall: number) {
+  const { matches, nearby } = candidates(format, wall);
+  if (matches.length) return matches[0];
+  let before = nearby[0];
+  let after = nearby[nearby.length - 1];
+  while (after - before > MINUTE) {
+    const mid = before + Math.floor((after - before) / (MINUTE * 2)) * MINUTE;
+    if (wallTime(format, mid) < wall) before = mid;
+    else after = mid;
+  }
+  return after;
+}
+
+/** Preview the presets on this device. The Dispatcher supplies the next run after saving.
+ * Iterate calendar days in the chosen zone, never elapsed 24-hour periods from now. */
+export function nextScheduled(draft: ScheduleTiming, now = Date.now()): number | undefined {
+  const { format, at, hour, minute } = timing(draft, now);
+  if (at !== undefined) return at;
+  const today = Math.floor(wallTime(format, now) / DAY) * DAY;
+  // A leap day can be eight years away across a non-leap century.
+  for (let n = 0; n <= 8 * 366; n++) {
+    const date = new Date(today + n * DAY);
+    if (draft.repeat === 'weekdays' && (date.getUTCDay() === 0 || date.getUTCDay() === 6)) continue;
+    if (draft.repeat === 'weekly' && date.getUTCDay() !== draft.weekday) continue;
+    if (draft.repeat === 'yearly' && date.getUTCMonth() + 1 !== draft.month) continue;
+    if ((draft.repeat === 'monthly' || draft.repeat === 'yearly') && date.getUTCDate() !== draft.day) continue;
+    const next = occurrence(format, date.getTime() + (hour * 60 + minute) * MINUTE);
+    if (next > now) return next;
+  }
 }
 
 export function runTime(at: number, zone: string): string {

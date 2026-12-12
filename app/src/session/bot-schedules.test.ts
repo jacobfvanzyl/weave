@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cadence, initialSchedule, runTime, scheduleInput, type ScheduleDraft } from './bot-schedules';
+import { cadence, initialSchedule, nextScheduled, runTime, scheduleInput, type ScheduleDraft } from './bot-schedules';
 
 const now = Date.parse('2026-12-31T21:15Z');
 const make = (overrides: Partial<ScheduleDraft> = {}) => scheduleInput({
@@ -48,6 +48,28 @@ describe("a Bot's schedule", () => {
     expect(() => make({ repeat: 'yearly', month: 2, day: 30 })).toThrow(/day of the month/);
     expect(() => make({ repeat: 'monthly', day: 0 })).toThrow(/day of the month/);
     expect(() => make({ repeat: 'weekly', weekday: 10 })).toThrow(/day of the week/);
+  });
+
+  it('previews the first real day for every rule without requiring a name or message', () => {
+    const draft = initialSchedule('Africa/Johannesburg', now);
+    const next = (overrides: Partial<ScheduleDraft>) => nextScheduled({ ...draft, ...overrides }, now);
+    expect(next({})).toBe(Date.parse('2027-01-01T07:00Z'));
+    expect(next({ repeat: 'daily', time: '23:15' })).toBe(Date.parse('2027-01-01T21:15Z'));
+    expect(next({ repeat: 'weekly', weekday: 0 })).toBe(Date.parse('2027-01-03T07:00Z'));
+    expect(next({ repeat: 'yearly', month: 2, day: 29 })).toBe(Date.parse('2028-02-29T07:00Z'));
+    expect(nextScheduled({ ...draft, repeat: 'monthly', day: 31 }, Date.parse('2027-01-31T07:00Z'))).toBe(Date.parse('2027-03-31T07:00Z'));
+    expect(nextScheduled({ ...draft, repeat: 'weekdays' }, Date.parse('2027-01-01T07:01Z'))).toBe(Date.parse('2027-01-04T07:00Z'));
+    expect(nextScheduled({ ...draft, repeat: 'yearly', month: 2, day: 29 }, Date.parse('2096-03-01T12:00Z'))).toBe(Date.parse('2104-02-29T07:00Z'));
+  });
+
+  it('matches the Dispatcher across clock changes, including a half-hour gap', () => {
+    const draft = initialSchedule('America/New_York');
+    const on = (now: string, time: string, zone = draft.zone) =>
+      nextScheduled({ ...draft, repeat: 'daily', time, zone }, Date.parse(now));
+    expect(on('2026-03-08T05:00Z', '02:30')).toBe(Date.parse('2026-03-08T07:00Z'));
+    expect(on('2026-11-01T04:00Z', '01:30')).toBe(Date.parse('2026-11-01T05:30Z'));
+    expect(on('2026-11-01T06:05Z', '01:30')).toBe(Date.parse('2026-11-02T06:30Z'));
+    expect(on('2026-10-03T14:00Z', '02:05', 'Australia/Lord_Howe')).toBe(Date.parse('2026-10-03T15:30Z'));
   });
 
   it('preserves unfamiliar cron schedules created outside the app', () => {

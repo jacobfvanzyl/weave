@@ -1,4 +1,6 @@
 import { memo, useEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Calendar03Icon } from '@hugeicons/core-free-icons';
 import type { AppActions, BotSummary, ScheduleSummary } from '@/app/app-controller';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
 import { NativeSelect } from '@/components/fields';
@@ -9,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { daysInMonth, initialSchedule, months, scheduleInput, weekdays, type Repeat, type ScheduleDraft } from '@/session/bot-schedules';
+import { daysInMonth, initialSchedule, months, nextScheduled, runTime, scheduleInput, weekdays, type Repeat, type ScheduleDraft, type ScheduleTiming } from '@/session/bot-schedules';
 
 const field = 'grid min-w-0 gap-1.5';
 const control = 'h-9 scroll-mt-8 scroll-mb-3 pointer-coarse:h-11';
@@ -18,6 +20,37 @@ const Zones = memo(function Zones({ botZone }: { botZone: string }) {
   // Keep the Bot's and this device's spellings even when they're aliases, such as US/Eastern.
   const zones = [...new Set([botZone, Intl.DateTimeFormat().resolvedOptions().timeZone, 'UTC', ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
   return <datalist id='schedule-zones'>{zones.map((zone) => <option value={zone} key={zone} />)}</datalist>;
+});
+
+/** The preview needs no message, network request or write. Revisit it if the form
+ * stays open through the time shown or the device wakes up. */
+const NextRun = memo(function NextRun(when: ScheduleTiming) {
+  const [tick, refresh] = useState(0);
+  let at: number | undefined;
+  try {
+    at = nextScheduled(when);
+  } catch {
+    // A partially edited date or zone is normal. Save shows a precise error if needed.
+  }
+  useEffect(() => {
+    if (at === undefined) return;
+    const update = () => refresh((count) => count + 1);
+    const timer = setTimeout(update, Math.max(1, Math.min(86_400_000, at - Date.now() + 1)));
+    document.addEventListener('visibilitychange', update);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', update); };
+  }, [at, tick]);
+  if (at === undefined) return null;
+  const primary = runTime(at, when.zone.trim());
+  const local = runTime(at, Intl.DateTimeFormat().resolvedOptions().timeZone);
+  return (
+    <div role='status' className='flex min-w-0 gap-2 rounded-lg bg-muted/60 px-3 py-2 text-xs/relaxed'>
+      <HugeiconsIcon icon={Calendar03Icon} strokeWidth={1.8} className='mt-px size-4 shrink-0 text-icon-muted' aria-hidden />
+      <span className='min-w-0 wrap-anywhere'>
+        <span className='font-medium'>Next run</span> · <time dateTime={new Date(at).toISOString()}>{primary}</time>
+        {local !== primary && <span className='block text-muted-foreground'>On this device · {local}</span>}
+      </span>
+    </div>
+  );
 });
 
 /** The person chooses when to prompt the Bot. Its agent, thread and permissions remain the Bot's. */
@@ -150,6 +183,8 @@ export function NewScheduleDialog({ bot, trigger, connected, add, onClose, onAdd
                 className={control} value={draft.zone} onChange={(event) => update({ zone: event.target.value })} />
               <Zones botZone={bot.zone} />
             </div>
+            <NextRun repeat={draft.repeat} zone={draft.zone} time={draft.time} date={draft.date}
+              weekday={draft.weekday} day={draft.day} month={draft.month} />
             <Label htmlFor='schedule-catch-up' className='gap-2.5 py-1'>
               <Checkbox id='schedule-catch-up' checked={draft.missed === 'latest'} onCheckedChange={(checked) => update({ missed: checked ? 'latest' : 'skip' })} />
               Catch up on the latest missed run

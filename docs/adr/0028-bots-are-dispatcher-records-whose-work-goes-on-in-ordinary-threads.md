@@ -1,5 +1,5 @@
 ---
-status: accepted; amended by ADR 0030: a Bot's thread is reached through the Dispatcher, and a Bot moves to another Host by starting a new thread; settled for a first version in WVE-118, below: one named Host per Bot, the person prompting its thread as any thread, schedules that name it, and the Dispatcher's compacting and relayed triggers deferred; settled for the app in WVE-178, below: a Bot opens as a Session of its own kind, the person makes Bots in the app or the CLI and Bots make them too, the Bot's Host makes its home, and a Bot manages its own schedules
+status: accepted; amended on 2026-12-12 for explicit schedule creation (WVE-276), and by ADR 0030: a Bot's thread is reached through the Dispatcher, and a Bot moves to another Host by starting a new thread; settled for a first version in WVE-118, below: one named Host per Bot, the person prompting its thread as any thread, schedules that name it, and the Dispatcher's compacting and relayed triggers deferred; settled for the app in WVE-178, below: a Bot opens as a Session of its own kind, the person makes Bots in the app or the CLI and Bots make them too, the Bot's Host makes its home, and a Bot manages its own schedules
 date: 2026-11-02
 ---
 
@@ -76,3 +76,13 @@ Deferred:
 - **Changing a Bot's policy in the app.** It shows the policy; `weave bots update --approve` changes it.
 - **The TUI's list of Bots and Rex's Bots session.**
 - **The push when a Bot needs the person** (WVE-177), as before.
+
+## Amended in WVE-276 (2026-12-12)
+
+The first version left creation to the Bot so the person could describe the work in a prompt
+and the Bot could manage its own schedules. That path is still available. For a routine with
+a known time, the person also needs to see the time zone, the next run and the treatment of
+missed runs before it takes effect. The Bot's Schedules tab now lets the person add one
+directly or ask the Bot in chat. The form submits `schedules/add` as the person with that Bot
+as the target. It gives agents no additional tools or permissions. The Dispatcher remains
+responsible for validating the schedule, running it and keeping its history.

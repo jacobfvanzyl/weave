@@ -141,6 +141,7 @@ describe('Bot schedules', () => {
     await user.selectOptions(dialog.getByLabelText('Repeat'), 'weekly');
     await user.selectOptions(dialog.getByLabelText('Day of the week'), '5');
     fireEvent.change(dialog.getByLabelText('Time'), { target: { value: '07:25' } });
+    expect(dialog.getByRole('status')).toHaveTextContent(/Next run.*07:25/);
     await user.click(dialog.getByRole('checkbox', { name: 'Catch up on the latest missed run' }));
     await user.click(dialog.getByRole('button', { name: 'Create schedule' }));
     expect(await page.findByText(/Every Friday at 07:25/)).toBeInTheDocument();
