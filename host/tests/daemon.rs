@@ -4190,6 +4190,95 @@ async fn a_failed_origin_fetch_never_creates_a_worktree_or_falls_back_to_cached_
 }
 
 #[tokio::test]
+async fn worktree_names_cannot_shadow_a_parent_or_child_branch() {
+    let world = World::new();
+    let repo = world.repository();
+    git(&repo, &["branch", "weave"]);
+    git(&repo, &["branch", "tools/desktop"]);
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let client = world.client(&daemon).await;
+    for (name, conflict) in [("weave/new", "weave"), ("tools", "tools/desktop")] {
+        let failed = client
+            .connection
+            .send(CreateWorktreeRequest {
+                repo: repo.clone(),
+                branch: name.to_owned(),
+                base: None,
+                // No origin. The local conflict should be clear before attempting to fetch.
+                start_from_origin: true,
+            })
+            .await
+            .expect_err("conflicting branch name");
+        let detail = format!("{failed:?}");
+        assert!(
+            detail.contains(conflict) && detail.contains("conflicts"),
+            "{detail}"
+        );
+    }
+    // A shared string prefix without a slash is fine.
+    let made = client
+        .connection
+        .send(CreateWorktreeRequest {
+            repo: repo.clone(),
+            branch: "weave-backup".to_owned(),
+            base: None,
+            start_from_origin: false,
+        })
+        .await
+        .expect("nonconflicting branch");
+    assert_eq!(made.path, repo.with_file_name("weave.weave-backup"));
+}
+
+#[tokio::test]
+async fn a_worktree_left_by_a_failed_hook_is_recoverable_without_exposing_its_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new();
+    let repo = world.repository();
+    let hooks = repo.join(".git").join("fixture-hooks");
+    std::fs::create_dir(&hooks).expect("hook directory");
+    git(
+        &repo,
+        &[
+            "config",
+            "core.hooksPath",
+            hooks.to_str().expect("hook path"),
+        ],
+    );
+    let hook = hooks.join("post-checkout");
+    std::fs::write(
+        &hook,
+        "#!/bin/sh\necho incomplete > progress\necho private-hook-output >&2\nexit 1\n",
+    )
+    .expect("hook");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let client = world.client(&daemon).await;
+    let failed = client
+        .connection
+        .send(CreateWorktreeRequest {
+            repo: repo.clone(),
+            branch: "hook".to_owned(),
+            base: Some("main".to_owned()),
+            start_from_origin: false,
+        })
+        .await
+        .expect_err("hook failed");
+    let detail = format!("{failed:?}");
+    assert!(errors::is(&failed, errors::GIT_FAILED));
+    assert!(!detail.contains("private-hook-output"));
+    assert!(
+        detail.contains("setup failed") && detail.contains("weave.hook"),
+        "{detail}"
+    );
+    let retained = repo.with_file_name("weave.hook");
+    assert_eq!(git(&retained, &["branch", "--show-current"]), "hook");
+    assert!(retained.join("progress").is_file());
+    assert!(!repo.join("progress").exists());
+    assert_eq!(git(&repo, &["branch", "--show-current"]), "main");
+}
+
+#[tokio::test]
 async fn worktrees_list_with_their_status_and_the_threads_in_each() {
     let world = World::new();
     let repo = world.repository();

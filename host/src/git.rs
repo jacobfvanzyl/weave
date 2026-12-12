@@ -389,17 +389,7 @@ impl Git {
             return Err(Error::invalid_params().data(format!("{} already exists", path.display())));
         }
         let path_text = path.display().to_string();
-        let local = self
-            .holds(
-                dir,
-                &[
-                    "show-ref",
-                    "--verify",
-                    "--quiet",
-                    &format!("refs/heads/{branch}"),
-                ],
-            )
-            .await;
+        let local = self.local_branch(dir, branch).await?;
         let specified = base.is_some() || fetch_env.is_some();
         if local && specified {
             return Err(Error::invalid_params().data(format!(
@@ -432,12 +422,65 @@ impl Git {
         {
             args.push(base);
         }
-        self.run(dir, &args, WRITE_TIMEOUT).await?;
+        if self.run(dir, &args, WRITE_TIMEOUT).await.is_err() {
+            // A post-checkout hook can fail *after* Git registered the checkout. Hook output
+            // and partial-clone diagnostics can contain credentials. Report only verified state
+            // and leave the checkout (including anything the hook wrote) for the person.
+            let retained = self
+                .read(dir, &["worktree", "list", "--porcelain", "-z"])
+                .await
+                .is_ok_and(|listed| {
+                    parse_worktrees(&listed).into_iter().any(|entry| {
+                        entry.path == path
+                            && !entry.prunable
+                            && entry.branch.as_deref() == Some(branch)
+                    })
+                });
+            return Err(errors::git_failed(if retained {
+                format!(
+                    "Git created the worktree at {path_text}, but setup failed. Check the checkout and its hooks before reusing it."
+                )
+            } else {
+                "Git couldn't create the worktree. Check the base, destination and checkout hooks on the Host.".to_owned()
+            }));
+        }
         Ok(CreateWorktreeResponse {
             path: canonical(&path),
             branch: branch.to_owned(),
             created_branch: !local,
         })
+    }
+
+    /// Git cannot store both `weave` and `weave/topic` under refs/heads. Check the entire
+    /// relevant subtree even when the client has only the first page of branches.
+    async fn local_branch(&self, dir: &Path, branch: &str) -> Result<bool, Error> {
+        let root = branch.split_once('/').map_or(branch, |(root, _)| root);
+        let names = self
+            .read(
+                dir,
+                &[
+                    "for-each-ref",
+                    "--format=%(refname:strip=2)",
+                    &format!("refs/heads/{root}"),
+                ],
+            )
+            .await
+            .map_err(|_| errors::git_failed("Git couldn't list the local branches on the Host."))?;
+        let nested = |name: &str, prefix: &str| {
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        for name in names.lines() {
+            if name == branch {
+                return Ok(true);
+            }
+            if nested(branch, name) || nested(name, branch) {
+                return Err(Error::invalid_params().data(format!(
+                    "The local branch {name:?} conflicts with {branch:?}. Choose a different branch name."
+                )));
+            }
+        }
+        Ok(false)
     }
 
     /// Refuse a name that isn't a branch name, or that git would read as something else.
