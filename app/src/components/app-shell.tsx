@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
@@ -15,7 +15,7 @@ import { useSidebarView } from '@/app/sidebar-view';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { forgetDraftAttachments } from '@/chat/composer-drafts';
 import { BotPage } from '@/components/bots/bot-page';
-import { BotView } from '@/components/bots/bot-view';
+import { BotView, useFirstPromptDrafts } from '@/components/bots/bot-view';
 import { NewBotDialog } from '@/components/bots/new-bot-dialog';
 import { CommandPalette } from '@/components/command-palette';
 import { EndSessionDialog } from '@/components/end-session-dialog';
@@ -266,7 +266,8 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   useEffect(() => saveLastSession(selected), [selected]);
   // Session switches within one pairing retain selected files in memory.
   const pairedWith = unpaired ? undefined : model.dispatcher?.id;
-  useEffect(() => () => { if (pairedWith) forgetDraftAttachments(); }, [pairedWith]);
+  useLayoutEffect(() => () => { if (pairedWith) forgetDraftAttachments(); }, [pairedWith]);
+  useFirstPromptDrafts(pairedWith ? model.bots : undefined);
   // Again once the controller can show one: at launch the store isn't there yet when this first
   // runs, and the Session this device last showed would wait on it for good.
   useEffect(() => {

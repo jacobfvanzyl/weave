@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppActions, AppController, RepositoryListing, WorktreeBases } from '@/app/app-controller';
 import { runCommand } from '@/app/commands';
 import { useMockController } from '@/app/use-mock-controller';
-import { composerDrafts } from '@/chat/composer-drafts';
+import { composerDrafts, writeComposerDraft } from '@/chat/composer-drafts';
 import { saveWorktreeSettings } from '@/session/worktree';
 import { AppShell } from './app-shell';
 import { NewSessionDialog, type NewSessionTarget } from './new-session-dialog';
@@ -556,6 +556,40 @@ describe('choosing where a new Session runs', () => {
     expect(send).toHaveBeenCalledWith('Check tab switching');
     expect(onCreated).toHaveBeenCalledWith(created);
     expect(composerDrafts.get(created.key)?.text).toBe('Check tab switching');
+  });
+
+  it.each(['editing', 'switching before send', 'switching during send'])('protects a newer draft when %s while opening a Session', async (step) => {
+    const user = userEvent.setup();
+    const calls = actions();
+    let finish!: () => void;
+    if (step === 'switching before send') {
+      calls.createThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
+    }
+    const send = vi.fn(() => new Promise<void>((_, reject) => { finish = () => reject(new Error('Disconnected')); }));
+    function Desk({ dispatcher }: { dispatcher: string }) {
+      const { model, actions } = useMockController('list');
+      return <AppShell controller={{
+        model: { ...model, dispatcher: { ...model.dispatcher!, id: dispatcher } },
+        actions: { ...actions, ...calls, forThread: (key) => ({ ...actions.forThread!(key), send }) },
+      }} />;
+    }
+    const view = render(<Desk dispatcher="original" />);
+    act(() => { runCommand('session.new'); });
+    await user.click(await screen.findByRole('option', { name: /weave/ }));
+    await user.click(button('Add a first message'));
+    await user.type(screen.getByLabelText('First message'), 'Opening thought');
+    await user.click(button('Start and send'));
+    await waitFor(() => expect(finish).toBeDefined());
+    if (step !== 'editing') view.rerender(<Desk dispatcher="replacement" />);
+    const newer = { revision: 3, text: 'My next message' };
+    act(() => writeComposerDraft(created.key, newer));
+    await act(async () => finish());
+    expect(send).toHaveBeenCalledTimes(step === 'switching before send' ? 0 : 1);
+    const draft = composerDrafts.get(created.key);
+    expect(draft).toMatchObject(newer);
+    if (step === 'editing') expect(draft?.unsent?.map(({ text }) => text)).toEqual(['Opening thought']);
+    else expect(draft?.unsent).toBeUndefined();
+    expect(localStorage.getItem('weave.composerDrafts')).not.toContain('Opening thought');
   });
 
   it('can default to a local branch in a new worktree or open the command from a Session', async () => {

@@ -5,7 +5,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Loading03Icon, PlayListAddIcon, SendIcon, StopIcon } from '@hugeicons/core-free-icons';
 import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
-import { composerDrafts, composerDraftListeners, discardComposerDraft, submitComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
+import { composerDrafts, discardComposerDraft, submitComposerDraft, watchComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { keysLabel, useCommand } from '@/app/commands';
 import type { ComposerFiles } from './composer-paths';
@@ -374,17 +374,17 @@ export function Composer({
   useCommand('composer.focus', () => textareaRef.current?.focus(), focused);
   const running = model.turn.status === 'running';
   const text = draft.text;
-  useEffect(() => {
-    const listeners = composerDraftListeners.get(composerKey) ?? new Set();
+  useLayoutEffect(() => {
     const updateDraft = (nextDraft: ComposerDraft) => {
       draftRef.current = nextDraft;
       setDraft(nextDraft);
     };
-    listeners.add(updateDraft);
-    composerDraftListeners.set(composerKey, listeners);
+    const stop = watchComposerDraft(composerKey, updateDraft);
+    // A pairing or a pending send may have changed the draft while mounting.
+    const current = composerDrafts.get(composerKey);
+    if (current && current !== draftRef.current) updateDraft(current);
     return () => {
-      listeners.delete(updateDraft);
-      if (listeners.size === 0) composerDraftListeners.delete(composerKey);
+      stop();
       if (discardDraftOnUnmount) discardComposerDraft(composerKey);
     };
   }, [discardDraftOnUnmount, composerKey]);

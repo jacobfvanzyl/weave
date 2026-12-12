@@ -1,11 +1,12 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppController } from '@/app/app-controller';
 import { runCommand } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
+import { platform } from '@/app/platform';
 import { useMockController } from '@/app/use-mock-controller';
-import { composerDrafts } from '@/chat/composer-drafts';
+import { composerDrafts, writeComposerDraft } from '@/chat/composer-drafts';
 import { AppShell } from '@/components/app-shell';
 import { BotList } from './bot-list';
 
@@ -147,6 +148,45 @@ describe("a Bot's Session", () => {
     expect(within(block).getAllByText('Hello there').length).toBeGreaterThan(0);
   });
 
+  it('keeps a follow-up typed while waiting for the first thread and recovers a late failure there', async () => {
+    setIdiom('pad');
+    const user = userEvent.setup();
+    let fail!: () => void;
+    const sendToBot = vi.fn(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('Disconnected')); }));
+    const { rerender } = render(<MockApp change={({ model, actions }) => ({
+      actions: { ...actions, sendToBot },
+      model: { ...model, bots: model.bots?.map((bot) => bot.id === 'b-reader' ? { ...bot, thread: undefined, threads: [] } : bot) },
+    })} />);
+    await user.click(botRow('Reader'));
+    await user.type(await screen.findByRole('textbox', { name: 'Message agent' }), 'First{Enter}My next thought');
+    expect(sendToBot).toHaveBeenCalledOnce();
+    rerender(<MockApp />);
+    const block = await screen.findByRole('group', { name: 'Block, Papers to read this week' });
+    await act(async () => fail());
+    expect(within(block).getByRole('textbox', { name: 'Message agent' })).toHaveValue('My next thought');
+    expect(within(block).getByRole('list', { name: 'Unsent messages' })).toHaveTextContent('First');
+    expect(composerDrafts.has('bot:b-reader')).toBe(false);
+    expect(composerDrafts.get('host-mac/b-reader-now')?.text).toBe('My next thought');
+    expect(sendToBot).toHaveBeenCalledOnce();
+  });
+
+  it('carries a draft into the first thread started elsewhere without replacing an existing draft or following a rotation', async () => {
+    setIdiom('phone');
+    writeComposerDraft('bot:b-reader', { text: 'On this device', revision: 1 });
+    writeComposerDraft('host-mac/b-reader-now', { text: 'Already started', revision: 1 });
+    writeComposerDraft('bot:b-gardener', { text: 'Before rotation', revision: 1 });
+    const user = userEvent.setup();
+    render(<MockApp />);
+    expect(composerDrafts.get('host-mac/b-gardener-1')?.text).toBe('Before rotation');
+    expect(composerDrafts.has('host-mac/b-gardener-now')).toBe(false);
+    expect(composerDrafts.has('bot:b-reader')).toBe(false);
+    await user.click(botRow('Reader'));
+    const input = await screen.findByRole('textbox', { name: 'Message agent' });
+    expect(input).toHaveValue('Already started');
+    await user.click(screen.getByRole('button', { name: 'Add to draft' }));
+    expect(input).toHaveValue('Already started\n\nOn this device');
+  });
+
   it('follows the Bot to its new thread', async () => {
     setIdiom('pad');
     const user = userEvent.setup();
@@ -185,6 +225,39 @@ describe("a Bot's page", () => {
     await user.click(await screen.findByRole('button', { name: new RegExp(`^${name}, .*: about this Bot`) }));
     return screen.findByRole('dialog', { name: new RegExp(name) });
   };
+
+  it('shows a draft from before the first thread in its read-only history and copies only its text on request', async () => {
+    setIdiom('pad');
+    const user = userEvent.setup();
+    const text = 'Before the first run\n  **Keep my formatting**';
+    const photo = { data: 'aGVsbG8=', mimeType: 'image/jpeg' };
+    writeComposerDraft('bot:b-gardener', { text, revision: 1,
+      selection: { items: [{ id: 1, name: 'a.jpg', photo: true, value: photo, size: 5 }] } });
+    writeComposerDraft('host-mac/b-gardener-now', { text: 'Draft today', revision: 1 });
+    const write = vi.spyOn(platform(), 'writeClipboard').mockRejectedValueOnce(new Error('Denied')).mockResolvedValueOnce();
+    try {
+      render(<MockApp />);
+      const page = await openPage(user, 'Gardener');
+      await user.click(within(page).getByRole('tab', { name: 'Threads' }));
+      await user.click(within(page).getByRole('button', { name: /Pruning stale branches/ }));
+      const reader = await screen.findByRole('dialog', { name: 'Pruning stale branches' });
+      expect(within(reader).queryByRole('textbox', { name: 'Message agent' })).not.toBeInTheDocument();
+      const drafts = within(reader).getByRole('region', { name: 'Unsent drafts' });
+      expect(drafts.textContent).toContain(text);
+      expect(drafts.textContent).not.toContain(photo.data);
+      expect(write).not.toHaveBeenCalled();
+      const copy = within(drafts).getByRole('button', { name: 'Copy draft text' });
+      await user.click(copy);
+      expect(within(drafts).getByRole('status')).toHaveTextContent('Couldn’t copy');
+      await user.click(copy);
+      expect(within(drafts).getByRole('status')).toHaveTextContent('Draft copied');
+      expect(write).toHaveBeenLastCalledWith(text);
+      expect(composerDrafts.get('host-mac/b-gardener-now')?.text).toBe('Draft today');
+      expect(composerDrafts.get('host-mac/b-gardener-1')?.text).toBe(text);
+    } finally {
+      write.mockRestore();
+    }
+  });
 
   it('shows what it is, its schedules with their actions, and its earlier threads to read', async () => {
     setIdiom('pad');

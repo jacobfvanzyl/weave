@@ -13,7 +13,7 @@ import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-proj
 import { DirectoryPicker } from '@/components/directory-picker';
 import { NativeSelect, PickerField, parentOf } from '@/components/fields';
 import { useWorktreeChoice } from '@/components/use-worktree-choice';
-import { writeComposerDraft } from '@/chat/composer-drafts';
+import { firstMessageRecovery } from '@/chat/composer-drafts';
 import { WorktreeBasePicker } from '@/components/worktree-base-picker';
 import { WorktreeFields } from '@/components/worktree-fields';
 import { Textarea } from '@/components/ui/textarea';
@@ -69,7 +69,8 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   // Connections and navigation can replace the dialog while Git is working.
   // A late completion must never launch from or dismiss the next form.
   const pending = useRef<symbol | undefined>(undefined);
-  useLayoutEffect(() => () => { pending.current = undefined; }, [target]);
+  const dispatcher = model.dispatcher?.id;
+  useLayoutEffect(() => () => { pending.current = undefined; }, [target, dispatcher]);
   const failure = useRef<HTMLDivElement>(null);
   useEffect(() => { if (error) failure.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
   const project = projectId ? projects.find(({ id }) => id === projectId) : undefined;
@@ -121,7 +122,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     else if (target.hostId || !lists) chooseOther(target.hostId, target.directory);
     else setView('projects');
     // Choices reset only when the dialog opens for a new target, not as the lists change.
-  }, [target]);
+  }, [target, dispatcher]);
 
   const worktree = useWorktreeChoice({
     actions,
@@ -168,6 +169,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     event.preventDefault();
     if (!target || !ready || view !== 'form' || pending.current) return;
     const attempt = Symbol();
+    const recover = firstMessage && firstMessageRecovery(firstMessage);
     pending.current = attempt;
     const active = () => pending.current === attempt;
     setError(undefined);
@@ -183,9 +185,9 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
         if (started) onStarted?.(started);
       } else {
         const created = await actions.createThread({ hostId, cwd: destination, agentId: start });
-        if (created && firstMessage && actions.forThread) {
+        if (created && firstMessage && recover) {
           let sent = false;
-          if (active() && worktree.isCurrent()) {
+          if (active() && worktree.isCurrent() && actions.forThread) {
             try {
               await actions.forThread(created.key).send(firstMessage);
               sent = true;
@@ -193,7 +195,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
               // The Host shows the send failure in the new thread.
             }
           }
-          if (!sent) writeComposerDraft(created.key, { revision: 1, text: firstMessage });
+          if (!sent) recover(created.key);
         }
         if (!active()) return;
         saveLastChoices({ agentId: start, terminal: false, ...(project ? {} : { hostId }) });

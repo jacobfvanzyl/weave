@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { composerDrafts, discardComposerDraft, forgetDraftAttachments, submitComposerDraft, writeComposerDraft, type AttachmentSelection } from './composer-drafts';
+import {
+  composerDrafts, discardComposerDraft, forgetDraftAttachments, moveComposerDraft,
+  submitComposerDraft, writeComposerDraft, type AttachmentSelection,
+} from './composer-drafts';
 import { MAX_PROMPT_IMAGE_BYTES } from './prompt-images';
 
 beforeEach(() => {
@@ -64,6 +67,41 @@ describe('recovering unsent messages', () => {
     if (!earlierFirst) first();
     expect(composerDrafts.get('one')?.text).toBe('Second');
     expect(unsent('one')).toEqual(['First']);
+  });
+
+  it('follows the first thread when an unchanged Bot send fails late, even after leaving the Bot', () => {
+    const fail = submitComposerDraft('bot', edit('bot', 'Please investigate'));
+    moveComposerDraft('bot', 'host/one');
+    fail();
+    expect(composerDrafts.has('bot')).toBe(false);
+    expect(composerDrafts.get('host/one')?.text).toBe('Please investigate');
+    expect(JSON.parse(localStorage.getItem('weave.composerDrafts')!)).toEqual({ 'host/one': 'Please investigate' });
+  });
+
+  it('keeps both pending sends and their replacements when the new thread already has a composer', () => {
+    failAfterEdit('bot', 'Earliest');
+    const first = submitComposerDraft('bot', edit('bot', 'Starting'));
+    edit('bot', 'One more thing');
+    const second = submitComposerDraft('host/one', edit('host/one', 'In the thread'));
+    moveComposerDraft('bot', 'host/one');
+    first();
+    expect(composerDrafts.get('host/one')?.text).toBe('');
+    second();
+    expect(composerDrafts.get('host/one')?.text).toBe('In the thread');
+    expect(unsent('host/one')).toEqual(['Starting', 'One more thing', 'Earliest']);
+    expect(JSON.parse(localStorage.getItem('weave.composerDrafts')!)).toEqual({ 'host/one': 'In the thread' });
+  });
+
+  it('drops files and invalidates a moved pending send when pairing changes', () => {
+    const photo = { data: 'aGVsbG8=', mimeType: 'image/jpeg' };
+    const selection = { items: [{ id: 0, name: 'a.jpg', photo: true, size: 5, value: photo }] };
+    const first = submitComposerDraft('bot', edit('bot', 'Starting', selection));
+    edit('host/one', 'Typing here', selection);
+    moveComposerDraft('bot', 'host/one');
+    forgetDraftAttachments();
+    first();
+    expect(composerDrafts.has('bot')).toBe(false);
+    expect(composerDrafts.get('host/one')).toEqual({ revision: 2, text: 'Typing here' });
   });
 
   it('expires each recovery while away from its thread and leaves current drafts alone', () => {

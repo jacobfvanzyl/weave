@@ -7,6 +7,7 @@ import { type AppController, type BotSummary, type CreatedThread, type OpenSessi
 import { useWindowActive } from '@/app/use-window-active';
 import { type AcpTranscript, createTranscript, queueOptimisticPrompt, reduceAcpEvent } from '@/chat/acp-transcript';
 import { ChatPane } from '@/chat/chat-pane';
+import { moveComposerDraft } from '@/chat/composer-drafts';
 import { BotHeading } from '@/components/bots/bot-heading';
 import { SessionView } from '@/components/session/session-view';
 import { ThreadHeader } from '@/components/thread-view';
@@ -14,8 +15,20 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
 import type { ContentBlock } from '@/host/protocol';
+import { botSelection } from '@/session/bots';
 
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+/** A schedule or another device can start a Bot while its conversation isn't on
+ * screen. Move the draft once, never when rotating between existing threads. */
+export function useFirstPromptDrafts(bots?: BotSummary[]) {
+  useEffect(() => {
+    for (const bot of bots ?? []) {
+      const first = bot.threads[0]?.threadId ?? bot.thread;
+      if (first) moveComposerDraft(botSelection(bot.id), threadKey(bot.hostId, first));
+    }
+  }, [bots]);
+}
 
 const promptOf = (text: string, images: PromptImage[] = []): ContentBlock[] => [
   ...(text ? [{ type: 'text' as const, text }] : []),
@@ -61,7 +74,7 @@ function FirstPrompt({ controller, bot, leading, onOpenBot }: { controller: AppC
           : `Starting ${bot.name}'s first thread…`}
       </p>
       <ChatPane
-        draftKey={`bot:${bot.id}`}
+        draftKey={botSelection(bot.id)}
         model={transcript}
         actions={{ send, cancelTurn: noop, respondToPermission: noop, respondToElicitation: noop, setMode: noop, setConfigOption: noop }}
       />
