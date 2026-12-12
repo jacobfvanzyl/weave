@@ -36,15 +36,51 @@ describe('acting on search results', () => {
     const input = search('is:waiting');
     expect(screen.getAllByRole('option')).toHaveLength(3);
     await user.click(screen.getByRole('button', { name: 'Filter results' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Bots' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Bots', checked: false }));
     expect(input).toHaveValue('type:bot is:waiting ');
     expect(screen.getAllByRole('option')).toHaveLength(2);
     expect(screen.getByRole('option', { name: /Sentinel/ })).toBeInTheDocument();
     expect(screen.getByRole('option', { name: /Scout/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Bots', checked: true })).toBeInTheDocument();
     await user.click(await screen.findByRole('menuitem', { name: 'Clear filters' }));
     expect(input).toHaveValue('');
     expect(screen.getAllByRole('option').length).toBeGreaterThan(3);
+  });
+
+  it('clears only the selected filters and waits for an explicit start when there are no results', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    const input = search('type:bot missing-276');
+    const dialog = within(screen.getByRole('dialog', { name: 'Commands' }));
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(input).not.toHaveAttribute('aria-activedescendant');
+    expect(dialog.queryByRole('listbox')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(screen.queryByRole('dialog', { name: 'New Session' })).toBeNull();
+    await user.click(dialog.getByRole('button', { name: 'Clear filters' }));
+    expect(input).toHaveValue('missing-276 ');
+    await user.click(dialog.getByRole('button', { name: 'Clear search' }));
+    expect(input).toHaveValue('');
+    expect(input).toHaveFocus();
+    expect(input).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.change(input, { target: { value: '>missing-276' } });
+    expect(dialog.getByRole('status')).toHaveTextContent('No command matches');
+    expect(dialog.queryByRole('button', { name: /New Session/ })).toBeNull();
+    fireEvent.change(input, { target: { value: 'missing-276' } });
+    await user.click(dialog.getByRole('button', { name: /New Session/ }));
+    expect(await screen.findByRole('dialog', { name: 'New Session' })).toBeInTheDocument();
+  });
+
+  it('deselects the checked filter without dropping words or the other group', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    const input = search('type:bot is:waiting Scout');
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    await user.click(await screen.findByRole('menuitemcheckbox', { name: 'Bots', checked: true }));
+    expect(input).toHaveValue('is:waiting Scout ');
+    expect(screen.getByRole('option', { name: /Scout/ })).toBeInTheDocument();
+    await waitFor(() => expect(input).toHaveFocus());
   });
 
   it('uses the highlighted thread, preserves the search on Escape and resists IME Return', async () => {

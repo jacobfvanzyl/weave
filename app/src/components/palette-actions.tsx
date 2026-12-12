@@ -60,7 +60,7 @@ export function PaletteActions({ item, input, back, close }: {
           </div>
         </div>
       )}
-      <ul id={cursor.listId} role='listbox' aria-label='Result actions' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
+      <ul id={cursor.listId} hidden={!actions.length} role='listbox' aria-label='Result actions' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
         {actions.map((action, at) => (
           <li key={action.id} {...cursor.option(action, at)} className='flex min-h-10 cursor-default items-center gap-3 rounded-lg px-3 py-2 text-sm aria-selected:bg-muted'>
             <HugeiconsIcon className='size-[17px] shrink-0 text-muted-foreground' strokeWidth={1.8}
@@ -68,8 +68,8 @@ export function PaletteActions({ item, input, back, close }: {
             {action.title}
           </li>
         ))}
-        {!actions.length && <li role='presentation' className='px-3 py-6 text-center text-sm text-muted-foreground'>{item ? 'No matching action.' : 'That result is no longer available.'}</li>}
       </ul>
+      {!actions.length && <p role='status' className='px-3 py-6 text-center text-sm text-muted-foreground'>{item ? 'No matching action.' : 'That result is no longer available.'}</p>}
       <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-xs text-muted-foreground'>
         <button type='button' className='rounded-sm outline-ring hover:text-foreground focus-visible:outline-2' onClick={back}>
           <kbd className='mr-1 hidden rounded border px-1 sm:inline'>Esc</kbd> Back to results

@@ -49,6 +49,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     }, 0);
   };
 
+  const start = commands.find(({ id }) => id === 'session.new') ?? commands.find(({ id }) => id === 'project.add');
   const cursor = useResultCursor(results, run);
   const active = cursor.active && 'item' in cursor.active ? cursor.active.item : undefined;
   const showActions = (item: Destination) => {
@@ -104,7 +105,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
               </Button>
             </div>
-            <ul id={cursor.listId} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
+            <ul id={cursor.listId} hidden={!results.length} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
               {results.map((result, at) => {
                 const first = results[at - 1]?.group !== result.group;
                 return (
@@ -144,8 +145,23 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                   </li>
                 );
               })}
-              {!results.length && <li role='presentation' className='px-3 py-8 text-center text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : 'No matching work or commands.'}</li>}
             </ul>
+            {!results.length && (
+              <div className='min-h-0 overflow-auto px-3 py-7 text-center'>
+                <p role='status' className='text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : 'No matching work or commands.'}</p>
+                <div className='mt-3 flex flex-wrap items-center justify-center gap-2'>
+                  <Button variant='outline' className='pointer-coarse:h-10' onClick={() => {
+                    if (selected.length) apply();
+                    else {
+                      setQuery('');
+                      cursor.reset();
+                      input.current?.focus();
+                    }
+                  }}>{selected.length ? 'Clear filters' : 'Clear search'}</Button>
+                  {start && !onlyCommands && <Button className='pointer-coarse:h-10' onClick={() => run({ id: start.id, group: 'Commands', command: start })}>{start.title}</Button>}
+                </div>
+              </div>
+            )}
             <div className='flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground'>
               <button type='button' className='rounded-sm outline-ring hover:text-foreground focus-visible:outline-2'
                 onClick={() => {
@@ -161,7 +177,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                   onClick={() => showActions(active)}>
                   Actions <kbd className='hidden rounded border px-1 font-sans text-xs text-muted-foreground sm:block'>{keysLabel('Mod+Enter')}</kbd>
                 </Button>
-              ) : (
+              ) : cursor.active && (
                 <span className='hidden h-7 items-center gap-1 sm:flex'><HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5' strokeWidth={2} />Open</span>
               )}
             </div>

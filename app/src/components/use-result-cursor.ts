@@ -32,7 +32,7 @@ export function useResultCursor<T extends { id: string }>(results: readonly T[],
     reset: () => setPicked(undefined),
     input: {
       role: 'combobox',
-      'aria-expanded': true,
+      'aria-expanded': results.length > 0,
       'aria-controls': listId,
       'aria-autocomplete': 'list' as const,
       'aria-activedescendant': active ? optionId(index) : undefined,
