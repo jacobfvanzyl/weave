@@ -9,6 +9,7 @@
     "typecheck": "bun --bun run tsc -p tsconfig.json",
     "build": "bun --bun run tsc -p tsconfig.json && bun --bun run vite build",
     "check": "bun run test && bun run build",
+    "ui:check": "bun --no-install scripts/ui-check.ts",
     "ghostty:web": "bun scripts/ghostty.ts web",
     "ios:build": "bun scripts/ios.ts build",
     "ios:install": "bun scripts/ios.ts install",
@@ -60,6 +61,7 @@
     "@vitejs/plugin-react": "^5.1.1",
     "happy-dom": "^20.11.6",
     "json-schema-to-typescript": "^16.0.0",
+    "playwright-core": "1.62.1",
     "typescript": "^5.9.3",
     "vite": "^7.2.7",
     "vitest": "^4.1.11"

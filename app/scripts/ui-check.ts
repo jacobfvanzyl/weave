@@ -1,0 +1,239 @@
+/// <reference types="bun" />
+// Optional browser check for the production bundle. A fresh context serves only the selected
+// fixture and its built assets. No server, pairing, Host, screen capture or browser install.
+import assert from 'node:assert/strict';
+import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { chromium, webkit, type Page } from 'playwright-core';
+
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: {
+    browser: { type: 'string', default: 'chromium' },
+    device: { type: 'string', default: 'all' },
+    dist: { type: 'string', default: 'dist' },
+    out: { type: 'string' },
+    help: { type: 'boolean', short: 'h' },
+  },
+});
+const devices = {
+  mac: { width: 1320, height: 840, idiom: '' },
+  tablet: { width: 748, height: 968, idiom: 'pad' },
+  phone: { width: 390, height: 844, idiom: 'phone' },
+};
+const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--dist dir] [--out screenshots-dir]';
+if (values.help) {
+  console.log(usage);
+  console.log('Run bun run build first. Requires the chosen Playwright browser to be installed separately.');
+  process.exit(0);
+}
+const { browser, device, out } = values;
+if ((browser !== 'chromium' && browser !== 'webkit') || (device !== 'all' && !Object.hasOwn(devices, device))) {
+  throw new Error(usage);
+}
+const dist = resolve(values.dist);
+if (!await Bun.file(join(dist, 'index.html')).exists()) throw new Error('Run bun run build first or pass --dist with a built app.');
+const assets = new Set(new Bun.Glob('assets/**/*').scanSync({ cwd: dist, onlyFiles: true }));
+if (out) mkdirSync(out, { recursive: true });
+
+function controls(page: Page, id: string, phone: boolean) {
+  const role = (kind: Parameters<Page['getByRole']>[0], name: string | RegExp) =>
+    page.getByRole(kind, { name, exact: typeof name === 'string' });
+  const button = (name: string | RegExp) => role('button', name);
+  const capture = async (step: string) => {
+    if (out) await page.screenshot({ path: join(out, id + '-' + step + '.png'), animations: 'disabled' });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflows at ' + step);
+  };
+  return { page, phone, role, button, capture };
+}
+
+type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
+const flows: Record<string, Flow> = {
+  home: {
+    mock: 'list',
+    async run({ page, phone, role, button, capture }) {
+      if (phone) await role('tab', 'Home').click();
+      const needs = role('region', 'Needs you');
+      await needs.getByText(/Fix the flaky reconnect test/).first().waitFor();
+      await button('Pin Bring Alpha back').click();
+      const pinned = role('region', 'Pinned').getByRole('button', { name: 'Unpin Bring Alpha back' });
+      await pinned.waitFor();
+      await capture('pinned');
+      await page.reload();
+      await pinned.click();
+      await button('Pin Bring Alpha back').waitFor();
+      await page.keyboard.press('Meta+Shift+u');
+      await needs.waitFor({ state: 'hidden' });
+      await page.getByText('Permission required', { exact: true }).first().waitFor();
+    },
+  },
+  actions: {
+    mock: 'desk',
+    async run({ page, role, button, capture }) {
+      await page.keyboard.press('Meta+k');
+      const search = role('combobox', 'Search work and commands');
+      const query = 'type:thread is:waiting flaky';
+      await search.fill(query);
+      await role('option', /flaky reconnect/).waitFor();
+      await search.press('Meta+Enter');
+      await role('option', 'Pin to Home').click();
+      await role('option', 'Unpin from Home').waitFor();
+      await capture('selected');
+      await page.keyboard.press('Escape');
+      assert.equal(await search.inputValue(), query);
+      await search.fill('type:thread is:pinned');
+      await role('option', /flaky reconnect/).waitFor();
+      await search.press('Meta+Enter');
+      await role('option', /New worktree from here/).click();
+      assert.match(await button('Start from').innerText(), /fix-reconnect/);
+    },
+  },
+  worktree: {
+    mock: 'desk',
+    async run({ page, role, button, capture }) {
+      await page.keyboard.press('Meta+Alt+n');
+      const base = button('Start from');
+      assert.match(await base.innerText(), /origin\/main/);
+      const branch = role('textbox', 'New branch');
+      await branch.fill('feature/desktop');
+      await base.click();
+      await role('combobox', 'Find a base').fill('origin/unknown');
+      await role('option', /origin\/unknown/).click();
+      await button('Create and start').click();
+      await page.getByText(/Couldn.t fetch origin\/unknown/).waitFor();
+      assert.equal(await branch.inputValue(), 'feature/desktop');
+      await capture('retry');
+      await base.click();
+      await role('option', /^feature\/terminal-tabs/).click();
+      await button('Add a first message').click();
+      const message = 'Keep keyboard focus on the selected tab.';
+      await role('textbox', 'First message').fill(message);
+      await button('Start and send').click();
+      await role('dialog', 'New Session').waitFor({ state: 'hidden' });
+      await page.getByText(message, { exact: true }).first().waitFor();
+    },
+  },
+  thread: {
+    mock: 'review',
+    async run({ page, role, button, capture }) {
+      await page.keyboard.press('Meta+f');
+      const find = role('textbox', 'Find in thread');
+      await find.fill('recent');
+      await button('Next match').click();
+      await role('search', 'Find in thread').getByText(/^2 of /).waitFor();
+      await find.press('Escape');
+      const message = role('textbox', 'Message agent');
+      await message.fill('Keep my draft.');
+      await button('Quote in reply').last().click();
+      assert.match(await message.inputValue(), /^Keep my draft\.\n\n> Closed threads now disappear/);
+      await capture('quote');
+    },
+  },
+  bot: {
+    mock: 'list',
+    async run({ role, button, capture }) {
+      const bots = role('group', 'Bots');
+      if (!await bots.isVisible()) await button(/Show Sessions|Show sidebar/).first().click();
+      await bots.getByRole('button', { name: /Gardener/ }).click();
+      await button(/^Gardener, .*: about this Bot/).click();
+      await role('tab', 'Schedules').click();
+      await button('History for weekly-prune').click();
+      const runs = role('list', 'Recent runs of weekly-prune');
+      await runs.getByText('Completed').waitFor();
+      await runs.getByText('Skipped').waitFor();
+      await capture('history');
+      await button('Pause weekly-prune').click();
+      await button('Resume weekly-prune').click();
+      await button('Pause weekly-prune').waitFor();
+    },
+  },
+  desktop: {
+    mock: 'desktop',
+    async run({ page, phone, role, button, capture }) {
+      if (phone) await role('tab', /Virtual Desktop/).click();
+      await button('Open desktop').click();
+      for (const app of [/Notes/, /Calculator/]) {
+        await button('Bring a window here').click();
+        await role('option', app).click();
+        await role('dialog', 'Bring a window here').waitFor({ state: 'hidden' });
+      }
+      await button('Manage windows').click();
+      await role('menuitem', 'Tile windows').click();
+      const desktop = role('group', 'Virtual Desktop');
+      const canvas = desktop.locator('canvas');
+      await canvas.waitFor();
+      const fit = await canvas.evaluate((element) => element.clientWidth);
+      const waitForWidth = (width: number) => page.waitForFunction((expected) => {
+        const canvas = document.querySelector('[data-slot="screen-canvas"]');
+        return canvas && Math.abs(canvas.clientWidth - expected) <= 1;
+      }, width);
+      await button('Zoom view').click();
+      await role('menuitemradio', '200%').click();
+      await waitForWidth(fit * 2);
+      await desktop.press('Escape');
+      await waitForWidth(fit);
+      await button('Control').click();
+      const view = role('application', 'Virtual Desktop');
+      await view.waitFor();
+      await capture('tiled');
+      await page.keyboard.press('Escape');
+      await view.waitFor({ state: 'hidden' });
+      assert.equal(await button('Control').getAttribute('aria-pressed'), 'false');
+      await button('Manage windows').click();
+      await role('menuitem', 'Return all windows').click();
+      await role('group', 'Screen controls').getByText('View only').waitFor();
+      await button('Disconnect screen').click();
+      await button('Open desktop').waitFor();
+    },
+  },
+};
+
+const engine = await (browser === 'webkit' ? webkit : chromium).launch();
+try {
+  for (const [name, { width, height, idiom }] of Object.entries(devices)) {
+    if (device !== 'all' && device !== name) continue;
+    for (const [flow, { mock, run }] of Object.entries(flows)) {
+      const id = [browser, name, flow].join('-');
+      const page = await engine.newPage({
+        viewport: { width, height }, isMobile: !!idiom, hasTouch: !!idiom, reducedMotion: 'reduce',
+        // WebKit rejects even locally fulfilled navigations in offline mode.
+        serviceWorkers: 'block', offline: browser === 'chromium',
+      });
+      const errors: string[] = [];
+      page.setDefaultTimeout(6_000);
+      page.on('pageerror', (error) => errors.push(error.message));
+      const origin = 'https://weave.test';
+      const start = origin + '/?mock=' + mock + (idiom ? '&idiom=' + idiom : '');
+      try {
+        await page.context().routeWebSocket(/.*/, (socket) => {
+          errors.push('Unexpected WebSocket');
+          return socket.close();
+        });
+        await page.context().route(/.*/, (route) => {
+          const url = new URL(route.request().url());
+          const asset = url.pathname.slice(1);
+          if (url.protocol === 'blob:' && url.origin === origin) return route.continue();
+          if (url.href === start) return route.fulfill({ path: join(dist, 'index.html') });
+          if (url.origin === origin && assets.has(asset)) return route.fulfill({ path: join(dist, asset) });
+          errors.push('Blocked request to ' + url.origin);
+          return route.abort();
+        });
+        await page.goto(start);
+        await page.locator('#root > *').first().waitFor({ state: 'attached' });
+        await page.evaluate(async () => { await document.fonts.ready; });
+        await run(controls(page, id, idiom === 'phone'));
+        assert.equal(errors.length, 0, 'Unexpected page errors or network requests');
+        console.log('PASS', id);
+      } catch (error) {
+        process.exitCode = 1;
+        console.error('FAIL', id, errors, error);
+        if (out) await page.screenshot({ path: join(out, id + '-failure.png'), timeout: 2_000 }).catch(() => {});
+      } finally {
+        await page.close();
+      }
+    }
+  }
+} finally {
+  await engine.close();
+}
