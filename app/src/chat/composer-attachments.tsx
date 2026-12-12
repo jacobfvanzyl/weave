@@ -17,6 +17,15 @@ import {
 const prepared = (items: Item[]) => items.flatMap((item) => 'value' in item ? [item.value] : []);
 const unsupportedPhoto = "This agent doesn't accept photos.";
 const unsupportedFile = "This agent doesn't accept text files.";
+const tooMany = `Attach up to ${MAX_PROMPT_ATTACHMENTS} files and photos per message.`;
+// The selection may have been restored after this composer mounted.
+const nextId = (items: Item[]) => items.reduce((id, item) => Math.max(id, item.id + 1), 0);
+
+function selectionLimit(items: Item[]) {
+  if (items.length > MAX_PROMPT_ATTACHMENTS) return tooMany;
+  const bytes = items.reduce((total, item) => total + (item.photo ? 0 : item.size), 0);
+  if (bytes > MAX_PROMPT_TEXT_BYTES) return 'Attach up to 1 MiB of text files per message.';
+}
 
 function finish(current: Selection, pending: Item, value?: PromptAttachment, failure?: string): Selection {
   if (!current.items.includes(pending)) return current;
@@ -25,7 +34,7 @@ function finish(current: Selection, pending: Item, value?: PromptAttachment, fai
   if ('resource' in value) {
     const names = new Set<string>();
     for (const item of current.items) {
-      if (!('value' in item) || !('resource' in item.value)) continue;
+      if (item === pending || !('value' in item) || !('resource' in item.value)) continue;
       const { resource } = item.value;
       if (item.name === pending.name && resource.text === value.resource.text) {
         return reject(`“${pending.name}” is already attached.`);
@@ -35,7 +44,7 @@ function finish(current: Selection, pending: Item, value?: PromptAttachment, fai
     const name = distinctName(documentName(value.resource.uri), names);
     value = { resource: { ...value.resource, uri: documentUri(name) } };
   } else {
-    const images = prepared(current.items).filter((item): item is PromptImage => 'data' in item);
+    const images = prepared(current.items.filter((item) => item !== pending)).filter((item): item is PromptImage => 'data' in item);
     if (imagesSize([...images, value]) > MAX_PROMPT_IMAGE_BYTES) {
       return reject('Those photos are too large to send in one message. Send fewer at a time.');
     }
@@ -45,6 +54,22 @@ function finish(current: Selection, pending: Item, value?: PromptAttachment, fai
   return { ...current, items: current.items.map((item) => item === pending ? ready : item) };
 }
 
+/** Add an unsent message as a whole, reusing the picker's limits and file naming.
+ * A rejected merge leaves both sets of files where they were. */
+export function addUnsentFiles(current: Item[], saved: Item[]): Selection {
+  const error = selectionLimit([...current, ...saved]);
+  if (error) return { items: current, error };
+  let items = current;
+  for (const item of saved) {
+    if (!('value' in item)) return { items: current, error: 'Wait for the attachments to finish preparing.' };
+    const added = { ...item, id: nextId(items) };
+    const result = finish({ items: [...items, added] }, added, item.value);
+    if (result.error) return { items: current, error: result.error };
+    items = result.items;
+  }
+  return { items };
+}
+
 /**
  * Selections share one queue so we decode only one camera-size photo at a time.
  * A completion replaces its own placeholder, never a removed file or a new draft.
@@ -52,7 +77,6 @@ function finish(current: Selection, pending: Item, value?: PromptAttachment, fai
 export function useComposerAttachments(key: string, draft: ComposerDraft, images: boolean, documents: boolean) {
   const [dragging, setDragging] = useState(false);
   const { items, error } = draft.selection ?? { items: [] };
-  const nextId = useRef((items.at(-1)?.id ?? -1) + 1);
   // A decode can finish long after the person typed or moved to another Block. Amend
   // the latest draft, and let its revision guard the whole message on a send failure.
   const setSelection = useCallback((update: (before: Selection) => Selection) => {
@@ -87,10 +111,9 @@ export function useComposerAttachments(key: string, draft: ComposerDraft, images
   const report = (message: string) => setSelection((current) => ({ ...current, error: message }));
   const add = (files: FileList | null) => {
     if (!files?.length) return;
-    const tooMany = `Attach up to ${MAX_PROMPT_ATTACHMENTS} files and photos per message.`;
     if (files.length > MAX_PROMPT_ATTACHMENTS) return report(tooMany);
     const added = [...files].map((file) => ({
-      id: nextId.current++, name: attachmentName(file.name), photo: file.type.startsWith('image/'), size: file.size, file,
+      name: attachmentName(file.name), photo: file.type.startsWith('image/'), size: file.size, file,
     }));
     for (const item of added) {
       if (item.photo && !images) return report(unsupportedPhoto);
@@ -98,11 +121,10 @@ export function useComposerAttachments(key: string, draft: ComposerDraft, images
       if (!item.photo && item.size > MAX_TEXT_FILE_BYTES) return report('Choose a text file up to 256 KiB.');
     }
     setSelection((current) => {
-      const items = [...current.items, ...added];
-      if (items.length > MAX_PROMPT_ATTACHMENTS) return { ...current, error: tooMany };
-      const bytes = items.reduce((total, item) => total + (item.photo ? 0 : item.size), 0);
-      if (bytes > MAX_PROMPT_TEXT_BYTES) return { ...current, error: 'Attach up to 1 MiB of text files per message.' };
-      return { items };
+      const first = nextId(current.items);
+      const items = [...current.items, ...added.map((item, i) => ({ ...item, id: first + i }))];
+      const error = selectionLimit(items);
+      return error ? { ...current, error } : { items };
     });
   };
 

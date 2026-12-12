@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { composerDrafts, discardComposerDraft, forgetDraftAttachments, submitComposerDraft, writeComposerDraft, type AttachmentSelection } from './composer-drafts';
+import { MAX_PROMPT_IMAGE_BYTES } from './prompt-images';
 
 beforeEach(() => {
   localStorage.clear();
@@ -24,5 +26,87 @@ describe('composer drafts', () => {
   it('start empty from storage they can’t read', async () => {
     localStorage.setItem('weave.composerDrafts', '{not json');
     expect((await import('./composer-drafts')).composerDrafts.size).toBe(0);
+  });
+});
+
+function edit(key: string, text: string, selection?: AttachmentSelection) {
+  const current = composerDrafts.get(key);
+  const draft = { ...current, revision: (current?.revision ?? 0) + 1, text, selection };
+  writeComposerDraft(key, draft);
+  return draft;
+}
+
+function failAfterEdit(key: string, text: string, selection?: AttachmentSelection) {
+  const restore = submitComposerDraft(key, edit(key, text, selection));
+  edit(key, 'In progress');
+  restore();
+}
+
+const unsent = (key: string) => composerDrafts.get(key)?.unsent?.map(({ text }) => text) ?? [];
+
+describe('recovering unsent messages', () => {
+  beforeEach(() => {
+    composerDrafts.clear();
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    forgetDraftAttachments();
+    composerDrafts.clear();
+    vi.useRealTimers();
+  });
+
+  it.each([['in order', true], ['in reverse order', false]] as const)('preserves both messages when sends fail %s', (_, earlierFirst) => {
+    const first = submitComposerDraft('one', edit('one', 'First'));
+    const second = submitComposerDraft('one', edit('one', 'Second'));
+    if (earlierFirst) first();
+    second();
+    if (!earlierFirst) first();
+    expect(composerDrafts.get('one')?.text).toBe('Second');
+    expect(unsent('one')).toEqual(['First']);
+  });
+
+  it('expires each recovery while away from its thread and leaves current drafts alone', () => {
+    failAfterEdit('one', 'First');
+    vi.advanceTimersByTime(5 * 60_000);
+    failAfterEdit('two', 'Second');
+    vi.advanceTimersByTime(10 * 60_000);
+    expect(unsent('one')).toEqual([]);
+    expect(unsent('two')).toEqual(['Second']);
+    vi.advanceTimersByTime(5 * 60_000);
+    expect(unsent('two')).toEqual([]);
+    expect(composerDrafts.get('one')?.text).toBe('In progress');
+    expect(composerDrafts.get('two')?.text).toBe('In progress');
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('bounds the number of recoveries across threads and the size of retained attachments', () => {
+    for (let i = 0; i < 5; i++) failAfterEdit(String(i), 'Try again');
+    expect(unsent('0')).toEqual([]);
+    expect(unsent('1')).toEqual(['Try again']);
+    const photo = { data: 'A'.repeat(MAX_PROMPT_IMAGE_BYTES), mimeType: 'image/jpeg' };
+    const selection = { items: [{ id: 0, name: 'a.jpg', photo: true, size: 100, value: photo }] };
+    failAfterEdit('one', 'Older', selection);
+    failAfterEdit('two', 'Newer', selection);
+    expect(unsent('one')).toEqual([]);
+    expect(unsent('two')).toEqual(['Newer']);
+  });
+
+  it('drops pending recovery and invalidates late failures on forget, including with a reused key', () => {
+    failAfterEdit('one', 'Earlier');
+    const late = submitComposerDraft('one', edit('one', 'Later'));
+    edit('one', 'In progress');
+    forgetDraftAttachments();
+    expect(unsent('one')).toEqual([]);
+    late();
+    expect(unsent('one')).toEqual([]);
+    expect(composerDrafts.get('one')?.text).toBe('In progress');
+    expect(vi.getTimerCount()).toBe(0);
+    const discarded = submitComposerDraft('one', edit('one', 'Leaving'));
+    discardComposerDraft('one');
+    edit('one', 'New');
+    discarded();
+    expect(unsent('one')).toEqual([]);
+    expect(composerDrafts.get('one')?.text).toBe('New');
   });
 });

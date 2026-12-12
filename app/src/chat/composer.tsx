@@ -5,12 +5,12 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Loading03Icon, PlayListAddIcon, SendIcon, StopIcon } from '@hugeicons/core-free-icons';
 import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
-import { composerDrafts, composerDraftListeners, discardComposerDraft, writeComposerDraft, type ComposerDraft } from './composer-drafts';
+import { composerDrafts, composerDraftListeners, discardComposerDraft, submitComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { keysLabel, useCommand } from '@/app/commands';
 import type { ComposerFiles } from './composer-paths';
 import { useComposerSuggestions } from './composer-suggestions';
-import { AttachmentPicker, ComposerAttachments, useComposerAttachments } from './composer-attachments';
+import { addUnsentFiles, AttachmentPicker, ComposerAttachments, useComposerAttachments } from './composer-attachments';
 import { documentName } from './prompt-text-files';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -290,6 +290,44 @@ function QueuedPrompts({
 const sendLabel = (running: boolean, canSteer: boolean) =>
   !running ? 'Send message' : canSteer ? 'Steer the running turn' : 'Queue message';
 
+function appendText(before: string, addition: string) {
+  const gap = !before || !addition || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  return before + gap + addition;
+}
+
+function UnsentMessages({ messages, occupied, preparing, restore, discard }: {
+  messages: UnsentMessage[];
+  occupied: boolean;
+  preparing: boolean;
+  restore(message: UnsentMessage): void;
+  discard(message: UnsentMessage): void;
+}) {
+  return (
+    <ul aria-label="Unsent messages" aria-live="polite" className="max-h-28 shrink-0 space-y-1 overflow-y-auto overscroll-contain">
+      {messages.map((message) => {
+        const summary = [message.text.trim().slice(0, 100), ...message.items.map((item) => item.name)].filter(Boolean).join(' · ');
+        const until = new Date(message.expires).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+        return (
+          <li key={message.id} className="flex items-center gap-1 rounded-lg bg-muted/60 py-1 pl-2.5 pr-1 text-xs">
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium" title={summary}>Unsent · {summary}</p>
+              <p className="truncate text-muted-foreground">Available until {until}</p>
+            </div>
+            <Button size="lg" variant="secondary" type="button" className="shrink-0 pointer-coarse:min-h-11"
+              disabled={preparing} onClick={() => restore(message)} aria-description={summary}>
+              {occupied ? 'Add to draft' : 'Restore'}
+            </Button>
+            <Button size="icon-lg" variant="ghost" type="button" className="shrink-0 pointer-coarse:size-11"
+              aria-label="Discard unsent message" aria-description={summary} onClick={() => discard(message)}>
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export type ComposerHandle = { insertText(text: string): void };
 
 export function Composer({
@@ -394,11 +432,28 @@ export function Composer({
   }, [draft]);
   useImperativeHandle(ref, () => ({
     insertText(addition) {
-      const before = draftRef.current.text;
-      const gap = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
-      edit(before + gap + addition);
+      edit(appendText(draftRef.current.text, addition));
     },
   }));
+  const recover = (message: UnsentMessage, restore: boolean) => {
+    const current = composerDrafts.get(composerKey);
+    if (!current?.unsent?.includes(message)) return;
+    const unsent = current.unsent.filter((other) => other !== message);
+    if (!restore || Date.now() >= message.expires) {
+      writeComposerDraft(composerKey, { ...current, unsent });
+      return;
+    }
+    const selection = addUnsentFiles(current.selection?.items ?? [], message.items);
+    if (selection.error) {
+      writeComposerDraft(composerKey, { ...current, selection });
+      return;
+    }
+    const text = appendText(current.text, message.text);
+    moveCaret.current = text.length;
+    writeComposerDraft(composerKey, { ...current, revision: current.revision + 1, text, selection, unsent });
+    actions.setDraftText?.(composerKey, text);
+    textareaRef.current?.focus({ preventScroll: true });
+  };
   const suggestions = useComposerSuggestions(model.availableCommands, focused ? files : undefined, text, edit);
   const hints = [files && '@ paths', model.availableCommands.length > 0 && '/ commands'].filter(Boolean);
   const canQueue = running && canSteer && actions.canChooseQueue === true;
@@ -407,9 +462,7 @@ export function Composer({
     if (disabled || (intent && !canQueue) || draftRef.current !== draft) return;
     const prompt = text.trim();
     const attached = attachments.ready.length ? attachments.ready : undefined;
-    const submittedDraft = draftRef.current;
-    const clearedDraft = { revision: submittedDraft.revision + 1, text: '' };
-    writeComposerDraft(composerKey, clearedDraft);
+    const restore = submitComposerDraft(composerKey, draftRef.current);
     if (
       // A software keyboard goes away once the message is sent, at any width.
       softKeyboard() ||
@@ -423,10 +476,8 @@ export function Composer({
       actions.setDraftText?.(composerKey, '');
       await sending;
     } catch {
-      if (composerDrafts.get(composerKey) !== clearedDraft) return;
-      const restoredDraft = { ...submittedDraft, revision: clearedDraft.revision + 1 };
-      writeComposerDraft(composerKey, restoredDraft);
-      actions.setDraftText?.(composerKey, restoredDraft.text);
+      const restored = restore();
+      if (restored) actions.setDraftText?.(composerKey, restored.text);
     }
   };
 
@@ -441,6 +492,8 @@ export function Composer({
           onRemove={actions.removeQueued}
           onResume={actions.resumeQueue ? () => void actions.resumeQueue?.() : undefined}
         />
+        {!!draft.unsent?.length && <UnsentMessages messages={draft.unsent} occupied={!!text || !!attachments.items.length}
+          preparing={attachments.preparing} restore={(message) => recover(message, true)} discard={(message) => recover(message, false)} />}
         {suggestions.suggestions}
         {attachments.error && (
           <Alert variant="destructive" className="shrink-0">

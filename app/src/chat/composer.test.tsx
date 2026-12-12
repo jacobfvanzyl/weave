@@ -262,6 +262,49 @@ describe('attaching photos to a prompt', () => {
     expect(input()).toHaveValue('');
     expect(screen.getByRole('img', { name: 'new.png' })).toBeInTheDocument();
   });
+
+  it('removes just one photo after a failed send returns to a remounted composer', async () => {
+    const user = userEvent.setup();
+    const state = props('one');
+    let fail!: () => void;
+    state.actions.send.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+    const first = <Composer key="one" {...state} />;
+    const view = render(first);
+    drop(file('first.png'));
+    await screen.findByRole('img', { name: 'first.png' });
+    await user.click(send());
+    view.rerender(<Composer key="two" {...props('two')} />);
+    view.rerender(first);
+    await act(async () => fail());
+    drop(file('second.png'));
+    await screen.findByRole('img', { name: 'second.png' });
+    await user.click(screen.getByRole('button', { name: 'Remove first.png' }));
+    expect(screen.getByRole('img', { name: 'second.png' })).toBeInTheDocument();
+    await user.click(send());
+    expect(state.actions.send).toHaveBeenLastCalledWith('', [picture('second.png')]);
+  });
+
+  it('can restore an unsent message after clearing a replacement or dismiss it without sending', async () => {
+    const user = userEvent.setup();
+    const state = props();
+    let fail!: () => void;
+    state.actions.send.mockImplementation(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+    render(<Composer {...state} />);
+    await user.type(input(), 'Earlier{Enter}Newer');
+    await act(async () => fail());
+    await user.clear(input());
+    expect(input()).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Restore' }));
+    expect(input()).toHaveValue('Earlier');
+    expect(input()).toHaveFocus();
+    expect(state.actions.send).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Enter}Newer');
+    await act(async () => fail());
+    await user.click(screen.getByRole('button', { name: 'Discard unsent message' }));
+    expect(screen.queryByRole('list', { name: 'Unsent messages' })).not.toBeInTheDocument();
+    expect(input()).toHaveValue('Newer');
+    expect(state.actions.send).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('completing a path in the thread directory', () => {
@@ -369,6 +412,65 @@ describe('text and code attachments', () => {
     resource: { uri: 'attachment:///' + encodeURIComponent(name), text, mimeType },
   });
   const documentInput = () => screen.getByLabelText('Text files to attach');
+
+  it('keeps an older failed prompt on its thread, adding it only by request, including its files', async () => {
+    const user = userEvent.setup();
+    const state = props('one');
+    let fail!: () => void;
+    state.actions.send.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+    const first = <Composer key="one" {...state} canAttachTextFiles />;
+    const view = render(first);
+    drop(note('draft.md', 'first file'), file('earlier.png'));
+    await screen.findByRole('img', { name: 'earlier.png' });
+    await user.type(input(), 'First attempt{Enter}Keep this');
+    drop(note('draft.md', 'second file'));
+    await screen.findByRole('button', { name: 'Preview draft.md' });
+    view.rerender(<Composer key="two" {...props('two')} />);
+    await act(async () => fail());
+    expect(screen.queryByRole('list', { name: 'Unsent messages' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('weave.composerDrafts')).not.toMatch(/First attempt|first file|earlier.png/);
+    view.rerender(first);
+    expect(input()).toHaveValue('Keep this');
+    expect(screen.queryByRole('img', { name: 'earlier.png' })).not.toBeInTheDocument();
+    const older = screen.getByRole('list', { name: 'Unsent messages' });
+    expect(older).toHaveTextContent('First attempt');
+    expect(older).not.toHaveTextContent('first file');
+    within(older).getByRole('button', { name: 'Add to draft' }).focus();
+    await user.keyboard('{Enter}');
+    expect(input()).toHaveFocus();
+    expect(input()).toHaveValue('Keep this\n\nFirst attempt');
+    expect(input().selectionStart).toBe(input().value.length);
+    expect(screen.getByRole('button', { name: 'Preview draft (2).md' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'earlier.png' })).toBeInTheDocument();
+    expect(state.actions.send).toHaveBeenCalledTimes(1);
+    await user.click(send());
+    expect(state.actions.send).toHaveBeenLastCalledWith('Keep this\n\nFirst attempt',
+      [resource('draft.md', 'second file'), resource('draft (2).md', 'first file'), picture('earlier.png')]);
+  });
+
+  it('leaves both drafts intact if their combined attachments exceed the limit', async () => {
+    const user = userEvent.setup();
+    const state = props();
+    let fail!: () => void;
+    state.actions.send.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = () => reject(new Error('offline')); }));
+    render(<Composer {...state} canAttachTextFiles />);
+    drop(note('saved.txt'));
+    await screen.findByRole('button', { name: 'Preview saved.txt' });
+    await user.type(input(), 'Earlier{Enter}Later');
+    drop(...Array.from({ length: MAX_PROMPT_ATTACHMENTS }, (_, i) => note(`${i}.txt`)));
+    await screen.findByRole('button', { name: `Preview ${MAX_PROMPT_ATTACHMENTS - 1}.txt` });
+    await act(async () => fail());
+    await user.click(screen.getByRole('button', { name: 'Add to draft' }));
+    expect(screen.getByRole('alert')).toHaveTextContent(`up to ${MAX_PROMPT_ATTACHMENTS}`);
+    expect(input()).toHaveValue('Later');
+    expect(screen.getByRole('list', { name: 'Unsent messages' })).toHaveTextContent('Earlier');
+    expect(screen.getAllByRole('button', { name: /Preview/ })).toHaveLength(MAX_PROMPT_ATTACHMENTS);
+    await user.click(screen.getByRole('button', { name: 'Remove 0.txt' }));
+    await user.click(screen.getByRole('button', { name: 'Add to draft' }));
+    expect(input()).toHaveValue('Later\n\nEarlier');
+    expect(screen.getByRole('button', { name: 'Preview saved.txt' })).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Unsent messages' })).not.toBeInTheDocument();
+  });
 
   it('keeps selected files with the thread across navigation and persists only the text', async () => {
     const user = userEvent.setup();
