@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AppActions, AppController, WorktreeBases } from '@/app/app-controller';
+import type { AppActions, AppController, RepositoryListing, WorktreeBases } from '@/app/app-controller';
 import { runCommand } from '@/app/commands';
 import { useMockController } from '@/app/use-mock-controller';
 import { composerDrafts } from '@/chat/composer-drafts';
@@ -16,6 +16,14 @@ const actions = () => ({
   createWorktree: vi.fn<AppActions['createWorktree']>().mockResolvedValue(checkout),
   createThread: vi.fn<AppActions['createThread']>().mockResolvedValue(created),
   startTerminal: vi.fn<NonNullable<AppActions['startTerminal']>>().mockResolvedValue({ id: 't', sessionKey: created.sessionKey }),
+});
+
+const listing = (second?: { branch?: string; head?: string }): RepositoryListing => ({
+  repo: project, defaultBranch: 'main',
+  worktrees: [
+    { path: project, primary: true, branch: 'main', changes: true, threads: [] },
+    ...(second ? [{ ...second, path: checkout, primary: false, changes: false, threads: [] }] : []),
+  ],
 });
 
 function Form({ overrides, target, onCreated, onClose, offline }: {
@@ -52,6 +60,103 @@ beforeEach(() => {
 });
 
 describe('choosing where a new Session runs', () => {
+  it('loads unchecked local branches on open, retries an empty search and paginates before typing', async () => {
+    const calls = actions();
+    const list = vi.fn<NonNullable<AppActions['listWorktreeBases']>>()
+      .mockRejectedValueOnce(new Error('Could not load branches'))
+      .mockResolvedValueOnce({ hasOrigin: true, branches: [{ name: 'main', head: 'abcdef1' }, { name: 'topic', head: 'abcdef2' }], nextCursor: 2 })
+      .mockResolvedValueOnce({ hasOrigin: true, branches: [{ name: 'other', head: 'abcdef3' }] });
+    const { user } = await open({ ...calls, listWorktreeBases: list });
+    await user.click(button('Worktree'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load branches');
+    await user.click(button('Try again'));
+    const option = await screen.findByRole('option', { name: /topic.*Check out/ });
+    await user.click(button('Show more'));
+    expect(await screen.findByRole('option', { name: /other.*Check out/ })).toBeVisible();
+    expect(option).toBeVisible();
+    expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '', cursor: 2 }));
+    expect(calls.createWorktree).not.toHaveBeenCalled();
+    expect(calls.createThread).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: 'removed', original: { branch: 'topic' }, latest: undefined, allowed: false },
+    { state: 'on another branch', original: { branch: 'topic' }, latest: { branch: 'other' }, allowed: false },
+    { state: 'detached at another commit', original: { head: 'abc' }, latest: { head: 'def' }, allowed: false },
+    { state: 'detached at the same commit', original: { head: 'abc' }, latest: { head: 'abc' }, allowed: true },
+    { state: 'a branch with a new commit', original: { branch: 'topic', head: 'abc' }, latest: { branch: 'topic', head: 'def' }, allowed: true },
+  ])('checks the selected Local worktree on Start when it is $state', async ({ original, latest, allowed }) => {
+    const calls = actions();
+    const listWorktrees = vi.fn<AppActions['listWorktrees']>().mockResolvedValueOnce(listing(original)).mockResolvedValue(listing(latest));
+    const { user } = await open({ ...calls, listWorktrees });
+    await user.click(button('Worktree'));
+    await user.click(screen.getByRole('option', { name: /topic|Detached HEAD/ }));
+    await user.click(button('Start'));
+    expect(listWorktrees).toHaveBeenCalledTimes(2);
+    expect(calls.createWorktree).not.toHaveBeenCalled();
+    if (allowed) {
+      expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+    } else {
+      expect(calls.createThread).not.toHaveBeenCalled();
+      expect(button('Start')).toBeDisabled();
+      expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
+    }
+  });
+
+  it.each(['reconnected', 'reopened'])('ignores a pending checkout validation after the dialog is %s', async (state) => {
+    const calls = actions();
+    const onClose = vi.fn();
+    const listed = listing({ branch: 'topic' });
+    let finish!: (data: RepositoryListing) => void;
+    const listWorktrees = vi.fn<AppActions['listWorktrees']>()
+      .mockResolvedValueOnce(listed)
+      .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }))
+      .mockResolvedValue(listed);
+    const { user, view, props } = await open({ ...calls, listWorktrees }, { onClose });
+    await user.click(button('Worktree'));
+    await user.click(screen.getByRole('option', { name: /topic/ }));
+    await user.click(button('Start'));
+    expect(button('Cancel')).toBeDisabled();
+    if (state === 'reopened') view.rerender(<Form {...props} target={undefined} />);
+    else view.rerender(<Form {...props} offline />);
+    view.rerender(<Form {...props} />);
+    await act(async () => finish(listed));
+    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    if (state === 'reopened') expect(screen.getByRole('combobox', { name: 'Find a Project' })).toBeVisible();
+    else {
+      expect(await screen.findByRole('alert')).toHaveTextContent('Host connection changed');
+      expect(button('Start')).toBeEnabled();
+    }
+  });
+
+  it.each(['checkout', 'thread'])('a late %s response cannot launch more work or close a replacement form', async (pending) => {
+    const calls = actions();
+    const onClose = vi.fn();
+    const onCreated = vi.fn();
+    const forThread = vi.fn<NonNullable<AppActions['forThread']>>();
+    let finish!: () => void;
+    if (pending === 'checkout') {
+      calls.createWorktree.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(checkout); }));
+    } else {
+      calls.createThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
+    }
+    const { user, view, props } = await open({ ...calls, forThread }, { newWorktree: true, onClose, onCreated });
+    await user.click(button('Add a first message'));
+    await user.type(screen.getByLabelText('First message'), 'Keep this draft');
+    await user.click(button('Start and send'));
+    expect(button('Cancel')).toBeDisabled();
+    view.rerender(<Form {...props} target={undefined} />);
+    view.rerender(<Form {...props} />);
+    await act(async () => finish());
+    expect(screen.getByRole('combobox', { name: 'Find a Project' })).toBeVisible();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(forThread).not.toHaveBeenCalled();
+    if (pending === 'checkout') expect(calls.createThread).not.toHaveBeenCalled();
+    else expect(composerDrafts.get(created.key)?.text).toBe('Keep this draft');
+  });
+
   it('uses an existing worktree immediately, even when its branch is also in the local search results', async () => {
     const calls = actions();
     const { user } = await open(calls);
@@ -241,7 +346,8 @@ describe('choosing where a new Session runs', () => {
   it('keeps a successful checkout selected if the agent could not start', async () => {
     const calls = actions();
     calls.createThread.mockRejectedValueOnce(new Error('Agent unavailable'));
-    const { user } = await open(calls, { newWorktree: true });
+    const listWorktrees = vi.fn<AppActions['listWorktrees']>().mockResolvedValueOnce(listing()).mockResolvedValue(listing({ branch: 'feature/keyboard' }));
+    const { user } = await open({ ...calls, listWorktrees }, { newWorktree: true });
     await user.type(branch(), 'feature/keyboard');
     await user.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('The worktree was created');
@@ -250,6 +356,27 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createWorktree).toHaveBeenCalledOnce();
     expect(calls.createThread).toHaveBeenCalledTimes(2);
     expect(calls.createThread.mock.calls[1][0].cwd).toBe(checkout);
+    expect(listWorktrees).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks the previously created branch again after a failed terminal launch without a reconnect', async () => {
+    const calls = actions();
+    calls.startTerminal.mockRejectedValueOnce(new Error('Terminal unavailable'));
+    const listWorktrees = vi.fn<AppActions['listWorktrees']>().mockResolvedValueOnce(listing()).mockResolvedValue(listing({ branch: 'other' }));
+    const { user } = await open({ ...calls, listWorktrees }, { newWorktree: true });
+    await user.type(branch(), 'feature/keyboard');
+    await user.selectOptions(screen.getByLabelText('Start with'), 'Terminal');
+    await user.click(start());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The worktree was created');
+    await user.click(button('Start'));
+    expect(calls.createWorktree).toHaveBeenCalledOnce();
+    expect(calls.startTerminal).toHaveBeenCalledOnce();
+    expect(button('Start')).toBeDisabled();
+    expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
+    await user.click(button('Worktree'));
+    await user.click(screen.getByRole('option', { name: /other/ }));
+    await user.click(button('Start'));
+    expect(calls.startTerminal).toHaveBeenCalledTimes(2);
   });
 
   it.each(['recovery button', 'Local picker'])('reuses a worktree left by a failed hook via the %s only on Start', async (via) => {
@@ -301,6 +428,21 @@ describe('choosing where a new Session runs', () => {
     await user.type(branch(), 'weave/explicit');
     expect(branch()).toHaveValue('weave/explicit');
     await user.clear(branch());
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0].branch).toBe(suggested);
+  });
+
+  it.each(['local', 'remote'])('checks an off-page %s branch named weave without reading every page', async (where) => {
+    const calls = actions();
+    const list = vi.fn<NonNullable<AppActions['listWorktreeBases']>>(({ query }) => Promise.resolve(query === 'weave'
+      ? { hasOrigin: true, branches: [{ name: 'weave', head: 'abc', remote: where === 'remote' ? 'origin' : undefined }] }
+      : { hasOrigin: true, branches: Array.from({ length: 100 }, (_, i) => ({ name: 'a-' + i, head: 'abc' })), nextCursor: 100 }));
+    const { user } = await open({ ...calls, listWorktreeBases: list }, { newWorktree: true });
+    await screen.findByRole('button', { name: 'Start from' });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(list).toHaveBeenLastCalledWith({ hostId: 'host-mac', repo: project, query: 'weave' });
+    const suggested = branch().getAttribute('placeholder');
+    expect(suggested).toMatch(where === 'local' ? /^weave-/ : /^weave\//);
     await user.click(start());
     expect(calls.createWorktree.mock.calls[0][0].branch).toBe(suggested);
   });

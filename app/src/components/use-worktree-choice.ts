@@ -1,15 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppActions, NewCheckout, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
 import { type Base, automaticBranch, baseRequest, branchProblem, initialBase, inside, worktreeSettings } from '@/session/worktree';
 
 type Actions = Pick<AppActions, 'listWorktrees' | 'listWorktreeBases' | 'createWorktree'>;
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+/** A branch can advance normally. A detached checkout is identified by the exact commit. */
+function sameCheckout(left: WorktreeSummary, right: WorktreeSummary) {
+  return left.path === right.path && left.branch === right.branch && (left.branch !== undefined || left.head === right.head);
+}
+
 /** Never show a late result under a different Host or directory, even for a render. */
 function useRepository(actions: Actions, hostId: string, cwd: string, enabled: boolean, immediate: boolean) {
   const [revision, refresh] = useState(0);
   const lookup = useMemo(() => enabled && cwd.startsWith('/') ? { hostId, path: cwd } : undefined,
     [enabled, hostId, cwd, revision]);
+  const current = useRef(lookup);
+  useLayoutEffect(() => {
+    current.current = lookup;
+    return () => { current.current = undefined; };
+  }, [lookup]);
   const [loaded, setLoaded] = useState<{ lookup: typeof lookup; repository?: RepositoryListing; error?: string }>();
   useEffect(() => {
     if (!lookup) return;
@@ -26,6 +36,8 @@ function useRepository(actions: Actions, hostId: string, cwd: string, enabled: b
   return {
     ...(loaded?.lookup === lookup ? loaded : undefined),
     loading: !!lookup && loaded?.lookup !== lookup,
+    isCurrent: () => current.current === lookup,
+    replace: (repository?: RepositoryListing) => setLoaded({ lookup, repository }),
     retry: () => refresh((n) => n + 1),
   };
 }
@@ -45,15 +57,15 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
   const info = useRepository(actions, hostId, cwd, on && canWorktree, immediate);
   const { repository } = info;
   const preferences = useMemo(() => worktreeSettings(), [on]);
-  const [place, setPlace] = useState<WorktreeSummary>();
+  const [place, setPlace] = useState<WorktreeSummary & { repo: string }>();
   const [newTree, setNew] = useState<boolean>();
   const [branch, setBranch] = useState('');
   const [suggestion, setSuggestion] = useState('');
   const [selectedBase, setSelectedBase] = useState<Base>();
   const [fromOrigin, setFromOrigin] = useState<boolean>();
-  const [firstPage, setFirstPage] = useState<{ lookup: typeof info.lookup; page?: WorktreeBases; error?: string }>();
+  const [firstPage, setFirstPage] = useState<{ lookup: typeof info.lookup; page?: WorktreeBases; blocked?: boolean; error?: string }>();
   const [attempt, setAttempt] = useState(0);
-  const [created, setCreated] = useState<{ tree: WorktreeSummary; lookup: typeof info.lookup }>();
+  const [created, setCreated] = useState<WorktreeSummary>();
   const [existingBranch, setExistingBranch] = useState<string>();
   const [failedBranch, setFailedBranch] = useState<string>();
 
@@ -80,7 +92,19 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
     if (!repository || !making || !list || loaded) return;
     let live = true;
     list({ hostId, repo: repository.repo }).then(
-      (page) => { if (live) setFirstPage({ lookup: info.lookup, page }); },
+      async (page) => {
+        if (!live) return;
+        // Check the namespace even when an unchecked "weave" branch sorts
+        // beyond page one. Never walk all pages just to generate a name.
+        const blocks = (result: WorktreeBases) => result.branches.some((ref) => !ref.remote && ref.name === 'weave');
+        let blocked = blocks(page);
+        if (!blocked && page.nextCursor !== undefined && !repository.worktrees.some((tree) => tree.branch === 'weave')) {
+          const matches = await list({ hostId, repo: repository.repo, query: 'weave' }).catch(() => undefined);
+          // On an inconclusive search use the equally valid flat suggestion.
+          blocked = !matches || matches.nextCursor !== undefined || blocks(matches);
+        }
+        if (live) setFirstPage({ lookup: info.lookup, page, blocked });
+      },
       (error) => { if (live) setFirstPage({ lookup: info.lookup, error: describe(error) }); },
     );
     return () => { live = false; };
@@ -91,24 +115,18 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
   const canFetch = hasOrigin && (!selectedBase || (!selectedBase.revision && (!selectedBase.remote || selectedBase.remote === 'origin')));
   const fromRemote = canFetch && (fromOrigin ?? preferences.fromOrigin);
   const originDefault = !selectedBase;
-  // Add the newly created checkout to the original listing only. The next listing
-  // must confirm it still exists and still has the same branch before we start there.
-  const checkedOut = repository && created && created.lookup === info.lookup
-    ? { ...repository, worktrees: [...repository.worktrees, created.tree] }
-    : repository;
-  const here = checkedOut && inside(checkedOut, cwd);
-  const chosen = place ? checkedOut?.worktrees.find((tree) => tree.path === place.path && tree.branch === place.branch) : here;
+  const here = repository && inside(repository, cwd);
+  const chosen = place ? repository?.worktrees.find((tree) => place.repo === repository.repo && sameCheckout(tree, place)) : here;
   const missingCheckout = Boolean(place && !making && !existingBranch && !chosen);
   // A branch named "weave" occupies refs/heads/weave, so Git cannot put a new
   // branch beneath it. Flatten the suggestion only, never the person's name.
-  const blocked = checkedOut?.worktrees.some((tree) => tree.branch === 'weave')
-    || page?.branches.some((ref) => !ref.remote && ref.name === 'weave');
+  const blocked = repository?.worktrees.some((tree) => tree.branch === 'weave') || loaded?.blocked;
   const automatic = blocked ? suggestion.replace('/', '-') : suggestion;
   const name = branch.trim() || automatic;
   const recovered = failedBranch && (making ? failedBranch === name : !existingBranch || failedBranch === existingBranch)
-    ? checkedOut?.worktrees.find((tree) => tree.branch === failedBranch)
+    ? repository?.worktrees.find((tree) => tree.branch === failedBranch)
     : undefined;
-  const problem = checkedOut && making ? branchProblem(name, checkedOut.worktrees) : undefined;
+  const problem = repository && making ? branchProblem(name, repository.worktrees) : undefined;
   const loadingBases = Boolean(making && list && !loaded);
   const branchError = making && list && loaded?.error || undefined;
   const missingOrigin = making && !loadingBases && !branchError && fromOrigin === true && !canFetch;
@@ -116,18 +134,18 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
   const canStart = !info.error && !info.loading && !loadingBases && !branchError && !problem && !missingCheckout
     && !missingOrigin && !(existingBranch && recovered) && (!requiresRepository || !!repository) && (!making || !!name);
   const choose = (path: string) => {
-    const tree = checkedOut?.worktrees.find((tree) => tree.path === path);
-    if (!tree) return;
+    const tree = repository?.worktrees.find((tree) => tree.path === path);
+    if (!tree || !repository) return;
     setNew(false);
     setFailedBranch(undefined);
     setExistingBranch(undefined);
-    setPlace(tree);
+    setPlace({ ...tree, repo: repository.repo });
   };
 
   return {
     ...info,
-    repository: checkedOut, chosen, recovered, directory, requiresRepository, missingCheckout, making, setNew, choose,
-    created: created && created.tree.path === chosen?.path && created.tree.branch === chosen.branch ? chosen : undefined,
+    chosen, recovered, directory, requiresRepository, missingCheckout, making, setNew, choose,
+    created: created && chosen && sameCheckout(created, chosen) ? chosen : undefined,
     branch, setBranch, automatic, name, problem, base, page, hasOrigin, canFetch, originDefault, fromRemote, setFromOrigin,
     loadingBases, branchError, missingOrigin, canStart,
     existingBranch,
@@ -143,9 +161,21 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
       setFirstPage(undefined);
       setAttempt((n) => n + 1);
     },
-    async prepare(): Promise<string> {
+    async prepare(active: () => boolean): Promise<string | undefined> {
       if (!canStart) throw new Error('Check the selected worktree before starting.');
-      if (!repository || (!making && !existingBranch)) return directory;
+      if (!repository) return directory;
+      if (!making && !existingBranch) {
+        if (!place) return directory;
+        // A person or hook may have switched or removed this checkout
+        // since it was picked, including between a failed launch and Retry.
+        const latest = await actions.listWorktrees({ hostId, path: cwd });
+        if (!active()) return;
+        if (!info.isCurrent()) throw new Error('The Host connection changed. Check the selected worktree and try again.');
+        info.replace(latest);
+        if (latest?.repo !== place.repo || !latest.worktrees.some((tree) => sameCheckout(tree, place))) return;
+        // Preserve a subdirectory only if it still belongs to this checkout.
+        return place.path === inside(latest, cwd)?.path ? cwd : place.path;
+      }
       const input: NewCheckout = { hostId, repo: repository.repo, branch: making ? name : existingBranch! };
       if (making && base) {
         setFromOrigin(fromRemote);
@@ -155,18 +185,27 @@ export function useWorktreeChoice({ actions, on, hostId, cwd, canWorktree, canLi
       try {
         path = await actions.createWorktree(input);
       } catch (error) {
+        if (!active()) return;
         // A post-checkout hook can fail after Git has already created the worktree.
         // Offer that checkout only if the Host actually lists it, never from an error path.
         setFailedBranch(input.branch);
         info.retry();
         throw error;
       }
+      if (!active()) return;
       const made: WorktreeSummary = { path, branch: input.branch, primary: false, changes: false, threads: [] };
       setFailedBranch(undefined);
-      setCreated({ tree: made, lookup: info.lookup });
-      setPlace(made);
+      setCreated(made);
+      setPlace({ ...made, repo: repository.repo });
       setNew(false);
       setExistingBranch(undefined);
+      if (!info.isCurrent()) {
+        info.retry();
+        throw new Error('The Host connection changed. Check the created worktree and try again.');
+      }
+      // Allow the immediate launch using Git's answer. Any reuse must pass
+      // the fresh check above, with no synthetic entries in its result.
+      info.replace({ ...repository, worktrees: [...repository.worktrees, made] });
       return path;
     },
   };

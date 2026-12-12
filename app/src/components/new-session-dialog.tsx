@@ -1,6 +1,6 @@
 // New Session (WVE-220): a Project first, then what the Session starts with. A Session is a
 // directory on one Host, so a Project gives both; "Other directory" is for one no Project has.
-import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, AddSquareIcon, BubbleChatIcon, Folder01Icon, FolderAddIcon, FolderOpenIcon, GitBranchIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import type { AppController, CreatedThread, ProjectSummary, SessionSummary, StartedTerminal } from '@/app/app-controller';
@@ -66,6 +66,10 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   const [message, setMessage] = useState<string>();
   const [error, setError] = useState<string>();
   const [starting, setStarting] = useState(false);
+  // Connections and navigation can replace the dialog while Git is working.
+  // A late completion must never launch from or dismiss the next form.
+  const pending = useRef<symbol | undefined>(undefined);
+  useLayoutEffect(() => () => { pending.current = undefined; }, [target]);
   const failure = useRef<HTMLDivElement>(null);
   useEffect(() => { if (error) failure.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
   const project = projectId ? projects.find(({ id }) => id === projectId) : undefined;
@@ -73,6 +77,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
   const agents = model.agents[hostId] ?? [];
   const canTerminal = Boolean(host?.canTerminals && actions.startTerminal);
   const cwd = directory.trim();
+  const online = Boolean(host && (!projectId || project?.locations.some((there) => there.hostId === hostId && there.path === cwd)));
 
   /** What a Session on `on` starts with unless the person says: what this device started with last, where that Host has it. */
   const startOn = (on: string) => {
@@ -123,7 +128,7 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
     on: target !== undefined && view !== 'projects',
     hostId,
     cwd,
-    canWorktree: Boolean(host?.canWorktree),
+    canWorktree: Boolean(online && host?.canWorktree),
     immediate: Boolean(project || host?.canBrowse),
     canListBases: Boolean(host?.canListBases),
     preferNew: target?.newWorktree,
@@ -154,7 +159,6 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
 
   const cursor = useResultCursor(view === 'projects' && target ? rows : [], pick);
   const available = start === TERMINAL ? canTerminal : agents.some(({ id }) => id === start);
-  const online = Boolean(host && (!projectId || project?.locations.some((there) => there.hostId === hostId && there.path === cwd)));
   const missingRepo = worktree.requiresRepository && !repository && cwd && !worktree.loading && !worktree.error && online;
   const ready = online && Boolean(cwd) && available && !starting && worktree.canStart && !missingRepo;
   const firstMessage = start !== TERMINAL && message?.trim() ? message : undefined;
@@ -162,35 +166,47 @@ export function NewSessionDialog({ controller, sessions, target, onClose, onCrea
 
   const create = async (event: FormEvent) => {
     event.preventDefault();
-    if (!ready || view !== 'form') return;
+    if (!target || !ready || view !== 'form' || pending.current) return;
+    const attempt = Symbol();
+    pending.current = attempt;
+    const active = () => pending.current === attempt;
     setError(undefined);
     setStarting(true);
     try {
-      const destination = await worktree.prepare();
+      const destination = await worktree.prepare(active);
+      if (!active() || !destination) return;
+      if (!worktree.isCurrent()) throw new Error('The Host connection changed. Check this location and try again.');
       if (start === TERMINAL) {
         const started = await actions.startTerminal?.({ hostId, directory: destination });
+        if (!active()) return;
         saveLastChoices({ terminal: true, ...(project ? {} : { hostId }) });
         if (started) onStarted?.(started);
       } else {
         const created = await actions.createThread({ hostId, cwd: destination, agentId: start });
-        saveLastChoices({ agentId: start, terminal: false, ...(project ? {} : { hostId }) });
-        if (created) {
-          if (firstMessage && actions.forThread) {
+        if (created && firstMessage && actions.forThread) {
+          let sent = false;
+          if (active() && worktree.isCurrent()) {
             try {
               await actions.forThread(created.key).send(firstMessage);
+              sent = true;
             } catch {
-              // The Host shows the send failure in the new thread. A retry belongs in its composer.
-              writeComposerDraft(created.key, { revision: 1, text: firstMessage });
+              // The Host shows the send failure in the new thread.
             }
           }
-          onCreated?.(created);
+          if (!sent) writeComposerDraft(created.key, { revision: 1, text: firstMessage });
         }
+        if (!active()) return;
+        saveLastChoices({ agentId: start, terminal: false, ...(project ? {} : { hostId }) });
+        if (created) onCreated?.(created);
       }
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      if (active()) setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
-      setStarting(false);
+      if (active()) {
+        pending.current = undefined;
+        setStarting(false);
+      }
     }
   };
 

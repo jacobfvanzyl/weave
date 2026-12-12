@@ -5,7 +5,7 @@ import type { AppActions, WorktreeBases } from '@/app/app-controller';
  * A late result or a retry never replaces a more recent query. */
 export function useBranchSearch(list: AppActions['listWorktreeBases'], hostId: string, repo: string, initial: WorktreeBases | undefined, query: string) {
   const [page, setPage] = useState(initial);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(Boolean(list && (query || !initial)));
   const [error, setError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const request = useRef(0);
@@ -27,8 +27,10 @@ export function useBranchSearch(list: AppActions['listWorktreeBases'], hostId: s
     const id = ++request.current;
     setPage(query ? undefined : initial);
     setError(undefined);
-    setLoading(!!query && !!list);
+    // The Local picker opens directly, without the New worktree form's preloaded page.
+    setLoading(Boolean(list && (query || !initial)));
     const timer = query && list ? setTimeout(() => void read(id), 180) : undefined;
+    if (list && !query && !initial) void read(id);
     return () => { request.current++; clearTimeout(timer); };
   }, [query, initial, hostId, repo, revision, !!list]);
   return { page, loading, error, more: () => void read(++request.current, page?.nextCursor), retry: () => setRevision((n) => n + 1) };

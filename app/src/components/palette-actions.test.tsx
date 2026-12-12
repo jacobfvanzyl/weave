@@ -137,6 +137,22 @@ describe('acting on search results', () => {
     await user.click(screen.getByRole('option', { name: /New worktree from here/ }));
     expect(await screen.findByRole('tab', { name: 'New worktree' })).toHaveAttribute('aria-selected', 'true');
   });
+
+  it('does not describe a default-base worktree as starting from a detached HEAD', async () => {
+    function DetachedWorkspace() {
+      const controller = useMockController('list');
+      const { model } = controller;
+      const known = model.known?.map((entry) => entry.git ? { ...entry, git: { repo: entry.git.repo } } : entry);
+      const threads = model.threads.map((thread) => thread.git ? { ...thread, git: { ...thread.git, branch: undefined } } : thread);
+      return <AppShell controller={{ ...controller, model: { ...model, known, threads } }} />;
+    }
+    const user = userEvent.setup();
+    render(<DetachedWorkspace />);
+    actions('type:thread flaky');
+    expect(screen.queryByRole('option', { name: /from here/ })).toBeNull();
+    await user.click(screen.getByRole('option', { name: 'New worktree…' }));
+    expect(await screen.findByRole('button', { name: 'Start from' })).toHaveTextContent('origin/main');
+  });
 });
 
 describe('local Project links', () => {
