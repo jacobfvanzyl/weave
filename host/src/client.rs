@@ -107,6 +107,17 @@ use weave_host_protocol::queue::QueuePause;
 use weave_host_protocol::queue::RemoveQueuedRequest;
 use weave_host_protocol::queue::RemoveQueuedResponse;
 use weave_host_protocol::queue::ResumeQueueRequest;
+use weave_host_protocol::screens::AttachScreenRequest;
+use weave_host_protocol::screens::AttachScreenResponse;
+use weave_host_protocol::screens::DESKTOP_FEATURE as SCREENS_DESKTOP_FEATURE;
+use weave_host_protocol::screens::DISPLAY_FEATURE as SCREENS_DISPLAY_FEATURE;
+use weave_host_protocol::screens::FEATURE as SCREENS_FEATURE;
+use weave_host_protocol::screens::INPUT_FEATURE as SCREENS_INPUT_FEATURE;
+use weave_host_protocol::screens::ListScreensRequest;
+use weave_host_protocol::screens::SURFACES_FEATURE as SCREENS_SURFACES_FEATURE;
+use weave_host_protocol::screens::ScreenPermissionsRequest;
+use weave_host_protocol::screens::ScreenPermissionsResponse;
+use weave_host_protocol::screens::ScreensResponse;
 use weave_host_protocol::sessions::ADD_FEATURE as SESSIONS_ADD_FEATURE;
 use weave_host_protocol::sessions::AddToSessionRequest;
 use weave_host_protocol::sessions::END_FEATURE as SESSIONS_END_FEATURE;
@@ -236,6 +247,7 @@ use crate::modes;
 use crate::nvim;
 use crate::queue::Queue;
 use crate::repos;
+use crate::screens::Screens;
 use crate::service_tools;
 use crate::terminals;
 use crate::terminals::Terminals;
@@ -266,7 +278,10 @@ struct Hello {
 /// pair with the Dispatcher and reach the Host through it (ADR 0030, WVE-197).
 enum Peer {
     /// The Unix socket, whose peers are checked when they connect, or the same process.
-    Local,
+    Local {
+        /// Only the owner-checked Unix socket may accept a CLI permission prompt.
+        socket: bool,
+    },
     /// The connection the Host opened to the Dispatcher it joined (ADR 0030), whose hello takes
     /// only that Dispatcher's key.
     Joined(Arc<Link>),
@@ -298,8 +313,9 @@ struct Ready {
 pub(crate) async fn serve(
     shared: Arc<Shared>,
     transport: impl ConnectTo<Host> + 'static,
+    socket: bool,
 ) -> Result<(), Error> {
-    serve_as(shared, transport, Peer::Local, true).await
+    serve_as(shared, transport, Peer::Local { socket }, true).await
 }
 
 /// Serve a local client that runs beside the Host in its own process, as `weave daemon`'s
@@ -308,7 +324,7 @@ pub(crate) async fn serve_beside(
     shared: Arc<Shared>,
     transport: impl ConnectTo<Host> + 'static,
 ) -> Result<(), Error> {
-    serve_as(shared, transport, Peer::Local, false).await
+    serve_as(shared, transport, Peer::Local { socket: false }, false).await
 }
 
 /// Serve the Dispatcher the Host joined over the connection the Host opened to it
@@ -359,6 +375,9 @@ async fn serve_as(
     shared.sessions.forget(connection.id);
     if let Some(terminals) = &shared.terminals {
         terminals.forget(connection.id);
+    }
+    if let Some(screens) = &shared.screens {
+        screens.forget();
     }
     shared.lapse_drain(connection.id);
     shared.service_tools.disconnected(connection.id);
@@ -668,6 +687,18 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            answer!(connection, list_screens),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, screen_permissions),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, attach_screen),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             async move |request: WatchThreadsRequest, responder, cx: ConnectionTo<HostClient>| {
                 if let Err(error) = on_watch.hello_info() {
                     return responder.respond_with_error(error);
@@ -971,7 +1002,7 @@ impl Connection {
     /// Unix socket has none.
     fn backlog(&self) -> Option<Arc<dyn Backlog>> {
         match &self.peer {
-            Peer::Local => None,
+            Peer::Local { .. } => None,
             Peer::Joined(link) | Peer::Carried { link, .. } => {
                 Some(Arc::clone(link) as Arc<dyn Backlog>)
             }
@@ -988,7 +1019,7 @@ impl Connection {
     /// made for remote clients before has it look again first (WVE-197).
     async fn status(&self, _request: StatusRequest) -> Result<HostStatus, Error> {
         self.hello_info()?;
-        if matches!(self.peer, Peer::Local) {
+        if matches!(self.peer, Peer::Local { .. }) {
             self.shared.serve_entry.recheck(&self.shared.devices).await;
         }
         Ok(self.shared.status())
@@ -1044,7 +1075,7 @@ impl Connection {
     fn local_hello(&self) -> Result<Hello, Error> {
         let hello = self.hello_info()?;
         match self.peer {
-            Peer::Local => Ok(hello),
+            Peer::Local { .. } => Ok(hello),
             Peer::Joined(_) | Peer::Carried { .. } => Err(errors::forbidden()),
         }
     }
@@ -1197,6 +1228,25 @@ impl Connection {
                     .is_some()
                     .then(|| TERMINALS_FEATURE.to_owned()),
             )
+            .chain(
+                self.shared
+                    .screens
+                    .iter()
+                    .flat_map(|_| {
+                        [
+                            SCREENS_FEATURE,
+                            SCREENS_DISPLAY_FEATURE,
+                            SCREENS_DESKTOP_FEATURE,
+                            SCREENS_INPUT_FEATURE,
+                        ]
+                        .into_iter()
+                        .chain(
+                            matches!(self.peer, Peer::Local { .. })
+                                .then_some(SCREENS_SURFACES_FEATURE),
+                        )
+                    })
+                    .map(str::to_owned),
+            )
             .collect(),
             acp: AcpInfo {
                 protocol_version: 1,
@@ -1214,7 +1264,7 @@ impl Connection {
     /// Dispatcher that proves nothing is closed after the error.
     fn identify(&self, auth: Auth) -> Result<Option<DeviceInfo>, Error> {
         match &self.peer {
-            Peer::Local => match auth {
+            Peer::Local { .. } => match auth {
                 Auth::Local => Ok(None),
                 Auth::Token { .. } => Err(errors::unauthenticated("tokens aren't accepted")),
                 Auth::Device { .. } | Auth::Pair { .. } => Err(errors::unauthenticated(
@@ -1277,7 +1327,7 @@ impl Connection {
                     "a carried connection signs nothing: it says auth: dispatcher",
                 ));
             }
-            Peer::Local => {
+            Peer::Local { .. } => {
                 return Err(errors::unauthenticated(
                     "challenges are for the Dispatcher this Host joined",
                 ));
@@ -1661,7 +1711,9 @@ impl Connection {
         client: ConnectionTo<HostClient>,
     ) -> Result<CloneRepositoryResponse, Error> {
         self.hello_info()?;
-        if request.credential.is_some() && !matches!(self.peer, Peer::Joined(_) | Peer::Local) {
+        if request.credential.is_some()
+            && !matches!(self.peer, Peer::Joined(_) | Peer::Local { .. })
+        {
             return Err(Error::new(
                 errors::FORBIDDEN,
                 "only the Dispatcher this Host joined or a local client may supply clone credentials",
@@ -1894,6 +1946,48 @@ impl Connection {
         let device = lock(&self.device).as_ref().map(|device| device.id.clone());
         let (ticket, expires_at) = terminals.ticket(&request.id, device)?;
         Ok(AttachTerminalResponse { ticket, expires_at })
+    }
+
+    /// The Host's screens, for a client that said hello.
+    fn screens(&self) -> Result<Arc<Screens>, Error> {
+        self.hello_info()?;
+        self.shared.screens.clone().ok_or_else(|| {
+            errors::screens_unavailable(if cfg!(target_os = "macos") {
+                "this Host has no screens: weave-screen isn't installed beside it"
+            } else {
+                "this Host has no screens: only a Host on macOS captures its windows"
+            })
+        })
+    }
+
+    async fn list_screens(&self, _request: ListScreensRequest) -> Result<ScreensResponse, Error> {
+        let windows = self.screens()?.list().await?;
+        Ok(ScreensResponse { windows })
+    }
+
+    async fn screen_permissions(
+        &self,
+        request: ScreenPermissionsRequest,
+    ) -> Result<ScreenPermissionsResponse, Error> {
+        let hello = self.hello_info()?;
+        if request.allow_prompt
+            && !(matches!(self.peer, Peer::Local { socket: true })
+                && hello.client.name == "weave-cli")
+        {
+            return Err(errors::forbidden());
+        }
+        self.screens()?.permissions(request.allow_prompt).await
+    }
+
+    /// A ticket for the window's stream, to the device this client proved, if any.
+    async fn attach_screen(
+        &self,
+        request: AttachScreenRequest,
+    ) -> Result<AttachScreenResponse, Error> {
+        let screens = self.screens()?;
+        let device = lock(&self.device).as_ref().map(|device| device.id.clone());
+        let (ticket, expires_at) = screens.ticket(request.window, request.pid, device).await?;
+        Ok(AttachScreenResponse { ticket, expires_at })
     }
 
     /// `agent_id`'s threads: the Host's own in the directory first, open ones and then ones

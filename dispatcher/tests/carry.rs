@@ -690,6 +690,11 @@ async fn a_client_on_the_dispatchers_computer_goes_through_its_socket() {
         .err()
         .expect("refused");
     assert!(refused.to_string().contains("WebSocket"), "{refused}");
+    let refused = carry::open(&via, &info("weave-test"), "mini", CarriedStream::Screen)
+        .await
+        .err()
+        .expect("refused");
+    assert!(refused.to_string().contains("WebSocket"), "{refused}");
 
     // The API on the socket answers as before.
     let status = ask(hub.dir.path())
@@ -842,6 +847,239 @@ async fn a_terminals_stream_goes_through_the_dispatcher() {
         }
     };
     assert_eq!(closed, Some(CLOSE_REVOKED));
+    connection.shutdown().await;
+    hub.stop().await;
+}
+
+/// `weave-fake-screen`, built once for these tests, as the Host's own tests build it.
+fn fake_screen() -> std::path::PathBuf {
+    static BINARY: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    BINARY
+        .get_or_init(|| {
+            let output = std::process::Command::new(env!("CARGO"))
+                .args(["build", "-p", "weave-fake-screen", "--message-format=json"])
+                .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+                .output()
+                .expect("cargo builds weave-fake-screen");
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                .filter(|message| message["target"]["name"] == "weave-fake-screen")
+                .find_map(|message| message["executable"].as_str().map(std::path::PathBuf::from))
+                .expect("weave-fake-screen's executable")
+        })
+        .clone()
+}
+
+/// What a screen's stream receives next: a text frame, a frame's flags byte, or the close.
+async fn screen_next<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> ScreenGot
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    loop {
+        match tokio::time::timeout(WAIT, socket.next())
+            .await
+            .expect("in time")
+        {
+            Some(Ok(Message::Text(text))) => {
+                return ScreenGot::Text(serde_json::from_str(&text).expect("JSON"));
+            }
+            Some(Ok(Message::Binary(bytes))) => {
+                assert_eq!(
+                    bytes.first(),
+                    Some(&weave_host_protocol::screens::stream::FRAME)
+                );
+                return ScreenGot::Frame(bytes[1]);
+            }
+            Some(Ok(Message::Close(frame))) => {
+                return ScreenGot::Closed(frame.map(|frame| u16::from(frame.code)));
+            }
+            Some(Ok(_)) => {}
+            _ => return ScreenGot::Closed(None),
+        }
+    }
+}
+
+#[derive(Debug)]
+enum ScreenGot {
+    Text(serde_json::Value),
+    Frame(u8),
+    Closed(Option<u16>),
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screens_stream_goes_through_the_dispatcher() {
+    use weave_host_protocol::screens::AttachScreenRequest;
+    use weave_host_protocol::screens::ListScreensRequest;
+    use weave_host_protocol::screens::ScreenPermissionsRequest;
+    use weave_host_protocol::screens::ScreenSize;
+    use weave_host_protocol::screens::stream::CLOSE_TICKET;
+    use weave_host_protocol::screens::stream::ClientMessage;
+    use weave_host_protocol::screens::stream::KEYFRAME;
+    use weave_host_protocol::screens::stream::Open;
+
+    let orders = tempfile::tempdir().expect("tempdir");
+    let helper = weave_host::screens::ScreenHelper::new(fake_screen())
+        .with_env("WEAVE_FAKE_SCREEN_DIR", orders.path().display().to_string());
+    let hub = Hub::with(World::with_screens(helper).await, World::new().await).await;
+    let Reached { connection, .. } = hub.reach("studio").await;
+    assert!(
+        connection
+            .hello()
+            .features
+            .iter()
+            .any(|feature| feature == weave_host_protocol::screens::FEATURE)
+    );
+    let preflight = connection
+        .send(ScreenPermissionsRequest::default())
+        .await
+        .expect("preflight");
+    assert!(preflight.screen_recording);
+    assert!(
+        connection
+            .hello()
+            .features
+            .iter()
+            .all(|feature| feature != weave_host_protocol::screens::SURFACES_FEATURE)
+    );
+    let prompt = connection
+        .send(ScreenPermissionsRequest { allow_prompt: true })
+        .await
+        .expect_err("remote prompt");
+    assert!(weave_host_protocol::errors::is(
+        &prompt,
+        weave_host_protocol::errors::FORBIDDEN
+    ));
+    let windows = connection
+        .send(ListScreensRequest {})
+        .await
+        .expect("screens/list")
+        .windows;
+    assert_eq!(windows.len(), 3);
+    let ticket = connection
+        .send(AttachScreenRequest {
+            window: 1,
+            pid: Some(4001),
+        })
+        .await
+        .expect("screens/attach")
+        .ticket;
+    let open = |ticket: &str| Open {
+        ticket: ticket.to_owned(),
+        size: ScreenSize {
+            width: 800,
+            height: 600,
+        },
+        codecs: Vec::new(),
+        own_display: false,
+        scale: None,
+        // Even if requested, local service names must never reach a carried stream.
+        surfaces: true,
+        input_only: false,
+    };
+
+    // A local client's ticket isn't the device's.
+    let local = hub.studio.local().await;
+    let local_ticket = local
+        .send(AttachScreenRequest {
+            window: 1,
+            pid: Some(4001),
+        })
+        .await
+        .expect("a local client's ticket")
+        .ticket;
+    local.shutdown().await;
+    let (carried, _) = carry::open(
+        &hub.via,
+        &info("weave-test"),
+        "studio",
+        CarriedStream::Screen,
+    )
+    .await
+    .expect("carried");
+    let Carried::WebSocket(mut socket) = carried else {
+        panic!("a WebSocket");
+    };
+    socket
+        .send(Message::text(
+            serde_json::to_string(&open(&local_ticket)).expect("json"),
+        ))
+        .await
+        .expect("sent");
+    assert!(matches!(
+        screen_next(&mut socket).await,
+        ScreenGot::Closed(Some(CLOSE_TICKET))
+    ));
+
+    // The device's own opens it, and frames and resizes pass through.
+    let (carried, _) = carry::open(
+        &hub.via,
+        &info("weave-test"),
+        "studio",
+        CarriedStream::Screen,
+    )
+    .await
+    .expect("carried");
+    let Carried::WebSocket(mut socket) = carried else {
+        panic!("a WebSocket");
+    };
+    socket
+        .send(Message::text(
+            serde_json::to_string(&open(&ticket)).expect("json"),
+        ))
+        .await
+        .expect("sent");
+    let ScreenGot::Text(opened) = screen_next(&mut socket).await else {
+        panic!("opened first");
+    };
+    assert_eq!(opened["window"]["id"], 1);
+    let flags = loop {
+        match screen_next(&mut socket).await {
+            ScreenGot::Frame(flags) => break flags,
+            ScreenGot::Text(message) => assert!(message.get("surfaces").is_none()),
+            ScreenGot::Closed(_) => panic!("closed before sending a frame"),
+        }
+    };
+    assert_eq!(flags & KEYFRAME, KEYFRAME);
+    socket
+        .send(Message::text(
+            serde_json::to_string(&ClientMessage::Resize {
+                width: 640,
+                height: 360,
+                scale: None,
+            })
+            .expect("json"),
+        ))
+        .await
+        .expect("sent");
+    loop {
+        if let ScreenGot::Text(text) = screen_next(&mut socket).await
+            && text["format"]["width"] == 640
+        {
+            break;
+        }
+    }
+
+    // Closing it stops the capture.
+    (*socket).close(None).await.expect("closed");
+    drop(socket);
+    let log = orders.path().join("1.log");
+    tokio::time::timeout(WAIT, async {
+        while !std::fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.starts_with("exit "))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the capture stopped in time");
     connection.shutdown().await;
     hub.stop().await;
 }

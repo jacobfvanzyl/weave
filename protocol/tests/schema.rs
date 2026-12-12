@@ -32,6 +32,7 @@ use weave_host_protocol::host;
 use weave_host_protocol::mcp;
 use weave_host_protocol::pending;
 use weave_host_protocol::queue;
+use weave_host_protocol::screens;
 use weave_host_protocol::sessions;
 use weave_host_protocol::terminals;
 use weave_host_protocol::threads;
@@ -155,6 +156,9 @@ fn schema() -> Value {
         "terminals/write" => terminals::WriteTerminalRequest,
         "terminals/format" => terminals::FormatTerminalRequest,
         "terminals/attach" => terminals::AttachTerminalRequest,
+        "screens/list" => screens::ListScreensRequest,
+        "screens/permissions" => screens::ScreenPermissionsRequest,
+        "screens/attach" => screens::AttachScreenRequest,
         "sessions/list" => sessions::ListSessionsRequest,
         "sessions/get" => sessions::GetSessionRequest,
         "sessions/set" => sessions::SetSessionRequest,
@@ -262,6 +266,13 @@ fn schema() -> Value {
         "message": define::<terminals::stream::Message>(&mut generator, &mut inlined),
         "clientMessage": define::<terminals::stream::ClientMessage>(&mut generator, &mut inlined),
     });
+    // A window's stream too (`screens::stream`).
+    let screen_stream = json!({
+        "open": define::<screens::stream::Open>(&mut generator, &mut inlined),
+        "opened": define::<screens::stream::Opened>(&mut generator, &mut inlined),
+        "message": define::<screens::stream::Message>(&mut generator, &mut inlined),
+        "clientMessage": define::<screens::stream::ClientMessage>(&mut generator, &mut inlined),
+    });
     let mut definitions = generator.take_definitions(true);
     definitions.extend(inlined);
     // Two types with one name come out as `Name` and `Name2`, by the order they were met, and a
@@ -281,6 +292,7 @@ fn schema() -> Value {
         "x-weave-requests": requests,
         "x-weave-notifications": notifications,
         "x-weave-terminal-stream": stream,
+        "x-weave-screen-stream": screen_stream,
         "x-weave-dispatcher-requests": dispatcher_requests,
         "x-weave-dispatcher-notifications": dispatcher_notifications,
         "x-weave-constants": {
@@ -308,6 +320,7 @@ fn schema() -> Value {
                     "botsRead": dispatcher::BOTS_READ_FEATURE,
                     "credentials": dispatcher::CREDENTIALS_FEATURE,
                     "dotfiles": dispatcher::DOTFILES_FEATURE,
+                    "carryScreens": dispatcher::CARRY_SCREENS_FEATURE,
                 },
                 "defaultPauseAfter": dispatcher::DEFAULT_PAUSE_AFTER,
             },
@@ -320,6 +333,17 @@ fn schema() -> Value {
                 "closeTicket": terminals::stream::CLOSE_TICKET,
                 "closeExited": terminals::stream::CLOSE_EXITED,
             },
+            "screenStream": {
+                "subprotocol": screens::stream::SUBPROTOCOL,
+                "ticketLifetimeMs": screens::stream::TICKET_LIFETIME_MS,
+                "frame": screens::stream::FRAME,
+                "keyframe": screens::stream::KEYFRAME,
+                "frameHeader": screens::stream::FRAME_HEADER,
+                "closeTicket": screens::stream::CLOSE_TICKET,
+                "closeClosed": screens::stream::CLOSE_CLOSED,
+                "closeFailed": screens::stream::CLOSE_FAILED,
+            },
+            "screens": {"blockType": screens::BLOCK_TYPE},
             "errors": {
                 "unauthenticated": errors::UNAUTHENTICATED,
                 "incompatibleProtocol": errors::INCOMPATIBLE_PROTOCOL,
@@ -349,6 +373,9 @@ fn schema() -> Value {
                 "sessionBusy": errors::SESSION_BUSY,
                 "credentialsLocked": errors::CREDENTIALS_LOCKED,
                 "agentDidNotStart": errors::AGENT_DID_NOT_START,
+                "screenPermission": errors::SCREEN_PERMISSION,
+                "screensUnavailable": errors::SCREENS_UNAVAILABLE,
+                "unknownWindow": errors::UNKNOWN_WINDOW,
             },
             "features": {
                 "steer": turns::STEER_FEATURE,
@@ -368,6 +395,11 @@ fn schema() -> Value {
                 "requestKeys": turns::REQUEST_KEYS_FEATURE,
                 "drain": host::DRAIN_FEATURE,
                 "terminals": terminals::FEATURE,
+                "screens": screens::FEATURE,
+                "screensDisplay": screens::DISPLAY_FEATURE,
+                "screensDesktop": screens::DESKTOP_FEATURE,
+                "screensSurfaces": screens::SURFACES_FEATURE,
+                "screensInput": screens::INPUT_FEATURE,
                 "turnIds": turns::TURN_IDS_FEATURE,
                 "otherHosts": threads::OTHER_HOSTS_FEATURE,
                 "mcpServers": mcp::FEATURE,

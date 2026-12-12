@@ -8,8 +8,8 @@
 //! then the Dispatcher answers `hosts/open` and joins the two connections ([`Carries::arrive`],
 //! [`splice`]).
 //!
-//! From then on it passes every data frame through without reading it: the Host protocol, or a
-//! terminal's stream. Each side's pings stay with that side, either side's close code is passed
+//! From then on it passes every data frame through without reading it: the Host protocol, a
+//! terminal's stream or a screen's. Each side's pings stay with that side, either side's close code is passed
 //! to the other, and a side is read only as fast as the other takes what it sent, so a device
 //! that falls behind falls behind in the Host, which closes it as it would any remote client.
 //! On the socket a WebSocket message is one line, so it carries only the Host protocol.
@@ -372,11 +372,11 @@ pub(crate) async fn local(
     };
     let opened = match request {
         Ok(OpenHostRequest {
-            stream: CarriedStream::Terminal,
+            stream: CarriedStream::Terminal | CarriedStream::Screen,
             ..
         }) => Err(crate::invalid(
-            "a terminal's stream is carried on the Dispatcher's WebSocket: its socket carries \
-             text only",
+            "a terminal's or a screen's stream is carried on the Dispatcher's WebSocket: its \
+             socket carries text only",
         )),
         Ok(request) => open(&shared, &device, &request).await,
         Err(error) => Err(error),

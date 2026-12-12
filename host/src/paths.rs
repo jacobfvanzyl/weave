@@ -105,8 +105,8 @@ impl DaemonPaths {
         self.socket.with_file_name("mcp.sock")
     }
 
-    /// Where local clients stream the Host's terminals (`weave terminals attach`): beside its
-    /// socket.
+    /// Local terminal and Screen streams share this socket beside the Host's own.
+    /// The WebSocket subprotocol selects the stream type.
     pub fn terminal_socket(&self) -> PathBuf {
         self.socket.with_file_name("terminals.sock")
     }

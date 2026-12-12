@@ -297,8 +297,10 @@ pub mod layout {
     pub struct Block {
         /// Permanent and opaque, unique in the layout.
         pub id: String,
-        /// A reverse-DNS name, such as `weave.thread` (`props.threadId`) or `weave.terminal`
-        /// (`props.terminalId`). A client without the type shows the type and props as text.
+        /// A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`
+        /// (`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,
+        /// [`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as
+        /// text.
         #[serde(rename = "type")]
         pub block_type: String,
         /// What the type needs, as it defines.

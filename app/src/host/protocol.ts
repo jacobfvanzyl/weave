@@ -188,7 +188,7 @@ export type AuthMethodId = string;
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "CarriedStream".
  */
-export type CarriedStream = "host" | "terminal";
+export type CarriedStream = "host" | "terminal" | "screen";
 /**
  * What an entry is, following symlinks.
  *
@@ -1440,6 +1440,147 @@ export type TerminalStreamClientMessage =
   | {
       resync: {};
     };
+/**
+ * A family of codecs, as WebCodecs decodes them.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenCodec".
+ */
+export type ScreenCodec = "hevc" | "h264";
+/**
+ * The Host's later text frames.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenStreamMessage".
+ */
+export type ScreenStreamMessage =
+  | {
+      format: {
+        /**
+         * A WebCodecs codec string, such as `hvc1.1.6.L120.B0`.
+         */
+        codec: string;
+        /**
+         * The coded size, in pixels.
+         */
+        width: number;
+        height: number;
+        /**
+         * The decoder configuration record (`hvcC` or `avcC`), in base64.
+         */
+        description: string;
+      };
+    }
+  | {
+      window: {
+        title: string;
+        width: number;
+        height: number;
+        scale: number;
+      };
+    }
+  | {
+      desktop: {
+        windows: number[];
+        error?: string | null;
+      };
+    }
+  | {
+      control: {
+        focused: boolean;
+      };
+    }
+  | {
+      closed: {};
+    }
+  | {
+      error: {
+        message: string;
+      };
+    }
+  | {
+      display: ScreenDisplay;
+    }
+  | {
+      surfaces: {
+        service: string;
+      };
+    }
+  | {
+      input: ScreenInput;
+    };
+/**
+ * The client's text frames after [`Open`].
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenStreamClientMessage".
+ */
+export type ScreenStreamClientMessage =
+  | {
+      resize: {
+        width: number;
+        height: number;
+        scale?: number | null;
+      };
+    }
+  | {
+      keyframe: {};
+    }
+  | {
+      pointer: ScreenPointer;
+    }
+  | {
+      scroll: ScreenScroll;
+    }
+  | {
+      key: ScreenKey;
+    }
+  | {
+      text: {
+        text: string;
+      };
+    }
+  | {
+      bring: {
+        window: number;
+        pid: number;
+      };
+    }
+  | {
+      restore: {};
+    }
+  | {
+      focus: {
+        focused: boolean;
+      };
+    };
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenPointerAction".
+ */
+export type ScreenPointerAction = ("down" | "up") | "move";
+/**
+ * A modifier key held with an event.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenModifier".
+ */
+export type ScreenModifier = "shift" | "control" | "option" | "command";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenScrollPhase".
+ */
+export type ScreenScrollPhase = "began" | "changed" | "ended";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenKeyAction".
+ */
+export type ScreenKeyAction = ("down" | "up") | "press";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenPointerButton".
+ */
+export type ScreenPointerButton = "left" | "right" | "middle";
 
 /**
  * The weave Host protocol (docs/specs/wve-85-host-protocol.md), generated from protocol/.
@@ -2781,7 +2922,7 @@ export interface CarryRequest {
   /**
    * What a connection the Dispatcher carries to a Host carries (ADR 0030, WVE-195).
    */
-  stream?: "host" | "terminal";
+  stream?: "host" | "terminal" | "screen";
 }
 /**
  * `files/list`: what a directory on the Host's computer holds, by name and kind.
@@ -6222,6 +6363,100 @@ export interface AttachTerminalResponse {
   expiresAt: number;
 }
 /**
+ * `screens/list`: the windows on the Host's computer, front to back. Answered
+ * [`crate::errors::SCREEN_PERMISSION`] while its screen helper may not record the screen.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListScreensRequest".
+ */
+export interface ListScreensRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreensResponse".
+ */
+export interface ScreensResponse {
+  windows: ScreenWindow[];
+}
+/**
+ * A window on the Host's computer, as its window server describes it.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenWindow".
+ */
+export interface ScreenWindow {
+  /**
+   * The window server's id. Zero identifies a dedicated Virtual Desktop.
+   */
+  id: number;
+  title: string;
+  /**
+   * The name of the app it belongs to.
+   */
+  app: string;
+  bundleId?: string | null;
+  /**
+   * Its app's process.
+   */
+  pid: number;
+  /**
+   * Its size in points.
+   */
+  width: number;
+  height: number;
+  /**
+   * Pixels per point on the display it's on.
+   */
+  scale: number;
+  /**
+   * Whether it's on screen now, and not minimized or on another Space.
+   */
+  onScreen: boolean;
+}
+/**
+ * Read capture and control permissions. A prompt requires an explicit request from the
+ * local CLI on the Host's Unix socket.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenPermissionsRequest".
+ */
+export interface ScreenPermissionsRequest {
+  allowPrompt?: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenPermissionsResponse".
+ */
+export interface ScreenPermissionsResponse {
+  screenRecording: boolean;
+  accessibility: boolean;
+}
+/**
+ * `screens/attach`: a ticket for the window's stream, good once, for
+ * [`stream::TICKET_LIFETIME_MS`], to the device that asked. Answered
+ * [`crate::errors::UNKNOWN_WINDOW`] for a window the Host's computer doesn't have.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "AttachScreenRequest".
+ */
+export interface AttachScreenRequest {
+  /**
+   * The window's [`Window::id`], or zero for the Host's dedicated Virtual Desktop.
+   */
+  window: number;
+  /**
+   * Required for a window. The owner seen in `screens/list`, checked again on capture.
+   */
+  pid?: number | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "AttachScreenResponse".
+ */
+export interface AttachScreenResponse {
+  ticket: string;
+  expiresAt: number;
+}
+/**
  * `sessions/list`: the Host's Sessions, by directory, without their layouts.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -6342,8 +6577,10 @@ export interface SessionBlock {
    */
   id: string;
   /**
-   * A reverse-DNS name, such as `weave.thread` (`props.threadId`) or `weave.terminal`
-   * (`props.terminalId`). A client without the type shows the type and props as text.
+   * A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`
+   * (`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,
+   * [`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as
+   * text.
    */
   type: string;
   /**
@@ -8285,7 +8522,7 @@ export interface OpenHostRequest {
   /**
    * What a connection the Dispatcher carries to a Host carries (ADR 0030, WVE-195).
    */
-  stream?: "host" | "terminal";
+  stream?: "host" | "terminal" | "screen";
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9859,6 +10096,199 @@ export interface TerminalStreamOpened {
    */
   restoreBytes: number;
 }
+/**
+ * The client's first text frame.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenStreamOpen".
+ */
+export interface ScreenStreamOpen {
+  ticket: string;
+  size: ScreenSize;
+  /**
+   * The codecs the client decodes, preferred first. HEVC when none are named.
+   */
+  codecs?: ScreenCodec[];
+  /**
+   * Required for window 0. For an individual window this asks for a display of its own, where it keeps
+   * drawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).
+   * Like the codec, it's the capture's, chosen by the stream that starts it: a stream that
+   * joins a running capture gets what runs, and learns which from [`Message::Display`].
+   *
+   * [`DISPLAY_FEATURE`]: super::DISPLAY_FEATURE
+   */
+  ownDisplay?: boolean;
+  /**
+   * The client's device pixels per CSS pixel (`devicePixelRatio`), which a window on a
+   * display of its own is drawn at, held between 1 and 4.
+   */
+  scale?: number | null;
+  /**
+   * Asks for the window's captured surfaces in place of encoded frames, as a client on
+   * the Host's computer that shows them in a layer of its own ([`SURFACES_FEATURE`]). The
+   * Host answers with [`Message::Surfaces`] and sends no [`Message::Format`] or [`FRAME`];
+   * a Host that can't, or a stream the Dispatcher carries, sends frames as usual.
+   *
+   * [`SURFACES_FEATURE`]: super::SURFACES_FEATURE
+   */
+  surfaces?: boolean;
+  /**
+   * Opens the stream to send input ([`INPUT_FEATURE`]) to a window that may be shown
+   * elsewhere, as a command or a tool that clicks in it: its `size` sets the capture's only
+   * when it starts one, so a Block showing the window keeps its size. Control still requires an explicit focus message. It is sent what any
+   * stream is.
+   *
+   * [`INPUT_FEATURE`]: super::INPUT_FEATURE
+   */
+  inputOnly?: boolean;
+}
+/**
+ * The Block's size on the client, in device pixels, which the frames fit within once
+ * this stream has acted last.
+ */
+export interface ScreenSize {
+  width: number;
+  height: number;
+}
+/**
+ * A size in pixels.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenSize".
+ */
+export interface ScreenSize1 {
+  width: number;
+  height: number;
+}
+/**
+ * The Host's first text frame: the window, and the codec of the frames to come. The window
+ * is captured once for all its streams, in the codec the first of them chose; a client that
+ * can't decode it gets [`Message::Error`] instead.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenStreamOpened".
+ */
+export interface ScreenStreamOpened {
+  window: ScreenWindow;
+  codec: ScreenCodec;
+}
+/**
+ * Where a window asked onto a display of its own is captured, as `weave-screen` says it.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenDisplay".
+ */
+export interface ScreenDisplay {
+  /**
+   * The window is on a display of its own, which the fields but `reason` describe; false
+   * when it's captured where it is, and `reason` says why. Not an error: the stream goes
+   * on.
+   */
+  virtual: boolean;
+  /**
+   * The display's id on the Host's computer.
+   */
+  id?: number | null;
+  /**
+   * The display's size in pixels.
+   */
+  width?: number | null;
+  height?: number | null;
+  /**
+   * Its pixels per point.
+   */
+  scale?: number | null;
+  /**
+   * The window's size on it, in points.
+   */
+  windowWidth?: number | null;
+  windowHeight?: number | null;
+  /**
+   * Whether the window took the size asked for; when not, the picture is fitted inside
+   * the Block as without a display.
+   */
+  fitted?: boolean | null;
+  /**
+   * Why the window is captured where it is, a sentence for the person.
+   */
+  reason?: string | null;
+}
+/**
+ * Whether a window takes input, as `weave-screen` says it.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenInput".
+ */
+export interface ScreenInput {
+  available: boolean;
+  /**
+   * Why not, a sentence for the person, as that macOS hasn't allowed the Host's helper
+   * Accessibility.
+   */
+  reason?: string | null;
+}
+/**
+ * A pointer event. Positions are fractions of the picture, 0 to 1 from its top left, so
+ * the client needs to know nothing of the window's size; a little outside, as a drag past
+ * the Block's edge, is the edge.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenPointer".
+ */
+export interface ScreenPointer {
+  action: ScreenPointerAction;
+  x: number;
+  y: number;
+  /**
+   * The left button when none is named.
+   */
+  button?: "left" | "right" | "middle";
+  /**
+   * For a press or release: 1 for a click, 2 for a double click's second, 3 for a
+   * triple's third.
+   */
+  clicks?: number | null;
+  modifiers?: ScreenModifier[];
+}
+/**
+ * A scroll at a point of the picture. The distances are fractions of the picture's sides,
+ * so the window's content moves as far across the picture as the client's wheel or finger
+ * moved across the Block, and as a web page's wheel event has them: a positive `dy` scrolls
+ * down, to what is below. At most 10 either way.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenScroll".
+ */
+export interface ScreenScroll {
+  x: number;
+  y: number;
+  dx?: number;
+  dy?: number;
+  /**
+   * A touch's or a trackpad's gesture, which apps that animate scrolling want; none for a
+   * wheel.
+   */
+  phase?: ScreenScrollPhase | null;
+  modifiers?: ScreenModifier[];
+}
+/**
+ * A key. `code` is a web page's `KeyboardEvent.code`, the key's place on the keyboard
+ * (`KeyA`, `Enter`, `ArrowLeft`); what it types is the Host's keyboard layout's. A key the
+ * Host's computer has no code for is dropped, and so are modifier keys alone, which travel
+ * as `modifiers`. Text is [`ClientMessage::Text`].
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenKey".
+ */
+export interface ScreenKey {
+  action: ScreenKeyAction;
+  code: string;
+  /**
+   * A key held down, repeating.
+   */
+  repeat?: boolean;
+  modifiers?: ScreenModifier[];
+}
 
 /** Versions, the WebSocket's subprotocol and close codes, error codes, features and client tools. */
 export const HOST_PROTOCOL = {
@@ -9888,7 +10318,8 @@ export const HOST_PROTOCOL = {
       "botsAvatar": "bots_avatar",
       "botsRead": "bots_read",
       "credentials": "credentials",
-      "dotfiles": "dotfiles"
+      "dotfiles": "dotfiles",
+      "carryScreens": "carry_screens"
     },
     "defaultPauseAfter": 43200000
   },
@@ -9900,6 +10331,19 @@ export const HOST_PROTOCOL = {
     "input": 16,
     "closeTicket": 4010,
     "closeExited": 4011
+  },
+  "screenStream": {
+    "subprotocol": "weave-screen",
+    "ticketLifetimeMs": 30000,
+    "frame": 2,
+    "keyframe": 1,
+    "frameHeader": 10,
+    "closeTicket": 4010,
+    "closeClosed": 4011,
+    "closeFailed": 4012
+  },
+  "screens": {
+    "blockType": "weave.screen"
   },
   "errors": {
     "unauthenticated": -32060,
@@ -9929,7 +10373,10 @@ export const HOST_PROTOCOL = {
     "revisionConflict": -32084,
     "sessionBusy": -32085,
     "credentialsLocked": -32086,
-    "agentDidNotStart": -32087
+    "agentDidNotStart": -32087,
+    "screenPermission": -32088,
+    "screensUnavailable": -32089,
+    "unknownWindow": -32090
   },
   "features": {
     "steer": "turn/steer",
@@ -9949,6 +10396,11 @@ export const HOST_PROTOCOL = {
     "requestKeys": "requestKeys",
     "drain": "drain",
     "terminals": "terminals",
+    "screens": "screens",
+    "screensDisplay": "screens_display",
+    "screensDesktop": "screens_desktop",
+    "screensSurfaces": "screens_surfaces",
+    "screensInput": "screens_input",
     "turnIds": "turnIds",
     "otherHosts": "otherHosts",
     "mcpServers": "mcpServers",
@@ -10052,6 +10504,9 @@ export interface HostRequests {
   "terminals/write": { params: WriteTerminalRequest; result: Empty };
   "terminals/format": { params: FormatTerminalRequest; result: FormatTerminalResponse };
   "terminals/attach": { params: AttachTerminalRequest; result: AttachTerminalResponse };
+  "screens/list": { params: ListScreensRequest; result: ScreensResponse };
+  "screens/permissions": { params: ScreenPermissionsRequest; result: ScreenPermissionsResponse };
+  "screens/attach": { params: AttachScreenRequest; result: AttachScreenResponse };
   "sessions/list": { params: ListSessionsRequest; result: ListSessionsResponse };
   "sessions/get": { params: GetSessionRequest; result: SessionResponse };
   "sessions/set": { params: SetSessionRequest; result: SessionResponse };

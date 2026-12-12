@@ -55,8 +55,8 @@ pub use self::owner::Owner;
 pub use self::owner::Start;
 pub use self::owner::Wire;
 use crate::devices::random_bytes;
-use crate::journal::now_ms;
 use crate::thread::lock;
+use crate::tickets::Tickets;
 
 /// The variable a terminal's shell has its id in.
 pub const TERMINAL_VARIABLE: &str = "WEAVE_TERMINAL";
@@ -87,7 +87,7 @@ pub(crate) struct Terminals {
     state: Mutex<State>,
     /// The owner's terminals were found, once, when first needed.
     found: OnceCell<()>,
-    tickets: Mutex<HashMap<String, Ticket>>,
+    pub(crate) tickets: Tickets<String>,
     /// Every terminal as it changes, for streams.
     updated: broadcast::Sender<Terminal>,
     /// Who sets each terminal's size, among its streams.
@@ -122,15 +122,6 @@ struct Watcher {
     scopes: BTreeSet<PathBuf>,
 }
 
-/// A stream's ticket: for one terminal, to one device, once, before it expires.
-#[derive(Clone, Debug)]
-pub(crate) struct Ticket {
-    pub(crate) terminal: String,
-    /// The device that asked, which the Dispatcher carries a client for; none for a local one.
-    pub(crate) device: Option<String>,
-    expires_at: Timestamp,
-}
-
 impl Terminals {
     /// Terminals `owner` keeps; `gone` is called with each one's id once it has ended.
     pub(crate) fn new(owner: Arc<dyn Owner>, gone: Option<Gone>) -> Arc<Self> {
@@ -138,7 +129,7 @@ impl Terminals {
             owner,
             state: Mutex::new(State::default()),
             found: OnceCell::new(),
-            tickets: Mutex::new(HashMap::new()),
+            tickets: Tickets::new(TICKET_LIFETIME_MS),
             updated: broadcast::channel(64).0,
             sizing: Mutex::new(HashMap::new()),
             gone,
@@ -210,7 +201,7 @@ impl Terminals {
     /// The client's connection ended.
     pub(crate) fn forget(&self, client: u64) {
         lock(&self.state).watchers.remove(&client);
-        lock(&self.tickets).retain(|_, ticket| ticket.expires_at > now_ms());
+        self.tickets.prune();
     }
 
     /// Starts a terminal and takes it up.
@@ -384,26 +375,7 @@ impl Terminals {
         device: Option<String>,
     ) -> Result<(String, Timestamp), Error> {
         self.get(id)?;
-        let ticket = base64_url(&random_bytes::<24>());
-        let expires_at = now_ms() + TICKET_LIFETIME_MS;
-        let mut tickets = lock(&self.tickets);
-        tickets.retain(|_, ticket| ticket.expires_at > now_ms());
-        tickets.insert(
-            ticket.clone(),
-            Ticket {
-                terminal: id.to_owned(),
-                device,
-                expires_at,
-            },
-        );
-        Ok((ticket, expires_at))
-    }
-
-    /// The ticket, used up, if it's still good.
-    pub(crate) fn take_ticket(&self, ticket: &str) -> Option<Ticket> {
-        lock(&self.tickets)
-            .remove(ticket)
-            .filter(|ticket| ticket.expires_at > now_ms())
+        Ok(self.tickets.give(id.to_owned(), device))
     }
 
     /// The codec of the terminal's owner's snapshots.
@@ -612,11 +584,6 @@ impl Control {
 
 fn gone() -> Error {
     errors::terminal_unavailable("the terminal's connection ended")
-}
-
-fn base64_url(bytes: &[u8]) -> String {
-    use base64::Engine as _;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// A terminal as clients see it, from what its owner said of it in Rex's terms (`describe`).

@@ -52,12 +52,15 @@ pub mod paths;
 mod queue;
 pub mod remotes;
 mod repos;
+pub mod screens;
 mod serve_entry;
 mod service_tools;
 mod sessions;
 pub mod socket;
+mod streams;
 pub mod terminals;
 mod thread;
+mod tickets;
 mod updates;
 
 use std::collections::BTreeMap;
@@ -193,6 +196,10 @@ pub struct DaemonConfig {
     /// What keeps terminals alive for clients (ADR 0022); none for a Host without terminals, as
     /// one inside a client, or one installed without `weave-holder`.
     pub terminals: Option<Arc<dyn terminals::Owner>>,
+    /// The helper that lists and captures the windows of the Host's computer (WVE-236); none for
+    /// a Host without screens, as one off macOS, one inside a client, or one installed without
+    /// `weave-screen`.
+    pub screens: Option<screens::ScreenHelper>,
     /// Where the Neovim in each terminal listens for the nvim tools (WVE-233): a socket per
     /// terminal, named by its id, whose path its shell has in `WEAVE_NVIM`. None for a Host
     /// whose terminals get no such variable.
@@ -249,6 +256,7 @@ impl DaemonConfig {
             mcp_bridge: bridge_command(),
             former_serve: None,
             terminals: None,
+            screens: None,
             nvim_sockets: None,
             home: None,
             projects_root: None,
@@ -272,6 +280,7 @@ impl DaemonConfig {
             mcp_socket: Some(paths.mcp_socket()),
             terminals: terminals::Holders::beside_this_program(paths.terminals())
                 .map(|holders| Arc::new(holders) as Arc<dyn terminals::Owner>),
+            screens: screens::ScreenHelper::find(),
             nvim_sockets: Some(paths.nvim_sockets()),
             retired: paths.retired(),
             dispatcher: Some(DispatcherSettings::in_dir(paths)),
@@ -373,6 +382,8 @@ pub(crate) struct Shared {
     drain: Mutex<Option<Drain>>,
     /// Terminals, when the Host has an owner for them.
     pub(crate) terminals: Option<Arc<terminals::Terminals>>,
+    /// Screens, when the Host has a helper for them (WVE-236).
+    pub(crate) screens: Option<Arc<screens::Screens>>,
     /// Sessions and their layouts (WVE-202).
     pub(crate) sessions: sessions::Sessions,
     /// In-flight `repos/clone` operations on this Host (WVE-217).
@@ -1368,6 +1379,7 @@ impl Daemon {
                 .map(|dir| Box::new(move |id: &str| nvim::forget(&dir, id)) as terminals::Gone);
             terminals::Terminals::new(owner, gone)
         });
+        let screens = config.screens.clone().map(screens::Screens::new);
         let config_sessions = config.sessions.clone();
         for retired in &config.retired {
             match std::fs::remove_file(retired) {
@@ -1408,6 +1420,7 @@ impl Daemon {
                 watchers: Mutex::new(BTreeMap::new()),
                 drain: Mutex::new(None),
                 terminals,
+                screens,
                 sessions: sessions::Sessions::load(config_sessions),
                 clones: repos::Clones::default(),
                 taking_up_for_reports: tokio::sync::Mutex::new(()),
@@ -1420,7 +1433,7 @@ impl Daemon {
         &self,
         transport: impl ConnectTo<Host> + 'static,
     ) -> Result<(), Error> {
-        client::serve(Arc::clone(&self.shared), transport).await
+        client::serve(Arc::clone(&self.shared), transport, false).await
     }
 
     /// A connection to this Host from the same process.
@@ -1481,7 +1494,7 @@ impl Daemon {
                         }
                         let this = self.clone();
                         tokio::spawn(async move {
-                            if let Err(error) = this.serve_client(socket::transport(stream)).await {
+                            if let Err(error) = client::serve(Arc::clone(&this.shared), socket::transport(stream), true).await {
                                 tracing::debug!(%error, "client connection ended");
                             }
                         });
@@ -1517,14 +1530,14 @@ impl Daemon {
         self.shutdown().await;
     }
 
-    /// Serve local clients' terminal streams on `socket`, beside the Host's own, until the Host
-    /// stops; nothing for a Host without terminals.
+    /// Serve local clients' terminals' and screens' streams on `socket`, beside the Host's own,
+    /// until the Host stops; nothing for a Host with neither.
     pub async fn serve_terminal_streams(&self, socket: &Path) -> std::io::Result<()> {
-        if self.shared.terminals.is_none() {
+        if self.shared.terminals.is_none() && self.shared.screens.is_none() {
             return Ok(());
         }
         let listener = socket::bind_private(socket)?;
-        terminals::stream::serve_local(Arc::clone(&self.shared), listener).await;
+        streams::serve_local(Arc::clone(&self.shared), listener).await;
         let _ = std::fs::remove_file(socket);
         Ok(())
     }
@@ -1734,6 +1747,9 @@ impl Daemon {
     /// Host can take them up again.
     pub async fn shutdown(&self) {
         dispatcher::stop(&self.shared);
+        if let Some(screens) = &self.shared.screens {
+            screens.shutdown().await;
+        }
         let threads: Vec<ThreadHandle> = self.shared.registry().threads.values().cloned().collect();
         let stops = threads.iter().map(|thread| {
             tokio::time::timeout(

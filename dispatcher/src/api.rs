@@ -54,6 +54,7 @@ use weave_host_protocol::dispatcher::BOTS_HOME_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_READ_FEATURE;
 use weave_host_protocol::dispatcher::BOTS_WATCH_FEATURE;
 use weave_host_protocol::dispatcher::BotResponse;
+use weave_host_protocol::dispatcher::CARRY_SCREENS_FEATURE;
 use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
 use weave_host_protocol::dispatcher::CancelCloneProjectRequest;
 use weave_host_protocol::dispatcher::ClearDotfilesRequest;
@@ -256,6 +257,7 @@ pub(crate) fn features() -> Vec<String> {
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),
+        CARRY_SCREENS_FEATURE.to_owned(),
     ]
 }
 

@@ -1,0 +1,127 @@
+---
+source: protocol/tests/wire.rs
+expression: "json!({\n    \"open\":\n    round_trip(&stream::Open\n    {\n        ticket: \"k2Vx\".to_owned(), size: ScreenSize\n        { width: 912, height: 1944 }, codecs:\n        vec![stream::Codec::Hevc, stream::Codec::H264], own_display: false,\n        scale: None, surfaces: false, input_only: false,\n    }), \"openWithNoCodecs\":\n    round_trip(&stream::Open\n    {\n        ticket: \"k2Vx\".to_owned(), size: ScreenSize\n        { width: 912, height: 1944 }, codecs: Vec::new(), own_display: false,\n        scale: None, surfaces: false, input_only: false,\n    }), \"openOnItsOwnDisplay\":\n    round_trip(&stream::Open\n    {\n        ticket: \"k2Vx\".to_owned(), size: ScreenSize\n        { width: 912, height: 1944 }, codecs: vec![stream::Codec::Hevc],\n        own_display: true, scale: Some(3.0), surfaces: false, input_only:\n        false,\n    }), \"openForSurfaces\":\n    round_trip(&stream::Open\n    {\n        ticket: \"k2Vx\".to_owned(), size: ScreenSize\n        { width: 912, height: 1944 }, codecs: vec![stream::Codec::Hevc],\n        own_display: false, scale: Some(2.0), surfaces: true, input_only:\n        false,\n    }), \"opened\":\n    round_trip(&stream::Opened\n    { window: window(), codec: stream::Codec::Hevc, }), \"messages\":\n    [round_trip(&stream::Message::Format\n    {\n        codec: \"hvc1.1.6.L120.B0\".to_owned(), width: 912, height: 1944,\n        description:\n        \"AQFgAAAAsAAAAAAAePAA/P34+AAADwOgAAEAGEABDAH//wFgAAADALAAAAMAAAMAeKwJ\".to_owned(),\n    }),\n    round_trip(&stream::Message::Window\n    {\n        title: \"iPhone 17 Pro – iOS 26.1\".to_owned(), width: 456, height:\n        972, scale: 2.0,\n    }), round_trip(&stream::Message::Closed {}),\n    round_trip(&stream::Message::Error\n    { message: \"weave-screen stopped (exit status: 1)\".to_owned(), }),\n    round_trip(&stream::Message::Display(stream::Display\n    {\n        own: true, id: Some(18), width: Some(1824), height: Some(3948), scale:\n        Some(2.0), window_width: Some(912), window_height: Some(1944), fitted:\n        Some(true), reason: None,\n    })),\n    round_trip(&stream::Message::Display(stream::Display\n    {\n        own: false, reason:\n        Some(\"weave-screen may not move windows: allow it in Accessibility.\".to_owned()),\n        ..stream::Display::default()\n    })),\n    round_trip(&stream::Message::Surfaces\n    {\n        service:\n        \"com.veezee.weave.screen.surfaces.4242.7.0123456789abcdef0123456789abcdef\".to_owned(),\n    }),], \"client\":\n    round_trip(&stream::ClientMessage::Resize\n    { width: 640, height: 1364, scale: None }), \"clientWithScale\":\n    round_trip(&stream::ClientMessage::Resize\n    { width: 640, height: 1364, scale: Some(2.0) }), \"clientKeyframe\":\n    round_trip(&stream::ClientMessage::Keyframe {}),\n})"
+---
+{
+  "open": {
+    "ticket": "k2Vx",
+    "size": {
+      "width": 912,
+      "height": 1944
+    },
+    "codecs": [
+      "hevc",
+      "h264"
+    ]
+  },
+  "openWithNoCodecs": {
+    "ticket": "k2Vx",
+    "size": {
+      "width": 912,
+      "height": 1944
+    }
+  },
+  "openOnItsOwnDisplay": {
+    "ticket": "k2Vx",
+    "size": {
+      "width": 912,
+      "height": 1944
+    },
+    "codecs": [
+      "hevc"
+    ],
+    "ownDisplay": true,
+    "scale": 3.0
+  },
+  "openForSurfaces": {
+    "ticket": "k2Vx",
+    "size": {
+      "width": 912,
+      "height": 1944
+    },
+    "codecs": [
+      "hevc"
+    ],
+    "scale": 2.0,
+    "surfaces": true
+  },
+  "opened": {
+    "window": {
+      "id": 4127,
+      "title": "iPhone 17 Pro",
+      "app": "Simulator",
+      "bundleId": "com.apple.iphonesimulator",
+      "pid": 81734,
+      "width": 456,
+      "height": 972,
+      "scale": 2.0,
+      "onScreen": true
+    },
+    "codec": "hevc"
+  },
+  "messages": [
+    {
+      "format": {
+        "codec": "hvc1.1.6.L120.B0",
+        "width": 912,
+        "height": 1944,
+        "description": "AQFgAAAAsAAAAAAAePAA/P34+AAADwOgAAEAGEABDAH//wFgAAADALAAAAMAAAMAeKwJ"
+      }
+    },
+    {
+      "window": {
+        "title": "iPhone 17 Pro – iOS 26.1",
+        "width": 456,
+        "height": 972,
+        "scale": 2.0
+      }
+    },
+    {
+      "closed": {}
+    },
+    {
+      "error": {
+        "message": "weave-screen stopped (exit status: 1)"
+      }
+    },
+    {
+      "display": {
+        "virtual": true,
+        "id": 18,
+        "width": 1824,
+        "height": 3948,
+        "scale": 2.0,
+        "windowWidth": 912,
+        "windowHeight": 1944,
+        "fitted": true
+      }
+    },
+    {
+      "display": {
+        "virtual": false,
+        "reason": "weave-screen may not move windows: allow it in Accessibility."
+      }
+    },
+    {
+      "surfaces": {
+        "service": "com.veezee.weave.screen.surfaces.4242.7.0123456789abcdef0123456789abcdef"
+      }
+    }
+  ],
+  "client": {
+    "resize": {
+      "width": 640,
+      "height": 1364
+    }
+  },
+  "clientWithScale": {
+    "resize": {
+      "width": 640,
+      "height": 1364,
+      "scale": 2.0
+    }
+  },
+  "clientKeyframe": {
+    "keyframe": {}
+  }
+}

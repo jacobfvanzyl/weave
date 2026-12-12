@@ -1,0 +1,80 @@
+---
+source: protocol/tests/wire.rs
+expression: "json!({\n    \"available\":\n    round_trip(&stream::Message::Input(stream::Input\n    { available: true, reason: None })), \"unavailable\":\n    round_trip(&stream::Message::Input(stream::Input\n    {\n        available: false, reason:\n        Some(\"Accessibility isn't allowed for weave-screen\".to_owned()),\n    })), \"press\":\n    round_trip(&stream::ClientMessage::Pointer(stream::Pointer\n    {\n        action: stream::PointerAction::Down, x: 0.25, y: 0.5, button:\n        stream::PointerButton::Left, clicks: Some(1), modifiers: Vec::new(),\n    })), \"rightRelease\":\n    round_trip(&stream::ClientMessage::Pointer(stream::Pointer\n    {\n        action: stream::PointerAction::Up, x: 0.25, y: 0.5, button:\n        stream::PointerButton::Right, clicks: Some(1), modifiers:\n        vec![stream::Modifier::Shift, stream::Modifier::Command],\n    })), \"move\":\n    round_trip(&stream::ClientMessage::Pointer(stream::Pointer\n    {\n        action: stream::PointerAction::Move, x: 0.3, y: 0.55, button:\n        stream::PointerButton::Left, clicks: None, modifiers: Vec::new(),\n    })), \"scroll\":\n    round_trip(&stream::ClientMessage::Scroll(stream::Scroll\n    {\n        x: 0.5, y: 0.5, dx: 0.0, dy: 0.125, phase:\n        Some(stream::ScrollPhase::Changed), modifiers: Vec::new(),\n    })), \"key\":\n    round_trip(&stream::ClientMessage::Key(stream::Key\n    {\n        action: stream::KeyAction::Press, code: \"KeyC\".to_owned(), repeat:\n        false, modifiers: vec![stream::Modifier::Command],\n    })), \"keyRepeating\":\n    round_trip(&stream::ClientMessage::Key(stream::Key\n    {\n        action: stream::KeyAction::Down, code: \"ArrowDown\".to_owned(), repeat:\n        true, modifiers: Vec::new(),\n    })), \"text\":\n    round_trip(&stream::ClientMessage::Text { text: \"Hello\\n\".to_owned() }),\n    \"focus\": round_trip(&stream::ClientMessage::Focus { focused: true }),\n})"
+---
+{
+  "available": {
+    "input": {
+      "available": true
+    }
+  },
+  "unavailable": {
+    "input": {
+      "available": false,
+      "reason": "Accessibility isn't allowed for weave-screen"
+    }
+  },
+  "press": {
+    "pointer": {
+      "action": "down",
+      "x": 0.25,
+      "y": 0.5,
+      "clicks": 1
+    }
+  },
+  "rightRelease": {
+    "pointer": {
+      "action": "up",
+      "x": 0.25,
+      "y": 0.5,
+      "button": "right",
+      "clicks": 1,
+      "modifiers": [
+        "shift",
+        "command"
+      ]
+    }
+  },
+  "move": {
+    "pointer": {
+      "action": "move",
+      "x": 0.3,
+      "y": 0.55
+    }
+  },
+  "scroll": {
+    "scroll": {
+      "x": 0.5,
+      "y": 0.5,
+      "dx": 0.0,
+      "dy": 0.125,
+      "phase": "changed"
+    }
+  },
+  "key": {
+    "key": {
+      "action": "press",
+      "code": "KeyC",
+      "modifiers": [
+        "command"
+      ]
+    }
+  },
+  "keyRepeating": {
+    "key": {
+      "action": "down",
+      "code": "ArrowDown",
+      "repeat": true
+    }
+  },
+  "text": {
+    "text": {
+      "text": "Hello\n"
+    }
+  },
+  "focus": {
+    "focus": {
+      "focused": true
+    }
+  }
+}

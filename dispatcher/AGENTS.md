@@ -190,7 +190,9 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
   `host_unavailable` with `hosts/list`'s status and why. `splice` passes frames between the two
   `Side`s unread: a writer per side with its own pings, a bounded channel each way so a side is
   read no faster than the other takes it, and either side's close passed on, after what it sent
-  before it. Each carried connection is in `Carries::live` by Host, which `remove_host` and a
+  before it. A terminal's or a window's stream (`stream: "terminal"` or `"screen"`, WVE-236) goes
+  through the same way, on the WebSocket only, and the hello says `carry_screens`. Each carried
+  connection is in `Carries::live` by Host, which `remove_host` and a
   Host leaving close (`close_host`), and among its device's connections in `Devices`, so revoking
   closes it with `CLOSE_REVOKED`.
 - `devices.rs`, `store/devices.rs` (WVE-176): the person's devices paired with it, the only
@@ -245,7 +247,7 @@ other, the relay deafened to lose an answer, and name Projects the test adds dir
 (WVE-208). `tests/carry.rs` has a paired device reach two
 Hosts through the Dispatcher, a Host serve nothing where something without the Dispatcher's key
 answers at its address, a terminal's stream through a fake owner that echoes
-(`EchoingOwner`), a client on its socket, what a carried device may not ask a Host, and a replay
+(`EchoingOwner`), a window's stream from the fake screen helper (`World::with_screens`), a client on its socket, what a carried device may not ask a Host, and a replay
 many times a Host's backlog limit (`World::with_websocket`) reaching a device whole. `tests/dispatcher.rs` drives the Dispatcher through
 its socket across Host and Dispatcher restarts. `tests/joins.rs` checks joining: a code once,
 keys both ways, removal, a Host paired before Hosts joined, and one joining over the WebSocket.

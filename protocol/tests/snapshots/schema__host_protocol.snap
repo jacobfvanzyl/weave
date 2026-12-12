@@ -244,6 +244,18 @@ expression: schema()
       "params": "AttachTerminalRequest",
       "result": "AttachTerminalResponse"
     },
+    "screens/list": {
+      "params": "ListScreensRequest",
+      "result": "ScreensResponse"
+    },
+    "screens/permissions": {
+      "params": "ScreenPermissionsRequest",
+      "result": "ScreenPermissionsResponse"
+    },
+    "screens/attach": {
+      "params": "AttachScreenRequest",
+      "result": "AttachScreenResponse"
+    },
     "sessions/list": {
       "params": "ListSessionsRequest",
       "result": "ListSessionsResponse"
@@ -309,6 +321,12 @@ expression: schema()
     "opened": "TerminalStreamOpened",
     "message": "TerminalStreamMessage",
     "clientMessage": "TerminalStreamClientMessage"
+  },
+  "x-weave-screen-stream": {
+    "open": "ScreenStreamOpen",
+    "opened": "ScreenStreamOpened",
+    "message": "ScreenStreamMessage",
+    "clientMessage": "ScreenStreamClientMessage"
   },
   "x-weave-dispatcher-requests": {
     "dispatcher/challenge": {
@@ -561,7 +579,8 @@ expression: schema()
         "botsAvatar": "bots_avatar",
         "botsRead": "bots_read",
         "credentials": "credentials",
-        "dotfiles": "dotfiles"
+        "dotfiles": "dotfiles",
+        "carryScreens": "carry_screens"
       },
       "defaultPauseAfter": 43200000
     },
@@ -573,6 +592,19 @@ expression: schema()
       "input": 16,
       "closeTicket": 4010,
       "closeExited": 4011
+    },
+    "screenStream": {
+      "subprotocol": "weave-screen",
+      "ticketLifetimeMs": 30000,
+      "frame": 2,
+      "keyframe": 1,
+      "frameHeader": 10,
+      "closeTicket": 4010,
+      "closeClosed": 4011,
+      "closeFailed": 4012
+    },
+    "screens": {
+      "blockType": "weave.screen"
     },
     "errors": {
       "unauthenticated": -32060,
@@ -602,7 +634,10 @@ expression: schema()
       "revisionConflict": -32084,
       "sessionBusy": -32085,
       "credentialsLocked": -32086,
-      "agentDidNotStart": -32087
+      "agentDidNotStart": -32087,
+      "screenPermission": -32088,
+      "screensUnavailable": -32089,
+      "unknownWindow": -32090
     },
     "features": {
       "steer": "turn/steer",
@@ -622,6 +657,11 @@ expression: schema()
       "requestKeys": "requestKeys",
       "drain": "drain",
       "terminals": "terminals",
+      "screens": "screens",
+      "screensDisplay": "screens_display",
+      "screensDesktop": "screens_desktop",
+      "screensSurfaces": "screens_surfaces",
+      "screensInput": "screens_input",
       "turnIds": "turnIds",
       "otherHosts": "otherHosts",
       "mcpServers": "mcpServers",
@@ -2677,6 +2717,11 @@ expression: schema()
           "type": "string",
           "const": "terminal",
           "description": "One terminal's stream, opened with the ticket `terminals/attach` gave on a carried\nconnection of the same device's ([`crate::terminals::stream`])."
+        },
+        {
+          "type": "string",
+          "const": "screen",
+          "description": "One window's stream, opened with the ticket `screens/attach` gave on a carried connection\nof the same device's ([`crate::screens::stream`])."
         }
       ],
       "description": "What a connection the Dispatcher carries to a Host carries (ADR 0030, WVE-195)."
@@ -8708,6 +8753,148 @@ expression: schema()
         "expiresAt"
       ]
     },
+    "ListScreensRequest": {
+      "type": "object",
+      "description": "`screens/list`: the windows on the Host's computer, front to back. Answered\n[`crate::errors::SCREEN_PERMISSION`] while its screen helper may not record the screen."
+    },
+    "ScreensResponse": {
+      "type": "object",
+      "properties": {
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenWindow"
+          }
+        }
+      },
+      "required": [
+        "windows"
+      ]
+    },
+    "ScreenWindow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The window server's id. Zero identifies a dedicated Virtual Desktop."
+        },
+        "title": {
+          "type": "string"
+        },
+        "app": {
+          "type": "string",
+          "description": "The name of the app it belongs to."
+        },
+        "bundleId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its app's process."
+        },
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Its size in points."
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "scale": {
+          "type": "number",
+          "format": "double",
+          "description": "Pixels per point on the display it's on."
+        },
+        "onScreen": {
+          "type": "boolean",
+          "description": "Whether it's on screen now, and not minimized or on another Space."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "app",
+        "pid",
+        "width",
+        "height",
+        "scale",
+        "onScreen"
+      ],
+      "description": "A window on the Host's computer, as its window server describes it."
+    },
+    "ScreenPermissionsRequest": {
+      "type": "object",
+      "properties": {
+        "allowPrompt": {
+          "type": "boolean"
+        }
+      },
+      "description": "Read capture and control permissions. A prompt requires an explicit request from the\nlocal CLI on the Host's Unix socket."
+    },
+    "ScreenPermissionsResponse": {
+      "type": "object",
+      "properties": {
+        "screenRecording": {
+          "type": "boolean"
+        },
+        "accessibility": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "screenRecording",
+        "accessibility"
+      ]
+    },
+    "AttachScreenRequest": {
+      "type": "object",
+      "properties": {
+        "window": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The window's [`Window::id`], or zero for the Host's dedicated Virtual Desktop."
+        },
+        "pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32",
+          "description": "Required for a window. The owner seen in `screens/list`, checked again on capture."
+        }
+      },
+      "required": [
+        "window"
+      ],
+      "description": "`screens/attach`: a ticket for the window's stream, good once, for\n[`stream::TICKET_LIFETIME_MS`], to the device that asked. Answered\n[`crate::errors::UNKNOWN_WINDOW`] for a window the Host's computer doesn't have."
+    },
+    "AttachScreenResponse": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ticket",
+        "expiresAt"
+      ]
+    },
     "ListSessionsRequest": {
       "type": "object",
       "description": "`sessions/list`: the Host's Sessions, by directory, without their layouts."
@@ -8939,7 +9126,7 @@ expression: schema()
         },
         "type": {
           "type": "string",
-          "description": "A reverse-DNS name, such as `weave.thread` (`props.threadId`) or `weave.terminal`\n(`props.terminalId`). A client without the type shows the type and props as text."
+          "description": "A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`\n(`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,\n[`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as\ntext."
         },
         "props": {
           "type": "object",
@@ -15067,6 +15254,761 @@ expression: schema()
         }
       ],
       "description": "The client's text frames after [`Open`]."
+    },
+    "ScreenStreamOpen": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string"
+        },
+        "size": {
+          "$ref": "#/$defs/ScreenSize",
+          "description": "The Block's size on the client, in device pixels, which the frames fit within once\nthis stream has acted last."
+        },
+        "codecs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenCodec"
+          },
+          "description": "The codecs the client decodes, preferred first. HEVC when none are named."
+        },
+        "ownDisplay": {
+          "type": "boolean",
+          "description": "Required for window 0. For an individual window this asks for a display of its own, where it keeps\ndrawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).\nLike the codec, it's the capture's, chosen by the stream that starts it: a stream that\njoins a running capture gets what runs, and learns which from [`Message::Display`].\n\n[`DISPLAY_FEATURE`]: super::DISPLAY_FEATURE"
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "The client's device pixels per CSS pixel (`devicePixelRatio`), which a window on a\ndisplay of its own is drawn at, held between 1 and 4."
+        },
+        "surfaces": {
+          "type": "boolean",
+          "description": "Asks for the window's captured surfaces in place of encoded frames, as a client on\nthe Host's computer that shows them in a layer of its own ([`SURFACES_FEATURE`]). The\nHost answers with [`Message::Surfaces`] and sends no [`Message::Format`] or [`FRAME`];\na Host that can't, or a stream the Dispatcher carries, sends frames as usual.\n\n[`SURFACES_FEATURE`]: super::SURFACES_FEATURE"
+        },
+        "inputOnly": {
+          "type": "boolean",
+          "description": "Opens the stream to send input ([`INPUT_FEATURE`]) to a window that may be shown\nelsewhere, as a command or a tool that clicks in it: its `size` sets the capture's only\nwhen it starts one, so a Block showing the window keeps its size. Control still requires an explicit focus message. It is sent what any\nstream is.\n\n[`INPUT_FEATURE`]: super::INPUT_FEATURE"
+        }
+      },
+      "required": [
+        "ticket",
+        "size"
+      ],
+      "description": "The client's first text frame."
+    },
+    "ScreenSize": {
+      "type": "object",
+      "properties": {
+        "width": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "height": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "description": "A size in pixels."
+    },
+    "ScreenCodec": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "hevc",
+          "description": "H.265, `hvc1.*`."
+        },
+        {
+          "type": "string",
+          "const": "h264",
+          "description": "H.264, `avc1.*`."
+        }
+      ],
+      "description": "A family of codecs, as WebCodecs decodes them."
+    },
+    "ScreenStreamOpened": {
+      "type": "object",
+      "properties": {
+        "window": {
+          "$ref": "#/$defs/ScreenWindow"
+        },
+        "codec": {
+          "$ref": "#/$defs/ScreenCodec"
+        }
+      },
+      "required": [
+        "window",
+        "codec"
+      ],
+      "description": "The Host's first text frame: the window, and the codec of the frames to come. The window\nis captured once for all its streams, in the codec the first of them chose; a client that\ncan't decode it gets [`Message::Error`] instead."
+    },
+    "ScreenStreamMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "format": {
+              "type": "object",
+              "properties": {
+                "codec": {
+                  "description": "A WebCodecs codec string, such as `hvc1.1.6.L120.B0`.",
+                  "type": "string"
+                },
+                "width": {
+                  "description": "The coded size, in pixels.",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "height": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "description": {
+                  "description": "The decoder configuration record (`hvcC` or `avcC`), in base64.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "codec",
+                "width",
+                "height",
+                "description"
+              ]
+            }
+          },
+          "required": [
+            "format"
+          ],
+          "additionalProperties": false,
+          "description": "How the frames that follow are encoded, for the client's `VideoDecoder.configure`.\nSent before the first frame and whenever it changes, and always followed by a\nkeyframe."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "window": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "width": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "height": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "scale": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "title",
+                "width",
+                "height",
+                "scale"
+              ]
+            }
+          },
+          "required": [
+            "window"
+          ],
+          "additionalProperties": false,
+          "description": "The window's title, size in points or scale, at the start and when they change."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "desktop": {
+              "type": "object",
+              "properties": {
+                "windows": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "windows"
+              ]
+            }
+          },
+          "required": [
+            "desktop"
+          ],
+          "additionalProperties": false,
+          "description": "The windows managed on the dedicated desktop. A command failure is sent once."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "control": {
+              "type": "object",
+              "properties": {
+                "focused": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "focused"
+              ]
+            }
+          },
+          "required": [
+            "control"
+          ],
+          "additionalProperties": false,
+          "description": "A private reply to a request for control, or notice that the viewer lost it.\nThe helper's shared input availability is independent of this viewer's focus."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "closed": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "closed"
+          ],
+          "additionalProperties": false,
+          "description": "The window closed; the Host closes the stream after it ([`CLOSE_CLOSED`])."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "object",
+              "properties": {
+                "message": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "message"
+              ]
+            }
+          },
+          "required": [
+            "error"
+          ],
+          "additionalProperties": false,
+          "description": "The capture failed; the Host closes the stream after it ([`CLOSE_FAILED`])."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "display": {
+              "$ref": "#/$defs/ScreenDisplay"
+            }
+          },
+          "required": [
+            "display"
+          ],
+          "additionalProperties": false,
+          "description": "Where the window is captured, when its capture asked for a display of its own: once\nit's there or couldn't be, and after each resize. A stream that joins gets the latest\nafter [`Opened`]. A client must not wait for it: a capture that didn't ask, or an\nolder Host, never sends one."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "surfaces": {
+              "type": "object",
+              "properties": {
+                "service": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "service"
+              ]
+            }
+          },
+          "required": [
+            "surfaces"
+          ],
+          "additionalProperties": false,
+          "description": "For a stream that asked for [`Open::surfaces`]: the Mach service on the Host's computer\nwhere the window's surfaces are taken, one per frame, without a copy. The client\nsubscribes there itself (the messages are `screen/Sources/SurfacePort`'s). Sent once,\nsoon after [`Opened`]; the stream then carries the window's changes and its end, and\nno frames. A client must not wait for it: a Host that can't sends frames instead."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "input": {
+              "$ref": "#/$defs/ScreenInput"
+            }
+          },
+          "required": [
+            "input"
+          ],
+          "additionalProperties": false,
+          "description": "Whether input reaches the window ([`super::INPUT_FEATURE`]): at the start of its\ncapture and when that changes, and the latest to a stream that joins. Input sent while\nit doesn't is dropped; the stream goes on."
+        }
+      ],
+      "description": "The Host's later text frames."
+    },
+    "ScreenDisplay": {
+      "type": "object",
+      "properties": {
+        "virtual": {
+          "type": "boolean",
+          "description": "The window is on a display of its own, which the fields but `reason` describe; false\nwhen it's captured where it is, and `reason` says why. Not an error: the stream goes\non."
+        },
+        "id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The display's id on the Host's computer."
+        },
+        "width": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The display's size in pixels."
+        },
+        "height": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "description": "Its pixels per point."
+        },
+        "windowWidth": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "The window's size on it, in points."
+        },
+        "windowHeight": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fitted": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Whether the window took the size asked for; when not, the picture is fitted inside\nthe Block as without a display."
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why the window is captured where it is, a sentence for the person."
+        }
+      },
+      "required": [
+        "virtual"
+      ],
+      "description": "Where a window asked onto a display of its own is captured, as `weave-screen` says it."
+    },
+    "ScreenInput": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Why not, a sentence for the person, as that macOS hasn't allowed the Host's helper\nAccessibility."
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "description": "Whether a window takes input, as `weave-screen` says it."
+    },
+    "ScreenStreamClientMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "resize": {
+              "type": "object",
+              "properties": {
+                "width": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "height": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "scale": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "format": "double"
+                }
+              },
+              "required": [
+                "width",
+                "height"
+              ]
+            }
+          },
+          "required": [
+            "resize"
+          ],
+          "additionalProperties": false,
+          "description": "The Block's new size, in device pixels, which the frames fit within from then on, and\nthe client's device pixels per CSS pixel, as in [`Open::scale`]."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "keyframe": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "keyframe"
+          ],
+          "additionalProperties": false,
+          "description": "The client's decoder needs a keyframe, as after an error."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "pointer": {
+              "$ref": "#/$defs/ScreenPointer"
+            }
+          },
+          "required": [
+            "pointer"
+          ],
+          "additionalProperties": false,
+          "description": "A press, release or move of the pointer over the picture ([`INPUT_FEATURE`]).\n\n[`INPUT_FEATURE`]: super::INPUT_FEATURE"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "scroll": {
+              "$ref": "#/$defs/ScreenScroll"
+            }
+          },
+          "required": [
+            "scroll"
+          ],
+          "additionalProperties": false,
+          "description": "A scroll over the picture."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "$ref": "#/$defs/ScreenKey"
+            }
+          },
+          "required": [
+            "key"
+          ],
+          "additionalProperties": false,
+          "description": "A key, by where it is on the keyboard."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "text"
+              ]
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "additionalProperties": false,
+          "description": "Text, typed into the window a character at a time, whatever the Host's keyboard\nlayout; a line break is Return. At most [`MAX_TEXT`] characters."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "bring": {
+              "type": "object",
+              "properties": {
+                "window": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "pid": {
+                  "type": "integer",
+                  "format": "int32"
+                }
+              },
+              "required": [
+                "window",
+                "pid"
+              ]
+            }
+          },
+          "required": [
+            "bring"
+          ],
+          "additionalProperties": false,
+          "description": "Ask the helper to move this window to the dedicated desktop. Its process\nmust still own the same window id."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "restore": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "restore"
+          ],
+          "additionalProperties": false,
+          "description": "Return all managed windows to their original displays."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "focus": {
+              "type": "object",
+              "properties": {
+                "focused": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "focused"
+              ]
+            }
+          },
+          "required": [
+            "focus"
+          ],
+          "additionalProperties": false,
+          "description": "Explicitly opt this stream in or out of control. A stream starts view-only."
+        }
+      ],
+      "description": "The client's text frames after [`Open`]."
+    },
+    "ScreenPointer": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ScreenPointerAction"
+        },
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "button": {
+          "$ref": "#/$defs/ScreenPointerButton",
+          "description": "The left button when none is named."
+        },
+        "clicks": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "For a press or release: 1 for a click, 2 for a double click's second, 3 for a\ntriple's third."
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenModifier"
+          }
+        }
+      },
+      "required": [
+        "action",
+        "x",
+        "y"
+      ],
+      "description": "A pointer event. Positions are fractions of the picture, 0 to 1 from its top left, so\nthe client needs to know nothing of the window's size; a little outside, as a drag past\nthe Block's edge, is the edge."
+    },
+    "ScreenPointerAction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "down",
+            "up"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "move",
+          "description": "A move, which is a drag while a button pressed on this window is down."
+        }
+      ]
+    },
+    "ScreenPointerButton": {
+      "type": "string",
+      "enum": [
+        "left",
+        "right",
+        "middle"
+      ]
+    },
+    "ScreenModifier": {
+      "type": "string",
+      "enum": [
+        "shift",
+        "control",
+        "option",
+        "command"
+      ],
+      "description": "A modifier key held with an event."
+    },
+    "ScreenScroll": {
+      "type": "object",
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "dx": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "dy": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScreenScrollPhase"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A touch's or a trackpad's gesture, which apps that animate scrolling want; none for a\nwheel."
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenModifier"
+          }
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "description": "A scroll at a point of the picture. The distances are fractions of the picture's sides,\nso the window's content moves as far across the picture as the client's wheel or finger\nmoved across the Block, and as a web page's wheel event has them: a positive `dy` scrolls\ndown, to what is below. At most 10 either way."
+    },
+    "ScreenScrollPhase": {
+      "type": "string",
+      "enum": [
+        "began",
+        "changed",
+        "ended"
+      ]
+    },
+    "ScreenKey": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "$ref": "#/$defs/ScreenKeyAction"
+        },
+        "code": {
+          "type": "string"
+        },
+        "repeat": {
+          "type": "boolean",
+          "description": "A key held down, repeating."
+        },
+        "modifiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenModifier"
+          }
+        }
+      },
+      "required": [
+        "action",
+        "code"
+      ],
+      "description": "A key. `code` is a web page's `KeyboardEvent.code`, the key's place on the keyboard\n(`KeyA`, `Enter`, `ArrowLeft`); what it types is the Host's keyboard layout's. A key the\nHost's computer has no code for is dropped, and so are modifier keys alone, which travel\nas `modifiers`. Text is [`ClientMessage::Text`]."
+    },
+    "ScreenKeyAction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "down",
+            "up"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "press",
+          "description": "Down, then up."
+        }
+      ]
     }
   }
 }

@@ -83,9 +83,9 @@ the connections it opens to the Dispatcher:
 | Transport | Framing | Authentication |
 | --- | --- | --- |
 | The Dispatcher's WebSocket, `weave-dispatcher` | One JSON-RPC message per text frame: its API | `device`, or `pair` once, at `dispatcher/hello` |
-| The Dispatcher's WebSocket, `weave-dispatcher-carry` | Its preamble, then one Host's protocol, or a terminal's stream, passed through | `device` at `dispatcher/hello`, then `dispatcher` at the Host's `host/hello` |
+| The Dispatcher's WebSocket, `weave-dispatcher-carry` | Its preamble, then one Host's protocol, or a terminal's or a screen's stream, passed through | `device` at `dispatcher/hello`, then `dispatcher` at the Host's `host/hello` |
 | A connection a Host opened to the Dispatcher it joined, `weave-dispatcher-host` | Its preamble, then the Host protocol with the Dispatcher as client | the Dispatcher's key, `device`, at `host/hello` |
-| A connection a Host opened to the Dispatcher to carry a device's | Its preamble, then the Host protocol or a terminal's stream | `dispatcher`, the device the Dispatcher named |
+| A connection a Host opened to the Dispatcher to carry a device's | Its preamble, then the Host protocol, or a terminal's or a screen's stream | `dispatcher`, the device the Dispatcher named |
 
 - The upgrade must offer one of the subprotocols the program takes. Others are refused before
   any message.
@@ -131,7 +131,10 @@ itself ([the Host protocol](wve-85-host-protocol.md#connections-the-dispatcher-c
 - Pings stay with each side. The Host's fallen-behind close (4001) and the rest pass through to
   the device, which reconnects and attaches after its position, as here.
 - A terminal's stream is carried the same way, with `stream: "terminal"`, and a ticket the
-  Host gave the same device.
+  Host gave the same device; a window or Virtual Desktop stream with `stream: "screen"`
+  (WVE-236, WVE-276). A screen ticket is single-use and bound to this device. The Host
+  carries encoded frames and keeps its native surface service on the local socket. Remote
+  clients can read capture permission status and cannot request system prompts.
 
 ## Host identity
 

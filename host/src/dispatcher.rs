@@ -713,6 +713,14 @@ async fn serve_carried_now<S>(
                 () = stop.cancelled() => {}
             }
         }
+        CarriedStream::Screen => {
+            let serving =
+                crate::screens::stream::serve(shared, socket, Arc::new(config), Some(device.id));
+            tokio::select! {
+                () = serving => {}
+                () = stop.cancelled() => {}
+            }
+        }
     }
 }
 

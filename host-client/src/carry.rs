@@ -3,8 +3,9 @@
 //! the carry subprotocol, proves its key there as it does at `dispatcher/hello`, and names the
 //! Host in `hosts/open`; on the Dispatcher's own computer a client asks on its socket instead,
 //! after a hello there. Once the Dispatcher answers, the connection is the Host's: the client
-//! says `host/hello` with [`Credentials::Dispatcher`], or, for a terminal's stream, opens it
-//! with a ticket `terminals/attach` gave on a carried connection of its own.
+//! says `host/hello` with [`Credentials::Dispatcher`], or, for a terminal's or a window's stream
+//! (`CarriedStream::Terminal`, `CarriedStream::Screen`), opens it with a ticket `terminals/attach`
+//! or `screens/attach` gave on a carried connection of its own.
 //!
 //! The CLI uses this, and the Mac's app will (ADR 0032).
 
@@ -118,7 +119,7 @@ impl CarryError {
 
 /// A connection the Dispatcher carries to a Host, once it has answered `hosts/open`.
 pub enum Carried {
-    /// On its WebSocket: the Host protocol in text frames, or a terminal's stream.
+    /// On its WebSocket: the Host protocol in text frames, or a terminal's or a window's stream.
     WebSocket(Box<WebSocketStream<MaybeTlsStream<TcpStream>>>),
     /// On its socket: the Host protocol, one message per line.
     Socket(BufReader<OwnedReadHalf>, OwnedWriteHalf),

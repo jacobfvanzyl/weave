@@ -45,6 +45,7 @@ use weave_host::RemoteConfig;
 use weave_host::Withheld;
 use weave_host::remotes::AsWritten;
 use weave_host::remotes::SshHosts;
+use weave_host::screens::ScreenHelper;
 use weave_host::terminals::Incoming;
 use weave_host::terminals::Outgoing;
 use weave_host::terminals::Owner;
@@ -90,6 +91,8 @@ pub struct World {
     journals: bool,
     /// Its terminals' owner, if it has terminals.
     terminals: Option<Arc<dyn Owner>>,
+    /// Its screen helper, if it has screens.
+    screens: Option<ScreenHelper>,
     /// Its connections to the Dispatcher's pings and backlog.
     websocket: RemoteConfig,
     /// Where its SSH remotes' hosts go: as written, unless a test gives aliases.
@@ -98,18 +101,32 @@ pub struct World {
 
 impl World {
     pub async fn new() -> Self {
-        Self::with(false, None, RemoteConfig::default(), Arc::new(AsWritten)).await
+        Self::with(
+            false,
+            None,
+            None,
+            RemoteConfig::default(),
+            Arc::new(AsWritten),
+        )
+        .await
     }
 
     /// A Host whose SSH remotes' hosts go where `ssh` says (WVE-213).
     pub async fn with_ssh(ssh: Arc<dyn SshHosts>) -> Self {
-        Self::with(false, None, RemoteConfig::default(), ssh).await
+        Self::with(false, None, None, RemoteConfig::default(), ssh).await
     }
 
     /// A Host that keeps journals, whose restarts interrupt the turns it ran, and continue
     /// headless threads' (WVE-144).
     pub async fn with_journals() -> Self {
-        Self::with(true, None, RemoteConfig::default(), Arc::new(AsWritten)).await
+        Self::with(
+            true,
+            None,
+            None,
+            RemoteConfig::default(),
+            Arc::new(AsWritten),
+        )
+        .await
     }
 
     /// A Host with terminals, which a fake owner keeps: each echoes what's typed into it.
@@ -117,6 +134,7 @@ impl World {
         Self::with(
             false,
             Some(Arc::new(EchoingOwner::default())),
+            None,
             RemoteConfig::default(),
             Arc::new(AsWritten),
         )
@@ -126,12 +144,25 @@ impl World {
     /// A Host whose connections to the Dispatcher, its own and those it carries, have
     /// `websocket`'s pings and backlog.
     pub async fn with_websocket(websocket: RemoteConfig) -> Self {
-        Self::with(false, None, websocket, Arc::new(AsWritten)).await
+        Self::with(false, None, None, websocket, Arc::new(AsWritten)).await
+    }
+
+    /// A Host whose screens `helper` lists and captures.
+    pub async fn with_screens(helper: ScreenHelper) -> Self {
+        Self::with(
+            false,
+            None,
+            Some(helper),
+            RemoteConfig::default(),
+            Arc::new(AsWritten),
+        )
+        .await
     }
 
     async fn with(
         journals: bool,
         terminals: Option<Arc<dyn Owner>>,
+        screens: Option<ScreenHelper>,
         websocket: RemoteConfig,
         ssh: Arc<dyn SshHosts>,
     ) -> Self {
@@ -143,6 +174,7 @@ impl World {
             dir.path(),
             journals,
             terminals.clone(),
+            screens.clone(),
             websocket.clone(),
             Arc::clone(&ssh),
         ));
@@ -152,6 +184,7 @@ impl World {
             daemon,
             journals,
             terminals,
+            screens,
             websocket,
             ssh,
         }
@@ -161,6 +194,7 @@ impl World {
         dir: &Path,
         journals: bool,
         terminals: Option<Arc<dyn Owner>>,
+        screens: Option<ScreenHelper>,
         websocket: RemoteConfig,
         ssh: Arc<dyn SshHosts>,
     ) -> DaemonConfig {
@@ -170,6 +204,7 @@ impl World {
         }
         DaemonConfig {
             terminals,
+            screens,
             ssh: Some(ssh),
             ..config
         }
@@ -261,6 +296,7 @@ impl World {
             self.dir.path(),
             self.journals,
             self.terminals.clone(),
+            self.screens.clone(),
             self.websocket.clone(),
             Arc::clone(&self.ssh),
         ));
@@ -318,6 +354,7 @@ pub fn config_with(dir: PathBuf, journals: bool) -> DaemonConfig {
         mcp_bridge: vec!["weave-mcp-bridge".to_owned()],
         former_serve: None,
         terminals: None,
+        screens: None,
         nvim_sockets: None,
         home: Some(dir.join("home")),
         projects_root: None,

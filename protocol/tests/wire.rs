@@ -2228,6 +2228,13 @@ fn carrying_a_devices_connection() {
         })
     );
     insta::assert_json_snapshot!(
+        "open_host_screen_request",
+        round_trip(&OpenHostRequest {
+            host: "8ZpX3kqW1m0aLr9TQv2cYw".to_owned(),
+            stream: CarriedStream::Screen,
+        })
+    );
+    insta::assert_json_snapshot!(
         "opened_host",
         round_trip(&OpenedHost {
             host_id: "8ZpX3kqW1m0aLr9TQv2cYw".to_owned(),
@@ -3029,6 +3036,220 @@ fn terminals() {
             ],
             "client": round_trip(&stream::ClientMessage::Resize(TerminalSize { cols: 60, rows: 35 })),
             "clientResync": round_trip(&stream::ClientMessage::Resync {}),
+        })
+    );
+}
+
+fn window() -> weave_host_protocol::screens::Window {
+    weave_host_protocol::screens::Window {
+        id: 4127,
+        title: "iPhone 17 Pro".to_owned(),
+        app: "Simulator".to_owned(),
+        bundle_id: Some("com.apple.iphonesimulator".to_owned()),
+        pid: 81_734,
+        width: 456,
+        height: 972,
+        scale: 2.0,
+        on_screen: true,
+    }
+}
+
+#[test]
+fn screens() {
+    use weave_host_protocol::screens::AttachScreenRequest;
+    use weave_host_protocol::screens::AttachScreenResponse;
+    use weave_host_protocol::screens::ListScreensRequest;
+    use weave_host_protocol::screens::ScreenPermissionsRequest;
+    use weave_host_protocol::screens::ScreenPermissionsResponse;
+    use weave_host_protocol::screens::ScreenSize;
+    use weave_host_protocol::screens::ScreensResponse;
+    use weave_host_protocol::screens::stream;
+
+    insta::assert_json_snapshot!(
+        "list_screens",
+        json!({
+            "request": message(&ListScreensRequest {}),
+            "response": round_trip(&ScreensResponse {
+                windows: vec![
+                    window(),
+                    weave_host_protocol::screens::Window {
+                        id: 88,
+                        title: String::new(),
+                        app: "Finder".to_owned(),
+                        bundle_id: None,
+                        pid: 612,
+                        width: 920,
+                        height: 436,
+                        scale: 1.0,
+                        on_screen: false,
+                    },
+                ],
+            }),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "attach_screen",
+        json!({
+            "request": message(&AttachScreenRequest { window: 4127, pid: Some(81_734) }),
+            "desktop": message(&AttachScreenRequest { window: 0, pid: None }),
+            "response": round_trip(&AttachScreenResponse {
+                ticket: "k2Vx".to_owned(),
+                expires_at: 1_760_180_030_000,
+            }),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "screen_desktop",
+        json!({
+            "permissions": message(&ScreenPermissionsRequest::default()),
+            "prompt": message(&ScreenPermissionsRequest { allow_prompt: true }),
+            "reply": round_trip(&ScreenPermissionsResponse { screen_recording: true, accessibility: false }),
+            "bring": round_trip(&stream::ClientMessage::Bring { window: 4127, pid: 81_734 }),
+            "restore": round_trip(&stream::ClientMessage::Restore {}),
+            "managed": round_trip(&stream::Message::Desktop { windows: vec![4127], error: None }),
+            "acquired": round_trip(&stream::Message::Control { focused: true }),
+            "revoked": round_trip(&stream::Message::Control { focused: false }),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "screen_stream",
+        json!({
+            "open": round_trip(&stream::Open {
+                ticket: "k2Vx".to_owned(),
+                size: ScreenSize { width: 912, height: 1944 },
+                codecs: vec![stream::Codec::Hevc, stream::Codec::H264],
+                own_display: false,
+                scale: None,
+                surfaces: false,
+                input_only: false,
+            }),
+            "openWithNoCodecs": round_trip(&stream::Open {
+                ticket: "k2Vx".to_owned(),
+                size: ScreenSize { width: 912, height: 1944 },
+                codecs: Vec::new(),
+                own_display: false,
+                scale: None,
+                surfaces: false,
+                input_only: false,
+            }),
+            "openOnItsOwnDisplay": round_trip(&stream::Open {
+                ticket: "k2Vx".to_owned(),
+                size: ScreenSize { width: 912, height: 1944 },
+                codecs: vec![stream::Codec::Hevc],
+                own_display: true,
+                scale: Some(3.0),
+                surfaces: false,
+                input_only: false,
+            }),
+            "openForSurfaces": round_trip(&stream::Open {
+                ticket: "k2Vx".to_owned(),
+                size: ScreenSize { width: 912, height: 1944 },
+                codecs: vec![stream::Codec::Hevc],
+                own_display: false,
+                scale: Some(2.0),
+                surfaces: true,
+                input_only: false,
+            }),
+            "opened": round_trip(&stream::Opened {
+                window: window(),
+                codec: stream::Codec::Hevc,
+            }),
+            "messages": [
+                round_trip(&stream::Message::Format {
+                    codec: "hvc1.1.6.L120.B0".to_owned(),
+                    width: 912,
+                    height: 1944,
+                    description: "AQFgAAAAsAAAAAAAePAA/P34+AAADwOgAAEAGEABDAH//wFgAAADALAAAAMAAAMAeKwJ".to_owned(),
+                }),
+                round_trip(&stream::Message::Window {
+                    title: "iPhone 17 Pro – iOS 26.1".to_owned(),
+                    width: 456,
+                    height: 972,
+                    scale: 2.0,
+                }),
+                round_trip(&stream::Message::Closed {}),
+                round_trip(&stream::Message::Error {
+                    message: "weave-screen stopped (exit status: 1)".to_owned(),
+                }),
+                round_trip(&stream::Message::Display(stream::Display {
+                    own: true,
+                    id: Some(18),
+                    width: Some(1824),
+                    height: Some(3948),
+                    scale: Some(2.0),
+                    window_width: Some(912),
+                    window_height: Some(1944),
+                    fitted: Some(true),
+                    reason: None,
+                })),
+                round_trip(&stream::Message::Display(stream::Display {
+                    own: false,
+                    reason: Some("weave-screen may not move windows: allow it in Accessibility.".to_owned()),
+                    ..stream::Display::default()
+                })),
+                round_trip(&stream::Message::Surfaces {
+                    service: "com.veezee.weave.screen.surfaces.4242.7.0123456789abcdef0123456789abcdef".to_owned(),
+                }),
+            ],
+            "client": round_trip(&stream::ClientMessage::Resize { width: 640, height: 1364, scale: None }),
+            "clientWithScale": round_trip(&stream::ClientMessage::Resize { width: 640, height: 1364, scale: Some(2.0) }),
+            "clientKeyframe": round_trip(&stream::ClientMessage::Keyframe {}),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "screen_input",
+        json!({
+            "available": round_trip(&stream::Message::Input(stream::Input { available: true, reason: None })),
+            "unavailable": round_trip(&stream::Message::Input(stream::Input {
+                available: false,
+                reason: Some("Accessibility isn't allowed for weave-screen".to_owned()),
+            })),
+            "press": round_trip(&stream::ClientMessage::Pointer(stream::Pointer {
+                action: stream::PointerAction::Down,
+                x: 0.25,
+                y: 0.5,
+                button: stream::PointerButton::Left,
+                clicks: Some(1),
+                modifiers: Vec::new(),
+            })),
+            "rightRelease": round_trip(&stream::ClientMessage::Pointer(stream::Pointer {
+                action: stream::PointerAction::Up,
+                x: 0.25,
+                y: 0.5,
+                button: stream::PointerButton::Right,
+                clicks: Some(1),
+                modifiers: vec![stream::Modifier::Shift, stream::Modifier::Command],
+            })),
+            "move": round_trip(&stream::ClientMessage::Pointer(stream::Pointer {
+                action: stream::PointerAction::Move,
+                x: 0.3,
+                y: 0.55,
+                button: stream::PointerButton::Left,
+                clicks: None,
+                modifiers: Vec::new(),
+            })),
+            "scroll": round_trip(&stream::ClientMessage::Scroll(stream::Scroll {
+                x: 0.5,
+                y: 0.5,
+                dx: 0.0,
+                dy: 0.125,
+                phase: Some(stream::ScrollPhase::Changed),
+                modifiers: Vec::new(),
+            })),
+            "key": round_trip(&stream::ClientMessage::Key(stream::Key {
+                action: stream::KeyAction::Press,
+                code: "KeyC".to_owned(),
+                repeat: false,
+                modifiers: vec![stream::Modifier::Command],
+            })),
+            "keyRepeating": round_trip(&stream::ClientMessage::Key(stream::Key {
+                action: stream::KeyAction::Down,
+                code: "ArrowDown".to_owned(),
+                repeat: true,
+                modifiers: Vec::new(),
+            })),
+            "text": round_trip(&stream::ClientMessage::Text { text: "Hello\n".to_owned() }),
+            "focus": round_trip(&stream::ClientMessage::Focus { focused: true }),
         })
     );
 }

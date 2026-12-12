@@ -181,7 +181,8 @@ device                       Dispatcher                              Host
   `weave-dispatcher-carry` subprotocol and, before anything passes through, asks
   `dispatcher/challenge`, proves its key at `dispatcher/hello` as on the API's WebSocket, and
   names the Host in `hosts/open {host, stream}`, by id or name as `hosts/list` gives them, with
-  `stream` `host` or `terminal`. A refused hello answers `unauthenticated` and closes (4002).
+  `stream` `host`, `terminal` or `screen`. The Dispatcher advertises `carry_screens` for
+  windows and Virtual Desktops. A refused hello answers `unauthenticated` and closes (4002).
   Nothing about the Hosts is said before the device has proved itself.
 - **A Host the Dispatcher isn't connected to** answers at once with `host_unavailable`, whose
   `data` is `{status, why}` as `hosts/list` says them; a Host that never joined, invalid params;
@@ -207,7 +208,7 @@ device                       Dispatcher                              Host
 - **The Dispatcher's own computer.** A client there asks the same on the socket: after its hello
   there, `hosts/open`, and from then on one line on the socket is one message to the Host. Its
   device is `{id: "local", name: <the computer's name>}`. The socket carries text, so a
-  terminal's stream goes over the WebSocket.
+  terminal's or a screen's stream goes over the WebSocket.
 - **Revoking and removing.** The Dispatcher keeps each connection it carries, by device and by
   Host. Revoking a device closes its end of each with 4000 and the Host's normally; removing a
   Host, or the Host leaving, closes everything carried to it.
@@ -925,7 +926,11 @@ it, it turns remote access on, and without remote access configured answers
 
 By id or name; invalid params when no such Host joined. It closes what's carried to the Host.
 
-**`hosts/open`** `{host, stream?: "host" | "terminal"}` → `{hostId, name}`
+**`hosts/open`** `{host, stream?: "host" | "terminal" | "screen"}` → `{hostId, name}`
+
+The `screen` option requires feature `carry_screens` and the Dispatcher WebSocket. The Host
+checks the single-use ticket against the paired device id for a window or Virtual Desktop
+stream. No service for local video surfaces is carried.
 
 The last request on a connection a device asks the Dispatcher to carry to a Host
 ([Devices reaching Hosts](#devices-reaching-hosts)): on the WebSocket with

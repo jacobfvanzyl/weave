@@ -1,0 +1,35 @@
+---
+source: protocol/tests/wire.rs
+expression: "json!({\n    \"request\": message(&ListScreensRequest {}), \"response\":\n    round_trip(&ScreensResponse\n    {\n        windows:\n        vec![window(), weave_host_protocol::screens::Window\n        {\n            id: 88, title: String::new(), app: \"Finder\".to_owned(), bundle_id:\n            None, pid: 612, width: 920, height: 436, scale: 1.0, on_screen:\n            false,\n        },],\n    }),\n})"
+---
+{
+  "request": {
+    "method": "screens/list",
+    "params": {}
+  },
+  "response": {
+    "windows": [
+      {
+        "id": 4127,
+        "title": "iPhone 17 Pro",
+        "app": "Simulator",
+        "bundleId": "com.apple.iphonesimulator",
+        "pid": 81734,
+        "width": 456,
+        "height": 972,
+        "scale": 2.0,
+        "onScreen": true
+      },
+      {
+        "id": 88,
+        "title": "",
+        "app": "Finder",
+        "pid": 612,
+        "width": 920,
+        "height": 436,
+        "scale": 1.0,
+        "onScreen": false
+      }
+    ]
+  }
+}

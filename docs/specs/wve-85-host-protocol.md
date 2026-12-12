@@ -204,7 +204,7 @@ Feature `carry` (WVE-195, ADR 0030). The person's devices reach every Host throu
 the Host joined, which passes the Host protocol through unchanged
 ([the Dispatcher spec](wve-175-dispatcher.md#devices-reaching-hosts)).
 
-**`dispatcher/carry`** `{token, device: {id, name}, stream: "host" | "terminal"}` → `{}`
+**`dispatcher/carry`** `{token, device: {id, name}, stream: "host" | "terminal" | "screen"}` → `{}`
 
 Only the Dispatcher the Host joined asks it, over the connection the Host opened to it; anyone
 else gets `forbidden`. The Host opens another connection to the Dispatcher where it joined it
@@ -229,6 +229,8 @@ serves that connection:
   it.
 - **`terminal`:** a terminal's stream ([The terminal stream](#the-terminal-stream)), whose
   ticket has to be one `terminals/attach` gave `device`; another's closes it with 4010.
+- **`screen`:** a window or Virtual Desktop stream ([The screen stream](#the-screen-stream)), whose ticket has
+  to be one `screens/attach` gave `device`; another's closes it with 4010.
 
 Leaving the Dispatcher, its removing the Host, joining another and the Host stopping close the
 connections the Host carries for it.
@@ -1833,7 +1835,7 @@ type SessionNode =
   | ({ kind: "block" } & SessionBlock);
 type SessionBlock = {
   id: string;                    // unique in the layout
-  type: string;                  // reverse-DNS: weave.thread {threadId}, weave.terminal {terminalId}, …
+  type: string;                  // reverse-DNS: weave.thread {threadId}, weave.terminal {terminalId}, weave.screen {window, pid?, title, app, ownDisplay?}, …
   props?: Record<string, unknown>;
 };
 ```
@@ -2097,6 +2099,302 @@ When terminals are built, `worktrees/remove` and `worktrees/release` also refuse
 `worktree_busy` while a terminal in the worktree runs a command (`data.terminals`), and
 otherwise close its terminals along with its threads.
 
+## Screens
+
+A `weave.screen` Block shows a single window or a dedicated Virtual Desktop on the Host's
+Mac (WVE-236, WVE-276, ADR 0040). With `weave-screen` installed beside it the Host advertises
+`screens`. An explicit `WEAVE_SCREEN_HELPER` selects the helper for development. Tests use
+`weave-fake-screen` with a fixture directory and synthetic windows.
+
+The optional features are `screens_display` for moving a window to a display of its own,
+`screens_surfaces` for video surfaces on a local connection, `screens_input` for explicit control, and
+`screens_desktop` for the shared Virtual Desktop and permission checks. The Dispatcher
+advertises `carry_screens` when it supports carrying screen streams. A paired client needs
+that feature and the corresponding Host feature.
+
+```ts
+type ScreenWindow = {
+  id: number;            // the window server's id, good until the window closes
+  title: string;
+  app: string;           // its app's name
+  bundleId?: string;
+  pid: number;
+  width: number;         // in points
+  height: number;
+  scale: number;         // pixels per point on its display
+  onScreen: boolean;     // not minimized, hidden or on another Space
+};
+```
+
+**`screens/list`** `{}` → `{windows: ScreenWindow[]}`
+
+The windows of the Host's computer, front to back, as the helper lists them. Without Screen
+Recording granted to the helper it answers `screen_permission`, whose `data.permission`
+(`screenRecording`) tells a client what to ask the person to allow, in System Settings, Privacy &
+Security, Screen & System Audio Recording. A Host without screens answers `screens_unavailable`.
+
+**`screens/permissions`** `{allowPrompt?}` → `{screenRecording, accessibility}`
+
+Reads the two macOS permission states. By default this check never prompts. A request with
+`allowPrompt: true` is accepted only from `weave-cli` on the Host's owner-checked Unix socket.
+An app, an in-process connection and a carried connection get `forbidden` for such a request.
+The listing, attachment and stream operations never request a system prompt.
+
+Before listing windows, giving a ticket, opening a stream or requesting a prompt, the Host
+checks permissions without prompting on that same helper process. A helper that fails to
+report both permission flags within two seconds gets no further command for that request.
+The Host reports `screens_unavailable` with instructions to update the helper and restart
+the Host. This check protects Macs with an early helper that could prompt during a listing.
+An explicit check still returns both flags when either permission is denied.
+
+**`screens/attach`** `{window, pid?}` → `{ticket, expiresAt}`
+
+For an individual window the client supplies both its id and the positive owner PID from
+`screens/list`. A missing window or mismatched owner gives `unknown_window`. The helper checks
+the identity again as it begins capture. Window 0 names the Virtual Desktop and needs no PID.
+A missing Screen Recording grant prevents viewing. Accessibility is additionally required to
+move a window or control it.
+
+A ticket opens one stream within 30 seconds. The Host consumes it at the first attempt.
+A device ticket works only over a connection the Dispatcher carries for that same device.
+A local ticket works only on the Host's private stream socket, `terminals.sock`. The socket
+routes terminal and screen streams by WebSocket subprotocol.
+
+The Session layout records the chosen target and how to show it. A ticket, a local surface
+service and permission to control a view never belong in the layout. Closing a view leaves
+the application running.
+
+### The screen stream
+
+Each window streams over a WebSocket of its own, with subprotocol `weave-screen`.
+
+1. The client's first text frame is `{"ticket", "size": {"width", "height"}, "codecs"?,
+   "ownDisplay"?, "scale"?, "surfaces"?, "inputOnly"?}`: `size` is the Block's size on the client in device pixels, which
+   the frames are fitted within, `codecs` the WebCodecs codec families it decodes, `hevc` and
+   `h264`, preferred first; HEVC when it names none. `ownDisplay: true` asks for the window on a
+   display of its own (below), and `scale` is the client's device pixels per CSS pixel
+   (`devicePixelRatio`), which such a display is drawn at, held between 1 and 4. A Host without
+   `screens_display` ignores both. `surfaces: true` asks for the window's surfaces in place of
+   frames (below); a Host without `screens_surfaces` ignores it. `inputOnly: true` opens the
+   stream to send [input](#input) to a window that may be shown elsewhere: its `size` sets the
+   capture's only when it starts one, so a Block that shows the window keeps its size.
+   A Virtual Desktop requires `ownDisplay: true`, including for a viewer joining a capture.
+2. The Host answers `{"window": ScreenWindow, "codec": "hevc" | "h264"}`. A window is captured
+   once for all its streams, in the codec the stream that started the capture chose; a client
+   that can't decode it is sent `{"error": {"message"}}` instead and closed (4012).
+3. Then come `{"format": {"codec", "width", "height", "description"}}`, the WebCodecs codec
+   string, the coded size in pixels and the decoder configuration record (`hvcC` or `avcC`) in
+   base64, for `VideoDecoder.configure`, and binary frames from the next keyframe on.
+
+A binary frame from the Host is `0x02`, a flags byte (bit 0: keyframe), the frame's timestamp in
+microseconds as a big-endian u64, and the access unit, its NAL units each after a big-endian u32
+length. A FORMAT comes before the first frame and whenever the encoding changes, as after a
+resize, and is always followed by a keyframe.
+
+Text frames from the Host:
+
+* `{"format": {…}}`, as above;
+* `{"window": {"title", "width", "height", "scale"}}`, at the start and when the window changes;
+* `{"closed": {}}`: the window closed, and the Host closes the stream (4011);
+* `{"error": {"message"}}`: the capture failed, and the Host closes the stream (4012);
+* `{"display": ScreenDisplay}`: where the window is captured, only for a capture that asked for a
+  display of the window's own (below);
+* `{"surfaces": {"service"}}`: where the window's surfaces are taken, only for a stream that asked
+  for them (below);
+* `{"desktop": {"windows": number[], "error"?: string}}` lists the ids of windows the helper
+  manages on the Virtual Desktop. Joining viewers receive the latest ids. Only current viewers
+  receive an error from a move or restore command.
+* `{"input": {"available", "reason"?}}` reports whether the helper can deliver [input](#input).
+* `{"control": {"focused": boolean}}` tells this viewer whether its own request for control
+  succeeded, or that it has lost control. The Host never replays it to a new viewer.
+
+Text frames from the client: `{"resize": {"width", "height", "scale"?}}`, the Block's new size
+in pixels and its device pixels per CSS pixel, and `{"keyframe": {}}`, when its decoder needs
+one; and, on a Host with `screens_input`, the [input](#input) messages. A stream whose ticket is missing, used, late
+or another device's is closed with 4010. Nothing is sent while the window doesn't change.
+
+**Surfaces, on the Host's own computer.** A client on the Host's computer that can draw an
+IOSurface itself, as the Mac's app does in a layer over its page, needs no codec. A stream on the
+Host's stream socket that opens with `surfaces: true` on a Host with `screens_surfaces` is sent
+`{"surfaces": {"service"}}`, soon after `{"window", "codec"}`, and no FORMAT or binary frames: the
+window's changes, its end and its `display` come as for any stream. `service` names a Mach service
+in the person's login session. The name must have the form
+`com.veezee.weave.screen.surfaces.<helper-pid>[.<capture-id>].<32 lowercase hex digits>`.
+The Host validates the identity and keeps the name out of logs and carried streams. A rejected
+service falls back to encoded video. The client looks it
+up and subscribes by sending it a message (id `0x77737562`) with one port descriptor, a send right
+to a receive right of its own; the helper then sends that port one message (id `0x77737266`) per
+captured frame: one port descriptor, a send right made by `IOSurfaceCreateMachPort` for the
+frame's surface, then the frame's number, counting up from 1, and its capture time in microseconds
+of the host clock, each a native u64 (`screen/Sources/SurfacePort/include/SurfacePort.h`). A
+subscriber is sent the newest frame as it subscribes. The helper never waits: a subscriber whose
+queue is full misses the frame, and one whose port is gone is forgotten. The capture is shared as
+any is; the helper encodes only while some stream takes frames. A stream the Dispatcher carries
+never gets surfaces, nor does one whose helper offers none: it gets frames instead, so a client
+must not wait for `surfaces`.
+
+If the native layer fails to open or stops receiving pictures, the viewer sends
+`{"keyframe":{}}` on its existing stream to switch to encoded video. The Host enables the
+encoder if needed, sends the decoder format and starts this viewer at a keyframe. Other
+viewers keep their current video path. No new ticket, capture or desktop is needed.
+
+**A display of the window's own.** A window macOS doesn't draw (covered, on another Space)
+sends no frames, and a window is captured in its own shape, letterboxed in a Block of another. A
+stream that opens with `ownDisplay: true` on a Host with `screens_display` has the window moved onto
+a display that exists only in software, sized for the Block, where it keeps drawing off the Mac's
+screen and takes the Block's shape, at the client's `scale` (2x for 1.5 and over, else 1x). The
+Host says where the window is:
+
+```ts
+type ScreenDisplay =
+  | { virtual: true;
+      id: number;              // the display's id on the Host's computer
+      width: number;           // its size in pixels
+      height: number;
+      scale: number;           // its pixels per point
+      windowWidth: number;     // the window's size on it, in points
+      windowHeight: number;
+      fitted: boolean }        // the window took the size asked for; else the picture is fitted
+  | { virtual: false; reason: string };  // captured where it is: why, a sentence for the person
+```
+
+The first stream chooses the presentation. Each joining viewer learns where the window is.
+For an individual window, `virtual: false` means the helper could not move it and capture
+continues in place. The helper puts a moved window back when capture stops.
+
+**Virtual Desktop.** All viewers of window 0 on a Host share one dedicated display. It starts
+empty. The client sends `{"bring": {"window": 123, "pid": 456}}` to move a selected window to it
+or `{"restore": {}}` to return managed windows. Only a desktop stream can request either action.
+The helper checks the window's owner at the time of the move. These actions work independently
+of keyboard focus so the first window can be brought to an empty desktop.
+
+The Host requires the helper to confirm a nonzero dedicated display id before allowing desktop
+frames or surfaces. The id must stay the same after a resize. Failure, lock, mirroring or
+loss of that display ends capture. The helper never substitutes the physical desktop. The last
+viewer leaving returns the windows and releases the display.
+
+### Input
+
+A Host with `screens_input` passes input from a window's streams to the window, which takes it
+without the person's pointer moving, and without the window or its app coming to the front: the
+person's keyboard stays where it was. It works on the person's screen, behind other windows, and
+on a display of the window's own. Positions are fractions of the picture, 0 to 1 from its top
+left (the title bar's top), so a client needs to know nothing of the window's size; a little
+outside, as a drag past the Block's edge, is the edge. Text frames from the client:
+
+```ts
+type Modifier = "shift" | "control" | "option" | "command";
+// A press, release or move. A move while a button pressed on this window is down is a drag.
+// `clicks` is 1 for a click, 2 for a double click's second press and release, 3 for a triple's.
+{ pointer: { action: "down" | "up" | "move"; x: number; y: number;
+             button?: "left" | "right" | "middle"; clicks?: number; modifiers?: Modifier[] } }
+// A scroll at a point. dx and dy are fractions of the picture's width and height, as a web
+// page's wheel event has them: a positive dy shows what is below. At most 10 either way.
+// `phase` is a touch's or a trackpad's gesture; none for a wheel.
+{ scroll: { x: number; y: number; dx?: number; dy?: number;
+            phase?: "began" | "changed" | "ended"; modifiers?: Modifier[] } }
+// A key by its place on the keyboard, a web page's KeyboardEvent.code ("KeyC", "Enter",
+// "ArrowLeft"); what it types is the Host's keyboard layout's. Modifier keys alone, and codes
+// the Host's computer has no key for, are dropped.
+{ key: { action: "down" | "up" | "press"; code: string; repeat?: boolean; modifiers?: Modifier[] } }
+// Characters, typed whatever the Host's keyboard layout; a line break is Return. At most 4096.
+{ text: { text: string } }
+// The Block took keyboard focus, or lost it.
+{ focus: { focused: boolean } }
+```
+
+The Host checks them (a position or distance that isn't a number, or far outside, and text too
+long are dropped) and passes them to the helper. The helper says whether input reaches the
+window, `{"input": {"available": true}}` or `{"available": false, "reason"}` (a sentence for the
+person, as when macOS hasn't allowed it Accessibility), when the capture starts and when that
+changes; a stream that joins is sent the latest. Input that doesn't reach the window is dropped,
+and the stream goes on.
+
+A stream starts view-only, including an `inputOnly` stream. When control is available and
+the person opts in, the client sends `{"focus":{"focused":true}}`. The Host replies privately
+with `{"control":{"focused":true}}` on success or `{"control":{"focused":false}}` on refusal.
+Only the focused stream's input reaches the helper. A voluntary blur needs no reply.
+
+Taking control on another stream releases the previous viewer first. The Host also releases
+control when the helper loses access, the person asks to move or restore windows, desktop
+membership changes, the stream disconnects, or the capture ends. Releasing control tells the
+helper to release held keys and buttons. The displaced viewer receives a private
+`{"control":{"focused":false}}` while connected and must opt in again. Other viewers keep
+their current view of the helper's shared availability.
+
+Resizing the Virtual Desktop releases control and temporarily disables input. Changing
+the desktop's display geometry on the Mac does the same. The helper must confirm readiness
+for the new geometry before the Host accepts a new request for control. Repeating the same
+size and scale makes no change.
+
+How the Host captures:
+
+* One helper process, `weave-screen serve`, lists the windows and runs every capture. The Host
+  starts it on first need and keeps it: macOS interrupts every ScreenCaptureKit stream of a
+  program's file when any process of that file exits, so a process per window, or a short one to
+  list, would cut the others' pictures. At rest it uses no CPU.
+* The first stream starts a capture and the last stream leaving stops it. An individual window's
+  capture has 2 seconds to end, or 5 on a display of its own, before the Host forgets it.
+  A dedicated Virtual Desktop stays reserved until its helper finishes restoring the managed
+  windows and sends END, or the helper process exits. This prevents overlapping desktops.
+* The size follows the stream that last opened or resized; when it leaves, the one that acted
+  before it. The helper is told only when the size changes, or, with a display of the window's
+  own, the scale.
+* A stream that joins gets the latest FORMAT, then nothing until the next keyframe, for which
+  the Host asks. Requests for keyframes are collapsed, one in flight at a time.
+* Each stream has an outbox of its own. One that holds more than 8 frames, or 8 MiB, drops every
+  frame it holds and the deltas that follow, though never a text frame, asks for a keyframe once
+  it has sent the rest, and starts again at that keyframe. A slow stream holds up no other.
+* A blocked write, including the first reply, times out after five seconds. The Host drops the
+  stream and releases its control. The last stream leaving stops the capture even if a suspended
+  device kept its connection open.
+* A capture ending tells its streams, `closed` when the window went and `error` otherwise, and
+  closes them; the next stream starts another. The helper dying ends every capture with `error`
+  (`weave-screen stopped (…)`); the next stream or list starts another helper, once the dead one
+  has been waited for.
+
+### The screen helper
+
+`weave-screen`, a Swift program (`screen/`), captures with ScreenCaptureKit and encodes with
+VideoToolbox. The Host runs it as a child. It discards helper stderr to protect window data
+and local service capabilities.
+
+* `weave-screen serve`, what the Host runs, reads JSON lines on stdin and writes frames to
+  stdout, each a big-endian u32 id, a kind byte, a big-endian u32 length and the payload. A
+  request's id is the request's; every other frame's is the capture's.
+* `{"type":"permissions","request":number,"allowPrompt"?:boolean}` returns a `0x05` REPLY
+  with `screenRecording` and `accessibility` booleans.
+* `{"type": "list", "request"}` is answered with a `0x05` REPLY: `{"windows": ScreenWindow[]}`, or
+  `{"code", "error"}`, code 3 without Screen Recording.
+* `{"type": "start", "capture", "window", "pid"?, "width", "height", "codec": "hevc" | "h264",
+  "surfaces", "encode", "virtualDisplay"?, "scale"?}` starts a capture. Its frames: `0x01` FORMAT
+  (the `format` above, as JSON), `0x02` FRAME (the flags, timestamp and access unit, which the Host
+  passes on behind its own kind byte), `0x03` EVENT (JSON: `{"type": "window", "title", "width",
+  "height", "scale"}`, `{"type": "closed"}`, `{"type": "error", "message"}`, with `virtualDisplay`
+  `{"type": "display", …}`, the `ScreenDisplay` above, with `surfaces` `{"type": "surfaces",
+  "service" | "error"}`, and `{"type": "input", "available", "reason"?}`), and last `0x04` END,
+  `{"code"}`, the capture's status below. Its commands carry `"capture"`: `{"type": "keyframe"}`,
+  `{"type": "resize", "width", "height", "scale"?}`, `{"type": "encode", "on"}`, `{"type":
+  "stop"}`, and the [input](#input) messages as `{"type": "pointer" | "scroll" | "key" | "text" |
+  "focus", …}` with the same fields, `modifiers` always given. Each capture drops its own deltas
+  when stdout blocks. `virtualDisplay` needs both sides, and `scale` (1 to 4) only goes with it;
+  the Host passes both when the stream that starts the capture asks, and `scale` with `resize`
+  then.
+* A desktop starts with `window: 0`, `virtualDisplay: true` and both dimensions. The
+  helper emits an affirmative `display` before video or surfaces. A `0x03` desktop event is
+  `{"type":"desktop","windows":number[],"error"?:string}`. The capture accepts
+  `{"type":"bring","capture":number,"window":number,"pid":number}` and
+  `{"type":"restore","capture":number}`.
+* The Host adds a `generation` number to each desktop resize sent to the helper. The initial
+  generation is zero. Desktop `input` events include that number, with an omitted number
+  treated as zero. The Host ignores input status for any earlier resize. The helper can
+  combine consecutive resizes and report readiness for the latest one. This number stays
+  between the Host and its helper.
+* Stdin closing stops every capture, which put back any window they moved, then the helper
+  exits 0.
+* Capture status codes are 0 for completion, 1 for failure, 2 for invalid options, 3 for
+  missing Screen Recording permission and 4 for a missing window.
+
 ## Host management
 
 **`host/status`** `{}` →
@@ -2207,6 +2505,9 @@ returns the agent's error unchanged.
 | -32084 | `revision_conflict` | `sessions/set`'s `ifRevision` isn't the Session's revision; `data: {revision}` |
 | -32085 | `session_busy` | a thread in the Session runs a turn or waits on a request, or a terminal in it runs a command; `data: {threads, terminals}` |
 | -32087 | `agent_did_not_start` | the agent's process exited, or closed its connection, before it answered `initialize`, `session/new`, `session/load` or `session/resume`, so `thread/create`, reopening a thread or a headless run failed. The message reads like "claude exited before starting (exit 127): …", ending with its last line of stderr; `data: {agentId, status?, stderr, error?}`, `status` such as `exit 127` or `signal 9`, `stderr` its last 20 lines or 4 KB, `error` why its process couldn't be started at all. Never journaled (WVE-245) |
+| -32088 | `screen_permission` | the Host's computer doesn't let its screen helper record the screen; `data: {permission: "screenRecording"}` names what to grant (see [Screens](#screens)) |
+| -32089 | `screens_unavailable` | the Host has no screens (off macOS, or no `weave-screen` beside it), or its helper failed; the message says why |
+| -32090 | `unknown_window` | the Host's computer has no window by that id |
 
 ## Versioning
 
@@ -2334,6 +2635,10 @@ person's other Hosts (ADR 0029).
   input and size. While another device's size holds it draws nothing and says so; typing takes
   the size back, and it asks for a `resync`. It attaches again after a Host restart, and exits
   when the terminal does (ADR 0022, amended).
+- `weave screens` and `weave screens permissions` check Screen Recording and Accessibility
+  on the Host's Mac without prompting. Use `weave screens permissions --request` to ask
+  macOS to prompt. Both commands accept `--json` for the two permission flags and use only
+  the local Host socket.
 - With `[rex] open_threads = true`, a Host opens the threads a paired device opens in the Rex
   on its computer (ADR 0025): `weave daemon` watches every thread (`threads/watch`) through a
   client beside it, which doesn't keep an idle Host running, and for a listing whose `openedBy` names a

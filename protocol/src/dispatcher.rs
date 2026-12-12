@@ -82,7 +82,7 @@ pub const DISPATCHER_HOST_SUBPROTOCOL: &str = "weave-dispatcher-host";
 
 /// The subprotocol a device asks for on a connection the Dispatcher carries to one of the
 /// person's Hosts (ADR 0030, WVE-195): its challenge, hello and [`OpenHostRequest`], then the
-/// Host protocol, or a terminal's stream, passed through unchanged.
+/// Host protocol, a terminal's stream or a screen's, passed through unchanged.
 pub const DISPATCHER_CARRY_SUBPROTOCOL: &str = "weave-dispatcher-carry";
 
 /// The [`crate::hello::HelloResponse::features`] entry of a Host the Dispatcher can carry
@@ -133,6 +133,9 @@ pub const BOTS_AVATAR_FEATURE: &str = "bots_avatar";
 /// preview and synced read state (WVE-265): `lastMessage`, `lastMessageAt` and `lastReadAt` on
 /// [`Bot`], and `bots/markRead`.
 pub const BOTS_READ_FEATURE: &str = "bots_read";
+/// The [`DispatcherHello::features`] entry of a Dispatcher that carries a screen's stream
+/// ([`CarriedStream::Screen`], WVE-236); one without it refuses `hosts/open` for one.
+pub const CARRY_SCREENS_FEATURE: &str = "carry_screens";
 
 /// How long a pending request in a Bot's thread waits for the person before the Bot's schedules
 /// pause, unless the Bot says otherwise: 12 hours, in milliseconds.
@@ -416,6 +419,9 @@ pub enum CarriedStream {
     /// One terminal's stream, opened with the ticket `terminals/attach` gave on a carried
     /// connection of the same device's ([`crate::terminals::stream`]).
     Terminal,
+    /// One window's stream, opened with the ticket `screens/attach` gave on a carried connection
+    /// of the same device's ([`crate::screens::stream`]).
+    Screen,
 }
 
 /// `hosts/open`: the last request on a connection a device asks the Dispatcher to carry to one

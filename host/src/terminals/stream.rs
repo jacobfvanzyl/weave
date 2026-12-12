@@ -1,5 +1,5 @@
 //! A terminal's stream (spec, "The terminal stream"): a WebSocket of its own, with subprotocol
-//! `weave-terminal`, on the Host's terminal socket for local clients ([`serve_local`]), or on a
+//! `weave-terminal`, on the Host's stream socket for local clients ([`crate::streams`]), or on a
 //! connection the Dispatcher carries (WVE-195), which comes over a connection the Host opened to
 //! it, for the device the Dispatcher named, whose ticket it must be; the Dispatcher closes it
 //! when it revokes the device. The Host listens for no other (WVE-197).
@@ -21,10 +21,6 @@ use futures::SinkExt as _;
 use futures::StreamExt as _;
 use serde_json::Value;
 use serde_json::json;
-use tokio::io::AsyncRead;
-use tokio::io::AsyncWrite;
-use tokio::net::UnixListener;
-use tokio::net::UnixStream;
 use tokio::sync::broadcast;
 use tokio::sync::mpsc;
 use tokio_tungstenite::WebSocketStream;
@@ -43,83 +39,15 @@ use weave_host_protocol::terminals::stream::Open;
 use weave_host_protocol::terminals::stream::Opened;
 use weave_host_protocol::terminals::stream::RESTORE;
 use weave_host_protocol::terminals::stream::Restore;
-use weave_host_protocol::terminals::stream::SUBPROTOCOL;
 use weave_remote::websocket::RemoteConfig;
 
 use super::Control;
 use super::Incoming;
 use super::Terminals;
 use crate::Shared;
-
-/// What a stream's WebSocket runs over: a Unix connection on the terminal socket, or one the
-/// Host opened to the Dispatcher, over TCP or its socket.
-pub(crate) trait Transport: AsyncRead + AsyncWrite + Unpin + Send + 'static {}
-
-impl<T: AsyncRead + AsyncWrite + Unpin + Send + 'static> Transport for T {}
-
-/// Accepts local clients' streams on `listener`, the Host's terminal socket, until the Host
-/// stops: the same WebSocket as the Dispatcher carries, from peers of the Host's own user only.
-pub(crate) async fn serve_local(shared: Arc<Shared>, listener: UnixListener) {
-    let owner = crate::socket::owner(&listener);
-    let config = Arc::new(RemoteConfig::default());
-    let mut stop = shared.stop.subscribe();
-    loop {
-        tokio::select! {
-            accepted = listener.accept() => match accepted {
-                Ok((stream, _)) => {
-                    if !matches!(crate::socket::peer(&stream, owner), crate::socket::Peer::Owner) {
-                        tracing::warn!("refused a terminal stream from another user");
-                        continue;
-                    }
-                    let shared = Arc::clone(&shared);
-                    let config = Arc::clone(&config);
-                    tokio::spawn(async move { local(shared, stream, config).await });
-                }
-                Err(error) => tracing::warn!(%error, "accepting a terminal stream failed"),
-            },
-            changed = stop.changed() => {
-                if changed.is_err() || *stop.borrow() {
-                    break;
-                }
-            }
-        }
-    }
-}
-
-/// One local client's stream: the upgrade, which must ask for `weave-terminal`, then [`serve`].
-async fn local(shared: Arc<Shared>, stream: UnixStream, config: Arc<RemoteConfig>) {
-    // tungstenite's upgrade callback returns its HTTP response as the error, unboxed.
-    #[allow(clippy::result_large_err)]
-    let callback =
-        |request: &tokio_tungstenite::tungstenite::handshake::server::Request,
-         mut response: tokio_tungstenite::tungstenite::handshake::server::Response| {
-            let asked = request
-                .headers()
-                .get_all("Sec-WebSocket-Protocol")
-                .iter()
-                .filter_map(|value| value.to_str().ok())
-                .flat_map(|value| value.split(','))
-                .any(|protocol| protocol.trim() == SUBPROTOCOL);
-            if !asked {
-                let mut refusal =
-                    tokio_tungstenite::tungstenite::handshake::server::ErrorResponse::new(Some(
-                        format!("ask for the {SUBPROTOCOL} subprotocol"),
-                    ));
-                *refusal.status_mut() =
-                    tokio_tungstenite::tungstenite::http::StatusCode::BAD_REQUEST;
-                return Err(refusal);
-            }
-            response.headers_mut().insert(
-                "Sec-WebSocket-Protocol",
-                tokio_tungstenite::tungstenite::http::HeaderValue::from_static(SUBPROTOCOL),
-            );
-            Ok(response)
-        };
-    match tokio_tungstenite::accept_hdr_async(stream, callback).await {
-        Ok(socket) => serve(shared, socket, config, None).await,
-        Err(error) => tracing::debug!(%error, "a local terminal stream's upgrade failed"),
-    }
-}
+use crate::streams::Transport;
+use crate::streams::close;
+use crate::streams::first;
 
 /// Serves one terminal stream until either end closes it. `carried` is the device a stream the
 /// Dispatcher carries is for, which its ticket must be.
@@ -134,24 +62,21 @@ pub(crate) async fn serve<T: Transport>(
         return;
     };
     terminals.ready().await;
-    let open = match tokio::time::timeout(config.hello_deadline, first_open(&mut socket)).await {
-        Ok(Some(open)) => open,
-        _ => {
-            close(&mut socket, CLOSE_TICKET, "say which ticket first").await;
+    let open =
+        match tokio::time::timeout(config.hello_deadline, first::<_, Open>(&mut socket)).await {
+            Ok(Some(open)) => open,
+            _ => {
+                close(&mut socket, CLOSE_TICKET, "say which ticket first").await;
+                return;
+            }
+        };
+    let id = match terminals.tickets.take(&open.ticket, carried.as_deref()) {
+        Ok(id) => id,
+        Err(why) => {
+            close(&mut socket, CLOSE_TICKET, why).await;
             return;
         }
     };
-    let Some(ticket) = terminals.take_ticket(&open.ticket) else {
-        close(&mut socket, CLOSE_TICKET, "the ticket isn't good").await;
-        return;
-    };
-    if let Some(carried) = &carried
-        && ticket.device.as_ref() != Some(carried)
-    {
-        close(&mut socket, CLOSE_TICKET, "the ticket is another device's").await;
-        return;
-    }
-    let id = ticket.terminal;
     let restore = if terminals.codec(&id).as_deref() == Some(open.codec.as_str()) {
         Restore::Snapshot
     } else {
@@ -223,30 +148,6 @@ fn restore_name(restore: Restore) -> &'static str {
         Restore::Snapshot => "snapshot",
         Restore::Vt => "vt",
     }
-}
-
-/// The client's first text frame, if it's an [`Open`].
-async fn first_open<T: Transport>(socket: &mut WebSocketStream<T>) -> Option<Open> {
-    while let Some(frame) = socket.next().await {
-        match frame.ok()? {
-            Frame::Text(text) => return serde_json::from_str(&text).ok(),
-            Frame::Ping(_) | Frame::Pong(_) => {}
-            _ => return None,
-        }
-    }
-    None
-}
-
-async fn close<T: Transport>(socket: &mut WebSocketStream<T>, code: u16, reason: &str) {
-    let frame = CloseFrame {
-        code: CloseCode::from(code),
-        reason: reason.to_owned().into(),
-    };
-    let _ = tokio::time::timeout(
-        Duration::from_secs(5),
-        socket.send(Frame::Close(Some(frame))),
-    )
-    .await;
 }
 
 /// One stream's end of its terminal.
