@@ -1,0 +1,103 @@
+import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { type AppModel, type SessionSummary, threadKey } from './app-controller';
+import { useCommand } from './commands';
+import { type Destination, indexWork, nextWaiting, waitingWork } from '@/session/work-index';
+
+type Navigate = {
+  select(key?: string): void;
+  reveal(key: string): void;
+  project(id: string): void;
+  connections(): void;
+};
+
+type Workspace = {
+  work: Destination[];
+  waiting: Destination[];
+  pinned: Destination[];
+  pins: ReadonlySet<string>;
+  togglePin(id: string): void;
+  open(item: Destination): void;
+};
+
+export const WorkspaceContext = createContext<Workspace>({
+  work: [], waiting: [], pinned: [], pins: new Set(), togglePin() {}, open() {},
+});
+export const useWorkspace = () => useContext(WorkspaceContext);
+
+const storageKey = (dispatcher: string) => `weave.pins.${dispatcher}`;
+function loadPins(dispatcher?: string): string[] {
+  if (!dispatcher) return [];
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(storageKey(dispatcher)) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Pins stay on this device, including while the Host which owns a destination is away. */
+export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate): Workspace {
+  const dispatcher = model.dispatcher?.id;
+  const [saved, setSaved] = useState<{ dispatcher?: string; ids: string[] }>();
+  const pins = useMemo(() => new Set(saved && saved.dispatcher === dispatcher ? saved.ids : loadPins(dispatcher)), [saved, dispatcher]);
+  const togglePin = (id: string) => {
+    const ids = pins.has(id) ? [...pins].filter((key) => key !== id) : [id, ...pins];
+    setSaved({ dispatcher, ids });
+    if (dispatcher) {
+      try {
+        localStorage.setItem(storageKey(dispatcher), JSON.stringify(ids));
+      } catch {
+        // Pinning still works for this launch when storage isn't available.
+      }
+    }
+  };
+
+  const work = useMemo(() => indexWork(model, sessions), [model.hosts, model.bots, model.projects, model.known, model.threads, model.unread, sessions]);
+  const waiting = useMemo(() => waitingWork(work), [work]);
+  const pinned = useMemo(() => {
+    const indexed = new Map(work.map((item) => [item.id, item]));
+    return [...pins].flatMap((id) => indexed.get(id) ?? []);
+  }, [work, pins]);
+  const open = (item: Destination) => {
+    switch (item.kind) {
+      case 'Thread': navigate.reveal(item.key); break;
+      case 'Bot':
+        if (item.bot.thread && item.request) navigate.reveal(threadKey(item.bot.hostId, item.bot.thread));
+        else navigate.select(item.key);
+        break;
+      case 'Session': navigate.select(item.key); break;
+      case 'Project': navigate.project(item.key); break;
+      case 'Host': navigate.connections(); break;
+    }
+  };
+  const next = nextWaiting(waiting, selected, model.selectedKey);
+  useCommand('work.waiting', () => next && open(next), !!next);
+  return { work, waiting, pinned, pins, togglePin, open };
+}
+
+/** Session history is per window. A Session which has since ended is skipped on the way back. */
+export function useSessionHistory(selected: string | undefined, destinations: readonly string[], select: Navigate['select']) {
+  const [history, setHistory] = useState(() => ({ items: [selected], at: 0 }));
+  useEffect(() => {
+    setHistory((previous) => {
+      if (previous.items[previous.at] === selected) return previous;
+      const items = [...previous.items.slice(0, previous.at + 1), selected].slice(-100);
+      return { items, at: items.length - 1 };
+    });
+  }, [selected]);
+  const adjacent = (by: number) => {
+    for (let at = history.at + by; at >= 0 && at < history.items.length; at += by) {
+      const id = history.items[at];
+      if (id !== selected && (id === undefined || destinations.includes(id))) return at;
+    }
+  };
+  const back = adjacent(-1);
+  const forward = adjacent(1);
+  const go = (at?: number) => {
+    if (at === undefined) return;
+    setHistory({ ...history, at });
+    select(history.items[at]);
+  };
+  useCommand('history.back', () => go(back), back !== undefined);
+  useCommand('history.forward', () => go(forward), forward !== undefined);
+}

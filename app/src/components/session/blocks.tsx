@@ -8,6 +8,7 @@ import { type AppController, type OpenSession, type TerminalSummary, type Thread
 import { useCommand } from '@/app/commands';
 import { platform } from '@/app/platform';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
+import { hasEdits } from '@/chat/changes';
 import { ActivityIndicator } from '@/components/activity-indicator';
 import { PathLabel } from '@/components/path-label';
 import { ThreadView, askThread } from '@/components/thread-view';
@@ -19,6 +20,7 @@ import { cn } from '@/lib/utils';
 import { TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadOf } from '@/session/blocks';
 import { FONT_SIZE, loadFontSize, onFontSize, setFontSize, type SurfaceState, type TerminalNotice, terminalName, terminalState } from '@/terminal/terminals';
 import { useWebTerminal } from '@/terminal/web/use-web-terminal';
+import { askTerminalFind, useTerminalFind } from '@/terminal/web/terminal-find';
 
 /** What a Block is drawn with: the app, its Session, and how it stands in the layout. */
 export type BlockContext = {
@@ -74,6 +76,12 @@ const thread: BlockType = {
     const summary = summaryOf(block, context);
     if (!summary) return [];
     return [
+      { title: 'Find in thread…', run: () => askThread(summary.key, 'find') },
+      { title: 'Thread outline…', run: () => askThread(summary.key, 'outline') },
+      ...(hasEdits(context.controller.model.open?.[summary.key]?.transcript.entries ?? [])
+        ? [{ title: 'Review changes…', run: () => askThread(summary.key, 'changes') }]
+        : []),
+      { title: 'Copy thread link', run: () => askThread(summary.key, 'copyLink') },
       { title: 'Thread status', run: () => askThread(summary.key, 'status') },
       { title: 'Delete thread…', destructive: true, run: () => askThread(summary.key, 'delete') },
     ];
@@ -94,7 +102,7 @@ const thread: BlockType = {
     if (!key) return <Notice>This Block names no thread.</Notice>;
     if (open) {
       return (
-        <ThreadView controller={threadController(controller, key)} thread={open} chrome='block'
+        <ThreadView controller={threadController(controller, key)} thread={open} focused={context.focused} chrome='block'
           onOpenThread={context.onOpenThread} onSwipeBack={context.onSwipeBack} onDeleted={context.onRemove} />
       );
     }
@@ -132,6 +140,7 @@ function useFontSizeCommands(focused: boolean, size: number) {
 }
 
 type DrawnProps = {
+  blockId: string;
   terminal: TerminalSummary;
   attach: AppController['actions']['attachTerminal'];
   focused: boolean;
@@ -226,11 +235,11 @@ function TerminalKeyBar({ control, press }: { control: boolean; press(key: strin
 }
 
 /** A terminal drawn in the page, on a canvas, by libghostty-vt in WebAssembly (ADR 0032, WVE-205), on every device in the app's shell. */
-function PageTerminal({ terminal, attach, focused }: DrawnProps) {
+function PageTerminal({ blockId, terminal, attach, focused }: DrawnProps) {
   const host = useRef<HTMLDivElement>(null);
   const fontSize = useSyncExternalStore(onFontSize, loadFontSize);
   const [notice, setNotice] = useNotice();
-  const { state, focus, retry, focused: typing, control, keys } = useWebTerminal(host, {
+  const { state, focus, retry, view, focused: typing, control, keys } = useWebTerminal(host, {
     terminalId: terminal.id,
     fontSize,
     attach,
@@ -241,15 +250,21 @@ function PageTerminal({ terminal, attach, focused }: DrawnProps) {
     notify: (title, body) => platform().notify?.({ title: title || terminalName(terminal), body }),
   });
   const keyboard = useSoftKeyboard();
+  const find = useTerminalFind(blockId, view, focused);
+  const searching = !!find;
   useFontSizeCommands(focused, fontSize);
   useEffect(() => {
-    if (state.kind === 'attached' && focused) focus();
-  }, [state.kind, focused, focus]);
+    if (state.kind === 'attached' && focused && !searching) focus();
+  }, [state.kind, focused, focus, searching]);
   return (
     <>
       <TerminalStatus state={state} notice={notice} retry={retry} />
-      <div ref={host} data-slot='page-terminal' role='group' aria-label={`Terminal ${terminalName(terminal)}`}
-        className='relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#1e1e2e]' />
+      {/* Keep Find over the canvas so opening it never resizes the program's grid. */}
+      <div className='relative flex min-h-0 min-w-0 flex-1 overflow-hidden'>
+        <div ref={host} data-slot='page-terminal' role='group' aria-label={`Terminal ${terminalName(terminal)}`}
+          className='relative min-h-0 min-w-0 flex-1 overflow-hidden bg-[#1e1e2e]' />
+        {find}
+      </div>
       {typing && keyboard && <TerminalKeyBar control={control} press={keys} />}
     </>
   );
@@ -286,6 +301,7 @@ const terminal: BlockType = {
     if (!found || platform().terminals === 'text') return [];
     const size = loadFontSize();
     return [
+      { title: 'Find in terminal…', run: () => askTerminalFind(block.id) },
       ...(size < FONT_SIZE.max ? [{ title: 'Larger text', run: () => setFontSize(size + FONT_SIZE.step) }] : []),
       ...(size > FONT_SIZE.min ? [{ title: 'Smaller text', run: () => setFontSize(size - FONT_SIZE.step) }] : []),
     ];
@@ -297,7 +313,7 @@ const terminal: BlockType = {
     if (!found) return <Notice action={<Button size='sm' variant='outline' onClick={context.onRemove}>Remove from the layout</Button>}>This terminal has ended.</Notice>;
     const drawn = platform().terminals;
     if (drawn === 'text') return <TerminalText terminal={found} />;
-    return <PageTerminal terminal={found} attach={controller.actions.attachTerminal} focused={context.focused} />;
+    return <PageTerminal blockId={block.id} terminal={found} attach={controller.actions.attachTerminal} focused={context.focused} />;
   },
 };
 

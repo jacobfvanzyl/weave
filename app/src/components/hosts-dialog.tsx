@@ -1,170 +1,266 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ComputerIcon, Delete02Icon, RefreshIcon, ServerStack01Icon } from '@hugeicons/core-free-icons';
+import { ArrowLeft01Icon, ComputerIcon, Delete02Icon, RefreshIcon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostSummary } from '@/app/app-controller';
+import { platform } from '@/app/platform';
+import { PairDispatcherForm } from '@/components/pair-dispatcher';
+import { SetupCommand } from '@/components/setup-command';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
-import { PairDispatcherForm } from '@/components/pair-dispatcher';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
-const dispatcherStatus: Record<DispatcherSummary['status'], string> = {
-  connected: 'Connected',
-  connecting: 'Connecting',
-  reconnecting: 'Unreachable',
-  refused: 'Refused',
-  revoked: 'Revoked',
-  incompatible: 'Incompatible',
+const statusNames = {
+  connected: 'Connected', connecting: 'Connecting', reconnecting: 'Reconnecting', unreachable: 'Unreachable',
+  disconnected: 'Disconnected', refused: 'Refused', revoked: 'Revoked', incompatible: 'Incompatible',
 };
+const touch = 'pointer-coarse:min-h-11 pointer-coarse:min-w-11';
 
-const hostStatus: Record<HostSummary['status'], string> = {
-  connected: 'Connected',
-  connecting: 'Connecting',
-  reconnecting: 'Reconnecting',
-  unreachable: 'Unreachable',
-  disconnected: 'Disconnected',
-  incompatible: 'Incompatible',
-};
-
-/** The Dispatcher this device is paired with: how it's connected, trying again, and forgetting it. */
-function DispatcherRow({ dispatcher, actions }: { dispatcher: DispatcherSummary; actions: AppController['actions'] }) {
-  const halted = dispatcher.status === 'refused' || dispatcher.status === 'incompatible';
+function Status({ status }: { status: DispatcherSummary['status'] | HostSummary['status'] }) {
+  const retrying = status === 'connecting' || status === 'reconnecting';
   return (
-    <section aria-label='Dispatcher' className='grid gap-2 rounded-lg border border-border p-3'>
-      <div className='flex items-center gap-3'>
-        <span className='flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground'>
-          <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={2} />
+    <span role='status' className='inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground'>
+      {retrying
+        ? <Spinner className='size-3' aria-hidden />
+        : <span aria-hidden className={cn('size-1.5 rounded-full', status === 'connected' ? 'bg-success' : status === 'unreachable' ? 'bg-warning' : 'bg-destructive')} />}
+      {statusNames[status]}
+    </span>
+  );
+}
+
+function Retry({ label, pending, disabled, onClick }: { label: string; pending: boolean; disabled: boolean; onClick(): void }) {
+  return (
+    <Button variant='outline' aria-label={label} className={cn('w-fit gap-1.5', touch)} disabled={disabled} onClick={onClick}>
+      {pending ? <Spinner aria-hidden /> : <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
+      {pending ? 'Reconnecting…' : 'Reconnect'}
+    </Button>
+  );
+}
+
+function DispatcherRow({ dispatcher, busy, onRetry }: {
+  dispatcher: DispatcherSummary;
+  busy?: string;
+  onRetry(): void;
+}) {
+  const { status, name, url, error } = dispatcher;
+  const retry = status !== 'connected' && status !== 'connecting';
+  return (
+    <section aria-label='Dispatcher' className='grid min-w-0 gap-3 rounded-xl border border-border bg-work-background p-3'>
+      <div className='grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2.5 gap-y-0.5'>
+        <span className='row-span-2 grid size-9 max-[370px]:row-span-1 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary'>
+          <HugeiconsIcon icon={ServerStack01Icon} className='size-5' strokeWidth={1.75} aria-hidden />
         </span>
-        <span className='min-w-0 flex-1'>
-          <span className='flex items-center gap-2'>
-            <span className='truncate font-medium'>Dispatcher on {dispatcher.name}</span>
-            <Badge variant={dispatcher.status === 'connected' ? 'default' : halted ? 'destructive' : 'secondary'}>{dispatcherStatus[dispatcher.status]}</Badge>
-          </span>
-          <span className='block truncate text-muted-foreground'>{dispatcher.url}</span>
-        </span>
-        {dispatcher.status !== 'connected' && dispatcher.status !== 'connecting' && (
-          <Button variant='outline' size='icon' aria-label='Reconnect to the Dispatcher' onClick={() => void actions.reconnectDispatcher()}>
-            <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} />
-          </Button>
-        )}
-        <AlertDialog>
-          <AlertDialogTrigger render={<Button variant='ghost' size='icon' aria-label='Forget the Dispatcher' />}>
-            <HugeiconsIcon icon={Delete02Icon} strokeWidth={2} />
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Forget the Dispatcher on {dispatcher.name}?</AlertDialogTitle>
-              <AlertDialogDescription>
-                This device deletes its key and reaches no Host until it pairs again. Your threads keep running on your
-                Hosts. To cut this device off on the Dispatcher too, run <code>weave devices revoke</code> there.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction variant='destructive' onClick={() => void actions.forgetDispatcher()}>Forget Dispatcher</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        <div className='flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1'>
+          <h3 className='min-w-0 text-sm font-medium wrap-anywhere'>Dispatcher on {name}</h3>
+          <Status status={status === 'reconnecting' ? 'unreachable' : status} />
+        </div>
+        <span className='text-xs text-muted-foreground select-text wrap-anywhere max-[370px]:col-span-full max-[370px]:mt-1'>{url}</span>
       </div>
-      {dispatcher.error && dispatcher.status !== 'connected' && <p className='text-muted-foreground'>{dispatcher.error}</p>}
+      {retry && (
+        <div className='grid min-w-0 gap-2 border-t border-border pt-3'>
+          {error && <p className='select-text wrap-anywhere'>{error}</p>}
+          <p className='text-muted-foreground'>
+            {status === 'reconnecting' && 'Weave will keep trying. Check your network and the Dispatcher’s status on its computer.'}
+            {status === 'incompatible' && 'Update Weave or the Dispatcher, then try again.'}
+            {status === 'refused' && 'Pair again with a fresh code from the Dispatcher’s computer.'}
+          </p>
+          {status === 'reconnecting' && <SetupCommand command='weave dispatcher status' />}
+          <Retry label='Reconnect to the Dispatcher' pending={busy === 'dispatcher'} disabled={!!busy} onClick={onRetry} />
+        </div>
+      )}
     </section>
   );
 }
 
-/** One of the Hosts the Dispatcher lists, as it reaches it. */
-function HostRow({ host, away, actions }: { host: HostSummary; away: boolean; actions: AppController['actions'] }) {
-  const stopped = host.status === 'disconnected' || host.status === 'incompatible';
+/** A Host that hasn't joined again needs attention on its own computer. A dropped client connection can be retried here. */
+function HostRow({ host, agents, away, busy, onRetry }: {
+  host: HostSummary;
+  agents: string[];
+  away: boolean;
+  busy?: string;
+  onRetry(): void;
+}) {
+  const { status, name, error } = host;
+  const retry = !away && (status === 'disconnected' || status === 'incompatible');
   return (
-    <li className={cn('grid gap-2 rounded-lg border border-border p-3', away && 'opacity-60')}>
-      <div className='flex items-center gap-3'>
-        <span className='flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground'>
-          <HugeiconsIcon icon={ComputerIcon} strokeWidth={2} />
-        </span>
-        <span className='flex min-w-0 flex-1 items-center gap-2'>
-          <span className='truncate font-medium'>{host.name}</span>
-          <Badge variant={host.status === 'connected' ? 'default' : stopped ? 'destructive' : 'secondary'}>{hostStatus[host.status]}</Badge>
-        </span>
-        {stopped && !away && (
-          <Button variant='outline' size='icon' aria-label={`Reconnect to ${host.name}`} onClick={() => void actions.reconnectHost(host.id)}>
-            <HugeiconsIcon icon={RefreshIcon} strokeWidth={2} />
-          </Button>
+    <li className='flex min-w-0 items-start gap-2.5 py-3'>
+      <span className='grid size-8 shrink-0 place-items-center rounded-lg bg-muted/50 text-icon-muted'>
+        <HugeiconsIcon icon={ComputerIcon} className='size-4' strokeWidth={1.75} aria-hidden />
+      </span>
+      <div className='grid min-h-8 min-w-0 flex-1 content-center gap-1'>
+        <div className='flex flex-wrap items-center justify-between gap-x-2 gap-y-1'>
+          <span className='min-w-0 text-sm font-medium wrap-anywhere'>{name}</span>
+          <Status status={status} />
+        </div>
+        {status === 'connected' && agents.length > 0 && (
+          <p className='line-clamp-2 text-muted-foreground wrap-anywhere' title={agents.join(', ')}>{agents.join(', ')}</p>
         )}
+        {error && status !== 'connected' && <p className='text-muted-foreground select-text wrap-anywhere'>{error}</p>}
+        {!away && status === 'incompatible' && <p className='text-muted-foreground'>Update Weave or this Host, then try again.</p>}
+        {!away && status === 'reconnecting' && !error && <p className='text-muted-foreground'>Weave is trying to reconnect.</p>}
+        {retry && <Retry label={`Reconnect to ${name}`} pending={busy === `host:${host.id}`} disabled={!!busy} onClick={onRetry} />}
       </div>
-      {host.error && host.status !== 'connected' && <p className='text-muted-foreground'>{host.error}</p>}
     </li>
   );
 }
 
-/**
- * The Dispatcher this device is paired with and the Hosts it lists, each saying how the
- * Dispatcher reaches it; and pairing with the Dispatcher, again or for the first time, with the URL
- * and code `weave pair` shows.
- */
+function ForgetDispatcher({ dispatcher, busy, onForget }: { dispatcher: DispatcherSummary; busy?: string; onForget(): void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  return (
+    <AlertDialog>
+      <AlertDialogTrigger render={<Button variant='ghost' aria-label='Forget the Dispatcher' disabled={!!busy}
+        className={cn(touch, 'gap-1.5 text-muted-foreground hover:text-destructive')} />}>
+        {busy === 'forget' ? <Spinner /> : <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.75} aria-hidden />}
+        Forget
+      </AlertDialogTrigger>
+      <AlertDialogContent initialFocus={cancel} className='max-h-[calc(var(--app-height)-2rem)] w-[calc(100%-2rem)] overflow-y-auto wrap-anywhere'>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Forget the Dispatcher on {dispatcher.name}?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {platform().kind === 'mac'
+              ? 'This deletes the key shared by Weave and the CLI on this Mac. Both will need to pair again.'
+              : 'This deletes the key on this device. You’ll need to pair again to reach your Hosts.'}
+            {' '}Your threads keep running on their Hosts.
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <p className='text-xs/relaxed text-muted-foreground'>
+          To remove this device from the Dispatcher too, run <code className='select-text'>weave devices revoke &lt;id&gt;</code> on its computer.
+        </p>
+        <AlertDialogFooter>
+          <AlertDialogCancel ref={cancel} className={touch}>Cancel</AlertDialogCancel>
+          <AlertDialogAction className={touch} variant='destructive' onClick={onForget}>Forget Dispatcher</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
+
+/** Pair in a separate view so a link always opens on its destination, even with a long list of Hosts. */
 export function HostsDialog({ controller, open, onOpenChange, offer }: {
   controller: AppController;
   open: boolean;
   onOpenChange(open: boolean): void;
-  /** A pairing link's URL and code, to confirm. */
   offer?: { url: string; code: string };
 }) {
   const { model, actions } = controller;
-  const { dispatcher } = model;
+  const { dispatcher, hosts } = model;
+  const { refresh } = actions;
   const away = dispatcher?.status !== 'connected';
-  const unpaired = !dispatcher || dispatcher.status === 'revoked' || dispatcher.status === 'refused';
-  const [pairing, setPairing] = useState(false);
+  const [pairing, setPairing] = useState<boolean>();
+  const [pendingOffer, setPendingOffer] = useState(offer);
+  const [busy, setBusy] = useState<string>();
+  const [error, setError] = useState<string>();
+  const title = useRef<HTMLHeadingElement>(null);
   const hostsHeading = useId();
-  useEffect(() => {
-    if (offer) setPairing(true);
-  }, [offer]);
-  useEffect(() => {
-    if (!open) setPairing(false);
-  }, [open]);
+  const paired = dispatcher && dispatcher.status !== 'revoked' ? dispatcher : undefined;
+  const showPairing = !paired || (pairing ?? dispatcher?.status === 'refused');
+  const online = hosts.filter((host) => host.status === 'connected').length;
+  const locked = busy === 'pair' || busy === 'forget';
 
+  useEffect(() => {
+    if (!open) {
+      setPairing(undefined);
+      setPendingOffer(undefined);
+      setError(undefined);
+    }
+  }, [open]);
+  useEffect(() => {
+    if (offer) {
+      setPendingOffer(offer);
+      setPairing(true);
+      setError(undefined);
+    }
+  }, [offer]);
+  useEffect(() => { title.current?.focus(); }, [showPairing]);
+
+  const perform = async (what: string, work: () => void | Promise<void>) => {
+    if (busy) return;
+    setError(undefined);
+    setBusy(what);
+    try {
+      await work();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+  const back = () => {
+    setPendingOffer(undefined);
+    setPairing(false);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='max-h-[calc(100dvh-2rem)] w-[min(36rem,calc(100%-2rem))] max-w-none overflow-y-auto sm:max-w-xl'>
-        <DialogHeader>
-          <DialogTitle>Connections</DialogTitle>
-          <DialogDescription>
-            This device reaches your Hosts through the Dispatcher it's paired with. Its key never leaves this device.
-          </DialogDescription>
-        </DialogHeader>
-        {dispatcher && dispatcher.status !== 'revoked' && <DispatcherRow dispatcher={dispatcher} actions={actions} />}
-        {dispatcher && dispatcher.status !== 'revoked' && (
-          <section aria-labelledby={hostsHeading} className='grid gap-2 border-t border-border pt-3'>
-            <h3 id={hostsHeading} className='text-xs font-medium tracking-wide text-muted-foreground uppercase'>Hosts</h3>
-            {model.hosts.length > 0 && (
-              <ul aria-labelledby={hostsHeading} className='grid gap-2'>
-                {model.hosts.map((host) => <HostRow key={host.id} host={host} away={away} actions={actions} />)}
-              </ul>
-            )}
-            {model.hosts.length === 0 && (
-              <p className='text-muted-foreground'>
-                {dispatcher.status === 'connected'
-                  ? <>No Host has joined the Dispatcher yet. <code>weave hosts add</code> on a computer has its Host join.</>
-                  : 'Your Hosts show once the Dispatcher can be reached.'}
-              </p>
-            )}
-          </section>
-        )}
-        {unpaired || pairing
-          ? <PairDispatcherForm className='rounded-lg border border-border p-3' controller={controller} offer={offer} onPaired={() => setPairing(false)} />
-          : (
-            <div className='flex justify-end'>
-              <Button variant='outline' onClick={() => setPairing(true)}>Pair again</Button>
-            </div>
+    <Dialog open={open} onOpenChange={(next) => { if (!locked) onOpenChange(next); }}>
+      <DialogContent initialFocus={title} showCloseButton={!locked}
+        className='flex max-h-[calc(var(--app-height)-2rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 data-nested-dialog-open:brightness-50 sm:max-w-lg'>
+        <DialogHeader className='min-h-13 shrink-0 flex-row items-center gap-1 px-4 pr-12 sm:px-5 sm:pr-12'>
+          {showPairing && paired && (
+            <Button variant='ghost' size='icon' className={cn(touch, '-ml-2 text-muted-foreground')} disabled={locked}
+              aria-label='Back to connections' title='Back to connections' onClick={back}>
+              <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden />
+            </Button>
           )}
+          <DialogTitle ref={title} tabIndex={-1} className='text-base outline-none'>Connections</DialogTitle>
+          <DialogDescription className='sr-only'>Manage this device’s pairing and check which Hosts are reachable.</DialogDescription>
+        </DialogHeader>
+        {showPairing ? (
+          <div data-pairing-pane className='grid min-h-0 min-w-0 gap-3 overflow-y-auto overscroll-contain px-4 pb-4 max-[360px]:px-3 sm:px-5 sm:pb-5'>
+            {dispatcher && (dispatcher.status === 'refused' || dispatcher.status === 'revoked') && (
+              <Alert className='border-warning/40'>
+                <AlertTitle>{statusNames[dispatcher.status]}</AlertTitle>
+                <AlertDescription className='wrap-anywhere'>{dispatcher.error || 'Get a new code to pair this device again.'}</AlertDescription>
+              </Alert>
+            )}
+            <PairDispatcherForm controller={controller} offer={pendingOffer} onBusy={(pending) => setBusy(pending ? 'pair' : undefined)} onPaired={back} />
+          </div>
+        ) : (
+          <>
+            <div className='grid min-h-0 min-w-0 gap-4 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-5'>
+              <DispatcherRow dispatcher={paired} busy={busy} onRetry={() => void perform('dispatcher', actions.reconnectDispatcher)} />
+              <section aria-labelledby={hostsHeading} className='grid min-w-0 gap-1'>
+                <div className='flex items-center gap-2'>
+                  <h3 id={hostsHeading} className='font-semibold'>Hosts</h3>
+                  {hosts.length > 0 && <span className='text-muted-foreground'>{away ? 'Last listed' : `${online} of ${hosts.length} connected`}</span>}
+                  {!away && refresh && <Button variant='ghost' size='icon' className={cn(touch, 'ml-auto text-muted-foreground')} disabled={!!busy}
+                    aria-label='Refresh Hosts' title='Refresh Hosts' onClick={() => void perform('refresh', refresh)}>
+                    {busy === 'refresh' ? <Spinner /> : <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
+                  </Button>}
+                </div>
+                {hosts.length > 0 ? (
+                  <ul aria-labelledby={hostsHeading} className='min-w-0 divide-y divide-border'>
+                    {hosts.map((host) => (
+                      <HostRow key={host.id} host={host} agents={(model.agents[host.id] ?? []).map(({ name }) => name)} away={away} busy={busy}
+                        onRetry={() => void perform(`host:${host.id}`, () => actions.reconnectHost(host.id))} />
+                    ))}
+                  </ul>
+                ) : away ? <p className='text-muted-foreground'>Hosts will appear when the Dispatcher reconnects.</p> : (
+                  <div className='grid gap-2 pt-1 pb-2'>
+                    <p className='text-muted-foreground'>No Host has joined yet. Run this on the Dispatcher’s computer or a computer paired with it.</p>
+                    <SetupCommand command='weave hosts add' />
+                  </div>
+                )}
+                {!away && hosts.some(({ status }) => status === 'unreachable') && (
+                  <div className='grid gap-2 pb-2'>
+                    <p className='text-muted-foreground'>Weave checks again automatically. To check an unreachable Host, run this on that computer.</p>
+                    <SetupCommand command='weave daemon status' />
+                  </div>
+                )}
+              </section>
+            </div>
+            {error && <Alert variant='destructive' className='mx-4 mb-3 max-h-28 w-auto overflow-y-auto'>
+              <AlertDescription className='wrap-anywhere'>{error}</AlertDescription>
+            </Alert>}
+            <div className='flex shrink-0 items-center justify-between gap-2 border-t border-border p-3 sm:px-4'>
+              <ForgetDispatcher dispatcher={paired} busy={busy} onForget={() => void perform('forget', actions.forgetDispatcher)} />
+              <Button variant='outline' className={touch} disabled={!!busy} onClick={() => { setError(undefined); setPairing(true); }}>Pair again</Button>
+            </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

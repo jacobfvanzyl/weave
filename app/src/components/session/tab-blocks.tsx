@@ -3,6 +3,7 @@
 // it that show under the pointer or when tapped; those floating over them; and, at the bottom right,
 // the names of the floating ones put away. A docked Block is dragged by its rail to
 // another's edge or middle, or to a tab.
+import { tabIndexFor } from '@/components/session/session-tools';
 import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -238,7 +239,7 @@ function useHoverControls() {
 }
 
 /** A Block's title and its icons, each a pill over or atop it, as Rex's are. */
-const PILL = 'pointer-events-auto flex h-7 items-center rounded-full border border-foreground/10 bg-muted/60 shadow-sm backdrop-blur-md';
+const PILL = 'pointer-events-auto flex min-h-7 items-center rounded-lg';
 
 /**
  * A Block's rail: its name and, apart from it, the same icons whatever the Block is. Docked, it has
@@ -255,10 +256,12 @@ const PILL = 'pointer-events-auto flex h-7 items-center rounded-full border bord
  * iPhone, which shows one Block at a time, the rail is a row atop it that names each of the tab's
  * Blocks to pick between, and has only the menu and close.
  */
-export function BlockRail({ block, among, floating = false, drag, onHandle, ...props }: TabProps & {
+export function BlockRail({ block, among, inline = false, floating = false, drag, onHandle, ...props }: TabProps & {
   block: SessionBlock;
   /** The Blocks to pick between, this one among them. */
   among?: SessionBlock[];
+  /** On the phone a lone Block shares its tab's title row. */
+  inline?: boolean;
   floating?: boolean;
   drag?: Drag;
   onHandle?(event: ReactPointerEvent): void;
@@ -300,7 +303,11 @@ export function BlockRail({ block, among, floating = false, drag, onHandle, ...p
     }
     return <span className='truncate' onDoubleClick={() => { if (rename) setRenaming(shown.id); }}>{label}</span>;
   };
-  const icon = among ? undefined : 'rounded-full';
+  useEffect(() => {
+    if (!among || inline) return;
+    rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [block.id, !!among, inline]);
+  const icon = among ? 'size-10 rounded-lg pointer-coarse:size-11' : 'rounded-md';
   const buttons = (
     <>
       {arrange && !floating && <RailButton label={`Split ${name} right`} hint='Split Right' icon={LayoutTwoColumnIcon} className={icon} onClick={(event) => actions.split(block.id, 'right', event.currentTarget)} />}
@@ -315,40 +322,50 @@ export function BlockRail({ block, among, floating = false, drag, onHandle, ...p
           icon={zoomed ? ArrowShrink01Icon : ArrowExpand01Icon} pressed={zoomed} className={icon} onClick={() => actions.zoom(block.id)} />
       )}
       <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger disabled={own.length === 0} render={<Button size='icon-sm' variant='ghost' aria-label={`${name} actions`} title='More' className={icon} />}>
+        <DropdownMenuTrigger disabled={!inline && own.length === 0} render={<Button size='icon-sm' variant='ghost' aria-label={`${name} actions`} title='More' className={icon} />}>
           <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='end'>
           <DropdownMenuGroup>
+            {inline && props.rename?.(block) && <DropdownMenuItem onClick={() => setRenaming(block.id)}>Rename Block…</DropdownMenuItem>}
             {own.map((item) => (
               <DropdownMenuItem key={item.title} variant={item.destructive ? 'destructive' : undefined} onClick={item.run}>{item.title}</DropdownMenuItem>
             ))}
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {!pinned && <RailButton label={`Close ${name}`} hint='Close' icon={Cancel01Icon} className={icon} onClick={() => actions.close(block)} />}
+      {!pinned && !inline && <RailButton label={`Close ${name}`} hint='Close' icon={Cancel01Icon} className={icon} onClick={() => actions.close(block)} />}
     </>
   );
 
+  if (inline) {
+    if (renaming === block.id) return <div className='flex min-w-0 flex-1 items-center'>{named(block)}</div>;
+    return buttons;
+  }
+
   if (among) {
     return (
-      <div data-slot='block-rail' className={cn('flex h-9 shrink-0 items-stretch gap-px pr-1 text-xs', surface(block), handle && 'cursor-grab touch-none')}
+      <div ref={rail} data-slot='block-rail' className={cn('flex h-11 shrink-0 items-stretch gap-1 border-b pr-1 text-xs', surface(block), handle && 'cursor-grab touch-none')}
         onPointerDown={(event) => {
           if (renaming || pinned) return;
           if (onHandle) onHandle(event);
           else drag?.start(event, block, name);
         }}>
-        <div role='tablist' aria-label='Blocks in this tab' className='flex min-w-0 flex-1 items-stretch overflow-x-auto'>
-          {among.map((listed) => {
+        <div role='tablist' aria-label='Blocks in this tab' className='flex min-w-0 flex-1 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none]'>
+          {among.map((listed, index) => {
             const selected = listed.id === block.id;
             return (
-              <div key={listed.id} role='tab' tabIndex={0} aria-selected={selected} title={title(listed)}
-                className={cn('flex max-w-56 min-w-0 shrink-0 cursor-default items-center gap-1.5 px-3 text-muted-foreground outline-none focus-visible:bg-accent', selected && 'text-foreground')}
+              <div key={listed.id} role='tab' tabIndex={selected ? 0 : -1} aria-selected={selected} title={title(listed)}
+                className={cn('flex min-w-0 cursor-default items-center gap-1.5 border-b-2 border-transparent px-2.5 text-muted-foreground outline-none focus-visible:bg-accent',
+                  among.length === 2 ? 'flex-1 justify-center' : 'max-w-[55%] shrink-0', selected && 'border-primary text-foreground')}
                 onClick={() => actions.focus(listed.id)}
                 onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+                  if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  const to = tabIndexFor(event.key, index, among.length);
+                  if (to === undefined) return;
                   event.preventDefault();
-                  actions.focus(listed.id);
+                  actions.focus(among[to].id);
+                  event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
                 }}>
                 {mark(listed)}
                 {named(listed)}
@@ -371,28 +388,28 @@ export function BlockRail({ block, among, floating = false, drag, onHandle, ...p
     if (onHandle) onHandle(event);
     else drag?.start(event, block, name);
   };
+  const multiple = props.inTab > 1 || floating;
   const pills = (
     <>
       <div data-slot='block-title' title={name}
-        className={cn(PILL, 'relative min-w-0 max-w-80 gap-1.5 pr-3 pl-2 text-xs text-foreground', handle && !hovers && 'cursor-grab touch-none')}
+        className={cn(PILL, 'relative min-w-0 max-w-80 gap-1.5 pr-2 pl-1.5 text-xs font-medium text-foreground', handle && !hovers && 'cursor-grab touch-none')}
         onPointerDown={hovers ? undefined : grab}>
         {typeIcon && <HugeiconsIcon icon={typeIcon} strokeWidth={2} aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />}
         {mark(block)}
         {named(block)}
       </div>
-      <div data-slot='block-actions' className={cn(PILL, 'relative shrink-0 gap-px px-0.5')}>
+      <div data-slot='block-actions' className={cn(PILL, 'relative min-w-0 gap-px overflow-x-auto px-0.5 text-muted-foreground [scrollbar-width:none]', hovers && multiple && !keep && 'opacity-0 transition-opacity group-hover/rail:opacity-100 group-focus-within/rail:opacity-100')}>
         {buttons}
       </div>
     </>
   );
 
   if (hovers) {
-    // A row of its own atop the Block, empty until the pointer is over the row, one of the pills
-    // has the keyboard, the name is typed over or the menu is open. All of it but its buttons is
-    // the Block's handle.
+    // Names stay visible across a split. The controls appear in the same space on hover or focus.
     return (
       <div ref={rail} data-slot='block-rail' data-shown={keep || undefined} onPointerDown={grab}
-        className={cn(handle && 'cursor-grab touch-none', 'flex h-10 shrink-0 items-center justify-between gap-2 px-1.5 opacity-0 transition-opacity duration-150 hover:opacity-100 has-focus-visible:opacity-100 data-shown:opacity-100 motion-reduce:transition-none')}>
+        className={cn(handle && 'cursor-grab touch-none', 'group/rail flex shrink-0 items-center justify-between gap-2 px-1.5 transition-opacity duration-150 hover:opacity-100 has-focus-visible:opacity-100 data-shown:opacity-100 motion-reduce:transition-none',
+          multiple ? 'h-9 border-b border-border/60 bg-muted/15' : 'h-9 opacity-0')}>
         {pills}
       </div>
     );
@@ -401,11 +418,16 @@ export function BlockRail({ block, among, floating = false, drag, onHandle, ...p
   // A touch screen's: a slim strip atop the Block, its row of controls once it's tapped.
   return (
     <div ref={rail} data-slot='block-rail' data-expanded={expanded || undefined}
-      className={cn('relative flex shrink-0 items-center justify-between gap-2', expanded ? 'h-9 px-1' : 'h-3')}>
+      className={cn('relative flex shrink-0 items-center justify-between gap-2', expanded ? 'h-10 px-1' : multiple ? 'h-8 border-b border-border/60' : 'h-4')}>
       <button type='button' aria-label={`${name} controls`} aria-expanded={expanded}
         className='absolute inset-0 flex justify-center pt-1 outline-none focus-visible:bg-accent/50'
         onClick={() => setExpanded((shown) => !shown)}>
-        {!expanded && <span aria-hidden='true' className='h-1 w-8 rounded-full bg-muted-foreground/40' />}
+        {!expanded && (multiple
+          ? <span className='flex min-w-0 flex-1 items-center gap-2 self-center px-3 pb-1 text-xs'>
+              {mark(block)}<span className='truncate'>{name}</span>
+              <HugeiconsIcon icon={MoreHorizontalIcon} className='ml-auto size-4 shrink-0 text-muted-foreground' strokeWidth={2} />
+            </span>
+          : <span aria-hidden='true' className='h-1 w-8 rounded-full bg-muted-foreground/40' />)}
       </button>
       {expanded && pills}
     </div>

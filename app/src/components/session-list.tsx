@@ -1,17 +1,23 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Cancel01Icon, FolderAddIcon, GitBranchIcon, LaptopIcon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Cancel01Icon, FilterHorizontalIcon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon, Home01Icon, LaptopIcon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostStatus, HostSummary, ProjectSummary, SessionSummary, ThreadActivity } from '@/app/app-controller';
+import { keysLabel, runCommand } from '@/app/commands';
+import { useWorkspace } from '@/app/workspace';
+import { usePhoneLayout } from '@/app/use-phone-layout';
 import { dragsWindow, platform } from '@/app/platform';
 import { type SidebarViewName, hostGroup, projectGroup, sectionGroup, toggleGroup, useSidebarView } from '@/app/sidebar-view';
 import { type GroupFold, GroupHeading, SectionHeading } from '@/components/group-heading';
 import { ActivityIndicator } from '@/components/activity-indicator';
+import { FirstHost } from '@/components/home';
+import { WorkRow } from '@/components/work-row';
+import { SidebarResizeHandle } from '@/components/sidebar-resize';
 import { BotList } from '@/components/bots/bot-list';
 import { RemoveWorktreeDialog } from '@/components/remove-worktree-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
 import {
   SidebarContent,
   SidebarFooter,
@@ -31,14 +37,8 @@ import type { NewSessionTarget } from '@/components/new-session-dialog';
 import { ProjectHeading } from '@/components/project-heading';
 import { type ListedSession, type ThreadTab, sessionLabel, sessionListView, sessionsActivity, threadTabs } from '@/session/sessions';
 
-export const sinceLabel = (at: number | undefined, now = Date.now()) => {
-  if (at === undefined) return '';
-  const minutes = Math.floor((now - at) / 60_000);
-  if (minutes < 1) return 'now';
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`;
-};
+import { sinceLabel } from '@/lib/since-label';
+export { sinceLabel } from '@/lib/since-label';
 
 /** What's waiting or running, in words, after a tile's label. */
 const stateOf = ({ waiting, running }: { waiting: number; running: number }) =>
@@ -48,8 +48,10 @@ const stateOf = ({ waiting, running }: { waiting: number; running: number }) =>
  * A tile in the list, a Session's or a tab's: its name, a dot for what its threads are doing, how
  * long since something happened in it, and under them where it is, when it says.
  */
-function Tile({ name, label, title, activity, unread, state, at, selected, onOpen }: {
+function Tile({ name, label, branch, pinned, title, activity, unread, state, at, selected, onOpen }: {
   name: string;
+  branch?: string;
+  pinned?: boolean;
   /** Under its name; none for a tile of one line. */
   label?: string;
   title?: string;
@@ -65,14 +67,16 @@ function Tile({ name, label, title, activity, unread, state, at, selected, onOpe
       size='lg'
       isActive={selected}
       aria-current={selected ? 'page' : undefined}
-      className={cn('h-auto rounded-xl border border-transparent py-1.5 pl-3.5 data-active:border-sidebar-border', label === undefined ? 'min-h-9' : 'min-h-12')}
+      className={cn('h-auto rounded-lg border border-transparent py-1.5 pl-3.5 data-active:border-sidebar-border', label === undefined ? 'min-h-9' : 'min-h-12')}
       onClick={onOpen}
     >
-      {/* No icon of its own (WVE-223): a small indent under its heading, and what its threads
-          are doing as a dot after its name. */}
+      {/* Under a Project, a branch distinguishes worktrees even when their directories share a name. */}
       <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
         <span className='flex min-w-0 items-center gap-2'>
-          <span className='truncate font-medium text-sidebar-foreground'>{name}</span>
+          {branch && <span className='sr-only'>{name}</span>}
+          {branch && <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.7} className='size-3.5 shrink-0 text-icon-muted' />}
+          <span className='truncate text-sm font-medium text-sidebar-foreground' title={title}>{branch ?? name}</span>
+          {pinned && <HugeiconsIcon icon={PinIcon} strokeWidth={1.8} className='size-3 shrink-0 text-primary' />}
           <ActivityIndicator activity={activity} unread={unread} className='size-2 shrink-0' />
           <span className='ml-auto shrink-0 text-xs text-muted-foreground tabular-nums'>{sinceLabel(at)}</span>
         </span>
@@ -93,49 +97,61 @@ function Tile({ name, label, title, activity, unread, state, at, selected, onOpe
  * inside is still to come (WVE-192). A long press, or a right-click, offers End Session, which
  * closes what's in it for good, and Remove worktree for a worktree other than its repository's first.
  */
-function SessionRow({ session, host, label, selected, onOpen, onEnd, actions }: {
+function SessionRow({ session, host, label, selected, onOpen, onWorktree, onEnd, actions, away }: {
+  away?: boolean;
   session: SessionSummary;
   host?: HostSummary;
   /** Under its name: its Host's name and its branch, under a Project. None under its Host, which shows its name alone (WVE-231). */
   label?: string;
   selected: boolean;
   onOpen(): void;
+  onWorktree?(): void;
   /** Asks to end the Session; none where its Host can't, or isn't connected. */
   onEnd?(): void;
   actions: AppController['actions'];
 }) {
+  const { pins, togglePin } = useWorkspace();
+  const pin = `session:${session.key}`;
+  const pinned = pins.has(pin);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const unreachable = host !== undefined && host.status !== 'connected';
   const { git } = session;
   const removable = git !== undefined && session.directory !== git.repo && !unreachable && host?.canWorktree === true;
   const activity = session.waiting > 0 ? 'waiting' : session.running > 0 ? 'running' : undefined;
   const tile = (
-    <Tile name={session.name} label={label} title={session.directory} activity={activity} unread={session.unread} state={stateOf(session)}
+    <Tile name={session.name} label={label} branch={label && session.git ? sessionLabel(session) : undefined} pinned={pinned}
+      title={session.directory} activity={activity} unread={session.unread} state={stateOf(session)}
       at={session.lastActivityAt} selected={selected} onOpen={onOpen} />
   );
   return (
-    <SidebarMenuItem>
-      {removable || onEnd
-        ? (
-          <ContextMenu>
-            <ContextMenuTrigger className='[-webkit-touch-callout:none]'>{tile}</ContextMenuTrigger>
-            <ContextMenuContent aria-label={`${[session.name, label].filter(Boolean).join(' ')} actions`}>
-              {onEnd && (
-                <ContextMenuItem variant='destructive' onClick={onEnd}>
-                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-                  End Session…
-                </ContextMenuItem>
-              )}
-              {removable && (
-                <ContextMenuItem variant='destructive' onClick={() => setConfirmRemove(true)}>
-                  <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} />
-                  Remove worktree…
-                </ContextMenuItem>
-              )}
-            </ContextMenuContent>
-          </ContextMenu>
-        )
-        : tile}
+    <SidebarMenuItem data-away={away || undefined} title={label && unreachable ? host.error : undefined}>
+      <ContextMenu>
+        <ContextMenuTrigger className='[-webkit-touch-callout:none]'>{tile}</ContextMenuTrigger>
+        <ContextMenuContent aria-label={`${[session.name, label, label && session.git ? sessionLabel(session) : undefined].filter(Boolean).join(' ')} actions`}>
+          <ContextMenuItem onClick={() => togglePin(pin)}>
+            <HugeiconsIcon icon={pinned ? PinOffIcon : PinIcon} strokeWidth={1.8} />
+            {pinned ? 'Unpin from Home' : 'Pin to Home'}
+          </ContextMenuItem>
+          {onWorktree && (
+            <ContextMenuItem onClick={onWorktree}>
+              <HugeiconsIcon icon={GitBranchPlusIcon} strokeWidth={1.8} />
+              <span className='max-w-64 truncate'>{git?.branch ? `New worktree from ${git.branch}…` : 'New worktree…'}</span>
+            </ContextMenuItem>
+          )}
+          {onEnd && (
+            <ContextMenuItem variant='destructive' onClick={onEnd}>
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+              End Session…
+            </ContextMenuItem>
+          )}
+          {removable && (
+            <ContextMenuItem variant='destructive' onClick={() => setConfirmRemove(true)}>
+              <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} />
+              Remove worktree…
+            </ContextMenuItem>
+          )}
+        </ContextMenuContent>
+      </ContextMenu>
       {git && removable && (
         <RemoveWorktreeDialog hostId={session.hostId} worktree={{ repo: git.repo, worktree: session.directory, ...(git.branch ? { branch: git.branch } : {}) }}
           actions={actions} open={confirmRemove} onOpenChange={setConfirmRemove} />
@@ -293,6 +309,8 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
   const [filtering, setFiltering] = useState(false);
   const filterId = useId();
   const filterInput = useRef<HTMLInputElement>(null);
+  const phone = usePhoneLayout();
+  const { waiting, pinned } = useWorkspace();
   const filterButton = useRef<HTMLButtonElement>(null);
   const showFilter = (show: boolean) => {
     setFiltering(show);
@@ -339,15 +357,16 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
    */
   const row = ({ session, host }: ListedSession, named: boolean) => {
     const on = named && host ? `${host.name}${hostStatus[host.status] ? `, ${hostStatus[host.status]}` : ''}` : undefined;
-    const label = named ? [on, sessionLabel(session)].filter(Boolean).join(' · ') : undefined;
+    const label = named && !session.git ? [on, sessionLabel(session)].filter(Boolean).join(' · ') : on;
     return (
-      <div key={session.key} data-away={(named && hostAway(host)) || undefined} className={cn(named && hostAway(host) && 'opacity-60')}
-        title={named && host && host.status !== 'connected' ? host.error : undefined}>
-        <SessionRow session={session} host={host} label={label}
-          selected={session.key === selected} onOpen={() => onOpen(session.key)} actions={actions}
-          // Only a Session its Host keeps, on a Host that closes what's in it.
-          onEnd={kept(session) && host?.status === 'connected' && host.canEndSessions ? () => onEndSession(session) : undefined} />
-      </div>
+      <SessionRow key={session.key} session={session} host={host} label={label} away={named && hostAway(host)}
+        selected={session.key === selected} onOpen={() => onOpen(session.key)} actions={actions}
+        onWorktree={session.git && host?.canWorktree && host.status === 'connected' ? () => onNewSession({
+          newWorktree: true, directory: session.git?.repo, hostId: session.hostId, localBase: session.git?.branch,
+          projectId: model.projects?.find((project) => project.locations.some((location) => location.hostId === session.hostId && location.path === session.git?.repo))?.id,
+        }) : undefined}
+        // Only a Session its Host keeps, on a Host that closes what's in it.
+        onEnd={kept(session) && host?.status === 'connected' && host.canEndSessions ? () => onEndSession(session) : undefined} />
     );
   };
   /** Whether a Session can start in a Project now: one of its Hosts is connected, or another can clone it. */
@@ -356,7 +375,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
     || Boolean(model.canCloneProjects && actions.cloneProject && onCloneProject && cloneableHosts(model.hosts, project).length > 0);
 
   return (
-    <div data-slot='session-list' className='flex h-full min-h-0 w-full flex-col bg-sidebar text-sidebar-foreground'>
+    <nav aria-label='Workspace' data-slot='session-list' className='flex h-full min-h-0 w-full flex-col bg-sidebar text-sidebar-foreground'>
       {/* As tall as the Session's tab bar beside it, so their edges line up; on the Mac the
           window's title row, after its traffic lights, whose empty parts drag the window. */}
       <SidebarHeader {...dragsWindow()}
@@ -364,10 +383,36 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           platform().titleBar === 'overlay' && 'pl-(--traffic-lights-width)')}>
         <h1 className='sr-only'>Sessions</h1>
         {leading}
+        {phone ? (
+          <>
+            <span className='ml-1 min-w-0 truncate text-lg font-semibold tracking-tight'>Weave</span>
+            {waiting.length > 0 && (
+              <Button variant='ghost' size='lg' className='h-10 gap-1.5 rounded-lg px-1.5 text-warning' onClick={() => runCommand('work.waiting')}>
+                <span className='size-1.5 rounded-full bg-warning' />{waiting.length} waiting
+              </Button>
+            )}
+          </>
+        ) : (
+          <Button size='icon' variant='ghost' aria-label='Home' title={`Home (${keysLabel('Mod+Shift+H')})`}
+            className='relative shrink-0 rounded-lg aria-[current=page]:bg-sidebar-accent' aria-current={selected ? undefined : 'page'}
+            onClick={() => runCommand('home.open')}>
+            <HugeiconsIcon icon={Home01Icon} strokeWidth={1.8} />
+            {selected && waiting.length > 0 && <span className='absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning' />}
+          </Button>
+        )}
+        <Button size='icon' variant='ghost' aria-label='Quick search' title={`Search work and commands (${keysLabel('Mod+K')})`}
+          className='ml-auto shrink-0 rounded-lg' onClick={() => runCommand('palette.open')}>
+          <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} />
+        </Button>
         {model.hosts.length > 0 && (
           <Button ref={filterButton} size='icon' variant='ghost' aria-label='Filter Sessions' title='Filter Sessions' aria-expanded={filtering} aria-controls={filterId}
-            data-sidebar='header-action' className='ml-auto shrink-0 aria-expanded:bg-sidebar-accent' onClick={() => showFilter(!filtering)}>
-            <HugeiconsIcon icon={Search01Icon} strokeWidth={2} />
+            data-sidebar='header-action' className='shrink-0 rounded-lg aria-expanded:bg-sidebar-accent' onClick={() => showFilter(!filtering)}>
+            <HugeiconsIcon icon={FilterHorizontalIcon} strokeWidth={1.8} />
+          </Button>
+        )}
+        {phone && canStart && (
+          <Button size='icon-lg' className='ml-0.5 shrink-0 rounded-full' aria-label='Start a new Session' onClick={() => onNewSession({})}>
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
           </Button>
         )}
       </SidebarHeader>
@@ -398,22 +443,16 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         {model.error && !selected && (
           <p role='alert' className='px-3 py-2 text-xs text-destructive'>{model.error}</p>
         )}
-        {dispatcher && model.hosts.length === 0 && (
-          <Empty className='p-6'>
-            <EmptyHeader>
-              <EmptyTitle>No Hosts yet</EmptyTitle>
-              <EmptyDescription>
-                {away
-                  ? 'Your Hosts show once the Dispatcher can be reached.'
-                  : <>No Host has joined the Dispatcher. <code>weave hosts add</code> on a computer has its Host join.</>}
-              </EmptyDescription>
-            </EmptyHeader>
-            <EmptyContent>
-              <Button onClick={onOpenHosts}>Connections</Button>
-            </EmptyContent>
-          </Empty>
+        {dispatcher && !away && model.hosts.length === 0 && (phone
+          ? <div className='min-w-0 px-2'><FirstHost /></div>
+          : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
+        {phone && !query && pinned.length > 0 && (
+          <section aria-label='Pinned' className='min-w-0 px-2 pt-1.5'>
+            <h2 className='px-2 py-1 text-xs font-medium text-muted-foreground'>Pinned</h2>
+            <ul>{pinned.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
+          </section>
         )}
-        {model.bots && (
+        {model.bots && (model.hosts.length > 0 || model.bots.length > 0) && (
           <BotList bots={model.bots} unread={model.unread} canAdd={Boolean(model.canAddBots && onNewBot)} canStart={canStart} query={query}
             selected={selectedBot} fold={botsFold} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
         )}
@@ -437,6 +476,8 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
             <SidebarGroup key={project.id} role='group' aria-label={project.name} className='py-1.5'>
               <ProjectHeading controller={controller} project={project} fold={folded}
                 onNewSession={startable(project) ? () => onNewSession({ projectId: project.id }) : undefined}
+                onNewWorktree={project.kind === 'git' && project.locations.some(({ hostId }) => model.hosts.some((host) => host.id === hostId && host.status === 'connected' && host.canWorktree))
+                  ? () => onNewSession({ projectId: project.id, newWorktree: true }) : undefined}
                 onAddLocation={onAddProject ? () => onAddProject({ to: project }) : undefined}
                 onClone={onCloneProject ? () => onCloneProject({ project }) : undefined} />
               {folded.open && <SidebarMenu className='gap-0.5'>{under.map((listedSession) => row(listedSession, true))}</SidebarMenu>}
@@ -454,7 +495,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
           const folded = under.length > 0 ? fold(hostGroup(host.id), under) : undefined;
           return (
             <SidebarGroup key={host.id} role='group' aria-label={host.name} data-away={hostAway(host) || undefined}
-              className={cn('py-1.5', hostAway(host) && 'opacity-60')}>
+              className='py-1.5'>
               <HostHeading host={host} fold={folded} onNewSession={() => onNewSession({ hostId: host.id })} />
               {!hostAway(host) && host.status !== 'connected' && host.error && (
                 <p className='px-2 pb-1 text-xs text-muted-foreground'>{host.error}</p>
@@ -473,7 +514,7 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
                 const { session, host } = tab;
                 const front = session.key === selected && tab.tabId === frontTab;
                 return (
-                  <SidebarMenuItem key={tab.key} data-away={hostAway(host) || undefined} className={cn(hostAway(host) && 'opacity-60')}>
+                  <SidebarMenuItem key={tab.key} data-away={hostAway(host) || undefined}>
                     <Tile name={tab.name} title={session.directory}
                       label={[session.name, host?.name, session.git ? sessionLabel(session) : undefined].filter(Boolean).join(' · ')}
                       activity={tab.waiting > 0 ? 'waiting' : tab.running > 0 ? 'running' : undefined} unread={tab.unread} state={stateOf(tab)}
@@ -500,15 +541,19 @@ export function SessionList({ controller, sessions, selected, selectedBot, front
         )}
       </SidebarContent>
 
-      <SidebarFooter className='shrink-0 flex-row items-center gap-1.5 px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)]'>
-        <Button variant='ghost' size='icon-lg' className='relative shrink-0' aria-label='Connections' title='Connections' onClick={onOpenHosts}>
+      <SidebarFooter className='shrink-0 flex-row items-center gap-1 border-t border-sidebar-border/70 px-2 pt-1.5 pb-[calc(env(safe-area-inset-bottom)+0.375rem)]'>
+        <Button variant='ghost' size='icon-lg' className='relative shrink-0' aria-label={unreachable ? `Connections, ${unreachable} unreachable` : 'Connections'} title='Connections' onClick={onOpenHosts}>
           <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={2} />
           {unreachable > 0 && (
             <Badge variant='destructive' className='absolute -top-1 -right-1' aria-label={`${unreachable} unreachable`}>{unreachable}</Badge>
           )}
         </Button>
         {model.hosts.length > 0 && <ViewToggle view={sidebar.view} onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
+        <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto rounded-lg' onClick={() => runCommand('settings.open')}>
+          <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />
+        </Button>
       </SidebarFooter>
-    </div>
+      {!phone && <SidebarResizeHandle />}
+    </nav>
   );
 }

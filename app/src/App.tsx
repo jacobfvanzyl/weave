@@ -10,8 +10,8 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 function HostApp() {
   const controller = useHostController();
   // In the app's shell, its `weave://` links, and on the Mac its menu bar and notifications (ADR 0032).
-  const pairingOffer = useMacShell(controller);
-  return <AppShell controller={controller} pairingOffer={pairingOffer} />;
+  const links = useMacShell(controller);
+  return <AppShell controller={controller} {...links} />;
 }
 
 function MockApp() {
@@ -31,6 +31,21 @@ export function App() {
 function DeviceApp({ mock }: { mock: boolean }) {
   // The page follows a software keyboard, where there is one (WVE-221).
   useEffect(watchSoftKeyboard, []);
+  useEffect(() => {
+    // The composer accepts a file before this bubbles here. Elsewhere, a missed drop
+    // mustn't navigate the webview to a local document and throw away the workspace.
+    const ignoreFile = (event: DragEvent) => {
+      if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'none';
+    };
+    window.addEventListener('dragover', ignoreFile);
+    window.addEventListener('drop', ignoreFile);
+    return () => {
+      window.removeEventListener('dragover', ignoreFile);
+      window.removeEventListener('drop', ignoreFile);
+    };
+  }, []);
   return (
     <TooltipProvider>
       {mock ? <MockApp /> : <HostApp />}

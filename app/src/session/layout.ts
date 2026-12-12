@@ -397,6 +397,19 @@ export function replaceBlock(layout: SessionLayout, id: string, block: SessionBl
   return tidy(withTab(next, at.tab.id, (tab) => withRoot(tab, replaceAt(tab.root as SessionNode, at.path ?? [], () => leaf(placed)))));
 }
 
+/** Give the children of every split the same share. Floating Blocks and other tabs stay put. */
+export function balanceTab(layout: SessionLayout, tabId: string): SessionLayout {
+  const tab = findTab(layout, tabId);
+  if (!tab?.root || tab.root.kind === 'block') return layout;
+  const balance = (node: SessionNode): SessionNode => node.kind === 'block' ? node : ({
+    ...node,
+    children: node.children.map(balance),
+    sizes: node.children.map(() => round(1 / node.children.length)),
+  });
+  const root = balance(tab.root);
+  return withTab(layout, tabId, (current) => withRoot(current, root));
+}
+
 /** The layout with the split at `path` in `tabId` shared out as `sizes`, one for each child. */
 export function resizeSplit(layout: SessionLayout, tabId: string, path: Path, sizes: number[]): SessionLayout {
   const tab = findTab(layout, tabId);

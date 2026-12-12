@@ -8,7 +8,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isPermissionGranted, onAction, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
 import type { AppController, ThreadSummary } from '@/app/app-controller';
-import { COMMAND_GROUPS, COMMANDS, type CommandSpec, isCommand, runCommand } from '@/app/commands';
+import { COMMAND_GROUPS, COMMANDS, type CommandSpec, isCommand, runShellCommand, useCommandKeys } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
 import { pairingLink } from '@/host/storage';
 import { ownThreads } from '@/session/sessions';
@@ -38,11 +38,16 @@ export const menuGroups = (commands: readonly CommandSpec[] = COMMANDS) => COMMA
 
 /** The menu bar's commands: it lists the app's, and choosing one, or pressing its key, runs it in the page. */
 function useMenu() {
+  const [fallback, setFallback] = useState(false);
+  useCommandKeys(fallback);
   useEffect(() => {
     if (!onMac()) return;
-    void invoke('set_menu', { groups: menuGroups() }).catch(() => {});
+    void invoke('set_menu', { groups: menuGroups() }).catch(() => {
+      console.warn('Unable to install Weave’s menu. Using keyboard shortcuts in the window.');
+      setFallback(true);
+    });
     const listening = listen<string>('menu', ({ payload }) => {
-      if (isCommand(payload)) runCommand(payload);
+      if (isCommand(payload)) runShellCommand(payload);
     });
     return () => { void listening.then((unlisten) => unlisten()).catch(() => {}); };
   }, []);
@@ -102,7 +107,12 @@ function useLinks() {
     const listening = onOpenUrl(take);
     return () => { void listening.then((unlisten) => unlisten()).catch(() => {}); };
   }, []);
-  return offer;
+  // The form owns an offer as soon as it has been shown. Don't keep its one-time code in
+  // the shell after Pair, Forget or a later manual visit to Connections.
+  return {
+    pairingOffer: offer,
+    onOfferShown: () => setOffer((current) => current === offer ? undefined : current),
+  };
 }
 
 /** The shell around the app: the Mac's menu bar and notifications, and on every device in it the links that open it; nothing in a browser. A pairing link it was opened with, for the person to confirm. */

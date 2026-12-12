@@ -4,9 +4,12 @@ import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
 import { sessionKey, sessionOfKey, terminalReveal } from '@/app/app-controller';
 import { useCommand, useCommandKeys } from '@/app/commands';
+import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
+import { Home } from '@/components/home';
 import { useOpenThreadRequests } from '@/app/open-thread';
 import { platform } from '@/app/platform';
 import { usePhoneLayout } from '@/app/use-phone-layout';
+import { forgetDraftAttachments } from '@/chat/composer-drafts';
 import { BotPage } from '@/components/bots/bot-page';
 import { BotView } from '@/components/bots/bot-view';
 import { NewBotDialog } from '@/components/bots/new-bot-dialog';
@@ -17,9 +20,10 @@ import { type AddProjectTarget, AddProjectDialog } from '@/components/add-projec
 import { type CloneProjectTarget, CloneProjectDialog } from '@/components/clone-project-dialog';
 import { type NewSessionTarget, NewSessionDialog } from '@/components/new-session-dialog';
 import { PairingScreen } from '@/components/pair-dispatcher';
+import { SettingsDialog } from '@/components/settings-dialog';
 import { SessionList } from '@/components/session-list';
 import { SessionView } from '@/components/session/session-view';
-import { ResizableSidebarProvider, SidebarResizeHandle } from '@/components/sidebar-resize';
+import { ResizableSidebarProvider } from '@/components/sidebar-resize';
 import { ThreadHeader } from '@/components/thread-view';
 import { WaitingBanner } from '@/components/waiting-banner';
 import { Badge } from '@/components/ui/badge';
@@ -29,7 +33,7 @@ import { Sidebar, SidebarInset, useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { botOfThread, botSelection, selectedBot, waitingBots } from '@/session/bots';
-import { type ThreadTab, botSessionKey, directoryName, sessionListView, sessionSummaries, sessionWith, threadDirectories, threadDirectory, waitingSessions } from '@/session/sessions';
+import { type ThreadTab, botSessionKey, containing, directoryName, sessionListView, sessionSummaries, sessionWith, threadDirectories, threadDirectory, waitingSessions } from '@/session/sessions';
 import { loadLastSession, loadView, saveLastSession } from '@/session/view';
 
 function WaitingBadge({ count }: { count: number }) {
@@ -75,9 +79,10 @@ function SidebarToggle({ waiting }: { waiting: number }) {
 }
 
 /** What's beside the list, or in its place on the iPhone, while no Session shows. */
-function NoSession({ controller, selected, known, leading }: {
+function NoSession({ controller, selected, known, leading, children }: {
   controller: AppController;
   selected?: string;
+  children?: React.ReactNode;
   /** Whether a Host keeps the Session picked: one it doesn't, as one that ended, isn't waited for. */
   known: boolean;
   leading?: React.ReactNode;
@@ -89,9 +94,7 @@ function NoSession({ controller, selected, known, leading }: {
   const directory = selected ? directoryName(sessionOfKey(selected).directory) : undefined;
   return (
     <>
-      {/* No line under its rail: nothing is under it to set apart. */}
       <ThreadHeader leading={leading} divided={false} />
-      {/* With no Session picked the pane is bare: the list beside it says what there is. */}
       {selected && host
         ? (
           <Empty className='flex-1'>
@@ -105,7 +108,7 @@ function NoSession({ controller, selected, known, leading }: {
             </EmptyHeader>
           </Empty>
         )
-        : <div data-slot='no-session' className='flex-1' />}
+        : children ?? <div data-slot='no-session' className='flex-1' />}
     </>
   );
 }
@@ -170,7 +173,8 @@ function PhoneShell({ controller, sessions, session, selected, onOpenTab, onFron
 }
 
 function SplitShell({ controller, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
-  const { setOpenMobile } = useSidebar();
+  const { setOpenMobile, toggleSidebar } = useSidebar();
+  useCommand('sidebar.toggle', toggleSidebar);
   // The toggle is in the list's rail while the list shows, and in the Session's while it doesn't.
   const hidden = useSidebarHidden();
   const leading = hidden ? <SidebarToggle waiting={waiting} /> : undefined;
@@ -187,7 +191,6 @@ function SplitShell({ controller, sessions, session, selected, frontTab, onOpenT
           onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
           onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={onNewBot}
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
-        <SidebarResizeHandle />
       </Sidebar>
       <SidebarInset className='min-h-0 min-w-0 overflow-hidden'>
         {bot
@@ -197,7 +200,9 @@ function SplitShell({ controller, sessions, session, selected, frontTab, onOpenT
           ? <SessionView key={session.key} controller={controller} session={session} members={membersOf(sessions, session.key)} leading={leading}
               reveal={reveal} onRevealed={onRevealed} onOpenThread={onOpenThread} onCreated={onCreated} onEnded={() => onSessionEnded(session.key)}
       onFrontTab={(tab) => onFrontTab(session.key, tab)} />
-          : <NoSession controller={controller} selected={selected} known={sessions.some(({ key }) => key === selected)} leading={leading} />}
+          : <NoSession controller={controller} selected={selected} known={sessions.some(({ key }) => key === selected)} leading={leading}>
+              <Home model={controller.model} />
+            </NoSession>}
       </SidebarInset>
     </>
   );
@@ -210,10 +215,11 @@ function SplitShell({ controller, sessions, session, selected, frontTab, onOpenT
  * the device, not the window's width. Until the app is paired with the Dispatcher, or once the
  * Dispatcher revoked it, it shows the pairing screen instead.
  */
-export function AppShell({ controller, pairingOffer }: {
+export function AppShell({ controller, pairingOffer, onOfferShown }: {
   controller: AppController;
   /** A `weave pair` link the app was opened with, for the person to confirm. */
   pairingOffer?: { url: string; code: string };
+  onOfferShown?(): void;
 }) {
   const phone = usePhoneLayout();
   const { model, actions } = controller;
@@ -235,6 +241,7 @@ export function AppShell({ controller, pairingOffer }: {
   const [addProject, setAddProject] = useState<AddProjectTarget & { forSession?: boolean }>();
   // Clone Project, and whether New Session asked for it, so opens again with the cloned Host selected.
   const [cloneProject, setCloneProject] = useState<CloneProjectTarget & { forSession?: boolean }>();
+  const [settings, setSettings] = useState(false);
   const [palette, setPalette] = useState(false);
   // The Session the person asked to end, until they confirm or don't.
   const [ending, setEnding] = useState<SessionSummary>();
@@ -249,6 +256,9 @@ export function AppShell({ controller, pairingOffer }: {
   const showing = botId ? botSessionAt : selected;
 
   useEffect(() => saveLastSession(selected), [selected]);
+  // Session switches within one pairing retain selected files in memory.
+  const pairedWith = unpaired ? undefined : model.dispatcher?.id;
+  useEffect(() => () => { if (pairedWith) forgetDraftAttachments(); }, [pairedWith]);
   // Again once the controller can show one: at launch the store isn't there yet when this first
   // runs, and the Session this device last showed would wait on it for good.
   useEffect(() => {
@@ -263,6 +273,11 @@ export function AppShell({ controller, pairingOffer }: {
     if (model.session?.movedFrom && model.session.movedFrom === selected) setSelected(model.session.key);
   }, [model.session?.movedFrom, model.session?.key, selected]);
 
+  const select = (key?: string) => {
+    setWanted(undefined);
+    setReveal(undefined);
+    setSelected(key);
+  };
   const openThread = (key: string) => setWanted(key);
   useEffect(() => {
     if (!wanted) return;
@@ -270,6 +285,7 @@ export function AppShell({ controller, pairingOffer }: {
     const owner = botOfThread(model.bots, wanted);
     if (owner) {
       setSelected(botSelection(owner.id));
+      setReveal(owner.thread ? wanted : undefined);
       setWanted(undefined);
       return;
     }
@@ -281,13 +297,13 @@ export function AppShell({ controller, pairingOffer }: {
   }, [wanted, sessions, model.bots]);
   const created = (thread: CreatedThread) => {
     setStarting(thread.sessionKey);
-    setSelected(thread.sessionKey);
+    select(thread.sessionKey);
     setReveal(thread.key);
   };
   /** A Session started with a terminal: its first Block shows it, which makes the Session. */
   const started = (terminal: StartedTerminal) => {
     setStarting(terminal.sessionKey);
-    setSelected(terminal.sessionKey);
+    select(terminal.sessionKey);
     setReveal(terminalReveal(terminal.id));
   };
   /**
@@ -302,7 +318,7 @@ export function AppShell({ controller, pairingOffer }: {
       actions.addToSession?.(key, { threads: [thread.threadId], terminals: [] });
       setStarting(key);
     }
-    setSelected(key);
+    select(key);
     setReveal(thread.key);
   };
   const removed = (gone: BotSummary) => {
@@ -312,20 +328,24 @@ export function AppShell({ controller, pairingOffer }: {
     setSelected(key && model.known?.some((known) => sessionKey(known.hostId, known.directory) === key) ? key : undefined);
   };
   /**
-   * A tab picked in the list's Threads view: its Session, showing the thread in the Block that
-   * last had the keyboard there on this device, else its first, which brings its tab in front.
+   * A matching title or an unanswered request takes precedence over the remembered Block,
+   * even if another Block in the same tab already has the keyboard.
    */
   const openTab = (tab: ThreadTab) => {
     const focused = loadView(tab.session.key).focus[tab.tabId];
-    setSelected(tab.session.key);
-    if (tab.session.key !== selected || tab.tabId !== front?.tab) setReveal((tab.blocks.find(({ id }) => id === focused) ?? tab.blocks[0])?.thread);
+    select(tab.session.key);
+    if (tab.focusThread) setReveal(tab.focusThread);
+    else if (tab.session.key !== selected || tab.tabId !== front?.tab) {
+      setReveal((tab.blocks.find(({ id }) => id === focused) ?? tab.blocks[0])?.thread);
+    }
   };
   useOpenThreadRequests(openThread);
 
   useEffect(() => {
-    if (pairingOffer && !unpaired) setHostsOpen(true);
-    // A link opened while paired asks in the Hosts dialog; unpaired, on the pairing screen.
-  }, [pairingOffer]);
+    if (!pairingOffer || model.starting) return;
+    if (!unpaired) setHostsOpen(true);
+    onOfferShown?.();
+  }, [pairingOffer, model.starting, unpaired, onOfferShown]);
 
   // On the Mac the menu bar has the keys; elsewhere a hardware keyboard's reach the page.
   useCommandKeys(platform().keys === 'page' && !unpaired);
@@ -340,7 +360,7 @@ export function AppShell({ controller, pairingOffer }: {
   const step = (by: number) => {
     if (ordered.length === 0) return;
     const at = selected ? ordered.indexOf(selected) : -1;
-    setSelected(ordered[at < 0 ? (by > 0 ? 0 : ordered.length - 1) : (at + by + ordered.length) % ordered.length]);
+    select(ordered[at < 0 ? (by > 0 ? 0 : ordered.length - 1) : (at + by + ordered.length) % ordered.length]);
   };
   const canStart = model.hosts.some(({ status }) => status === 'connected');
   useCommand('session.next', () => step(1), !unpaired && ordered.length > 1);
@@ -350,12 +370,28 @@ export function AppShell({ controller, pairingOffer }: {
   // The Session on screen, where its Host keeps it and closes what's in it when it ends.
   const current = sessions.find(({ key }) => key === selected);
   const currentHost = current ? model.hosts.find(({ id }) => id === current.hostId) : undefined;
+  const gitHere = current?.git && currentHost?.status === 'connected' && currentHost.canWorktree;
+  useCommand('worktree.new', () => {
+    const project = gitHere && current ? containing(model.projects ?? [], current.hostId, current.directory, current.git?.repo) : undefined;
+    setNewSession({
+      newWorktree: true,
+      ...(gitHere && current && { hostId: current.hostId, directory: current.git?.repo, projectId: project?.id }),
+    });
+  }, !unpaired && model.hosts.some((host) => host.status === 'connected' && host.canWorktree));
   const endable = Boolean(current && currentHost?.status === 'connected' && currentHost.canEndSessions
     && model.known?.some((known) => known.hostId === current.hostId && known.directory === current.directory));
   useCommand('session.end', () => setEnding(current), !unpaired && endable);
   // With a Session on screen, a new thread starts in it: the Session's own command.
   useCommand('thread.new', () => setNewSession({}), !unpaired && canStart && model.session?.key !== showing);
+  const workspace = useWorkspaceNavigation(model, sessions, selected, {
+    select, reveal: openThread, project: (projectId) => setNewSession({ projectId }), connections: openHosts,
+  });
+  useSessionHistory(selected, ordered, select);
   useCommand('palette.open', () => setPalette(true), !unpaired);
+  useCommand('settings.open', () => setSettings(true), !unpaired);
+  useCommand('connections.open', openHosts, !unpaired);
+  useCommand('home.open', () => select(), !unpaired && !!selected);
+  useCommand('bot.new', () => setNewBot(true), !unpaired && canStart && !!model.canAddBots && !!actions.addBot);
 
   if (unpaired) return <PairingScreen controller={controller} offer={pairingOffer} />;
   // Only a Session there is shows: one this device last showed may have ended since.
@@ -370,9 +406,9 @@ export function AppShell({ controller, pairingOffer }: {
     waiting: waitingSessions(sessions, selected) + waitingBots(model.bots, botId),
     onOpenBotPage: () => setBotPage(true),
     onNewBot: () => setNewBot(true),
-    reveal: shown ? reveal : undefined,
+    reveal: shown || (bot && botSessionAt === model.session?.key) ? reveal : undefined,
     onRevealed: () => setReveal(undefined),
-    onOpenSession: setSelected,
+    onOpenSession: select,
     onOpenTab: openTab,
     frontTab: front && front.key === selected ? front.tab : undefined,
     onFrontTab: (key, tab) => setFront((current) => current?.key === key && current.tab === tab ? current : { key, tab }),
@@ -386,10 +422,11 @@ export function AppShell({ controller, pairingOffer }: {
     onSessionEnded: (key) => setSelected((current) => current === key ? undefined : current),
   };
   return (
-    <ResizableSidebarProvider className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
+    <WorkspaceContext.Provider value={workspace}>
+    <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
       {phone ? <PhoneShell {...shell} /> : <SplitShell {...shell} />}
       <WaitingBanner controller={controller} onOpen={openThread} />
-      <HostsDialog controller={controller} open={hostsOpen} onOpenChange={setHostsOpen} offer={pairingOffer} />
+      <HostsDialog controller={controller} open={hostsOpen} onOpenChange={setHostsOpen} offer={model.starting ? undefined : pairingOffer} />
       <NewSessionDialog controller={controller} sessions={sessions} target={newSession} onCreated={created} onStarted={started}
         onAddProject={() => setAddProject({ forSession: true })}
         onCloneProject={(target) => setCloneProject({ ...target, forSession: true })}
@@ -400,9 +437,11 @@ export function AppShell({ controller, pairingOffer }: {
         onCloned={({ project, location }) => { if (cloneProject?.forSession) setNewSession({ projectId: project.id, hostId: location.hostId }); }} />
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
-      <CommandPalette open={palette} onOpenChange={setPalette} />
+      <SettingsDialog open={settings} onOpenChange={setSettings} />
+      {palette && <CommandPalette open={palette} onOpenChange={setPalette} />}
       <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone} onBringIn={bringIn} onRemoved={removed} />
       <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />
     </ResizableSidebarProvider>
+    </WorkspaceContext.Provider>
   );
 }

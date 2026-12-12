@@ -48,8 +48,8 @@ describe('the list of Sessions', () => {
     render(<MockApp />);
     const weave = screen.getByRole('group', { name: 'weave' });
     // The repository's worktrees are a Session each, whichever directory in them a thread runs in.
-    expect(within(weave).getByRole('button', { name: /weave.*mac · main/ })).toBeInTheDocument();
-    const reconnect = within(weave).getByRole('button', { name: /weave.*mac · fix-reconnect/ });
+    expect(within(weave).getByRole('button', { name: /^weave main.*mac/ })).toBeInTheDocument();
+    const reconnect = within(weave).getByRole('button', { name: /weave.*fix-reconnect.*mac/ });
     // A thread waiting on the person marks its Session's tile.
     expect(within(reconnect).getByRole('img', { name: 'Waiting for you' })).toBeInTheDocument();
     expect(reconnect).toHaveTextContent('1 waiting on you');
@@ -327,14 +327,14 @@ describe('ending a Session', () => {
     setIdiom('pad');
     const user = userEvent.setup();
     render(<MockApp />);
-    await user.pointer({ keys: '[MouseRight]', target: tile(/weave.*mac · main/) });
+    await user.pointer({ keys: '[MouseRight]', target: tile(/^weave main.*mac/) });
     await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'End Session…' }));
     const confirm = await screen.findByRole('alertdialog', { name: 'End weave (main)?' });
     expect(confirm).toHaveTextContent('its 5 open threads');
     await user.click(within(confirm).getByRole('button', { name: 'End Session' }));
     expect(await within(confirm).findByText(/A thread in it is running a turn or waiting on you/)).toBeInTheDocument();
     await user.click(within(confirm).getByRole('button', { name: 'Keep it' }));
-    expect(tile(/weave.*mac · main/)).toBeInTheDocument();
+    expect(tile(/^weave main.*mac/)).toBeInTheDocument();
   });
 });
 
@@ -355,7 +355,7 @@ describe('a Session’s last Block', () => {
     setIdiom('pad');
     const user = userEvent.setup();
     render(<MockApp />);
-    await user.click(tile(/weave.*mac · main/));
+    await user.click(tile(/^weave main.*mac/));
     const session = screen.getByRole('region', { name: 'Session weave' });
     await user.click(within(session).getByRole('button', { name: 'Close Bring Alpha back' }));
     const confirm = await screen.findByRole('alertdialog', { name: 'Close Bring Alpha back?' });
@@ -363,7 +363,7 @@ describe('a Session’s last Block', () => {
     expect(confirm).not.toHaveTextContent('Session ends');
     await user.click(within(confirm).getByRole('button', { name: 'Close thread' }));
     expect(await within(session).findByText('Nothing in this tab')).toBeInTheDocument();
-    expect(tile(/weave.*mac · main/)).toBeInTheDocument();
+    expect(tile(/^weave main.*mac/)).toBeInTheDocument();
   });
 });
 
@@ -373,7 +373,7 @@ describe('a Session nobody arranged', () => {
     const user = userEvent.setup();
     render(<MockApp />);
     expect(document.querySelector('[data-slot="no-session"]')).toBeInTheDocument();
-    await user.click(tile(/weave.*mac · main/));
+    await user.click(tile(/^weave main.*mac/));
     const session = screen.getByRole('region', { name: 'Session weave' });
     const alpha = within(session).getByRole('group', { name: 'Block, Bring Alpha back' });
     expect(within(session).getAllByRole('group', { name: /^Block, /u })).toHaveLength(1);
@@ -545,9 +545,12 @@ describe('a Session someone arranged', () => {
     const session = open();
     const alpha = within(session).getByRole('group', { name: 'Block, Bring Alpha back' });
     const failing = async () => {
-      await user.type(within(alpha).getByRole('textbox', { name: 'Message agent' }), MOCK_FAILS);
+      const field = within(alpha).getByRole('textbox', { name: 'Message agent' });
+      await user.type(field, MOCK_FAILS);
       await user.keyboard('{Enter}');
-      return within(alpha).findByText(/the mock was asked to fail/);
+      await within(alpha).findByText(/the mock was asked to fail/);
+      expect(field).toHaveValue(MOCK_FAILS);
+      await user.clear(field);
     };
     await failing();
     // Once on screen: in the Block it failed in.
@@ -666,12 +669,13 @@ describe('a Session someone arranged', () => {
     expect(within(session).queryByRole('textbox', { name: 'Block name' })).not.toBeInTheDocument();
   });
 
-  it('keeps a Block’s controls in a row atop it, empty until the pointer is over it, where the pointer hovers', () => {
+  it('keeps the names in a split visible and reveals their controls on hover and focus', () => {
     const session = open();
     const alpha = within(session).getByRole('group', { name: 'Block, Bring Alpha back' });
     const rail = alpha.querySelector('[data-slot="block-rail"]') as HTMLElement;
-    // Two pills in a row of their own, seen while the pointer is over the row.
-    expect(rail).toHaveClass('h-10', 'opacity-0', 'hover:opacity-100');
+    expect(rail).not.toHaveClass('opacity-0');
+    expect(rail.querySelector('[data-slot="block-title"]')).toHaveTextContent('Bring Alpha back');
+    expect(rail.querySelector('[data-slot="block-actions"]')).toHaveClass('opacity-0', 'group-hover/rail:opacity-100', 'group-focus-within/rail:opacity-100');
     expect(rail).toHaveClass('cursor-grab');
     expect(within(alpha).queryByRole('button', { name: 'Bring Alpha back controls' })).not.toBeInTheDocument();
   });
@@ -777,13 +781,13 @@ describe('a Session someone arranged', () => {
     const session = open();
     const tabs = within(session).getByRole('tablist', { name: 'Tabs' });
     await user.dblClick(within(tabs).getByRole('tab', { name: 'Update the Host protocol spec' }));
-    const name = within(tabs).getByRole('textbox', { name: 'Tab name' });
+    const name = within(session).getByRole('textbox', { name: 'Tab name' });
     await user.type(name, 'Work{Enter}');
     expect(await within(tabs).findByRole('tab', { name: 'Work' })).toBeInTheDocument();
-    expect(within(tabs).queryByRole('textbox')).not.toBeInTheDocument();
+    expect(within(session).queryByRole('textbox', { name: 'Tab name' })).not.toBeInTheDocument();
     // Escape leaves the name as it was.
     await user.dblClick(within(tabs).getByRole('tab', { name: 'Work' }));
-    await user.type(within(tabs).getByRole('textbox', { name: 'Tab name' }), 'Scratch{Escape}');
+    await user.type(within(session).getByRole('textbox', { name: 'Tab name' }), 'Scratch{Escape}');
     expect(within(tabs).getByRole('tab', { name: 'Work' })).toBeInTheDocument();
 
     // A new tab is made by its first Block: + asks for one, and put away it makes nothing.
@@ -802,12 +806,12 @@ describe('a Session someone arranged', () => {
     await waitFor(() => expect(within(tabs).getAllByRole('tab').map((tab) => tab.getAttribute('aria-label'))).toEqual(['Work', 'Notes']));
 
     // One with Blocks asks, saying what closing it does.
-    await user.click(within(tabs).getByRole('button', { name: 'Close tab Notes' }));
+    await user.click(within(session).getByRole('button', { name: 'Close tab Notes' }));
     const confirm = await screen.findByRole('alertdialog', { name: 'Close Notes?' });
     expect(confirm).toHaveTextContent('takes its Block out of the layout');
     await user.click(within(confirm).getByRole('button', { name: 'Keep it open' }));
     expect(within(tabs).getByRole('tab', { name: 'Notes' })).toBeInTheDocument();
-    await user.click(within(tabs).getByRole('button', { name: 'Close tab Work' }));
+    await user.click(within(session).getByRole('button', { name: 'Close tab Work' }));
     const closing = await screen.findByRole('alertdialog', { name: 'Close Work?' });
     expect(closing).toHaveTextContent('closes its 3 threads and ends its 2 terminals, and something in it is still running');
     await user.click(within(closing).getByRole('button', { name: 'Close tab' }));
@@ -845,7 +849,7 @@ describe('commands', () => {
     // The page hears a hardware keyboard's command keys: Ctrl here, ⌘ on Apple's devices.
     fireEvent.keyDown(window, { code: 'KeyK', ctrlKey: true });
     const palette = await screen.findByRole('dialog', { name: 'Commands' });
-    await user.type(within(palette).getByRole('combobox', { name: 'Find a command' }), 'new tab');
+    await user.type(within(palette).getByRole('combobox', { name: 'Search work and commands' }), 'new tab');
     // A menu's own commands first, in the table's order; Return runs the one picked.
     expect(within(palette).getAllByRole('option').map((option) => option.textContent)).toEqual(['TabNew TabCtrl+T', 'BlockMove to a New Tab']);
     await user.keyboard('{Enter}');
@@ -1128,7 +1132,7 @@ describe('New Session (WVE-220)', () => {
     act(() => { runCommand('session.new'); });
     await user.click(within(screen.getByRole('dialog', { name: 'New Session' })).getByRole('option', { name: 'Other directory…' }));
     const form = screen.getByRole('form', { name: 'New Session' });
-    expect(within(form).getByRole('button', { name: 'Project' })).toHaveTextContent('None: another directory');
+    expect(within(form).getByRole('button', { name: 'Project' })).toHaveTextContent('Other directory');
     await user.selectOptions(within(form).getByLabelText('Host'), 'build');
     // A Host without terminals offers none.
     expect(within(within(form).getByLabelText('Start with')).queryByRole('option', { name: 'Terminal' })).not.toBeInTheDocument();

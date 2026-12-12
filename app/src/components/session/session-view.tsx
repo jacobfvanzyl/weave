@@ -12,6 +12,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedTerminal, threadKey } from '@/app/app-controller';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
+import { useWorkspace } from '@/app/workspace';
+import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
 import { useCommand } from '@/app/commands';
 import { BotHeading } from '@/components/bots/bot-heading';
 import { type BlockContext, blockType } from '@/components/session/blocks';
@@ -41,6 +43,7 @@ import {
   FLOATING_FRAME,
   type Side,
   type Target,
+  balanceTab,
   blockBeside,
   findBlock,
   frameBlock,
@@ -162,6 +165,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const shownKeys = shown.flatMap((block) => keyOf(block) ?? []);
   const frontKey = keyOf(focused);
+  const { pins, togglePin } = useWorkspace();
+  const threadPin = frontKey ? `thread:${frontKey}` : undefined;
+  useCommand('thread.pin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && !pins.has(threadPin));
+  useCommand('thread.unpin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && pins.has(threadPin));
   useEffect(() => {
     actions.showThreads?.(shownKeys, frontKey);
   }, [shownKeys.join('\n'), frontKey]);
@@ -263,7 +270,15 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const icon = (block: SessionBlock) => blockType(block.type).icon;
   const mark = (block: SessionBlock) => blockType(block.type).mark?.(block, { controller, session }) ?? null;
   // The Bot's thread isn't deleted from its Block: it's the Bot's.
-  const menu = (block: SessionBlock) => (blockType(block.type).actions?.(block, context(block)) ?? []).filter((item) => !(isLocked(block) && item.destructive));
+  const menu = (block: SessionBlock) => {
+    const items = (blockType(block.type).actions?.(block, context(block)) ?? []).filter((item) => !(isLocked(block) && item.destructive));
+    const key = keyOf(block);
+    if (!bot && key) {
+      const pin = `thread:${key}`;
+      items.unshift({ title: pins.has(pin) ? 'Unpin from Home' : 'Pin to Home', run: () => togglePin(pin) });
+    }
+    return items;
+  };
   const rename = (block: SessionBlock) => blockType(block.type).rename?.(block, { controller, session });
   const body = (block: SessionBlock) => {
     const { Body } = blockType(block.type);
@@ -488,6 +503,12 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const shiftTab = (by: number) => reorderTab(tab.id, (tabs) => tabs.findIndex(({ id }) => id === tab.id) + by);
   const tabDrag = useTabDrag(layout.tabs.map(({ id }) => id), (id, index) => reorderTab(id, () => index), !bot && !phone);
+  useNumberedTabs(bot ? [] : layout.tabs, (id) => changeView((current) => showTab(current, id)));
+  useEffect(() => {
+    if (tabDrag.dragging) return;
+    tabDrag.rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [tab.id, tabAt, tabDrag.dragging]);
+
   // A new tab is made by its first Block (WVE-228): New Block, aimed at one, and nothing if it's
   // put away. From a tab with nothing in it, that tab is the one to fill.
   const openTab = (anchor = tabButton()) => setAdding({ target: tabBlocks(tab).length === 0 ? { tab: tab.id } : { newTab: newTab(), after: tab.id }, anchor });
@@ -550,6 +571,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   useCommand('block.add', () => setAdding({ target: here(), anchor: overFocused() }));
   useCommand('tab.new', () => openTab(), !bot);
   useCommand('tab.rename', () => setRenaming(tab.id), !bot);
+  useCommand('tab.balance', () => update((current) => balanceTab(current, tab.id)), !phone && !!tab.root && tab.root.kind !== 'block');
   useCommand('tab.close', () => closeTab(tab), !bot);
   useCommand('tab.moveLeft', () => shiftTab(-1), !bot && tabAt > 0);
   useCommand('tab.moveRight', () => shiftTab(1), !bot && tabAt >= 0 && tabAt < layout.tabs.length - 1);
@@ -568,10 +590,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
   useCommand('block.focusDown', () => focusBeside('down'), docked && !phone);
   useCommand('block.next', () => stepBlock(1), Boolean(focused));
   useCommand('block.previous', () => stepBlock(-1), Boolean(focused));
-  useCommand('composer.focus', () => {
-    if (focused) document.querySelector<HTMLTextAreaElement>(`[data-block-id="${focused.id}"] textarea`)?.focus();
-  }, Boolean(focused && threadOf(focused)));
-
   // New Block shows as a button only here, in an empty tab: elsewhere a Block's split icons,
   // the keys, the menu bar and the palette open it.
   const empty = (
@@ -604,12 +622,21 @@ export function SessionView({ controller, session, members, leading, phone = fal
       </span>
     );
   };
-  // On the iPhone the pill holds the tab in front alone, as wide as the rail. Tapping it lists the
+  const inTab = tabBlocks(tab).length;
+  // When the Block rail below already names the focused thread, identify the tab by
+  // the Session instead. The picker still lists each tab's contents by name.
+  const phoneTitle = !tab.title && inTab > 1 ? `${sessionName} · ${inTab} Blocks` : tabName(tab);
+  const single = phone && !bot && inTab === 1 && focused;
+  const phoneActions = single && (
+    <BlockRail block={single} among={[single]} focusedId={single.id} actions={blockActions}
+      title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={1} marksFocus={false} inline />
+  );
+  // On the iPhone the picker holds the tab in front alone, as wide as the rail. Tapping it lists the
   // tabs to pick from, where there's more than one, and renames it, which a double click does elsewhere.
   const phoneTabRail = (
     <>
-      <div data-slot='tab-picker' className='flex h-9 min-w-0 flex-1 items-stretch rounded-full bg-muted/50 p-1'>
-        <div className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-foreground/10 bg-muted pr-0.5 pl-1 text-xs text-foreground', !tabIcon(tab) && 'pl-3')}>
+      <div data-slot='tab-picker' className='flex h-10 min-w-0 flex-1 items-stretch'>
+        <div className='flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground'>
           {renaming === tab.id
             ? (
               <>
@@ -620,11 +647,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
             )
             : (
               <DropdownMenu>
-                <DropdownMenuTrigger render={<button type='button' aria-label={`Tab ${tabName(tab)}, ${layout.tabs.indexOf(tab) + 1} of ${layout.tabs.length}`}
-                  className='flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-full text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50' />}>
-                  {tabMark(tab)}
-                  <span className='min-w-0 flex-1 truncate'>{tabName(tab)}</span>
-                  {layout.tabs.length > 1 && <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className='size-3.5 shrink-0 text-muted-foreground' />}
+                <DropdownMenuTrigger render={<button type='button' aria-label={`Tab ${phoneTitle}, ${layout.tabs.indexOf(tab) + 1} of ${layout.tabs.length}`}
+                  className='flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50' />}>
+                  {single ? mark(single) : tabMark(tab)}
+                  <span className='min-w-0 truncate'>{phoneTitle}</span>
+                  <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className='size-3.5 shrink-0 text-muted-foreground' />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align='start' className='w-(--anchor-width) min-w-56'>
                   {layout.tabs.map((listed) => (
@@ -644,68 +671,79 @@ export function SessionView({ controller, session, members, leading, phone = fal
                       <DropdownMenuItem disabled={tabAt >= layout.tabs.length - 1} onClick={() => shiftTab(1)}>Move tab down</DropdownMenuItem>
                     </>
                   )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant='destructive' onClick={() => closeTab(tab)}>Close tab</DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-          <Button size='icon-xs' variant='ghost' aria-label={`Close tab ${tabName(tab)}`} title='Close tab' className='shrink-0 rounded-full opacity-60 hover:opacity-100'
-            onClick={() => closeTab(tab)}>
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-          </Button>
         </div>
       </div>
+      {phoneActions}
       <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' className='shrink-0' onClick={(event) => openTab({ element: event.currentTarget })}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
       </Button>
     </>
   );
+  // Controls share a grid cell with their tab. They stay outside the tablist so a screen
+  // reader encounters exactly one selectable item per tab and a separate close action.
+  const orderedTabs = tabDrag.order.flatMap((id) => layout.tabs.find((candidate) => candidate.id === id) ?? []);
   const tabRail = (
     <>
-      <div ref={tabDrag.rail} role='tablist' aria-label='Tabs'
-        className='flex h-9 min-w-0 items-stretch gap-1 overflow-x-auto rounded-full bg-muted/50 p-1 [scrollbar-width:none]'>
-        {/* In the layout's order, or while a tab is dragged along the rail, with it where it would drop (WVE-232). */}
-        {tabDrag.order.flatMap((id) => layout.tabs.find((candidate) => candidate.id === id) ?? []).map((listed) => {
-          const selected = listed.id === tab.id;
-          const name = tabName(listed);
-          const show = () => changeView((current) => showTab(current, listed.id));
-          const first = (listed.id === tab.id ? focused : undefined) ?? tabBlocks(listed)[0];
-          const icon = first ? blockType(first.type).icon : undefined;
-          return (
-            <div key={listed.id} role='tab' tabIndex={0} aria-selected={selected} aria-label={name} data-tab-drop={listed.id} title={name}
-              {...tabDrag.tabProps(listed.id)}
-              className={cn(
-                'flex max-w-56 min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-full border border-transparent pr-0.5 pl-1 text-xs text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50',
-                !icon && 'pl-3',
-                selected && 'border-foreground/10 bg-muted text-foreground',
-                tabDrag.dragging === listed.id && 'relative z-10 border-foreground/20 bg-muted text-foreground shadow-md',
-              )}
-              onClick={show}
-              onDoubleClick={() => setRenaming(listed.id)}
-              onKeyDown={(event) => {
-                if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
-                event.preventDefault();
-                show();
-              }}>
-              {icon && (
-                <span aria-hidden='true' className='grid size-5 shrink-0 place-items-center rounded-md border border-foreground/10 bg-background text-foreground/80'>
-                  <HugeiconsIcon icon={icon} strokeWidth={2} className='size-3' />
-                </span>
-              )}
-              {renaming === listed.id
-                ? (
-                  <NameInput label='Tab name' name={listed.title ?? ''} placeholder={tabName({ ...listed, title: undefined })}
-                    onKeep={(next) => update((current) => renameTab(current, listed.id, next))} onDone={() => setRenaming(undefined)} />
-                )
-                : <span className='truncate'>{name}</span>}
-              <Button size='icon-xs' variant='ghost' aria-label={`Close tab ${name}`} title='Close tab' className='shrink-0 rounded-full opacity-60 hover:opacity-100'
-                onClick={(event) => {
-                  event.stopPropagation();
-                  closeTab(listed);
+      <div ref={tabDrag.rail} className='group/rail grid h-9 min-w-0 auto-cols-max grid-flow-col items-stretch gap-1 overflow-x-auto px-0.5 [scrollbar-width:none]'>
+        <div role='tablist' aria-label='Tabs' className='contents'>
+          {orderedTabs.map((listed, index) => {
+            const selected = listed.id === tab.id;
+            const name = tabName(listed);
+            const first = (selected ? focused : undefined) ?? tabBlocks(listed)[0];
+            const icon = first ? blockType(first.type).icon : undefined;
+            return (
+              <div key={listed.id} role='tab' tabIndex={selected ? 0 : -1} aria-selected={selected} aria-label={name}
+                data-tab-drop={listed.id} title={name} style={{ gridColumn: index + 1, gridRow: 1 }}
+                {...tabDrag.tabProps(listed.id)}
+                className={cn(
+                  'flex max-w-72 min-w-0 cursor-default items-center gap-2 rounded-lg border border-transparent pr-9 pl-2.5 text-xs text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset pointer-coarse:pr-10',
+                  selected && 'border-border bg-chat-background font-medium text-foreground shadow-xs',
+                  tabDrag.dragging === listed.id && 'relative z-10 border-foreground/20 bg-muted text-foreground shadow-md',
+                  renaming === listed.id && 'w-48',
+                )}
+                onClick={() => changeView((current) => showTab(current, listed.id))}
+                onDoubleClick={() => setRenaming(listed.id)}
+                onKeyDown={(event) => {
+                  if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+                  if (event.key === 'Delete') {
+                    event.preventDefault();
+                    closeTab(listed);
+                    return;
+                  }
+                  const to = tabIndexFor(event.key, layout.tabs.indexOf(listed), layout.tabs.length);
+                  if (to === undefined) return;
+                  event.preventDefault();
+                  changeView((current) => showTab(current, layout.tabs[to].id));
+                  tabDrag.rail.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
                 }}>
+                {renaming !== listed.id && <>
+                  {icon && <HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden className='size-3.5 shrink-0 text-icon-muted' />}
+                  {first && <span aria-hidden className='contents'>{mark(first)}</span>}
+                  <span className='truncate'>{name}</span>
+                </>}
+              </div>
+            );
+          })}
+        </div>
+        {orderedTabs.map((listed, index) => (
+          renaming === listed.id
+            ? <div key={listed.id} className='relative self-center px-1.5' style={{ gridColumn: index + 1, gridRow: 1 }}>
+                <NameInput label='Tab name' name={listed.title ?? ''} placeholder={tabName({ ...listed, title: undefined })} className='w-full'
+                  onKeep={(next) => update((current) => renameTab(current, listed.id, next))} onDone={() => setRenaming(undefined)} />
+              </div>
+            : <Button key={listed.id} size='icon-xs' variant='ghost' aria-label={`Close tab ${tabName(listed)}`} title='Close tab'
+                tabIndex={listed.id === tab.id ? 0 : -1} style={{ gridColumn: index + 1, gridRow: 1 }}
+                className={cn('relative mr-1.5 place-self-center justify-self-end rounded-md hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100',
+                  listed.id === tab.id ? 'opacity-65' : 'opacity-0 group-hover/rail:opacity-60', tabDrag.dragging && 'invisible')}
+                onClick={() => closeTab(listed)}>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
               </Button>
-            </div>
-          );
-        })}
+        ))}
       </div>
       <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' data-tab-drop='new' className='shrink-0' onClick={(event) => openTab({ element: event.currentTarget })}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
@@ -713,7 +751,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
     </>
   );
   const swipe = useSwipe(stepBlock);
-  const inTab = tabBlocks(tab).length;
 
   return (
     <section aria-label={bot ? `Bot ${bot.name}` : `Session ${sessionName}`} data-slot='session-view' data-session={session.key} data-bot={bot?.id}
@@ -721,6 +758,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
       {/* No line under it but on the iPhone: Blocks have edges of their own. */}
       <ThreadHeader leading={leading} divided={phone}>
         {bot ? <BotHeading bot={bot} unread={model.unread} onOpen={onOpenBot} /> : phone ? phoneTabRail : tabRail}
+        {!phone && <SessionTools />}
       </ThreadHeader>
       {bot?.startingThread && (
         <p role='status' data-slot='bot-starting' className='shrink-0 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground'>
@@ -740,7 +778,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
       {phone
         ? (
           <>
-            {focused && (
+            {focused && !single && (
               // One Block at a time: the tab's Blocks by name, and the one in front's menu and close.
               <div {...swipe}>
                 <BlockRail block={focused} among={tabBlocks(tab)} focusedId={focused.id} locked={locked?.id}

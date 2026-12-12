@@ -1,0 +1,128 @@
+import { useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Add01Icon, ArrowRight02Icon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
+import type { AppModel } from '@/app/app-controller';
+import { keysLabel, runCommand } from '@/app/commands';
+import { useWorkspace } from '@/app/workspace';
+import { SetupCommand } from '@/components/setup-command';
+import { Button } from '@/components/ui/button';
+import { Spinner } from '@/components/ui/spinner';
+import { WorkRow } from '@/components/work-row';
+import { recentWork, type Destination } from '@/session/work-index';
+import icon from '../../assets/app-icon.svg';
+
+/** On a phone the workspace list takes the place of Home. Both can set up the first Host. */
+export function FirstHost() {
+  return (
+    <section className='mx-2.5 grid max-w-lg min-w-0 gap-3 py-4'>
+      <h2 className='text-lg font-medium'>No Hosts yet</h2>
+      <p className='text-sm/relaxed text-muted-foreground'>
+        No Host has joined the Dispatcher. Run this on the computer running the Dispatcher or another computer paired with it.
+      </p>
+      <SetupCommand command='weave hosts add' />
+      <p className='text-sm/relaxed text-muted-foreground'>Once the Host connects, you can start a Session in any directory on that computer.</p>
+      <Button variant='secondary' size='lg' className='mt-1 w-fit pointer-coarse:h-11' onClick={() => runCommand('connections.open')}>
+        <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={1.75} />Open Connections
+      </Button>
+    </section>
+  );
+}
+
+function Offline({ model }: { model: AppModel }) {
+  const dispatcher = model.dispatcher;
+  const away = dispatcher && dispatcher.status !== 'connected';
+  const lost = dispatcher?.status === 'reconnecting';
+  return (
+    <section className='mx-2.5 grid max-w-lg min-w-0 gap-3 py-4'>
+      <h3 className='text-lg font-medium'>{away ? 'Check your Dispatcher' : 'Your Hosts are offline'}</h3>
+      {lost ? (
+        <>
+          <p className='text-sm/relaxed wrap-anywhere text-muted-foreground'>Weave is trying to reconnect. To check the Dispatcher, run this on {dispatcher.name}.</p>
+          <SetupCommand command='weave dispatcher status' />
+        </>
+      ) : away ? (
+        <p className='text-sm/relaxed text-muted-foreground'>Open Connections for details and pairing options.</p>
+      ) : (
+        <>
+          <p className='text-sm/relaxed text-muted-foreground'>Weave will reconnect automatically. To check a Host, run this on that computer.</p>
+          <SetupCommand command='weave daemon status' />
+        </>
+      )}
+      <Button variant='secondary' size='lg' className='mt-1 w-fit pointer-coarse:h-11' onClick={() => runCommand('connections.open')}>
+        <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={1.75} />Open Connections
+      </Button>
+    </section>
+  );
+}
+
+function WorkGroup({ title, items, action }: { title: string; items: Destination[]; action?: React.ReactNode }) {
+  if (!items.length) return null;
+  return (
+    <section aria-label={title}>
+      <div className='mx-2.5 mb-1 flex min-h-8 items-center gap-2 border-b pb-1.5'>
+        <h3 className='text-xs font-semibold text-muted-foreground'>{title}</h3>
+        <span className='text-xs text-icon-muted tabular-nums'>{items.length}</span>
+        {action}
+      </div>
+      <ul>{items.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
+    </section>
+  );
+}
+
+/** A place to come back to. Everything here comes from the same live listings as the sidebar. */
+export function Home({ model }: { model: AppModel }) {
+  const { work, waiting, pinned, pins } = useWorkspace();
+  const [all, setAll] = useState(false);
+  const connected = model.hosts.filter(({ status }) => status === 'connected');
+  const connecting = model.starting || (!connected.length && (model.dispatcher?.status === 'connecting' || model.hosts.some(({ status }) => status === 'connecting')));
+  const recent = recentWork(work, pins);
+  const favorites = pinned.filter((item) => !item.request);
+  const empty = waiting.length + favorites.length + recent.length === 0;
+  const start = () => runCommand('session.new');
+  return (
+    <div data-slot='no-session' className='@container/home min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(2rem,env(safe-area-inset-bottom))]'>
+      <div className='mx-auto flex w-full max-w-2xl flex-col gap-6 pt-[clamp(0.5rem,5vh,4rem)] @xl/home:px-6'>
+        <div className='mx-2.5 flex items-center gap-3'>
+          <img src={icon} alt='' className='size-10 rounded-xl ring-1 ring-border' />
+          <h2 className='text-2xl font-semibold tracking-tight'>Weave</h2>
+          {connected.length > 0 && (
+            <Button size='lg' className='ml-auto h-9 gap-1.5 rounded-lg px-3' onClick={start} aria-label='Start a new Session'>
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />New Session
+            </Button>
+          )}
+        </div>
+        {connected.length > 0 && !empty && <Button variant='outline' title={keysLabel('Mod+K')} className='mx-2.5 h-11 min-w-0 justify-start gap-2.5 rounded-xl bg-card px-3.5 text-sm font-normal text-muted-foreground shadow-xs dark:bg-card'
+          onClick={() => runCommand('palette.open')}>
+          <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} className='size-4' />
+          <span className='truncate'>Search work and commands</span>
+          <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>
+        </Button>}
+        {connecting ? (
+          <div role='status' className='flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground'>
+            <Spinner />Connecting…
+          </div>
+        ) : connected.length === 0 ? (
+          model.hosts.length === 0 && model.dispatcher?.status === 'connected' ? <FirstHost /> : <Offline model={model} />
+        ) : empty ? (
+          <div className='mx-2.5 flex flex-col items-start gap-2 pt-3'>
+            <h3 className='font-medium'>Start your first Session</h3>
+            <p className='text-sm/relaxed text-muted-foreground'>Choose a directory on {connected.length === 1 ? connected[0].name : 'a connected Host'}, then open a thread or a terminal. You can return to it here.</p>
+            {model.canManageProjects && <Button variant='outline' size='lg' onClick={() => runCommand('project.add')}>Add a Project</Button>}
+          </div>
+        ) : (
+          <>
+            <WorkGroup title='Needs you' items={waiting} action={
+              <Button variant='ghost' className='ml-auto text-xs text-muted-foreground' onClick={() => runCommand('work.waiting')}>
+                Open next<HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.8} />
+              </Button>
+            } />
+            <WorkGroup title='Pinned' items={favorites} />
+            <WorkGroup title='Recent' items={all ? recent : recent.slice(0, 6)} action={recent.length > 6 &&
+              <Button variant='ghost' className='ml-auto text-muted-foreground' onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${recent.length}`}</Button>
+            } />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

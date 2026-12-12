@@ -1,9 +1,11 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { App } from './App';
+import { startAppearance } from './app/appearance';
 import './styles.css';
 
-document.documentElement.classList.add('dark');
+const stopAppearance = startAppearance();
+if (import.meta.hot) import.meta.hot.dispose(stopAppearance);
 
 // The app's shell says which device it runs on before the page loads; in a browser,
 // `?idiom=phone` stands in for it.

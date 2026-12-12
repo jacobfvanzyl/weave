@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { SessionBlock, SessionLayout, SessionNode, SessionTab } from '@/host/protocol';
 import {
   LAYOUT_VERSION,
+  balanceTab,
   blockBeside,
   blockRects,
   docked,
@@ -278,5 +279,22 @@ describe('tabs and splits', () => {
     expect(beside('c', 'left')).toBe('a');
     expect(beside('a', 'left')).toBeUndefined();
     expect(beside('gone', 'left')).toBeUndefined();
+  });
+});
+
+describe('balancing splits', () => {
+  it('equalizes nested splits in one tab without disturbing other Blocks', () => {
+    const initial = layout(
+      { id: 'work', root: row(leaf('a'), column(leaf('b'), leaf('c'))), floating: [{ block: block('f'), frame: FRAME }] },
+      { id: 'other', root: row(leaf('x'), leaf('y')) },
+    );
+    const outer = resizeSplit(initial, 'work', [], [3, 7]);
+    const inner = resizeSplit(outer, 'work', [1], [8, 2]);
+    const moved = resizeSplit(inner, 'other', [], [1, 4]);
+    const balanced = balanceTab(moved, 'work');
+    expect(balanced.tabs[0]).toEqual(initial.tabs[0]);
+    expect(balanced.tabs[1]).toBe(moved.tabs[1]);
+    expect(balanceTab(moved, 'gone')).toBe(moved);
+    expect(shapes(balanced)).toBe(shapes(moved));
   });
 });
