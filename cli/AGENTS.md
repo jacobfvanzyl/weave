@@ -30,6 +30,11 @@ anything: `weave pair` and `weave devices`, which paired devices with the Host u
 taking them, are the Dispatcher's (WVE-197). `main.rs`'s
 `commands_answer_to_their_earlier_names` keeps them parsing; a rename adds one there.
 
+`weave screens` and `weave screens permissions` report the local Host's Screen Recording and
+Accessibility status (WVE-276). They use the local control socket, never a carried connection.
+Only `weave screens permissions --request` asks macOS for access. Running the helper separately
+would see the terminal's permissions and could interrupt the Host's streams.
+
 Clients name agents by id, so `-- <command>` works only with `--no-daemon` (the in-process
 Host is given it as agent `command`); for the shared Host, define the agent under
 `[agents.<id>]`, as `[agents.fake] command = "…/weave-fake-agent"`. Likewise `--no-fs` and

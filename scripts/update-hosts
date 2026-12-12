@@ -2,6 +2,12 @@
 # Rebuild weave in release and restart its Host: on this computer, then on others over SSH.
 #
 #   scripts/update-hosts [--now] [--here | --hosts-only] [HOST...]
+#   scripts/update-hosts --here-only --screens [--now]
+#
+# --screens adds the optional weave-screen helper on this Mac. Once installed, it updates
+# with the Host. WEAVE_SIGNING_IDENTITY selects an Apple signing identity. By default we
+# reuse the installed helper's Apple Development identity if it has one. No prompts for
+# Screen Recording or Accessibility are made here.
 #
 # Without HOSTs, this computer and then the hosts in $WEAVE_HOSTS (separated by spaces). Named
 # HOSTs are the only ones updated, this computer only with --here; --hosts-only leaves this
@@ -23,6 +29,7 @@
 
 set -euo pipefail
 
+screens=""
 now=""
 mode=all # all, hosts (--hosts-only) or here (--here-only)
 also_here=""
@@ -31,6 +38,7 @@ hosts=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --now) now="--now" ;;
+    --screens) screens=1 ;;
     --here) also_here=1 ;;
     --hosts-only) mode=hosts ;;
     --here-only) mode=here ;;
@@ -46,6 +54,11 @@ if [ "$mode" = all ] && [ ${#hosts[@]} -gt 0 ] && [ -z "$also_here" ]; then
   mode=hosts
 elif [ "$mode" != here ] && [ ${#hosts[@]} -eq 0 ] && [ -n "${WEAVE_HOSTS:-}" ]; then
   read -r -a hosts <<<"$WEAVE_HOSTS"
+fi
+
+if [ -n "$screens" ] && { [ "$mode" != here ] || [ "$(uname -s)" != Darwin ] || [ ${#hosts[@]} -ne 0 ]; }; then
+  echo "update-hosts: use --here-only --screens on the Mac that will share windows" >&2
+  exit 2
 fi
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -75,9 +88,38 @@ update_here() {
   (cd "$repo" && CARGO_TARGET_DIR="$target" cargo build --release -p weave-cli -p weave-holder)
 
   local installed="$HOME/.local/bin/weave"
+  local helper="$HOME/.local/bin/weave-screen"
   local name
-  for name in weave weave-holder; do
+  local names=(weave weave-holder)
+  local screen_build="${WEAVE_SCREEN_BUILD_DIR:-$target/screen}"
+  local identity=""
+  if [ "$(uname -s)" = Darwin ] && { [ -n "$screens" ] || [ -x "$helper" ]; }; then
+    step "Building weave-screen (release) on $where"
+    swift build --package-path "$repo/screen" --scratch-path "$screen_build" -c release -j "${CARGO_BUILD_JOBS:-2}"
+    names+=(weave-screen)
+    identity="${WEAVE_SIGNING_IDENTITY:-}"
+    if [ -z "$identity" ] && [ -x "$helper" ]; then
+      identity=$(codesign -dv --verbose=4 "$helper" 2>&1 | sed -n 's/^Authority=\(Apple Development: .*\)$/\1/p' || true)
+    fi
+    # Sign the two new files before installing either. A signing failure leaves both
+    # previously installed executables intact. Ad hoc is useful on a development Mac.
+    if [ -n "$identity" ]; then
+      mkdir -p "$screen_build/signed"
+      for name in weave weave-screen; do
+        local source="$target/release/weave"
+        if [ "$name" = weave-screen ]; then source="$screen_build/release/weave-screen"; fi
+        install -m 755 "$source" "$screen_build/signed/$name"
+        codesign --force --sign "$identity" --identifier "com.veezee.weave.$name" "$screen_build/signed/$name"
+        codesign --verify --strict "$screen_build/signed/$name"
+      done
+    fi
+    mkdir -p "$HOME/.local/share/weave-screen"
+    install -m 644 "$repo/screen/NOTICE" "$repo/screen/LICENSE-APACHE-2.0" "$HOME/.local/share/weave-screen/"
+  fi
+  for name in "${names[@]}"; do
     local from="$target/release/$name"
+    if [ "$name" = weave-screen ]; then from="$screen_build/release/$name"; fi
+    if [ -n "$identity" ] && [ "$name" != weave-holder ]; then from="$screen_build/signed/$name"; fi
     local to
     to="$(dirname "$installed")/$name"
     # A link into the build is replaced too; renaming over it leaves the build alone, and the

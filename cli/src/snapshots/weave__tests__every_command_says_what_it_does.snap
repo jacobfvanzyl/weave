@@ -21,6 +21,7 @@ Commands:
   pair         Pair one of your devices, or another computer, with the Dispatcher, through which it reaches your Hosts. Run it where the Dispatcher runs
   devices      Devices paired with the Dispatcher: list them, or revoke one
   terminals    The weave Host's terminals: show one here, as the TUI does in a Rex pane
+  screens      Check screen sharing on this Mac, or request access for its Host
   worktrees    Git worktrees: what worktrunk asks the weave Host before it removes one
   daemon       Manage the weave Host, which runs agents so their threads outlive the TUI
   dispatcher   The Dispatcher, which starts work on your Hosts while you're away: run, start, stop or install it, or pair this computer with it where it runs on another
@@ -1583,6 +1584,37 @@ Arguments:
           The terminal's id, as `terminals/list` gives it
 
 Options:
+  -h, --help
+          Print help
+
+$ weave screens --help
+Check screen sharing on this Mac, or request access for its Host
+
+Usage: weave screens [OPTIONS] [COMMAND]
+
+Commands:
+  permissions  Show the local Host's screen permissions without requesting access (the default)
+  help         Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the Host's permission response as JSON
+
+  -h, --help
+          Print help
+
+$ weave screens permissions --help
+Show the local Host's screen permissions without requesting access (the default)
+
+Usage: weave screens permissions [OPTIONS]
+
+Options:
+      --request
+          Ask macOS for Screen Recording and Accessibility for this Mac's Host
+
+      --json
+          Print the Host's permission response as JSON
+
   -h, --help
           Print help
 

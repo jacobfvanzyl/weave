@@ -148,6 +148,8 @@ enum Command {
     /// The weave Host's terminals: show one here, as the TUI does in a Rex pane.
     #[command(name = "terminals", alias = "terminal")]
     Terminals(terminals::TerminalsArgs),
+    /// Check screen sharing on this Mac, or request access for its Host.
+    Screens(commands::screens::ScreensArgs),
     /// Git worktrees: what worktrunk asks the weave Host before it removes one.
     Worktrees(worktrees::WorktreesArgs),
     /// Manage the weave Host, which runs agents so their threads outlive the TUI.
@@ -234,6 +236,9 @@ async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Pair(args) => logged(devices::LOG, devices::pair(args)).await,
         Command::Devices(args) => logged(devices::LOG, devices::command(args)).await,
         Command::Terminals(args) => logged(terminals::LOG, terminals::command(args)).await,
+        Command::Screens(args) => {
+            logged(commands::screens::LOG, commands::screens::command(args)).await
+        }
         Command::Worktrees(args) => logged(worktrees::LOG, worktrees::command(args)).await,
         Command::Daemon(args) => logged(daemon::LOG, daemon::command(args)).await,
         Command::Dispatcher(args) => {

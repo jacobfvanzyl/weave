@@ -13,6 +13,7 @@ pub mod hosts;
 pub mod projects;
 pub mod run;
 pub mod schedules;
+pub mod screens;
 pub mod terminals;
 pub mod threads;
 pub mod worktrees;
