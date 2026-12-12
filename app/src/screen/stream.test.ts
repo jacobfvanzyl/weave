@@ -62,6 +62,23 @@ describe('a screen stream', () => {
     expect(host.said().slice(1)).toEqual([{ pointer: { action: 'down', x: 0.5, y: 0.25, clicks: 1 } }, { text: { text: 'hi' } }]);
   });
 
+  it('uses the latest size and scale when a device rotates before the connection opens', () => {
+    const { host, connect } = screenSocket();
+    const stream = openScreenStream({
+      url: 'u', ticket: 't', size: { width: 1440, height: 1000 }, scale: 2, codecs: ['h264'], ownDisplay: true,
+    }, recorded().events, connect);
+    stream.resize({ width: 1060, height: 1440 }, 2);
+    stream.resize({ width: 560, height: 790 }, 1);
+    stream.send({ text: { text: 'never buffer input' } });
+    expect(host.said()).toEqual([]);
+    host.open();
+    expect(host.said()).toEqual([{
+      ticket: 't', size: { width: 560, height: 790 }, scale: 1, codecs: ['h264'], ownDisplay: true,
+    }]);
+    stream.resize({ width: 560, height: 900 }, 1);
+    expect(host.said()[1]).toEqual({ resize: { width: 560, height: 900, scale: 1 } });
+  });
+
   it('asks for a keyframe and tells the Block’s new size', () => {
     const { host, connect } = screenSocket();
     const stream = openScreenStream({ url: 'u', ticket: 't', size: { width: 1, height: 1 }, codecs: [] }, recorded().events, connect);

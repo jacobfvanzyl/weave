@@ -68,6 +68,10 @@ export function openScreenStream(
   let socket: StreamSocket | undefined;
   let closed = false;
   let opened = false;
+  // The Block can rotate or move to another display while the socket connects.
+  // Only its dimensions survive that wait. Input must never be replayed.
+  let initialSize = options.size;
+  let initialScale = options.scale;
   let end: ScreenEnd | undefined;
 
   const detach = () => {
@@ -141,10 +145,10 @@ export function openScreenStream(
   socket.binaryType = 'arraybuffer';
   socket.onopen = () => say({
     ticket: options.ticket,
-    size: options.size,
+    size: initialSize,
     ...(options.codecs.length > 0 ? { codecs: options.codecs } : {}),
     ...(options.ownDisplay ? { ownDisplay: true } : {}),
-    ...(options.scale !== undefined ? { scale: options.scale } : {}),
+    ...(initialScale !== undefined ? { scale: initialScale } : {}),
     ...(options.surfaces ? { surfaces: true } : {}),
   });
   socket.onmessage = ({ data }) => {
@@ -157,7 +161,14 @@ export function openScreenStream(
   socket.onerror = () => finish({ code: 0, reason: "Couldn't reach the window's stream." });
 
   return {
-    resize: (size, scale) => say({ resize: { ...size, ...(scale !== undefined ? { scale } : {}) } }),
+    resize(size, scale) {
+      if (socket?.readyState === 0) {
+        initialSize = size;
+        initialScale = scale ?? initialScale;
+      } else if (!closed && !end) {
+        say({ resize: { ...size, ...(scale !== undefined ? { scale } : {}) } });
+      }
+    },
     keyframe: () => say({ keyframe: {} }),
     send: (message) => { if (opened && !closed && !end) say(message); },
     close() {

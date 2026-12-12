@@ -293,6 +293,11 @@ describe('a window on a display of its own (WVE-236)', () => {
     const terminal = within(session).getByRole('group', { name: 'Block, Terminal — zsh' });
     await user.click(within(terminal).getByRole('button', { name: 'View window' }));
     const note = await within(terminal).findByText(/weave may not move windows/);
+    // Notices must be above the picture, outside its input surface and its intrinsic size.
+    const overlay = note.closest('[data-screen-over]');
+    expect(overlay).toHaveClass('absolute');
+    expect(overlay?.closest('[data-slot=screen]')).toBeNull();
+    expect(overlay?.parentElement?.querySelector('[data-slot=screen]')).toBeTruthy();
     expect(within(terminal).queryByRole('img', { name: /display of its own/ })).not.toBeInTheDocument();
     await user.click(within(note.closest('[role=status]') as HTMLElement).getByRole('button', { name: 'Dismiss' }));
     expect(within(terminal).queryByText(/weave may not move windows/)).not.toBeInTheDocument();

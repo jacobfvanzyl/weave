@@ -205,7 +205,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
         event.stopPropagation();
         leave();
       }}>
-      <div className='flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b px-1.5 py-1 text-xs pointer-coarse:[&_button]:min-h-9 @max-[18rem]/screen:gap-0 pointer-coarse:[&_button]:min-w-9' role='group' aria-label='Screen controls'>
+      <div className='flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain border-b px-1.5 py-1 text-xs [scrollbar-width:none] pointer-coarse:[&_button]:min-h-9 @max-[18rem]/screen:gap-0 pointer-coarse:[&_button]:min-w-9' role='group' aria-label='Screen controls'>
         <span className='mr-auto flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 text-muted-foreground' title={title || hostName}>
           <span className={cn('size-1.5 shrink-0 rounded-full', inputOn ? 'bg-warning' : live ? 'bg-green' : 'bg-muted-foreground/60')} />
           <span className='truncate @max-[18rem]/screen:sr-only' role='status'>
@@ -271,29 +271,34 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           <HugeiconsIcon icon={PowerIcon} strokeWidth={1.8} />
         </Button>
       </div>
-      {live && note && note !== dismissed && (
-        <div data-slot='screen-note' role='status' className='flex shrink-0 items-center gap-1.5 border-b bg-muted/40 py-1 pr-1 pl-3 text-xs text-muted-foreground'>
-          <span className='min-w-0 flex-1 wrap-anywhere'>{note}</span>
-          <Button size='icon-xs' variant='ghost' aria-label='Dismiss' onClick={() => setDismissed(note)}>
-            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
-          </Button>
-        </div>
-      )}
       {typing && inputOn && <ScreenKeyboard send={send} ready={keyboardReady} close={() => {
         setTyping(false);
         box.current?.focus({ preventScroll: true });
       }} />}
-      <div ref={box} data-slot='screen' role={inputOn ? 'application' : 'group'} aria-label={desktop ? 'Virtual Desktop' : `Window ${windowName(source)}`}
-        tabIndex={inputOn ? 0 : undefined} data-focused={focused || undefined}
-        className={cn('relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black/90 outline-none', inputOn && 'touch-none select-none ring-2 ring-warning ring-inset')}>
-        <canvas ref={canvas} data-slot='screen-canvas' aria-hidden
-          className={cn('absolute', (state.kind !== 'showing' || !placed || local) && 'invisible')}
-          style={placed ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height } : undefined} />
-        {over}
-        {measured && state.kind === 'showing' && (
-          <p data-slot='screen-measured' data-screen-over className='absolute right-1 bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-xs text-white'>
-            {describeMeasured(measured, describeDisplay(display))}
-          </p>
+      {/* Size the stream from this viewport alone. A status change during resize
+          must not itself resize the desktop or take the size from another viewer. */}
+      <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
+        <div ref={box} data-slot='screen' role={inputOn ? 'application' : 'group'} aria-label={desktop ? 'Virtual Desktop' : `Window ${windowName(source)}`}
+          tabIndex={inputOn ? 0 : undefined} data-focused={focused || undefined}
+          className={cn('relative min-h-0 min-w-0 flex-1 overflow-hidden bg-black/90 outline-none', inputOn && 'touch-none select-none ring-2 ring-warning ring-inset')}>
+          <canvas ref={canvas} data-slot='screen-canvas' aria-hidden
+            className={cn('absolute', (state.kind !== 'showing' || !placed || local) && 'invisible')}
+            style={placed ? { left: placed.left, top: placed.top, width: placed.width, height: placed.height } : undefined} />
+          {over}
+          {measured && state.kind === 'showing' && (
+            <p data-slot='screen-measured' data-screen-over className='absolute right-1 bottom-1 left-1 rounded bg-black/75 px-1.5 py-0.5 font-mono text-xs text-white'>
+              {describeMeasured(measured, describeDisplay(display))}
+            </p>
+          )}
+        </div>
+        {live && note && note !== dismissed && (
+          <div data-slot='screen-note' data-screen-over role='status'
+            className='absolute inset-x-1.5 top-1.5 mx-auto flex max-h-[50%] w-fit max-w-[calc(100%-0.75rem)] items-start gap-1 overflow-y-auto overscroll-contain rounded-lg border bg-popover py-1 pr-1 pl-2.5 text-xs/relaxed text-popover-foreground shadow-md'>
+            <span className='min-w-0 flex-1 py-0.5 wrap-anywhere'>{note}</span>
+            <Button size='icon-xs' variant='ghost' className='sticky top-0 pointer-coarse:size-9' aria-label='Dismiss' onClick={() => setDismissed(note)}>
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
+            </Button>
+          </div>
         )}
       </div>
       {picking && actions.listScreens && (
