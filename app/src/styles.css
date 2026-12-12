@@ -287,7 +287,7 @@
   background: linear-gradient(110deg, #fff 49%, #24242c 50%);
 }
 
-html[data-wide] [data-slot='chat-pane'] :is([data-slot='message-scroller-content'], [data-slot='composer']) { max-width: 100%; }
+html[data-wide] [data-slot='chat-pane'] :is([data-slot='message-scroller-content'], [data-slot='transcript-navigation'], [data-slot='composer']) { max-width: 100%; }
 html[data-large-text] :is([data-slot='message-response'], [data-slot='composer'] textarea) { @apply text-base/relaxed; }
 html[data-large-text] [data-streamdown='code-block-body'] { @apply text-sm/relaxed; }
 html[data-compact] [data-bot-state] {

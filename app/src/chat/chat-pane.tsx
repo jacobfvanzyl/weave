@@ -14,6 +14,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AiBrainIcon,
   AlertCircleIcon,
+  ArrowDownToLineIcon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
   Loading03Icon,
@@ -431,20 +432,28 @@ export function ChatPane({
               </MessageScrollerContent>
             </MessageScrollerViewport>
             {!readOnly && <QuoteSelection viewport={find.viewport} insertText={insertText} />}
-            <MessageScrollerButton />
             {find.current
               ? <FindTarget hit={find.current} viewport={find.viewport} />
               : <TurnEndHold model={model} running={running} />}
           </MessageScroller>
           {closeOutline && <ThreadOutline rows={rows} viewport={find.viewport} close={closeOutline}
             beforeJump={() => { if (find.bar) find.close(); }} />}
-          <RequestNavigation
-            threadId={model.threadId}
-            requests={requests}
-            rows={rows}
-            viewport={find.viewport}
-            finding={Boolean(find.bar)}
-          />
+          {/* A floating arrow can cover a form field or a selection in the last visible row. */}
+          <div data-slot="transcript-navigation"
+            className="@container mx-auto flex w-full max-w-4xl shrink-0 items-center justify-center gap-1 px-3 sm:px-5">
+            <RequestNavigation
+              threadId={model.threadId}
+              requests={requests}
+              rows={rows}
+              viewport={find.viewport}
+              finding={Boolean(find.bar)}
+            />
+            <MessageScrollerButton docked variant="ghost" size="sm" aria-label="Jump to latest message"
+              className="h-7 gap-1 rounded-full border-border/70 bg-background/60 px-2.5 text-muted-foreground pointer-coarse:h-10">
+              <HugeiconsIcon icon={ArrowDownToLineIcon} strokeWidth={2} />
+              Latest
+            </MessageScrollerButton>
+          </div>
         </MessageScrollerProvider>}
         {!readOnly && <Composer
           title={title}

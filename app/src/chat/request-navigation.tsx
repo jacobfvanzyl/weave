@@ -50,18 +50,18 @@ function JumpControls({ requests, rows, chosen, jump }: {
     return (
       <Button
         type="button" size="sm" variant="ghost"
-        className="gap-1 px-2 text-muted-foreground pointer-coarse:h-9"
+        className="gap-1 px-2 text-muted-foreground pointer-coarse:h-10 pointer-coarse:min-w-10"
         aria-label={label}
         title={label}
         onClick={() => jump(id)}
       >
         <HugeiconsIcon icon={up ? ArrowUp02Icon : ArrowDown02Icon} strokeWidth={2} />
-        {ids.length === 1 ? 'Show' : up ? 'Previous' : 'Next'}
+        <span className={before && after ? 'hidden @sm:inline' : undefined}>{up ? 'Previous' : 'Next'}</span>
       </Button>
     );
   };
   return (
-    <div role="group" aria-label="Pending requests" className="mx-auto w-full max-w-4xl shrink-0 px-3 sm:px-5">
+    <div role="group" aria-label="Pending requests" className="min-w-0 flex-1">
       <div className="flex min-h-8 items-center gap-1 border-t border-border/70 pt-0.5 text-xs">
         <span className="mx-1 size-1.5 shrink-0 rounded-full bg-warning" />
         <span className="min-w-0 flex-1 truncate font-medium text-warning">

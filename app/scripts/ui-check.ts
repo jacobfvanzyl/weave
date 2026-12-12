@@ -130,6 +130,27 @@ const flows: Record<string, Flow> = {
       await capture('quote');
     },
   },
+  navigation: {
+    mock: 'running',
+    async run({ page, role, button, capture }) {
+      await button(/^Jump to next request/).click();
+      await page.getByText('Request 2 of 4').waitFor();
+      const requests = role('group', 'Pending requests');
+      const latest = button('Jump to latest message');
+      await latest.waitFor();
+      const transcript = page.locator('[data-slot="message-scroller-viewport"]');
+      const [view, next, end] = await Promise.all([transcript.boundingBox(), requests.boundingBox(), latest.boundingBox()]);
+      assert(view && next && end && Math.min(next.y, end.y) >= view.y + view.height - 1, 'Navigation covers the request');
+      await capture('request');
+      await latest.click();
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-slot="message-scroller-viewport"]');
+        return el && el.scrollHeight - el.clientHeight - el.scrollTop < 8;
+      });
+      await latest.waitFor({ state: 'hidden' });
+      await button(/^Jump to previous request/).waitFor();
+    },
+  },
   bot: {
     mock: 'list',
     async run({ role, button, capture }) {
