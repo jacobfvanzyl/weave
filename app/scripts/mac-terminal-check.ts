@@ -7,7 +7,9 @@
 // clipboard and notify, floods it, and measures a key to its echo and to the frame that shows
 // it. Pictures of what the page drew, and the numbers, go to `--out`.
 //
-//   bun scripts/mac-terminal-check.ts [--out <dir>] [--app <binary>]
+//   bun scripts/mac-terminal-check.ts [--out <dir>] [--app <binary>] [--isolated]
+//   --isolated uses a disposable shell and test output without reading the process list or
+//   touching the system clipboard. It makes a fresh run directory under --out.
 //
 // Build first: `bun run tauri build --bundles app`, and the debug `weave`, fake agent and holder
 // (`(cd .. && cargo build -p weave-cli -p weave-fake-agent -p weave-holder)`). The app's window
@@ -26,7 +28,8 @@ const option = (name: string, fallback: string) => {
   const index = process.argv.indexOf(`--${name}`);
   return index === -1 ? fallback : process.argv[index + 1] ?? fallback;
 };
-const out = option('out', '/Volumes/External/Build/weave-mac-terminal-check');
+const output = option('out', '/Volumes/External/Build/weave-mac-terminal-check');
+const isolated = process.argv.includes('--isolated');
 const binary = option('app', resolve(root, 'src-tauri/target/release/bundle/macos/Weave.app/Contents/MacOS/weave-app'));
 
 if (!devHostHasTerminals()) throw new Error('Build the debug weave, fake agent and holder first.');
@@ -52,9 +55,12 @@ const sh = (args: string[], stdin?: string) => {
   return child.stdout.toString();
 };
 
-await rm(out, { recursive: true, force: true });
-await mkdir(out, { recursive: true });
+if (!isolated) await rm(output, { recursive: true, force: true });
+await mkdir(output, { recursive: true });
+const out = isolated ? await mkdtemp(join(output, 'run-')) : output;
 const state = await mkdtemp(join(tmpdir(), 'weave-mac-check-'));
+// The holder starts the chosen command through the login shell. Keep its zsh setup private too.
+if (isolated) Object.assign(process.env, { ZDOTDIR: state, HISTFILE: '/dev/null' });
 const host = await startDevHost();
 const local = await HostConnection.connect({
   connector: unixConnector(host.socket),
@@ -62,7 +68,10 @@ const local = await HostConnection.connect({
   credentials: { method: 'local' },
   onEvent: () => {},
 });
-const { terminal } = await local.request('terminals/new', { directory: host.cwd });
+const command = isolated
+  ? ['/usr/bin/env', '-i', `HOME=${host.cwd}`, 'HISTFILE=/dev/null', 'PATH=/usr/bin:/bin', 'TERM=xterm-256color', 'LANG=en_US.UTF-8', 'PS1=weave % ', '/bin/zsh', '-fi']
+  : undefined;
+const { terminal } = await local.request('terminals/new', { directory: host.cwd, command });
 const id = terminal.id;
 const screen = async () => (await local.request('terminals/format', { id, format: 'text', trim: true })).content;
 const listed = async () => (await local.request('terminals/list', { directory: host.cwd })).terminals.find((one) => one.id === id);
@@ -96,8 +105,8 @@ const ask = async <T>(request: string, name: string, ms = 30_000): Promise<T> =>
 const shot = (name: string) => ask<Shot>(`shot ${name}`, name);
 const type = (text: string) => ask(`type ${JSON.stringify(text)}`, 'typed');
 
-const summary: Record<string, unknown> = { at: new Date().toISOString(), binary };
-const clipboardBefore = sh(['pbpaste']);
+const summary: Record<string, unknown> = { at: new Date().toISOString(), binary, isolated };
+const clipboardBefore = isolated ? '' : sh(['pbpaste']);
 let wroteClipboard = false;
 try {
   const first = await until('the page to attach to the terminal', async () => {
@@ -123,7 +132,7 @@ try {
   check(shell.lines.some((line) => line === 'hi-42'), 'the page drew what the shell printed');
 
   // vim, on the alternate screen, with keys that aren't text.
-  await type('vim -u NONE\r');
+  await type(isolated ? 'vim -u NONE -i NONE -n\r' : 'vim -u NONE\r');
   await until('vim to start', async () => (await screen()).includes('~'));
   await type('ihello from vim\x1b');
   await until('vim to take the keys', async () => (await screen()).includes('hello from vim'));
@@ -132,16 +141,24 @@ try {
   await type(':q!\r');
   await until('vim to quit', async () => !(await screen()).includes('hello from vim'));
 
-  // htop, or top where there's none: colors, and a screen redrawn every second.
-  const monitor = Bun.which('htop') ? 'htop' : 'top';
-  await type(`${monitor}\r`);
-  // Whatever the shell calls by that name: a person's `top` may be another program.
-  await until(`${monitor} to draw`, async () => /cpu|pid/i.test(await screen()));
-  await Bun.sleep(1500);
-  const monitored = await shot(monitor);
-  check(monitored.lines.some((line) => /cpu|pid/i.test(line)), `the page drew ${monitor}`);
-  await type('q');
-  await Bun.sleep(1000);
+  if (isolated) {
+    // A small in-place progress display, with no real process names or arguments.
+    await type("for i in 1 2 3; do printf '\\r\\033[2K\\033[32mBuild %d/3\\033[0m' $i; sleep 0.1; done; echo\r");
+    await until('the final progress update', async () => (await screen()).includes('Build 3/3'));
+    const progress = await shot('progress');
+    check(progress.lines.includes('Build 3/3') && !progress.lines.includes('Build 1/3'), 'the final update replaced the previous one');
+  } else {
+    // htop, or top where there's none: colors, and a screen redrawn every second.
+    const monitor = Bun.which('htop') ? 'htop' : 'top';
+    await type(`${monitor}\r`);
+    // Whatever the shell calls by that name: a person's `top` may be another program.
+    await until(`${monitor} to draw`, async () => /cpu|pid/i.test(await screen()));
+    await Bun.sleep(1500);
+    const monitored = await shot(monitor);
+    check(monitored.lines.some((line) => /cpu|pid/i.test(line)), `the page drew ${monitor}`);
+    await type('q');
+    await Bun.sleep(1000);
+  }
   await type('clear\r');
 
   // The view narrower, as when the window's edge is dragged: the terminal follows this device.
@@ -153,18 +170,20 @@ try {
   await until('the terminal to take the wider size', async () => (await listed())?.size.cols === widened.fits.cols);
   check(widened.fits.cols === fits.cols, 'and the wider one again');
 
-  // A program writing to the clipboard (OSC 52), and notifying (OSC 9).
-  wroteClipboard = true;
-  await write("printf '\\033]52;c;%s\\a' \"$(printf weave-check-52 | base64)\"\r");
-  const copied = await until('the clipboard to have what the program wrote', () => sh(['pbpaste']) === 'weave-check-52', 10_000).catch(() => false);
-  check(copied === true, "a program's clipboard write (OSC 52) reached the Mac's clipboard");
+  // Keep the real clipboard entirely out of an isolated check. OSC 9 is a page event.
+  if (!isolated) {
+    wroteClipboard = true;
+    await write("printf '\\033]52;c;%s\\a' \"$(printf weave-check-52 | base64)\"\r");
+    const copied = await until('the clipboard to have what the program wrote', () => sh(['pbpaste']) === 'weave-check-52', 10_000).catch(() => false);
+    check(copied === true, "a program's clipboard write (OSC 52) reached the Mac's clipboard");
+  }
   await write("printf '\\033]9;weave check\\a'\r");
   const noticed = await until('the notification', async () => {
     const taken = await shot('notices');
     return taken.notices.some((notice) => notice.kind === 'notification' && `${notice.title} ${notice.body}`.includes('weave check')) ? taken : undefined;
   }, 10_000).catch(() => undefined);
   check(noticed !== undefined, "a program's notification (OSC 9) reached the page");
-  check(noticed?.notices.some((notice) => notice.kind === 'clipboard') === true, 'and the page said the clipboard was written');
+  if (!isolated) check(noticed?.notices.some((notice) => notice.kind === 'clipboard') === true, 'and the page said the clipboard was written');
 
   // A flood of output.
   await type('clear\r');
@@ -197,7 +216,7 @@ try {
   await shot('end');
 } catch (error) {
   // What the terminal showed when the check gave up.
-  console.log(await screen().catch(() => ''));
+  if (!isolated) console.log(await screen().catch(() => ''));
   throw error;
 } finally {
   if (wroteClipboard) sh(['pbcopy'], clipboardBefore);
