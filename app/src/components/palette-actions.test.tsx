@@ -171,6 +171,35 @@ describe('acting on search results', () => {
     expect(await screen.findByRole('tab', { name: 'New worktree' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it.each(['git', 'directory'] as const)('keeps a nested repository as the checkout target inside a %s Project', async (kind) => {
+    const root = '/Users/jaco/Documents/VeeZee';
+    const list = vi.fn();
+    function Nested() {
+      const controller = useMockController('desk');
+      const projects = [{ id: 'parent', name: 'Parent', kind, locations: [{ hostId: 'host-mac', path: root }] }];
+      return <AppShell controller={{ model: { ...controller.model, projects }, actions: {
+        ...controller.actions,
+        listWorktrees(input) { list(input); return controller.actions.listWorktrees(input); },
+      } }} />;
+    }
+    const user = userEvent.setup();
+    render(<Nested />);
+    for (const source of ['keyboard', 'result']) {
+      if (source === 'keyboard') act(() => runCommand('worktree.new'));
+      else {
+        actions('type:thread flaky');
+        await user.click(screen.getByRole('option', { name: /New worktree from here/ }));
+      }
+      const dialog = await screen.findByRole('dialog', { name: 'New Session' });
+      await waitFor(() => expect(list).toHaveBeenCalledWith({ hostId: 'host-mac', path: root + '/weave' }));
+      expect(list).not.toHaveBeenCalledWith({ hostId: 'host-mac', path: root });
+      const base = await within(dialog).findByRole('button', { name: 'Start from' });
+      expect(base).toHaveTextContent(source === 'keyboard' ? 'origin/main' : 'fix-reconnect');
+      await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      list.mockClear();
+    }
+  });
+
   it('does not describe a default-base worktree as starting from a detached HEAD', async () => {
     function DetachedWorkspace() {
       const controller = useMockController('list');

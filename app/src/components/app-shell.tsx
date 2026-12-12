@@ -38,7 +38,8 @@ import { Sidebar, SidebarInset, useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 import { botOfThread, botSelection, selectedBot, waitingBots } from '@/session/bots';
-import { type ThreadTab, botSessionKey, containing, directoryName, sessionListView, sessionSummaries, sessionWith, threadDirectories, threadDirectory, waitingSessions } from '@/session/sessions';
+import { type ThreadTab, botSessionKey, directoryName, sessionListView, sessionSummaries, sessionWith, threadDirectories, threadDirectory, waitingSessions } from '@/session/sessions';
+import { worktreeTarget } from '@/session/worktree';
 import { loadLastSession, loadView, saveLastSession } from '@/session/view';
 
 function WaitingBadge({ count }: { count: number }) {
@@ -398,11 +399,9 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
   const gitHere = current?.git && currentHost?.status === 'connected' && currentHost.canWorktree;
   const canWorktree = model.hosts.some((host) => host.status === 'connected' && host.canWorktree);
   useCommand('worktree.new', () => {
-    const project = gitHere && current ? containing(model.projects ?? [], current.hostId, current.directory, current.git?.repo) : undefined;
-    setNewSession({
-      newWorktree: true,
-      ...(gitHere && current && { hostId: current.hostId, directory: current.git?.repo, projectId: project?.id }),
-    });
+    setNewSession(gitHere && current?.git
+      ? worktreeTarget(model.projects, current.hostId, current.git.repo)
+      : { newWorktree: true });
   }, !unpaired && canWorktree);
   const endable = Boolean(current && currentHost?.status === 'connected' && currentHost.canEndSessions
     && model.known?.some((known) => known.hostId === current.hostId && known.directory === current.directory));

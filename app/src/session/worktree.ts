@@ -1,4 +1,12 @@
-import type { BranchRef, NewCheckout, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
+import type { BranchRef, NewCheckout, ProjectSummary, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
+import { projectAt } from './sessions';
+
+/** A nested repository may be grouped under an ancestor Project in the sidebar.
+ * Only an exact match can supply the directory for a new checkout. */
+export function worktreeTarget(projects: readonly ProjectSummary[] | undefined, hostId: string, directory: string, localBase?: string) {
+  const project = projectAt(projects ?? [], { hostId, path: directory });
+  return { newWorktree: true, hostId, directory, projectId: project?.id, localBase };
+}
 
 export type WorktreeSettings = { useWorktree: boolean; fromOrigin: boolean };
 const key = 'weave.worktrees';

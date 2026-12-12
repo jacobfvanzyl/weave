@@ -35,6 +35,7 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { cn } from '@/lib/utils';
 import type { AddProjectTarget } from '@/components/add-project-dialog';
 import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-project-dialog';
+import { worktreeTarget } from '@/session/worktree';
 import type { NewSessionTarget } from '@/components/new-session-dialog';
 import { ProjectHeading } from '@/components/project-heading';
 import { type ListedSession, type ThreadTab, sessionLabel, sessionListView, sessionsActivity, threadTabs } from '@/session/sessions';
@@ -371,14 +372,14 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
    */
   const row = ({ session, host }: ListedSession, named: boolean) => {
     const on = named && host ? `${host.name}${hostStatus[host.status] ? `, ${hostStatus[host.status]}` : ''}` : undefined;
+    const { git } = session;
     const label = named && !session.git ? [on, sessionLabel(session)].filter(Boolean).join(' · ') : on;
     return (
       <SessionRow key={session.key} session={session} host={host} label={label} away={named && hostAway(host)}
         selected={session.key === selected} onOpen={() => onOpen(session.key)} actions={actions}
-        onWorktree={session.git && host?.canWorktree && host.status === 'connected' ? () => onNewSession({
-          newWorktree: true, directory: session.git?.repo, hostId: session.hostId, localBase: session.git?.branch,
-          projectId: model.projects?.find((project) => project.locations.some((location) => location.hostId === session.hostId && location.path === session.git?.repo))?.id,
-        }) : undefined}
+        onWorktree={git && host?.canWorktree && host.status === 'connected'
+          ? () => onNewSession(worktreeTarget(model.projects, session.hostId, git.repo, git.branch))
+          : undefined}
         // Only a Session its Host keeps, on a Host that closes what's in it.
         onEnd={kept(session) && host?.status === 'connected' && host.canEndSessions ? () => onEndSession(session) : undefined} />
     );

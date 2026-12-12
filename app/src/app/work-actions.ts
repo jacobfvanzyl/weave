@@ -2,6 +2,7 @@ import type { AppModel, SessionSummary } from '@/app/app-controller';
 import type { NewSessionTarget } from '@/components/new-session-dialog';
 import type { Destination } from '@/session/work-index';
 import { containing } from '@/session/sessions';
+import { worktreeTarget } from '@/session/worktree';
 
 export const threadLink = (host: string, thread: string) => `weave://thread/${encodeURIComponent(host)}/${encodeURIComponent(thread)}`;
 
@@ -66,9 +67,9 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
       const { hostId, git, directory } = session;
       const project = containing(model.projects ?? [], hostId, directory, git?.repo);
       if (git && host(hostId)?.canWorktree) {
-        visit('worktree', git.branch ? 'New worktree from here…' : 'New worktree…', () => navigate.start({
-          hostId, projectId: project?.id, directory: git.repo, newWorktree: true, localBase: git.branch,
-        }));
+        visit('worktree', git.branch ? 'New worktree from here…' : 'New worktree…', () => navigate.start(
+          worktreeTarget(model.projects, hostId, git.repo, git.branch),
+        ));
       }
       copy('directory', 'Copy directory', directory);
       if (git?.branch) copy('branch', 'Copy branch name', git.branch);
