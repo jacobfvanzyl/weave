@@ -107,6 +107,34 @@ describe('finding work', () => {
     expect(screen.queryByRole('region', { name: 'Pinned' })).not.toBeInTheDocument();
   });
 
+  it('focuses a saved screen from search and a Home pin without opening a stream', async () => {
+    const user = userEvent.setup();
+    render(<Workspace scenario='desktop' />);
+    act(() => runCommand('palette.open'));
+    const search = screen.getByRole('combobox', { name: 'Search work and commands' });
+    await user.type(search, 'type:screen desktop');
+    expect(screen.getByRole('option')).toHaveTextContent('Virtual Desktop');
+    await user.keyboard('{Meta>}{Enter}{/Meta}');
+    await user.click(screen.getByRole('option', { name: 'Pin to Home' }));
+    await user.click(screen.getByRole('option', { name: 'Go to Screen Block' }));
+    const desktop = () => screen.getByRole('group', { name: 'Block, Virtual Desktop' });
+    await waitFor(() => expect(desktop()).toHaveAttribute('data-focused'));
+    expect(within(desktop()).getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+    act(() => runCommand('home.open'));
+    const pin = await screen.findByRole('button', { name: /Open Screen Virtual Desktop/ });
+    await user.click(pin);
+    await waitFor(() => expect(desktop()).toHaveAttribute('data-focused'));
+    expect(within(desktop()).getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+  });
+
+  it('finds an active terminal by its displayed title and goes to the exact Block', async () => {
+    const user = userEvent.setup();
+    render(<Workspace scenario='session' />);
+    act(() => runCommand('palette.open'));
+    await user.type(screen.getByRole('combobox'), 'type:terminal is:running cargo{Enter}');
+    await waitFor(() => expect(screen.getByRole('group', { name: /Block, cargo test/ })).toHaveAttribute('data-focused'));
+  });
+
   it('chooses a specific thread from a split, including a minimized Block', async () => {
     const user = userEvent.setup();
     render(<Workspace scenario='session' />);

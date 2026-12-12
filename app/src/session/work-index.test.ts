@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppModel, BotSummary, SessionSummary, ThreadSummary } from '@/app/app-controller';
+import { desktopBlock, screenBlock, terminalBlock } from './blocks';
+import { LAYOUT_VERSION } from './layout';
 import { botSelection } from './bots';
 import { findWork, indexWork, nextWaiting, recentWork, searchTerms, waitingWork } from './work-index';
 
@@ -39,6 +41,36 @@ function destinations(overrides: Partial<AppModel> = {}) {
 }
 
 describe('the work index', () => {
+  it('indexes only existing screens and terminals, scoped to the Session or Bot that owns them', () => {
+    const saved = {
+      version: LAYOUT_VERSION, tabs: [{ id: 'one', title: 'Dev', root: { kind: 'block' as const, ...desktopBlock('same') } }],
+    };
+    const current = {
+      version: LAYOUT_VERSION, tabs: [
+        { id: 'two', title: 'Release', root: { kind: 'block' as const, ...screenBlock({ id: 18, pid: 2, title: 'Readme', app: 'Pages' }, 'same') } },
+        { id: 'three', title: 'Build', root: { kind: 'block' as const, ...terminalBlock('shell', 'third') } },
+      ],
+    };
+    const work = destinations({
+      known: [session.directory, bot.home].map((directory) => ({ hostId: 'mac', directory, layout: saved, threads: [] })),
+      session: { key: session.key, hostId: 'mac', directory: session.directory, layout: current, saved: true },
+    });
+    const screens = work.filter((item) => item.kind === 'Screen');
+    expect(screens).toHaveLength(2);
+    expect(new Set(screens.map(({ id }) => id)).size).toBe(2);
+    expect(findWork(work, ['scout', 'desktop'])).toMatchObject([
+      { kind: 'Screen', key: 'same', session: botSelection(bot.id), title: 'Virtual Desktop' },
+    ]);
+    expect(findWork(work, ['release', 'pages'])).toMatchObject([
+      { kind: 'Screen', key: 'same', session: session.key, title: 'Pages — Readme' },
+    ]);
+    expect(findWork(work, ['shell', 'build'])).toMatchObject([
+      { kind: 'Terminal', key: 'third', session: session.key },
+    ]);
+    expect(screens.some(({ id }) => id.includes('Readme'))).toBe(false);
+    expect(recentWork(work).some(({ kind }) => kind === 'Screen' || kind === 'Terminal')).toBe(false);
+  });
+
   it('uses titles first and combines paths, Hosts, branches, Projects and previews', () => {
     const work = destinations();
     const search = (query: string) => findWork(work, searchTerms(query)).map(({ title }) => title);

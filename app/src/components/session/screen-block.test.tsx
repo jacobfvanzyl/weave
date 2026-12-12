@@ -1,6 +1,7 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { runCommand } from '@/app/commands';
 import { useMockController } from '@/app/use-mock-controller';
 import { AppShell } from '@/components/app-shell';
 import { WindowPicker } from '@/components/session/window-picker';
@@ -98,6 +99,16 @@ describe('a dedicated desktop', () => {
     await user.click(screen.getByRole('button', { name: 'Elsewhere' }));
     expect(screen.queryByRole('application')).toBeNull();
     expect(host.said().at(-1)).toEqual({ focus: { focused: false } });
+  });
+
+  it('opens the Virtual Desktop already in the layout without creating a duplicate', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='desktop' />);
+    act(() => runCommand('screen.desktop'));
+    await screen.findByRole('button', { name: 'Bring a window here' });
+    expect(screen.getAllByRole('group', { name: 'Block, Virtual Desktop' })).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Disconnect screen' }));
+    expect(screen.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
   });
 
   it('requires a local choice after restore and can bring and return windows without granting control', async () => {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
-import { sessionKey, sessionOfKey, terminalReveal } from '@/app/app-controller';
+import { blockReveal, sessionKey, sessionOfKey, terminalReveal } from '@/app/app-controller';
 import { useCommand, useCommandKeys } from '@/app/commands';
 import { useProjectLinks } from '@/app/project-links';
 import { ProjectLinksDialog } from '@/components/project-links-dialog';
@@ -389,6 +389,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown }: {
   // With a Session on screen, a new thread starts in it: the Session's own command.
   useCommand('thread.new', () => setNewSession({}), !unpaired && canStart && model.session?.key !== showing);
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
+    block: (key, id) => { select(key); setReveal(blockReveal(id)); },
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
     manageBot: (key) => { select(key); setBotPage(true); },
   }, projectLinks.links);

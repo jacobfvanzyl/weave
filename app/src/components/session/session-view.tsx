@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
-import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedTerminal, threadKey } from '@/app/app-controller';
+import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
 import { useWorkspace } from '@/app/workspace';
 import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
@@ -38,7 +38,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
+import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -408,6 +408,14 @@ export function SessionView({ controller, session, members, leading, phone = fal
   // terminal the Session was started with.
   useEffect(() => {
     if (!reveal) return;
+    const blockId = revealedBlock(reveal);
+    if (blockId) {
+      const saved = findBlock(layout, blockId);
+      if (saved) bring(saved.block);
+      else setError('This Block is no longer in the Session.');
+      onRevealed?.();
+      return;
+    }
     const terminalId = revealedTerminal(reveal);
     if (terminalId) {
       showTerminal(terminalId);
@@ -596,7 +604,14 @@ export function SessionView({ controller, session, members, leading, phone = fal
     const agent = lastUsedFirst(model.agents[session.hostId] ?? [], loadLastChoices().agentId)[0];
     if (agent) void startThreadWith(agent.id);
   }, !bot && (model.agents[session.hostId]?.length ?? 0) > 0);
-  useCommand('screen.desktop', () => showScreen(desktopBlock()), canDesktop);
+  useCommand('screen.desktop', () => {
+    // The command opens the Session's existing desktop if possible. New Block still
+    // places an additional view where the person asked for one.
+    const existing = layoutBlocks(layout).find((block) => screenOf(block)?.desktop);
+    if (!existing) return showScreen(desktopBlock());
+    viewing(existing, true);
+    bring(existing);
+  }, canDesktop);
   useCommand('screen.window', () => setWindowTarget(here()), canScreens);
   useCommand('terminal.new', () => void startTerminal(), canTerminals);
   useCommand('block.add', () => setAdding({ target: here(), anchor: overFocused() }));

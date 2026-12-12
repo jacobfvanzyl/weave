@@ -1,7 +1,11 @@
-import { threadKey, type AppModel, type BotSummary, type SessionSummary } from '@/app/app-controller';
+import { sessionKey, threadKey, type AppModel, type BotSummary, type SessionSummary } from '@/app/app-controller';
 import type { ProjectLink } from '@/app/project-links';
 import { botRowState, botRowSubscript, botSelection, type BotRowState } from './bots';
-import { containing, sessionLabel, threadTabs } from './sessions';
+import { windowName } from '@/screen/screens';
+import { terminalName } from '@/terminal/terminals';
+import { screenOf, terminalOf } from './blocks';
+import { tabBlocks } from './layout';
+import { botSessionKey, containing, sessionLabel, threadTabs } from './sessions';
 
 /** A destination always goes through the same selection path as a sidebar or notification click. */
 export type Destination = {
@@ -17,6 +21,7 @@ export type Destination = {
   | { kind: 'Session'; key: string }
   | { kind: 'Bot'; key: string; bot: BotSummary }
   | { kind: 'Thread'; key: string; session: string }
+  | { kind: 'Screen' | 'Terminal'; key: string; session: string }
   | { kind: 'Project'; key: string }
   | { kind: 'Host'; key: string }
   | { kind: 'Link'; key: string; link: ProjectLink }
@@ -33,6 +38,34 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[], 
     for (const block of tab.blocks) tabs.set(block.thread, tab.name);
   }
 
+  // Use only the Session documents we already have. Never enumerate the Mac's windows or
+  // read terminal output to populate search. An open Session can be newer than its listing.
+  const layouts = new Map((model.known ?? []).map((entry) => [sessionKey(entry.hostId, entry.directory), entry.layout]));
+  if (model.session) layouts.set(model.session.key, model.session.layout);
+  const terminals = new Map(model.session?.terminals?.map((terminal) => [terminal.id, terminal]));
+  const addBlocks = (key: string, selection: string, context: string, location: string, away: boolean, at?: number) => {
+    for (const tab of layouts.get(key)?.tabs ?? []) {
+      const blocks = tabBlocks(tab);
+      const count = blocks.filter(terminalOf).length;
+      let index = 0;
+      for (const block of blocks) {
+        const screen = screenOf(block);
+        const terminal = terminalOf(block);
+        if (!screen && !terminal) continue;
+        if (terminal) index++;
+        const live = terminal && key === model.session?.key ? terminals.get(terminal) : undefined;
+        const kind = screen ? 'Screen' : 'Terminal';
+        const title = screen ? windowName(screen) : live ? terminalName(live) : count > 1 ? `Terminal ${index}` : 'Terminal';
+        const detail = join(tab.title ?? undefined, context);
+        result.push({
+          id: `block:${JSON.stringify([selection, block.id])}`, key: block.id, kind, title, detail, session: selection,
+          keywords: join(location, screen ? (screen.desktop ? 'display' : 'window') : 'shell'),
+          at: live?.startedAt ?? at, state: away ? 'away' : live?.command?.running ? 'working' : 'idle',
+        });
+      }
+    }
+  };
+
   for (const bot of model.bots ?? []) {
     const host = hosts.get(bot.hostId);
     const state = host && host.status !== 'connected' ? 'away' : botRowState(bot, model.unread);
@@ -46,6 +79,8 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[], 
       keywords: join(bot.home, bot.agentId, bot.lastMessage, current && current.title),
       at: bot.waitingSince ?? bot.lastMessageAt ?? bot.threads.at(-1)?.startedAt,
     });
+    const home = botSessionKey(bot, model.threads);
+    if (home) addBlocks(home, key, join(bot.name, bot.hostName), bot.home, state === 'away');
   }
   for (const session of sessions) {
     const host = hosts.get(session.hostId);
@@ -59,6 +94,7 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[], 
       detail: join(label, host?.name), keywords: location, at: session.lastActivityAt,
       state: away ? 'away' : session.waiting ? 'needsYou' : session.running ? 'working' : session.unread ? 'unread' : 'idle',
     });
+    addBlocks(session.key, session.key, context, location, !!away, session.lastActivityAt);
     for (const key of session.threads) {
       const thread = threads.get(key);
       if (!thread || thread.state === 'closed') continue;
@@ -134,7 +170,7 @@ export const searchTerms = (query: string) => query.trim().toLocaleLowerCase().s
 export const filters = {
   'is:waiting': 'Needs you', 'is:running': 'Running', 'is:unread': 'Unread', 'is:pinned': 'Pinned',
   'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects',
-  'type:host': 'Hosts', 'type:link': 'Links',
+  'type:terminal': 'Terminals', 'type:screen': 'Screens', 'type:host': 'Hosts', 'type:link': 'Links',
 } as const;
 
 export type WorkFilter = keyof typeof filters;

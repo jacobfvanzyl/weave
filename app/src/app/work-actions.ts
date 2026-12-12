@@ -8,6 +8,7 @@ export const threadLink = (host: string, thread: string) => `weave://thread/${en
 export type Navigate = {
   select(key?: string): void;
   reveal(key: string): void;
+  block(session: string, id: string): void;
   start(target: NewSessionTarget): void;
   links(projectId: string): void;
   manageBot(key: string): void;
@@ -27,6 +28,8 @@ export function primaryAction(item: Destination) {
     case 'Project': return 'New Session…';
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
+    case 'Terminal': return 'Go to terminal';
+    case 'Screen': return 'Go to Screen Block';
     case 'Session': return 'Open Session';
     case 'Bot': return 'Open Bot';
   }
@@ -47,14 +50,18 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
       copy('url', 'Copy link address', item.link.href);
       links(item.link.projectId);
       break;
+    case 'Terminal':
+    case 'Screen':
     case 'Thread':
     case 'Session': {
       if (item.kind === 'Thread') {
         const thread = model.threads.find((thread) => thread.key === item.key);
         if (thread) copy('thread', 'Copy thread link', threadLink(thread.hostId, thread.threadId));
+      }
+      if (item.kind !== 'Session') {
         visit('session', 'Open containing Session', () => navigate.select(item.session));
       }
-      const session = sessions.find(({ key }) => key === (item.kind === 'Thread' ? item.session : item.key));
+      const session = sessions.find(({ key }) => key === (item.kind === 'Session' ? item.key : item.session));
       if (!session) break;
       const { hostId, git, directory } = session;
       const project = containing(model.projects ?? [], hostId, directory, git?.repo);

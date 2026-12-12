@@ -601,6 +601,10 @@ export type StartedTerminal = { id: string; sessionKey: string };
 export const terminalReveal = (id: string) => `terminal:${id}`;
 export const revealedTerminal = (reveal: string) => reveal.startsWith('terminal:') ? reveal.slice('terminal:'.length) : undefined;
 
+/** A saved Block is a location, never a request to create one or open a screen stream. */
+export const blockReveal = (id: string) => `block:${id}`;
+export const revealedBlock = (reveal: string) => reveal.startsWith('block:') ? reveal.slice('block:'.length) : undefined;
+
 export type AppActions = ThreadActions & {
   /** Shows one thread alone, in front; with no key, none. */
   selectThread(key?: string): void;

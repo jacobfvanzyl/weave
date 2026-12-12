@@ -49,7 +49,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
     }
   };
 
-  const work = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.threads, model.unread, sessions]);
+  const work = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.session?.key, model.session?.layout, model.session?.terminals, model.threads, model.unread, sessions]);
   const waiting = useMemo(() => waitingWork(work), [work]);
   const pinned = useMemo(() => {
     const indexed = new Map(work.map((item) => [item.id, item]));
@@ -57,6 +57,8 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
   }, [work, pins]);
   const open = (item: Destination) => {
     switch (item.kind) {
+      case 'Screen':
+      case 'Terminal': navigate.block(item.session, item.key); break;
       case 'Thread': navigate.reveal(item.key); break;
       case 'Bot':
         if (item.bot.thread && item.request) navigate.reveal(threadKey(item.bot.hostId, item.bot.thread));
