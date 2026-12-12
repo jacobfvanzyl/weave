@@ -278,6 +278,35 @@ async fn open_external(app: tauri::AppHandle, value: String) -> Result<(), &'sta
     .map_err(|_| "Could not start opener")?
 }
 
+/// Match the page's `?mock=` switch on a simulator or a Mac debug build. An invalid
+/// fixture stays in the demo, without accepting extra query parameters or paths.
+#[cfg(debug_assertions)]
+fn fixture_page(args: impl IntoIterator<Item = std::ffi::OsString>) -> Option<String> {
+    args.into_iter().find_map(|arg| {
+        let arg = arg.to_str()?;
+        let name = if arg == "--mock" {
+            "list"
+        } else {
+            arg.strip_prefix("--mock=")?
+        };
+        let name = if (1..=32).contains(&name.len()) && name.bytes().all(|c| c.is_ascii_lowercase())
+        {
+            name
+        } else {
+            "list"
+        };
+        Some(format!("index.html?mock={name}"))
+    })
+}
+
+fn start_page() -> String {
+    #[cfg(debug_assertions)]
+    if let Some(page) = fixture_page(std::env::args_os().skip(1)) {
+        return page;
+    }
+    "index.html".to_owned()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let core = Arc::new(Core::new(client(), core::local_socket()).in_development(tauri::is_dev()));
@@ -285,10 +314,9 @@ pub fn run() {
     // Started by the terminal check, the window is one terminal instead of the app.
     let check = check::Check::from_env();
     let checking = check.is_some();
-    let page = check.as_ref().map_or_else(
-        || "index.html".to_owned(),
-        |check| format!("index.html?terminal-check={}", check.terminal),
-    );
+    let page = check.as_ref().map_or_else(start_page, |check| {
+        format!("index.html?terminal-check={}", check.terminal)
+    });
     let builder = tauri::Builder::default()
         .plugin(
             tauri_plugin_opener::Builder::new()
@@ -424,6 +452,25 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::external_url;
+
+    #[test]
+    #[cfg(debug_assertions)]
+    fn a_debug_chooser_cannot_change_the_url_or_leave_the_fixture() {
+        let page = |arg: &str| super::fixture_page([arg.into()]);
+        assert_eq!(page("weave://pair"), None);
+        assert_eq!(
+            page("--mock=desktop").as_deref(),
+            Some("index.html?mock=desktop")
+        );
+        for arg in [
+            "--mock",
+            "--mock=",
+            "--mock=../",
+            "--mock=desk&terminal-check=t",
+        ] {
+            assert_eq!(page(arg).as_deref(), Some("index.html?mock=list"));
+        }
+    }
 
     #[test]
     fn opens_only_web_and_mail_links_without_echoing_private_data() {
