@@ -157,8 +157,16 @@ One arrangement of Blocks in a Session: docked side by side and one above anothe
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows, of a type: a thread, a terminal, or another thing on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized, and none is behind another. Giving something a Block makes it the Session's. Closing one closes what it shows: a thread, which can be shown again in another Block, or a terminal, which ends with it.
+What one place in a tab shows, such as a thread, terminal or Screen on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized. A thread or terminal given a Block belongs to the Session. Closing the Block closes the thread, ends the terminal or stops viewing the Screen. The person can show a closed thread in another Block.
 _Avoid_: pane, panel, widget
+
+**Screen**:
+A live view of a window or the Virtual Desktop on a Host's Mac. Closing the view leaves the applications running.
+_Avoid_: Surface, mirror
+
+**Virtual Desktop**:
+The person's separate display on a Host's Mac, sized for a Screen Block. Windows the person brings there return when the last view ends.
+_Avoid_: Space, physical display, Surface
 
 ### Repositories
 

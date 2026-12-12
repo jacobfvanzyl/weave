@@ -1,0 +1,267 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import ScreenCore
+
+/// Windows the person explicitly brought to a dedicated desktop. An AX
+/// element is held from the first move to the last restore. A new window
+/// with the same title or a recycled WindowServer ID never inherits it.
+@MainActor
+final class DesktopWindows {
+    private struct Moved {
+        let id: CGWindowID
+        let pid: pid_t
+        let element: AXUIElement
+        let original: CGRect
+        let resizable: Bool
+
+        var matches: Bool {
+            Windows.live(id)?.pid == pid && VirtualDisplay.windowID(element, pid: pid) == id
+        }
+
+        func move(to frame: CGRect, whileActive: () -> Bool = { true }) -> AXError {
+            guard whileActive() else { return .failure }
+            return resizable ? AX.move(element, to: frame, whileActive: whileActive) : AX.move(element, toPosition: frame.origin)
+        }
+    }
+
+    private let display: VirtualDisplay
+    private let sink: Sink
+    private let readiness: DesktopReadiness
+    private var moved: [Moved] = []
+    private var routing = DesktopInput()
+    private var posters: [CGWindowID: InputPoster] = [:]
+    private var availability: Wire.Event?
+    private(set) var adjusting = false
+
+    init(display: VirtualDisplay, sink: Sink, readiness: DesktopReadiness) {
+        self.display = display
+        self.sink = sink
+        self.readiness = readiness
+    }
+
+    func report(error: String? = nil) {
+        sink.sendControl(Wire.eventFrame(.desktop(windows: moved.map(\.id), error: error)))
+        reportInput()
+    }
+
+    private var allowed: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
+
+    private var canMove: Bool {
+        !Task.isCancelled && display.hasRequestedMode && display.identity.permitsDesktop
+            && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()
+    }
+
+    func reportInput(force: Bool = false) {
+        guard let picture = readiness.ready else { return }
+        let reason: String?
+        if moved.isEmpty {
+            reason = "Bring a window here to control it."
+        } else if !allowed {
+            reason = "Allow Accessibility on the Mac to control a window."
+        } else {
+            let area = display.bounds
+            let visible = moved.contains { window in
+                guard let live = Windows.live(window.id), live.pid == window.pid, live.onScreen else { return false }
+                return live.layer == 0 && area.contains(live.bounds)
+            }
+            reason = visible ? nil : "Show a managed window fully on the desktop to control it."
+        }
+        let event = Wire.Event.input(available: reason == nil, reason: reason, generation: picture.generation)
+        guard readiness.ready == picture, force || event != availability else { return }
+        availability = event
+        sink.sendControl(Wire.eventFrame(event))
+        if reason != nil {
+            readiness.focus(false)
+            blur()
+        }
+    }
+
+    private var visible: CGRect {
+        let b = display.bounds
+        guard let screen = Stage.screen(display.displayID) else {
+            return b.insetBy(dx: 0, dy: CGFloat(VirtualLayout.assumedMenuBar))
+        }
+        // NSScreen is bottom-up, while AX and the display bounds are top-down.
+        let f = screen.visibleFrame
+        return b.intersection(CGRect(x: b.minX + f.minX - screen.frame.minX, y: b.minY + screen.frame.maxY - f.maxY,
+                                     width: f.width, height: f.height))
+    }
+
+    private func target(_ window: Moved, index: Int) -> CGRect? {
+        let area = visible
+        let fit = DesktopLayout.placement(original: window.original, visible: area, index: index)
+        let frame = window.resizable ? fit : CGRect(origin: fit.origin, size: window.original.size)
+        return !frame.isEmpty && area.contains(frame) ? frame : nil
+    }
+
+    func bring(id: CGWindowID, pid: pid_t) async {
+        guard display.identity.permitsDesktop, CGPreflightScreenCaptureAccess() else { return report(error: "The virtual desktop is unavailable.") }
+        guard AXIsProcessTrusted() else { return report(error: "Allow Accessibility on the Mac to move a window.") }
+        guard id != kCGNullWindowID, pid > 0, pid != getpid(),
+              let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+              let bundle = app.bundleIdentifier, !Windows.isWeave(bundle: bundle), !Windows.systemBundles.contains(bundle),
+              !app.isHidden, !app.isTerminated, let live = Windows.live(id), live.pid == pid, live.layer == 0, live.onScreen,
+              live.bounds.width >= Windows.minimumSide, live.bounds.height >= Windows.minimumSide else {
+            return report(error: "Choose a visible application window on this Mac.")
+        }
+        if moved.contains(where: { $0.id == id && $0.pid == pid }) { return report() }
+        guard let element = AX.exactWindow(id, pid: pid), let original = AX.frame(element),
+              AX.settable(element, kAXPositionAttribute), !AX.bool(element, kAXMinimizedAttribute),
+              !AX.bool(element, "AXFullScreen") else {
+            return report(error: "This window couldn't be identified or moved. Choose another window.")
+        }
+        let item = Moved(id: id, pid: pid, element: element, original: original, resizable: AX.settable(element, kAXSizeAttribute))
+        guard let frame = target(item, index: moved.count), !display.bounds.intersects(original) else {
+            return report(error: "This window is already here or won't fit on the desktop.")
+        }
+        guard item.matches, canMove, display.bounds.contains(frame), Stage.claim(id) else {
+            return report(error: "This window is no longer available or belongs to another Block.")
+        }
+        adjusting = true
+        defer { adjusting = false }
+        moved.append(item)
+        let error = item.move(to: frame) { self.canMove && self.display.bounds.contains(frame) }
+        if error == .success || error == .cannotComplete {
+            // Some apps acknowledge AX writes before WindowServer has applied them.
+            for _ in 0..<25 {
+                guard canMove else { break }
+                if let current = Windows.live(id), current.pid == pid, current.onScreen, display.bounds.contains(current.bounds) {
+                    return report()
+                }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        if returnHome(item) { forget(id) }
+        report(error: "The window didn't move onto the virtual desktop. Check the window on your Mac.")
+    }
+
+    /// A mode switch can change both the size and origin of the display.
+    func fit() async {
+        guard canMove, !adjusting else { return }
+        adjusting = true
+        defer { adjusting = false }
+        for (index, window) in moved.enumerated() {
+            if let frame = target(window, index: index), window.matches, canMove {
+                _ = window.move(to: frame) { self.canMove && self.display.bounds.contains(frame) }
+            }
+        }
+        // AX writes can be acknowledged ahead of WindowServer. Don't drop a
+        // window still at the previous origin before that update arrives.
+        let deadline = Date().addingTimeInterval(0.5)
+        while Date() < deadline, canMove,
+              moved.contains(where: { window in
+                  guard let now = Windows.live(window.id), now.pid == window.pid else { return false }
+                  return !display.bounds.intersects(now.bounds)
+              }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    private func returnHome(_ window: Moved) -> Bool {
+        guard let live = Windows.live(window.id), live.pid == window.pid else { return true }
+        guard AXIsProcessTrusted(), window.matches else { return false }
+        let error = window.move(to: window.original)
+        return error == .success || error == .invalidUIElement
+    }
+
+    func restore(ending: Bool = false) async {
+        if display.identity.permitsDesktop { refresh() }
+        adjusting = true
+        defer { adjusting = false }
+        blur()
+        let previous = moved
+        let area = display.bounds
+        for window in previous { _ = returnHome(window) }
+        // Let the window server settle before releasing the display. macOS
+        // otherwise chooses a location for a window that is still on it.
+        let deadline = Date().addingTimeInterval(0.5)
+        while Date() < deadline, !Task.isCancelled,
+              previous.contains(where: { window in
+                  guard let now = Windows.live(window.id), now.pid == window.pid else { return false }
+                  return now.bounds.intersects(area)
+              }) {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        // Only relinquish a live window once it has actually left the desktop.
+        // Some apps acknowledge the AX request but refuse the requested frame.
+        for window in previous {
+            if let now = Windows.live(window.id), now.pid == window.pid, now.bounds.intersects(area) { continue }
+            forget(window.id)
+        }
+        if ending {
+            for window in moved { Stage.unclaim(window.id) }
+            moved.removeAll()
+        } else {
+            report(error: moved.isEmpty ? nil : "Some windows couldn't be returned. Check Accessibility and try again.")
+        }
+    }
+
+    private func forget(_ id: CGWindowID) {
+        routing.forget(id)
+        posters.removeValue(forKey: id)?.finish(waitForApp: false)
+        moved.removeAll { $0.id == id }
+        Stage.unclaim(id)
+    }
+
+    /// A window the person took back no longer belongs to this desktop.
+    func refresh() {
+        guard !adjusting else { return }
+        let before = moved.count
+        let area = display.bounds
+        for window in moved {
+            guard let current = Windows.live(window.id), current.pid == window.pid else { forget(window.id); continue }
+            if current.onScreen, !area.intersects(current.bounds) { forget(window.id) }
+        }
+        if moved.count != before { report() } else { reportInput() }
+    }
+
+    func blur() {
+        routing.focus(false)
+        for poster in posters.values { poster.finish(waitForApp: false) }
+        posters.removeAll()
+    }
+
+    func handle(_ input: Input, picture: PixelSize, control: InputFocus) {
+        guard let current = readiness.ready, let grant = control.grant, !adjusting, allowed, !moved.isEmpty,
+              display.identity.permitsDesktop else { blur(); return }
+        if case .focus(let on) = input {
+            if on { routing.focus(true) } else { blur() }
+            return
+        }
+        guard routing.focused else { return }
+        let area = display.bounds
+        let managed = Dictionary(uniqueKeysWithValues: moved.map { ($0.id, $0.pid) })
+        guard let route = routing.route(input, display: area, picture: picture, windows: Windows.frontToBack(on: area), managed: managed),
+              let window = moved.first(where: { $0.id == route.target.id && $0.pid == route.target.pid }), window.matches else { return }
+        let id = window.id
+        if case .pointer(let pointer) = route.event, pointer.action == .down {
+            for other in Array(posters.keys) where other != id {
+                posters.removeValue(forKey: other)?.finish(waitForApp: false)
+            }
+        }
+        if posters[id] == nil {
+            let pid = window.pid
+            let identity = display.identity
+            let poster = InputPoster(windowID: id, pid: pid, picture: {
+                guard let live = Windows.live(id), live.pid == pid else { return nil }
+                let size = live.bounds.size
+                return InputPoster.Picture(width: size.width, height: size.height,
+                                           size: PixelSize(width: Int(size.width), height: Int(size.height)))
+            }, engageOnFocus: false, authorized: { control.grant == grant }, permitted: {
+                guard identity.permitsDesktop, CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(), CGPreflightPostEventAccess(),
+                      let live = Windows.live(id), live.pid == pid, live.layer == 0, live.onScreen else { return false }
+                return CGDisplayBounds(identity.id).contains(live.bounds)
+            }, report: { [sink, readiness] available, reason in
+                if !available, readiness.ready == current {
+                    sink.sendControl(Wire.eventFrame(.input(available: false, reason: reason, generation: current.generation)))
+                }
+            })
+            posters[id] = poster
+            poster.start()
+            poster.handle(.focus(true))
+        }
+        posters[id]?.handle(route.event)
+    }
+}

@@ -1,0 +1,6 @@
+Parts of weave-screen are adapted from Sill, Copyright 2026 Noah Saffer.
+https://github.com/Saffsanity/sill/tree/aea35475f28a747dff8265ab416508f0ed1beef6
+
+Sill is distributed under the Apache License, Version 2.0 (LICENSE-APACHE-2.0).
+The source headers of Capture.swift, Encoder.swift, Stage.swift and
+VirtualDisplay.swift identify their upstream files and changes.

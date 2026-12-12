@@ -1,0 +1,275 @@
+import CoreMedia
+import CoreVideo
+import Foundation
+import IOSurface
+import ScreenCaptureKit
+import ScreenCore
+import SurfacePort
+import Testing
+@testable import WeaveScreen
+
+/// Synthetic IOSurface-backed frames, no running app, screen, display or
+/// privacy permission. Only enable the codec test on a Mac with hardware
+/// encoding for both formats.
+@Suite(.serialized) struct OffscreenTests {
+    @Test func appExclusion() {
+        #expect(Windows.isWeave(bundle: "com.veezee.weave"))
+        #expect(Windows.isWeave(bundle: "com.veezee.weave.dev"))
+        #expect(!Windows.isWeave(bundle: "com.veezee.weaver"))
+    }
+
+    @Test func stopWhileStartingRevokesAnyPendingCapture() async {
+        let captures = Captures()
+        for before in [true, false] {
+            #expect(captures.begin(7))
+            let start = Task<Void, Never> { try? await Task.sleep(for: .seconds(1)) }
+            if before { captures.handle(7, .stop) }
+            captures.starting(7, start)
+            if !before { captures.handle(7, .stop) }
+            #expect(start.isCancelled)
+            await start.value
+            captures.end(7)
+        }
+        #expect(captures.begin(8))
+        let cli = Task<Int, Never> {
+            try? await Task.sleep(for: .seconds(1))
+            return Task.isCancelled ? 0 : 1
+        }
+        captures.starting(8, cli)
+        captures.stopAll()
+        #expect(await cli.value == 0)
+        captures.end(8)
+        #expect(!captures.begin(8))
+    }
+
+    @Test func waitingForTheWindowListIsBoundedAndCancellable() async throws {
+        let gate = OneAtATime()
+        await gate.enter()
+        await #expect(throws: Windows.ShareableTimeout.self) {
+            try await gate.run(timeout: 0.02) { _ in 1 }
+        }
+        let request = Task { try await gate.run(timeout: 10) { _ in 2 } }
+        request.cancel()
+        await #expect(throws: CancellationError.self) { try await request.value }
+        await gate.leave()
+        let result = try await gate.run(timeout: 2) { _ in 3 }
+        #expect(result == 3)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_PRIVATE_API"] == "1"))
+    @MainActor func expectedDisplaySelectorsExistWithoutCreatingADisplay() {
+        let unavailable = VirtualDisplay.unavailable()
+        #expect(unavailable == nil)
+        #expect(VirtualDisplay.windowNumberSymbol != nil)
+    }
+
+    @Test func desktopConfigurationOmitsTheCursorAndChoosesTheRightSurface() {
+        let size = PixelSize(width: 1080, height: 720)
+        for encoded in [true, false] {
+            let config = WindowStream.configuration(size: size, fps: 30, fullSize: true,
+                                                    use: .init(encoding: encoded, surfaces: true))
+            #expect(config.width == size.width && config.height == size.height)
+            #expect(!config.showsCursor)
+            #expect(config.scalesToFit && config.preservesAspectRatio)
+            #expect(config.queueDepth == (encoded ? 7 : 4))
+            #expect(config.pixelFormat == (encoded ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA))
+        }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))
+    func offscreenEncodeResizeAndDecode() throws {
+        for codec in [Codec.hevc, Codec.h264] { try exercise(codec) }
+    }
+
+    private final class EncodedOutput: @unchecked Sendable {
+        let ready = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var stream = Data()
+        var failure: String?
+        var permits: [DeliveryPermit] = []
+
+        func append(_ result: VideoEncoder.Output) {
+            lock.withLock {
+                permits.append(result.permit)
+                if let format = result.format { stream.append(Wire.formatFrame(format)) }
+                stream.append(result.frame)
+            }
+            ready.signal()
+        }
+
+        func fail(_ message: String) {
+            lock.withLock { failure = message }
+            ready.signal()
+        }
+
+        func wait() throws {
+            try #require(ready.wait(timeout: .now() + 10) == .success)
+            let error = lock.withLock { failure }
+            try #require(error == nil, "\(error ?? "")")
+        }
+    }
+
+    private func exercise(_ codec: Codec) throws {
+        let output = EncodedOutput()
+        let encoder = VideoEncoder(settings: .init(codec: codec, fps: 30), stats: Stats(),
+                                   onOutput: { output.append($0) }, onFailure: { output.fail($0) })
+        defer { encoder.finish() }
+        let sizes = [PixelSize(width: 640, height: 480), PixelSize(width: 480, height: 640)]
+        for (index, size) in sizes.enumerated() {
+            if index > 0 { encoder.suspend() }
+            encoder.beginStream(size: size)
+            let image = try makeImage(size: size, brightness: UInt8(70 + index * 60))
+            encoder.encode(image, pts: CMClockGetTime(CMClockGetHostTimeClock()))
+            try output.wait()
+            encoder.requestKeyframe()
+            try output.wait()
+        }
+        let frames = output.lock.withLock { output.stream }
+        let report = Verify.inspect(frames)
+        #expect(report.problems.isEmpty, "\(report.problems)")
+        #expect(report.formats == 2)
+        #expect(report.frames == 4)
+        #expect(report.keyframes == 4)
+        #expect(report.decoded == 4)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))
+    func encodingResumesOnlyWithNewVideoRangePixelsEvenAtTheSameSize() throws {
+        let size = PixelSize(width: 640, height: 480)
+        let old = try makeImage(size: size, brightness: 50)
+        let bgra = try makeImage(size: size, brightness: 80, format: kCVPixelFormatType_32BGRA)
+        let fresh = try makeImage(size: size, brightness: 180)
+        for codec in [Codec.hevc, Codec.h264] {
+            let output = EncodedOutput()
+            let encoder = VideoEncoder(settings: .init(codec: codec, fps: 30), stats: Stats(),
+                                       onOutput: { output.append($0) }, onFailure: { output.fail($0) })
+            defer { encoder.finish() }
+            encoder.beginStream(size: size)
+            #expect(encoder.encode(old, pts: .zero))
+            try output.wait()
+            let permit = try #require(output.lock.withLock { output.permits.first })
+            #expect(permit.allows())
+            encoder.suspend()
+            #expect(!permit.allows())
+            #expect(!encoder.encode(old, pts: .zero))
+            encoder.requestKeyframe()
+            encoder.beginStream(size: size)
+            encoder.requestKeyframe()
+            #expect(!encoder.encode(bgra, pts: .zero))
+            #expect(output.ready.wait(timeout: .now() + 0.05) == .timedOut)
+            #expect(encoder.encode(fresh, pts: .zero))
+            try output.wait()
+            let report = Verify.inspect(output.lock.withLock { output.stream })
+            #expect(report.problems.isEmpty, "\(report.problems)")
+            #expect(report.formats == 2 && report.frames == 2 && report.keyframes == 2 && report.decoded == 2)
+        }
+    }
+
+    @Test func withdrawnAccessSuppressesQueuedFormatsAndFrames() throws {
+        let pipe = Pipe()
+        let writer = Output(fd: pipe.fileHandleForWriting.fileDescriptor)
+        let sink = Sink(output: writer, id: nil, stats: Stats())
+        let session = DeliveryPermit()
+        let access = DeliveryPermit { session.allows() }
+        #expect(access.allows())
+        sink.sendControl(Data([1]), allowed: { access.allows() })
+        let queued = sink.sendVideo(Data([2]), keyframe: true, allowed: { access.allows() })
+        #expect(queued)
+        writer.send(Data([4]), allowed: { access.allows() }, fallback: Data([0]))
+        session.revoke()
+        sink.sendControl(Data([3]))
+        writer.start()
+        writer.finish()
+        try pipe.fileHandleForWriting.close()
+        let data = try pipe.fileHandleForReading.readToEnd()
+        #expect(data == Data([0, 3]))
+        #expect(!access.allows())
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))
+    func suspensionWhileACallbackIsBlockedRetiresItsWholeMailbox() throws {
+        let size = PixelSize(width: 640, height: 480)
+        let old = try makeImage(size: size, brightness: 20)
+        let pending = try makeImage(size: size, brightness: 90)
+        let fresh = try makeImage(size: size, brightness: 180)
+        let first = Once()
+        let inside = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let output = EncodedOutput()
+        let encoder = VideoEncoder(settings: .init(codec: .h264, fps: 30), stats: Stats(), onOutput: { result in
+            if first.claim() {
+                inside.signal()
+                _ = proceed.wait(timeout: .now() + 10)
+            }
+            if result.permit.allows() { output.append(result) }
+        }, onFailure: { output.fail($0) })
+        defer { proceed.signal(); encoder.finish() }
+        encoder.beginStream(size: size)
+        try #require(encoder.encode(old, pts: .zero))
+        try #require(inside.wait(timeout: .now() + 10) == .success)
+        try #require(encoder.encode(pending, pts: .zero))
+        encoder.requestKeyframe()
+        encoder.suspend()
+        encoder.beginStream(size: size)
+        proceed.signal()
+        try #require(encoder.encode(fresh, pts: CMTime(seconds: 1, preferredTimescale: 1_000_000)))
+        try output.wait()
+        let report = Verify.inspect(output.lock.withLock { output.stream })
+        #expect(report.problems.isEmpty, "\(report.problems)")
+        #expect(report.formats == 1 && report.frames == 1 && report.keyframes == 1 && report.decoded == 1)
+        #expect(report.firstTimestamp == 1_000_000)
+    }
+
+    @Test func aLateSurfaceSubscriberCannotReplayARevokedOrResizingDesktop() throws {
+        let image = try makeImage(size: .init(width: 128, height: 96), brightness: 80)
+        for revoked in [true, false] {
+            let access = DeliveryPermit()
+            let offered = try Surfaces.start(stats: Stats(), capture: 42, access: access).get()
+            defer { offered.stop() }
+            try #require(offered.send(image, pts: .zero))
+            if revoked { access.revoke() } else { offered.pause() }
+            #expect(!offered.send(image, pts: .zero))
+            var receive: mach_port_t = 0
+            let result = wsp_subscribe(offered.service, &receive)
+            try #require(result == KERN_SUCCESS)
+            defer { wsp_destroy(receive) }
+            let deadline = Date().addingTimeInterval(2)
+            while !offered.subscribed && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+            try #require(offered.subscribed)
+            var got: Unmanaged<IOSurfaceRef>?
+            var sequence: UInt64 = 0
+            var captured: UInt64 = 0
+            #expect(wsp_next_surface(receive, 50, &got, &sequence, &captured) == MACH_RCV_TIMED_OUT)
+            offered.resume()
+            if revoked {
+                #expect(!offered.send(image, pts: .zero))
+            } else {
+                let next = try makeImage(size: .init(width: 96, height: 128), brightness: 120)
+                #expect(offered.send(next, pts: .zero))
+                try #require(wsp_next_surface(receive, 1000, &got, &sequence, &captured) == KERN_SUCCESS)
+                let received = try #require(got?.takeRetainedValue())
+                #expect(IOSurfaceGetWidth(received) == 96 && sequence == 2)
+            }
+            offered.stop()
+            #expect(!offered.send(image, pts: .zero))
+        }
+    }
+
+    private func makeImage(size: PixelSize, brightness: UInt8,
+                           format: OSType = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange) throws -> CVPixelBuffer {
+        var pixelBuffer: CVPixelBuffer?
+        let options = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        let status = CVPixelBufferCreate(kCFAllocatorDefault, size.width, size.height,
+                                         format, options, &pixelBuffer)
+        try #require(status == kCVReturnSuccess)
+        let buffer = try #require(pixelBuffer)
+        try #require(CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        for plane in 0..<CVPixelBufferGetPlaneCount(buffer) {
+            let base = try #require(CVPixelBufferGetBaseAddressOfPlane(buffer, plane))
+            let count = CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * CVPixelBufferGetHeightOfPlane(buffer, plane)
+            memset(base, plane == 0 ? Int32(brightness) : 128, count)
+        }
+        return buffer
+    }
+}
