@@ -5,7 +5,9 @@
 //!
 //! Build the binaries first, or this skips: `(cd ../.. && cargo build -p weave-cli)`. With
 //! `weave-holder` built too (`-p weave-holder`), the dev Host has terminals, and the test opens
-//! their streams as the page does.
+//! their streams as the page does; with `weave-fake-screen` (`-p weave-fake-screen`), it has
+//! screens, the fake helper's made-up windows, and the test opens a window's stream too
+//! (WVE-236).
 //!
 //! One test, its steps in order: the core's pairing is the process's `XDG_STATE_HOME`, which
 //! only one test may set.
@@ -40,6 +42,11 @@ const WAIT: Duration = Duration::from_secs(20);
 
 fn weave() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/weave")
+}
+
+/// The fake screen helper, which the dev Host runs in place of `weave-screen`.
+fn fake_screen() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/weave-fake-screen")
 }
 
 fn free_port() -> u16 {
@@ -144,6 +151,51 @@ async fn page_socket(url: &str, origin: Option<&str>, subprotocol: &str) -> Resu
         .map_err(|error| error.to_string())
 }
 
+/// Opens a window's stream with `ticket`, and waits for its first keyframe: `Opened`, the window
+/// and codec, first, then a FORMAT, then frames.
+async fn sees_a_window(mut socket: Stream, ticket: &str, desktop: bool) {
+    let mut open =
+        json!({"ticket": ticket, "size": {"width": 640, "height": 480}, "codecs": ["h264"]});
+    if desktop {
+        open["ownDisplay"] = json!(true);
+    }
+    socket
+        .send(Message::Text(open.to_string().into()))
+        .await
+        .expect("sent");
+    let mut texts = Vec::new();
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let message = tokio::time::timeout(left, socket.next())
+            .await
+            .expect("the window's frames")
+            .expect("the stream to stay open")
+            .expect("a frame");
+        match message {
+            Message::Text(text) => texts.push(serde_json::from_str::<Value>(&text).expect("JSON")),
+            Message::Binary(bytes) => {
+                assert_eq!(bytes.first(), Some(&0x02), "a frame");
+                if bytes.get(1).is_some_and(|flags| flags & 0x01 != 0) {
+                    break;
+                }
+            }
+            Message::Close(frame) => panic!("the stream closed: {frame:?}"),
+            _ => {}
+        }
+    }
+    assert_eq!(texts[0]["window"]["id"], json!(if desktop { 0 } else { 1 }));
+    if desktop {
+        assert!(texts.iter().any(|text| text["display"]["virtual"] == true));
+    }
+    assert_eq!(texts[0]["codec"], json!("h264"));
+    assert!(
+        texts.iter().any(|text| text["format"]["codec"].is_string()),
+        "a format before the keyframe: {texts:?}"
+    );
+    let _ = socket.close(None).await;
+}
+
 /// Opens the stream with `ticket`, types a command, and waits for what it prints: the restore
 /// and the output arrive as binary frames, the page's keys go as one.
 async fn types_in_a_terminal(mut socket: Stream, ticket: &str) -> Stream {
@@ -212,6 +264,8 @@ struct Dev {
     root: tempfile::TempDir,
     host: Child,
     dispatcher: Child,
+    /// Set only if the dev Host was started with our synthetic window helper.
+    screens: bool,
 }
 
 impl Dev {
@@ -256,10 +310,17 @@ impl Dev {
             root,
             host: Command::new("true").spawn().expect("a placeholder"),
             dispatcher: Command::new("true").spawn().expect("a placeholder"),
+            screens: cfg!(target_os = "macos") && fake_screen().is_file(),
         };
         let config = dev.root.path().join("config.toml");
-        dev.host = dev
-            .command(&["daemon", "run", "--config", &config.display().to_string()])
+        let mut host = dev.command(&["daemon", "run", "--config", &config.display().to_string()]);
+        host.env_remove("WEAVE_SCREEN_HELPER");
+        if dev.screens {
+            std::fs::create_dir(dev.root.path().join("screens")).expect("fake screen directory");
+            host.env("WEAVE_SCREEN_HELPER", fake_screen())
+                .env("WEAVE_FAKE_SCREEN_DIR", dev.root.path().join("screens"));
+        }
+        dev.host = host
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
@@ -401,7 +462,8 @@ async fn the_core_relays_this_macs_host_and_the_hosts_the_dispatcher_carries() {
     // Terminals' streams: the page opens a WebSocket of its own for each, at an address the
     // core offers it once, and speaks the stream on it. This Mac's Host's goes to its terminal
     // socket; another's through the Dispatcher, as the device the core proves.
-    if weave().with_file_name("weave-holder").exists() {
+    let terminals = weave().with_file_name("weave-holder").exists();
+    if terminals {
         assert_eq!(
             core.offer_terminal_stream(None)
                 .expect_err("not listening yet")
@@ -544,6 +606,86 @@ async fn the_core_relays_this_macs_host_and_the_hosts_the_dispatcher_carries() {
     } else {
         eprintln!(
             "skipped terminals: build the holder, `(cd ../.. && cargo build -p weave-holder)`"
+        );
+    }
+
+    // A window's stream (WVE-236), as a terminal's: at an address offered once for a screen's
+    // stream, this Mac's Host's on its stream socket, another's through the Dispatcher.
+    if dev.screens {
+        if !terminals {
+            terminals::listen(&core).expect("a loopback port");
+        }
+        core.relay()
+            .send(
+                id,
+                request(10, "screens/attach", json!({"window": 1, "pid": 4001})),
+            )
+            .expect("sent");
+        let ticket = local_page.answer(10).await["result"]["ticket"]
+            .as_str()
+            .expect("a ticket")
+            .to_owned();
+        // An address offered for a window's stream isn't a terminal's.
+        let wrong = core.offer_screen_stream(None).expect("an address");
+        assert!(
+            page_socket(&wrong, Some("tauri://localhost"), "weave-terminal")
+                .await
+                .is_err()
+        );
+        assert!(
+            page_socket(&wrong, Some("tauri://localhost"), "weave-screen")
+                .await
+                .is_err(),
+            "a mismatched protocol consumed the offer"
+        );
+        let offered = core.offer_screen_stream(None).expect("an address");
+        let socket = page_socket(&offered, Some("tauri://localhost"), "weave-screen")
+            .await
+            .expect("the stream");
+        sees_a_window(socket, &ticket, false).await;
+
+        core.relay()
+            .send(
+                carried_id,
+                request(10, "screens/attach", json!({"window": 1, "pid": 4001})),
+            )
+            .expect("sent");
+        let ticket = carried.answer(10).await["result"]["ticket"]
+            .as_str()
+            .expect("a ticket")
+            .to_owned();
+        let offered = core
+            .offer_screen_stream(Some(&local.host_id))
+            .expect("an address");
+        let socket = page_socket(&offered, Some("tauri://localhost"), "weave-screen")
+            .await
+            .expect("the stream");
+        sees_a_window(socket, &ticket, false).await;
+        // A dedicated desktop through the paired device path must carry its own identity
+        // and placement before releasing a single frame.
+        core.relay()
+            .send(
+                carried_id,
+                request(11, "screens/attach", json!({"window": 0})),
+            )
+            .expect("sent");
+        let desktop = carried.answer(11).await;
+        let ticket = desktop["result"]["ticket"]
+            .as_str()
+            .expect("desktop ticket");
+        let offered = core
+            .offer_screen_stream(Some(&local.host_id))
+            .expect("an address");
+        let socket = page_socket(&offered, Some("tauri://localhost"), "weave-screen")
+            .await
+            .expect("the desktop stream");
+        sees_a_window(socket, ticket, true).await;
+        let unused = core.offer_screen_stream(None).expect("an address");
+        core.streams().close_all();
+        assert!(page_socket(&unused, None, "weave-screen").await.is_err());
+    } else {
+        eprintln!(
+            "skipped screens: build the fake helper, `(cd ../.. && cargo build -p weave-fake-screen)`"
         );
     }
 

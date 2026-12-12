@@ -1,12 +1,14 @@
 //! The weave app on the Mac (ADR 0032, WVE-204): the React app the iPad and iPhone run, in a
 //! Tauri window. Its core ([`core`]) reaches this Mac's Host over its socket and every other
 //! Host through the Dispatcher this computer is paired with, and relays each connection to the
-//! page ([`relay`]), and passes each terminal's stream to a WebSocket the page opens itself
-//! ([`terminals`]). The shell adds the menu bar and its shortcuts, which the page acts on
+//! page ([`relay`]), and passes each terminal or screen stream to a WebSocket the page opens
+//! itself ([`terminals`]). The shell adds the menu bar and its shortcuts, which the page acts on
 //! ([`menu`]), notifications, and `weave://` links.
 
 mod check;
 pub mod core;
+#[cfg(target_os = "macos")]
+mod layers;
 #[cfg(desktop)]
 mod menu;
 pub mod relay;
@@ -14,7 +16,6 @@ pub mod terminals;
 
 use std::sync::Arc;
 
-#[cfg(target_os = "macos")]
 use tauri::Manager as _;
 use tauri::WebviewUrl;
 use tauri::WebviewWindowBuilder;
@@ -128,6 +129,42 @@ fn relay_close(core: State<'_>, id: u64) {
 #[tauri::command]
 fn terminal_stream(core: State<'_>, host: Option<String>) -> Result<String, Failure> {
     core.offer_terminal_stream(host.as_deref())
+}
+
+/// A window's stream, as for a terminal. The page presents its ticket over the WebSocket.
+#[tauri::command]
+fn screen_stream(core: State<'_>, host: Option<String>) -> Result<String, Failure> {
+    core.offer_screen_stream(host.as_deref())
+}
+
+/// Only surfaces offered on an open stream from the local Host may be drawn over the page.
+/// The page falls back to encoded frames if a layer can't be opened.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn screen_layer_open(
+    app: tauri::AppHandle,
+    core: State<'_>,
+    service: String,
+    channel: Channel<layers::LayerEvent>,
+) -> Result<u64, String> {
+    core.streams().layers.open(&app, &service, channel).await
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn screen_layer_place(
+    app: tauri::AppHandle,
+    core: State<'_>,
+    id: u64,
+    place: layers::Place,
+) -> Result<(), String> {
+    core.streams().layers.place(&app, id, place)
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn screen_layer_close(core: State<'_>, id: u64) {
+    core.streams().layers.close(id);
 }
 
 /// Puts `text` on the Mac's clipboard, for a program in a terminal that wrote to it (OSC 52) or
@@ -267,17 +304,24 @@ pub fn run() {
             relay_send,
             relay_close,
             terminal_stream,
+            screen_stream,
+            #[cfg(target_os = "macos")]
+            screen_layer_open,
+            #[cfg(target_os = "macos")]
+            screen_layer_place,
+            #[cfg(target_os = "macos")]
+            screen_layer_close,
             clipboard_write,
             terminal_check_poll,
             terminal_check_report,
             set_menu,
         ])
         .setup(move |app| {
-            // Terminals' streams, on a loopback port of the app's own: without it the app
-            // still runs, and its terminals say why they don't draw.
+            // Terminal and screen streams share a loopback port. A failure here doesn't
+            // prevent the app from starting.
             tauri::async_runtime::block_on(async {
                 if let Err(error) = terminals::listen(&listening) {
-                    tracing::warn!(%error, "couldn't listen for terminals' streams");
+                    tracing::warn!(%error, "couldn't listen for terminal and screen streams");
                 }
             });
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App(page.into()));
@@ -339,6 +383,10 @@ pub fn run() {
         .build(tauri::generate_context!());
     match built {
         Ok(app) => app.run(|app, event| {
+            // End captures and detach any native layers while the window manager still runs.
+            if let tauri::RunEvent::Exit = event {
+                app.state::<Arc<Core>>().streams().close_all();
+            }
             // Clicking the Dock icon with no window open shows the window again.
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event
@@ -347,8 +395,6 @@ pub fn run() {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         }),
         Err(error) => {
             eprintln!("weave: couldn't start the app: {error}");

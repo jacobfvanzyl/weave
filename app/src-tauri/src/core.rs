@@ -38,6 +38,7 @@ use weave_host_protocol::hello::HelloResponse;
 use crate::relay::Pipe;
 use crate::relay::Relay;
 use crate::relay::Sink;
+use crate::terminals::Kind;
 use crate::terminals::Streams;
 use crate::terminals::Target;
 
@@ -178,7 +179,7 @@ pub struct Core {
     client: ClientInfo,
     /// This Mac's Host's socket; none where there's no home directory.
     socket: Option<PathBuf>,
-    /// The terminals' streams the page opens for itself ([`crate::terminals`]).
+    /// The terminals' and screens' streams the page opens for itself ([`crate::terminals`]).
     streams: Streams,
 }
 
@@ -192,7 +193,7 @@ impl Core {
         }
     }
 
-    /// Takes terminals' streams from Vite's pages on this computer too, as under `tauri dev`.
+    /// Takes terminal and screen streams from Vite's pages on this computer too, as under `tauri dev`.
     #[must_use]
     pub fn in_development(mut self, dev: bool) -> Self {
         self.streams = Streams::new(dev);
@@ -220,10 +221,13 @@ impl Core {
     /// Host's, or with `host` the one the Dispatcher carries to that Host. The page says the
     /// stream's `Open` there, with the ticket `terminals/attach` gave it on that Host.
     pub fn offer_terminal_stream(&self, host: Option<&str>) -> Result<String, Failure> {
-        self.streams.offer(match host {
-            Some(host) => Target::Host(host.to_owned()),
-            None => Target::Local,
-        })
+        self.streams.offer(target(host), Kind::Terminal)
+    }
+
+    /// Where the page opens a WebSocket of its own, soon, for a window's stream (WVE-236), as
+    /// for a terminal's: the page says its `Open` there, with the ticket `screens/attach` gave.
+    pub fn offer_screen_stream(&self, host: Option<&str>) -> Result<String, Failure> {
+        self.streams.offer(target(host), Kind::Screen)
     }
 
     /// The Dispatcher this computer is paired with, if it is.
@@ -349,6 +353,11 @@ impl Core {
             key,
         })
     }
+}
+
+/// This Mac's Host without `host`, else that Host through the Dispatcher.
+fn target(host: Option<&str>) -> Target {
+    host.map_or(Target::Local, |host| Target::Host(host.to_owned()))
 }
 
 /// Says hello on this Mac's Host's socket as a local client, and gives its answer.
