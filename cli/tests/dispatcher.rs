@@ -32,9 +32,9 @@ use weave_host_protocol::devices::Device;
 use weave_host_protocol::devices::ListDevicesRequest;
 use weave_host_protocol::devices::OfferDeviceRequest;
 use weave_host_protocol::devices::RevokeDeviceRequest;
-use weave_host_protocol::dispatcher::DispatcherAddress;
 use weave_host_protocol::dispatcher::JoinDispatcherRequest;
 use weave_host_protocol::dispatcher::JoinedDispatcher;
+use weave_host_protocol::dispatcher::OfferHostRequest;
 use weave_host_protocol::hello::ClientInfo;
 use weave_remote::access::RemoteSettings;
 use weave_remote::access::Serve;
@@ -123,17 +123,18 @@ impl World {
             ..DispatcherSettings::in_dir(&paths)
         });
         let host = Daemon::new(config);
-        let hosts_socket = self.paths.hosts_socket();
+        // Going through the CLI socket waits for serve to bind the Host
+        // socket. A direct call can return a code before that socket exists.
+        let local = self.local();
         self.runtime.block_on(async {
-            let code = self
-                .dispatcher
-                .offer_host(true)
+            let offer = local
+                .send(OfferHostRequest { here: true })
                 .await
-                .expect("hosts/offer")
-                .code;
+                .expect("hosts/offer");
+            local.shutdown().await;
             host.join_dispatcher(JoinDispatcherRequest {
-                address: DispatcherAddress::Socket(hosts_socket),
-                code,
+                address: offer.address,
+                code: offer.code,
                 name: Some(name.to_owned()),
             })
             .await
