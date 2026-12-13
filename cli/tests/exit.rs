@@ -5,13 +5,15 @@
 
 mod support;
 
+use std::process::Output;
 use std::thread;
+use std::thread::JoinHandle;
 use std::time::Duration;
-use std::time::Instant;
 
 use pretty_assertions::assert_eq;
+use weave_host_client::HostEvent;
 use weave_host_protocol::threads::Activity;
-use weave_host_protocol::threads::ThreadListing;
+use weave_host_protocol::threads::WatchThreadsRequest;
 
 use crate::support::TestHost;
 use crate::support::weave_command;
@@ -82,9 +84,7 @@ fn a_run_exits_with_how_its_turn_went() {
 #[test]
 fn a_run_whose_turn_is_cancelled_exits_5() {
     let host = TestHost::start();
-    let running = host.command(&["run", "--agent", "fake", "slow 400"]);
-    let running = thread::spawn(move || running_output(running));
-    let thread = wait_for_running(&host);
+    let (thread, running) = start_turn(&host);
     let cancelled = host.weave(&["threads", "cancel", &thread]);
     assert_eq!(cancelled.status.code(), Some(0));
     let output = running.join().expect("join");
@@ -99,9 +99,7 @@ fn a_run_whose_turn_is_cancelled_exits_5() {
 #[test]
 fn a_run_that_loses_the_host_exits_3() {
     let mut host = TestHost::start();
-    let running = host.command(&["run", "--agent", "fake", "slow 400"]);
-    let running = thread::spawn(move || running_output(running));
-    wait_for_running(&host);
+    let (_, running) = start_turn(&host);
     host.lose();
     let output = running.join().expect("join");
     assert_eq!(
@@ -112,24 +110,29 @@ fn a_run_that_loses_the_host_exits_3() {
     );
 }
 
-fn running_output(mut command: std::process::Command) -> std::process::Output {
-    command.output().expect("run weave")
-}
-
-/// The id of the thread running a turn, once one is.
-fn wait_for_running(host: &TestHost) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let listed = host.weave(&["threads", "list", "--json"]);
-        let threads: Vec<ThreadListing> =
-            serde_json::from_slice(&listed.stdout).expect("threads as JSON");
-        if let Some(thread) = threads
-            .iter()
-            .find(|thread| thread.activity == Some(Activity::Running))
-        {
-            return thread.info.session_id.to_string();
-        }
-        assert!(Instant::now() < deadline, "no turn started: {threads:?}");
-        thread::sleep(Duration::from_millis(50));
-    }
+/// Subscribe before launching the real CLI. Polling with other CLI processes
+/// could miss the running turn entirely on a busy build machine.
+fn start_turn(host: &TestHost) -> (String, JoinHandle<Output>) {
+    let (client, mut events) = host.client();
+    let mut command = host.command(&["run", "--agent", "fake", "slow 400"]);
+    host.block_on(async {
+        let snapshot = client
+            .send(WatchThreadsRequest::default())
+            .await
+            .expect("watch threads");
+        assert!(snapshot.threads.is_empty());
+        let running = thread::spawn(move || command.output().expect("run weave"));
+        let id = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let HostEvent::ThreadUpdated(update) = events.recv().await.expect("watch open")
+                    && update.thread.activity == Some(Activity::Running)
+                {
+                    return update.thread.info.session_id.to_string();
+                }
+            }
+        })
+        .await
+        .expect("no turn started");
+        (id, running)
+    })
 }
