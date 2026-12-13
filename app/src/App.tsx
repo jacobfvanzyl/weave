@@ -1,9 +1,10 @@
 import { useHostController } from '@/app/use-host-controller';
 import { mockScenarioFromLocation, useMockController } from '@/app/use-mock-controller';
 import { watchSoftKeyboard } from '@/app/use-soft-keyboard';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { LinkFailure } from '@/components/external-link';
 import { AppShell } from '@/components/app-shell';
+import { usePush } from '@/mac/push';
 import { useMacShell } from '@/mac/shell';
 import { TerminalCheck } from '@/mac/terminal-check';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -12,11 +13,16 @@ function HostApp() {
   const controller = useHostController();
   // In the app's shell, its `weave://` links, and on the Mac its menu bar and notifications (ADR 0032).
   const links = useMacShell(controller);
-  return <AppShell controller={controller} {...links} />;
+  return <AppShell controller={controller} push={usePush(controller)} {...links} />;
 }
 
 function MockApp() {
-  return <AppShell controller={useMockController(mockScenarioFromLocation())} />;
+  const scenario = mockScenarioFromLocation();
+  const [enabled, setEnabled] = useState(false);
+  return <AppShell controller={useMockController(scenario)} push={scenario === 'inbox' ? {
+    status: enabled ? 'registered' : 'available',
+    enable: () => setEnabled(true),
+  } : undefined} />;
 }
 
 // The app talks to its Hosts through the Dispatcher it's paired with; `?mock=<scenario>` (or a

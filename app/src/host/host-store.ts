@@ -7,6 +7,7 @@ import {
   reduceJournalEvent,
 } from '@/chat/acp-transcript';
 import { Inbox } from './inbox';
+import { PushRegistration } from './push';
 import { promptBlocks, queuedContent } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
 import type {
@@ -457,6 +458,7 @@ export class HostStore {
   readonly #routes: Routes;
   readonly #cloneListeners = new Map<string, (progress: CloneProjectProgress) => void>();
   #dispatcher?: DispatcherEntry;
+  readonly #push = new PushRegistration();
   /** This computer's own Host, which the device reaches over its socket: only on the Mac. */
   #local?: string;
   /** In the Dispatcher's order. */
@@ -617,6 +619,7 @@ export class HostStore {
       }
       // Likely on a network that's gone: the Dispatcher will see it go, and this device needn't wait.
       if (dispatcher.connection === connection) {
+        this.#push.disconnect();
         dispatcher.inbox.disconnect();
         dispatcher.connection = undefined;
         connection.close();
@@ -782,6 +785,7 @@ export class HostStore {
     screenPermissions: (hostId) => this.#screensOf(hostId).request('screens/permissions', {}),
     peekThread: (key) => this.#peek(key),
     getInboxItem: (id) => this.#dispatcher?.inbox.get(id) ?? Promise.reject(new Error('Inbox offline')),
+    updatePush: (request) => this.#push.update(request),
     markInboxSeen: (id) => { void this.#dispatcher?.inbox.markSeen(id); },
     inspectRequest: (key) => {
       if (key === this.#inspecting) return;
@@ -1150,6 +1154,7 @@ export class HostStore {
     clearTimeout(dispatcher.retry);
     dispatcher.retry = undefined;
     const previous = dispatcher.connection;
+    this.#push.disconnect();
     dispatcher.inbox.disconnect();
     dispatcher.connection = undefined;
     previous?.close();
@@ -1194,6 +1199,7 @@ export class HostStore {
     dispatcher.error = undefined;
     dispatcher.attempt = 0;
     dispatcher.relists = 0;
+    this.#push.connect(connection);
     dispatcher.inbox.connect(connection);
     this.#changed();
     void this.#listProjects(dispatcher);
@@ -1252,6 +1258,7 @@ export class HostStore {
 
   #dispatcherClosed(dispatcher: DispatcherEntry, connection: DispatcherConnection, close: { code?: number; reason?: string }) {
     if (dispatcher.connection !== connection) return;
+    this.#push.disconnect();
     dispatcher.inbox.disconnect();
     dispatcher.connection = undefined;
     switch (close.code) {
@@ -1280,6 +1287,7 @@ export class HostStore {
 
   /** Lets go of the Dispatcher's connection and stops its timers. */
   #letGo(dispatcher: DispatcherEntry) {
+    this.#push.disconnect();
     dispatcher.inbox.disconnect();
     clearTimeout(dispatcher.retry);
     clearTimeout(dispatcher.relist);
@@ -2827,6 +2835,7 @@ export class HostStore {
   async #unpair() {
     const dispatcher = this.#dispatcher;
     if (!dispatcher) return;
+    if (this.#push.supported) await this.#within(this.#push.withdraw());
     this.#letGo(dispatcher);
     for (const entry of this.#hosts.values()) this.#closeHost(entry);
     this.#hosts = new Map();
@@ -2988,6 +2997,7 @@ export class HostStore {
     }
     return {
       ...(this.#starting ? { starting: true } : {}),
+      ...(this.#push.supported ? { canRegisterPush: true } : {}),
       ...(dispatcher?.status !== 'revoked' && dispatcher?.inbox.snapshot ? { inbox: dispatcher.inbox.snapshot } : {}),
       ...(dispatcher
         ? {

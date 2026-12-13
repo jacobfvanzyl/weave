@@ -60,6 +60,13 @@ const flows: Record<string, Flow> = {
       await row(/Permission 2.*New/).waitFor();
       await row(/Scout.*Seen/).waitFor();
       await capture('home');
+      await page.keyboard.press(mod + '+,');
+      const settings = role('dialog', 'Settings');
+      await settings.getByText('Request alerts').scrollIntoViewIfNeeded();
+      await capture('alerts');
+      await settings.getByRole('button', { name: 'Enable' }).click();
+      await settings.getByText(/Notifications allowed/).waitFor();
+      await page.keyboard.press('Escape');
       await row(/Offline/).click();
       await role('dialog', 'Request offline').waitFor();
       await button('Close').click();

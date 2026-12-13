@@ -225,6 +225,7 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
  * Dispatcher revoked it, it shows the pairing screen instead.
  */
 type AppShellProps = {
+  push?: import('@/mac/push').PushPreference;
   controller: AppController;
   /** A `weave pair` link the app was opened with, for the person to confirm. */
   pairingOffer?: { url: string; code: string };
@@ -247,7 +248,7 @@ export function AppShell(props: AppShellProps) {
     restore={pairing.generation === 0 && Boolean(starting || id)} />;
 }
 
-function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest, onSearchHandled, restore }: AppShellProps & { restore: boolean }) {
+function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRequest, onSearchHandled, restore }: AppShellProps & { restore: boolean }) {
   const phone = usePhoneLayout();
   const { model, actions } = controller;
   // The Session on screen: the controller's when it starts with one, as a fixture does, else the
@@ -527,7 +528,7 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
         onCloned={({ project, location }) => { if (cloneProject?.forSession) setNewSession({ projectId: project.id, hostId: location.hostId }); }} />
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
-      <SettingsDialog open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
+      <SettingsDialog push={push} open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
       {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
       {palette && palette.dispatcher === pairedWith && (
         <CommandPalette open linkedQuery={palette.query} onOpenChange={(next) => { if (!next) setPalette(undefined); }} />

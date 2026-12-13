@@ -11,6 +11,8 @@ pub mod core;
 mod layers;
 #[cfg(desktop)]
 mod menu;
+#[cfg(target_os = "ios")]
+mod push;
 #[cfg(target_os = "macos")]
 mod quick_menu;
 pub mod relay;
@@ -323,10 +325,11 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_deep_link::init())
         .manage(core)
         .manage(check);
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_clipboard_manager::init());
     #[cfg(target_os = "macos")]
@@ -346,6 +349,10 @@ pub fn run() {
         });
     let built = builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "ios")]
+            push::push_status,
+            #[cfg(target_os = "ios")]
+            push::check_push,
             pairing,
             forget_pairing,
             local_host,
@@ -372,6 +379,8 @@ pub fn run() {
             quick_menu::set_quick_menu,
         ])
         .setup(move |app| {
+            #[cfg(target_os = "ios")]
+            push::install(app.handle());
             // Terminal and screen streams share a loopback port. A failure here doesn't
             // prevent the app from starting.
             tauri::async_runtime::block_on(async {

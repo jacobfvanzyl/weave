@@ -150,6 +150,16 @@ thread summaries as the fallback. A `weave://inbox/<id>` link and a Mac request 
 check the exact item and its Host request again. Mark seen only for the actual visible
 card in a focused window. Never infer it from Bot read state or thread attachment.
 
+For WVE-280, a tap on an iOS push follows the same path. `Push.h` and `src-tauri/src/push.rs`
+keep the last tap until the page is ready. `src/mac/push.ts` asks permission only on Enable,
+and `src/host/push.ts` forwards registration changes over the pairing. Never persist a token
+on the client. Push stays off in builds without `WeavePushEnvironment` in `Info.ios.plist`.
+Adding the capability requires the person's approval. Match `sandbox` to a signed
+`aps-environment` of `development`, and `production` to `production`. Verify the exported
+app's entitlements before testing. With the local Dispatcher configured and unlocked, leave
+one request unseen through the grace period and tap the alert on a signed iPhone. Open a
+second request on another device before 30 seconds and check the phone stays quiet.
+
 Home, search and the next waiting request share `src/session/work-index.ts`. Index only the
 current Dispatcher's own summaries and explicit local Project links. A result's actions belong
 to that destination even when a different Block has the keyboard. `⌘K` opens the palette and

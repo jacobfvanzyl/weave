@@ -2,6 +2,8 @@ import { useState } from 'react';
 import { type Appearance, type Theme, appearance, saveAppearance, themes } from '@/app/appearance';
 import { COMMANDS, COMMAND_GROUPS, keysLabel } from '@/app/commands';
 import type { QuickMenuPreference } from '@/app/use-quick-menu';
+import type { PushPreference } from '@/mac/push';
+import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -17,7 +19,27 @@ const settings = [
   { key: 'compact', title: 'Compact sidebar', hint: 'Hide Bot previews and fit more rows.' },
 ] as const;
 
-function Preferences({ quickMenu }: { quickMenu?: QuickMenuPreference }) {
+function RequestAlerts({ push }: { push: PushPreference }) {
+  const hints = {
+    available: 'Get an alert if a request is still unseen after 30 seconds. Request details stay in Weave.',
+    registered: 'Notifications allowed. Change this in Settings → Notifications → Weave.',
+    denied: 'To get alerts, allow notifications in Settings → Notifications → Weave.',
+    failed: 'Weave couldn’t register for notifications. Check your connection and try again.',
+  };
+  return (
+    <div className='flex items-center justify-between gap-4 py-3'>
+      <div className='flex flex-col gap-1'>
+        <span className='text-sm font-medium'>Request alerts</span>
+        <span className='text-xs/relaxed text-muted-foreground' role='status'>{hints[push.status]}</span>
+      </div>
+      {(push.status === 'available' || push.status === 'failed') && (
+        <Button variant='outline' onClick={push.enable}>{push.status === 'failed' ? 'Retry' : 'Enable'}</Button>
+      )}
+    </div>
+  );
+}
+
+function Preferences({ quickMenu, push }: { quickMenu?: QuickMenuPreference; push?: PushPreference }) {
   const [current, setCurrent] = useState(appearance);
   const change = (update: Partial<Appearance>) => {
     const next = { ...current, ...update };
@@ -53,6 +75,7 @@ function Preferences({ quickMenu }: { quickMenu?: QuickMenuPreference }) {
             <Checkbox checked={current[key]} onCheckedChange={(checked) => change({ [key]: checked })} />
           </Label>
         ))}
+        {push && <RequestAlerts push={push} />}
         {quickMenu && (
           <Label className='flex cursor-pointer items-center justify-between gap-4 py-3 font-normal'>
             <span className='flex flex-col gap-1'>
@@ -135,7 +158,8 @@ function Shortcuts() {
   );
 }
 
-export function SettingsDialog({ open, onOpenChange, quickMenu }: {
+export function SettingsDialog({ open, onOpenChange, quickMenu, push }: {
+  push?: PushPreference;
   open: boolean;
   onOpenChange(open: boolean): void;
   quickMenu?: QuickMenuPreference;
@@ -153,7 +177,7 @@ export function SettingsDialog({ open, onOpenChange, quickMenu }: {
             <TabsTrigger value='worktrees' className='min-w-0 px-1'>Worktrees</TabsTrigger>
             <TabsTrigger value='shortcuts' className='min-w-0 px-1' aria-label='Keyboard shortcuts'><span><span className='hidden sm:inline'>Keyboard </span>Shortcuts</span></TabsTrigger>
           </TabsList>
-          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences quickMenu={quickMenu} /></TabsContent>
+          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences push={push} quickMenu={quickMenu} /></TabsContent>
           <TabsContent value='worktrees' className='-m-1 min-h-0 overflow-y-auto p-1'><WorktreePreferences /></TabsContent>
           <TabsContent value='shortcuts' className='flex min-h-0 flex-col'><Shortcuts /></TabsContent>
         </Tabs>

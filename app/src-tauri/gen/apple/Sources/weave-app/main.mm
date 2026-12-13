@@ -1,6 +1,10 @@
 #include "bindings/bindings.h"
+#include "Push.h"
 
 int main(int argc, char * argv[]) {
-	ffi::start_app();
-	return 0;
+    @autoreleasepool {
+        installPush();
+    }
+    ffi::start_app();
+    return 0;
 }

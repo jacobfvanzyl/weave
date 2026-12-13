@@ -517,6 +517,7 @@ export type AppModel = {
   /** None until this device pairs with the Dispatcher, which the app asks for first. */
   dispatcher?: DispatcherSummary;
   /** Last known outstanding questions, scoped to this pairing. */
+  canRegisterPush?: boolean;
   inbox?: import('@/host/inbox').InboxSnapshot;
   /** In the Dispatcher's order; the last it listed while it can't be reached. */
   hosts: HostSummary[];
@@ -730,6 +731,7 @@ export type AppActions = ThreadActions & {
    */
   peekThread?(key?: string): void;
   getInboxItem?(id: string): Promise<InboxItem | undefined>;
+  updatePush?(request: import('@/host/protocol').RegisterPushRequest): void;
   markInboxSeen?(id: string): void;
   /** Observe only an already open thread while locating the requested card. */
   inspectRequest?(key?: string): void;
