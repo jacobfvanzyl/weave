@@ -52,6 +52,8 @@ const same = (left: SessionLayout, right: SessionLayout) => JSON.stringify(left)
 export class HostSessions {
   readonly #deps: SessionsDeps;
   readonly #kept = new Map<string, Kept>();
+  /** Preserve the Host's membership rules while its cached listings are offline. */
+  readonly #membership = new Set<string>();
 
   constructor(deps: SessionsDeps) {
     this.#deps = deps;
@@ -62,6 +64,8 @@ export class HostSessions {
    * before Sessions keeps none. Changes that waited for it are saved.
    */
   async watch(hostId: string, connection: HostConnection) {
+    if (connection.supports(HOST_PROTOCOL.features.sessionsAdd)) this.#membership.add(hostId);
+    else this.#membership.delete(hostId);
     if (!connection.supports(HOST_PROTOCOL.features.sessions)) return;
     let sessions: HostSession[];
     try {
@@ -98,7 +102,18 @@ export class HostSessions {
 
   /** Forgets a Host's Sessions, as when the Dispatcher no longer lists it. */
   forget(hostId: string) {
-    for (const [key, kept] of this.#kept) if (kept.hostId === hostId) this.#kept.delete(key);
+    this.#membership.delete(hostId);
+    for (const [key, kept] of this.#kept) if (kept.hostId === hostId) this.#end(key, kept);
+  }
+
+  /** Pairings cannot share pending layout changes, Host capabilities or cached Sessions. */
+  clear() {
+    this.#membership.clear();
+    for (const [key, kept] of this.#kept) this.#end(key, kept);
+  }
+
+  #keepsOwn(hostId: string) {
+    return this.#deps.connection(hostId)?.supports(HOST_PROTOCOL.features.sessionsAdd) ?? this.#membership.has(hostId);
   }
 
   /** The Sessions the Hosts list. */
@@ -112,7 +127,7 @@ export class HostSessions {
           ...(session.git ? { git: { repo: session.git.repo, ...(session.git.branch ? { branch: session.git.branch } : {}) } } : {}),
           threads: session.threads ?? [],
           terminals: session.terminals ?? [],
-          ...(this.#deps.connection(hostId)?.supports(HOST_PROTOCOL.features.sessionsAdd) ? { keepsOwn: true } : {}),
+          ...(this.#keepsOwn(hostId) ? { keepsOwn: true } : {}),
           ...(session.updatedAt ? { updatedAt: session.updatedAt } : {}),
           ...(kept.saved || kept.changes.length > 0 ? { layout: this.#shown(kept) } : {}),
         }]
@@ -126,7 +141,7 @@ export class HostSessions {
    */
   open(hostId: string, directory: string): { layout: SessionLayout; saved: boolean; own?: { threads: string[]; terminals: string[] } } {
     const kept = this.#entry(hostId, directory);
-    const keeps = this.#deps.connection(hostId)?.supports(HOST_PROTOCOL.features.sessionsAdd);
+    const keeps = this.#keepsOwn(hostId);
     return {
       layout: this.#shown(kept),
       saved: kept.saved !== undefined && kept.changes.length === 0,
@@ -147,6 +162,7 @@ export class HostSessions {
       kept.asked.add(name);
       try {
         const { session } = await connection.request('sessions/add', { directory: kept.directory, ...params });
+        if (this.#deps.connection(hostId) !== connection) return;
         this.#saved(this.#kept.get(sessionKey(hostId, kept.directory)) ?? kept, session);
         this.#deps.changed();
       } catch (error) {
@@ -261,6 +277,7 @@ export class HostSessions {
             layout: next,
             ifRevision: kept.session?.revision ?? 0,
           });
+          if (this.#deps.connection(kept.hostId) !== connection) return;
           settle();
           kept = this.#saved(kept, session);
         } catch (error) {
@@ -268,6 +285,7 @@ export class HostSessions {
             // Another device saved first: its layout, then these changes again.
             try {
               const { session } = await connection.request('sessions/get', { directory: kept.directory });
+              if (this.#deps.connection(kept.hostId) !== connection) return;
               this.#took(kept.hostId, session);
             } catch (inner) {
               if (inner instanceof HostError && inner.code === CONNECTION_CLOSED) return;

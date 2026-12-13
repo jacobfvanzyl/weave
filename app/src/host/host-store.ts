@@ -2691,7 +2691,6 @@ export class HostStore {
     if (!dispatcher) return;
     this.#letGo(dispatcher);
     for (const entry of this.#hosts.values()) this.#closeHost(entry);
-    for (const hostId of this.#hosts.keys()) this.#sessions.forget(hostId);
     this.#hosts = new Map();
     this.#forgetShown();
     this.#dispatcher = undefined;
@@ -2701,6 +2700,7 @@ export class HostStore {
 
   /** Lets go of every thread and Session on screen, and the Projects, as the pairing goes. */
   #forgetShown() {
+    this.#sessions.clear();
     this.#followed.clear();
     this.#shown = new Set();
     this.#fresh.clear();

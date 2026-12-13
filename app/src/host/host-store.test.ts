@@ -3,6 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import { sessionKey, threadKey } from '@/app/app-controller';
 import { threadBlock, threadOf } from '@/session/blocks';
+import { sessionSummaries } from '@/session/sessions';
+import { indexWork } from '@/session/work-index';
 import { layoutBlocks, placeBlock, removeBlock } from '@/session/layout';
 import { blocksText } from '@/chat/acp-transcript';
 import type { TransportEvents } from './connection';
@@ -1182,6 +1184,55 @@ describe('HostStore Sessions', () => {
   const sideBySide = (...shown: ReturnType<typeof threadBlock>[]) => ({
     version: 2,
     tabs: [{ id: 't', root: shown.length === 1 ? { kind: 'block', ...shown[0] } : { kind: 'row', children: shown.map((block) => ({ kind: 'block', ...block })) } }],
+  });
+
+  it.each(['revoked', 'forgotten'])('removes saved Session paths, Blocks and ownership when a pairing is %s', async (how) => {
+    const { host } = sessionsHost({ revision: 1, layout: sideBySide(threadBlock(THREAD, 'b-1')), threads: [THREAD] });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectSession?.(KEY);
+    await settle();
+    expect(store.snapshot().known?.[0]?.layout).toBeDefined();
+    if (how === 'revoked') host.close(HOST_PROTOCOL.websocket.closeRevoked);
+    else await store.actions.forgetDispatcher();
+    await settle();
+    const model = store.snapshot();
+    expect(model.known).toEqual([]);
+    expect(model.session).toBeUndefined();
+    expect(indexWork(model, sessionSummaries(model))).toEqual([]);
+    store.stop();
+  });
+
+  it('keeps only Session members in search while disconnected and renegotiates ownership on reconnect', async () => {
+    let owns = true;
+    const threads = [THREAD, 'outside'].map((sessionId) => ({
+      info: { sessionId, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 0, headless: false,
+    }));
+    const host = scriptedHost(() => [], {
+      'host/hello': () => hello([HOST_PROTOCOL.features.sessions, ...(owns ? [HOST_PROTOCOL.features.sessionsAdd] : [])])(),
+      'threads/list': () => ({ result: { threads } }),
+      'sessions/watch': () => ({ result: { sessions: [{ directory: '/work', revision: 1, threads: [THREAD], terminals: [], createdAt: 1 }] } }),
+    });
+    const store = storeFor(host.socket, { backoff: [60_000] });
+    const indexed = () => {
+      const model = store.snapshot();
+      return indexWork(model, sessionSummaries(model)).filter((item) => item.kind === 'Thread').map((item) => item.key).sort();
+    };
+    await store.start();
+    store.actions.selectSession?.(KEY);
+    await settle();
+    expect(indexed()).toEqual([threadKey(HOST, THREAD)]);
+    host.close(1006);
+    await settle();
+    expect(store.snapshot().hosts[0].status).not.toBe('connected');
+    expect(store.snapshot().session?.own?.threads).toEqual([THREAD]);
+    expect(indexed()).toEqual([threadKey(HOST, THREAD)]);
+    owns = false;
+    await store.actions.reconnectHost(HOST);
+    await settle();
+    expect(store.snapshot().session?.own).toBeUndefined();
+    expect(indexed()).toEqual([threadKey(HOST, THREAD), threadKey(HOST, 'outside')].sort());
+    store.stop();
   });
 
   it('shows a Session with no layout as an empty tab, saves one once it has a Block, and has its Host count what Blocks show as its own', async () => {
