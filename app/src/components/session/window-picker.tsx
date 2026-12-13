@@ -120,7 +120,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
             <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} />
           </Button>
         </div>
-        <div className='min-h-0 overflow-y-auto overscroll-contain'>
+        <div className='@container/windows min-h-0 overflow-y-auto overscroll-contain'>
           {listing.kind === 'listing' && <p role='status' className='flex justify-center gap-2 py-4 text-sm text-muted-foreground'><Spinner />Finding windows…</p>}
           {listing.kind === 'failed' && (
             <div className='wrap-anywhere py-2 text-sm text-muted-foreground'>
@@ -135,7 +135,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
           )}
           <ul hidden={!matches.length} role='listbox' aria-label='Windows on the Mac' id={cursor.listId}>
             {matches.map((item, index) => (
-              <li key={item.id} {...cursor.option(item, index)} className='flex cursor-default items-center gap-3 rounded-xl px-2.5 py-2.5 aria-selected:bg-muted'>
+              <li key={item.id} {...cursor.option(item, index)} className='flex cursor-default items-center gap-x-3 gap-y-0.5 rounded-xl px-2.5 py-2.5 aria-selected:bg-muted @max-[23rem]/windows:flex-wrap'>
                 <HugeiconsIcon icon={AppWindowMacIcon} className='size-5 shrink-0 text-muted-foreground' strokeWidth={1.7} />
                 <div className='min-w-0 flex-1'>
                   <div className='truncate text-sm font-medium'>{item.window.title || item.window.app}</div>
@@ -143,7 +143,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
                     {item.window.app} · {item.owner ? item.owner.detail : `${item.window.width} × ${item.window.height}${item.window.onScreen ? '' : ' · Hidden'}`}
                   </div>
                 </div>
-                <span className={item.owner ? 'max-w-[44%] truncate text-xs font-medium text-primary' : 'shrink-0 text-xs text-muted-foreground'} title={item.owner?.detail}>
+                <span className={item.owner ? 'max-w-[44%] truncate text-xs font-medium text-primary @max-[23rem]/windows:ml-8 @max-[23rem]/windows:max-w-[calc(100%-2rem)] @max-[23rem]/windows:basis-full' : 'shrink-0 text-xs text-muted-foreground'} title={item.owner?.detail}>
                   {item.owner ? `Go to ${item.owner.owner}` : item.reconnect ? 'Reconnect' : keep ? 'Keep here' : returning ? 'Return' : managed ? 'Move' : 'View'}
                 </span>
               </li>

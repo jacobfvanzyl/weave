@@ -129,6 +129,13 @@ A phone presents one Block at a time. Tap another name in the Block header or us
 to reveal it directly. With a hardware keyboard, a jump to a thread moves typing to its
 composer. You can leave an unsent draft in another Block.
 
+When the agent update notice appears, **Update to** installs the new version on
+the Host and moves this thread to it. **Move to** uses a version already installed.
+Both work before the first prompt. The same Block keeps your draft and attachments
+on this device. If the new agent fails to start, you can still use the original
+agent in that thread. For a thread with messages, moving waits for the current turn
+and ends its background commands and running subagents.
+
 | Action | Hardware keyboard |
 | --- | --- |
 | Home, next waiting request | ⌘⇧H, ⌘⇧U |
@@ -191,7 +198,11 @@ a display may change other window positions on the Mac.
 
 - Use **⌘K** and search for the app, window title or `type:app`. You can pin the
   result to Home. The window picker offers **Go to** for windows already assigned.
-  Either route takes you to the owning Session, tab and Block.
+  Either route takes you to the owning Session, tab and Block. Tabs show the
+  window title before the app name so two documents are easier to tell apart.
+- Windows under **In use** need one more step. Return the window from Virtual
+  Desktop or disconnect its Screen viewers, then choose **Refresh windows**.
+  You can keep another window from the same app in the meantime.
 - Switch to a thread or another Session and come back. The Mac keeps the window
   tucked away, even if every viewer disconnects. On another device choose
   **Open window**. Use **Control** to interact, and Escape to stop.

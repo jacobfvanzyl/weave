@@ -351,6 +351,8 @@ const flows: Record<string, Flow> = {
       await picker();
       await role('option', /weave — docs.*Keep here/).waitFor();
       await role('region', 'Windows in use').getByText('Project brief.pdf').waitFor();
+      const destination = page.getByText('Go to fix-reconnect', { exact: true });
+      assert(await destination.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), 'Session destination was clipped');
       await capture('picker');
       const filter = role('combobox', 'Filter windows');
       await filter.fill('Project brief');
