@@ -37,7 +37,7 @@ if (!await Bun.file(join(dist, 'index.html')).exists()) throw new Error('Run bun
 const assets = new Set(new Bun.Glob('assets/**/*').scanSync({ cwd: dist, onlyFiles: true }));
 if (out) mkdirSync(out, { recursive: true });
 
-function controls(page: Page, id: string, phone: boolean) {
+function controls(page: Page, id: string, idiom: string, mod: string) {
   const role = (kind: Parameters<Page['getByRole']>[0], name: string | RegExp) =>
     page.getByRole(kind, { name, exact: typeof name === 'string' });
   const button = (name: string | RegExp) => role('button', name);
@@ -45,14 +45,14 @@ function controls(page: Page, id: string, phone: boolean) {
     if (out) await page.screenshot({ path: join(out, id + '-' + step + '.png'), animations: 'disabled' });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Page overflows at ' + step);
   };
-  return { page, phone, role, button, capture };
+  return { page, phone: idiom === 'phone', mac: !idiom, mod, role, button, capture };
 }
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
 const flows: Record<string, Flow> = {
   home: {
     mock: 'list',
-    async run({ page, phone, role, button, capture }) {
+    async run({ page, mod, phone, role, button, capture }) {
       if (phone) await role('tab', 'Home').click();
       const needs = role('region', 'Needs you');
       await needs.getByText(/Fix the flaky reconnect test/).first().waitFor();
@@ -63,20 +63,20 @@ const flows: Record<string, Flow> = {
       await page.reload();
       await pinned.click();
       await button('Pin Bring Alpha back').waitFor();
-      await page.keyboard.press('Meta+Shift+u');
+      await page.keyboard.press(mod + '+Shift+u');
       await needs.waitFor({ state: 'hidden' });
       await page.getByText('Permission required', { exact: true }).first().waitFor();
     },
   },
   actions: {
     mock: 'desk',
-    async run({ page, role, button, capture }) {
-      await page.keyboard.press('Meta+k');
+    async run({ page, mod, role, button, capture }) {
+      await page.keyboard.press(mod + '+k');
       const search = role('combobox', 'Search work and commands');
       const query = 'type:thread is:waiting flaky';
       await search.fill(query);
       await role('option', /flaky reconnect/).waitFor();
-      await search.press('Meta+Enter');
+      await search.press(mod + '+Enter');
       await role('option', 'Pin to Home').click();
       await role('option', 'Unpin from Home').waitFor();
       await capture('selected');
@@ -84,15 +84,58 @@ const flows: Record<string, Flow> = {
       assert.equal(await search.inputValue(), query);
       await search.fill('type:thread is:pinned');
       await role('option', /flaky reconnect/).waitFor();
-      await search.press('Meta+Enter');
+      await search.press(mod + '+Enter');
       await role('option', /New worktree from here/).click();
       assert.match(await button('Start from').innerText(), /fix-reconnect/);
     },
   },
+  commands: {
+    mock: 'desktop',
+    async run({ page, mod, role, capture }) {
+      await page.keyboard.press(mod + '+k');
+      const search = role('combobox', 'Search work and commands');
+      for (const [query, title] of [
+        ['>new session', 'New Session'], ['>ns', 'New Session'], ['>wait', 'Next Waiting Request'],
+        ['>vd', 'Open Virtual Desktop'], ['>wt', 'New Worktree'],
+      ]) {
+        await search.fill(query);
+        await page.getByRole('option', { selected: true }).filter({ hasText: title }).waitFor();
+      }
+      await capture('worktree');
+      await search.press('Enter');
+      assert.equal(await role('tab', 'New worktree').getAttribute('aria-selected'), 'true');
+    },
+  },
+  focus: {
+    mock: 'desk',
+    async run({ page, phone, mod, role }) {
+      const composer = (id: string) => page.locator('[data-block-id="' + id + '"]').getByRole('textbox', { name: 'Message agent' });
+      const draft = 'Keep this draft on the left.';
+      await composer('review').fill(draft);
+      if (phone) await role('tab', /Keep focus after/).click();
+      else await page.keyboard.press(mod + '+Alt+ArrowRight');
+      const other = composer('focus');
+      await other.waitFor();
+      if (!phone) {
+        await page.waitForFunction(() => document.activeElement?.closest('[data-block-id="focus"]'));
+        const touch = await page.evaluate(() => navigator.maxTouchPoints > 0 && !matchMedia('(hover: hover)').matches);
+        assert.equal(await other.evaluate((node) => node === document.activeElement), !touch);
+        if (!touch) {
+          const reply = 'Send to the selected thread.';
+          await page.keyboard.type(reply);
+          await page.keyboard.press('Enter');
+          await page.locator('[data-block-id="focus"]').getByText(reply, { exact: true }).waitFor();
+        }
+      }
+      if (phone) await role('tab', /Keep closed threads/).click();
+      else await page.keyboard.press(mod + '+Alt+ArrowLeft');
+      assert.equal(await composer('review').inputValue(), draft);
+    },
+  },
   worktree: {
     mock: 'desk',
-    async run({ page, role, button, capture }) {
-      await page.keyboard.press('Meta+Alt+n');
+    async run({ page, mod, role, button, capture }) {
+      await page.keyboard.press(mod + '+Alt+n');
       const base = button('Start from');
       assert.match(await base.innerText(), /origin\/main/);
       const branch = role('textbox', 'New branch');
@@ -116,8 +159,8 @@ const flows: Record<string, Flow> = {
   },
   thread: {
     mock: 'review',
-    async run({ page, role, button, capture }) {
-      await page.keyboard.press('Meta+f');
+    async run({ page, mod, role, button, capture }) {
+      await page.keyboard.press(mod + '+f');
       const find = role('textbox', 'Find in thread');
       await find.fill('recent');
       await button('Next match').click();
@@ -212,7 +255,7 @@ const flows: Record<string, Flow> = {
   },
   desktop: {
     mock: 'desktop',
-    async run({ page, phone, role, button, capture }) {
+    async run({ page, phone, mac, role, button, capture }) {
       if (phone) await role('tab', /Virtual Desktop/).click();
       await button('Open desktop').click();
       for (const app of [/Notes/, /Calculator/]) {
@@ -226,10 +269,22 @@ const flows: Record<string, Flow> = {
       const canvas = desktop.locator('canvas');
       await canvas.waitFor();
       const fit = await canvas.evaluate((element) => element.clientWidth);
+      const original = await canvas.elementHandle();
+      assert(original);
+      if (mac) {
+        // Replacing a viewer here would also release the Host's last display lease.
+        for (const [operation, next] of [['Zoom', 'Unzoom'], ['Unzoom', 'Zoom'], ['Float', 'Dock'], ['Dock', 'Float']]) {
+          await button(operation + ' Virtual Desktop').click();
+          await button(next + ' Virtual Desktop').waitFor();
+          await button('Manage windows').waitFor();
+          await original.waitForElementState('visible');
+        }
+      }
       const waitForWidth = (width: number) => page.waitForFunction((expected) => {
         const canvas = document.querySelector('[data-slot="screen-canvas"]');
         return canvas && Math.abs(canvas.clientWidth - expected) <= 1;
       }, width);
+      await waitForWidth(fit);
       await button('Zoom view').click();
       await role('menuitemradio', '200%').click();
       await waitForWidth(fit * 2);
@@ -248,6 +303,7 @@ const flows: Record<string, Flow> = {
       await role('group', 'Screen controls').getByText('View only').waitFor();
       await button('Disconnect screen').click();
       await button('Open desktop').waitFor();
+      assert.equal(await original.evaluate((node) => node.isConnected), false);
     },
   },
 };
@@ -285,7 +341,8 @@ try {
         await page.goto(start);
         await page.locator('#root > *').first().waitFor({ state: 'attached' });
         await page.evaluate(async () => { await document.fonts.ready; });
-        await run(controls(page, id, idiom === 'phone'));
+        const mod = await page.evaluate(() => /Mac|iPhone|iPad/i.test(navigator.platform) ? 'Meta' : 'Control');
+        await run(controls(page, id, idiom, mod));
         assert.equal(errors.length, 0, 'Unexpected page errors or network requests');
         console.log('PASS', id);
       } catch (error) {

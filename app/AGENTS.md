@@ -238,9 +238,11 @@ shell with fixture data and no Host connection. Use a test bundle or simulator f
 that change device preferences. A release build ignores these launch arguments.
 
 Use `bun run build` followed by `bun run ui:check` or `bun run ui:check --browser webkit`
-to replay Home, worktree creation, search actions, chat, Bot schedules, app selection and
-desktop controls against built fixtures. The harness serves only the selected fixture and
-its bundled assets in a new browser context. It starts no server and never pairs a Host.
+to replay Home, worktree creation, search actions and aliases, keyboard focus between Blocks,
+chat, Bot schedules, app selection and desktop controls against built fixtures. The desktop
+check also tracks the same canvas through zoom, float and dock on Mac. The harness serves
+only the selected fixture and its bundled assets in a new browser context. It starts no
+server and never pairs a Host.
 Pass `--device phone`, `--device tablet` or `--device mac` to narrow the run, `--out <dir>`
 to save screenshots and `--dist <dir>` for a separate build. The optional checks use
 `playwright-core`. If matching browsers are missing, install the ones you need with
