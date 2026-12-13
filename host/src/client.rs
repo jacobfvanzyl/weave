@@ -381,6 +381,7 @@ async fn serve_as(
         shared.registry().clients -= 1;
     }
     shared.unwatch(connection.id);
+    shared.pending.remove(connection.id);
     shared.sessions.forget(connection.id);
     if let Some(terminals) = &shared.terminals {
         terminals.forget(connection.id);
@@ -426,6 +427,7 @@ async fn handlers(
     let on_shutdown = Arc::clone(connection);
     let on_create = Arc::clone(connection);
     let on_watch = Arc::clone(connection);
+    let on_pending = Arc::clone(connection);
     let on_unwatch = Arc::clone(connection);
     let on_declare = Arc::clone(connection);
     let on_attach = Arc::clone(connection);
@@ -733,6 +735,20 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            async move |_: weave_host_protocol::pending::WatchPendingRequest,
+                        responder,
+                        cx: ConnectionTo<HostClient>| {
+                if let Err(error) = on_pending.hello_info().and_then(|_| on_pending.service()) {
+                    return responder.respond_with_error(error);
+                }
+                on_pending
+                    .shared
+                    .pending
+                    .subscribe(on_pending.id, cx, |snapshot| responder.respond(snapshot))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             async move |request: WatchThreadsRequest, responder, cx: ConnectionTo<HostClient>| {
                 if let Err(error) = on_watch.hello_info() {
                     return responder.respond_with_error(error);
@@ -911,7 +927,8 @@ async fn handlers(
 /// Hosts for this Host's agents (ADR 0029) need; carrying the person's devices' connections,
 /// which only the Dispatcher the Host joined may ask (ADR 0030); and making a Bot's home, a
 /// repository of its own (`repos/init`, WVE-178).
-const FOR_SERVICES: [&str; 28] = [
+const FOR_SERVICES: [&str; 29] = [
+    weave_host_protocol::pending::WATCH_PENDING_FEATURE,
     "host/hello",
     "host/challenge",
     "host/status",
@@ -1234,6 +1251,7 @@ impl Connection {
                 SUCCESSORS_FEATURE.to_owned(),
                 LABELS_FEATURE.to_owned(),
                 CONTEXT_FEATURE.to_owned(),
+                weave_host_protocol::pending::WATCH_PENDING_FEATURE.to_owned(),
                 SERVICE_TOOLS_FEATURE.to_owned(),
                 WORKTREES_FEATURE.to_owned(),
                 WORKTREE_BASES_FEATURE.to_owned(),
@@ -2406,12 +2424,7 @@ impl Connection {
         lock(&self.device)
             .clone()
             .filter(|device| device.service)
-            .ok_or_else(|| {
-                Error::new(
-                    errors::FORBIDDEN,
-                    "only a service paired as one declares and answers tools",
-                )
-            })
+            .ok_or_else(|| Error::new(errors::FORBIDDEN, "only a service may ask for this"))
     }
 
     /// `service/declareTools`: the tools this service serves, from this connection (WVE-171).

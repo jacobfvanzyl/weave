@@ -145,6 +145,12 @@ signal's, which skips a drain a client already waited out. Host tests
 (`tests/daemon.rs`) run in-process with fake agents sharing one state file,
 named in a test config.
 
+A service follows human requests without attaching (`service/watchPending`, WVE-277).
+`pending.rs` serializes the snapshot with changes. `thread::Actor` gives a request one random
+ID across attached clients and the service. Publish additions only for permissions and
+elicitations, and remove them on every resolution, including suspension. The summary carries no
+request text or tool input. Never count a watcher as a person.
+
 Service tools (WVE-171, ADR 0027) are `service_tools.rs`: the Dispatcher's declared tools are
 kept with it in `devices.json` (`Devices::declare_tools`, `service_tools`), offered in every
 thread set up after (`client::service_tools`, `Mcp::declare`), and a call to one is a

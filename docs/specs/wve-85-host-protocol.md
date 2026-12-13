@@ -1027,6 +1027,21 @@ that kind, since the agent's reply may not say why it couldn't go on (WVE-166). 
 permission request or elicitation becomes a pending request: in `ThreadState.pending` for clients that attach
 later, and announced with `pending/added` to clients attached now.
 
+**`service/watchPending`** `{}` → `{requests: PendingSummary[]}` (WVE-277)
+
+Only the joined service may ask. The feature of the same name guarantees that the opaque
+pending ID is unique across threads and reopenings. A summary gives the owning root
+`threadId`, `pendingId` (the ID an attached client sees), `kind` (`permission` or
+`elicitation`), `createdAt` and, for an offer with a deadline, `expiresAt` in Unix
+milliseconds. No prompt, arguments or client tool calls. The deadline is an upper bound.
+The offered request can go away earlier, including when the last client leaves.
+
+The response is a snapshot followed in order by `service/pendingChanged`
+`{request: PendingSummary, resolution?: "answered" | "cancelled" | "withdrawn"}`.
+An absent resolution means added. Each request changes independently even while the
+thread stays waiting. Asking again returns a new snapshot on the same subscription.
+Disconnect ends the watch. A service never counts as attached and cannot answer.
+
 **`pending/answer`** `{threadId, pendingId, permission?: RequestPermissionResponse, elicitation?: CreateElicitationResponse, clientTool?: CallToolResult}` →
 `{}`, with exactly one of the three
 

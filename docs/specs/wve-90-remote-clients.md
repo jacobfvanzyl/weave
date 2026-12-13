@@ -253,7 +253,7 @@ starts, serving its tools and reaching the person's other Hosts for this Host's 
 - `threads/list`, `threads/get`, `threads/watch`, `threads/unwatch`;
 - `thread/run` without `attach`, `thread/attach` with `observe`, `thread/detach`,
   `thread/rename`, `thread/setSuccessor`, `thread/label`, `thread/report`;
-- `service/declareTools`, `service/answerTool`;
+- `service/declareTools`, `service/answerTool`, `service/watchPending` (WVE-277);
 - `queue/add`, `turn/steer`, `turn/cancel`;
 - `repos/init`, a repository of its own with its first files
   ([the Host protocol](wve-85-host-protocol.md#a-repository-of-its-own));

@@ -156,6 +156,10 @@ expression: schema()
       "params": "ResumeQueueRequest",
       "result": "Empty"
     },
+    "service/watchPending": {
+      "params": "WatchPendingRequest",
+      "result": "WatchPendingResponse"
+    },
     "pending/answer": {
       "params": "AnswerPendingRequest",
       "result": "Empty"
@@ -308,6 +312,7 @@ expression: schema()
     "threads/removed": "ThreadRemovedNotification",
     "thread/elicitationCompleted": "ElicitationCompletedNotification",
     "thread/notice": "AgentNoticeNotification",
+    "service/pendingChanged": "PendingChangedNotification",
     "pending/added": "PendingAddedNotification",
     "pending/resolved": "PendingResolvedNotification",
     "agents/updateAvailable": "UpdateAvailableNotification",
@@ -648,6 +653,7 @@ expression: schema()
       "steer": "turn/steer",
       "agentUpdates": "agents/updates",
       "clientTools": "clientTools",
+      "watchPending": "service/watchPending",
       "watch": "threads/watch",
       "listFiles": "files/list",
       "rename": "thread/rename",
@@ -7012,6 +7018,67 @@ expression: schema()
       ],
       "description": "`queue/resume`: start a paused queue again. A queue that isn't paused stays as it is."
     },
+    "WatchPendingRequest": {
+      "type": "object",
+      "description": "`service/watchPending`: snapshot and changes until the service connection closes."
+    },
+    "WatchPendingResponse": {
+      "type": "object",
+      "properties": {
+        "requests": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingSummary"
+          }
+        }
+      },
+      "required": [
+        "requests"
+      ]
+    },
+    "PendingSummary": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "pendingId": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/QuestionKind"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "expiresAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "The latest the Host will wait, when its policy sets a deadline."
+        }
+      },
+      "required": [
+        "threadId",
+        "pendingId",
+        "kind",
+        "createdAt"
+      ],
+      "description": "The reference a service needs to point a device at an outstanding request. The device\nattaches to the root thread and matches the ID there to read and answer it."
+    },
+    "QuestionKind": {
+      "type": "string",
+      "enum": [
+        "permission",
+        "elicitation"
+      ],
+      "description": "What needs the person. A client tool call has a target of its own."
+    },
     "AnswerPendingRequest": {
       "type": "object",
       "properties": {
@@ -11741,6 +11808,49 @@ expression: schema()
       ],
       "description": "`thread/notice`: the agent told the person something outside the conversation (ACP's\n`notice` session update). It goes to the clients attached now and isn't journaled, so one\nthat attaches later doesn't get it."
     },
+    "PendingChangedNotification": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/PendingSummary"
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "request"
+      ],
+      "description": "`service/pendingChanged`: a new request or the resolution of that same request."
+    },
+    "Resolution": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "answered"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "cancelled",
+          "description": "Its turn was cancelled or ended, or its thread closed; or, in a headless thread, nobody\nanswered it in time, or everyone left first, and the thread's policy answered it."
+        },
+        {
+          "type": "string",
+          "const": "withdrawn",
+          "description": "The agent withdrew it."
+        }
+      ],
+      "description": "How a pending request stopped waiting."
+    },
     "PendingAddedNotification": {
       "type": "object",
       "properties": {
@@ -11783,27 +11893,6 @@ expression: schema()
         "outcome"
       ],
       "description": "`pending/resolved`: a request no longer waits."
-    },
-    "Resolution": {
-      "oneOf": [
-        {
-          "type": "string",
-          "enum": [
-            "answered"
-          ]
-        },
-        {
-          "type": "string",
-          "const": "cancelled",
-          "description": "Its turn was cancelled or ended, or its thread closed; or, in a headless thread, nobody\nanswered it in time, or everyone left first, and the thread's policy answered it."
-        },
-        {
-          "type": "string",
-          "const": "withdrawn",
-          "description": "The agent withdrew it."
-        }
-      ],
-      "description": "How a pending request stopped waiting."
     },
     "UpdateAvailableNotification": {
       "type": "object",

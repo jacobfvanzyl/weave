@@ -4,6 +4,7 @@
 
 use agent_client_protocol::JsonRpcNotification;
 use agent_client_protocol::JsonRpcRequest;
+use agent_client_protocol::JsonRpcResponse;
 use agent_client_protocol::v1::schema::CreateElicitationRequest;
 use agent_client_protocol::v1::schema::CreateElicitationResponse;
 use agent_client_protocol::v1::schema::RequestPermissionRequest;
@@ -107,4 +108,53 @@ pub struct AnswerPendingRequest {
     /// [`crate::errors::NOT_TARGET`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_tool: Option<ClientToolResult>,
+}
+
+/// A service can follow requests for the person without attaching to any thread (WVE-277).
+pub const WATCH_PENDING_FEATURE: &str = "service/watchPending";
+
+/// What needs the person. A client tool call has a target of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum QuestionKind {
+    Permission,
+    Elicitation,
+}
+
+/// The reference a service needs to point a device at an outstanding request. The device
+/// attaches to the root thread and matches the ID there to read and answer it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PendingSummary {
+    pub thread_id: ThreadId,
+    pub pending_id: PendingId,
+    pub kind: QuestionKind,
+    pub created_at: Timestamp,
+    /// The latest the Host will wait, when its policy sets a deadline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<Timestamp>,
+}
+
+/// `service/watchPending`: snapshot and changes until the service connection closes.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "service/watchPending", response = WatchPendingResponse)]
+pub struct WatchPendingRequest {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WatchPendingResponse {
+    pub requests: Vec<PendingSummary>,
+}
+
+/// `service/pendingChanged`: a new request or the resolution of that same request.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcNotification)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[notification(method = "service/pendingChanged")]
+pub struct PendingChangedNotification {
+    pub request: PendingSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
 }

@@ -59,6 +59,11 @@ use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::Service;
 use weave_host_protocol::host::StatusRequest;
+use weave_host_protocol::pending::PendingChangedNotification;
+use weave_host_protocol::pending::QuestionKind;
+use weave_host_protocol::pending::Resolution;
+use weave_host_protocol::pending::WATCH_PENDING_FEATURE;
+use weave_host_protocol::pending::WatchPendingRequest;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::threads::AttachThreadRequest;
@@ -646,6 +651,154 @@ async fn new_thread(local: &HostConnection, world: &World) -> ThreadId {
         .await
         .expect("thread/create")
         .thread_id
+}
+
+async fn change(events: &mut UnboundedReceiver<HostEvent>) -> PendingChangedNotification {
+    match next(events).await {
+        HostEvent::PendingChanged(change) => change,
+        other => panic!("expected service/pendingChanged, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_service_follows_only_human_requests_without_attaching() {
+    let world = World::new();
+    let daemon = world.daemon();
+    let (client, mut events) = HostConnection::connect(
+        daemon.connect_in_process(),
+        info("weave"),
+        ClientCapabilities {
+            client_tools: vec!["clipboard_write".to_owned()],
+            ..ClientCapabilities::default()
+        },
+    )
+    .await
+    .expect("local client");
+    let refused = client
+        .send(WatchPendingRequest {})
+        .await
+        .expect_err("service only");
+    assert!(errors::is(&refused, errors::FORBIDDEN));
+    let fake = FakeDispatcher::new(&world);
+    let (service, mut changes) = fake.join(&daemon).await;
+    assert!(
+        service
+            .hello()
+            .features
+            .iter()
+            .any(|s| s == WATCH_PENDING_FEATURE)
+    );
+    let prompt = |id: &ThreadId, text: &str| AddQueuedRequest {
+        thread_id: id.clone(),
+        prompt: vec![ContentBlock::from(text.to_owned())],
+        key: None,
+        caller: None,
+        origin: None,
+    };
+    let one = new_thread(&client, &world).await;
+    let two = new_thread(&client, &world).await;
+    client.send(prompt(&one, "ask")).await.expect("ask");
+    let asked = loop {
+        if let HostEvent::PendingAdded(added) = next(&mut events).await {
+            break added.pending;
+        }
+    };
+    // Already pending at subscription. The live question and the summary share an ID.
+    let snapshot = service.send(WatchPendingRequest {}).await.expect("watch");
+    assert_eq!(snapshot.requests.len(), 1);
+    let question = &snapshot.requests[0];
+    assert_eq!(question.thread_id, one);
+    assert_eq!(question.kind, QuestionKind::Elicitation);
+    assert_eq!(question.pending_id, asked.id);
+    assert_eq!(question.created_at, asked.created_at);
+    assert_eq!(question.expires_at, None);
+    assert_eq!(
+        serde_json::to_value(question)
+            .expect("json")
+            .as_object()
+            .expect("object")
+            .len(),
+        4
+    );
+
+    client
+        .send(prompt(&two, "withdraw"))
+        .await
+        .expect("withdraw");
+    let add = change(&mut changes).await;
+    assert_eq!(add.request.thread_id, two);
+    assert_eq!(add.request.kind, QuestionKind::Permission);
+    assert_ne!(add.request.pending_id, question.pending_id);
+    assert_eq!(add.resolution, None);
+    let end = change(&mut changes).await;
+    assert_eq!(end.request, add.request);
+    assert_eq!(end.resolution, Some(Resolution::Withdrawn));
+    loop {
+        if let HostEvent::Event(event) = next(&mut events).await
+            && matches!(event.event, ThreadEvent::TurnEnded { thread_id, .. } if thread_id == two)
+        {
+            break;
+        }
+    }
+    client
+        .send(prompt(&two, r#"tool clipboard_write {"text":"private"}"#))
+        .await
+        .expect("copy");
+    loop {
+        if let HostEvent::PendingAdded(added) = next(&mut events).await
+            && matches!(
+                added.pending.request,
+                weave_host_protocol::pending::PendingKind::ClientTool { .. }
+            )
+        {
+            break;
+        }
+    }
+    assert_eq!(
+        service
+            .send(WatchPendingRequest {})
+            .await
+            .expect("refresh")
+            .requests,
+        snapshot.requests
+    );
+    client
+        .send(weave_host_protocol::threads::CloseThreadRequest { thread_id: one })
+        .await
+        .expect("close");
+    let closed = change(&mut changes).await;
+    assert_eq!(&closed.request, question);
+    assert_eq!(closed.resolution, Some(Resolution::Cancelled));
+    assert!(
+        service
+            .send(WatchPendingRequest {})
+            .await
+            .expect("empty")
+            .requests
+            .is_empty()
+    );
+    // Reopening the very same thread must never let a stale answer target a new question.
+    client
+        .send(AttachThreadRequest {
+            thread_id: question.thread_id.clone(),
+            after: None,
+            agent_id: Some("fake".to_owned()),
+            cwd: Some(world.dir.path().to_path_buf()),
+            trace: false,
+            observe: false,
+        })
+        .await
+        .expect("reopen");
+    client
+        .send(prompt(&question.thread_id, "ask"))
+        .await
+        .expect("ask again");
+    let again = change(&mut changes).await;
+    assert_eq!(again.request.thread_id, question.thread_id);
+    assert_ne!(again.request.pending_id, question.pending_id);
+    client.shutdown().await;
+    service.shutdown().await;
+    daemon.shutdown().await;
 }
 
 fn add_schedule() -> Tool {

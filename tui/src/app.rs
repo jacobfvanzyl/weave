@@ -899,6 +899,7 @@ impl App {
             | HostEvent::SessionEnded(_)
             | HostEvent::ToolCall(_)
             | HostEvent::HostCall(_)
+            | HostEvent::PendingChanged(_)
             | HostEvent::ToolCallCancelled(_) => Vec::new(),
             HostEvent::UpdateAvailable(notification) => {
                 if chat.active_thread() == Some(&notification.thread_id) {

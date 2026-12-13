@@ -749,6 +749,13 @@ export type SetConfigOptionRequest = {
  */
 export type SteerOutcome = "steered" | "notRunning";
 /**
+ * What needs the person. A client tool call has a target of its own.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "QuestionKind".
+ */
+export type QuestionKind = "permission" | "elicitation";
+/**
  * Response from the client to an elicitation request.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -5524,6 +5531,37 @@ export interface ResumeQueueRequest {
   threadId: SessionId;
 }
 /**
+ * `service/watchPending`: snapshot and changes until the service connection closes.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "WatchPendingRequest".
+ */
+export interface WatchPendingRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "WatchPendingResponse".
+ */
+export interface WatchPendingResponse {
+  requests: PendingSummary[];
+}
+/**
+ * The reference a service needs to point a device at an outstanding request. The device
+ * attaches to the root thread and matches the ID there to read and answer it.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PendingSummary".
+ */
+export interface PendingSummary {
+  threadId: SessionId;
+  pendingId: string;
+  kind: QuestionKind;
+  createdAt: number;
+  /**
+   * The latest the Host will wait, when its policy sets a deadline.
+   */
+  expiresAt?: number | null;
+}
+/**
  * `pending/answer`: answer a pending request, with the response for its kind. The first
  * answer goes to the agent; later ones fail with [`crate::errors::ALREADY_RESOLVED`].
  *
@@ -8059,6 +8097,16 @@ export interface AgentNoticeNotification {
   notice: Notice;
 }
 /**
+ * `service/pendingChanged`: a new request or the resolution of that same request.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PendingChangedNotification".
+ */
+export interface PendingChangedNotification {
+  request: PendingSummary;
+  resolution?: Resolution | null;
+}
+/**
  * `pending/added`: a request now waits in an attached thread.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10522,6 +10570,7 @@ export const HOST_PROTOCOL = {
     "steer": "turn/steer",
     "agentUpdates": "agents/updates",
     "clientTools": "clientTools",
+    "watchPending": "service/watchPending",
     "watch": "threads/watch",
     "listFiles": "files/list",
     "rename": "thread/rename",
@@ -10623,6 +10672,7 @@ export interface HostRequests {
   "queue/add": { params: AddQueuedRequest; result: AddQueuedResponse };
   "queue/remove": { params: RemoveQueuedRequest; result: RemoveQueuedResponse };
   "queue/resume": { params: ResumeQueueRequest; result: Empty };
+  "service/watchPending": { params: WatchPendingRequest; result: WatchPendingResponse };
   "pending/answer": { params: AnswerPendingRequest; result: Empty };
   "worktrees/list": { params: ListWorktreesRequest; result: ListWorktreesResponse };
   "worktrees/bases": { params: ListWorktreeBasesRequest; result: ListWorktreeBasesResponse };
@@ -10669,6 +10719,7 @@ export interface HostNotifications {
   "threads/removed": ThreadRemovedNotification;
   "thread/elicitationCompleted": ElicitationCompletedNotification;
   "thread/notice": AgentNoticeNotification;
+  "service/pendingChanged": PendingChangedNotification;
   "pending/added": PendingAddedNotification;
   "pending/resolved": PendingResolvedNotification;
   "agents/updateAvailable": UpdateAvailableNotification;

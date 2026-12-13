@@ -45,6 +45,7 @@ use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::hello::HelloRequest;
 use weave_host_protocol::hello::HelloResponse;
 use weave_host_protocol::pending::PendingAddedNotification;
+use weave_host_protocol::pending::PendingChangedNotification;
 use weave_host_protocol::pending::PendingResolvedNotification;
 use weave_host_protocol::sessions::SessionEndedNotification;
 use weave_host_protocol::sessions::SessionUpdatedNotification;
@@ -70,6 +71,7 @@ pub enum HostEvent {
     Event(Box<ThreadEventNotification>),
     Changed(ThreadChangedNotification),
     PendingAdded(Box<PendingAddedNotification>),
+    PendingChanged(PendingChangedNotification),
     PendingResolved(PendingResolvedNotification),
     ElicitationCompleted(ElicitationCompletedNotification),
     /// What an attached thread's agent told the person outside the conversation; not journaled.
@@ -184,6 +186,7 @@ impl HostConnection {
         let on_event = events.clone();
         let on_changed = events.clone();
         let on_added = events.clone();
+        let on_pending_changes = events.clone();
         let on_resolved = events.clone();
         let on_completed = events.clone();
         let on_notice = events.clone();
@@ -219,6 +222,13 @@ impl HostConnection {
             .on_receive_notification(
                 async move |notification: PendingAddedNotification, _cx| {
                     let _ = on_added.send(HostEvent::PendingAdded(Box::new(notification)));
+                    Ok(())
+                },
+                agent_client_protocol::on_receive_notification!(),
+            )
+            .on_receive_notification(
+                async move |notification: PendingChangedNotification, _cx| {
+                    let _ = on_pending_changes.send(HostEvent::PendingChanged(notification));
                     Ok(())
                 },
                 agent_client_protocol::on_receive_notification!(),

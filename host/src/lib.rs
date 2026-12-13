@@ -49,6 +49,7 @@ pub mod mcp;
 mod modes;
 pub mod nvim;
 pub mod paths;
+mod pending;
 mod queue;
 pub mod remotes;
 mod repos;
@@ -378,6 +379,7 @@ pub(crate) struct Shared {
     /// Clients watching the Host's threads (`threads/watch`), by connection. Taken before
     /// the registry, never while holding it.
     watchers: Mutex<BTreeMap<u64, Watcher>>,
+    pending: pending::Watch,
     /// The drain before the Host stops, while one is on: no new turns start.
     drain: Mutex<Option<Drain>>,
     /// Terminals, when the Host has an owner for them.
@@ -1435,6 +1437,7 @@ impl Daemon {
                 next_client: AtomicU64::new(1),
                 stop,
                 watchers: Mutex::new(BTreeMap::new()),
+                pending: pending::Watch::default(),
                 drain: Mutex::new(None),
                 terminals,
                 sessions: sessions::Sessions::load(config_sessions).with_screens(screens.clone()),

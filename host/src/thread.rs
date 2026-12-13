@@ -72,6 +72,8 @@ use weave_host_protocol::mcp::McpServerStatus;
 use weave_host_protocol::pending::PendingAddedNotification;
 use weave_host_protocol::pending::PendingKind;
 use weave_host_protocol::pending::PendingResolvedNotification;
+use weave_host_protocol::pending::PendingSummary;
+use weave_host_protocol::pending::QuestionKind;
 use weave_host_protocol::pending::Resolution;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::ToolKinds;
@@ -692,7 +694,6 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         turns: HashMap::new(),
         queue,
         pending: Vec::new(),
-        next_pending: 1,
         steers: HashMap::new(),
         next_steer: 1,
         policy,
@@ -918,7 +919,6 @@ struct Actor {
     /// Prompts waiting for the thread's next turns.
     queue: Queue,
     pending: Vec<Pending>,
-    next_pending: u64,
     /// Messages steered into turns, by tag, until the agent answers.
     steers: HashMap<u64, Steer>,
     next_steer: u64,
@@ -1938,13 +1938,31 @@ impl Actor {
             ));
         }
         let pending = Pending {
-            id: format!("p{}", self.next_pending),
+            id: format!("p-{}", crate::devices::random_id(16)),
             thread_id,
             created_ms: now_ms(),
             request,
             offered,
         };
-        self.next_pending += 1;
+        let kind = match &pending.request {
+            PendingRequest::Permission(_) => Some(QuestionKind::Permission),
+            PendingRequest::Elicitation(_) => Some(QuestionKind::Elicitation),
+            PendingRequest::ClientTool { .. } => None,
+        };
+        if let Some(kind) = kind {
+            self.shared.pending.added(PendingSummary {
+                thread_id: self.root.clone(),
+                pending_id: pending.id.clone(),
+                kind,
+                created_at: pending.created_ms,
+                expires_at: pending.offered.as_ref().map(|_| {
+                    pending.created_ms.saturating_add(
+                        u64::try_from(self.shared.config.answer_deadline.as_millis())
+                            .unwrap_or(u64::MAX),
+                    )
+                }),
+            });
+        }
         self.broadcast(&PendingAddedNotification {
             thread_id: self.root.clone(),
             pending: pending.describe(),
@@ -2008,6 +2026,7 @@ impl Actor {
     }
 
     fn resolved(&mut self, pending_id: &str, outcome: Resolution, by: Option<String>) {
+        self.shared.pending.resolved(pending_id, outcome);
         self.broadcast(&PendingResolvedNotification {
             thread_id: self.root.clone(),
             pending_id: pending_id.to_owned(),
@@ -2297,6 +2316,9 @@ impl Actor {
         if suspended {
             // The journal stays as it was, for a later Host to carry on from.
             for pending in std::mem::take(&mut self.pending) {
+                self.shared
+                    .pending
+                    .resolved(&pending.id, Resolution::Cancelled);
                 pending.cancel();
             }
         } else {
