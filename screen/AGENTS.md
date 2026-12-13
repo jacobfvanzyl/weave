@@ -399,7 +399,10 @@ which sets it as the contents of a layer where the Block is (`../app/src-tauri/s
   is full misses the frame (`surfacesMissed`), one whose port is gone is forgotten. A new
   subscriber is sent the newest frame at once, as a still window sends no other. At delivery,
   including a late subscription and queued encoded output, recheck Screen Recording, session
-  lock and dedicated display identity. Stop revokes delivery before asynchronous cleanup.
+  lock and dedicated display identity. Each immediate local Mach send makes one fresh check
+  and finishes under that permit. Retaining a frame without subscribers needs its own check,
+  and the next frame and each subscriber must check anew. Stop revokes delivery before
+  asynchronous cleanup.
 - **Keeping surfaces.** The surfaces are ScreenCaptureKit's pool's. The helper keeps the last two
   frames it sent (`SurfaceHold`) so the pool doesn't write into the one the window server is still
   compositing, and sizes the pool for it: `queueDepth` is 2 free plus 3 for the encoder and 2 for

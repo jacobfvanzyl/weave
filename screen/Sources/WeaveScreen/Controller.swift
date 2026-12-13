@@ -356,11 +356,22 @@ final class CaptureController: @unchecked Sendable {
 
     /// Capture queue.
     private func captured(_ buffer: CVPixelBuffer, pts: CMTime, geometry new: FrameGeometry?) {
-        let (encode, stamp) = locked { (encoding, picture) }
-        guard stamp == desktop?.readiness.current, mayCapture() else { return }
-        if encode { encoder.encode(buffer, pts: pts) }
-        if case .success(let offered)? = surfaces, offered.send(buffer, pts: pts), !encode, let stamp {
-            desktop?.presented(stamp)
+        let (stopping, encode, stamp) = locked { (stopReason != nil, encoding, picture) }
+        guard !stopping, stamp == desktop?.readiness.current else { return }
+        if encode {
+            guard checkAccess(access.allows()) else { return }
+            encoder.encode(buffer, pts: pts)
+        }
+        // The local path checks permission at the actual surface handoff.
+        // Avoid another synchronous TCC and window lookup for the same send.
+        if case .success(let offered)? = surfaces {
+            let sent = offered.send(buffer, pts: pts)
+            if !encode {
+                guard checkAccess(sent) else { return }
+                if let stamp { desktop?.presented(stamp) }
+            }
+        } else if !encode, !mayCapture() {
+            return
         }
         guard desktop == nil else { return }
 

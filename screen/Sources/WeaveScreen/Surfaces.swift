@@ -84,16 +84,15 @@ final class Surfaces: @unchecked Sendable {
         let seconds = CMTimeGetSeconds(pts)
         let captured = seconds.isFinite && seconds > 0 ? UInt64(seconds * 1_000_000) : 0
         lock.lock()
-        guard !stopped, !paused, access.allows(), CVPixelBufferGetIOSurface(buffer) != nil else {
+        let held = Held(buffer: buffer, sequence: sequence + 1, captured: captured)
+        guard !stopped, !paused, sendLocked(held) else {
             lock.unlock()
             return false
         }
-        sequence += 1
-        let held = Held(buffer: buffer, sequence: sequence, captured: captured)
+        sequence = held.sequence
         // Released outside the lock, as their last reference may free a surface.
         let released = hold.keep(Unchecked(held))
         missedReplay = false
-        sendLocked(held)
         lock.unlock()
         _ = released
         return true
@@ -103,9 +102,8 @@ final class Surfaces: @unchecked Sendable {
     /// window might not produce another frame when the arrangement settles.
     func replayIfNeeded() {
         lock.withLock {
-            guard missedReplay, !stopped, !paused, let held = hold.newest?.value, access.allows() else { return }
-            missedReplay = false
-            sendLocked(held)
+            guard missedReplay, !stopped, !paused, let held = hold.newest?.value else { return }
+            if sendLocked(held) { missedReplay = false }
         }
     }
 
@@ -136,11 +134,18 @@ final class Surfaces: @unchecked Sendable {
         _ = released
     }
 
-    private func sendLocked(_ held: Held) {
-        guard !subscribers.isEmpty, let surface = CVPixelBufferGetIOSurface(held.buffer)?.takeUnretainedValue() else { return }
+    /// One fresh check per Mach send. A frame awaiting the first subscriber
+    /// needs permission for retention and a new check at replay.
+    private func sendLocked(_ held: Held) -> Bool {
+        guard let surface = CVPixelBufferGetIOSurface(held.buffer)?.takeUnretainedValue() else { return false }
+        guard !subscribers.isEmpty else { return access.allows() }
+        var allowed = false
         subscribers.removeAll { subscriber in
-            guard access.allows() else { return false }
-            let kr = wsp_send_surface(subscriber, surface, held.sequence, held.captured)
+            var kr = KERN_FAILURE
+            guard access.whileAllowed({
+                kr = wsp_send_surface(subscriber, surface, held.sequence, held.captured)
+            }) else { return false }
+            allowed = true
             switch kr {
             case KERN_SUCCESS:
                 stats.add(\.surfaces)
@@ -155,6 +160,7 @@ final class Surfaces: @unchecked Sendable {
                 return true
             }
         }
+        return allowed
     }
 
     /// Its own thread: each subscriber, as it comes, is sent the newest frame at once, as a still
@@ -175,11 +181,10 @@ final class Surfaces: @unchecked Sendable {
             // lock state and display identity must still hold at replay time.
             if !paused, let newest = hold.newest?.value,
                let surface = CVPixelBufferGetIOSurface(newest.buffer)?.takeUnretainedValue() {
-                if access.allows() {
+                let delivered = access.whileAllowed {
                     _ = wsp_send_surface(subscriber, surface, newest.sequence, newest.captured)
-                } else {
-                    missedReplay = true
                 }
+                if !delivered { missedReplay = true }
             }
             let count = subscribers.count
             lock.unlock()

@@ -15,8 +15,14 @@ final class DeliveryPermit: @unchecked Sendable {
     }
 
     func allows() -> Bool {
-        if let display { return display.whileStable(checkPermission) }
-        return checkPermission()
+        whileAllowed {}
+    }
+
+    /// Keep revocation and a display change from overtaking a checked
+    /// handoff. Only for immediate, nonblocking sends under the permit.
+    func whileAllowed(_ send: () -> Void) -> Bool {
+        if let display { return display.whileStable { checkPermission(send) } }
+        return checkPermission(send)
     }
 
     /// Dropping a frame during a sibling's resize is fine. Dropping the
@@ -25,17 +31,19 @@ final class DeliveryPermit: @unchecked Sendable {
     func whenStable() async -> Bool {
         guard let display else { return allows() }
         while !Task.isCancelled, !invalidated {
-            if let allowed = display.checkIfStable(checkPermission) { return allowed }
+            if let allowed = display.checkIfStable({ checkPermission {} }) { return allowed }
             try? await Task.sleep(for: .milliseconds(20))
         }
         return false
     }
 
-    private func checkPermission() -> Bool {
+    private func checkPermission(_ send: () -> Void) -> Bool {
         lock.withLock {
             guard !paused else { return false }
             if !revoked && !check() { revoked = true }
-            return !revoked
+            guard !revoked else { return false }
+            send()
+            return true
         }
     }
 
