@@ -358,21 +358,16 @@ final class CaptureController: @unchecked Sendable {
     private func captured(_ buffer: CVPixelBuffer, pts: CMTime, geometry new: FrameGeometry?) {
         let (stopping, encode, stamp) = locked { (stopReason != nil, encoding, picture) }
         guard !stopping, stamp == desktop?.readiness.current else { return }
-        if encode {
-            guard checkAccess(access.allows()) else { return }
-            encoder.encode(buffer, pts: pts)
-        }
-        // The local path checks permission at the actual surface handoff.
-        // Avoid another synchronous TCC and window lookup for the same send.
+        // A local handoff already verified this frame. Do it first so preparing
+        // the remote copy never delays the native viewer with another TCC and
+        // window lookup. Encoded output still has to pass its own delivery checks.
         if case .success(let offered)? = surfaces {
-            let sent = offered.send(buffer, pts: pts)
-            if !encode {
-                guard checkAccess(sent) else { return }
-                if let stamp { desktop?.presented(stamp) }
-            }
-        } else if !encode, !mayCapture() {
+            guard checkAccess(offered.send(buffer, pts: pts, alsoEncoding: encode)) else { return }
+            if !encode, let stamp { desktop?.presented(stamp) }
+        } else if !mayCapture() {
             return
         }
+        if encode { encoder.encode(buffer, pts: pts) }
         guard desktop == nil else { return }
 
         let now = ProcessInfo.processInfo.systemUptime

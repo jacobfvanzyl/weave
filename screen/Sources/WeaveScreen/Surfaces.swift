@@ -78,14 +78,25 @@ final class Surfaces: @unchecked Sendable {
         return !subscribers.isEmpty
     }
 
-    /// Capture queue: sends `buffer` to every subscriber, and keeps it for a while.
+    /// Capture queue. True admits this frame to the encoder too, if requested.
+    /// Each subsequent delivery, including a replay, must check again.
     @discardableResult
-    func send(_ buffer: CVPixelBuffer, pts: CMTime) -> Bool {
+    func send(_ buffer: CVPixelBuffer, pts: CMTime, alsoEncoding: Bool = false) -> Bool {
         let seconds = CMTimeGetSeconds(pts)
         let captured = seconds.isFinite && seconds > 0 ? UInt64(seconds * 1_000_000) : 0
         lock.lock()
         let held = Held(buffer: buffer, sequence: sequence + 1, captured: captured)
-        guard !stopped, !paused, sendLocked(held) else {
+        guard !stopped, !paused else {
+            lock.unlock()
+            return false
+        }
+        // A buffer without a shareable surface may still go to VideoToolbox.
+        // There is no local handoff in that case, so check admission here.
+        guard let surface = CVPixelBufferGetIOSurface(buffer)?.takeUnretainedValue() else {
+            lock.unlock()
+            return alsoEncoding && access.allows()
+        }
+        guard sendLocked(held, surface: surface) else {
             lock.unlock()
             return false
         }
@@ -95,15 +106,18 @@ final class Surfaces: @unchecked Sendable {
         missedReplay = false
         lock.unlock()
         _ = released
-        return true
+        // If access changed between two sends, keep the first subscriber's
+        // buffer alive as usual but do not admit the frame for encoding.
+        return !access.invalidated
     }
 
     /// A subscriber can join during another display's mode change. A still
     /// window might not produce another frame when the arrangement settles.
     func replayIfNeeded() {
         lock.withLock {
-            guard missedReplay, !stopped, !paused, let held = hold.newest?.value else { return }
-            if sendLocked(held) { missedReplay = false }
+            guard missedReplay, !stopped, !paused, let held = hold.newest?.value,
+                  let surface = CVPixelBufferGetIOSurface(held.buffer)?.takeUnretainedValue() else { return }
+            if sendLocked(held, surface: surface) { missedReplay = false }
         }
     }
 
@@ -136,8 +150,7 @@ final class Surfaces: @unchecked Sendable {
 
     /// One fresh check per Mach send. A frame awaiting the first subscriber
     /// needs permission for retention and a new check at replay.
-    private func sendLocked(_ held: Held) -> Bool {
-        guard let surface = CVPixelBufferGetIOSurface(held.buffer)?.takeUnretainedValue() else { return false }
+    private func sendLocked(_ held: Held, surface: IOSurfaceRef) -> Bool {
         guard !subscribers.isEmpty else { return access.allows() }
         var allowed = false
         subscribers.removeAll { subscriber in

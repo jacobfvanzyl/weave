@@ -406,7 +406,8 @@ import Testing
         #expect(report.firstTimestamp == 1_000_000)
     }
 
-    @Test func eachLocalHandoffChecksOnceAndTheNextFrameNeedsItsOwnGrant() throws {
+    @Test(arguments: [false, true])
+    func eachLocalHandoffChecksOnceAndTheNextFrameNeedsItsOwnGrant(alsoEncoding: Bool) throws {
         let image = try makeImage(size: .init(width: 128, height: 96), brightness: 80)
         let first = Once()
         let access = DeliveryPermit { first.claim() }
@@ -422,14 +423,34 @@ import Testing
         var got: Unmanaged<IOSurfaceRef>?
         var sequence: UInt64 = 0
         var captured: UInt64 = 0
-        try #require(offered.send(image, pts: .zero))
+        try #require(offered.send(image, pts: .zero, alsoEncoding: alsoEncoding))
         try #require(wsp_next_surface(receive, 1000, &got, &sequence, &captured) == KERN_SUCCESS)
         let received = try #require(got?.takeRetainedValue())
         #expect(IOSurfaceGetWidth(received) == 128 && sequence == 1)
         #expect(!access.invalidated)
-        #expect(!offered.send(image, pts: .zero))
+        #expect(!offered.send(image, pts: .zero, alsoEncoding: alsoEncoding))
         #expect(access.invalidated)
         #expect(wsp_next_surface(receive, 50, &got, &sequence, &captured) == MACH_RCV_TIMED_OUT)
+    }
+
+    @Test func aSharedCaptureWithoutSurfaceBackingStillChecksVideoAdmission() throws {
+        var pixelBuffer: CVPixelBuffer?
+        try #require(CVPixelBufferCreate(kCFAllocatorDefault, 128, 96,
+                                        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                                        nil, &pixelBuffer) == kCVReturnSuccess)
+        let buffer = try #require(pixelBuffer)
+        try #require(CVPixelBufferGetIOSurface(buffer) == nil)
+        let first = Once()
+        let access = DeliveryPermit { first.claim() }
+        let offered = try Surfaces.start(stats: Stats(), capture: 45, access: access).get()
+        defer { offered.stop() }
+        #expect(!offered.send(buffer, pts: .zero))
+        offered.pause()
+        #expect(!offered.send(buffer, pts: .zero, alsoEncoding: true))
+        offered.resume()
+        #expect(offered.send(buffer, pts: .zero, alsoEncoding: true))
+        #expect(!offered.send(buffer, pts: .zero, alsoEncoding: true))
+        #expect(access.invalidated)
     }
 
     @Test func aSubscriberJoiningDuringASiblingResizeOnlyReceivesAStillAfterReverification() throws {
