@@ -161,6 +161,17 @@ public enum VirtualLayout {
         return false
     }
 
+    /// A first move can reveal an app's minimum size. Allow an overhang only
+    /// for that measurement, with the window at the requested origin. Once the
+    /// display has grown, the usual containment check always applies.
+    public static func landed(_ frame: CGRect, target: CGRect, display: CGRect, measuring: Bool) -> Bool {
+        guard !frame.isEmpty, !frame.isInfinite, frame.width.isFinite, frame.height.isFinite,
+              display.contains(target) else { return false }
+        if fraction(of: frame, inside: display) >= 0.9 { return true }
+        return measuring && (frame.width > target.width + 1 || frame.height > target.height + 1)
+            && abs(frame.minX - target.minX) <= 2 && abs(frame.minY - target.minY) <= 2
+    }
+
     /// The fraction of `rect`'s area inside `area`.
     public static func fraction(of rect: CGRect, inside area: CGRect) -> Double {
         let i = rect.intersection(area)

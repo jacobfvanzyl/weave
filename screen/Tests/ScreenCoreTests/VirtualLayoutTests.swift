@@ -5,6 +5,24 @@ import Testing
 @Suite struct VirtualLayoutTests {
     typealias Size = VirtualLayout.Size
 
+    @Test func onlyAnAnchoredFirstMoveCanMeasureAnOversizedMinimum() {
+        let display = CGRect(x: 1440, y: 900, width: 800, height: 600)
+        let target = CGRect(x: 1440, y: 930, width: 800, height: 570)
+        for minimum in [CGSize(width: 1000, height: 570), CGSize(width: 800, height: 940)] {
+            let window = CGRect(origin: target.origin, size: minimum)
+            #expect(VirtualLayout.landed(window, target: target, display: display, measuring: true))
+            #expect(!VirtualLayout.landed(window, target: target, display: display, measuring: false))
+            #expect(!VirtualLayout.landed(window.offsetBy(dx: -80, dy: 0), target: target, display: display, measuring: true))
+            #expect(!VirtualLayout.landed(window.offsetBy(dx: -1440, dy: -900), target: target, display: display, measuring: true))
+            let plan = VirtualLayout.plan(box: .init(width: 1600, height: 1140), scale: 2, menuBar: 30,
+                                          windowAtLeast: Size(width: Int(minimum.width), height: Int(minimum.height)))
+            let larger = CGRect(x: 1440, y: 900, width: plan.display.width, height: plan.display.height)
+            #expect(VirtualLayout.landed(window, target: window, display: larger, measuring: false))
+        }
+        #expect(!VirtualLayout.landed(.infinite, target: target, display: display, measuring: true))
+        #expect(!VirtualLayout.landed(.zero, target: target, display: display, measuring: true))
+    }
+
     @Test func scaleFollowsTheBlock() {
         #expect(VirtualLayout.displayScale(nil) == 2)
         #expect(VirtualLayout.displayScale(1) == 1)

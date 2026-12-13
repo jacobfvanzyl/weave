@@ -182,14 +182,8 @@ final class Stage {
                                    placed: CGSize(width: plan.window.width, height: plan.window.height))
         self.record = record
         Repair.save(record)
-        var size = try await moveWindow()
+        let size = try await fitWindow()
         lap("window moved")
-        if size.width > CGFloat(plan.window.width) + 1 || size.height > CGFloat(plan.window.height) + 1 {
-            // The app holds the window larger than asked (its minimum): grow the display to it.
-            let at = VirtualLayout.Size(width: Int(size.width.rounded(.up)), height: Int(size.height.rounded(.up)))
-            try await apply(VirtualLayout.plan(box: box, scale: plan.scale, menuBar: menuBar, windowAtLeast: at))
-            size = try await moveWindow()
-        }
         frameKeeper = FrameKeeper(pid: pid, element: element) { [weak self] in self?.frameChanged() }
         return placed(size)
     }
@@ -227,13 +221,7 @@ final class Stage {
         let scale = scale.map { VirtualLayout.displayScale($0) } ?? plan.scale
         do {
             try await apply(VirtualLayout.plan(box: box, scale: scale, menuBar: menuBar))
-            var size = try await moveWindow()
-            if size.width > CGFloat(plan.window.width) + 1 || size.height > CGFloat(plan.window.height) + 1 {
-                let at = VirtualLayout.Size(width: Int(size.width.rounded(.up)), height: Int(size.height.rounded(.up)))
-                try await apply(VirtualLayout.plan(box: box, scale: plan.scale, menuBar: menuBar, windowAtLeast: at))
-                size = try await moveWindow()
-            }
-            return placed(size)
+            return placed(try await fitWindow())
         } catch {
             log("virtual display resize: \(error)")
             await fallback("The window's own display couldn't be resized. Sharing the original window instead.")
@@ -363,11 +351,25 @@ final class Stage {
         return !Task.isCancelled
     }
 
+    /// Measure the minimum on both the first move and later resizes. Give
+    /// the app one larger mode, then verify the window actually fits.
+    private func fitWindow() async throws(StageFailure) -> CGSize {
+        let size = try await moveWindow(measuring: true)
+        guard size.width > CGFloat(plan.window.width) + 1 || size.height > CGFloat(plan.window.height) + 1 else { return size }
+        let maxPoints = CGFloat(VirtualLayout.maxDisplayPixels / plan.scale)
+        guard size.width <= maxPoints, size.height <= maxPoints - CGFloat(menuBar) else {
+            throw StageFailure("the window's minimum size exceeds the virtual display limit")
+        }
+        let at = VirtualLayout.Size(width: Int(size.width.rounded(.up)), height: Int(size.height.rounded(.up)))
+        try await apply(VirtualLayout.plan(box: box, scale: plan.scale, menuBar: menuBar, windowAtLeast: at))
+        return try await moveWindow(measuring: false)
+    }
+
     /// Moves the window under the display's menu bar at the plan's size, and waits for the window
     /// server to show it there (or to stop changing, for an app that holds its own size). Returns
     /// the size it took. On failure the caller releases the stage, which
     /// restores the window and waits for the move before removing the display.
-    private func moveWindow() async throws(StageFailure) -> CGSize {
+    private func moveWindow(measuring: Bool) async throws(StageFailure) -> CGSize {
         guard let display, canMove else { throw StageFailure("the virtual display is gone") }
         kept = nil
         keepTries = 0
@@ -383,6 +385,9 @@ final class Stage {
         guard error == .success || error == .cannotComplete else {
             throw StageFailure("the app refused to move its window (\(AX.name(error))); capturing it where it is")
         }
+        func accepted(_ frame: CGRect) -> Bool {
+            VirtualLayout.landed(frame, target: target, display: bounds, measuring: measuring)
+        }
         var last = Windows.live(windowID)?.bounds
         var same = 0
         let deadline = Date().addingTimeInterval(1)
@@ -392,9 +397,9 @@ final class Stage {
             if Self.close(now, target) { last = now; break }
             same = now == last ? same + 1 : 0
             last = now
-            if same >= 5, VirtualLayout.fraction(of: now, inside: bounds) >= 0.9 { break }
+            if same >= 5, accepted(now) { break }
         }
-        guard canMove, display.bounds == bounds, let landed = last, VirtualLayout.fraction(of: landed, inside: bounds) >= 0.9 else {
+        guard canMove, display.bounds == bounds, let landed = last, accepted(landed) else {
             throw StageFailure("the window didn't move onto the virtual display (the app held it where it was); capturing it where it is")
         }
         if !Self.close(landed, target) {
