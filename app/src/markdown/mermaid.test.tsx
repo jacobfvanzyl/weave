@@ -52,8 +52,10 @@ describe('Mermaid in agent text', () => {
   it('draws with settings a diagram cannot change, and shows only the inert drawing', async () => {
     mermaid.render.mockResolvedValue({ svg: DRAWN });
     const { container } = render(<MessageResponse>{'```mermaid\nflowchart LR\n  A[Host] --> B\n```'}</MessageResponse>);
-    await waitFor(() => expect(container.querySelector('[data-streamdown="mermaid"] svg')).toBeInTheDocument());
-    expect(container.querySelector('[data-streamdown="mermaid"] a')).not.toBeInTheDocument();
+    // The pan and zoom controls have SVG icons before the diagram loads.
+    const chart = await screen.findByRole('img', { name: 'Mermaid chart' }, { timeout: 4000 });
+    await waitFor(() => expect(chart.querySelector('svg#d')).toBeInTheDocument());
+    expect(chart.querySelector('a')).not.toBeInTheDocument();
     expect(container.innerHTML).not.toContain('attacker.example');
     expect(mermaid.render).toHaveBeenCalledWith(expect.any(String), 'flowchart LR\n  A[Host] --> B\n');
     const settings = mermaid.initialize.mock.calls[0][0];
