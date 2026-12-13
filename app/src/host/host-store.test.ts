@@ -19,7 +19,14 @@ const THREAD = 's-1';
 const DISPATCHER_ID = 'dispatcher-1';
 
 type Answer = { result: unknown } | { error: { code: number; message: string; data?: unknown } };
-type Answers = Record<string, (params: unknown) => Answer | 'silent' | undefined>;
+type Reply = Answer | Promise<Answer> | 'silent';
+type Answers = Record<string, (params: unknown) => Reply | undefined>;
+
+function delayedReply() {
+  let finish!: (answer: Answer) => void;
+  const result = new Promise<Answer>((resolve) => { finish = resolve; });
+  return { result, finish };
+}
 
 /** What the Dispatcher lists of the scripted Host. */
 const listed = (host: Partial<DispatcherHost> = {}): DispatcherHost => ({
@@ -27,14 +34,14 @@ const listed = (host: Partial<DispatcherHost> = {}): DispatcherHost => ({
 });
 
 /** Messages over a fake WebSocket: each request answered by `answer`, unless it says nothing. */
-function fakeSocket(transport: TransportEvents, answer: (method: string, params: unknown) => Answer | 'silent') {
+function fakeSocket(transport: TransportEvents, answer: (method: string, params: unknown) => Reply) {
   let open = true;
   return {
     send(text: string) {
       const { id, method, params } = JSON.parse(text) as { id: number; method: string; params: unknown };
       const answered = answer(method, params);
       if (answered === 'silent') return;
-      queueMicrotask(() => { if (open) transport.message(JSON.stringify({ jsonrpc: '2.0', id, ...answered })); });
+      void Promise.resolve(answered).then((reply) => { if (open) transport.message(JSON.stringify({ jsonrpc: '2.0', id, ...reply })); });
     },
     close() { open = false; },
   };
@@ -82,7 +89,7 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
     'threads/list': () => ({ threads: [{ info: { sessionId: THREAD, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 1, headless: false }] }),
     'thread/attach': () => ({ ...state, replay: { from: 1, reset: true } }),
   };
-  const answer = (method: string, given: unknown): Answer | 'silent' =>
+  const answer = (method: string, given: unknown): Reply =>
     answers[method]?.(given) ?? preamble[method]?.() ?? { result: results[method]?.() ?? {} };
   const socket: SocketOpener = (_url, subprotocol) => async (transport, signal) => {
     if (subprotocol === DISPATCHER.subprotocol) {
@@ -1028,6 +1035,77 @@ describe('HostStore terminals', () => {
     await settle();
     expect(host.params['terminals/unwatch']).toEqual([{ scope: '/work' }]);
     expect(store.snapshot().session).toBeUndefined();
+    store.stop();
+  });
+
+  it('keeps late terminal messages from A out of B while B is still opening', async () => {
+    const watch = delayedReply();
+    const create = delayedReply();
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': (params) => (params as { directory: string }).directory === '/work'
+        ? { result: { scope: '/work', terminals: [terminal('A')] } } : watch.result,
+      'terminals/new': () => create.result,
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectSession?.(sessionKey(HOST, '/work'));
+    await settle();
+    const started = store.actions.newTerminal();
+    store.actions.selectSession?.(sessionKey(HOST, '/other'));
+    host.notify('terminals/updated', { terminal: terminal('A', { title: 'finished' }) });
+    create.finish({ result: { terminal: terminal('created-in-A') } });
+    await started;
+    await settle();
+    expect(store.snapshot().session?.directory).toBe('/other');
+    expect(store.snapshot().session?.terminals).toBeUndefined();
+    expect(host.asked).not.toContain('sessions/set');
+    expect(host.asked).not.toContain('sessions/end');
+    watch.finish({ result: { scope: '/other', terminals: [terminal('B', { scope: '/other' })] } });
+    await settle();
+    expect(store.snapshot().session?.terminals?.map((term) => term.id)).toEqual(['B']);
+    store.stop();
+  });
+
+  it('adds a terminal created during a pending watch only after the full list arrives', async () => {
+    const watch = delayedReply();
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': () => watch.result,
+      'terminals/new': () => ({ result: { terminal: terminal('fresh') } }),
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectSession?.(sessionKey(HOST, '/work/subdir'));
+    expect(await store.actions.newTerminal()).toBe('fresh');
+    host.notify('terminals/updated', { terminal: terminal('fresh', { title: 'ready' }) });
+    await settle();
+    expect(store.snapshot().session?.terminals).toBeUndefined();
+    watch.finish({ result: { scope: '/work', terminals: [terminal('existing')] } });
+    await settle();
+    expect(store.snapshot().session?.terminals?.map((term) => [term.id, term.title])).toEqual([
+      ['existing', undefined], ['fresh', 'ready'],
+    ]);
+    store.stop();
+  });
+
+  it.each([true, false])('releases an obsolete watch only after resolving whether it shares the new scope (%s)', async (same) => {
+    const a = delayedReply();
+    const b = delayedReply();
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': (params) => (params as { directory: string }).directory === '/work/a' ? a.result : b.result,
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectSession?.(sessionKey(HOST, '/work/a'));
+    store.actions.selectSession?.(sessionKey(HOST, same ? '/work/b' : '/other'));
+    a.finish({ result: { scope: '/work', terminals: [] } });
+    await settle();
+    expect(host.asked).not.toContain('terminals/unwatch');
+    b.finish({ result: { scope: same ? '/work' : '/other', terminals: [] } });
+    await settle();
+    expect(host.params['terminals/unwatch'] ?? []).toEqual(same ? [] : [{ scope: '/work' }]);
     store.stop();
   });
 
