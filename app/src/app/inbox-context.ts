@@ -59,6 +59,13 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
     for (const card of view.querySelectorAll('[data-request-id]')) observer.observe(card);
     const blur = () => { focused = false; };
     const focus = () => { focused = document.hasFocus(); check(); };
+    // A notification can open a dialog while the web view is resuming. The card
+    // can already intersect before it can be hit, with no subsequent scroll.
+    const dialog = view.closest('[role="dialog"]');
+    const opened = (event: Event) => {
+      if (dialog && event.target === dialog && !dialog.hasAttribute('data-closed')) focus();
+    };
+    dialog?.addEventListener('animationend', opened);
     window.addEventListener('blur', blur);
     window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', focus);
@@ -66,6 +73,7 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
     view.addEventListener('scroll', check, { passive: true });
     return () => {
       observer.disconnect();
+      dialog?.removeEventListener('animationend', opened);
       window.removeEventListener('blur', blur);
       window.removeEventListener('focus', focus);
       document.removeEventListener('visibilitychange', focus);

@@ -87,7 +87,7 @@ it('never redirects unknown or dismissed items to the first request', async () =
   expect(document.querySelector('[data-session]')).toBeNull();
 });
 
-it('shares seen only for the visible, unobscured card in a focused window', () => {
+it.each(['scroll', 'animationend'])('checks the focused, unobscured card again on %s', (event) => {
   const markSeen = vi.fn();
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   const items = ['a', 'b'].map((id) => ({ id, hostId: 'h', live: true,
@@ -102,7 +102,8 @@ it('shares seen only for the visible, unobscured card in a focused window', () =
   function Transcript() {
     const viewport = useRef<HTMLDivElement>(null);
     useVisibleRequests(viewport, cards);
-    return <div ref={viewport}><div data-request-id="a">A</div><div data-request-id="b">B</div></div>;
+    const view = <div ref={viewport}><div data-request-id="a">A</div><div data-request-id="b">B</div></div>;
+    return event === 'animationend' ? <div role="dialog">{view}</div> : view;
   }
   render(<InboxContext.Provider value={{ items, markSeen }}><InboxThread.Provider value="h/t">
     <Transcript />
@@ -123,8 +124,16 @@ it('shares seen only for the visible, unobscured card in a focused window', () =
     fireEvent.scroll(card.parentElement!);
     expect(markSeen).not.toHaveBeenCalled();
     card.removeAttribute('inert');
-    fireEvent.scroll(card.parentElement!);
-    fireEvent.scroll(card.parentElement!);
+    const target = event === 'animationend' ? screen.getByRole('dialog') : card.parentElement!;
+    if (event === 'animationend') {
+      fireEvent(card, new Event(event, { bubbles: true }));
+      target.setAttribute('data-closed', '');
+      fireEvent(target, new Event(event));
+      expect(markSeen).not.toHaveBeenCalled();
+      target.removeAttribute('data-closed');
+    }
+    fireEvent(target, new Event(event));
+    fireEvent(target, new Event(event));
     expect(markSeen.mock.calls).toEqual([['b']]);
   } finally {
     document.elementFromPoint = previous;
