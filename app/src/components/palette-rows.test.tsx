@@ -14,7 +14,7 @@ function palette() {
   const open = vi.fn();
   const view = (work: Destination[]) => (
     <WorkspaceContext.Provider value={{
-      work, waiting: [], pinned: [], pins: new Set(), actionsFor: () => [], togglePin: vi.fn(), open,
+      work, waiting: [], pinned: [], pins: new Set(), actionsFor: () => [], togglePin: vi.fn(), openSearch: vi.fn(), open,
     }}>
       <CommandPalette open onOpenChange={vi.fn()} />
     </WorkspaceContext.Provider>

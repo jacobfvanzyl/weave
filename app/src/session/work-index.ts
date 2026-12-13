@@ -200,15 +200,30 @@ export function filterWork(work: readonly Destination[], selected: WorkFilter[],
 }
 
 /** Names outrank metadata. A word may also match a branch, Host, tab title or last message. */
+function workScore(item: Destination, words: readonly string[], phrase: string) {
+  const name = item.title.toLocaleLowerCase();
+  const detail = `${name} ${item.kind} ${item.detail} ${item.request ?? ''}`.toLocaleLowerCase();
+  const text = `${detail} ${item.keywords.toLocaleLowerCase()}`;
+  if (!words.every((word) => text.includes(word))) return;
+  return name === phrase ? 0 : name.startsWith(phrase) ? 1 : name.includes(phrase) ? 2
+    : words.every((word) => detail.includes(word)) ? 3 : 4;
+}
+
+/** A pinned search uses the palette's match rule without sorting every result on Home. */
+export function workSearchSummary(work: readonly Destination[], query: string, pins: ReadonlySet<string>) {
+  const { words, selected } = parseSearch(query);
+  const candidates = selected.length ? filterWork(work, selected, pins) : work;
+  const phrase = words.join(' ');
+  const count = words.length ? candidates.reduce((total, item) => total + Number(workScore(item, words, phrase) !== undefined), 0) : candidates.length;
+  const terms = query.split(/\s+/).filter((term) => !Object.hasOwn(filters, term.toLocaleLowerCase()));
+  const title = [...selected.map((key) => filters[key]), terms.join(' ')].filter(Boolean).join(' · ');
+  return { title, count };
+}
+
 export function findWork(work: readonly Destination[], words: readonly string[]): Destination[] {
   const phrase = words.join(' ');
   return work.flatMap((item) => {
-    const name = item.title.toLocaleLowerCase();
-    const detail = `${name} ${item.kind} ${item.detail} ${item.request ?? ''}`.toLocaleLowerCase();
-    const text = `${detail} ${item.keywords.toLocaleLowerCase()}`;
-    if (!words.every((word) => text.includes(word))) return [];
-    const score = name === phrase ? 0 : name.startsWith(phrase) ? 1 : name.includes(phrase) ? 2
-      : words.every((word) => detail.includes(word)) ? 3 : 4;
-    return [{ item, score }];
+    const score = workScore(item, words, phrase);
+    return score === undefined ? [] : [{ item, score }];
   }).sort((a, b) => a.score - b.score || (b.item.at ?? 0) - (a.item.at ?? 0)).map(({ item }) => item);
 }

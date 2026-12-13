@@ -47,6 +47,9 @@ site or sync signed links through a Session. The [search field](https://manual.r
 inspired filtering by kind and status, including combinations such as `is:waiting type:thread`.
 **Copy search link** makes the same query available in another launcher without an
 extension. A `weave://search` link can open a search for waiting Bots or pinned work.
+For the same trip within Weave, pin the query to Home. The number follows the current
+listings, including when work disappears, and the query remains available at zero.
+Only an explicit pin keeps the query on the device.
 It operates on the current pairing and never opens a result automatically. The palette
 only searches work the app already knows about. Clipboard recording, general
 disk indexing, shell extensions, global keyboard interception and sending unmatched queries

@@ -441,6 +441,7 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
     block: (key, id) => { select(key); setReveal(blockReveal(id)); },
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
+    search: (query) => setPalette({ dispatcher: pairedWith, query }),
     manageBot: (key) => { select(key); setBotPage(true); },
   }, projectLinks.links);
   useSessionHistory(selected, ordered, select);

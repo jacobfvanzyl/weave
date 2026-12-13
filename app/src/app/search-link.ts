@@ -5,6 +5,22 @@ export type SearchRequest = { query: string };
 const allowed = (query: string) => query.length <= 512 && !query.trimStart().startsWith('>')
   && !/[\u0000-\u001f\u007f-\u009f\u2028-\u202e\u2066-\u2069\ufffd]/u.test(query);
 
+const searchPrefix = 'search:';
+
+/** Sharing and pinning both accept plain work queries only. Pins never contain results. */
+export function searchPin(value: string) {
+  const query = value.trim();
+  return query && allowed(query) ? searchPrefix + query : undefined;
+}
+
+export function pinnedQueries(pins: ReadonlySet<string>) {
+  return [...pins].flatMap((id) => {
+    if (!id.startsWith(searchPrefix)) return [];
+    const query = id.slice(searchPrefix.length);
+    return searchPin(query) === id ? [{ id, query }] : [];
+  });
+}
+
 export function searchLink(value: string): string | undefined {
   if (!allowed(value)) return;
   const query = value.trim();

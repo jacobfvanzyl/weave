@@ -3,7 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { type CommandId, type CommandSpec, findCommands, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
 import { platform } from '@/app/platform';
-import { searchLink } from '@/app/search-link';
+import { searchLink, searchPin } from '@/app/search-link';
 import { primaryAction } from '@/app/work-actions';
 import { useWorkspace } from '@/app/workspace';
 import { Button } from '@/components/ui/button';
@@ -27,11 +27,11 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
   linkedQuery?: string;
 }) {
   const [query, setQuery] = useState(linkedQuery ?? '');
-  const [copyResult, setCopyResult] = useState<{ link: string; message: string }>();
+  const [feedback, setFeedback] = useState<{ link: string; message: string }>();
   const input = useRef<HTMLInputElement>(null);
   const [acting, setActing] = useState<string>();
   useLayoutEffect(() => { input.current?.focus(); }, [acting]);
-  const { work, open: visit, waiting, pinned, pins } = useWorkspace();
+  const { work, open: visit, waiting, pinned, pins, togglePin } = useWorkspace();
   const commands = useCommandsOn().filter(({ id }) => id !== 'palette.open');
   const onlyCommands = query.trimStart().startsWith('>');
   const { words, selected } = useMemo(() => onlyCommands
@@ -70,21 +70,28 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
     setActing(item.id);
   };
   const link = searchLink(query);
+  const pin = searchPin(query);
+  const toggleSearch = () => {
+    if (!pin || !link) return;
+    togglePin(pin);
+    setFeedback({ link, message: pins.has(pin) ? 'Search unpinned from Home' : 'Search pinned to Home' });
+    requestAnimationFrame(() => input.current?.focus());
+  };
   const copySearch = async () => {
     if (!link) return;
     requestAnimationFrame(() => input.current?.focus());
     try {
       await platform().writeClipboard(link);
-      setCopyResult({ link, message: 'Search link copied' });
+      setFeedback({ link, message: 'Search link copied' });
     } catch {
-      setCopyResult({ link, message: 'Couldn’t copy the search link' });
+      setFeedback({ link, message: 'Couldn’t copy the search link' });
     }
   };
   useEffect(() => {
-    if (!copyResult) return;
-    const timer = setTimeout(() => setCopyResult(undefined), 3000);
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(undefined), 3000);
     return () => clearTimeout(timer);
-  }, [copyResult]);
+  }, [feedback]);
   const apply = (filter?: WorkFilter) => {
     const terms = query.trim().split(/\s+/).filter(Boolean);
     const keep = terms.filter((word) => {
@@ -129,13 +136,14 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                     if (active) showActions(active);
                   } else cursor.input.onKeyDown(event);
                 }} onChange={(event) => { setQuery(event.target.value); cursor.reset(); }} />
-              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} copy={link ? copySearch : undefined} />}
+              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} copy={link ? copySearch : undefined}
+                pin={pin && link ? { pinned: pins.has(pin), toggle: toggleSearch } : undefined} />}
               <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={() => onOpenChange(false)} className='text-muted-foreground'>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
               </Button>
             </div>
-            {copyResult && copyResult.link === link && (
-              <p role='status' className='shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground'>{copyResult.message}</p>
+            {feedback && feedback.link === link && (
+              <p role='status' className='shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground'>{feedback.message}</p>
             )}
             <ul ref={list.ref} id={cursor.listId} hidden={!results.length} role='listbox' aria-label='Search results' className='min-h-0 overflow-y-auto overscroll-contain p-1.5'>
               {list.indexes.map((at, row) => {

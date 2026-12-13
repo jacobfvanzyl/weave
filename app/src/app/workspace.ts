@@ -12,13 +12,14 @@ type Workspace = {
   pinned: Destination[];
   pins: ReadonlySet<string>;
   togglePin(id: string): void;
+  openSearch(query: string): void;
   open(item: Destination): void;
   actionsFor(item: Destination): WorkAction[];
   editLinks?(id: string): void;
 };
 
 export const WorkspaceContext = createContext<Workspace>({
-  work: [], waiting: [], pinned: [], pins: new Set(), togglePin() {}, open() {}, actionsFor: () => [],
+  work: [], waiting: [], pinned: [], pins: new Set(), togglePin() {}, openSearch() {}, open() {}, actionsFor: () => [],
 });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
@@ -74,7 +75,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
   const next = nextWaiting(waiting, selected, model.selectedKey);
   useCommand('work.waiting', () => next && open(next), !!next);
   const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
-  return { work, waiting, pinned, pins, togglePin, open, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
+  return { work, waiting, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 
 /** Session history is per window. A Session which has since ended is skipped on the way back. */

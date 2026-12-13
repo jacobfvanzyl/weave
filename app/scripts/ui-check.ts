@@ -57,11 +57,36 @@ const flows: Record<string, Flow> = {
       if (phone) await role('tab', 'Home').click();
       const needs = role('region', 'Needs you');
       await needs.getByText(/Fix the flaky reconnect test/).first().waitFor();
+      if (phone) await page.setViewportSize({ width: 320, height: 568 });
+      await page.keyboard.press(mod + '+k');
+      const search = role('combobox', 'Search work and commands');
+      const filters = ['type:bot is:waiting', 'type:thread is:pinned'];
+      for (const query of filters) {
+        await search.fill(query);
+        await button('Filter results').click();
+        await role('menuitem', 'Pin search to Home').click();
+        await page.getByText('Search pinned to Home', { exact: true }).waitFor();
+      }
+      await button('Close search').click();
+      await button(/Open search Threads.*Pinned, 0 results/).waitFor();
+      if (phone) {
+        assert.equal(await page.locator('#root').evaluate((node) => node.getBoundingClientRect().top), 0, 'Closing filters shifted the phone app');
+        await capture('compact');
+        await page.setViewportSize({ width: devices.phone.width, height: devices.phone.height });
+      }
       await button('Pin Bring Alpha back').click();
+      const saved = button(/Open search Threads.*Pinned, 1 result$/);
+      await saved.waitFor();
       const pinned = role('region', 'Pinned').getByRole('button', { name: 'Unpin Bring Alpha back' });
       await pinned.waitFor();
       await capture('pinned');
       await page.reload();
+      await saved.click();
+      assert.equal(await search.inputValue(), filters[1]);
+      await role('option', /Bring Alpha back/).waitFor();
+      await button('Close search').click();
+      await button(/Unpin search Threads/).click();
+      await saved.waitFor({ state: 'hidden' });
       await pinned.click();
       await button('Pin Bring Alpha back').waitFor();
       await page.keyboard.press(mod + '+Shift+u');

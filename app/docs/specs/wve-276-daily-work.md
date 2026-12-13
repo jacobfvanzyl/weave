@@ -41,6 +41,17 @@ On a Mac, **Show Weave in the menu bar** in Settings adds a shortcut to Search W
 Next Waiting Request, Home, New Session and New Worktree. The status item shows the number
 waiting. It leaves titles, message text and window names out of the menu.
 
+### Keep a search on Home
+
+In **⌘K**, try `type:bot is:waiting` or `type:terminal build`. Choose **Filter results →
+Pin search to Home**. The number beside the search follows the latest work listings.
+Choose it to see the matches, even if there were none when you pinned it. This works
+for words and filters. It never runs a command.
+
+Only searches you pin are kept. Their text is visible on Home and saved on this device
+for this Dispatcher. Avoid saving sensitive terms. Use the unpin button beside the count
+or choose **Unpin search from Home** in the same filter menu.
+
 ### Reopen a search from Raycast or Shortcuts
 
 In **⌘K**, enter a work search, open **Filter results**, then choose **Copy search link**.

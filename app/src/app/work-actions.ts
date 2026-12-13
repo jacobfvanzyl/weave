@@ -8,6 +8,7 @@ export const threadLink = (host: string, thread: string) => `weave://thread/${en
 
 export type Navigate = {
   select(key?: string): void;
+  search(query: string): void;
   reveal(key: string): void;
   block(session: string, id: string): void;
   start(target: NewSessionTarget): void;

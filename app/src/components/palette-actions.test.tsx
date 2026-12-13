@@ -90,6 +90,66 @@ afterEach(() => {
   localStorage.clear();
 });
 
+describe('pinning work searches', () => {
+  const storage = 'weave.pins.dispatcher-homelab';
+
+  it('saves only on request and reopens the current matches without launching one', async () => {
+    const user = userEvent.setup();
+    const first = render(<Workspace />);
+    const input = search('type:bot is:waiting ');
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    expect(localStorage.getItem(storage)).toBeNull();
+    await user.click(await screen.findByRole('menuitem', { name: 'Pin search to Home' }));
+    expect(await screen.findByText('Search pinned to Home')).toBeVisible();
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input).toHaveValue('type:bot is:waiting ');
+    expect(JSON.parse(localStorage.getItem(storage)!)).toEqual(['search:type:bot is:waiting']);
+    first.unmount();
+    render(<Workspace />);
+    const home = screen.getByRole('region', { name: 'Pinned searches' });
+    const bots = within(home).getByRole('button', { name: /Open search.*Bots.*Needs you.*2 results/ });
+    await user.click(bots);
+    expect(screen.getByRole('combobox', { name: 'Search work and commands' })).toHaveValue('type:bot is:waiting');
+    expect(screen.getAllByRole('option')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Filter results' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Unpin search from Home' }));
+    await user.click(screen.getByRole('button', { name: 'Close search' }));
+    expect(screen.queryByRole('region', { name: 'Pinned searches' })).toBeNull();
+    expect(JSON.parse(localStorage.getItem(storage)!)).toEqual([]);
+  });
+
+  it('counts work only, ignores other pairings and commands, and can remove an empty search', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('weave.pins.someone-else', JSON.stringify(['search:private']));
+    localStorage.setItem(storage, JSON.stringify(['search:>wt', 'search: ', 'search:New Session', 42]));
+    render(<Workspace />);
+    const group = screen.getByRole('region', { name: 'Pinned searches' });
+    const links = within(group).getAllByRole('button', { name: /Open search/ });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAccessibleName(/New Session.*0 results/);
+    await user.click(links[0]);
+    expect(screen.queryByRole('option')).toBeNull();
+    expect(screen.getByText('No matching work.')).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog', { name: 'New Session' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Close search' }));
+    await user.click(within(group).getByRole('button', { name: /Unpin search.*New Session/ }));
+    expect(screen.queryByRole('region', { name: 'Pinned searches' })).toBeNull();
+  });
+
+  it('updates a pinned filter when the matching work changes', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem(storage, JSON.stringify(['search:type:thread is:pinned']));
+    render(<Workspace />);
+    const chip = screen.getByRole('button', { name: /Open search.*Threads.*Pinned/ });
+    expect(chip).toHaveAccessibleName(/0 results/);
+    await user.click(screen.getByRole('button', { name: /Pin Fix the flaky reconnect test/ }));
+    expect(chip).toHaveAccessibleName(/1 result$/);
+    await user.click(chip);
+    expect(screen.getByRole('option')).toHaveTextContent('Fix the flaky reconnect test');
+  });
+});
+
 describe('acting on search results', () => {
   it('combines filters without re-listing a waiting thread as its Session', async () => {
     const user = userEvent.setup();

@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, ArrowRight02Icon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, ArrowRight02Icon, PinOffIcon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppModel } from '@/app/app-controller';
 import { keysLabel, runCommand } from '@/app/commands';
+import { pinnedQueries } from '@/app/search-link';
 import { useWorkspace } from '@/app/workspace';
 import { SetupCommand } from '@/components/setup-command';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { WorkRow } from '@/components/work-row';
 import { cn } from '@/lib/utils';
-import { recentWork, type Destination } from '@/session/work-index';
+import { recentWork, workSearchSummary, type Destination } from '@/session/work-index';
 import icon from '../../assets/app-icon.svg';
 
 /** Home and the phone's workspace list both offer the command that adds the first Host. */
@@ -52,6 +53,32 @@ function Offline({ model }: { model: AppModel }) {
       <Button variant='secondary' size='lg' className='mt-1 w-fit pointer-coarse:h-11' onClick={() => runCommand('connections.open')}>
         <HugeiconsIcon icon={ServerStack01Icon} strokeWidth={1.75} />Open Connections
       </Button>
+    </section>
+  );
+}
+
+function PinnedSearches() {
+  const { work, pins, togglePin, openSearch } = useWorkspace();
+  const searches = useMemo(() => pinnedQueries(pins).map(({ id, query }) => ({
+    id, query, ...workSearchSummary(work, query, pins),
+  })), [work, pins]);
+  if (!searches.length) return null;
+  return (
+    <section aria-label='Pinned searches' className='mx-2.5 -mt-1.5 flex gap-1.5 overflow-x-auto py-0.5 @md/home:max-h-28 @md/home:flex-wrap @md/home:overflow-y-auto'>
+      {searches.map(({ id, title, query, count }) => (
+        <div key={id} className='flex min-w-0 max-w-full shrink-0 items-center rounded-xl border bg-card'>
+          <Button type='button' variant='ghost' className='h-8 min-w-0 shrink gap-2 rounded-l-xl rounded-r-none pl-2.5 pr-1.5 focus-visible:ring-inset pointer-coarse:h-11'
+            aria-label={`Open search ${title}, ${count} ${count === 1 ? 'result' : 'results'}`} title={query} onClick={() => openSearch(query)}>
+            <HugeiconsIcon icon={Search01Icon} strokeWidth={1.7} aria-hidden className='hidden shrink-0 text-muted-foreground @md/home:block' />
+            <span className='truncate'>{title}</span>
+            <span className='text-primary tabular-nums'>{count}</span>
+          </Button>
+          <Button variant='ghost' size='icon-lg' className='rounded-l-none rounded-r-xl text-muted-foreground focus-visible:ring-inset pointer-coarse:size-11'
+            aria-label={`Unpin search ${title}`} title='Unpin search from Home' onClick={() => togglePin(id)}>
+            <HugeiconsIcon icon={PinOffIcon} strokeWidth={1.65} aria-hidden />
+          </Button>
+        </div>
+      ))}
     </section>
   );
 }
@@ -100,6 +127,7 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
           <span className='truncate'>Search work and commands</span>
           {!inline && <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>}
         </Button>}
+        <PinnedSearches />
         {connecting ? (
           <div role='status' className='flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground'>
             <Spinner />Connecting…

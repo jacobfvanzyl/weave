@@ -301,6 +301,9 @@ thread in its Session, or a Bot's thread in the Bot.
 once the app is installed. A `weave://search?q=…` URL opens a work search only. Keep outside
 text out of command matching and drop the request during pairing or an existing dialog.
 **Copy search link** in the palette’s filter menu copies the query, never the matching data.
+**Pin search to Home** stores a chosen work query with this Dispatcher's other local pins.
+Recompute its count from the same matches the palette shows. Leave search history and
+command queries out of storage. Opening a pin is a search, never command execution.
 
 The window has no title bar of its own (Tauri's overlay style, `src-tauri/src/lib.rs`): the page's
 top rails are its title row, as Rex's are. The traffic lights sit over the leftmost of them, the
