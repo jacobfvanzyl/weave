@@ -247,7 +247,9 @@ Pass `--device phone`, `--device tablet` or `--device mac` to narrow the run, `-
 to save screenshots and `--dist <dir>` for a separate build. The optional checks use
 `playwright-core`. If matching browsers are missing, install the ones you need with
 `bun run playwright-core install chromium webkit`. These checks cover web layout and
-interaction. Test the native shell, helper and permissions separately.
+interaction. Pass `--video-dir <dir>` for an additional WebCodecs check with the Mac
+encoder's synthetic frames. See [the helper guide](../screen/AGENTS.md) for the command
+to generate those files. Test the native shell, helper and permissions separately.
 
 ### The Mac
 

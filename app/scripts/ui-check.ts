@@ -14,6 +14,7 @@ const { values } = parseArgs({
     device: { type: 'string', default: 'all' },
     dist: { type: 'string', default: 'dist' },
     out: { type: 'string' },
+    'video-dir': { type: 'string' },
     help: { type: 'boolean', short: 'h' },
   },
 });
@@ -22,7 +23,7 @@ const devices = {
   tablet: { width: 748, height: 968, idiom: 'pad' },
   phone: { width: 390, height: 844, idiom: 'phone' },
 };
-const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--dist dir] [--out screenshots-dir]';
+const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--dist dir] [--out screenshots-dir] [--video-dir synthetic-frames]';
 if (values.help) {
   console.log(usage);
   console.log('Run bun run build first. Requires the chosen Playwright browser to be installed separately.');
@@ -308,8 +309,53 @@ const flows: Record<string, Flow> = {
   },
 };
 
+/** Compile the production decoder and player in a separate, offline test page. */
+async function checkVideo(page: Page, directory: string) {
+  const fixtures = ['h264.bin', 'hevc.bin'];
+  for (const file of fixtures) {
+    if (!await Bun.file(join(directory, file)).exists()) throw new Error('Missing ' + file + '. Generate both streams as described in screen/AGENTS.md.');
+  }
+  const script = await Bun.build({ entrypoints: [join(import.meta.dir, 'ui-video.ts')], target: 'browser' });
+  if (!script.success) throw new Error(script.logs.join('\n'));
+  const source = await script.outputs[0].text();
+  const origin = 'https://weave.test';
+  const moduleUrl = origin + '/ui-video.js';
+  await page.route(/.*/, (route) => {
+    const url = route.request().url();
+    if (url === origin + '/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Screen video</title>' });
+    if (url === moduleUrl) return route.fulfill({ contentType: 'text/javascript', body: source });
+    for (const file of fixtures) {
+      if (url === origin + '/' + file) return route.fulfill({ path: join(directory, file) });
+    }
+    return route.abort();
+  });
+  await page.goto(origin);
+  const results = await page.evaluate(async (url) => {
+    const video: typeof import('./ui-video') = await import(url);
+    return video.checkVideo();
+  }, moduleUrl);
+  assert(results.length, 'No supported video codecs');
+  for (const { codec, pixels, retries } of results) {
+    assert.deepEqual(pixels.map(([w, h]) => [w, h]), [[640, 480], [640, 480], [480, 640], [480, 640]]);
+    for (const [index, [, , r, g, b, a]] of pixels.entries()) {
+      // Neutral chroma and limited-range luma 70 and 130 produce gray 63 and 133.
+      const expected = index < 2 ? 63 : 133;
+      assert(a === 255 && [r, g, b].every((value) => Math.abs(value - expected) <= 10), 'Wrong pixels for ' + codec);
+    }
+    console.log('PASS', browser + '-video-' + codec, { frames: pixels.length, keyframesRequested: retries });
+  }
+}
+
 const engine = await (browser === 'webkit' ? webkit : chromium).launch();
 try {
+  if (values['video-dir']) {
+    const page = await engine.newPage({ serviceWorkers: 'block', offline: browser === 'chromium' });
+    try {
+      await checkVideo(page, resolve(values['video-dir']));
+    } finally {
+      await page.close();
+    }
+  }
   for (const [name, { width, height, idiom }] of Object.entries(devices)) {
     if (device !== 'all' && device !== name) continue;
     for (const [flow, { mock, run }] of Object.entries(flows)) {

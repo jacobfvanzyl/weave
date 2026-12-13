@@ -156,6 +156,13 @@ import Testing
         #expect(report.frames == 4)
         #expect(report.keyframes == 4)
         #expect(report.decoded == 4)
+
+        // Only the two synthetic surfaces above. The app's optional browser check replays
+        // this exact encoder output through WebCodecs, including the change of dimensions.
+        if let directory = ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_VIDEO_DIR"], !directory.isEmpty {
+            let root = URL(fileURLWithPath: directory, isDirectory: true)
+            try frames.write(to: root.appendingPathComponent(codec.rawValue + ".bin"), options: .withoutOverwriting)
+        }
     }
 
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))

@@ -33,6 +33,25 @@ that a surface-only interval cannot replay pixels from the previous encoder. `WE
 checks the current system's Objective-C selectors, type encodings and AX number lookup symbol
 without creating a display.
 
+To verify that the app decodes the helper's actual output in a browser, give
+`WEAVE_SCREEN_TEST_VIDEO_DIR` a fresh directory for those synthetic frames. From the
+repository root with the matching Playwright browsers installed in `app/`, run
+
+```bash
+mount | grep '/Volumes/External ' || exit 1
+frames=$(mktemp -d) || exit 1
+WEAVE_SCREEN_TEST_CODECS=1 WEAVE_SCREEN_TEST_VIDEO_DIR="$frames" \
+  swift test -j 1 --package-path screen --filter offscreenEncodeResizeAndDecode &&
+  (cd app && bun run build &&
+    bun run ui:check --video-dir "$frames" &&
+    bun run ui:check --browser webkit --video-dir "$frames")
+```
+
+The fixture writes `h264.bin` and `hevc.bin` without overwriting files. Each browser
+replays the codecs it advertises through the app's player. The check verifies pixel
+brightness and dimensions before and after resize and can replay a requested keyframe.
+It uses no windows, real displays, sockets or permissions. Keep relay and live checks separate.
+
 **Separate live test, disabled by default.** `liveDedicatedDisplayLifecycle` creates a temporary
 virtual monitor in the current login and removes it. Even a temporary monitor can rearrange the
 physical desktop. Confirm it is safe to change the monitor arrangement in this login before
