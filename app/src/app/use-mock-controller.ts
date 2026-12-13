@@ -2,6 +2,7 @@ import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript, createReviewTranscript } from '@/chat/acp-showcase';
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { promptBlocks } from '@/chat/prompt-blocks';
+import { discardComposerDraft } from '@/chat/composer-drafts';
 import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
 import { ScreenError } from '@/screen/screens';
 import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
@@ -1206,6 +1207,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         if (selectedKey() === key) selectThread(undefined);
       },
       deleteThread(key) {
+        discardComposerDraft(key);
         readState.current.forget(key);
         update((current) => ({
           ...current,

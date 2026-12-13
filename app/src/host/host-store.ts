@@ -7,6 +7,7 @@ import {
   reduceJournalEvent,
 } from '@/chat/acp-transcript';
 import { promptBlocks, queuedContent } from '@/chat/prompt-blocks';
+import { discardComposerDraft } from '@/chat/composer-drafts';
 import type {
   AgentChoice,
   AgentUpdateNotice,
@@ -2617,6 +2618,7 @@ export class HostStore {
     this.#followed.delete(key);
     this.#shown.delete(key);
     this.#fresh.delete(key);
+    discardComposerDraft(key);
     this.#read.forget(key);
     if (this.#selectedKey === key) this.#selectedKey = undefined;
     entry.threads = entry.threads.filter(({ info }) => info.sessionId !== threadId);

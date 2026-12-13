@@ -204,16 +204,9 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
       } else {
         const created = await actions.createThread({ hostId, cwd: destination, agentId: start });
         if (created && firstMessage && recover) {
-          let sent = false;
-          if (active() && worktree.isCurrent() && actions.forThread) {
-            try {
-              await actions.forThread(created.key).send(firstMessage);
-              sent = true;
-            } catch {
-              // The Host shows the send failure in the new thread.
-            }
-          }
-          if (!sent) recover(created.key);
+          const { forThread } = actions;
+          await recover(created.key, active() && worktree.isCurrent() && forThread
+            ? () => forThread(created.key).send(firstMessage) : undefined);
         }
         if (!active()) return;
         saveLastChoices({ agentId: start, terminal: false, ...(project ? {} : { hostId }) });

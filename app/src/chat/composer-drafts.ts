@@ -45,6 +45,7 @@ function store() {
 }
 
 export const composerDrafts = storedDrafts();
+const sendingFirstMessage = new Map<string, symbol>();
 const composerDraftListeners = new Map<string, Set<(draft: ComposerDraft) => void>>();
 
 export function watchComposerDraft(key: string, listener: (draft: ComposerDraft) => void) {
@@ -65,8 +66,8 @@ export const writeComposerDraft = (key: string, draft: ComposerDraft) => {
 };
 
 export function discardComposerDraft(key: string) {
-  composerDrafts.delete(key);
-  store();
+  sendingFirstMessage.delete(key);
+  if (composerDrafts.delete(key)) store();
 }
 
 // Keep recent failures in this webview only. Limit both the number and the combined
@@ -134,8 +135,22 @@ export function moveComposerDraft(from: string, to: string) {
  * closed by the time the Host answers, or its composer might already be in use. */
 export function firstMessageRecovery(text: string) {
   const started = pairing;
-  return (key: string) => {
+  return async (key: string, send?: () => Promise<void> | void) => {
     if (started !== pairing) return;
+    if (send) {
+      const attempt = Symbol();
+      sendingFirstMessage.set(key, attempt);
+      try {
+        await send();
+        return;
+      } catch {
+        // The Host shows the failure. Restore only if the thread still exists
+        // and this send belongs to the same pairing.
+        if (sendingFirstMessage.get(key) !== attempt) return;
+      } finally {
+        if (sendingFirstMessage.get(key) === attempt) sendingFirstMessage.delete(key);
+      }
+    }
     const current = composerDrafts.get(key);
     if (current) keepUnsent(key, current, text);
     else writeComposerDraft(key, { revision: 1, text });
@@ -167,6 +182,7 @@ export function submitComposerDraft(key: string, draft: ComposerDraft) {
  */
 export function forgetDraftAttachments() {
   pairing = Symbol();
+  sendingFirstMessage.clear();
   clearTimeout(expiry);
   for (const [key, { revision, text }] of composerDrafts) {
     writeComposerDraft(key, { revision: revision + 1, text });

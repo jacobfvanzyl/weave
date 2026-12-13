@@ -6,6 +6,7 @@ import { threadBlock, threadOf } from '@/session/blocks';
 import { sessionSummaries } from '@/session/sessions';
 import { indexWork } from '@/session/work-index';
 import { layoutBlocks, placeBlock, removeBlock } from '@/session/layout';
+import { composerDrafts, discardComposerDraft, firstMessageRecovery, submitComposerDraft, writeComposerDraft } from '@/chat/composer-drafts';
 import { blocksText } from '@/chat/acp-transcript';
 import type { TransportEvents } from './connection';
 import { APP_PROTOCOL } from './connection';
@@ -415,6 +416,40 @@ describe('HostStore', () => {
 });
 
 describe('HostStore closing and deleting', () => {
+  it('keeps drafts on close and failed deletion, then drops files and late retries after confirmed deletion', async () => {
+    let refuse = true;
+    const host = scriptedHost(() => [], {
+      'thread/delete': () => refuse ? { error: { code: -32603, message: 'Busy' } } : { result: {} },
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = threadKey(HOST, THREAD);
+    try {
+      const draft = { text: 'Secret draft', revision: 1, selection: { items: [
+        { id: 1, name: 'a.jpg', photo: true, size: 1, value: { data: 'AA==', mimeType: 'image/jpeg' as const } },
+      ] } };
+      writeComposerDraft(key, draft);
+      await store.actions.closeThread(key);
+      expect(composerDrafts.get(key)).toBe(draft);
+      await store.actions.deleteThread(key);
+      expect(composerDrafts.get(key)).toBe(draft);
+      const restore = submitComposerDraft(key, draft);
+      let reject!: () => void;
+      const pending = firstMessageRecovery('First draft')(key, () => new Promise<void>((_, fail) => { reject = fail; }));
+      writeComposerDraft(key, { ...composerDrafts.get(key)!, text: draft.text, selection: draft.selection });
+      refuse = false;
+      await store.actions.deleteThread(key);
+      reject();
+      await pending;
+      restore();
+      expect(composerDrafts.has(key)).toBe(false);
+      expect(localStorage.getItem('weave.composerDrafts')).not.toContain('Secret draft');
+    } finally {
+      discardComposerDraft(key);
+      store.stop();
+    }
+  });
+
   it('says what failed and why when the Host can\'t delete a thread', async () => {
     const host = scriptedHost(() => [], {
       'thread/delete': () => ({ error: { code: -32603, message: 'Internal error', data: 'the agent couldn\'t start' } }),
