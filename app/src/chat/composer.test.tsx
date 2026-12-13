@@ -572,6 +572,45 @@ describe('text and code attachments', () => {
     expect(localStorage.getItem('weave.composerDrafts')).not.toContain(source);
   });
 
+  it('reads a batch of text files together but names them in drop order', async () => {
+    const user = userEvent.setup();
+    const state = props();
+    const slow = note('draft.md', 'first');
+    const quick = note('draft.md', 'second');
+    const third = note('plan.md', 'third');
+    let finish!: (value: ArrayBuffer) => void;
+    vi.spyOn(slow, 'arrayBuffer').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const read = vi.spyOn(quick, 'arrayBuffer');
+    render(<Composer {...state} canAttachTextFiles />);
+    drop(slow, quick, third);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(send()).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Remove plan.md' }));
+    await act(async () => finish(new TextEncoder().encode('first').buffer));
+    expect(read).toHaveBeenCalledTimes(1);
+    await user.click(send());
+    expect(state.actions.send).toHaveBeenCalledWith('', [resource('draft.md', 'first'), resource('draft (2).md', 'second')]);
+  });
+
+  it('stops waiting when a later file in a batch is removed', async () => {
+    const user = userEvent.setup();
+    const state = props();
+    const slow = note('blocked.md');
+    let finish!: (value: ArrayBuffer) => void;
+    vi.spyOn(slow, 'arrayBuffer').mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    const keep = note('keep.md');
+    const read = vi.spyOn(keep, 'arrayBuffer');
+    render(<Composer {...state} canAttachTextFiles />);
+    drop(keep, slow);
+    await user.click(screen.getByRole('button', { name: 'Remove blocked.md' }));
+    await screen.findByRole('button', { name: 'Preview keep.md' });
+    expect(read).toHaveBeenCalledTimes(1);
+    await user.click(send());
+    await act(async () => finish(new TextEncoder().encode('too late').buffer));
+    expect(state.actions.send).toHaveBeenCalledWith('', [resource('keep.md')]);
+    expect(screen.queryByRole('button', { name: 'Preview blocked.md' })).toBeNull();
+  });
+
   it('disambiguates different files with the same name and skips an exact duplicate', async () => {
     const user = userEvent.setup();
     const state = props();

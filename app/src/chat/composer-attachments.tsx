@@ -70,8 +70,19 @@ export function addUnsentFiles(current: Item[], saved: Item[]): Selection {
   return { items };
 }
 
+type Pending = Extract<Item, { file: File }>;
+
+async function prepare(item: Pending): Promise<{ value?: PromptAttachment; error?: string }> {
+  try {
+    const value = item.photo ? await promptImage(item.file) : { resource: await promptTextFile(item.file) };
+    return { value };
+  } catch (error) {
+    return { error: !item.photo && error instanceof Error ? error.message : "Couldn't prepare that photo. Try a different image." };
+  }
+}
+
 /**
- * Selections share one queue so we decode only one camera-size photo at a time.
+ * Read small documents together (at most 1 MiB) and decode camera-size photos one at a time.
  * A completion replaces its own placeholder, never a removed file or a new draft.
  */
 export function useComposerAttachments(key: string, draft: ComposerDraft, images: boolean, documents: boolean) {
@@ -86,6 +97,9 @@ export function useComposerAttachments(key: string, draft: ComposerDraft, images
       writeComposerDraft(key, { ...current, revision: current.revision + 1, selection });
     }
   }, [key]);
+  // If a file is removed while another is loading, reuse the remaining reads. A new
+  // selection of the same file gets a new placeholder, so it starts its own read.
+  const [reads] = useState(() => new WeakMap<Pending, ReturnType<typeof prepare>>());
   const pending = items.find((item) => 'file' in item);
   const blocked = items.find((item) => item.photo ? !images : !documents);
   const enabled = pending?.photo ? images : documents;
@@ -93,20 +107,20 @@ export function useComposerAttachments(key: string, draft: ComposerDraft, images
   useEffect(() => {
     if (!pending || !enabled) return;
     let cancelled = false;
-    const prepare = pending.photo
-      ? promptImage(pending.file)
-      : promptTextFile(pending.file).then((resource) => ({ resource }));
-    void prepare.then(
-      (value) => {
-        if (!cancelled) setSelection((current) => finish(current, pending, value));
-      },
-      (error) => {
-        const reason = !pending.photo && error instanceof Error ? error.message : "Couldn't prepare that photo. Try a different image.";
-        if (!cancelled) setSelection((current) => finish(current, pending, undefined, reason));
-      },
-    );
+    const batch = pending.photo ? [pending] : items.filter((item): item is Pending => !item.photo && 'file' in item);
+    const results = batch.map((item) => {
+      const read = reads.get(item) ?? prepare(item);
+      reads.set(item, read);
+      return read;
+    });
+    // Commit one draft revision, in selection order, regardless of read order.
+    void Promise.all(results).then((prepared) => {
+      if (cancelled) return;
+      setSelection((current) => prepared.reduce((selection, { value, error }, i) =>
+        finish(selection, batch[i], value, error), current));
+    });
     return () => { cancelled = true; };
-  }, [pending, enabled, setSelection]);
+  }, [items, pending, enabled, reads, setSelection]);
 
   const report = (message: string) => setSelection((current) => ({ ...current, error: message }));
   const add = (files: FileList | null) => {
