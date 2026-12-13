@@ -12,12 +12,14 @@
 // DerivedData is configured to: never pass it a path under /tmp or the home directory.
 //
 // `xcrun devicectl list devices` names the devices; a simulator has to be booted.
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import config from '../src-tauri/tauri.conf.json';
 
 const root = resolve(import.meta.dir, '..');
 const built = resolve(root, 'src-tauri/gen/apple/build');
-const bundleId = 'com.veezee.weave';
+const bundleId = config.identifier;
 
 const [command, ...rest] = process.argv.slice(2);
 const option = (name: string) => {
@@ -36,17 +38,46 @@ const found = (path: string, how: string) => {
   return path;
 };
 
+// An unsuccessful export leaves the previous IPA behind. Check the signed app
+// itself before installing it or claiming a successful development build.
+async function developmentExport() {
+  const ipa = found(resolve(built, 'arm64/Weave.ipa'), 'build');
+  const dir = mkdtempSync(resolve(tmpdir(), 'weave-ios-'));
+  try {
+    await run(['unzip', '-q', ipa, '-d', dir]);
+    const app = resolve(dir, 'Payload/Weave.app');
+    await run(['codesign', '--verify', '--deep', '--strict', app]);
+    const signature = Bun.spawnSync(['codesign', '-d', '--entitlements', '-', '--xml', app]);
+    const value = (key: string, file?: string) => {
+      const result = Bun.spawnSync(['plutil', '-extract', key, 'raw', file ?? '-'], {
+        stdin: file ? undefined : signature.stdout,
+      });
+      return result.success ? result.stdout.toString().trim() : undefined;
+    };
+    if (!signature.success ||
+        value('application-identifier') !== `${config.bundle.iOS.developmentTeam}.${bundleId}` ||
+        value('aps-environment') !== 'development' ||
+        value('WeavePushEnvironment', resolve(app, 'Info.plist')) !== 'sandbox') {
+      throw new Error('Expected Weave signed for development with sandbox push notifications. Rebuild with `bun run ios:build`.');
+    }
+    return ipa;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 switch (command) {
   case 'build':
     await run(rest.includes('--simulator')
       ? ['bun', '--bun', 'run', 'tauri', 'ios', 'build', '--debug', '--target', 'aarch64-sim', '--ci']
       : ['bun', '--bun', 'run', 'tauri', 'ios', 'build', '--export-method', 'debugging', '--ci']);
+    if (!rest.includes('--simulator')) await developmentExport();
     break;
   case 'install': {
     const device = option('device');
     const simulator = option('simulator');
     if (device) {
-      await run(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', device, found(resolve(built, 'arm64/Weave.ipa'), 'build')]);
+      await run(['xcrun', 'devicectl', 'device', 'install', 'app', '--device', device, await developmentExport()]);
       await run(['xcrun', 'devicectl', 'device', 'process', 'launch', '--terminate-existing', '--device', device, bundleId]);
     } else if (simulator) {
       await run(['xcrun', 'simctl', 'install', simulator, found(resolve(built, 'arm64-sim/Weave.app'), 'build --simulator')]);

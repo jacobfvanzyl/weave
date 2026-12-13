@@ -4,6 +4,9 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Weave</string>
+	<!-- ios:build exports a development-signed app, including release builds. -->
+	<key>WeavePushEnvironment</key>
+	<string>sandbox</string>
 	<!-- The page opens each terminal's stream on a loopback port of the app's own core. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>

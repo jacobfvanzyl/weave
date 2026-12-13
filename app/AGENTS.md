@@ -153,10 +153,10 @@ card in a focused window. Never infer it from Bot read state or thread attachmen
 For WVE-280, a tap on an iOS push follows the same path. `Push.h` and `src-tauri/src/push.rs`
 keep the last tap until the page is ready. `src/mac/push.ts` asks permission only on Enable,
 and `src/host/push.ts` forwards registration changes over the pairing. Never persist a token
-on the client. Push stays off in builds without `WeavePushEnvironment` in `Info.ios.plist`.
-Adding the capability requires the person's approval. Match `sandbox` to a signed
-`aps-environment` of `development`, and `production` to `production`. Verify the exported
-app's entitlements before testing. With the local Dispatcher configured and unlocked, leave
+on the client. The approved development build uses `WeavePushEnvironment` of `sandbox`
+in `Info.ios.plist` and a signed `aps-environment` of `development`. The build and install
+scripts check both in the exported IPA. A distribution build would need `production` for both.
+Keep the APNs signing key on the Dispatcher. With it configured and unlocked, leave
 one request unseen through the grace period and tap the alert on a signed iPhone. Open a
 second request on another device before 30 seconds and check the phone stays quiet.
 
@@ -364,8 +364,8 @@ its options.
 
 A device pairs with the Dispatcher on the pairing screen, from `weave pair`'s link or its URL and
 code, and the core keeps the pairing and the Secure Enclave key in the app's own directory: it's
-the device's alone, shared with nothing. There's no Host of the device's own, no menu bar and no
-notifications yet. The page lays out above a software keyboard (`src/app/use-soft-keyboard.ts`:
+the device's alone, shared with nothing. There's no Host of the device's own or menu bar.
+Request alerts are opt-in. The page lays out above a software keyboard (`src/app/use-soft-keyboard.ts`:
 the web view keeps its size under one, so the page follows what's visible), and a terminal takes
 touch itself (`src/terminal/web/view.ts`).
 
