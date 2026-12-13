@@ -174,6 +174,8 @@ type Followed = {
   threadId: string;
   follower: JournalFollower;
   transcript: AcpTranscript;
+  /** A listing can stay open across a disconnect. Only an open reply on this connection counts. */
+  attached: boolean;
   /** The tag of the attach whose answer it waits for. */
   tag?: number;
   /** The thread as attaching gave it, kept up to date: its agent, whether it's blank, its activity. */
@@ -1524,7 +1526,10 @@ export class HostStore {
       creating.reject(new Error(`Lost the connection to ${entry.name} while starting the thread. Check the Session before retrying.`));
     }
     for (const followed of this.#followed.values()) {
-      if (followed.hostId === entry.hostId) followed.steering = [];
+      if (followed.hostId !== entry.hostId) continue;
+      followed.steering = [];
+      followed.attached = false;
+      followed.tag = undefined;
     }
     this.#changed();
   }
@@ -1802,6 +1807,7 @@ export class HostStore {
     const entry = this.#hosts.get(followed.hostId);
     const connection = entry?.connection;
     if (!connection || connection.closed) throw new Error(`${entry?.name ?? 'The Host'} isn't connected.`);
+    if (!followed.attached) throw new Error('Wait for this thread to connect, then try again.');
     return connection;
   }
 
@@ -1869,6 +1875,7 @@ export class HostStore {
       updating: false,
       reopening: false,
       pending: [],
+      attached: false,
       pendingShown: false,
       loading: false,
       clients: new Map(),
@@ -1880,6 +1887,8 @@ export class HostStore {
    * Block for it (so switching tabs or Sessions keeps the tab alive).
    */
   #leave(followed: Followed) {
+    followed.attached = false;
+    followed.tag = undefined;
     const connection = this.#hosts.get(followed.hostId)?.connection;
     const key = threadKey(followed.hostId, followed.threadId);
     const blank = followed.state?.blank ?? false;
@@ -1921,12 +1930,13 @@ export class HostStore {
     const followed = [...this.#followed.values()].find(({ hostId, tag }) => hostId === entry.hostId && tag === event.tag);
     if (!followed) return;
     followed.tag = undefined;
-    if (event.type === 'openFailed' && failedWith(event.error, CONNECTION_CLOSED)) {
-      // Reconnecting attaches again; the connection's state says it ended.
-      entry.attachCut = true;
-      return;
-    }
     if (event.type === 'openFailed') {
+      followed.attached = false;
+      if (failedWith(event.error, CONNECTION_CLOSED)) {
+        // Reconnecting attaches again when this connection ends.
+        entry.attachCut = true;
+        return;
+      }
       // A blank thread that expired while away (idle grace or Host restart) has no record on the
       // Host: prune its stale Block from any Session layout instead of stranding an error pane.
       const unknown = failedWith(event.error, HOST_PROTOCOL.errors.unknownThread);
@@ -1946,6 +1956,7 @@ export class HostStore {
   }
 
   #opened(followed: Followed, thread: OpenedThread) {
+    followed.attached = true;
     const { reset } = followed.follower.opened(thread);
     const { state } = thread;
     const base = reset ? createTranscript(state.threadId) : followed.transcript;
@@ -2507,7 +2518,7 @@ export class HostStore {
 
   /** Sends the next message queued here, once no turn runs. */
   async #sendQueued(followed: Followed) {
-    if (followed.transcript.turn.status === 'running') return;
+    if (!followed.attached || followed.transcript.turn.status === 'running') return;
     const next = followed.queued.shift();
     if (!next) return;
     this.#changed();
@@ -2736,6 +2747,7 @@ export class HostStore {
     return {
       key,
       transcript: followed.transcript,
+      attached: followed.attached,
       canSteer: this.#canSteer(followed),
       queued: [...followed.steering, ...followed.held, ...followed.queued],
       ...(followed.queuePaused && followed.held.length > 0 ? { queuePaused: true } : {}),

@@ -761,6 +761,36 @@ describe('HostStore and the Dispatcher', () => {
 });
 
 describe('HostStore reconnecting', () => {
+  it('waits for this connection to attach before accepting sends to an already open thread', async () => {
+    const second = delayedReply();
+    let attaching = false;
+    const host = scriptedHost(() => [], { 'thread/attach': () => attaching ? second.result : undefined });
+    const store = storeFor(host.socket, { backoff: [60_000] });
+    try {
+      await store.start();
+      store.actions.selectThread(threadKey(HOST, THREAD));
+      await settle();
+      expect(store.snapshot().thread?.attached).toBe(true);
+      attaching = true;
+      host.close(HOST_PROTOCOL.websocket.closeBehind);
+      await settle();
+      expect(host.connects.opened).toBe(2);
+      expect(store.snapshot().hosts[0].status).toBe('connected');
+      expect(store.snapshot().threads[0].state).toBe('open');
+      expect(store.snapshot().thread?.attached).toBe(false);
+      await expect(store.actions.send('too soon')).rejects.toThrow(/thread to connect/);
+      expect(host.asked).not.toContain('turn/start');
+
+      second.finish({ result: { ...host.state, replay: { from: 1, reset: false } } });
+      await settle();
+      expect(store.snapshot().thread?.attached).toBe(true);
+      await store.actions.send('once');
+      expect(host.params['turn/start']).toHaveLength(1);
+    } finally {
+      store.stop();
+    }
+  });
+
   it('reconnects at once when it fell behind (4001), and gets only what it missed', async () => {
     const host = scriptedHost(() => [], {
       'thread/attach': (given) => {

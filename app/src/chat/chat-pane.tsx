@@ -290,10 +290,12 @@ export function ChatPane({
   discardDraftOnUnmount,
   draftKey,
   loading = false,
+  attached = true,
 }: {
   title?: string;
   model: AcpTranscript;
   actions: ChatPaneActions;
+  attached?: boolean;
   queued?: QueuedPrompt[];
   queuePaused?: boolean;
   canSteer?: boolean;
@@ -463,6 +465,7 @@ export function ChatPane({
           draftKey={draftKey}
           model={model}
           actions={actions}
+          attached={attached}
           queued={queued}
           queuePaused={queuePaused}
           canSteer={canSteer}

@@ -61,7 +61,7 @@ describe('ThreadView', () => {
     vi.mocked(handlers.listDirectory).mockResolvedValue({
       path: '/work/project', home: '/home', files: ['README.md'], directories: [], truncated: false,
     });
-    const thread: OpenThread = { key: 'h/paths', transcript: createTranscript('paths'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/paths', transcript: createTranscript('paths'), attached: true, canSteer: true, queued: [] };
     const view = (host: Partial<HostSummary>) => <ThreadView controller={controller(thread, handlers, host)} thread={thread} />;
     const { rerender } = render(view({}));
     const field = screen.getByRole('textbox', { name: 'Message agent' });
@@ -79,8 +79,30 @@ describe('ThreadView', () => {
     expect(handlers.send).not.toHaveBeenCalled();
   });
 
+  it('keeps a draft editable without sending until this device is attached again', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const view = (attached: boolean) => {
+      const thread: OpenThread = { key: 'h/catch-up', transcript: createTranscript('catch-up'), attached, canSteer: true, queued: [] };
+      return <ThreadView controller={controller(thread, handlers)} thread={thread} />;
+    };
+    const { rerender } = render(view(false));
+    const field = screen.getByRole('textbox', { name: 'Message agent' });
+    expect(field).toHaveAccessibleDescription('Draft only · Waiting for thread');
+    await user.type(field, 'Check this{Enter}');
+    expect(field).toHaveValue('Check this');
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+    expect(handlers.send).not.toHaveBeenCalled();
+    rerender(view(true));
+    expect(field).not.toHaveAccessibleDescription();
+    expect(field).toHaveValue('Check this');
+    expect(handlers.send).not.toHaveBeenCalled();
+    await user.keyboard('{Enter}');
+    expect(handlers.send).toHaveBeenCalledExactlyOnceWith('Check this');
+  });
+
   it('says while its Host is away, and why when it stopped trying', () => {
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
     const { rerender } = render(<ThreadView controller={controller(thread, actions(), { status: 'reconnecting' })} thread={thread} />);
     expect(screen.getByRole('status')).toHaveTextContent('Reconnecting to mac…');
     rerender(<ThreadView controller={controller(thread, actions(), { status: 'incompatible', error: 'This Host needs a newer version of the app.' })} thread={thread} />);
@@ -92,7 +114,7 @@ describe('ThreadView', () => {
   it('opens the thread one continues in', async () => {
     const user = userEvent.setup();
     const handlers = actions();
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
     const continued = controller(thread, handlers);
     continued.model.threads[0] = { ...continued.model.threads[0], continuedIn: { key: 'h/next', label: '“Week 2”' } };
     render(<ThreadView controller={continued} thread={thread} />);
@@ -105,7 +127,7 @@ describe('ThreadView', () => {
     const user = userEvent.setup();
     const handlers = actions();
     const thread: OpenThread = {
-      key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [],
+      key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [],
       update: { agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0' },
     };
     const { rerender } = render(<ThreadView controller={controller(thread, handlers)} thread={thread} />);
@@ -123,7 +145,7 @@ describe('ThreadView', () => {
     const user = userEvent.setup();
     const handlers = actions();
     const thread: OpenThread = {
-      key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [],
+      key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [],
       update: { agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0', blank: true },
     };
     const { rerender } = render(<ThreadView controller={controller(thread, handlers)} thread={thread} />);
@@ -139,7 +161,7 @@ describe('ThreadView', () => {
   it('shows what failed in its own thread only, and dismisses it', async () => {
     const user = userEvent.setup();
     const handlers = { ...actions(), dismissError: vi.fn() };
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
     const failed = (threadErrors: Record<string, string>, error?: string): AppController => {
       const base = controller(thread, handlers);
       return { ...base, model: { ...base.model, threadErrors, error } };
@@ -155,7 +177,7 @@ describe('ThreadView', () => {
   it("shows what its own thread's agent told the person, and dismisses it (WVE-230)", async () => {
     const user = userEvent.setup();
     const handlers = { ...actions(), dismissNotice: vi.fn() };
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
     const told = (key: string): AppController => {
       const base = controller(thread, handlers);
       return {
@@ -174,7 +196,7 @@ describe('ThreadView', () => {
   it('keeps a dismissed update notice hidden in that thread, until there is more to say', async () => {
     const user = userEvent.setup();
     const update = { agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0' };
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [], update };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [], update };
     const other: OpenThread = { ...thread, key: 'h/other' };
     const view = render(<ThreadView controller={controller(thread)} thread={thread} />);
     await user.click(screen.getByRole('button', { name: 'Dismiss update notice' }));
@@ -199,7 +221,7 @@ describe('ThreadView', () => {
     const user = userEvent.setup();
     const handlers = actions();
     const thread: OpenThread = {
-      key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [],
+      key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [],
       update: { agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0', available: '0.94.0' },
     };
     const { rerender } = render(<ThreadView controller={controller(thread, handlers)} thread={thread} />);
@@ -215,7 +237,7 @@ describe('ThreadView', () => {
     const user = userEvent.setup();
     const thread: OpenThread = {
       key: 'h/main',
-      canSteer: true,
+      attached: true, canSteer: true,
       queued: [],
       transcript: transcript(
         { type: 'session/update', update: { sessionUpdate: 'subagent_update', sessionId: 'main:robie', title: 'Robie', description: 'Counts files', state: { state: 'running' } } },
@@ -247,7 +269,7 @@ describe('ThreadView', () => {
     });
     const thread: OpenThread = {
       key: 'h/main',
-      canSteer: true,
+      attached: true, canSteer: true,
       queued: [],
       transcript: transcript(
         { type: 'session/update', update: { sessionUpdate: 'subagent_update', sessionId: 'main:robie', title: 'Robie', state: { state: 'requires_action' } } },
@@ -274,7 +296,7 @@ describe('ThreadView', () => {
   it('renames the thread through the Host, and says why it couldn\'t', async () => {
     const user = userEvent.setup();
     const handlers = actions();
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
     render(<ThreadView controller={controller(thread, handlers)} thread={thread} />);
     await user.click(screen.getByRole('button', { name: 'Thread actions' }));
     await user.click(await screen.findByRole('menuitem', { name: 'Rename thread…' }));
@@ -296,7 +318,7 @@ describe('ThreadView', () => {
   it('has no header of its own in a Block, whose rail asks it for its status, a rename or its deletion', async () => {
     const user = userEvent.setup();
     const handlers = actions();
-    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), canSteer: true, queued: [], mcpServers: [] };
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [], mcpServers: [] };
     const opened = vi.fn();
     const deleted = vi.fn();
     const shown = controller(thread, handlers);

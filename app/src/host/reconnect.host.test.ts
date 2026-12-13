@@ -107,6 +107,7 @@ describe.skipIf(!devHostAvailable())('reconnecting through a dev Dispatcher', ()
   const attached = async (ms?: number) => {
     await connected(ms);
     const { key } = thread();
+    await waitFor(() => model().thread?.key === key && thread().attached, 'this client to be attached again', ms);
     await waitFor(() => model().threads.find((listed) => listed.key === key)?.state === 'open', 'the thread to be open again', ms);
   };
 

@@ -140,6 +140,9 @@ moves typing to its composer. You can leave an unsent draft in another Block.
 - **Return** sends, **Shift-Return** starts a new line. While a turn is running, **Steer**
   sends a correction into that turn when supported. **Queue** or **⌘Return** saves the
   message for after the turn. When only queueing is available the main action says Queue.
+- During a reconnect you can keep typing. **Draft only** means this device is waiting for
+  the thread, even if another client already has it open. When sending becomes available,
+  press Return to send. An offline draft never sends by itself.
 - Type `@` to look up paths when the Host supports it. Attach a text file or image with
   the picker, or drop files onto the composer. Paste an image directly when the agent
   accepts images. Check the attachment chips before sending.

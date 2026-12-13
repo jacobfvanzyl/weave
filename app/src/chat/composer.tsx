@@ -337,6 +337,7 @@ export function Composer({
   files,
   model,
   actions,
+  attached = true,
   queued,
   queuePaused,
   canSteer,
@@ -352,6 +353,8 @@ export function Composer({
   files?: ComposerFiles;
   model: AcpTranscript;
   actions: ChatPaneActions;
+  /** While the Host reconnects a thread, keep its draft editable and local. */
+  attached?: boolean;
   queued: QueuedPrompt[];
   queuePaused: boolean;
   canSteer: boolean;
@@ -457,11 +460,11 @@ export function Composer({
   const suggestions = useComposerSuggestions(model.availableCommands, focused ? files : undefined, text, edit);
   const hints = [files && '@ paths', model.availableCommands.length > 0 && '/ commands'].filter(Boolean);
   const canQueue = running && canSteer && actions.canChooseQueue === true;
-  const disabled = attachments.preparing || attachments.blocked || (!text.trim() && !attachments.ready.length);
+  const disabled = !attached || attachments.preparing || attachments.blocked || (!text.trim() && !attachments.ready.length);
   const submit = async (intent?: 'queue') => {
     if (disabled || (intent && !canQueue) || draftRef.current !== draft) return;
     const prompt = text.trim();
-    const attached = attachments.ready.length ? attachments.ready : undefined;
+    const filesToSend = attachments.ready.length ? attachments.ready : undefined;
     const restore = submitComposerDraft(composerKey, draftRef.current);
     if (
       // A software keyboard goes away once the message is sent, at any width.
@@ -471,8 +474,8 @@ export function Composer({
       textareaRef.current?.blur();
     }
     try {
-      const sending = intent ? actions.send(prompt, attached, intent)
-        : attached ? actions.send(prompt, attached) : actions.send(prompt);
+      const sending = intent ? actions.send(prompt, filesToSend, intent)
+        : filesToSend ? actions.send(prompt, filesToSend) : actions.send(prompt);
       actions.setDraftText?.(composerKey, '');
       await sending;
     } catch {
@@ -489,8 +492,8 @@ export function Composer({
         <QueuedPrompts
           queued={queued}
           paused={queuePaused}
-          onRemove={actions.removeQueued}
-          onResume={actions.resumeQueue ? () => void actions.resumeQueue?.() : undefined}
+          onRemove={attached ? actions.removeQueued : undefined}
+          onResume={attached && actions.resumeQueue ? () => void actions.resumeQueue?.() : undefined}
         />
         {!!draft.unsent?.length && <UnsentMessages messages={draft.unsent} occupied={!!text || !!attachments.items.length}
           preparing={attachments.preparing} restore={(message) => recover(message, true)} discard={(message) => recover(message, false)} />}
@@ -534,6 +537,7 @@ export function Composer({
                   value={text}
                   onPaste={attachments.onPaste}
                   {...suggestions.input}
+                  aria-describedby={[suggestions.input['aria-describedby'], !attached && `${fieldId}-draft-only`].filter(Boolean).join(' ') || undefined}
                   onKeyDown={(event) => {
                     if (canQueue && event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey) {
                       event.preventDefault();
@@ -552,12 +556,14 @@ export function Composer({
             <PromptInputFooter data-slot="composer-controls" className="flex min-h-8 flex-wrap items-end gap-2 gap-y-1 px-2 pb-2">
               <PromptInputTools className="min-w-0 grow basis-20 empty:hidden">
                 <AttachmentPicker images={canAttachImages} documents={canAttachTextFiles} add={attachments.add} />
-                <ConfigControls model={model} actions={actions} />
+                {attached
+                  ? <ConfigControls model={model} actions={actions} />
+                  : <span id={`${fieldId}-draft-only`} className="truncate text-xs text-muted-foreground">Draft only · Waiting for thread</span>}
               </PromptInputTools>
               <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5" data-slot="composer-actions">
                 <ContextUsage usage={model.usage} />
                 {running && (
-                  <Button size="icon-lg" type="button" aria-label="Stop the turn" title="Stop the turn"
+                  <Button size="icon-lg" type="button" disabled={!attached} aria-label="Stop the turn" title="Stop the turn"
                     className="rounded-full pointer-coarse:size-10" onClick={() => void actions.cancelTurn()} variant="secondary">
                     <HugeiconsIcon data-icon="inline-start" data-symbol="stop" icon={StopIcon} strokeWidth={2} />
                   </Button>
@@ -574,7 +580,7 @@ export function Composer({
                   size={running ? 'lg' : 'icon-lg'}
                   type="submit"
                   aria-label={primary}
-                  title={primary}
+                  title={attached ? primary : 'Wait for this thread to connect'}
                   className="rounded-full pointer-coarse:min-h-10 pointer-coarse:min-w-10"
                   disabled={disabled}
                   variant={disabled ? 'secondary' : 'default'}

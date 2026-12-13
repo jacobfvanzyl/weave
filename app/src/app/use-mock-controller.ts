@@ -894,6 +894,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     return summary && {
       key,
       transcript: transcript(key),
+      attached: model.hosts.some((host) => host.id === summary.hostId && host.status === 'connected'),
       canSteer: steers(summary.agentId),
       queued: state.current.queued[key] ?? [],
       canAttachImages: true,

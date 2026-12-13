@@ -261,6 +261,8 @@ export type ScreenTicket = {
 export type OpenThread = {
   key: string;
   transcript: AcpTranscript;
+  /** The Host has opened this thread for this connection, even if other clients were already in it. */
+  attached: boolean;
   /** Whether Send steers the running turn; otherwise it queues. */
   canSteer: boolean;
   queued: QueuedPrompt[];

@@ -513,6 +513,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
                 revealEdit={revealEdit}
                 model={thread.transcript}
                 actions={actions}
+                attached={thread.attached && host?.status === 'connected'}
                 queued={thread.queued}
                 queuePaused={thread.queuePaused}
                 canSteer={thread.canSteer}
