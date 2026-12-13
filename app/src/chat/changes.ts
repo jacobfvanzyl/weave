@@ -51,8 +51,13 @@ export type ChangeRow = ChangeLine | { kind: 'gap'; from: number; count: number 
 /** Bound both the diff work on the UI thread and the number of rows React has to lay out. */
 export function changesOf({ oldText, newText }: Diff) {
   const original = oldText ?? '';
-  if (original.length + newText.length > 400_000) return;
-  const edits = diffLines(original, newText, { maxEditLength: 1500, timeout: 40 });
+  const size = original.length + newText.length;
+  if (size > 400_000) return;
+  // A suspended tab can exhaust a wall-clock timeout on a one-line change.
+  // Small comparisons are already bounded by both text length and line count.
+  const limit = 128;
+  const small = size <= 8192 && original.split('\n', limit).length + newText.split('\n', limit).length <= limit;
+  const edits = small ? diffLines(original, newText) : diffLines(original, newText, { maxEditLength: 1500, timeout: 40 });
   if (!edits || edits.reduce((total, edit) => total + edit.count, 0) > 12_000) return;
   let before = 1;
   let after = 1;

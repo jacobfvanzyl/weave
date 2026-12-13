@@ -29,6 +29,19 @@ describe('reported file edits', () => {
     expect(rows.filter((row) => row.kind !== 'gap' && row.text === 'L10')).toHaveLength(1);
   });
 
+  it('keeps short line changes available if the app is suspended during the comparison', () => {
+    const edit = reportedEdits(createReviewTranscript('review', 0).entries)[1];
+    let now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now += 100);
+    try {
+      expect(changesOf(edit.diff)).toMatchObject({ added: 1, removed: 0 });
+      // More than a thousand tiny lines still need the time limit.
+      expect(changesOf({ path: 'many', oldText: 'a\n'.repeat(600), newText: 'b\n'.repeat(600) })).toBeUndefined();
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it('preserves new, empty, non-ASCII, CRLF and very large files', () => {
     expect(changesOf({ path: 'new', newText: '\n❄️\r\n' })?.lines.map(({ text }) => text)).toEqual(['', '❄️']);
     expect(changesOf({ path: 'new', newText: '' })?.lines).toEqual([]);
