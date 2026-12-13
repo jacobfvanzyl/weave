@@ -21,6 +21,21 @@ pub struct AgentExit {
     pub stderr: Vec<String>,
 }
 
+impl AgentExit {
+    /// Include the same bounded diagnostics when a caller prints a spawn error directly.
+    pub(crate) fn details(&self) -> String {
+        let mut details = String::new();
+        if let Some(status) = &self.status {
+            details = format!(" ({status})");
+        }
+        for line in &self.stderr {
+            details.push('\n');
+            details.push_str(line);
+        }
+        details
+    }
+}
+
 /// The last lines an agent wrote to stderr, shared between the SDK's stderr callback and the
 /// connection.
 #[derive(Clone, Debug, Default)]
@@ -49,7 +64,14 @@ impl StderrTail {
         }
     }
 
-    pub(crate) fn lines(&self) -> Vec<String> {
+    pub(crate) fn exit(&self, error: Option<&Error>) -> AgentExit {
+        AgentExit {
+            status: error.and_then(status_of),
+            stderr: self.lines(),
+        }
+    }
+
+    fn lines(&self) -> Vec<String> {
         let tail = self
             .0
             .lock()
@@ -73,7 +95,7 @@ fn truncate(line: &str, max: usize) -> &str {
 /// The exit status in the error the SDK ends a connection with when the agent's process exits
 /// unsuccessfully: its data is `Process exited with <status>` and, after `: `, its stderr.
 /// `exit status: 127` becomes `exit 127`, and `signal: 9 (SIGKILL)` becomes `signal 9`.
-pub(crate) fn status_of(error: &Error) -> Option<String> {
+fn status_of(error: &Error) -> Option<String> {
     let data = error.data.as_ref()?.as_str()?;
     let status = data.strip_prefix("Process exited with ")?;
     let number = |rest: &str| -> Option<String> {

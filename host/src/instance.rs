@@ -84,15 +84,15 @@ pub fn process_launcher() -> Launcher {
             Box::pin(async move {
                 AgentConnection::spawn_exactly(&spec, traces, options)
                     .await
-                    .map_err(|error| {
-                        errors::agent_did_not_start(&AgentDidNotStart {
-                            agent_id,
-                            error: match error {
-                                SpawnError::Start(error) => Some(crate::updates::describe(&error)),
-                                SpawnError::Exited => None,
-                            },
-                            ..AgentDidNotStart::default()
-                        })
+                    .map_err(|error| match error {
+                        SpawnError::Exited(exit) => did_not_start(&agent_id, exit),
+                        SpawnError::Start(error) => {
+                            errors::agent_did_not_start(&AgentDidNotStart {
+                                agent_id,
+                                error: Some(crate::updates::describe(&error)),
+                                ..AgentDidNotStart::default()
+                            })
+                        }
                     })
             })
         },

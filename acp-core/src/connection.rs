@@ -193,8 +193,19 @@ fn terminal_output_meta() -> Meta {
 pub enum SpawnError {
     #[error("agent failed to start: {0}")]
     Start(Error),
-    #[error("agent exited before the connection was established")]
-    Exited,
+    #[error("agent exited before the connection was established{}", .0.details())]
+    Exited(AgentExit),
+}
+
+/// Once the driver finishes, the disconnect is its last event, even if the agent
+/// sent notifications before the SDK handed us the connection.
+fn disconnect_error(events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Option<Error> {
+    while let Ok(event) = events.try_recv() {
+        if let AgentEvent::Disconnected(error) = event {
+            return error;
+        }
+    }
+    None
 }
 
 /// One ACP v1 connection to an agent. Dereferences to its [`AgentHandle`].
@@ -257,6 +268,12 @@ impl AgentConnection {
         traces: Arc<Traces>,
         options: ClientOptions,
     ) -> Result<(Self, mpsc::UnboundedReceiver<AgentEvent>), SpawnError> {
+        let (agent, stderr) = Self::process_transport(spec, traces);
+        // Its terminals start in the environment it does.
+        Self::connect_with_stderr(agent, options, spec.env.clone(), stderr).await
+    }
+
+    fn process_transport(spec: &AgentSpec, traces: Arc<Traces>) -> (AcpAgent, StderrTail) {
         let stderr = StderrTail::default();
         let tail = stderr.clone();
         let agent = AcpAgent::new(spec.to_config()).with_debug(move |line, direction| {
@@ -266,10 +283,7 @@ impl AgentConnection {
             }
             traces.record(direction, line);
         });
-        // Its terminals start in the environment it does.
-        let (mut connection, events) = Self::connect_in(agent, options, spec.env.clone()).await?;
-        connection.stderr = stderr;
-        Ok((connection, events))
+        (agent, stderr)
     }
 
     /// Connect over any transport, such as an in-process agent in tests.
@@ -286,6 +300,15 @@ impl AgentConnection {
         transport: impl ConnectTo<Client> + 'static,
         options: ClientOptions,
         environment: BTreeMap<String, String>,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<AgentEvent>), SpawnError> {
+        Self::connect_with_stderr(transport, options, environment, StderrTail::default()).await
+    }
+
+    async fn connect_with_stderr(
+        transport: impl ConnectTo<Client> + 'static,
+        options: ClientOptions,
+        environment: BTreeMap<String, String>,
+        stderr: StderrTail,
     ) -> Result<(Self, mpsc::UnboundedReceiver<AgentEvent>), SpawnError> {
         let (events, mut event_rx) = mpsc::unbounded_channel();
         let session_dirs = Arc::new(Mutex::new(HashMap::new()));
@@ -561,15 +584,21 @@ impl AgentConnection {
                     handle: AgentHandle::new(cx, options, events, session_dirs, providers),
                     shutdown,
                     driver,
-                    stderr: StderrTail::default(),
+                    stderr,
                 },
                 event_rx,
             )),
-            // The connection never ran, so the only event is the reason it failed.
-            Err(_) => match event_rx.recv().await {
-                Some(AgentEvent::Disconnected(Some(error))) => Err(SpawnError::Start(error)),
-                _ => Err(SpawnError::Exited),
-            },
+            // The SDK's process driver can finish before connect_with runs its
+            // foreground. Report that exit just like one during initialize.
+            Err(_) => {
+                let _ = driver.await;
+                let error = disconnect_error(&mut event_rx);
+                let exit = stderr.exit(error.as_ref());
+                match error {
+                    Some(error) if exit.status.is_none() => Err(SpawnError::Start(error)),
+                    _ => Err(SpawnError::Exited(exit)),
+                }
+            }
         }
     }
 
@@ -590,15 +619,59 @@ impl AgentConnection {
     pub async fn exited(self, events: &mut mpsc::UnboundedReceiver<AgentEvent>) -> AgentExit {
         let stderr = self.stderr.clone();
         self.shutdown().await;
-        let mut status = None;
-        while let Ok(event) = events.try_recv() {
-            if let AgentEvent::Disconnected(Some(error)) = event {
-                status = crate::exit::status_of(&error);
-            }
+        stderr.exit(disconnect_error(events).as_ref())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use agent_client_protocol::Channel;
+
+    use super::*;
+
+    struct AlreadyExited(Error);
+
+    impl ConnectTo<Client> for AlreadyExited {
+        async fn connect_to(self, _client: impl ConnectTo<Agent>) -> Result<(), Error> {
+            Err(self.0)
         }
-        AgentExit {
-            status,
-            stderr: stderr.lines(),
-        }
+    }
+
+    #[tokio::test]
+    async fn an_exit_before_the_connection_runs_keeps_the_process_diagnostics() {
+        // Finish a real SDK process driver first. Its error is then ready on the first
+        // poll, before connect_with can hand the connection to the caller.
+        let spec = AgentSpec::new(
+            "/bin/sh",
+            ["-c", "echo starting >&2; echo gone >&2; exit 127"],
+        );
+        let (agent, stderr) = AgentConnection::process_transport(&spec, Arc::default());
+        let (channel, _peer) = Channel::duplex();
+        let error = ConnectTo::<Client>::connect_to(agent, channel)
+            .await
+            .expect_err("the process failed");
+        let result = AgentConnection::connect_with_stderr(
+            AlreadyExited(error),
+            ClientOptions::default(),
+            BTreeMap::new(),
+            stderr,
+        )
+        .await;
+        let Err(error) = result else {
+            panic!("the driver should have exited before connection");
+        };
+        assert!(error.to_string().ends_with("(exit 127)\nstarting\ngone"));
+        let SpawnError::Exited(exit) = error else {
+            panic!("the agent ran: {error:?}");
+        };
+        assert_eq!(exit.status.as_deref(), Some("exit 127"));
+        assert_eq!(exit.stderr, ["starting", "gone"]);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_cannot_be_started_is_still_a_launch_error() {
+        let spec = AgentSpec::new("/dev/null/no-such-agent", ["--acp"]);
+        let result = AgentConnection::spawn(&spec, None, ClientOptions::default()).await;
+        assert!(matches!(result, Err(SpawnError::Start(_))));
     }
 }
