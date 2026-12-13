@@ -138,8 +138,12 @@ _Avoid_: workspace, memory store, Bot directory
 A one-off schedule a Bot asks for through the Dispatcher's tools, which prompts the Bot's own thread at the time it gave.
 _Avoid_: reminder, timer, alarm, heartbeat
 
+**Inbox**:
+The person's shared list of things in weave that need their attention, kept by the Dispatcher. Seeing a request in the inbox and answering it are separate.
+_Avoid_: push queue, activity log
+
 **Edge**:
-The thin service on the internet that holds webhook deliveries for the Dispatcher and sends its pushes, which the Dispatcher dials out to.
+The optional service on the internet that holds public webhook deliveries until the Dispatcher connects to collect them.
 _Avoid_: relay, gateway, proxy, cloud
 
 ### Projects, Sessions and Blocks

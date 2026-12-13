@@ -1451,8 +1451,8 @@ another's it said what to run there. The Bot's Host makes it now, wherever the C
 
 ## Later
 
-- Webhooks (WVE-146) make deliveries as schedules do; the edge (WVE-117) holds webhook
-  deliveries and pushes for it.
+- Webhooks (WVE-146) make deliveries as schedules do. The Edge (WVE-117) holds public
+  webhook deliveries. The Dispatcher sends its pushes directly (WVE-177, ADR 0043).
 - More of the Dispatcher's own tools, declared with `service/declareTools` (WVE-171) beside a
   Bot's: schedules of other agents' own (WVE-173).
 - Choosing the Host a piece of work runs on, which a delivery's Host can become a rule for, and
