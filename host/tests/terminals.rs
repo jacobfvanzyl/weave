@@ -200,6 +200,34 @@ async fn a_host_without_an_owner_has_no_terminals() {
     assert!(refused.is_err_and(|error| errors::is(&error, errors::TERMINAL_UNAVAILABLE)));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_watch_cannot_miss_a_terminal_another_device_starts() {
+    let dir = home();
+    let repo = repository(dir.path());
+    let daemon = daemon(dir.path(), Some(Arc::new(FakeOwner::default())));
+    let other = client(&daemon).await;
+    for _ in 0..12 {
+        let mut viewer = client(&daemon).await;
+        let (snapshot, terminal) = tokio::join!(
+            viewer.connection.send(WatchTerminalsRequest {
+                directory: repo.join("app"),
+            }),
+            other.new_terminal(&repo),
+        );
+        let snapshot = snapshot.expect("terminals/watch");
+        if !snapshot.terminals.iter().any(|t| t.id == terminal.id) {
+            loop {
+                if let HostEvent::TerminalUpdated(change) = viewer.next_event().await
+                    && change.terminal.id == terminal.id
+                {
+                    break;
+                }
+            }
+        }
+        viewer.connection.shutdown().await;
+    }
+}
+
 #[tokio::test]
 async fn terminals_through_the_host_with_an_owner_that_isnt_a_holder() {
     let dir = home();

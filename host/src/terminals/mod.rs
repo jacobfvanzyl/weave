@@ -110,6 +110,19 @@ struct State {
     watchers: BTreeMap<u64, Watcher>,
 }
 
+impl State {
+    fn list(&self, scope: &Path) -> Vec<Terminal> {
+        let mut terminals: Vec<Terminal> = self
+            .entries
+            .values()
+            .filter(|entry| entry.terminal.scope == scope)
+            .map(|entry| entry.terminal.clone())
+            .collect();
+        terminals.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
+        terminals
+    }
+}
+
 struct Entry {
     terminal: Terminal,
     control: Control,
@@ -156,15 +169,7 @@ impl Terminals {
 
     /// A scope's terminals, oldest first.
     pub(crate) fn list(&self, scope: &Path) -> Vec<Terminal> {
-        let state = lock(&self.state);
-        let mut terminals: Vec<Terminal> = state
-            .entries
-            .values()
-            .filter(|entry| entry.terminal.scope == scope)
-            .map(|entry| entry.terminal.clone())
-            .collect();
-        terminals.sort_by(|a, b| (a.started_at, &a.id).cmp(&(b.started_at, &b.id)));
-        terminals
+        lock(&self.state).list(scope)
     }
 
     /// `terminals/watch`: `respond` with the scope's terminals, then tell `client` of every change
@@ -176,9 +181,11 @@ impl Terminals {
         scope: &Path,
         respond: impl FnOnce(Vec<Terminal>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let terminals = self.list(scope);
+        // Hold one guard from reading the entries through subscribing. A
+        // terminal created by another device must appear in the snapshot
+        // or reach the new watcher as an update.
         let mut state = lock(&self.state);
-        respond(terminals)?;
+        respond(state.list(scope))?;
         state
             .watchers
             .entry(client)
