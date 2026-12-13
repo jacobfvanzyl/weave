@@ -88,6 +88,19 @@ pub fn unreachable(error: impl Into<anyhow::Error>) -> anyhow::Error {
     fail(Status::Unreachable, error)
 }
 
+/// A Host request can lose its connection before the reply, even if another
+/// client already sees the turn running. Only the local transport knows
+/// that it closed. A remote rejection remains a normal request error.
+pub fn host_request(error: agent_client_protocol::Error) -> anyhow::Error {
+    if agent_client_protocol::is_incoming_transport_closed(&error)
+        || agent_client_protocol::is_connection_terminated(&error)
+    {
+        unreachable(error)
+    } else {
+        error.into()
+    }
+}
+
 /// An error and the status it exits with. Its message and causes are the error's own.
 #[derive(Debug)]
 struct Failed {
@@ -126,6 +139,38 @@ mod tests {
             format!("{lost:#}"),
             "reading the thread: lost the weave Host"
         );
+    }
+
+    #[tokio::test]
+    async fn losing_the_host_before_a_request_is_answered_is_unreachable() {
+        use agent_client_protocol::Builder;
+        use agent_client_protocol::Channel;
+        use agent_client_protocol::ConnectionTo;
+        use futures::StreamExt;
+        use weave_host_protocol::Host;
+        use weave_host_protocol::HostClient;
+        use weave_host_protocol::threads::WatchThreadsRequest;
+
+        let (client, mut host) = Channel::duplex();
+        let gone = async move {
+            host.rx.next().await.expect("request");
+            drop(host);
+        };
+        let request =
+            Builder::new(HostClient).connect_with(client, async |cx: ConnectionTo<Host>| {
+                cx.send_request(WatchThreadsRequest::default())
+                    .block_task()
+                    .await?;
+                Ok(())
+            });
+        let (reply, ()) = tokio::join!(request, gone);
+        let error = host_request(reply.expect_err("lost the Host"));
+        assert_eq!(Status::of_error(&error), Status::Unreachable);
+
+        // Agent errors forwarded by a responsive Host can have the same data.
+        let rejected = agent_client_protocol::Error::internal_error()
+            .data(serde_json::json!({ "reason": "incoming_transport_closed" }));
+        assert_eq!(Status::of_error(&host_request(rejected)), Status::Error);
     }
 
     #[test]

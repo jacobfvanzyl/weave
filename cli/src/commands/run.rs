@@ -178,7 +178,7 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
                 Err(error) => {
                     connection.shutdown().await;
                     host.finish().await;
-                    return Err(error).context("finding the last thread here");
+                    return Err(exit::host_request(error)).context("finding the last thread here");
                 }
             }
         }
@@ -211,7 +211,7 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
         Err(error) => {
             connection.shutdown().await;
             host.finish().await;
-            return Err(error).context("starting the run");
+            return Err(exit::host_request(error)).context("starting the run");
         }
     };
     let thread_id = response.thread_id.clone();
@@ -278,7 +278,7 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
                 Err(error) => {
                     connection.shutdown().await;
                     host.finish().await;
-                    return Err(error).context("following the thread");
+                    return Err(exit::host_request(error)).context("following the thread");
                 }
             }
         }
