@@ -33,6 +33,8 @@ use weave_host_client::HostHandle;
 use weave_host_protocol::dispatcher::Reachability;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::ClientCapabilities;
+use weave_host_protocol::pending::WATCH_PENDING_FEATURE;
+use weave_host_protocol::pending::WatchPendingRequest;
 use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::threads::Activity;
 use weave_host_protocol::threads::GetThreadRequest;
@@ -95,6 +97,7 @@ pub(crate) struct Seen {
     pub(crate) handle: Option<HostHandle>,
     /// Whether the Host accepted `threads/watch` and will report activity in order.
     pub(crate) watching_threads: bool,
+    pub(crate) watching_pending: bool,
     pub(crate) threads: HashMap<ThreadId, ThreadListing>,
 }
 
@@ -107,6 +110,7 @@ impl Default for Seen {
             connected_at: None,
             handle: None,
             watching_threads: false,
+            watching_pending: false,
             threads: HashMap::new(),
         }
     }
@@ -194,6 +198,10 @@ impl Link {
         lock(&self.seen).connected
     }
 
+    pub(crate) fn watching_pending(&self) -> bool {
+        lock(&self.seen).watching_pending
+    }
+
     pub(crate) fn listing(&self, thread_id: &ThreadId) -> Option<ThreadListing> {
         lock(&self.seen).threads.get(thread_id).cloned()
     }
@@ -279,6 +287,39 @@ async fn take(
     let _ = done.send(());
 }
 
+/// Only the current link may change the inbox. A replaced link can still have events queued.
+/// Serialize the short database write with link replacement, then release the links before
+/// notifying clients. A failed write needs a new snapshot, never a partially live watch.
+fn update_inbox(
+    shared: &Shared,
+    host: &StoredHost,
+    seen: &Mutex<Seen>,
+    apply: impl FnOnce() -> Result<bool, String>,
+) -> bool {
+    let result = {
+        let links = lock(&shared.links);
+        if !links
+            .get(&host.host_id)
+            .is_some_and(|link| std::ptr::eq(link.seen.as_ref(), seen))
+        {
+            return false;
+        }
+        apply()
+    };
+    match result {
+        Ok(changed) => {
+            if changed {
+                shared.inbox_watchers.changed();
+            }
+            true
+        }
+        Err(why) => {
+            tracing::warn!(host = %host.host_id, %why, "saving outstanding requests failed, reconnecting");
+            false
+        }
+    }
+}
+
 /// Watch the Host's threads and send it its work while the connection lasts.
 #[allow(clippy::too_many_arguments)]
 async fn follow(
@@ -337,6 +378,32 @@ async fn follow(
             tracing::warn!(host = %host.host_id, %error, "watching a Host's threads failed")
         }
     }
+    if handle
+        .hello()
+        .features
+        .iter()
+        .any(|feature| feature == WATCH_PENDING_FEATURE)
+    {
+        let watching = match connection.send(WatchPendingRequest {}).await {
+            Ok(snapshot) => update_inbox(shared, host, seen, || {
+                shared.store.inbox_snapshot(
+                    &host.host_id,
+                    &snapshot.requests,
+                    shared.config.clock.now(),
+                )?;
+                lock(seen).watching_pending = true;
+                // An empty snapshot can retire items answered while disconnected.
+                Ok(true)
+            }),
+            Err(error) => {
+                tracing::warn!(host = %host.host_id, %error, "watching human requests failed, reconnecting");
+                false
+            }
+        };
+        if !watching {
+            return disconnect(shared, seen, connection, closer, None).await;
+        }
+    }
     // What the Host is to hold of the person's credentials (ADR 0036), if they're unlocked.
     shared.sync_credentials_to(&host.host_id, &handle).await;
     // Sync the person's dotfiles in the background so a cold transfer never blocks watch/carry
@@ -377,6 +444,13 @@ async fn follow(
                     }
                     shared.bots_changed();
                 }
+                Some(HostEvent::PendingChanged(change)) if lock(seen).watching_pending => {
+                    if !update_inbox(shared, host, seen, || {
+                        shared.store.inbox_change(&host.host_id, &change, shared.config.clock.now())
+                    }) {
+                        break None;
+                    }
+                }
                 Some(HostEvent::HostCall(call)) => {
                     tokio::spawn(calls::answer(Arc::clone(shared), host.clone(), handle.clone(), *call));
                 }
@@ -405,15 +479,29 @@ async fn follow(
             () = stop.cancelled() => break Some(Ended::Stopped),
         }
     };
-    connection.shutdown().await;
+    disconnect(shared, seen, connection, closer, ended).await
+}
+
+/// A Host can leave during the initial watch as well as while we follow it. In either
+/// case preserve its close code so an explicit departure survives a Dispatcher restart.
+async fn disconnect(
+    shared: &Shared,
+    seen: &Mutex<Seen>,
+    connection: HostConnection,
+    closer: &websocket::Link,
+    ended: Option<Ended>,
+) -> Ended {
     {
         let mut seen = lock(seen);
         seen.connected = false;
         seen.handle = None;
         seen.watching_threads = false;
+        seen.watching_pending = false;
         seen.threads.clear();
     }
+    shared.inbox_watchers.changed();
     shared.bots_changed();
+    connection.shutdown().await;
     match ended {
         Some(ended) => ended,
         None if closer.peer_closed() == Some(CLOSE_REVOKED) => Ended::Revoked,

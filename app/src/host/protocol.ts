@@ -9641,6 +9641,81 @@ export interface NewBotThreadRequest {
   bot: string;
 }
 /**
+ * `inbox/list`: all outstanding requests, unseen and seen.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListInboxRequest".
+ */
+export interface ListInboxRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListInboxResponse".
+ */
+export interface ListInboxResponse {
+  items: InboxItem[];
+}
+/**
+ * A request that needs the person. Check the same pending ID on the Host before answering.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "InboxItem".
+ */
+export interface InboxItem {
+  id: string;
+  hostId: string;
+  request: PendingSummary;
+  /**
+   * The Dispatcher has a current watch on this Host. A disconnected Host can still have work.
+   */
+  live: boolean;
+  seenAt?: number | null;
+  resolvedAt?: number | null;
+  /**
+   * Absent when the request went away while disconnected and the outcome is unknown.
+   */
+  resolution?: Resolution | null;
+}
+/**
+ * `inbox/get`: resolve an opaque reference, including a recently closed item.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "GetInboxItemRequest".
+ */
+export interface GetInboxItemRequest {
+  id: string;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "InboxItemResponse".
+ */
+export interface InboxItemResponse {
+  /**
+   * Absent for an unknown or forgotten ID.
+   */
+  item?: InboxItem | null;
+}
+/**
+ * `inbox/markSeen`: the person saw this particular request in the foreground.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "MarkInboxSeenRequest".
+ */
+export interface MarkInboxSeenRequest {
+  id: string;
+}
+/**
+ * `inbox/watch`: list now and invalidate on changes until unwatch or disconnect.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "WatchInboxRequest".
+ */
+export interface WatchInboxRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "UnwatchInboxRequest".
+ */
+export interface UnwatchInboxRequest {}
+/**
  * `bots/watch`: the Bots, as `bots/list` gives them; then a [`BotUpdatedNotification`]
  * whenever one is added or anything `bots/list` gives of it changes, and a
  * [`BotRemovedNotification`] when one is removed, until the connection ends or the client
@@ -10142,6 +10217,13 @@ export interface DevicePairedNotification {
   device: Device;
 }
 /**
+ * `inbox/changed`: refresh with inbox/list. Several changes can share one refresh.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "InboxChangedNotification".
+ */
+export interface InboxChangedNotification {}
+/**
  * `bots/updated`, to clients watching the Bots: one was added, or changed, as it lists now.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10504,6 +10586,7 @@ export const HOST_PROTOCOL = {
       "botsWatch": "bots_watch",
       "botsAvatar": "bots_avatar",
       "botsRead": "bots_read",
+      "inbox": "inbox",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
       "carryScreens": "carry_screens"
@@ -10771,6 +10854,11 @@ export interface DispatcherRequests {
   "bots/remove": { params: RemoveBotRequest; result: Empty };
   "bots/send": { params: SendToBotRequest; result: SentToBot };
   "bots/newThread": { params: NewBotThreadRequest; result: BotResponse };
+  "inbox/list": { params: ListInboxRequest; result: ListInboxResponse };
+  "inbox/get": { params: GetInboxItemRequest; result: InboxItemResponse };
+  "inbox/markSeen": { params: MarkInboxSeenRequest; result: InboxItemResponse };
+  "inbox/watch": { params: WatchInboxRequest; result: ListInboxResponse };
+  "inbox/unwatch": { params: UnwatchInboxRequest; result: Empty };
   "bots/watch": { params: WatchBotsRequest; result: ListBotsResponse };
   "bots/unwatch": { params: UnwatchBotsRequest; result: Empty };
   "bots/markRead": { params: MarkBotReadRequest; result: BotResponse };
@@ -10797,6 +10885,7 @@ export interface DispatcherRequests {
 /** What each notification the Dispatcher sends carries. */
 export interface DispatcherNotifications {
   "devices/paired": DevicePairedNotification;
+  "inbox/changed": InboxChangedNotification;
   "bots/updated": BotUpdatedNotification;
   "bots/removed": BotRemovedNotification;
   "projects/cloneProgress": ProjectCloneProgressNotification;

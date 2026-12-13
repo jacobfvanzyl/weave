@@ -230,6 +230,11 @@ fn schema() -> Value {
         "bots/remove" => dispatcher::RemoveBotRequest,
         "bots/send" => dispatcher::SendToBotRequest,
         "bots/newThread" => dispatcher::NewBotThreadRequest,
+        "inbox/list" => dispatcher::ListInboxRequest,
+        "inbox/get" => dispatcher::GetInboxItemRequest,
+        "inbox/markSeen" => dispatcher::MarkInboxSeenRequest,
+        "inbox/watch" => dispatcher::WatchInboxRequest,
+        "inbox/unwatch" => dispatcher::UnwatchInboxRequest,
         "bots/watch" => dispatcher::WatchBotsRequest,
         "bots/unwatch" => dispatcher::UnwatchBotsRequest,
         "bots/markRead" => dispatcher::MarkBotReadRequest,
@@ -254,6 +259,7 @@ fn schema() -> Value {
     };
     let dispatcher_notifications = notifications! { generator, inlined;
         "devices/paired" => devices::DevicePairedNotification,
+        "inbox/changed" => dispatcher::InboxChangedNotification,
         "bots/updated" => dispatcher::BotUpdatedNotification,
         "bots/removed" => dispatcher::BotRemovedNotification,
         "projects/cloneProgress" => dispatcher::ProjectCloneProgressNotification,
@@ -321,6 +327,7 @@ fn schema() -> Value {
                     "botsWatch": dispatcher::BOTS_WATCH_FEATURE,
                     "botsAvatar": dispatcher::BOTS_AVATAR_FEATURE,
                     "botsRead": dispatcher::BOTS_READ_FEATURE,
+                    "inbox": dispatcher::INBOX_FEATURE,
                     "credentials": dispatcher::CREDENTIALS_FEATURE,
                     "dotfiles": dispatcher::DOTFILES_FEATURE,
                     "carryScreens": dispatcher::CARRY_SCREENS_FEATURE,

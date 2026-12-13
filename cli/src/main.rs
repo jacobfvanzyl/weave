@@ -140,6 +140,8 @@ enum Command {
     /// your Hosts, working there in one thread at a time. List them, add, show, change or
     /// remove one, send one a prompt, or start its new thread.
     Bots(commands::bots::BotsArgs),
+    /// List requests waiting for you across your Hosts, without marking them seen.
+    Inbox(commands::inbox::InboxArgs),
     /// Pair one of your devices, or another computer, with the Dispatcher, through which it
     /// reaches your Hosts. Run it where the Dispatcher runs.
     Pair(devices::PairArgs),
@@ -233,6 +235,7 @@ async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
             logged(commands::dotfiles::LOG, commands::dotfiles::command(args)).await
         }
         Command::Bots(args) => logged(commands::bots::LOG, commands::bots::command(args)).await,
+        Command::Inbox(args) => logged(commands::inbox::LOG, commands::inbox::command(args)).await,
         Command::Pair(args) => logged(devices::LOG, devices::pair(args)).await,
         Command::Devices(args) => logged(devices::LOG, devices::command(args)).await,
         Command::Terminals(args) => logged(terminals::LOG, terminals::command(args)).await,
@@ -607,6 +610,8 @@ mod tests {
             "weave", "agents", "login", "--agent", "claude", "--trace", "t.jsonl"
         ]));
         assert!(!parses(&["weave", "agents", "login", "--cwd", "/tmp"]));
+        assert!(parses(&["weave", "inbox", "--json"]));
+        assert!(parses(&["weave", "inbox", "list", "--json"]));
         // What a command lists by default, it lists by name too.
         for noun in [
             "threads",
@@ -616,6 +621,7 @@ mod tests {
             "devices",
             "projects",
             "bots",
+            "inbox",
             "credentials",
         ] {
             assert!(parses(&["weave", noun]), "{noun}");

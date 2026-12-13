@@ -342,10 +342,15 @@ impl Shared {
     /// Take up `arrival`, `host`'s connection, in place of any it had before.
     fn arrived(self: &Arc<Self>, host: StoredHost, arrival: Arrival, done: oneshot::Sender<()>) {
         let host_id = host.host_id.clone();
-        let link = Link::start(Arc::clone(self), host, arrival, done);
-        let old = lock(&self.links).insert(host_id, link);
+        // Publish the link before its task can apply a pending snapshot.
+        let old = {
+            let mut links = lock(&self.links);
+            let link = Link::start(Arc::clone(self), host, arrival, done);
+            links.insert(host_id, link)
+        };
         if let Some(old) = old {
             old.stop();
+            self.inbox_watchers.changed();
         }
         // Its name may have changed as it joined again.
         self.bots_changed();

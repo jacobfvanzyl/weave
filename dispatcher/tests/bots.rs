@@ -62,9 +62,14 @@ use weave_host_protocol::dispatcher::DISPATCHER_SUBPROTOCOL;
 use weave_host_protocol::dispatcher::DispatcherAddress;
 use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
 use weave_host_protocol::dispatcher::GetBotRequest;
+use weave_host_protocol::dispatcher::GetInboxItemRequest;
+use weave_host_protocol::dispatcher::INBOX_FEATURE;
+use weave_host_protocol::dispatcher::InboxItem;
 use weave_host_protocol::dispatcher::ListBotsRequest;
+use weave_host_protocol::dispatcher::ListInboxRequest;
 use weave_host_protocol::dispatcher::ListSchedulesRequest;
 use weave_host_protocol::dispatcher::MarkBotReadRequest;
+use weave_host_protocol::dispatcher::MarkInboxSeenRequest;
 use weave_host_protocol::dispatcher::Missed;
 use weave_host_protocol::dispatcher::NewBotThreadRequest;
 use weave_host_protocol::dispatcher::Occurrence;
@@ -77,6 +82,7 @@ use weave_host_protocol::dispatcher::SentToBot;
 use weave_host_protocol::dispatcher::UnwatchBotsRequest;
 use weave_host_protocol::dispatcher::UpdateBotRequest;
 use weave_host_protocol::dispatcher::WatchBotsRequest;
+use weave_host_protocol::dispatcher::WatchInboxRequest;
 use weave_host_protocol::errors;
 use weave_host_protocol::events::ThreadEvent;
 use weave_host_protocol::hello::ClientCapabilities;
@@ -3373,4 +3379,137 @@ async fn bot_last_message_and_synced_read_state() {
 
     setup.studio.relay.resume();
     setup.dispatcher.stop().await;
+}
+
+/// Wait for an invalidation, then refresh, as a device watching the inbox does.
+async fn inbox_until(
+    client: &mut DispatcherConnection,
+    wanted: impl Fn(&[InboxItem]) -> bool,
+) -> Vec<InboxItem> {
+    tokio::time::timeout(WAIT, async {
+        loop {
+            client.inbox_changed().await.expect("inbox still connected");
+            let items = client.send(ListInboxRequest {}).await.expect("list").items;
+            if wanted(&items) {
+                return items;
+            }
+        }
+    })
+    .await
+    .expect("inbox change in time")
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn inbox_follows_each_request_across_devices_and_restarts() {
+    let mut setup = Setup::new("2026-11-04T08:00:00Z").await;
+    setup.odin().await;
+    let mut mac = ask(setup.dir.path()).await;
+    let phone = ask(setup.dir.path()).await;
+    assert!(mac.hello().offers(INBOX_FEATURE));
+    assert!(
+        mac.send(WatchInboxRequest {})
+            .await
+            .expect("watch")
+            .items
+            .is_empty()
+    );
+    let target = setup.studio.home().join("odin").join("private.txt");
+    setup
+        .send(&format!("write {} private-data", target.display()))
+        .await;
+    let first = inbox_until(&mut mac, |items| items.len() == 1 && items[0].live)
+        .await
+        .remove(0);
+    assert_eq!(first.host_id, setup.host_id);
+    assert_eq!(first.seen_at, None);
+    assert_eq!(first.resolved_at, None);
+    assert!(
+        !serde_json::to_string(&first)
+            .expect("wire")
+            .contains("private")
+    );
+    let get = GetInboxItemRequest {
+        id: first.id.clone(),
+    };
+    let mark = MarkInboxSeenRequest {
+        id: first.id.clone(),
+    };
+    let seen = phone
+        .send(mark.clone())
+        .await
+        .expect("seen")
+        .item
+        .expect("item");
+    assert_eq!(seen.seen_at, Some(setup.clock.now()));
+    let on_mac = inbox_until(&mut mac, |items| {
+        items.first().is_some_and(|i| i.seen_at.is_some())
+    })
+    .await;
+    assert_eq!(on_mac.as_slice(), std::slice::from_ref(&seen));
+    assert_eq!(
+        mac.send(mark).await.expect("repeat").item,
+        Some(seen.clone())
+    );
+    mac.shutdown().await;
+    phone.shutdown().await;
+
+    // Its Host stays up. After restarting the Dispatcher the original request is still
+    // pending, seen, with the same reference even after a fresh snapshot.
+    setup.restart().await;
+    let mut mac = ask(setup.dir.path()).await;
+    let mut restored = mac
+        .send(WatchInboxRequest {})
+        .await
+        .expect("watch again")
+        .items;
+    if !restored.first().is_some_and(|i| i.live) {
+        restored = inbox_until(&mut mac, |items| items.first().is_some_and(|i| i.live)).await;
+    }
+    assert_eq!(restored, [seen]);
+    allow(&setup.studio, &first.request.thread_id).await;
+    inbox_until(&mut mac, <[InboxItem]>::is_empty).await;
+    let done = mac.send(get).await.expect("lookup").item.expect("closed");
+    assert_eq!(
+        done.resolution,
+        Some(weave_host_protocol::pending::Resolution::Answered)
+    );
+    assert!(done.resolved_at.is_some());
+
+    setup.odin_until(|bot| bot.state == BotState::Idle).await;
+    setup
+        .send(&format!("write {} more", target.display()))
+        .await;
+    let second = inbox_until(&mut mac, |items| items.len() == 1)
+        .await
+        .remove(0);
+    assert_ne!(second.id, first.id);
+    assert_ne!(second.request.pending_id, first.request.pending_id);
+    assert_eq!(second.seen_at, None);
+
+    // A dropped connection cannot resolve a question. Once reconnected, even an empty
+    // snapshot must wake watchers. The answer given offline is unknown to the Dispatcher.
+    setup.studio.relay.cut();
+    let offline = inbox_until(&mut mac, |items| items.len() == 1 && !items[0].live).await;
+    assert_eq!(offline[0].id, second.id);
+    assert_eq!(offline[0].resolved_at, None);
+    allow(&setup.studio, &second.request.thread_id).await;
+    setup.studio.relay.resume();
+    inbox_until(&mut mac, <[InboxItem]>::is_empty).await;
+    let get = GetInboxItemRequest { id: second.id };
+    let gone = mac
+        .send(get.clone())
+        .await
+        .expect("lookup")
+        .item
+        .expect("closed");
+    assert!(gone.resolved_at.is_some());
+    assert_eq!(gone.resolution, None);
+    setup
+        .dispatcher
+        .remove_host(&setup.host_id)
+        .await
+        .expect("remove");
+    assert!(mac.send(get).await.expect("forgot").item.is_none());
+    mac.shutdown().await;
+    setup.stop().await;
 }

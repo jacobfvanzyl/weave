@@ -75,8 +75,10 @@ use weave_host_protocol::dispatcher::DispatcherHelloRequest;
 use weave_host_protocol::dispatcher::DispatcherStatusRequest;
 use weave_host_protocol::dispatcher::DotfilesStatusRequest;
 use weave_host_protocol::dispatcher::GetBotRequest;
+use weave_host_protocol::dispatcher::GetInboxItemRequest;
 use weave_host_protocol::dispatcher::GetMachineSettingsRequest;
 use weave_host_protocol::dispatcher::GetProjectRequest;
+use weave_host_protocol::dispatcher::INBOX_FEATURE;
 use weave_host_protocol::dispatcher::LaunchMachineRequest;
 use weave_host_protocol::dispatcher::ListBotsRequest;
 use weave_host_protocol::dispatcher::ListBotsResponse;
@@ -84,6 +86,7 @@ use weave_host_protocol::dispatcher::ListCredentialsRequest;
 use weave_host_protocol::dispatcher::ListCredentialsResponse;
 use weave_host_protocol::dispatcher::ListHostsRequest;
 use weave_host_protocol::dispatcher::ListHostsResponse;
+use weave_host_protocol::dispatcher::ListInboxRequest;
 use weave_host_protocol::dispatcher::ListMachinesRequest;
 use weave_host_protocol::dispatcher::ListMachinesResponse;
 use weave_host_protocol::dispatcher::ListOccurrencesRequest;
@@ -96,6 +99,7 @@ use weave_host_protocol::dispatcher::LockCredentialsRequest;
 use weave_host_protocol::dispatcher::MACHINES_FEATURE;
 use weave_host_protocol::dispatcher::MachineSettingsResponse;
 use weave_host_protocol::dispatcher::MarkBotReadRequest;
+use weave_host_protocol::dispatcher::MarkInboxSeenRequest;
 use weave_host_protocol::dispatcher::NewBotThreadRequest;
 use weave_host_protocol::dispatcher::OccurrenceResponse;
 use weave_host_protocol::dispatcher::OfferHostRequest;
@@ -121,11 +125,13 @@ use weave_host_protocol::dispatcher::SetDotfilesRequest;
 use weave_host_protocol::dispatcher::SyncDotfilesRequest;
 use weave_host_protocol::dispatcher::UnlockCredentialsRequest;
 use weave_host_protocol::dispatcher::UnwatchBotsRequest;
+use weave_host_protocol::dispatcher::UnwatchInboxRequest;
 use weave_host_protocol::dispatcher::UpdateBotRequest;
 use weave_host_protocol::dispatcher::UpdateMachineRequest;
 use weave_host_protocol::dispatcher::UpdateMachineSettingsRequest;
 use weave_host_protocol::dispatcher::UpdateProjectRequest;
 use weave_host_protocol::dispatcher::WatchBotsRequest;
+use weave_host_protocol::dispatcher::WatchInboxRequest;
 use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
@@ -254,6 +260,7 @@ pub(crate) fn features() -> Vec<String> {
         BOTS_WATCH_FEATURE.to_owned(),
         BOTS_AVATAR_FEATURE.to_owned(),
         BOTS_READ_FEATURE.to_owned(),
+        INBOX_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),
@@ -674,6 +681,7 @@ async fn answer(
     });
     let result = handlers(&connection, transport).await;
     shared.unwatch_bots(connection.id);
+    shared.inbox_watchers.remove(connection.id);
     if let Some(device) = lock(&connection.device).take() {
         shared.devices.disconnected(&device.id, connection.id);
     }
@@ -695,6 +703,8 @@ async fn handlers(
     let on_revoke = Arc::clone(connection);
     let on_offer_host = Arc::clone(connection);
     let on_watch_bots = Arc::clone(connection);
+    let on_inbox = Arc::clone(connection);
+    let stop_inbox = Arc::clone(connection);
     let on_unwatch_bots = Arc::clone(connection);
     let builder = Builder::new(Dispatcher)
         .name("weave-dispatcher")
@@ -754,6 +764,28 @@ async fn handlers(
                 cx.spawn(async move {
                     responder.respond_with_result(connection.revoke_device(request).await)
                 })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |_request: WatchInboxRequest,
+                        responder: Responder<_>,
+                        cx: ConnectionTo<DispatcherClient>| {
+                if let Err(error) = on_inbox.greeted_first() {
+                    return responder.respond_with_error(error);
+                }
+                on_inbox.shared.watch_inbox(on_inbox.id, cx, |answer| {
+                    responder.respond_with_result(answer)
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |_request: UnwatchInboxRequest, responder: Responder<_>, _cx| {
+                responder.respond_with_result(stop_inbox.greeted_first().map(|()| {
+                    stop_inbox.shared.inbox_watchers.remove(stop_inbox.id);
+                    Empty {}
+                }))
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -927,6 +959,9 @@ async fn handlers(
         shared.send_to_bot(request));
     handle!(builder, connection, shared, request: NewBotThreadRequest =>
         shared.new_bot_thread(&request.bot).map(|bot| BotResponse { bot }));
+    handle!(builder, connection, shared, _request: ListInboxRequest => shared.inbox());
+    handle!(builder, connection, shared, request: GetInboxItemRequest => shared.inbox_item(&request.id));
+    handle!(builder, connection, shared, request: MarkInboxSeenRequest => shared.mark_inbox_seen(&request.id));
     handle!(builder, connection, shared, request: MarkBotReadRequest =>
         shared.mark_bot_read(request).map(|bot| BotResponse { bot }));
     builder

@@ -396,6 +396,13 @@ fn a_computer_paired_with_the_dispatcher_asks_it_from_there() {
         json(&world.weave(&["schedules", "list", "--json"])),
         serde_json::json!([])
     );
+    assert_eq!(
+        json(&world.weave(&["inbox", "list", "--json"])),
+        serde_json::json!([])
+    );
+    let inbox = world.weave(&["inbox"]);
+    assert!(inbox.status.success(), "{}", said(&inbox));
+    assert!(said(&inbox).contains("No outstanding requests."));
     let status = json(&world.weave(&["dispatcher", "status", "--json"]));
     assert_eq!(status["paired"]["deviceId"], serde_json::json!(device_id));
     assert_eq!(status["status"]["devices"], serde_json::json!(1));
@@ -1225,6 +1232,46 @@ fn bot_until(
         assert!(std::time::Instant::now() < deadline, "{shown:?}");
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+#[test]
+fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
+    use weave_host_protocol::dispatcher::Bot;
+    use weave_host_protocol::dispatcher::InboxItem;
+    use weave_host_protocol::pending::QuestionKind;
+
+    let mut world = World::new();
+    world.start_host_elsewhere("studio");
+    let weave = |args: &[&str]| world.weave_there(args);
+    let bot: Bot = parsed(&weave(&[
+        "bots", "add", "odin", "--agent", "fake", "--host", "studio", "--json",
+    ]));
+    let target = bot.home.join("private.txt");
+    let prompt = format!("write {} private-data", target.display());
+    let sent = weave(&["bots", "send", "odin", &prompt]);
+    assert!(sent.status.success(), "{}", said(&sent));
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    let item = loop {
+        let mut items: Vec<InboxItem> = parsed(&weave(&["inbox", "--json"]));
+        if let Some(item) = items.pop() {
+            assert!(items.is_empty());
+            break item;
+        }
+        assert!(std::time::Instant::now() < deadline, "a pending permission");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(item.request.kind, QuestionKind::Permission);
+    assert!(item.live && item.seen_at.is_none());
+    let listed = weave(&["inbox"]);
+    assert!(listed.status.success(), "{}", said(&listed));
+    let line = said(&listed);
+    for part in [item.id.as_str(), "permission", "unseen", "studio"] {
+        assert!(line.contains(part), "{line}");
+    }
+    assert!(!line.contains("private"), "{line}");
+    let again: Vec<InboxItem> = parsed(&weave(&["inbox", "list", "--json"]));
+    assert_eq!(again, [item]);
 }
 
 /// `weave bots` (WVE-118) against a Dispatcher in the test, through this computer's pairing: a

@@ -37,6 +37,7 @@ pub mod credentials;
 mod devices;
 mod dotfiles;
 mod follows;
+mod inbox;
 mod joins;
 mod link;
 pub mod machines;
@@ -213,6 +214,7 @@ pub(crate) struct Shared {
     schedules_changed: Notify,
     /// The API's connections watching the Bots (`bots/watch`).
     pub(crate) bot_watchers: bots::Watchers,
+    pub(crate) inbox_watchers: inbox::Watchers,
     /// The key to the person's credentials, while it is unlocked (ADR 0036).
     pub(crate) credentials: credentials::Credentials,
     /// Rung when credentials are unlocked, locked, set, renewed or removed.
@@ -260,6 +262,7 @@ impl Dispatcher {
             links: Mutex::new(HashMap::new()),
             schedules_changed: Notify::new(),
             bot_watchers: bots::Watchers::default(),
+            inbox_watchers: inbox::Watchers::default(),
             credentials: credentials::Credentials::default(),
             credentials_changed: Notify::new(),
             renewing: tokio::sync::Mutex::new(()),
@@ -1089,6 +1092,7 @@ impl Shared {
         let found = self.resolve_host(host)?;
         self.store.remove_host(&found.host_id).map_err(internal)?;
         let link = lock(&self.links).remove(&found.host_id);
+        self.inbox_watchers.changed();
         self.carries.close_host(&found.host_id);
         let clients = match asking {
             Some(asking) => lock(&self.host_clients).remove_except(&found.host_id, asking),

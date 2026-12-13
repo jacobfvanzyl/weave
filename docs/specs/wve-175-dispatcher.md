@@ -882,7 +882,8 @@ of them (WVE-118); `bots_home` for `bots/add` having the Bot's Host make its hom
 `home` for `~/bots/<name>`, with `job`, answering what making it did, `Bot`'s `createdBy` and
 `createdByName`, and `schedules/list`'s `bot` (WVE-178); `bots_watch` for `bots/watch` and
 `bots/unwatch` (WVE-178); and `bots_avatar` for a Bot's `emoji` and `color`, which `bots/add` and
-`bots/update` take (WVE-223). One from before them says none, and the API's version stays 2; the CLI
+`bots/update` take (WVE-223). The `inbox` feature covers `inbox/*` (WVE-278).
+One from before them says none, and the API's version stays 2; the CLI
 says such a Dispatcher is older than what it asks for, and to update it.
 
 **`dispatcher/status`** `{}` → `{version, pid, startedAt, name, database, pending, id, remote?,
@@ -1225,6 +1226,43 @@ state, its Host connecting, going or renamed, its threads, a change through `bot
 connection ends or sends `bots/unwatch`. A change made before the answer reaches the client may
 come before it, and is newer than it.
 
+### The inbox (WVE-278, ADR 0043)
+
+The person reaches the inbox over the local socket, with a paired device or with a joined
+Host's key, as for Bots. The Dispatcher follows each Host advertising `service/watchPending`
+without attaching to its threads. A Host without this feature contributes no new items.
+Each item records the request reference, kind, times and any known outcome. The question,
+tool arguments and answer stay on the Host.
+
+**`inbox/list`** `{}` → `{items: InboxItem[]}`
+
+All requests still outstanding, newest first, including ones the person has seen.
+An `InboxItem` is `{id, hostId, request, live, seenAt?, resolvedAt?, resolution?}`.
+`request` is the Host's `{threadId, pendingId, kind, createdAt, expiresAt?}`, naming the root
+thread and a particular permission or elicitation. The opaque item ID and the first seen time
+survive repeat observations, reconnects and a Dispatcher restart. A Host and pending ID
+together identify the request, even when a thread has several at once.
+
+**`inbox/watch`** `{}` → `{items: InboxItem[]}`, **`inbox/unwatch`** `{}` → `{}`
+
+Watch returns the list, then sends `inbox/changed` `{}` on that connection until unwatch or
+disconnect. List again on a change. A single refresh can cover several changes. After a
+disconnect watch again for a fresh snapshot. A lost Host connection leaves the last known
+items open with `live: false` until the current link has reconciled its snapshot. An empty
+snapshot closes all outstanding items on that Host alone.
+
+**`inbox/get`** `{id}` → `{item?}`, **`inbox/markSeen`** `{id}` → `{item?}`
+
+Get also finds recently closed items. `resolvedAt` records when the Dispatcher learned the
+request was over. `resolution` is the Host's outcome when known, absent when the request
+disappeared while disconnected. Each snapshot prunes closed items older than fourteen days.
+Removing a Host forgets all its items immediately. An unknown or forgotten ID returns `{}`.
+
+Only mark a request seen when the person sees that specific question in the foreground.
+The first mark on an outstanding item sets `seenAt` for all devices. Listing, watching or
+looking up an item leaves it unchanged. To answer, attach to the indicated thread, check the
+exact pending ID is still there and use the Host's `pending/answer` after a fresh choice.
+
 ## The CLI
 
 | Command | What it does |
@@ -1241,6 +1279,7 @@ come before it, and is newer than it.
 | `weave --host <host>`, `weave threads --host <host>`, `weave run --host <host>` | the TUI, `threads` and `run` on another of the person's Hosts, by id or name, through the Dispatcher running here or the one this computer is paired with ([Devices reaching Hosts](#devices-reaching-hosts)); this computer's own Host, by either, over its socket. A new thread works in this directory's counterpart under the home there, `~/…`, unless `--cwd` names one there; the Host says so when there's none. With neither Dispatcher, it says to run `weave dispatcher connect` |
 | `weave hosts add [computer \| url code] [--name] [--json]` | has a Host join it: this computer's, given neither, over the Dispatcher's socket when it runs here; another's over SSH, which runs `weave hosts add <url> <code>` there; or, on the Host's computer, with a URL and code; `--json` prints what the Host joined |
 | `weave hosts add --code [--json]` | a URL and code for `weave hosts add <url> <code>` on a computer SSH doesn't reach |
+| `weave inbox [list] [--json]` | outstanding requests across Hosts, without marking them seen. The JSON is the array of inbox items |
 | `weave hosts [list] [--json]` | the Hosts that joined it, and how each stands |
 | `weave hosts remove <host>` | removes one, which forgets the Dispatcher, and its Projects' locations |
 | `weave daemon status` | names the Dispatcher the Host joined and whether it's connected |

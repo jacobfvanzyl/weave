@@ -27,7 +27,11 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
 - `store.rs`: its state in SQLite (`rusqlite`, bundled): `hosts` and `deliveries`, and in
   `store/calls.rs` the `calls` from Hosts' agents and the turns they began (`follows`). Migrations are
   numbered SQL in `MIGRATIONS`, applied in order and recorded in `PRAGMA user_version`; never
-  edit one once released, add the next. The nineteenth (WVE-265) added `last_message`,
+  edit one once released, add the next. The twentieth (WVE-278) added `inbox_items`, one
+  per Host and pending ID. `store/inbox.rs` reconciles a Host's snapshot and changes from
+  `link.rs`. `inbox.rs` invalidates watchers after the write and on link changes. A lost link
+  leaves its items open. `tests/bots.rs` exercises two devices, restart and offline resolution.
+  The nineteenth (WVE-265) added `last_message`,
   `last_message_at` and `last_read_at` on `bots` (feature `bots_read`, `bots/markRead`),
   persisting each Bot's latest agent message preview and synced read watermark across devices and
   Host disconnects. The twelfth (WVE-213) added `remote` to

@@ -470,6 +470,26 @@ expression: schema()
       "params": "NewBotThreadRequest",
       "result": "BotResponse"
     },
+    "inbox/list": {
+      "params": "ListInboxRequest",
+      "result": "ListInboxResponse"
+    },
+    "inbox/get": {
+      "params": "GetInboxItemRequest",
+      "result": "InboxItemResponse"
+    },
+    "inbox/markSeen": {
+      "params": "MarkInboxSeenRequest",
+      "result": "InboxItemResponse"
+    },
+    "inbox/watch": {
+      "params": "WatchInboxRequest",
+      "result": "ListInboxResponse"
+    },
+    "inbox/unwatch": {
+      "params": "UnwatchInboxRequest",
+      "result": "Empty"
+    },
     "bots/watch": {
       "params": "WatchBotsRequest",
       "result": "ListBotsResponse"
@@ -557,6 +577,7 @@ expression: schema()
   },
   "x-weave-dispatcher-notifications": {
     "devices/paired": "DevicePairedNotification",
+    "inbox/changed": "InboxChangedNotification",
     "bots/updated": "BotUpdatedNotification",
     "bots/removed": "BotRemovedNotification",
     "projects/cloneProgress": "ProjectCloneProgressNotification"
@@ -587,6 +608,7 @@ expression: schema()
         "botsWatch": "bots_watch",
         "botsAvatar": "bots_avatar",
         "botsRead": "bots_read",
+        "inbox": "inbox",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
         "carryScreens": "carry_screens"
@@ -14269,6 +14291,123 @@ expression: schema()
       ],
       "description": "`bots/newThread`: start a Bot's new thread, by id or name. Prompts for it wait from now on;\nonce its current thread is idle, that thread is asked to save what's worth keeping to the\nBot's memory files, note itself in `threads/` in the home and commit; then a new thread\nstarts in the home, the old one names it as its successor, and the prompts that waited go\ninto it. Invalid params, saying why, for a Bot with no thread yet or one starting one\nalready."
     },
+    "ListInboxRequest": {
+      "type": "object",
+      "description": "`inbox/list`: all outstanding requests, unseen and seen."
+    },
+    "ListInboxResponse": {
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxItem"
+          }
+        }
+      },
+      "required": [
+        "items"
+      ]
+    },
+    "InboxItem": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "request": {
+          "$ref": "#/$defs/PendingSummary"
+        },
+        "live": {
+          "type": "boolean",
+          "description": "The Dispatcher has a current watch on this Host. A disconnected Host can still have work."
+        },
+        "seenAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "resolvedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "resolution": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Resolution"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent when the request went away while disconnected and the outcome is unknown."
+        }
+      },
+      "required": [
+        "id",
+        "hostId",
+        "request",
+        "live"
+      ],
+      "description": "A request that needs the person. Check the same pending ID on the Host before answering."
+    },
+    "GetInboxItemRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "description": "`inbox/get`: resolve an opaque reference, including a recently closed item."
+    },
+    "InboxItemResponse": {
+      "type": "object",
+      "properties": {
+        "item": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxItem"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Absent for an unknown or forgotten ID."
+        }
+      }
+    },
+    "MarkInboxSeenRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "description": "`inbox/markSeen`: the person saw this particular request in the foreground."
+    },
+    "WatchInboxRequest": {
+      "type": "object",
+      "description": "`inbox/watch`: list now and invalidate on changes until unwatch or disconnect."
+    },
+    "UnwatchInboxRequest": {
+      "type": "object"
+    },
     "WatchBotsRequest": {
       "type": "object",
       "description": "`bots/watch`: the Bots, as `bots/list` gives them; then a [`BotUpdatedNotification`]\nwhenever one is added or anything `bots/list` gives of it changes, and a\n[`BotRemovedNotification`] when one is removed, until the connection ends or the client\nsends `bots/unwatch` (feature `bots_watch`)."
@@ -15085,6 +15224,10 @@ expression: schema()
         "device"
       ],
       "description": "`devices/paired`: a device took the offer this connection made."
+    },
+    "InboxChangedNotification": {
+      "type": "object",
+      "description": "`inbox/changed`: refresh with inbox/list. Several changes can share one refresh."
     },
     "BotUpdatedNotification": {
       "type": "object",

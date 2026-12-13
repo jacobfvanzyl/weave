@@ -9,6 +9,7 @@ mod calls;
 pub(crate) mod credentials;
 mod devices;
 pub(crate) mod dotfiles;
+mod inbox;
 mod machines;
 mod projects;
 mod schedules;
@@ -55,7 +56,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 19] = [
+const MIGRATIONS: [&str; 20] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -374,6 +375,21 @@ const MIGRATIONS: [&str; 19] = [
     ALTER TABLE bots ADD COLUMN last_message TEXT;
     ALTER TABLE bots ADD COLUMN last_message_at INTEGER;
     ALTER TABLE bots ADD COLUMN last_read_at INTEGER;
+",
+    // Pending human requests. Only the Host knows when a request is over (WVE-278).
+    "
+    CREATE TABLE inbox_items (
+        id TEXT PRIMARY KEY,
+        host_id TEXT NOT NULL REFERENCES hosts (host_id) ON DELETE CASCADE,
+        pending_id TEXT NOT NULL,
+        request TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        seen_at INTEGER,
+        resolved_at INTEGER,
+        resolution TEXT,
+        UNIQUE (host_id, pending_id)
+    );
+    CREATE INDEX inbox_by_resolution ON inbox_items (resolved_at, created_at, id);
 ",
 ];
 
@@ -1093,6 +1109,68 @@ mod tests {
         let refused = store.delivery(&own.id).expect("read").expect("there");
         assert_eq!(refused.state, DeliveryState::Failed);
         assert_eq!(refused.error.as_deref(), Some("no such agent"));
+    }
+
+    #[test]
+    fn inbox_reconciles_each_host_and_never_reopens_a_resolved_item() -> Result<(), String> {
+        use weave_host_protocol::pending::PendingChangedNotification;
+        use weave_host_protocol::pending::PendingSummary;
+        use weave_host_protocol::pending::QuestionKind;
+        use weave_host_protocol::pending::Resolution;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("dispatcher.db");
+        let store = Store::open(&path)?;
+        let added = PendingChangedNotification {
+            request: PendingSummary {
+                thread_id: "t1".into(),
+                pending_id: "same-id".to_owned(),
+                kind: QuestionKind::Permission,
+                created_at: 1,
+                expires_at: None,
+            },
+            resolution: None,
+        };
+        for id in ["h1", "h2"] {
+            store.put_host(&host(id))?;
+            assert!(store.inbox_change(id, &added, 1)?);
+            assert!(!store.inbox_change(id, &added, 2)?);
+        }
+        let original = store.inbox()?;
+        drop(store);
+        let store = Store::open(&path)?;
+        let items = store.inbox()?;
+        assert_eq!(items, original);
+        assert_eq!(items.len(), 2);
+        let first = items.iter().find(|item| item.host_id == "h1").expect("h1");
+        let second = items.iter().find(|item| item.host_id == "h2").expect("h2");
+        assert_ne!(first.id, second.id);
+        assert!(store.mark_inbox_seen(&first.id, 3)?);
+        assert!(!store.mark_inbox_seen(&first.id, 4)?);
+        store.inbox_snapshot("h1", std::slice::from_ref(&added.request), 5)?;
+        assert_eq!(
+            store.inbox_item(&first.id)?.expect("still open").seen_at,
+            Some(3)
+        );
+
+        let answered = PendingChangedNotification {
+            resolution: Some(Resolution::Answered),
+            ..added.clone()
+        };
+        assert!(store.inbox_change("h1", &answered, 6)?);
+        assert!(!store.inbox_change("h1", &answered, 7)?);
+        assert!(!store.inbox_change("h1", &added, 8)?);
+        store.inbox_snapshot("h1", &[], 9)?;
+        let closed = store.inbox_item(&first.id)?.expect("recently closed");
+        assert_eq!(closed.resolved_at, Some(6));
+        assert_eq!(closed.resolution, Some(Resolution::Answered));
+        assert_eq!(store.inbox()?.as_slice(), std::slice::from_ref(second));
+
+        store.inbox_snapshot("h1", &[], 15 * 24 * 60 * 60 * 1000)?;
+        assert!(store.inbox_item(&first.id)?.is_none());
+        assert!(store.remove_host("h2")?);
+        assert!(store.inbox_item(&second.id)?.is_none());
+        Ok(())
     }
 
     #[test]

@@ -39,6 +39,8 @@ use crate::dotfiles::DotfilesConflict;
 use crate::dotfiles::DotfilesMode;
 use crate::hello::Auth;
 use crate::hello::ClientInfo;
+use crate::pending::PendingSummary;
+use crate::pending::Resolution;
 use crate::policy::PermissionPolicy;
 use crate::threads::ThreadId;
 use crate::threads::TurnState;
@@ -133,6 +135,9 @@ pub const BOTS_AVATAR_FEATURE: &str = "bots_avatar";
 /// preview and synced read state (WVE-265): `lastMessage`, `lastMessageAt` and `lastReadAt` on
 /// [`Bot`], and `bots/markRead`.
 pub const BOTS_READ_FEATURE: &str = "bots_read";
+
+/// The person's outstanding requests across Hosts (WVE-278).
+pub const INBOX_FEATURE: &str = "inbox";
 /// The [`DispatcherHello::features`] entry of a Dispatcher that carries a screen's stream
 /// ([`CarriedStream::Screen`], WVE-236); one without it refuses `hosts/open` for one.
 pub const CARRY_SCREENS_FEATURE: &str = "carry_screens";
@@ -1993,3 +1998,75 @@ pub struct SetDotfilesHostRequest {
     pub host: String,
     pub mode: DotfilesMode,
 }
+
+/// A request that needs the person. Check the same pending ID on the Host before answering.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InboxItem {
+    pub id: String,
+    pub host_id: String,
+    pub request: PendingSummary,
+    /// The Dispatcher has a current watch on this Host. A disconnected Host can still have work.
+    pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<Timestamp>,
+    /// Absent when the request went away while disconnected and the outcome is unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution: Option<Resolution>,
+}
+
+/// `inbox/list`: all outstanding requests, unseen and seen.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/list", response = ListInboxResponse)]
+pub struct ListInboxRequest {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ListInboxResponse {
+    pub items: Vec<InboxItem>,
+}
+
+/// `inbox/get`: resolve an opaque reference, including a recently closed item.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/get", response = InboxItemResponse)]
+pub struct GetInboxItemRequest {
+    pub id: String,
+}
+
+/// `inbox/markSeen`: the person saw this particular request in the foreground.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/markSeen", response = InboxItemResponse)]
+pub struct MarkInboxSeenRequest {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct InboxItemResponse {
+    /// Absent for an unknown or forgotten ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<InboxItem>,
+}
+
+/// `inbox/watch`: list now and invalidate on changes until unwatch or disconnect.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/watch", response = ListInboxResponse)]
+pub struct WatchInboxRequest {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/unwatch", response = Empty)]
+pub struct UnwatchInboxRequest {}
+
+/// `inbox/changed`: refresh with inbox/list. Several changes can share one refresh.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcNotification)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[notification(method = "inbox/changed")]
+pub struct InboxChangedNotification {}

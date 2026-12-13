@@ -23,6 +23,7 @@ use weave_host_protocol::dispatcher::DISPATCHER_PROTOCOL;
 use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
 use weave_host_protocol::dispatcher::DispatcherHello;
 use weave_host_protocol::dispatcher::DispatcherHelloRequest;
+use weave_host_protocol::dispatcher::InboxChangedNotification;
 use weave_host_protocol::dispatcher::ProjectCloneProgressNotification;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
 use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
@@ -37,6 +38,7 @@ pub struct DispatcherConnection {
     paired: mpsc::UnboundedReceiver<Device>,
     /// What `bots/watch` tells it, in order.
     bots: mpsc::UnboundedReceiver<BotChange>,
+    inbox: mpsc::Receiver<()>,
     /// Progress notifications for in-flight `projects/clone` calls on this connection.
     clone_progress: Option<mpsc::UnboundedReceiver<ProjectCloneProgressNotification>>,
     shutdown: oneshot::Sender<()>,
@@ -75,6 +77,7 @@ impl DispatcherConnection {
         let (paired_tx, paired) = mpsc::unbounded_channel();
         let (bots_tx, bots) = mpsc::unbounded_channel();
         let removed_tx = bots_tx.clone();
+        let (inbox_tx, inbox) = mpsc::channel(1);
         let (clone_tx, clone_progress) = mpsc::unbounded_channel();
         let driver = tokio::spawn(async move {
             let result = Builder::new(DispatcherClient)
@@ -82,6 +85,14 @@ impl DispatcherConnection {
                 .on_receive_notification(
                     async move |notification: DevicePairedNotification, _cx| {
                         let _ = paired_tx.send(notification.device);
+                        Ok(())
+                    },
+                    agent_client_protocol::on_receive_notification!(),
+                )
+                .on_receive_notification(
+                    async move |_: InboxChangedNotification, _cx| {
+                        // A single queued invalidation covers all changes until the next list.
+                        let _ = inbox_tx.try_send(());
                         Ok(())
                     },
                     agent_client_protocol::on_receive_notification!(),
@@ -151,6 +162,7 @@ impl DispatcherConnection {
             hello,
             paired,
             bots,
+            inbox,
             clone_progress: Some(clone_progress),
             shutdown,
             driver,
@@ -165,6 +177,11 @@ impl DispatcherConnection {
     /// connection ends.
     pub async fn paired(&mut self) -> Option<Device> {
         self.paired.recv().await
+    }
+
+    /// Refresh with inbox/list when this returns Some. None means the connection ended.
+    pub async fn inbox_changed(&mut self) -> Option<()> {
+        self.inbox.recv().await
     }
 
     /// The next change to the Bots, once this connection watches them (`bots/watch`); none once
