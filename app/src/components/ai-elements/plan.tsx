@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowUpDownIcon } from '@hugeicons/core-free-icons';
+import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import type { ComponentProps } from 'react';
 import { Button } from '@/components/ui/button';
 import {
@@ -38,19 +38,25 @@ export type PlanTriggerProps = Omit<
   'className' | 'render'
 > & { className?: string };
 
-export function PlanTrigger({ className, ...props }: PlanTriggerProps) {
+export function PlanTrigger({ children, className, ...props }: PlanTriggerProps) {
   return (
     <CollapsibleTrigger
       data-slot="plan-trigger"
       render={(
         <Button
-          aria-label="Toggle plan"
-          className={className}
-          size="icon-sm"
+          aria-label={children == null ? 'Toggle plan' : undefined}
+          className={cn('group/plan', className)}
+          size={children == null ? 'icon-sm' : 'default'}
           type="button"
           variant="ghost"
         >
-          <HugeiconsIcon data-icon="inline-start" icon={ArrowUpDownIcon} strokeWidth={1.75} />
+          {children}
+          <HugeiconsIcon
+            aria-hidden
+            icon={ArrowRight01Icon}
+            className="size-3.5 text-muted-foreground motion-safe:transition-transform group-aria-expanded/plan:rotate-90"
+            strokeWidth={1.75}
+          />
         </Button>
       )}
       {...props}
