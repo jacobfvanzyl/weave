@@ -2,7 +2,7 @@
 // demand, such as a newer version of an agent being out, or what the Dispatcher says of a Host.
 import { describe, expect, it } from 'vitest';
 import { sessionKey, threadKey } from '@/app/app-controller';
-import { appBlock, place, screenOf, threadBlock, threadOf } from '@/session/blocks';
+import { appBlock, place, screenOf, terminalBlock, threadBlock, threadOf } from '@/session/blocks';
 import { sessionSummaries } from '@/session/sessions';
 import { indexWork } from '@/session/work-index';
 import { layoutBlocks, placeBlock, removeBlock } from '@/session/layout';
@@ -1197,6 +1197,106 @@ describe('HostStore terminals', () => {
     expect(store.snapshot().session?.terminals?.map((term) => [term.id, term.title])).toEqual([
       ['existing', undefined], ['fresh', 'ready'],
     ]);
+    store.stop();
+  });
+
+  it('keeps updates from another device while the terminal watch is opening', async () => {
+    const watch = delayedReply();
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': () => watch.result,
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectSession?.(sessionKey(HOST, '/work'));
+    host.notify('terminals/updated', { terminal: terminal('remote', { title: 'running' }) });
+    host.notify('terminals/removed', { id: 'ended', scope: '/work' });
+    host.notify('terminals/updated', { terminal: terminal('elsewhere', { scope: '/other' }) });
+    await settle();
+    expect(store.snapshot().session?.terminals).toBeUndefined();
+    watch.finish({ result: { scope: '/work', terminals: [terminal('ended'), terminal('original')] } });
+    await settle();
+    expect(store.snapshot().session?.terminals?.map(({ id }) => id)).toEqual(['original', 'remote']);
+    store.stop();
+  });
+
+  it('confirms only actual terminal exits and repairs a missed remote addition in the same Session', async () => {
+    const check = delayedReply();
+    let count = 0;
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': () => ++count === 1 ? { result: { scope: '/work', terminals: [] } } : check.result,
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = sessionKey(HOST, '/work');
+    store.actions.selectSession?.(key);
+    await settle();
+    const one = store.actions.confirmTerminalExits(key, ['remote', 'gone']);
+    const two = store.actions.confirmTerminalExits(key, ['remote', 'racing']);
+    host.notify('terminals/updated', { terminal: terminal('racing') });
+    await settle();
+    check.finish({ result: { scope: '/work', terminals: [terminal('remote')] } });
+    expect(await one).toEqual(['gone']);
+    expect(await two).toEqual([]);
+    expect(count).toBe(2);
+    expect(store.snapshot().session?.terminals?.map(({ id }) => id)).toEqual(['remote', 'racing']);
+    expect(host.asked).not.toContain('sessions/set');
+    expect(host.asked).not.toContain('sessions/end');
+    store.stop();
+  });
+
+  it('does not use a check started before a new split arrived to prune that split', async () => {
+    const old = delayedReply();
+    let count = 0;
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals, HOST_PROTOCOL.features.sessions]),
+      'sessions/watch': () => ({ result: { sessions: [] } }),
+      'terminals/watch': () => {
+        count += 1;
+        if (count === 2) return old.result;
+        return { result: { scope: '/work', terminals: count > 2 ? [terminal('new')] : [] } };
+      },
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = sessionKey(HOST, '/work');
+    store.actions.selectSession?.(key);
+    await settle();
+    const first = store.actions.confirmTerminalExits(key, ['old']);
+    host.notify('sessions/updated', { session: {
+      directory: '/work', revision: 2, createdAt: 1, threads: [], terminals: ['new'],
+      layout: { version: 2, tabs: [{ id: 't', root: { kind: 'block', ...terminalBlock('new', 'b') } }] },
+    } });
+    await settle();
+    const second = store.actions.confirmTerminalExits(key, ['new']);
+    old.finish({ result: { scope: '/work', terminals: [] } });
+    expect(await first).toEqual([]);
+    expect(await second).toEqual([]);
+    expect(count).toBe(3);
+    expect(store.snapshot().session?.terminals?.map(({ id }) => id)).toEqual(['new']);
+    store.stop();
+  });
+
+  it.each(['left', 'failed', 'different scope'])('does not confirm exits when the check is invalid (%s)', async (reason) => {
+    const check = delayedReply();
+    let first = true;
+    const host = scriptedHost(() => [], {
+      'host/hello': hello([HOST_PROTOCOL.features.terminals]),
+      'terminals/watch': () => first ? { result: { scope: '/work', terminals: [] } } : check.result,
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = sessionKey(HOST, '/work');
+    store.actions.selectSession?.(key);
+    await settle();
+    first = false;
+    const confirmed = store.actions.confirmTerminalExits(key, ['maybe']);
+    if (reason === 'left') store.actions.selectSession?.(undefined);
+    check.finish(reason === 'failed' ? { error: { code: -32603, message: 'Offline' } }
+      : { result: { scope: reason === 'different scope' ? '/other' : '/work', terminals: [] } });
+    expect(await confirmed).toEqual([]);
+    expect(host.asked).not.toContain('sessions/end');
     store.stop();
   });
 

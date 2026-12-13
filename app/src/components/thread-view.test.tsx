@@ -30,6 +30,7 @@ const actions = (): AppActions => ({
   setMode: vi.fn(),
   setConfigOption: vi.fn(),
   newTerminal: vi.fn(),
+  confirmTerminalExits: vi.fn(),
   closeTerminal: vi.fn(),
   renameTerminal: vi.fn(),
   attachTerminal: vi.fn(),

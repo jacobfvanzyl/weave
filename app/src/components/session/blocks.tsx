@@ -36,6 +36,7 @@ export type BlockContext = {
   onOpenThread(key: string): void;
   /** Takes the Block out of the layout, as for one whose thread or terminal is gone. */
   onRemove(): void;
+  onCheckTerminals(): void;
   /** An App Block keeps its assignment while its view and control can stop independently. */
   appView?: AppView;
   onChooseApp?(): void;
@@ -319,7 +320,7 @@ const terminal: BlockType = {
     const { session, controller } = context;
     const found = terminalIn(block, session);
     if (!session.terminals) return <Notice><Spinner className='mr-1.5 inline size-3' />Listing the terminals…</Notice>;
-    if (!found) return <Notice action={<Button size='sm' variant='outline' onClick={context.onRemove}>Remove from the layout</Button>}>This terminal has ended.</Notice>;
+    if (!found) return <Notice action={<Button size='sm' variant='outline' onClick={context.onCheckTerminals}>Check again</Button>}>Waiting for the Host to confirm this terminal.</Notice>;
     const drawn = platform().terminals;
     if (drawn === 'text') return <TerminalText terminal={found} />;
     return <PageTerminal terminal={found} attach={controller.actions.attachTerminal} focused={context.focused} />;

@@ -675,6 +675,8 @@ export type AppActions = ThreadActions & {
   reconnectHost(hostId: string): Promise<void> | void;
   /** Starts a terminal in the Session on screen's directory; resolves to its id. */
   newTerminal(): Promise<string>;
+  /** Recheck this Session before forgetting any terminal missing from this device's list. */
+  confirmTerminalExits(sessionKey: string, ids: string[]): Promise<string[]>;
   /**
    * Starts a terminal in a directory that needn't be on screen, as a Session's first Block
    * (WVE-220): resolves to it and the Session it's in; rejects saying why not.

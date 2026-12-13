@@ -2,6 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppController, AppModel } from '@/app/app-controller';
+import type { SessionLayout } from '@/host/protocol';
+import { terminalBlock } from '@/session/blocks';
 import { saveLastSession } from '@/session/view';
 import { commandOn, runCommand } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
@@ -357,6 +359,41 @@ describe('ending a Session', () => {
 });
 
 describe('a Session’s last Block', () => {
+  it.each([false, true])('waits for the Host before pruning an apparently missing terminal (ended %s)', async (ended) => {
+    const user = userEvent.setup();
+    const root = { kind: 'block' as const, ...terminalBlock('remote', 'left') };
+    const layout: SessionLayout = { version: 2, tabs: [{ id: 'check', root }] };
+    const updateLayout = vi.fn();
+    const endSession = vi.fn();
+    let finish!: (ids: string[]) => void;
+    const check = new Promise<string[]>((resolve) => { finish = resolve; });
+    const confirmTerminalExits = vi.fn(() => check);
+    function InterruptedWatch() {
+      const { model, actions } = useMockController('list');
+      const session = model.session && { ...model.session, layout, saved: true, terminals: [] };
+      return <AppShell controller={{
+        model: { ...model, session },
+        actions: { ...actions, confirmTerminalExits, updateLayout, endSession },
+      }} />;
+    }
+    render(<InterruptedWatch />);
+    await user.click(tile(/^odin/));
+    await screen.findByRole('region', { name: 'Session odin' });
+    expect(updateLayout).not.toHaveBeenCalled();
+    expect(endSession).not.toHaveBeenCalled();
+    expect(confirmTerminalExits).toHaveBeenCalledWith(expect.any(String), ['remote']);
+    await act(async () => finish(ended ? ['remote'] : []));
+    expect(updateLayout).toHaveBeenCalledTimes(ended ? 1 : 0);
+    if (!ended) {
+      expect(endSession).not.toHaveBeenCalled();
+      return;
+    }
+    // A concurrent addition during the save is outside the confirmed set.
+    const replacement = { kind: 'block' as const, ...terminalBlock('new', 'left') };
+    const newer = { ...layout, tabs: [{ id: 'check', root: replacement }] };
+    expect(updateLayout.mock.calls[0][1](newer)).toEqual(newer);
+  });
+
   it('takes the Session with it, without asking when nothing is cut off', async () => {
     setIdiom('pad');
     const user = userEvent.setup();

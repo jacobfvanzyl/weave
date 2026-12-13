@@ -223,23 +223,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
     });
   }, [layout]);
 
-  // A terminal is one to one with its Block: one that ended anywhere takes its Block with it.
-  const liveTerminals = session.terminals?.map(({ id }) => id).join('\n');
-  useEffect(() => {
-    if (session.terminals === undefined) return;
-    const live = new Set(session.terminals.map(({ id }) => id));
-    const gone = (block: SessionBlock) => {
-      const id = terminalOf(block);
-      return id !== undefined && !live.has(id);
-    };
-    const went = layoutBlocks(layout).filter(gone);
-    if (went.length === 0) return;
-    // The last of them takes the Session too, as `exit` in a terminal's last pane does.
-    const ends = last(went);
-    update((current) => prune(current, (block) => !gone(block)));
-    if (ends) void endSession();
-  }, [liveTerminals, layout]);
-
   // The Session's own are those its Host lists; a Host from before it kept them counts everything
   // in the directory. What else is in the directory is elsewhere, until a Block brings it in.
   const own = session.own;
@@ -293,6 +276,37 @@ export function SessionView({ controller, session, members, leading, phone = fal
       setError(describe(cause));
     }
   };
+
+  // A layout can arrive before its terminals. Only a fresh check can turn
+  // this device's missing entries into a shared removal, even after a retry.
+  const [terminalCheck, checkTerminals] = useState(0);
+  const liveTerminals = session.terminals?.map(({ id }) => id).join('\n');
+  useEffect(() => {
+    if (!session.terminals || host?.status !== 'connected') return;
+    const live = new Set(session.terminals.map(({ id }) => id));
+    const missing = new Map<string, string>();
+    for (const block of layoutBlocks(layout)) {
+      const id = terminalOf(block);
+      if (id && !live.has(id)) missing.set(block.id, id);
+    }
+    if (!missing.size) return;
+    let current = true;
+    void actions.confirmTerminalExits(session.key, [...missing.values()]).then((confirmed) => {
+      if (!current || !confirmed.length) return;
+      const ended = new Set(confirmed);
+      const gone = (block: SessionBlock) => {
+        const id = missing.get(block.id);
+        return id !== undefined && ended.has(id) && terminalOf(block) === id;
+      };
+      // A save can be replayed over another device's newer split. Keep
+      // every addition and any replacement with a different terminal.
+      const ends = last(layoutBlocks(layout).filter(gone));
+      update((latest) => prune(latest, (block) => !gone(block)));
+      if (ends) void endSession();
+    });
+    return () => { current = false; };
+  }, [session.key, host?.status, liveTerminals, layout, notShown, terminalCheck]);
+
   const remove = (block: SessionBlock) => {
     const ends = last([block]);
     if (isViewing(block)) viewing(block, false);
@@ -307,6 +321,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
+    onCheckTerminals: () => checkTerminals((value) => value + 1),
     appView: block.type === APP_BLOCK ? apps.get(session, block) : undefined,
     onChooseApp: canKeep ? () => setAppTarget({ replace: block }) : undefined,
     viewing: isViewing(block),
@@ -704,7 +719,9 @@ export function SessionView({ controller, session, members, leading, phone = fal
     <div data-slot='empty-tab' className='flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center'>
       <p className='font-heading text-sm font-medium'>Nothing in this tab</p>
       <p className='max-w-xs text-xs text-muted-foreground'>
-        A Block shows a thread or a terminal: a new one, or one of this Session's that isn't shown{notShown > 0 ? `, of which there ${notShown === 1 ? 'is 1' : `are ${notShown}`}` : ''}.
+        {canTerminals ? 'Start a thread or open a terminal.' : 'Start a thread.'}
+        {canKeep && <> Choose <strong>App window</strong> to keep a Mac window here across Session switches.</>}
+        {notShown > 0 && <> Find {notShown} more {notShown === 1 ? 'item' : 'items'} under <strong>From this directory</strong>.</>}
       </p>
       <Button aria-label='New Block' onClick={(event) => setAdding({ target: here(), anchor: { element: event.currentTarget } })}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />

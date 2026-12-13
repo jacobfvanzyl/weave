@@ -60,8 +60,11 @@ own (WVE-206).
   them (`withoutEmptyTabs`). A Session ends with its last Block (`sessions/end`), whether that's
   closed, removed, or a terminal that exited, when it holds nothing else: open threads or
   terminals no Block shows keep it, with its empty tab, to be shown or ended by hand, and closing
-  that empty tab ends one that holds nothing. It asks only where closing asked already, for
-  something busy, and says there that the Session ends too. Only the device that took the last
+  that empty tab ends one that holds nothing. A layout can arrive before the terminals it names.
+  Replay terminal changes received while opening the watch, and confirm a missing terminal on
+  the same Host, scope and layout before pruning its Block or ending the Session. It asks only
+  where closing asked already, for something busy, and says there that the Session ends too.
+  Only the device that took the last
   Block out ends it, never one that merely shows an empty layout, as while a Session is being
   started; not a Bot's, and not on a Host without `sessions_end`. A change still to save when its
   Session ended elsewhere is dropped, not saved as a new Session (`host/sessions.ts`).

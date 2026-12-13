@@ -40,6 +40,7 @@ const idleActions: AppController['actions'] = {
   setMode() {},
   setConfigOption() {},
   newTerminal: () => Promise.reject(new Error('The app is still starting.')),
+  confirmTerminalExits: async () => [],
   closeTerminal: () => Promise.reject(new Error('The app is still starting.')),
   renameTerminal: () => Promise.reject(new Error('The app is still starting.')),
   attachTerminal: () => Promise.reject(new Error('The app is still starting.')),

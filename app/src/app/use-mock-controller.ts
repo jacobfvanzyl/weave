@@ -1519,6 +1519,12 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         }]);
         return id;
       },
+      async confirmTerminalExits(key, ids) {
+        const shown = shownHost();
+        if (!shown || key !== state.current.sessionKey) return [];
+        const live = state.current.terminals[shown.hostId] ?? [];
+        return ids.filter((id) => !live.some((terminal) => terminal.id === id));
+      },
       async closeTerminal(id) {
         const shown = shownHost();
         if (shown) setTerminals(shown.hostId, (list) => list.filter((terminal) => terminal.id !== id));

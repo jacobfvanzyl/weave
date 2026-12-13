@@ -78,6 +78,7 @@ import {
   type Schedule,
   type ScreenWindow,
   type SessionBlock,
+  type SessionLayout,
   type ThreadEventNotification,
   type ThreadListing,
   type ThreadState,
@@ -220,8 +221,17 @@ type ShownSession = {
   movedFrom?: string;
   terminals?: { scope: string; list: HostTerminal[] };
   /** Until watch answers, neither a notification nor a single created terminal is a complete list. */
-  watching?: { connection: HostConnection; created: Map<string, HostTerminal>; release: Set<string> };
+  watching?: {
+    connection: HostConnection;
+    ready: Promise<boolean>;
+    checking?: SessionLayout;
+    changes: Map<string, TerminalChange>;
+    release: Set<string>;
+  };
 };
+
+/** A removal has a scope but no terminal. A local start fills a gap in the snapshot. */
+type TerminalChange = { scope: string; terminal?: HostTerminal; startedHere?: boolean };
 
 type PendingKind<K extends PendingRequest['kind']> = Extract<PendingRequest, { kind: K }>;
 
@@ -686,6 +696,7 @@ export class HostStore {
     deleteThread: (key) => this.#reportGone(() => this.#delete(key)),
     ...this.#threadActions(() => this.#selected()),
     newTerminal: () => this.#newTerminal(),
+    confirmTerminalExits: (key, ids) => this.#confirmTerminalExits(key, ids),
     startTerminal: (input) => this.#startTerminal(input),
     addProject: async ({ name, location }) => {
       try {
@@ -1714,8 +1725,8 @@ export class HostStore {
           case 'terminals/removed': {
             const { id, scope } = event.params;
             const shown = this.#session;
-            if (shown?.hostId === entry.hostId && shown.watching?.created.get(id)?.scope === scope) {
-              shown.watching.created.delete(id);
+            if (shown?.hostId === entry.hostId) {
+              shown.watching?.changes.set(id, { scope });
             }
             if (shown?.hostId === entry.hostId && shown.terminals?.scope === scope) {
               shown.terminals = { scope, list: shown.terminals.list.filter((terminal) => terminal.id !== id) };
@@ -2038,47 +2049,73 @@ export class HostStore {
   }
 
   /** Lists the Session on screen's terminals, and keeps the list up to date while it's there. */
-  async #watchTerminals(shown: ShownSession) {
+  #watchTerminals(shown: ShownSession, checking?: SessionLayout): Promise<boolean> {
     const connection = this.#hosts.get(shown.hostId)?.connection;
-    if (!connection || !connection.supports(HOST_PROTOCOL.features.terminals) || shown.watching?.connection === connection) return;
-    const watch = { connection, created: new Map<string, HostTerminal>(), release: new Set<string>() };
-    shown.watching = watch;
-    try {
-      const { scope, terminals } = await connection.request('terminals/watch', { directory: shown.directory });
+    if (!connection || connection.closed || !connection.supports(HOST_PROTOCOL.features.terminals)) return Promise.resolve(false);
+    if (shown.watching?.connection === connection) return shown.watching.ready;
+    const changes = new Map<string, TerminalChange>();
+    const release = new Set<string>();
+    const ready = connection.request('terminals/watch', { directory: shown.directory }).then(({ scope, terminals }) => {
       if (this.#session !== shown || this.#hosts.get(shown.hostId)?.connection !== connection) {
-        watch.release.add(scope);
-        return;
+        release.add(scope);
+        return false;
       }
-      const list = terminals.filter((terminal) => terminal.scope === scope);
-      // The starting request can return first. Add its result to the matching
-      // snapshot only, keeping the more recent data if it was already listed.
-      for (const terminal of watch.created.values()) {
-        if (terminal.scope === scope && !list.some((item) => item.id === terminal.id)) list.push(terminal);
+      // Reapply notifications from any device that arrived before this
+      // continuation ran, including exits. Never mix two worktrees.
+      const list = new Map(terminals.filter((term) => term.scope === scope).map((term) => [term.id, term]));
+      for (const [id, change] of changes) {
+        if (change.scope !== scope) continue;
+        if (!change.terminal) list.delete(id);
+        else if (!change.startedHere || !list.has(id)) list.set(id, change.terminal);
       }
-      shown.terminals = { scope, list };
+      shown.terminals = { scope, list: [...list.values()] };
       this.#changed();
-    } catch {
-      // The Session shows without its terminals.
-    } finally {
-      if (shown.watching === watch) shown.watching = undefined;
+      return true;
+    }).catch(() => false).finally(() => {
+      if (shown.watching?.changes === changes) shown.watching = undefined;
       // Two directories can resolve to the same worktree. Unwatching an earlier
       // request must not cancel the current watch before we even know its scope.
       const current = this.#session;
-      for (const scope of watch.release) {
+      for (const scope of release) {
         if (this.#hosts.get(shown.hostId)?.connection !== connection) break;
         if (current?.watching?.connection === connection) current.watching.release.add(scope);
         else if (current?.hostId !== shown.hostId || current.terminals?.scope !== scope) {
           void connection.request('terminals/unwatch', { scope }).catch(() => {});
         }
       }
-    }
+    });
+    shown.watching = { connection, changes, release, ready, checking };
+    return ready;
   }
 
-  #terminalUpdated(hostId: string, terminal: HostTerminal) {
+  /** A layout from another device can be newer than our terminal watch. A
+   * miss alone must never remove its Block or end the entire Session. */
+  async #confirmTerminalExits(key: string, ids: string[]): Promise<string[]> {
+    const shown = this.#session;
+    if (!shown?.terminals || sessionKey(shown.hostId, shown.directory) !== key) return [];
+    const { scope } = shown.terminals;
+    const { layout } = this.#sessions.open(shown.hostId, shown.directory);
+    const connection = this.#hosts.get(shown.hostId)?.connection;
+    if (!connection) return [];
+    const current = () => this.#session === shown && shown.terminals?.scope === scope && !connection.closed
+      && this.#sessions.open(shown.hostId, shown.directory).layout === layout
+      && this.#hosts.get(shown.hostId)?.connection === connection;
+    // A shared check must have started after receiving this layout. An
+    // outstanding snapshot for the previous split can predate its terminals.
+    if (shown.watching?.connection === connection && shown.watching.checking !== layout) {
+      await shown.watching.ready;
+      if (!current()) return [];
+    }
+    if (!await this.#watchTerminals(shown, layout) || !current()) return [];
+    const live = new Set(shown.terminals.list.map(({ id }) => id));
+    return ids.filter((id) => !live.has(id));
+  }
+
+  #terminalUpdated(hostId: string, terminal: HostTerminal, startedHere = false) {
     const shown = this.#session;
     if (!shown || shown.hostId !== hostId) return;
-    if (shown.watching?.created.get(terminal.id)?.scope === terminal.scope) {
-      shown.watching.created.set(terminal.id, terminal);
+    if (shown.watching && (!startedHere || !shown.watching.changes.has(terminal.id))) {
+      shown.watching.changes.set(terminal.id, { scope: terminal.scope, terminal, startedHere });
     }
     if (!shown.terminals || shown.terminals.scope !== terminal.scope) return;
     const { list } = shown.terminals;
@@ -2109,8 +2146,7 @@ export class HostStore {
         ...(front?.hostId === shown.hostId ? { openedFrom: front.threadId } : {}),
       });
       if (this.#session === shown && this.#hosts.get(shown.hostId)?.connection === connection) {
-        if (shown.watching) shown.watching.created.set(terminal.id, terminal);
-        this.#terminalUpdated(shown.hostId, terminal);
+        this.#terminalUpdated(shown.hostId, terminal, true);
       }
       return terminal.id;
     } catch (error) {
