@@ -326,6 +326,13 @@ After a release, a lost target or a helper restart, the Host must require a fres
   requested mode and current Core Graphics bounds. A reported mismatch still fails. Creation
   and mode changes require a positive Core Graphics match. Test releasing and then adding one
   window again while a second window of the same app remains parked.
+- Connecting, removing or resizing a display can also reset another display to its first mode.
+  Serialize these changes in `WindowArrangement`. Pause the other App windows through verification
+  and restore only the retained display and the same original AX window. Never move a replacement
+  window or change a physical display. A new viewer or an encoder restart waits for verification.
+  Frames and input never wait. If a window closes during either check, retire its assignment and
+  report `closed`. A viewer disconnect alone leaves the assignment live. Verify two windows of one
+  app in separate Sessions, a late surface subscriber to a still window and a simultaneous desktop.
 - The Host shares one capture across viewers. Use `SCContentFilter(desktopIndependentWindow:)`
   and the ordinary native surface or hardware video path. Verify the original AX element, pid,
   window number, full containment, display identity, permissions and login before delivery,

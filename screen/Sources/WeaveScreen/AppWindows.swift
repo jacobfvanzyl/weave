@@ -6,6 +6,7 @@ import ScreenCore
 @MainActor
 protocol AppWindowStage: Sendable {
     var valid: Bool { get }
+    nonisolated var displayPause: DisplayPause { get }
     nonisolated func permitsDelivery() -> Bool
     func resize(box: PixelSize, scale: Double?) async -> Stage.Placed?
     func release() async -> Bool
@@ -45,6 +46,9 @@ final class AppWindowView: @unchecked Sendable {
         self.previous = previous
     }
 
+    var displayPause: DisplayPause { stage.displayPause }
+    /// Closing an ordinary viewer leaves the assignment available.
+    var assignmentEnded: Bool { lifetime.invalidated }
     var stopping: Bool { lock.withLock { stopped } }
     var finished: Bool { lock.withLock { done } }
 
@@ -86,14 +90,22 @@ final class AppWindowView: @unchecked Sendable {
     /// system call can refuse a new capture, but cannot keep a release waiting.
     func ready() async -> Bool {
         let deadline = ContinuousClock.now + .seconds(4)
-        while let previous, !previous.finished {
-            guard !Task.isCancelled, !stopping, lifetime.allows(), .now < deadline else { return false }
+        while !Task.isCancelled, !stopping, lifetime.allows(), .now < deadline {
+            if previous?.finished != false, let allowed = displayPause.checkIfStable(checkMembership) {
+                return allowed
+            }
             try? await Task.sleep(for: .milliseconds(20))
         }
-        return !Task.isCancelled && permitsDelivery()
+        return false
     }
 
-    func permitsDelivery() -> Bool {
+    func captureAccess() -> DeliveryPermit {
+        DeliveryPermit(display: displayPause) { self.checkMembership() }
+    }
+
+    func permitsDelivery() -> Bool { displayPause.whileStable(checkMembership) }
+
+    private func checkMembership() -> Bool {
         guard !stopping, lifetime.allows() else { return false }
         guard stage.permitsDelivery() else { lifetime.revoke(); return false }
         return !stopping && lifetime.allows()
@@ -107,7 +119,7 @@ final class AppWindowView: @unchecked Sendable {
 
     /// Releases of held buttons and keys can finish after stop, but only
     /// against the original window while it still belongs to this display.
-    func permitsInput() -> Bool { !finished && stage.permitsDelivery() }
+    func permitsInput() -> Bool { !finished && displayPause.whileStable { stage.permitsDelivery() } }
 
     @MainActor
     func resize(box: PixelSize, scale: Double?) async -> Stage.Placed? {

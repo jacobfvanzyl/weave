@@ -5,14 +5,33 @@ import Foundation
 final class DeliveryPermit: @unchecked Sendable {
     private let lock = NSLock()
     private let check: @Sendable () -> Bool
+    private let display: DisplayPause?
     private var revoked = false
     private var paused = false
 
-    init(check: @escaping @Sendable () -> Bool = { true }) {
+    init(display: DisplayPause? = nil, check: @escaping @Sendable () -> Bool = { true }) {
+        self.display = display
         self.check = check
     }
 
     func allows() -> Bool {
+        if let display { return display.whileStable(checkPermission) }
+        return checkPermission()
+    }
+
+    /// Dropping a frame during a sibling's resize is fine. Dropping the
+    /// only opportunity to start or restart the stream would leave it blank.
+    /// Never wait on an encoder, input, or frame delivery queue.
+    func whenStable() async -> Bool {
+        guard let display else { return allows() }
+        while !Task.isCancelled, !invalidated {
+            if let allowed = display.checkIfStable(checkPermission) { return allowed }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+
+    private func checkPermission() -> Bool {
         lock.withLock {
             guard !paused else { return false }
             if !revoked && !check() { revoked = true }

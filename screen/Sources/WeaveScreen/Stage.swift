@@ -20,7 +20,9 @@ import ScreenCore
 /// Main actor throughout: the display wants AppKit's loop, and the Accessibility calls are
 /// synchronous IPC into the window's app, each with a short timeout.
 @MainActor
-final class Stage {
+final class Stage: KeptPlacement {
+    nonisolated let displayPause = DisplayPause()
+
     /// What the capture needs once the window is on the display.
     struct Placed: Equatable {
         var displayID: CGDirectDisplayID
@@ -164,12 +166,15 @@ final class Stage {
         guard !Task.isCancelled, assignment?.allows() != false, claim(windowID) else {
             return .failure(.init("the window is on another display already"))
         }
-        do {
-            let placed = try await stage.stage(pid: pid)
-            return .success((stage, placed))
-        } catch {
-            await stage.release()
-            return .failure(error)
+        return await WindowArrangement.shared.change {
+            do throws(StageFailure) {
+                let placed = try await stage.stage(pid: pid)
+                if assignment != nil { WindowArrangement.shared.register(stage) }
+                return .success((stage, placed))
+            } catch {
+                await stage.releaseDisplay()
+                return .failure(error)
+            }
         }
     }
 
@@ -228,7 +233,7 @@ final class Stage {
             try? await Task.sleep(for: .milliseconds(150))
             guard let self else { return }
             self.keepScheduled = false
-            guard let kept = self.kept, let now = AX.frame(self.element), self.canMove,
+            guard !self.displayPause.active, let kept = self.kept, let now = AX.frame(self.element), self.canMove,
                   self.display?.bounds.contains(kept) == true else { return }
             if self.assignment != nil, self.display?.bounds.contains(now) != true {
                 self.lost("The App window left its display.")
@@ -247,17 +252,20 @@ final class Stage {
 
     /// A new box: the display and the window follow it. Nil when the display is gone.
     func resize(box: PixelSize, scale: Double?) async -> Placed? {
-        guard display != nil, !released else { return nil }
-        self.box = box
-        let scale = scale.map { VirtualLayout.displayScale($0) } ?? plan.scale
-        do {
-            try await apply(VirtualLayout.plan(box: box, scale: scale, menuBar: menuBar))
-            return placed(try await fitWindow())
-        } catch {
-            log("virtual display resize: \(error)")
-            await fallback("The window's own display couldn't be resized. Sharing the original window instead.")
-            return nil
+        let result: Placed? = await WindowArrangement.shared.change(except: self) {
+            guard display != nil, !released, !Task.isCancelled else { return nil }
+            self.box = box
+            let scale = scale.map { VirtualLayout.displayScale($0) } ?? plan.scale
+            do {
+                try await apply(VirtualLayout.plan(box: box, scale: scale, menuBar: menuBar))
+                return placed(try await fitWindow())
+            } catch {
+                log("virtual display resize: \(error)")
+                return nil
+            }
         }
+        if result == nil { await fallback("The window's own display couldn't be resized. Sharing the original window instead.") }
+        return result
     }
 
     private func placed(_ size: CGSize) -> Placed {
@@ -300,11 +308,11 @@ final class Stage {
     }
 
     /// A new plan: the display's mode changes in place if its size does, and it is placed again.
-    private func apply(_ next: VirtualLayout.Plan) async throws(StageFailure) {
+    private func apply(_ next: VirtualLayout.Plan, restoring: Bool = false) async throws(StageFailure) {
         guard let display, !released, !Task.isCancelled, assignment?.allows() != false, display.identity.permitsDesktop else {
             throw StageFailure("the virtual display is gone")
         }
-        let changed = next.display != plan.display || next.scale != plan.scale
+        let changed = restoring || next.display != plan.display || next.scale != plan.scale
         plan = next
         guard changed else {
             guard display.keepsRequestedMode else { throw StageFailure("the virtual display changed size") }
@@ -474,7 +482,13 @@ final class Stage {
     /// would put it. Safe to call twice.
     @discardableResult
     func release() async -> Bool {
+        await WindowArrangement.shared.change(except: self) { await releaseDisplay() }
+    }
+
+    @discardableResult
+    private func releaseDisplay() async -> Bool {
         guard !released else { return true }
+        WindowArrangement.shared.forget(self)
         released = true
         assignment?.revoke()
         kept = nil
@@ -493,7 +507,9 @@ final class Stage {
                     restored = Self.close(live.bounds, original)
                 }
             }
+            let removed = display.displayID
             display.destroy()
+            await WindowArrangement.shared.removed(removed)
         } else if display != nil {
             restoreWindow()
         }
@@ -546,6 +562,34 @@ final class Stage {
 
     // MARK: The arrangement
 
+    /// Only an in-process change to a sibling may invoke this. WindowServer
+    /// sometimes restores the old mode and AX frame as a pair, sometimes in
+    /// two steps. Keep the original display, window and AX element throughout.
+    func recheckPlacement() async {
+        guard !released, assignment?.allows() == true else { return }
+        guard displayPause.active, let display, let record, let kept,
+              display.isAlive, display.identity.permitsCapture, !Self.isLocked(),
+              CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
+              let live = Windows.live(windowID), live.pid == record.app, live.layer == 0, live.onScreen,
+              VirtualDisplay.windowID(element, pid: record.app) == windowID,
+              display.bounds.contains(live.bounds.origin) else {
+            lost("The App window left its display.")
+            return
+        }
+        if display.keepsRequestedMode && display.identity.permitsDesktop
+            && display.bounds.contains(live.bounds) && Self.close(kept, live.bounds) { return }
+        do {
+            guard await display.placeAtCorner() else { throw StageFailure("The corner is unavailable.") }
+            if !display.keepsRequestedMode { try await apply(plan, restoring: true) }
+            _ = try await moveWindow(measuring: false)
+            guard canMove, let current = Windows.live(windowID), display.bounds.contains(current.bounds) else {
+                throw StageFailure("The App window no longer fits.")
+            }
+        } catch {
+            lost("The App window couldn't be verified after the display arrangement changed.")
+        }
+    }
+
     /// If a topology change moves the stage or leaves a shared edge, return
     /// its window home. Never change the person's display arrangement.
     private func startWatchingArrangement() {
@@ -569,7 +613,7 @@ final class Stage {
             try? await Task.sleep(for: .milliseconds(200))
             guard let self else { return }
             self.replaceScheduled = false
-            guard !self.released, !self.changingMode, let display = self.display else { return }
+            guard !self.released, !self.changingMode, !self.displayPause.active, let display = self.display else { return }
             if !display.keepsRequestedMode || !display.identity.permitsDesktop
                 || self.kept.map({ !display.bounds.contains($0) }) == true {
                 await self.fallback("The display arrangement changed. Sharing the original window instead.")

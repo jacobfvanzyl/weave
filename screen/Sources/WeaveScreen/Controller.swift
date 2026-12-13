@@ -106,7 +106,7 @@ final class CaptureController: @unchecked Sendable {
                 return Permissions.isDenied(error) ? .permission : .failure
             }
         }
-        if let appWindow, !(await appWindow.ready()) { return Task.isCancelled ? .ok : .notFound }
+        if let appWindow, !(await appWindow.ready()) { return cannotStart(appWindow, sink: sink) }
         let content: SCShareableContent
         do {
             content = try await Windows.shareable(excludingDesktop: false)
@@ -140,10 +140,8 @@ final class CaptureController: @unchecked Sendable {
         var displayEvent: Wire.Display?
         if let appWindow {
             guard let box = options.box,
-                  let placed = await appWindow.resize(box: box, scale: options.scale), appWindow.permitsDelivery() else {
-                if Task.isCancelled { return .ok }
-                sink.sendControl(Wire.eventFrame(.error(message: "The App window couldn't be verified on its display.")))
-                return .notFound
+                  let placed = await appWindow.resize(box: box, scale: options.scale), await appWindow.ready() else {
+                return cannotStart(appWindow, sink: sink)
             }
             displayEvent = placed.event
             geometry = FrameGeometry(width: Double(placed.window.width), height: Double(placed.window.height), scale: Double(placed.scale))
@@ -171,6 +169,15 @@ final class CaptureController: @unchecked Sendable {
         return await controller.capture(ready: ready)
     }
 
+    /// Only an ended assignment may tell the Host to retire the window.
+    /// A slow previous viewer or a busy display can be retried in place.
+    private static func cannotStart(_ view: AppWindowView, sink: Sink) -> Exit {
+        if view.assignmentEnded { return .notFound }
+        if Task.isCancelled || view.stopping { return .ok }
+        sink.sendControl(Wire.eventFrame(.error(message: "The Mac is still arranging this window. Try again.")))
+        return .failure
+    }
+
     private init(options: CaptureOptions, window: SCWindow?, filter: SCContentFilter, geometry: FrameGeometry, sink: Sink,
                  stage: Stage?, displayEvent: Wire.Display?, desktop: DedicatedDesktop? = nil, appWindow: AppWindowView? = nil) {
         self.options = options
@@ -180,8 +187,7 @@ final class CaptureController: @unchecked Sendable {
         self.picture = desktop?.readiness.current
         let identity = desktop?.identity
         let pid = window?.owningApplication?.processID ?? 0
-        self.access = DeliveryPermit {
-            if let appWindow { return appWindow.permitsDelivery() }
+        self.access = appWindow?.captureAccess() ?? DeliveryPermit {
             guard CGPreflightScreenCaptureAccess() else { return false }
             if let identity { return identity.permitsDesktop }
             return !Stage.isLocked() && pid > 0 && Windows.live(options.window)?.pid == pid
@@ -207,11 +213,14 @@ final class CaptureController: @unchecked Sendable {
 
     /// Never announce a title or a surface capability after a lock, permission
     /// change or stop that happened while this source was being prepared.
-    private func announce() {
-        guard mayCapture() else { return }
+    private func announce() async {
+        guard await mayStartStream() else { return }
         guard CGPreflightScreenCaptureAccess() else { return stop(.failed("Screen Recording permission was withdrawn.")) }
         sendWindowEvent()
         if let displayEvent { sink.sendControl(Wire.eventFrame(.display(displayEvent))) }
+        appWindow?.displayPause.onResume { [weak self] in
+            self?.control.async { [weak self] in self?.resumeAfterDisplayChange() }
+        }
         switch surfaces {
         case .success(let offered)?:
             offered.announce(to: sink)
@@ -219,6 +228,22 @@ final class CaptureController: @unchecked Sendable {
             log(failure.message)
             sink.sendControl(Wire.eventFrame(.surfaces(service: nil, error: failure.message)))
         case nil: break
+        }
+    }
+
+    /// Another display can interrupt the first surface subscription or
+    /// suppress a reference frame. Refresh the verified output without
+    /// rebuilding the stream or turning on an encoder for a local viewer.
+    private func resumeAfterDisplayChange() {
+        guard mayCapture() else { return }
+        sendWindowEvent()
+        if case .success(let offered)? = surfaces {
+            offered.announce(to: sink)
+            offered.replayIfNeeded()
+        }
+        if locked({ encoding }) {
+            encoder.resendFormat()
+            encoder.requestKeyframe()
         }
     }
 
@@ -236,7 +261,7 @@ final class CaptureController: @unchecked Sendable {
         sink.onNeedKeyframe = { [weak self] in self?.encoder.requestKeyframe() }
         sink.onBroken = { [weak self] in self?.stop(.broken) }
         if Task.isCancelled { stop(.requested) }
-        announce()
+        await announce()
         if let stage {
             await MainActor.run { stage.onLost = { [weak self] reason in self?.stageLost(reason) } }
         }
@@ -252,7 +277,7 @@ final class CaptureController: @unchecked Sendable {
         let size = outputSize
         locked { if encoding, stopReason == nil { encoder.beginStream(size: size) } }
         if Task.isCancelled { stop(.requested) }
-        if mayCapture() {
+        if await mayStartStream() {
             do {
                 try await stream.start(size: size, fps: options.fps, fullSize: size == fullSize(), use: locked { running })
                 log("capturing \(desktop == nil ? "window \(windowID)" : "virtual desktop")\(sink.id.map { " (capture \($0))" } ?? "") at \(size), \(options.codec.rawValue), up to \(options.fps) fps")
@@ -275,7 +300,7 @@ final class CaptureController: @unchecked Sendable {
             control.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.stop(.requested) }
         }
 
-        let reason = await waitForStop()
+        let stopped = await waitForStop()
         input?.finish()
         closeWatch?.cancel()
         let restart = locked { restartTask }
@@ -292,6 +317,10 @@ final class CaptureController: @unchecked Sendable {
         await desktop?.release()
         encoder.finish()
         stats.stopPrinting()
+        // Either the frame check or the parked-window watcher may notice
+        // a closed App window first. Both must retire the Host assignment.
+        // A viewer disconnect alone never ends an assignment.
+        let reason: StopReason = appWindow?.assignmentEnded == true ? .closed : stopped
         switch reason {
         case .closed: sink.sendControl(Wire.eventFrame(.closed))
         case .failed(let message):
@@ -310,13 +339,19 @@ final class CaptureController: @unchecked Sendable {
     /// The desktop watcher also checks while the picture is still.
     private func mayCapture() -> Bool {
         guard locked({ stopReason == nil }) else { return false }
-        guard access.allows() else {
-            if access.invalidated {
-                stop(.failed("Screen Recording, the unlocked session or the shared display is no longer available."))
-            }
-            return false
+        return checkAccess(access.allows())
+    }
+
+    private func mayStartStream() async -> Bool {
+        guard locked({ stopReason == nil }) else { return false }
+        return checkAccess(await access.whenStable())
+    }
+
+    private func checkAccess(_ allowed: Bool) -> Bool {
+        if !allowed && access.invalidated {
+            stop(.failed("Screen Recording, the unlocked session or the shared display is no longer available."))
         }
-        return true
+        return allowed
     }
 
     /// Capture queue.
@@ -566,7 +601,7 @@ final class CaptureController: @unchecked Sendable {
             if !same, !stopping {
                 encoder.suspend()
                 if resize == nil && appChange == nil { await stream.stop() }
-                if mayCapture() {
+                if await mayStartStream() {
                     let use = locked { () -> WindowStream.Use in
                         outputSize = target
                         running = wantedUse()

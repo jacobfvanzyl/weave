@@ -46,6 +46,12 @@ final class DedicatedDesktop {
     }
 
     static func make(box: PixelSize, scale: Double?, fps: Int, sink: Sink) async throws -> (DedicatedDesktop, Source) {
+        try await WindowArrangement.shared.change {
+            try await makeDisplay(box: box, scale: scale, fps: fps, sink: sink)
+        }
+    }
+
+    private static func makeDisplay(box: PixelSize, scale: Double?, fps: Int, sink: Sink) async throws -> (DedicatedDesktop, Source) {
         try Task.checkCancellation()
         guard !reserved else { throw StageFailure("A virtual desktop is already starting or in use.") }
         guard !Stage.isLocked() else { throw StageFailure("Unlock this Mac to use a virtual desktop.") }
@@ -75,7 +81,7 @@ final class DedicatedDesktop {
             let source = try await desktop.source()
             return (desktop, source)
         } catch {
-            await desktop.release()
+            await desktop.releaseDisplay()
             throw error
         }
     }
@@ -83,6 +89,10 @@ final class DedicatedDesktop {
     /// Mode changes only target the retained virtual object. Stop the previous
     /// SCStream before applying a mode and bind a new filter to the same ID.
     func resize(box: PixelSize, scale: Double?) async throws -> Source {
+        try await WindowArrangement.shared.change { try await resizeDisplay(box: box, scale: scale) }
+    }
+
+    private func resizeDisplay(box: PixelSize, scale: Double?) async throws -> Source {
         guard valid else { throw StageFailure("The virtual desktop is no longer available.") }
         changing = true
         defer { changing = false }
@@ -259,6 +269,10 @@ final class DedicatedDesktop {
     }
 
     func release() async {
+        await WindowArrangement.shared.change { await releaseDisplay() }
+    }
+
+    private func releaseDisplay() async {
         control.close()
         applicationRequests.clear()
         ended = true
@@ -270,6 +284,7 @@ final class DedicatedDesktop {
         await windows.restore(ending: true)
         display.onTerminated = nil
         display.destroy()
+        await WindowArrangement.shared.removed(identity.id)
         Self.reserved = false
     }
 }

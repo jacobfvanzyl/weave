@@ -29,6 +29,7 @@ final class Surfaces: @unchecked Sendable {
     private var sequence: UInt64 = 0
     private var stopped = false
     private var paused = false
+    private var missedReplay = false
 
     struct Held {
         let buffer: CVPixelBuffer
@@ -91,10 +92,21 @@ final class Surfaces: @unchecked Sendable {
         let held = Held(buffer: buffer, sequence: sequence, captured: captured)
         // Released outside the lock, as their last reference may free a surface.
         let released = hold.keep(Unchecked(held))
+        missedReplay = false
         sendLocked(held)
         lock.unlock()
         _ = released
         return true
+    }
+
+    /// A subscriber can join during another display's mode change. A still
+    /// window might not produce another frame when the arrangement settles.
+    func replayIfNeeded() {
+        lock.withLock {
+            guard missedReplay, !stopped, !paused, let held = hold.newest?.value, access.allows() else { return }
+            missedReplay = false
+            sendLocked(held)
+        }
     }
 
     /// Between display modes, keep subscribers but discard the old picture.
@@ -162,8 +174,12 @@ final class Surfaces: @unchecked Sendable {
             // A new subscriber may arrive long after the last frame. Permission,
             // lock state and display identity must still hold at replay time.
             if !paused, let newest = hold.newest?.value,
-               let surface = CVPixelBufferGetIOSurface(newest.buffer)?.takeUnretainedValue(), access.allows() {
-                _ = wsp_send_surface(subscriber, surface, newest.sequence, newest.captured)
+               let surface = CVPixelBufferGetIOSurface(newest.buffer)?.takeUnretainedValue() {
+                if access.allows() {
+                    _ = wsp_send_surface(subscriber, surface, newest.sequence, newest.captured)
+                } else {
+                    missedReplay = true
+                }
             }
             let count = subscribers.count
             lock.unlock()

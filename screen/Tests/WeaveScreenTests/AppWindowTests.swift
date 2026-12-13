@@ -26,11 +26,20 @@ import Testing
         }
     }
 
-    private final class SyntheticStage: AppWindowStage {
+    private final class SyntheticStage: AppWindowStage, KeptPlacement {
         let displayID: UInt32
         nonisolated let membership = DeliveryPermit()
+        nonisolated let displayPause = DisplayPause()
         var valid: Bool { membership.allows() }
         var sizes: [PixelSize] = []
+        var verifications = 0
+        var verifying: Pause?
+        func recheckPlacement() async {
+            #expect(!Task.isCancelled && displayPause.active)
+            verifications += 1
+            await verifying?.hold()
+        }
+
         var releases = 0
         var restored = true
         var resizing: Pause?
@@ -91,6 +100,133 @@ import Testing
         options.surfaces = true
         options.encode = false
         return options
+    }
+
+    @Test func addingAnotherDisplayPausesTheViewThroughVerificationAndDoesNotRevokeIt() async throws {
+        let fixture = Fixture()
+        let windows = fixture.make()
+        let first = try binding(1)
+        try await windows.keep(first).value.get()
+        let view = try #require(try windows.begin(1, options: options(first)).get())
+        let permit = view.captureAccess()
+        let stage = try #require(fixture.stages.first)
+        let arrangement = WindowArrangement()
+        arrangement.register(stage)
+        let verification = Pause()
+        stage.verifying = verification
+        #expect(permit.allows() && view.permitsInput())
+        let change = Task { @MainActor in
+            await arrangement.change {
+                #expect(!permit.allows())
+                #expect(!view.permitsInput() && !view.permitsDelivery())
+                #expect(!permit.invalidated)
+                #expect(windows.listed() == [1: first])
+            }
+        }
+        try await verification.reach()
+        #expect(!permit.allows() && !view.permitsInput())
+        permit.pause()
+        verification.resume()
+        await change.value
+        #expect(!permit.invalidated && !permit.allows())
+        permit.resume()
+        #expect(permit.allows() && view.permitsInput())
+        #expect(stage.verifications == 1)
+        windows.end(1, window: 1, view: view)
+        try await windows.release(first).value.get()
+    }
+
+    @Test func streamStartsWaitForPlacementButFramesAndInputNeverWait() async throws {
+        let fixture = Fixture()
+        let windows = fixture.make()
+        let key = try binding(1)
+        try await windows.keep(key).value.get()
+        let view = try #require(try windows.begin(1, options: options(key)).get())
+        let permit = view.captureAccess()
+        let display = view.displayPause
+        display.begin()
+        let start = Task { await permit.whenStable() }
+        let cancelled = Task { await permit.whenStable() }
+        let stopped = view.captureAccess()
+        let stop = Task { await stopped.whenStable() }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(!permit.allows() && !view.permitsInput() && !permit.invalidated)
+        cancelled.cancel()
+        stopped.revoke()
+        #expect(await cancelled.value == false)
+        #expect(await stop.value == false)
+        display.end()
+        #expect(await start.value)
+        #expect(permit.allows() && view.permitsInput())
+        windows.stop(1)
+        #expect(!permit.allows() && !view.assignmentEnded)
+        windows.end(1, window: 1, view: view)
+        let next = try #require(try windows.begin(2, options: options(key)).get())
+        let lost = next.captureAccess()
+        display.begin()
+        let restart = Task { await lost.whenStable() }
+        next.invalidate()
+        display.end()
+        #expect(await restart.value == false)
+        #expect(next.assignmentEnded)
+        windows.end(2, window: 1, view: next)
+        try await windows.release(key).value.get()
+    }
+
+    @Test func revocationDuringAnotherDisplayChangeIsFinal() async throws {
+        let fixture = Fixture()
+        let windows = fixture.make()
+        let key = try binding(1)
+        try await windows.keep(key).value.get()
+        let view = try #require(try windows.begin(1, options: options(key)).get())
+        let permit = view.captureAccess()
+        let arrangement = WindowArrangement()
+        let stage = try #require(fixture.stages.first)
+        arrangement.register(stage)
+        await arrangement.change {
+            #expect(!permit.allows())
+            stage.membership.revoke()
+        }
+        #expect(!permit.allows() && permit.invalidated)
+        #expect(!view.permitsInput())
+        #expect(windows.listed().isEmpty)
+        windows.end(1, window: 1, view: view)
+        try await windows.release(key).value.get()
+    }
+
+    @Test func changesSerializeAndEvenACancelledOperationSettlesItsSiblings() async throws {
+        let arrangement = WindowArrangement()
+        let first = SyntheticStage(displayID: 1)
+        let second = SyntheticStage(displayID: 2)
+        arrangement.register(first)
+        arrangement.register(second)
+        let entered = Pause()
+        let original = Task { @MainActor in
+            try await arrangement.change(except: first) {
+                #expect(!first.displayPause.active && second.displayPause.active)
+                await entered.hold()
+                try Task.checkCancellation()
+            }
+        }
+        try await entered.reach()
+        let next = Task { @MainActor in
+            await arrangement.change(except: second) {
+                #expect(first.displayPause.active && !second.displayPause.active)
+                #expect(second.verifications == 1)
+                arrangement.forget(second)
+            }
+        }
+        await Task.yield()
+        original.cancel()
+        entered.resume()
+        do {
+            try await original.value
+            Issue.record("The cancelled operation completed.")
+        } catch is CancellationError {}
+        await next.value
+        #expect(!first.displayPause.active && !second.displayPause.active)
+        await arrangement.change {}
+        #expect(first.verifications == 2 && second.verifications == 1)
     }
 
     @Test func repliesContainOnlyTheHelperContract() throws {

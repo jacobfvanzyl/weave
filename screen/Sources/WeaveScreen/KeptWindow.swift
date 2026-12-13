@@ -25,11 +25,13 @@ final class KeptWindow: AppWindowStage {
     }
 
     private let stage: Stage
+    nonisolated let displayPause: DisplayPause
     private nonisolated let target: Target
     private var changing = false
 
     private init(stage: Stage, target: Target) {
         self.stage = stage
+        self.displayPause = stage.displayPause
         self.target = target
     }
 
@@ -94,7 +96,7 @@ final class KeptWindow: AppWindowStage {
     }
 
     var valid: Bool {
-        if changing {
+        if changing || displayPause.active {
             // A mode change can temporarily move both the display and its
             // window. No picture or input may be delivered in this interval.
             return target.display.permitsCapture && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted()
@@ -109,9 +111,11 @@ final class KeptWindow: AppWindowStage {
     func resize(box: PixelSize, scale: Double?) async -> Stage.Placed? {
         guard !changing, valid else { return nil }
         changing = true
-        defer { changing = false }
-        guard let placed = await stage.resize(box: box, scale: scale), placed.displayID == target.display.id,
-              stage.stillOwns(target.display.id), permitsDelivery() else { return nil }
+        let placed = await stage.resize(box: box, scale: scale)
+        // Another queued change can start before this actor resumes.
+        // Delivery still requires the full check after that change settles.
+        changing = false
+        guard let placed, placed.displayID == target.display.id, valid else { return nil }
         return placed
     }
 

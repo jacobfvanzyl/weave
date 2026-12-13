@@ -406,6 +406,38 @@ import Testing
         #expect(report.firstTimestamp == 1_000_000)
     }
 
+    @Test func aSubscriberJoiningDuringASiblingResizeOnlyReceivesAStillAfterReverification() throws {
+        let image = try makeImage(size: .init(width: 128, height: 96), brightness: 80)
+        for revoked in [true, false] {
+            let pause = DisplayPause()
+            let access = DeliveryPermit(display: pause)
+            let offered = try Surfaces.start(stats: Stats(), capture: 43, access: access).get()
+            defer { offered.stop() }
+            pause.onResume { [weak offered] in offered?.replayIfNeeded() }
+            try #require(offered.send(image, pts: .zero))
+            pause.begin()
+            var receive: mach_port_t = 0
+            try #require(wsp_subscribe(offered.service, &receive) == KERN_SUCCESS)
+            defer { wsp_destroy(receive) }
+            let deadline = Date().addingTimeInterval(2)
+            while !offered.subscribed && Date() < deadline { Thread.sleep(forTimeInterval: 0.005) }
+            try #require(offered.subscribed)
+            var got: Unmanaged<IOSurfaceRef>?
+            var sequence: UInt64 = 0
+            var captured: UInt64 = 0
+            #expect(wsp_next_surface(receive, 50, &got, &sequence, &captured) == MACH_RCV_TIMED_OUT)
+            if revoked { access.revoke() }
+            pause.end()
+            if !revoked {
+                try #require(wsp_next_surface(receive, 1000, &got, &sequence, &captured) == KERN_SUCCESS)
+                let received = try #require(got?.takeRetainedValue())
+                #expect(IOSurfaceGetWidth(received) == 128 && sequence == 1)
+            }
+            offered.replayIfNeeded()
+            #expect(wsp_next_surface(receive, 50, &got, &sequence, &captured) == MACH_RCV_TIMED_OUT)
+        }
+    }
+
     @Test func aLateSurfaceSubscriberCannotReplayARevokedOrResizingDesktop() throws {
         let image = try makeImage(size: .init(width: 128, height: 96), brightness: 80)
         for revoked in [true, false] {
