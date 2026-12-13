@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runCommand } from '@/app/commands';
@@ -11,6 +11,8 @@ import { ScreenError } from '@/screen/screens';
 import { screenSocket } from '@/screen/testing';
 import type { ScreenLayers } from '@/screen/layer';
 import { desktopBlock, screenBlock } from '@/session/blocks';
+import { layoutWith, removeBlock, setBlockProps } from '@/session/layout';
+import { useScreenViews } from './visible-screens';
 
 function MockApp({ scenario }: { scenario: 'screens' | 'session' | 'desktop' }) {
   return <AppShell controller={useMockController(scenario)} />;
@@ -79,6 +81,47 @@ describe('a dedicated desktop', () => {
     expect(canvas).not.toBeInTheDocument();
     expect(socket.close).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a local pick while waiting for its layout and drops it if the Host later rolls back', () => {
+    const saved = desktopBlock('same');
+    const chosen = screenBlock({ id: 72, pid: 100, title: 'Example', app: 'Preview' }, saved.id);
+    const old = layoutWith([saved]);
+    const view = renderHook((layout) => useScreenViews('mac', layout), { initialProps: old });
+    act(() => view.result.current.viewing(chosen, true));
+    view.rerender({ ...old });
+    expect(view.result.current.isViewing(saved)).toBe(false);
+    view.rerender(layoutWith([chosen]));
+    expect(view.result.current.isViewing(chosen)).toBe(true);
+    view.rerender(old);
+    expect(view.result.current.isViewing(saved)).toBe(false);
+    view.rerender(layoutWith([chosen]));
+    expect(view.result.current.isViewing(chosen)).toBe(false);
+  });
+
+  it.each(['remove', 'retarget'])('forgets local viewing consent when another device changes the Block (%s)', async (operation) => {
+    const user = userEvent.setup();
+    const { socket, host, connect } = screenSocket();
+    const attachScreen = vi.fn(async () => ({ url: 'ws://screen.invalid', ticket: 'test' }));
+    function Shared({ changed = false }: { changed?: boolean }) {
+      const { model, actions } = useMockController('desktop');
+      const session = model.session!;
+      const other = screenBlock({ id: 72, pid: 100, title: 'Example', app: 'Preview' }, 'desktop');
+      const layout = !changed ? session.layout : operation === 'remove'
+        ? removeBlock(session.layout, 'desktop')
+        : setBlockProps(session.layout, 'desktop', other.props);
+      return <AppShell controller={{ model: { ...model, session: { ...session, layout } }, actions: { ...actions, attachScreen, connectScreen: connect } }} />;
+    }
+    const view = render(<Shared />);
+    await user.click(screen.getByRole('button', { name: 'Open desktop' }));
+    await waitFor(() => expect(host.subprotocol()).not.toBe(''));
+    act(() => host.open());
+    view.rerender(<Shared changed />);
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    expect(attachScreen).toHaveBeenCalledTimes(1);
+    view.rerender(<Shared />);
+    expect(screen.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+    expect(attachScreen).toHaveBeenCalledTimes(1);
   });
 
   it('waits for a private control grant, separates text from Return and never takes back a transferred grant', async () => {

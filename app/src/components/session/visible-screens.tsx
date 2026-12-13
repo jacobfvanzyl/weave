@@ -1,10 +1,48 @@
 // The last viewer leaving a Virtual Desktop restores its windows. Keep a visible Screen's
 // viewer at the Session level while zoom, drag or dock replaces the layout around it. A Block
 // hidden or removed still unmounts immediately. LiveScreen keys the stream by its actual source.
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { SessionBlock } from '@/host/protocol';
-import { SCREEN_BLOCK } from '@/session/blocks';
+import type { SessionBlock, SessionLayout } from '@/host/protocol';
+import { SCREEN_BLOCK, screenSource } from '@/session/blocks';
+import { layoutBlocks } from '@/session/layout';
+
+/** A shared layout can name a source, never grant access to it on this device. */
+export function useScreenViews(hostId: string, layout: SessionLayout) {
+  const [views, setViews] = useState<ReadonlyMap<string, string>>(new Map());
+  const isViewing = (block: SessionBlock) => views.has(block.id) && views.get(block.id) === screenSource(hostId, block);
+  const viewing = (block: SessionBlock, enabled: boolean) => {
+    const source = enabled && screenSource(hostId, block);
+    setViews((current) => {
+      const next = new Map(current);
+      if (source) next.set(block.id, source);
+      else next.delete(block.id);
+      return next;
+    });
+  };
+
+  // Removal or retargeting revokes consent even if another device later
+  // restores that source. A new local choice may precede its own layout.
+  const lastLayout = useRef(layout);
+  useEffect(() => {
+    const before = lastLayout.current;
+    lastLayout.current = layout;
+    if (before === layout || !views.size) return;
+    const sources = (snapshot: SessionLayout) => new Map(layoutBlocks(snapshot)
+      .filter(({ type }) => type === SCREEN_BLOCK)
+      .map((block) => [block.id, screenSource(hostId, block)]));
+    const was = sources(before);
+    const now = sources(layout);
+    setViews((current) => {
+      const kept = new Map(current);
+      for (const [id, source] of current) {
+        if (was.get(id) === source && now.get(id) !== source) kept.delete(id);
+      }
+      return kept.size === current.size ? current : kept;
+    });
+  }, [layout, views.size, hostId]);
+  return { isViewing, viewing };
+}
 
 function outlet() {
   const target = document.createElement('div');

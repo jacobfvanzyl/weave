@@ -22,7 +22,7 @@ import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
 import { NameInput } from '@/components/session/name-input';
 import { type BlockActions, BlockRail, TabBlocks } from '@/components/session/tab-blocks';
-import { useVisibleScreens } from '@/components/session/visible-screens';
+import { useScreenViews, useVisibleScreens } from '@/components/session/visible-screens';
 import { useTabDrag } from '@/components/session/use-tab-drag';
 import { ThreadHeader } from '@/components/thread-view';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -40,7 +40,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
+import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -125,17 +125,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const canScreens = Boolean(host?.canScreens && !host.screenIssue && actions.listScreens && actions.attachScreen);
   const canDesktop = Boolean(canScreens && host?.canScreenDesktop);
   const [windowTarget, setWindowTarget] = useState<Target>();
-  // A layout from another device can name a source, never grant access to it on this one.
-  const [views, setViews] = useState<ReadonlyMap<string, string>>(new Map());
-  const viewing = (block: SessionBlock, enabled: boolean) => {
-    const source = screenSource(session.hostId, block);
-    setViews((current) => {
-      const next = new Map(current);
-      if (enabled && source) next.set(block.id, source);
-      else next.delete(block.id);
-      return next;
-    });
-  };
+  const { isViewing, viewing } = useScreenViews(session.hostId, layout);
   // A Bot's Session shows its first tab, and never writes another.
   const tab = bot ? layout.tabs[0] : tabInFront(layout, view);
   useEffect(() => {
@@ -292,7 +282,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const remove = (block: SessionBlock) => {
     const ends = last([block]);
-    if (views.has(block.id)) viewing(block, false);
+    if (isViewing(block)) viewing(block, false);
     update((current) => removeBlock(current, block.id));
     if (ends) void endSession();
   };
@@ -304,7 +294,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
-    viewing: views.has(block.id) && views.get(block.id) === screenSource(session.hostId, block),
+    viewing: isViewing(block),
     onViewing: (enabled) => viewing(block, enabled),
     onProps: (props) => {
       viewing({ ...block, props }, true);
