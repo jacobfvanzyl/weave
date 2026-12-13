@@ -88,13 +88,15 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
       {row.mark}
     </DropdownMenuItem>
   );
+  // A submenu may unmount last. Only return to its trigger while the parent
+  // is still open, or it can refocus the old Block after a selection.
   const sub = (label: string, icon: typeof BubbleChatIcon, rows: ReactNode) => (
     <DropdownMenuSub>
       <DropdownMenuSubTrigger>
         <HugeiconsIcon icon={icon} strokeWidth={2} className='text-icon-muted' aria-hidden />
         {label}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent aria-label={label} className='max-w-80 min-w-44'>{rows}</DropdownMenuSubContent>
+      <DropdownMenuSubContent finalFocus={open} aria-label={label} className='max-w-80 min-w-44'>{rows}</DropdownMenuSubContent>
     </DropdownMenuSub>
   );
 

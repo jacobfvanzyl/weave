@@ -188,9 +188,15 @@ const flows: Record<string, Flow> = {
       await menu.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.textContent === 'Open desktop');
       await page.keyboard.press(mod + '+o');
-      await role('menuitem', 'From this directory').press('ArrowRight');
+      const directory = role('menuitem', 'From this directory');
+      await directory.press('ArrowRight');
+      await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]')?.getAttribute('aria-label') === 'From this directory');
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(() => document.activeElement?.textContent === 'From this directory');
+      await page.keyboard.press('ArrowRight');
       await role('menuitem', /nvim protocol/).click();
-      await menu.waitFor({ state: 'hidden' });
+      // A hidden submenu may still have to run its focus cleanup.
+      await page.waitForFunction(() => !document.querySelector('[role="menu"]'));
       const terminal = phone ? role('tab', /nvim protocol/) : role('group', 'Block, nvim protocol/src/terminals.rs');
       await terminal.waitFor();
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
