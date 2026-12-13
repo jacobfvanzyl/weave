@@ -30,6 +30,8 @@ export type BlockContext = {
   session: OpenSession;
   /** It has the keyboard. */
   focused: boolean;
+  /** One explicit keyboard jump, separate from selecting a Block with a pointer. */
+  focusRequest?: number;
   /** Shows another thread of the Session, as the one a thread continues in. */
   onOpenThread(key: string): void;
   /** Takes the Block out of the layout, as for one whose thread or terminal is gone. */
@@ -109,7 +111,7 @@ const thread: BlockType = {
     if (!key) return <Notice>This Block names no thread.</Notice>;
     if (open) {
       return (
-        <ThreadView controller={threadController(controller, key)} thread={open} focused={context.focused} chrome='block'
+        <ThreadView controller={threadController(controller, key)} thread={open} focused={context.focused} focusRequest={context.focusRequest} chrome='block'
           onOpenThread={context.onOpenThread} onSwipeBack={context.onSwipeBack} onDeleted={context.onRemove} />
       );
     }
@@ -261,7 +263,11 @@ function PageTerminal({ blockId, terminal, attach, focused }: DrawnProps) {
   const searching = !!find;
   useFontSizeCommands(focused, fontSize);
   useEffect(() => {
-    if (state.kind === 'attached' && focused && !searching) focus();
+    if (state.kind !== 'attached' || !focused || searching) return;
+    // Tabbing into a rail or opening a menu selects its Block too. Leave the
+    // keyboard with that control until the person enters the terminal.
+    if (document.activeElement?.closest('[data-slot="block-rail"], [role="dialog"], [role="menu"]')) return;
+    focus();
   }, [state.kind, focused, focus, searching]);
   return (
     <>

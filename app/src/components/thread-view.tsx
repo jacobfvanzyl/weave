@@ -280,10 +280,11 @@ function ConnectionNotice({ host, dispatcher }: { host: HostSummary; dispatcher?
  * what it's doing, renames it in place, and has its menu, which asks here (`askThread`) for its
  * status, or to delete it.
  */
-export function ThreadView({ controller, thread, focused = true, leading, onSwipeBack, chrome = 'full', onOpenThread, onDeleted }: {
+export function ThreadView({ controller, thread, focused = true, focusRequest, leading, onSwipeBack, chrome = 'full', onOpenThread, onDeleted }: {
   controller: AppController;
   thread: OpenThread;
   focused?: boolean;
+  focusRequest?: number;
   leading?: ReactNode;
   onSwipeBack?: () => void;
   chrome?: 'full' | 'block';
@@ -504,6 +505,7 @@ export function ThreadView({ controller, thread, focused = true, leading, onSwip
               <ChatPane
                 key={thread.key}
                 draftKey={thread.key}
+                focusRequest={focusRequest}
                 title={summary?.title}
                 focused={focused}
                 closeOutline={closeOutline}

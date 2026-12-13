@@ -6,6 +6,7 @@ import { appearance, applyAppearance, saveAppearance } from '@/app/appearance';
 import { commandOn, runCommand, runShellCommand } from '@/app/commands';
 import { requestOpenThread } from '@/app/open-thread';
 import { platform } from '@/app/platform';
+import * as keyboard from '@/app/use-soft-keyboard';
 import { type MockScenario, useMockController } from '@/app/use-mock-controller';
 import { composerDrafts } from '@/chat/composer-drafts';
 import { AppShell } from './app-shell';
@@ -170,10 +171,71 @@ describe('finding work', () => {
     await user.type(screen.getByRole('combobox'), 'steer handling{Enter}');
     await waitFor(() => expect(screen.getByRole('group', { name: /Floating, Steer handling/ })).toHaveAttribute('data-focused'));
     expect(screen.queryByRole('button', { name: /Maximize Steer handling/ })).not.toBeInTheDocument();
+    const pane = screen.getByRole('group', { name: /Floating, Steer handling/ });
+    await waitFor(() => expect(within(pane).getByRole('textbox', { name: 'Message agent' })).toHaveFocus());
   });
 });
 
 describe('focused tools and keyboard navigation', () => {
+  it('moves the keyboard with a Block command and sends only to the highlighted thread', async () => {
+    const user = userEvent.setup();
+    const sent = vi.fn();
+    function Desk() {
+      const { model, actions } = useMockController('desk');
+      return <AppShell controller={{ model, actions: { ...actions, forThread: (key) => ({
+        ...actions.forThread!(key), send(text) { sent(key, text); },
+      }) } }} />;
+    }
+    render(<Desk />);
+    const [left, right] = await screen.findAllByRole('textbox', { name: 'Message agent' });
+    await user.type(left, 'Save this draft');
+    act(() => runCommand('block.focusRight'));
+    expect(right).toHaveFocus();
+    expect(right.closest('[data-slot="docked-block"]')).toHaveAttribute('data-focused');
+    await user.keyboard('Only on the right{Enter}');
+    expect(sent.mock.calls).toEqual([['host-mac/focus', 'Only on the right']]);
+    expect(left).toHaveValue('Save this draft');
+    act(() => runCommand('block.previous'));
+    expect(left).toHaveFocus();
+    act(() => right.focus());
+    expect(right.closest('[data-slot="docked-block"]')).toHaveAttribute('data-focused');
+    act(() => runCommand('block.focusLeft'));
+    expect(left).toHaveFocus();
+    const rail = screen.getByRole('button', { name: 'Split Keep focus after a tab switch right' });
+    act(() => rail.focus());
+    expect(rail).toHaveFocus();
+    expect(right.closest('[data-slot="docked-block"]')).toHaveAttribute('data-focused');
+    await user.click(left);
+    expect(left).toHaveFocus();
+  });
+
+  it('takes Return out of the old draft without popping up a software keyboard', async () => {
+    vi.spyOn(keyboard, 'softKeyboard').mockReturnValue(true);
+    render(<Workspace scenario='desk' />);
+    const [left, right] = await screen.findAllByRole('textbox', { name: 'Message agent' });
+    act(() => left.focus());
+    act(() => runCommand('block.next'));
+    expect(right.closest('[data-slot="docked-block"]')).toHaveAttribute('data-focused');
+    expect(left).not.toHaveFocus();
+    expect(right).not.toHaveFocus();
+    expect(right.closest('[data-block-id]')).toHaveFocus();
+  });
+
+  it('moves from a draft to a saved screen without leaving Return in the old input', async () => {
+    const user = userEvent.setup();
+    render(<Workspace scenario='desktop' />);
+    const composer = await screen.findByRole('textbox', { name: 'Message agent' });
+    await user.type(composer, 'Not for the desktop');
+    act(() => runCommand('block.next'));
+    expect(screen.getByRole('group', { name: 'Block, Virtual Desktop' })).toHaveAttribute('data-focused');
+    expect(composer).not.toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(composer).toHaveValue('Not for the desktop');
+    expect(screen.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+    act(() => runCommand('block.previous'));
+    expect(composer).toHaveFocus();
+  });
+
   it('filters prompts without moving the viewport, then jumps to one and returns keyboard focus', async () => {
     const user = userEvent.setup();
     render(<Workspace scenario='review' />);

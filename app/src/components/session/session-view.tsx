@@ -12,6 +12,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
+import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useWorkspace } from '@/app/workspace';
 import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
 import { useCommand } from '@/app/commands';
@@ -147,6 +148,26 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const focused = phone ? blockOnPhone(tab, view) : focusedBlock(tab, view);
   const update = (change: LayoutChange) => actions.updateLayout?.(session.key, change);
   const focus = (id: string) => changeView((current) => focusBlock(current, layout, id));
+  const sequence = useRef(0);
+  const [request, setRequest] = useState<{ block: string; number: number }>();
+  // Selecting a Block by pointer or Tab leaves the chosen control alone. A
+  // navigation command must also take Return away from the previous thread,
+  // including when the destination is a screen or a thread still loading.
+  const jump = (id: string) => {
+    const active = document.activeElement;
+    const from = active?.closest<HTMLElement>('[data-block-id]')?.dataset.blockId;
+    if (from && from !== id && active instanceof HTMLElement) {
+      const to = document.querySelector<HTMLElement>(`[data-session="${CSS.escape(session.key)}"] [data-block-id="${CSS.escape(id)}"]`);
+      if (to) to.focus({ preventScroll: true });
+      else active.blur();
+    }
+    const target = findBlock(layout, id)?.block;
+    setRequest(target && threadOf(target) && !softKeyboard() ? { block: id, number: ++sequence.current } : undefined);
+    focus(id);
+  };
+  useEffect(() => {
+    if (request && request.block !== focused?.id) setRequest(undefined);
+  }, [request, focused?.id]);
 
   // A Bot's Thread Block shows its current thread: when the Bot starts a new one, or another
   // device's write left something else at the top left, the layout is made so again, with the
@@ -169,7 +190,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     if (!pending) return;
     const id = pending.block && findBlock(layout, pending.block) ? pending.block : pending.thread ? blockOfThread(layout, pending.thread)?.id : undefined;
     if (!id) return;
-    focus(id);
+    jump(id);
     setPending(undefined);
   }, [pending, layout]);
 
@@ -280,6 +301,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     controller,
     session,
     focused: block.id === focused?.id,
+    focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
     viewing: views.has(block.id) && views.get(block.id) === screenSource(session.hostId, block),
@@ -348,7 +370,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
       update((current) => minimizeBlock(current, block.id, false));
       setPending({ block: block.id });
     } else {
-      focus(block.id);
+      jump(block.id);
     }
   };
   const showThread = (threadId: string, target: Target = here()) => {
@@ -570,7 +592,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const focusBeside = (side: Side) => {
     const beside = focused ? blockBeside(tab, focused.id, side) : undefined;
-    if (beside) focus(beside.id);
+    if (beside) jump(beside.id);
   };
   /** The next of the Blocks the tab shows, or on the iPhone of all it has. */
   const stepBlock = (by: number) => {
@@ -578,7 +600,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     const among = phone ? tabBlocks(tab) : shown;
     const at = among.findIndex(({ id }) => id === focused.id);
     const next = among[(at + by + among.length) % among.length];
-    if (next && next.id !== focused.id) focus(next.id);
+    if (next && next.id !== focused.id) jump(next.id);
   };
 
   const blockActions: BlockActions = {
@@ -801,6 +823,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
 
   return (
     <section aria-label={bot ? `Bot ${bot.name}` : `Session ${sessionName}`} data-slot='session-view' data-session={session.key} data-bot={bot?.id}
+      onFocusCapture={() => { if (request) setRequest(undefined); }}
+      onPointerDownCapture={() => { if (request) setRequest(undefined); }}
       className='flex min-h-0 min-w-0 flex-1 flex-col'>
       {/* No line under it but on the iPhone: Blocks have edges of their own. */}
       <ThreadHeader leading={leading} divided={phone}>
@@ -833,7 +857,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
               </div>
             )}
             {focused
-              ? <div key={focused.id} data-block-id={focused.id} role='tabpanel' className='flex min-h-0 min-w-0 flex-1 flex-col'>{body(focused)}</div>
+              ? <div key={focused.id} data-block-id={focused.id} tabIndex={-1} role='tabpanel' className='flex min-h-0 min-w-0 flex-1 flex-col'>{body(focused)}</div>
               : empty}
           </>
         )

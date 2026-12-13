@@ -436,7 +436,7 @@ export function BlockRail({ block, among, inline = false, floating = false, drag
 
 /** What fills a Block, under its rail's row, or strip on a touch screen. */
 const Body = ({ block, body }: { block: SessionBlock; body: TabProps['body'] }) => (
-  <div data-block-id={block.id} className='flex min-h-0 min-w-0 flex-1 flex-col'>
+  <div data-block-id={block.id} tabIndex={-1} className='flex min-h-0 min-w-0 flex-1 flex-col'>
     {body(block)}
   </div>
 );
@@ -449,6 +449,7 @@ function DockedBlock({ block, drag, ...props }: TabProps & { block: SessionBlock
     <div role='group' data-slot='docked-block' data-block={block.id} data-focused={focused || undefined}
       data-focus-edge={(focused && props.marksFocus) || undefined} aria-label={`Block, ${props.title(block)}`}
       className={cn('group/block relative isolate flex min-h-0 min-w-0 flex-1 flex-col', BLOCK_CARD, surface(block), focused && props.marksFocus && FOCUS_EDGE)}
+      onFocusCapture={() => { if (!focused) actions.focus(block.id); }}
       onPointerDownCapture={() => { if (!focused) actions.focus(block.id); }}>
       <BlockRail {...props} block={block} drag={drag} />
       <Body key={block.id} block={block} body={props.body} />
@@ -565,6 +566,7 @@ function FloatingBlock({ item, bounds, ...props }: TabProps & { item: SessionFlo
         surface(block),
         focused && props.marksFocus && FOCUS_EDGE,
       )}
+      onFocusCapture={() => { if (!focused) actions.focus(block.id); }}
       onPointerDownCapture={() => { if (!focused) actions.focus(block.id); }}>
       <BlockRail {...props} block={block} floating
         onHandle={(event) => track(event, (from, dx, dy) => ({ ...from, x: from.x + dx, y: from.y + dy }))} />
