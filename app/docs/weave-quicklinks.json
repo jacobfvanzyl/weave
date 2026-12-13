@@ -35,6 +35,11 @@
     "openWith": "Weave"
   },
   {
+    "name": "Weave · App Windows",
+    "link": "weave://search?q=type%3Aapp",
+    "openWith": "Weave"
+  },
+  {
     "name": "Weave · Screens",
     "link": "weave://search?q=type%3Ascreen",
     "openWith": "Weave"

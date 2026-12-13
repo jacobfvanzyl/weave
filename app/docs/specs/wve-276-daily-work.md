@@ -57,7 +57,7 @@ or choose **Unpin search from Home** in the same filter menu.
 For ready-made searches, download [Weave Quicklinks](../weave-quicklinks.json) and choose
 [Import Quicklinks](https://manual.raycast.com/quicklinks#import-quicklinks) in Raycast.
 The file includes Search Weave, Needs You, Running, Unread, Pinned, Bots, Terminals,
-Screens and Project Links. It contains no Project names or pairing details.
+App Windows, Screens and Project Links. It contains no Project names or pairing details.
 
 For a custom search, enter it in **⌘K**, open **Filter results**, then choose **Copy search link**.
 Save the link as a Quicklink in Raycast or as an open-URL action in Shortcuts. For instance,
