@@ -2158,7 +2158,7 @@ Recording granted to the helper it answers `screen_permission`, whose `data.perm
 Security, Screen & System Audio Recording. A Host without screens answers `screens_unavailable`.
 
 After a person releases an App window, the binding can disappear before the Mac finishes
-returning the window. The picker waits up to one second from the start of the return
+returning the window. The picker waits up to two seconds from the start of the return
 before reading window sizes. A window still returning is omitted until a fresh list after
 the helper confirms the return. Refreshing does not extend the wait.
 

@@ -37,6 +37,10 @@ use super::serving::Serving;
 use crate::sessions::Sessions;
 use crate::thread::lock;
 
+/// Returning a window and removing its Mac display can take over a second
+/// while another App Block is streaming. Never extend this on a refresh.
+const PICKER_RETURN_WAIT: Duration = Duration::from_secs(2);
+
 /// Only identities from this connection's latest explicit list, never the window titles.
 #[derive(Default)]
 pub(crate) struct Choices {
@@ -541,7 +545,7 @@ impl Screens {
             Phase::Keeping | Phase::Live => {}
         }
         entry.phase.send_replace(Phase::Releasing {
-            wait_until: Instant::now() + Duration::from_secs(1),
+            wait_until: Instant::now() + PICKER_RETURN_WAIT,
         });
         windows.tickets.remove(&id);
         if let Some(capture) = windows.captures.get(&id) {
