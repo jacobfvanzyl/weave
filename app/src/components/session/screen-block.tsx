@@ -301,7 +301,8 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
             </DropdownMenuContent>
           </DropdownMenu>
         ))}
-        {!holding && state.kind === 'showing' && <ZoomMenu scale={scale} onChange={setScale} />}
+        {!holding && (state.kind === 'showing' || (state.kind === 'waiting' && state.resizing)) &&
+          <ZoomMenu scale={scale} onChange={setScale} />}
         {inputOn && (
           <Button variant={typing ? 'secondary' : 'ghost'} size='icon' aria-label='Type text' aria-pressed={typing} title='Type text'
             onClick={() => { setTyping(!typing); if (typing) box.current?.focus({ preventScroll: true }); }}>

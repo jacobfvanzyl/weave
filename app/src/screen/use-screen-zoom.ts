@@ -43,19 +43,23 @@ function gesture(points: Map<number, Point>) {
     : { at: a, span: 0 };
 }
 
-export function useScreenZoom(box: RefObject<HTMLElement | null>, fit: Placed | undefined, viewOnly: boolean) {
+export function useScreenZoom(box: RefObject<HTMLElement | null>, fit: Placed | undefined, viewOnly: boolean, resizing = false) {
   const [view, setView] = useState(FIT);
   const zoomed = useRef(false);
   zoomed.current = view.scale > 1;
   const ready = !!fit && fit.width > 0 && fit.height > 0;
   useEffect(() => {
-    if (!ready) setView(FIT);
-  }, [ready]);
+    if (!ready && !resizing) setView(FIT);
+  }, [ready, resizing]);
   const setScale = useCallback((scale: number) => {
+    if (resizing && Number.isFinite(scale)) {
+      setView((was) => scale <= 1 ? FIT : { ...was, scale: Math.min(4, scale) });
+      return;
+    }
     if (!viewOnly || !fit) return;
     const point = middle(fit);
     setView((was) => moveView(fit, was, point, point, scale / was.scale));
-  }, [fit, viewOnly]);
+  }, [fit, viewOnly, resizing]);
 
   // Release all gestures at the boundary with Control or when the picture changes size.
   // While controlling, the existing input handler owns the picture, including two-finger scroll.

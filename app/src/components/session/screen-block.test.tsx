@@ -256,15 +256,8 @@ describe('a dedicated desktop', () => {
     expect(attachScreen).toHaveBeenCalledTimes(1);
   });
 
-  it('waits for a private control grant, separates text from Return and never takes back a transferred grant', async () => {
-    const user = userEvent.setup();
+  async function openDesktop(layers: ScreenLayers) {
     const { host, connect } = screenSocket();
-    const layers: ScreenLayers = {
-      async open(_service, events) {
-        events({ type: 'picture', width: 1280, height: 800 });
-        return { close: vi.fn(), place: vi.fn() };
-      },
-    };
     const attachScreen = vi.fn(async () => ({ url: 'ws://screen.invalid', ticket: 'test', layers }));
     const context = {
       controller: {
@@ -283,6 +276,53 @@ describe('a dedicated desktop', () => {
     } finally {
       bounds.mockRestore();
     }
+    return host;
+  }
+
+  it('keeps the zoom menu and selection through a desktop resize while waiting for safe input', async () => {
+    const user = userEvent.setup();
+    const pictures: (() => void)[] = [];
+    const host = await openDesktop({
+      async open(_service, events) {
+        pictures.push(() => events({ type: 'picture', width: 1280, height: 800 }));
+        return { close: vi.fn(), place: vi.fn() };
+      },
+    });
+    const display = (width: number) => host.say({ display: { id: 42, virtual: true, width, height: 800 } });
+    act(() => {
+      host.open();
+      host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+      display(1280);
+      host.say({ desktop: { windows: [1] } });
+      host.say({ input: { available: true } });
+      host.say({ surfaces: { service: 'opaque' } });
+      pictures[0]();
+    });
+    const control = screen.getByRole('button', { name: 'Control' });
+    await waitFor(() => expect(control).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Zoom view' }));
+    act(() => { display(1440); host.say({ input: { available: true } }); });
+    expect(control).toBeDisabled();
+    await user.click(screen.getByRole('menuitemradio', { name: '200%' }));
+    act(() => { pictures[0](); });
+    expect(control).toBeDisabled();
+    act(() => pictures[1]());
+    await waitFor(() => expect(control).toBeEnabled());
+    expect(screen.getByRole('button', { name: 'Zoom view, 200%' })).toBeInTheDocument();
+    act(() => display(1280));
+    expect(control).toBeDisabled();
+    act(() => pictures[2]());
+    expect(screen.getByRole('button', { name: 'Zoom view, 200%' })).toBeInTheDocument();
+  });
+
+  it('waits for a private control grant, separates text from Return and never takes back a transferred grant', async () => {
+    const user = userEvent.setup();
+    const host = await openDesktop({
+      async open(_service, events) {
+        events({ type: 'picture', width: 1280, height: 800 });
+        return { close: vi.fn(), place: vi.fn() };
+      },
+    });
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       act(() => {

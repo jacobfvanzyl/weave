@@ -30,7 +30,7 @@ export type ScreenState =
   | { kind: 'unsupported' }
   | { kind: 'connecting' }
   /** Open, and no picture yet: the first keyframe is on its way. */
-  | { kind: 'waiting'; hidden?: boolean }
+  | { kind: 'waiting'; hidden?: boolean; resizing?: boolean }
   | { kind: 'showing' }
   /** The page is hidden, so the stream is closed until it shows again. */
   | { kind: 'paused' }

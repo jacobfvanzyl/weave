@@ -361,7 +361,12 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
             clearPicture();
             setInput(undefined);
             setSelected(false);
-            setState({ kind: 'waiting' });
+            // The picture and input belong to the new geometry. The viewer's
+            // magnification and open menu still belong to this same display.
+            setState((was) => ({
+              kind: 'waiting',
+              resizing: was.kind === 'showing' || (was.kind === 'waiting' && was.resizing),
+            }));
             latest.current.onControl?.(false);
             playing?.close();
             player.current = playing = newPlayer();
@@ -462,7 +467,8 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
   }, [stats]);
 
   const fit = frame ? letterbox(size, frame, pixelRatio) : undefined;
-  const { placed, scale, setScale } = useScreenZoom(box, fit, state.kind === 'showing' && !options.controlling);
+  const resizing = state.kind === 'waiting' && state.resizing;
+  const { placed, scale, setScale } = useScreenZoom(box, fit, state.kind === 'showing' && !options.controlling, resizing);
   useLayerPlace(layer, box, placed);
   const send = useCallback((message: ScreenStreamClientMessage) => {
     if ('focus' in message || ('pointer' in message && message.pointer.action === 'down')) setSelected(false);
