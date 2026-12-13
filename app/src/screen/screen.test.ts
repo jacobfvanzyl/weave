@@ -122,6 +122,15 @@ describe('the windows offered', () => {
     expect(windowName({ app: 'Calculator', title: '' })).toBe('Calculator');
     expect(windowName({ app: 'Notes', title: 'Notes' })).toBe('Notes');
   });
+
+  it('puts the distinguishing window title first for App Blocks on narrow tabs', () => {
+    const app = { app: 'A long application name', binding: 'a'.repeat(32) };
+    expect(windowName({ ...app, title: 'Plan' })).toBe('Plan · A long application name');
+    expect(windowName({ ...app, title: 'Calendar' })).toBe('Calendar · A long application name');
+    expect(windowName({ ...app, title: app.app })).toBe(app.app);
+    expect(windowName({ ...app, title: ' ' })).toBe(app.app);
+    expect(windowName({ ...app, app: '', title: 'Notes' })).toBe('Notes');
+  });
 });
 
 describe('the measurement aid', () => {

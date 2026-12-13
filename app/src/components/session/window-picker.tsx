@@ -60,6 +60,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
   const assignments = workspace.work.filter((item): item is Extract<Destination, { kind: 'App' }> =>
     item.kind === 'App' && item.hostId === keep?.hostId);
   const saved = keep?.saved.filter((block) => block.type === APP_BLOCK);
+  const busy: ScreenWindow[] = [];
   const matches = windows.flatMap((window) => {
     if (returning ? !managed?.includes(window.id) : managed && (!window.onScreen || managed.includes(window.id))) return [];
     const owners = window.binding ? assignments.filter((item) =>
@@ -79,6 +80,12 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
     const reconnect = previous || undefined;
     const text = `${window.app} ${window.title} ${owner?.detail ?? ''}`.toLocaleLowerCase();
     if (!terms.every((term) => text.includes(term))) return [];
+    // Keep unavailable results searchable, but outside keyboard selection.
+    // A window being viewed can still be viewed or returned to the Mac.
+    if (keep && !owner && window.keepBlockedBy) {
+      busy.push(window);
+      return [];
+    }
     return [{ id: `${window.pid}:${window.id}`, window, owner, reconnect }];
   });
   const cursor = useResultCursor(matches, ({ window, owner, reconnect }) => {
@@ -121,7 +128,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
               {listing.permission && <ScreenPermissionHelp />}
             </div>
           )}
-          {listing.kind === 'listed' && !matches.length && (
+          {listing.kind === 'listed' && !matches.length && !busy.length && (
             <p role='status' className='px-2 py-5 text-center text-sm text-muted-foreground'>
               {terms.length ? 'No windows match that search.' : returning ? 'No managed windows are available. Refresh or return all windows.' : managed ? onApplications ? 'No other visible windows. Open an app to bring its window here.' : 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
             </p>
@@ -142,6 +149,25 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
               </li>
             ))}
           </ul>
+          {busy.length > 0 && (
+            <section aria-label='Windows in use' className='mt-1 border-t pt-1'>
+              <h3 className='px-2.5 pt-1.5 pb-0.5 text-xs font-medium text-muted-foreground'>In use</h3>
+              {busy.map((window) => (
+                <div key={window.id} className='flex items-center gap-3 px-2.5 py-2'>
+                  <HugeiconsIcon icon={AppWindowMacIcon} className='size-5 shrink-0 text-muted-foreground' strokeWidth={1.7} />
+                  <div className='min-w-0'>
+                    <div className='flex items-baseline gap-1.5'>
+                      <span className='truncate text-sm font-medium'>{window.title || window.app}</span>
+                      {window.title && window.app !== window.title && <span className='truncate text-xs text-muted-foreground'>{window.app}</span>}
+                    </div>
+                    <p className='text-xs text-muted-foreground'>
+                      {window.keepBlockedBy === 'virtualDesktop' ? 'Return it from the Virtual Desktop first.' : 'Disconnect all Screen viewers first.'}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </section>
+          )}
         </div>
         {onApplications && (
           <div className='flex shrink-0 items-center justify-between gap-3 border-t pt-3'>

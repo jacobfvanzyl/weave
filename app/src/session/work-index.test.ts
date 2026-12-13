@@ -53,7 +53,7 @@ describe('the work index', () => {
     expect(apps).toHaveLength(2);
     expect(new Set(apps.map(({ id }) => id)).size).toBe(2);
     expect(findWork(apps, ['safari', 'sidebar'])).toMatchObject([
-      { kind: 'App', title: 'Safari — Reference', key: 'same', window: 101, pid: 501, owner: 'sidebar', session: session.key },
+      { kind: 'App', title: 'Reference · Safari', key: 'same', window: 101, pid: 501, owner: 'sidebar', session: session.key },
     ]);
     expect(findWork(apps, ['safari', 'scout'])).toMatchObject([
       { kind: 'App', key: 'same', window: 102, pid: 501, owner: 'Scout', session: botSelection(bot.id) },

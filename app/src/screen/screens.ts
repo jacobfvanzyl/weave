@@ -51,5 +51,10 @@ export type DesktopWindows = Extract<ScreenStreamMessage, { desktop: unknown }>[
 export const windowsInOrder = (windows: readonly ScreenWindow[]): ScreenWindow[] =>
   [...windows.filter(({ onScreen }) => onScreen), ...windows.filter(({ onScreen }) => !onScreen)];
 
-/** A window's name in a list or a Block's rail: its app, and its title when it has one. */
-export const windowName = ({ app, title }: Pick<ScreenWindow, 'app' | 'title'>) => title && title !== app ? `${app} — ${title}` : app || 'Window';
+/** Put the document first for an App Block so tabs from the same app
+ * remain distinguishable when the end of a name gets clipped. */
+export function windowName({ app, title, binding }: Pick<ScreenWindow, 'app' | 'title' | 'binding'>) {
+  if (!title.trim() || title === app) return app || 'Window';
+  if (!app) return title;
+  return binding ? `${title} · ${app}` : `${app} — ${title}`;
+}

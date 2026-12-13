@@ -636,6 +636,49 @@ describe('the windows to pick from', () => {
     expect(choose).not.toHaveBeenCalled();
   });
 
+  it('explains busy windows without letting a click or Return create a dead App Block', async () => {
+    const user = userEvent.setup();
+    const choose = vi.fn();
+    const safari = { id: 101, pid: 501, title: 'Calendar', app: 'Safari', width: 920, height: 512, scale: 2, onScreen: true };
+    const load = vi.fn().mockResolvedValueOnce([
+      { ...safari, keepBlockedBy: 'virtualDesktop' },
+      { ...safari, id: 102, title: 'Mail', keepBlockedBy: 'screen' },
+      { ...safari, id: 103, title: 'Planner' },
+    ]).mockResolvedValueOnce([safari]);
+    render(<WindowPicker host='mac' load={load} onPick={choose} onClose={vi.fn()}
+      keep={{ hostId: 'mac', session: 'Work', saved: [] }} />);
+    expect(await screen.findByText(/Return it from the Virtual Desktop/)).toBeVisible();
+    expect(screen.getByText(/Disconnect all Screen viewers/)).toBeVisible();
+    expect(screen.getAllByRole('option')).toHaveLength(1);
+    expect(screen.getByRole('option')).toHaveTextContent('Planner');
+    const input = screen.getByRole('combobox');
+    await user.type(input, 'Calendar{Enter}');
+    expect(screen.queryByRole('option')).toBeNull();
+    expect(input).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText('No windows match that search.')).toBeNull();
+    await user.click(screen.getByText('Calendar'));
+    expect(choose).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Refresh windows' }));
+    await screen.findByRole('option', { name: /Calendar.*Keep here/ });
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(choose).toHaveBeenCalledExactlyOnceWith(safari);
+  });
+
+  it('still offers a managed window for Return and an ordinary capture for viewing', async () => {
+    const user = userEvent.setup();
+    const window = { id: 43, pid: 331, title: 'Calendar', app: 'Safari', width: 920, height: 512, scale: 2, onScreen: true };
+    for (const returning of [true, false]) {
+      const item = { ...window, keepBlockedBy: returning ? 'virtualDesktop' as const : 'screen' as const };
+      const choose = vi.fn();
+      const view = render(<WindowPicker host='mac' load={async () => [item]} onPick={choose} onClose={vi.fn()}
+        managed={returning ? [43] : undefined} returning={returning} />);
+      await user.click(await screen.findByRole('option', { name: returning ? /Calendar.*Return/ : /Calendar.*View/ }));
+      expect(choose).toHaveBeenCalledExactlyOnceWith(item);
+      view.unmount();
+    }
+  });
+
   it('only offers visible, unmanaged windows for a move', async () => {
     const load = vi.fn().mockResolvedValue([
       { id: 31, app: 'Notes', pid: 5, title: 'Other display', onScreen: false },

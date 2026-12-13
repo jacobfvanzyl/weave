@@ -469,6 +469,10 @@ const WINDOWS: ScreenWindow[] = [
   { id: 103, title: '', app: 'Calculator', bundleId: 'com.apple.calculator', pid: 503, width: 230, height: 400, scale: 2, onScreen: false },
 ];
 const OTHER_SAFARI: ScreenWindow = { ...WINDOWS[0], id: 109, title: 'Release notes', width: 1072 };
+const DESKTOP_WINDOW: ScreenWindow = {
+  id: 110, pid: 540, app: 'Preview', title: 'Project brief.pdf', width: 840, height: 920, scale: 2, onScreen: true,
+  keepBlockedBy: 'virtualDesktop',
+};
 /** Ids the mock's Host has no window for any more, of windows not listed again. */
 const GONE_WINDOW = 199;
 
@@ -1535,7 +1539,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       // In the windows fixture it stands for a hidden window.
       async listScreens(hostId) {
         if (!state.current.model.hosts.find(({ id }) => id === hostId)?.canScreens) throw new ScreenError('unavailable', 'This Host shows no windows.');
-        if (scenario === 'apps') return [...WINDOWS, OTHER_SAFARI].map((window) => ({ ...window, binding: assignment(window.id)?.binding }));
+        if (scenario === 'apps') return [...WINDOWS, OTHER_SAFARI, DESKTOP_WINDOW].map((window) => ({ ...window, binding: assignment(window.id)?.binding }));
         return scenario === 'desktop' ? [...WINDOWS, ...launched.current].map((window) => ({ ...window, onScreen: true })) : WINDOWS;
       },
       async screenPermissions() { return { screenRecording: true, accessibility: true }; },

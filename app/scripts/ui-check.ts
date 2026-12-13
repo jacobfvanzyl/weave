@@ -342,7 +342,7 @@ const flows: Record<string, Flow> = {
   },
   appWindows: {
     mock: 'apps',
-    async run({ page, mod, role, button, capture }) {
+    async run({ page, phone, mod, role, button, capture }) {
       // These two windows have the same app, bundle and PID. One is already in another worktree.
       const picker = async () => {
         await page.keyboard.press(mod + '+Shift+a');
@@ -350,8 +350,17 @@ const flows: Record<string, Flow> = {
       };
       await picker();
       await role('option', /weave — docs.*Keep here/).waitFor();
+      await role('region', 'Windows in use').getByText('Project brief.pdf').waitFor();
       await capture('picker');
+      const filter = role('combobox', 'Filter windows');
+      await filter.fill('Project brief');
+      await page.keyboard.press('Enter');
+      assert.equal(await role('option', /Project brief/).count(), 0);
+      await role('region', 'Windows in use').getByText(/Return it from the Virtual Desktop/).waitFor();
+      await filter.fill('');
       await role('option', /weave — docs/).click();
+      if (phone) await role('tab', 'weave — docs · Safari').waitFor();
+      else await role('group', 'Block, weave — docs · Safari').waitFor();
       await button('Control').click();
       await button(/^(Stop controlling|Stop$)/).first().waitFor();
       await capture('control');
