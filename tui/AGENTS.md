@@ -147,8 +147,8 @@ Ctrl+D quits leaving it open in the weave Host (WVE-159);
 `/reload` ends the TUI and the CLI execs its own
 binary again with `--resume`; `/rename <title>`, offered when the Host lists `thread/rename`,
 sends that in place of the agent's own `/rename`, and the `renamed` event titles the thread;
-`/update`, in `updates.rs`, runs `agents/update` and then `thread/reopen`, or opens a new
-thread in place of a blank one,
+`/update`, in `updates.rs`, runs `agents/update` and then `thread/reopen` for the same
+thread even before its first prompt (ADR 0041),
 and `/update dismiss` hides a version's notice, kept in `$XDG_STATE_HOME/weave/updates.json`). The app follows the active thread's journal position (`app.rs`): an attach's
 answer arrives in order ahead of its replay, events up to the journal head it gave are
 replayed history (no notifications, no turn state), and the TUI's own prompts are known by

@@ -466,7 +466,7 @@ pub struct ChatWidget {
     ended: Option<Ended>,
     /// Waiting for the weave Host to come back.
     reconnecting: bool,
-    /// Said once the next thread opens, as when a new one took the place of one left.
+    /// Said once the thread opens again after reconnecting.
     opened_note: Option<String>,
     quit_armed_until: Option<Instant>,
     /// The active thread has a conversation worth reopening later.
@@ -1344,31 +1344,23 @@ impl ChatWidget {
             ));
             return Vec::new();
         }
-        // The agent may have kept nothing of a thread nothing was sent in, so there's nothing
-        // to move: a new thread on the new version takes its place, and it closes.
+        // The Host keeps the thread id even when the agent saved nothing before
+        // the first prompt. Every client stays attached with its own draft.
         if self.blank_thread().is_some() {
-            self.opened_note = Some(format!(
-                "Started a new thread on {} {version}: nothing had been sent in the last one, \
-                 so there was nothing to move",
+            self.report_info(&format!("Moving this thread to {} {version}", task.name));
+        } else {
+            let when = if self.turn.is_some() {
+                " once this turn ends"
+            } else {
+                ""
+            };
+            self.report_info(&format!(
+                "{} {version} starts. Moving this thread to it{when}: background commands and \
+                 running subagents end with the old process, and the mode is whatever the agent \
+                 restores",
                 task.name
             ));
-            return vec![AppCommand::OpenThread {
-                target: ThreadTarget::New,
-                title: None,
-                cwd: None,
-            }];
         }
-        let when = if self.turn.is_some() {
-            " once this turn ends"
-        } else {
-            ""
-        };
-        self.report_info(&format!(
-            "{} {version} starts. Moving this thread to it{when}: background commands and \
-             running subagents end with the old process, and the mode is whatever the agent \
-             restores",
-            task.name
-        ));
         let thread_id = task.thread_id.clone();
         self.update_task = Some(updates::Task {
             stage: Stage::Moving(version),
@@ -7863,34 +7855,44 @@ mod tests {
     }
 
     #[test]
-    fn slash_update_starts_a_new_thread_in_place_of_a_blank_one() {
+    fn slash_update_moves_a_blank_thread_and_keeps_the_draft_being_written() {
+        let mut chat = chat().with_updates(true, BTreeMap::new());
+        chat.set_release(Some(release("0.86.0")));
+        submit(&mut chat, "/update");
+        type_text(&mut chat, "check the diff");
+        assert_eq!(
+            chat.agent_updated(Ok("0.93.0".into())),
+            [AppCommand::ReopenThread("s1".into())]
+        );
+        chat.thread_reopened(&"s1".into(), Ok(()));
+        chat.handle_agent_event(reopened("0.93.0", None, false));
+        assert_eq!(chat.blank_thread(), Some(&"s1".into()));
+        assert_eq!(chat.composer.text(), "check the diff");
+        assert!(!chat.is_animating());
+        let shown = said(&mut chat);
+        assert!(
+            shown.contains("Moved this thread to claude-agent-acp 0.93.0"),
+            "{shown}"
+        );
+    }
+
+    #[test]
+    fn a_failed_blank_update_keeps_the_original_thread_and_draft() {
         let mut chat = chat().with_updates(true, BTreeMap::new());
         chat.set_release(Some(release("0.86.0")));
         submit(&mut chat, "/update");
         assert_eq!(
             chat.agent_updated(Ok("0.93.0".into())),
-            [AppCommand::OpenThread {
-                target: ThreadTarget::New,
-                title: None,
-                cwd: None,
-            }]
+            [AppCommand::ReopenThread("s1".into())]
         );
-        assert!(!chat.is_animating());
-        chat.thread_ready(OpenedThread {
-            thread_id: "s2".into(),
-            modes: None,
-            config_options: Vec::new(),
-            reopened: None,
-            notices: Vec::new(),
-            mcp_servers: Vec::new(),
-            title: None,
-            successor: None,
-        });
-        let shown = said(&mut chat);
-        assert!(
-            shown.contains("Started a new thread on claude-agent-acp 0.93.0"),
-            "{shown}"
+        type_text(&mut chat, "still here");
+        chat.thread_reopened(
+            &"s1".into(),
+            Err(Error::internal_error().data("setup failed")),
         );
+        assert_eq!(chat.blank_thread(), Some(&"s1".into()));
+        assert_eq!(chat.composer.text(), "still here");
+        assert_eq!(chat.release.unwrap().version, "0.86.0");
     }
 
     #[test]
