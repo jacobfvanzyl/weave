@@ -45,7 +45,23 @@ export function useLayerPlace(layer: ScreenLayer | undefined, box: RefObject<HTM
     const resized = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(start);
     resized?.observe(element);
     resized?.observe(document.documentElement);
-    const mutated = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver(start);
+    // The meter and the sibling status note can wrap on a text update alone. Neither
+    // that text nor the size of an absolutely positioned note changes the Block's box.
+    const viewport = element.parentElement ?? element;
+    const overlays = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(read);
+    let watched = new Set<Element>();
+    const watchOverlays = () => {
+      if (!overlays) return;
+      const next = new Set(viewport.querySelectorAll('[data-screen-over]'));
+      for (const node of watched) if (!next.has(node)) overlays.unobserve(node);
+      for (const node of next) if (!watched.has(node)) overlays.observe(node);
+      watched = next;
+    };
+    watchOverlays();
+    const mutated = typeof MutationObserver === 'undefined' ? undefined : new MutationObserver((changes) => {
+      if (changes.some((change) => change.type === 'childList' && viewport.contains(change.target))) watchOverlays();
+      start();
+    });
     mutated?.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style', 'class', 'hidden', 'data-state', 'data-open'] });
     const events = ['scroll', 'transitionrun', 'transitionend', 'animationstart', 'animationend'] as const;
     for (const event of events) document.addEventListener(event, start, true);
@@ -54,6 +70,7 @@ export function useLayerPlace(layer: ScreenLayer | undefined, box: RefObject<HTM
       settle.current = undefined;
       if (frame) cancelAnimationFrame(frame);
       resized?.disconnect();
+      overlays?.disconnect();
       mutated?.disconnect();
       for (const event of events) document.removeEventListener(event, start, true);
       window.removeEventListener('resize', start);
