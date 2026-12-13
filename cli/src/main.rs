@@ -31,6 +31,9 @@ use anyhow::Context;
 use clap::Parser;
 use clap::Subcommand;
 use tracing_subscriber::EnvFilter;
+use tracing_subscriber::filter::filter_fn;
+use tracing_subscriber::layer::SubscriberExt as _;
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::args::AgentArgs;
 use crate::args::AgentChoice;
@@ -286,6 +289,8 @@ async fn tui(cli: Cli) -> anyhow::Result<ExitCode> {
             .with_env_filter(env_filter("info,agent_stderr=debug"))
             .with_writer(Mutex::new(file))
             .with_ansi(false)
+            .finish()
+            .with(filter_fn(keep_diagnostic))
             .init();
     }
     run_tui(cli).await.map(|()| ExitCode::SUCCESS)
@@ -311,7 +316,18 @@ fn log_to_stderr(default: &str) {
         .with_writer(std::io::stderr)
         // Colors only for a terminal: a background daemon's stderr is its log file.
         .with_ansi(std::io::stderr().is_terminal())
+        .finish()
+        .with(filter_fn(keep_diagnostic))
         .init();
+}
+
+// ACP 5.2 formats a nested handler chain by quoting each previous description
+// again. On the Dispatcher's chain, even the warning for invalid RPC parameters
+// can exhaust memory before the client gets its error. Filter these events by
+// metadata, before their arguments are evaluated. Keep other SDK diagnostics.
+fn keep_diagnostic(metadata: &tracing::Metadata<'_>) -> bool {
+    metadata.target() != "agent_client_protocol::jsonrpc::incoming_actor"
+        || metadata.fields().field("handler").is_none()
 }
 
 fn env_filter(default: &str) -> EnvFilter {
@@ -574,6 +590,24 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn an_invalid_request_does_not_format_the_sdk_handler_chain() {
+        let subscriber = tracing_subscriber::registry().with(filter_fn(keep_diagnostic));
+        let evaluated = std::cell::Cell::new(false);
+        let describe = || {
+            evaluated.set(true);
+            "chain"
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(target: "agent_client_protocol::jsonrpc::incoming_actor",
+                handler = ?describe(), "Handler errored");
+            assert!(!evaluated.get());
+            tracing::warn!(target: "agent_client_protocol::jsonrpc::incoming_actor",
+                method = ?describe(), "Other diagnostic");
+            assert!(evaluated.get());
+        });
+    }
 
     #[test]
     fn the_command_line_is_well_formed() {

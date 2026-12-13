@@ -106,6 +106,24 @@ describe.skipIf(!devHostAvailable())('a device paired with a dev Dispatcher', ()
     proved.close();
   });
 
+  it('rejects a device ID supplied by the page and accepts the next registration on the same connection', async () => {
+    const device = await DispatcherConnection.connect({
+      connector: socket(dispatcher.url, DISPATCHER.subprotocol),
+      client,
+      credentials: { method: 'device', ...pairing },
+    });
+    try {
+      const app = { topic: 'com.veezee.weave', environment: 'sandbox' } as const;
+      const registration = { ...app, token: 'aabb' };
+      const invalid = { ...registration, deviceId: 'another-device' };
+      await expect(device.request('push/register', invalid)).rejects.toMatchObject({ code: -32602 });
+      await expect(device.request('push/register', registration)).resolves.toEqual({});
+      await expect(device.request('push/register', app)).resolves.toEqual({});
+    } finally {
+      device.close();
+    }
+  });
+
   it('is refused with the wrong key, or by another Dispatcher', async () => {
     const wrongKey = carried({ ...pairing, key: await webCryptoDeviceKey() });
     await expect(wrongKey).rejects.toBeInstanceOf(ConnectError);
