@@ -569,8 +569,11 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
         socket.onmessage?.({ data: JSON.stringify({ keyboard: { ready } }) });
       } else if (request.keyframe) {
         paint();
+      } else if (controlling && request.key?.code === 'Backspace') {
+        typed = [...typed].slice(0, -1).join('');
+        paint();
       } else if (controlling && request.text) {
-        typed = (typed + request.text.text).slice(-32);
+        typed = [...(typed + request.text.text)].slice(-32).join('');
         paint();
       }
     },

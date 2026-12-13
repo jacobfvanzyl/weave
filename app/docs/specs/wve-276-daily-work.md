@@ -181,8 +181,10 @@ not a separate login. Adding or removing a display can change window positions.
    clicks, dragging moves things on the Mac and two fingers scroll. Double- or triple-tap
    to select text where the app supports it. Stop controlling to pan again. Select a managed
    window in the live picture before typing on the desktop. On a phone use **Type text**,
-   then **Type**. Return is separate. Escape, losing focus and disconnecting release
-   control. A reconnect or a change of picture path requires fresh input consent.
+   then **Type**. With the field empty, use Tab, the arrows, Backspace, Return or Esc on
+   the same strip to send a single key to the Mac. A physical Escape key releases control
+   in Weave, as do losing focus and disconnecting. Reconnecting or changing the picture
+   path requires fresh input consent.
 6. Zooming, floating or docking a visible Block keeps its viewer connected. Hiding it
    stops that stream. **Disconnect** also turns off automatic viewing for that Block on
    this device until you open it again. The last viewer leaving releases the display and

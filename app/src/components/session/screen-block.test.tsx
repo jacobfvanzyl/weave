@@ -177,8 +177,10 @@ describe('a dedicated desktop', () => {
     await user.click(screen.getByRole('button', { name: 'Type text' }));
     const field = screen.getByRole('textbox', { name: 'Text to type on the Mac' });
     const type = screen.getByRole('button', { name: 'Type' });
-    const enter = screen.getByRole('button', { name: 'Press Return on the Mac' });
+    const press = (name: string) => screen.getByRole('button', { name: `Press ${name} on the Mac` });
+    const enter = press('Return');
     expect(enter).toBeDisabled();
+    expect(press('Tab')).toBeDisabled();
     await user.type(field, 'Ås 𐍈{Enter}');
     expect(screen.getByText('Select a window on the desktop to type.')).toBeInTheDocument();
     expect(type).toBeDisabled();
@@ -186,6 +188,7 @@ describe('a dedicated desktop', () => {
     act(() => host.say({ keyboard: { ready: true } }));
     expect(type).toBeEnabled();
     expect(enter).toBeDisabled();
+    expect(press('Backspace')).toBeDisabled();
     act(() => host.say({ keyboard: { ready: false } }));
     expect(type).toBeDisabled();
     expect(field).toHaveValue('Ås 𐍈');
@@ -193,8 +196,16 @@ describe('a dedicated desktop', () => {
     expect(host.said()).toHaveLength(2);
     await user.click(screen.getByRole('button', { name: 'Type' }));
     expect(host.said().at(-1)).toEqual({ text: { text: 'Ås 𐍈' } });
-    await user.click(screen.getByRole('button', { name: 'Press Return on the Mac' }));
-    expect(host.said().at(-1)).toEqual({ key: { action: 'press', code: 'Enter' } });
+    for (const [label, code] of [
+      ['Tab', 'Tab'], ['Left Arrow', 'ArrowLeft'], ['Up Arrow', 'ArrowUp'],
+      ['Down Arrow', 'ArrowDown'], ['Right Arrow', 'ArrowRight'], ['Backspace', 'Backspace'],
+      ['Escape', 'Escape'], ['Return', 'Enter'],
+    ]) {
+      const before = host.said().length;
+      await user.click(press(label));
+      expect(host.said().slice(before)).toEqual([{ key: { action: 'press', code } }]);
+      expect(field).toHaveFocus();
+    }
     await user.type(field, 'discard this unsent draft');
     act(() => host.say({ control: { focused: false } }));
     expect(screen.queryByText('Control on')).toBeNull();
