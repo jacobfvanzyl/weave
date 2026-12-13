@@ -52,6 +52,9 @@
       },
     },
   },
+  "patchedDependencies": {
+    "@base-ui/react@1.9.0": "patches/base-ui-react-1.9.0.patch",
+  },
   "overrides": {
     "katex": "^0.19.1",
   },

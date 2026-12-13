@@ -69,5 +69,8 @@
   "packageManager": "bun@1.4.3",
   "overrides": {
     "katex": "^0.19.1"
+  },
+  "patchedDependencies": {
+    "@base-ui/react@1.9.0": "patches/base-ui-react-1.9.0.patch"
   }
 }

@@ -251,6 +251,12 @@ interaction. Pass `--video-dir <dir>` for an additional WebCodecs check with the
 encoder's synthetic frames. See [the helper guide](../screen/AGENTS.md) for the command
 to generate those files. Test the native shell, helper and permissions separately.
 
+The Bun patch for `@base-ui/react` names WebKit's focus guards for VoiceOver. Their button
+role lets swiping reach the popup (see [Base UI #5237](https://github.com/mui/base-ui/issues/5237)).
+Keep their focus handlers and the hidden state on other engines. On a Base UI upgrade,
+check the Commands dialog in WebKit for unnamed buttons and backward and forward Tab
+navigation. Retire the patch when the library supplies a name.
+
 ### The Mac
 
 The Mac app is `src-tauri/` around the same page. `bun run mac:dev` starts Vite (`bun run dev`)

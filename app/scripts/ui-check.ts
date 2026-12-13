@@ -124,6 +124,13 @@ const flows: Record<string, Flow> = {
       await role('dialog', 'Commands').evaluate(async (node) => {
         await Promise.all(node.getAnimations().map((animation) => animation.finished));
       });
+      // WebKit exposes the guards beside the dialog to VoiceOver. The whole
+      // page must have no unnamed buttons, and tabbing must still wrap.
+      assert.equal(await role('button', '').count(), 0, 'Unnamed button at the edge of the palette');
+      await search.press('Shift+Tab');
+      await page.waitForFunction(() => document.activeElement?.matches('[role="dialog"] button'));
+      await page.keyboard.press('Tab');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Search work and commands');
       const anchored = await top();
       for (const [query, title] of [
         ['>new session', 'New Session'], ['>ns', 'New Session'], ['>wait', 'Next Waiting Request'],

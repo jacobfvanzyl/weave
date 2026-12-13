@@ -1,0 +1,18 @@
+diff --git a/utils/FocusGuard.js b/utils/FocusGuard.js
+--- a/utils/FocusGuard.js
++++ b/utils/FocusGuard.js
+@@ -31,4 +31,5 @@
+   };
+   return /*#__PURE__*/(0, _jsxRuntime.jsx)("span", {
++    "aria-label": role ? "Popup boundary" : undefined,
+     ...props,
+     ref: ref,
+diff --git a/utils/FocusGuard.mjs b/utils/FocusGuard.mjs
+--- a/utils/FocusGuard.mjs
++++ b/utils/FocusGuard.mjs
+@@ -27,4 +27,5 @@
+   };
+   return /*#__PURE__*/_jsx("span", {
++    "aria-label": role ? "Popup boundary" : undefined,
+     ...props,
+     ref: ref,
