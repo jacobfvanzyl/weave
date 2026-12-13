@@ -28,7 +28,7 @@ export function WorkRow({ item }: { item: Destination }) {
   return (
     <li className='group/row flex min-w-0 items-center rounded-xl pr-1.5 transition-colors hover:bg-muted/45 focus-within:bg-muted/45'>
       <button type='button'
-        className='flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2.5 text-left outline-ring [@media(max-height:900px)]:py-2 focus-visible:outline-2'
+        className='relative flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2.5 py-2.5 text-left outline-ring [@media(max-height:900px)]:py-2 focus-visible:outline-2'
         onClick={() => open(item)}>
         <span className='sr-only'>Open {item.kind}</span>
         <WorkIcon item={item} />
