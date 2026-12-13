@@ -403,6 +403,11 @@ The helper excludes the Weave GUI and itself from the filter.
   hidden, minimized, immovable and already managed windows, and forget a window the person
   takes off this display. Restore on request and before releasing the display. The original
   frames are in memory for this source. On abrupt process death, macOS chooses the locations.
+  After tiling, check the entire saved frame before removing the display. A window can
+  already be on its original monitor and still have the tile’s height. `WindowReturn`
+  gives AppKit up to half a second for the batch, with at most two corrections per
+  partially restored window. Verify both **Return a window** and a direct disconnect
+  from Tile. Cascading first masks a failure to resize.
 - **Open an app.** Scan only following a viewer's request. Offer up to 256 visible, regular,
   signed applications directly inside `/System/Applications`, `/Applications`, `~/Applications`
   or their Utilities folders. Exclude running apps, Weave, aliases and redirected paths.

@@ -15,9 +15,13 @@ import Testing
     @MainActor @Test func returningKeepsOnlyWindowsStillOnTheDesktop() async {
         let display = CGRect(x: 1440, y: 900, width: 800, height: 600)
         let home = CGRect(x: 30, y: 20, width: 500, height: 400)
-        let windows: [(id: UInt32, pid: Int32)] = [(1, 10), (2, 11), (3, 12), (4, 13)]
+        let windows = (1...4).map { index in
+            WindowReturn(id: UInt32(index), pid: Int32(index + 9), original: home) {
+                Issue.record("Never resize a window still on the desktop, gone or replaced")
+            }
+        }
         var observations = 0
-        let refused = await DesktopWindows.waitForReturns(windows, from: display) { id in
+        let refused = await WindowReturn.settle(windows, from: display) { id in
             switch id {
             case 1: // The app reported success but left part of the window on the desktop.
                 return .init(pid: 10, layer: 0, title: "", bounds: display.offsetBy(dx: 400, dy: 0), onScreen: true)
@@ -30,11 +34,54 @@ import Testing
             }
         }
         #expect(observations >= 2)
-        #expect(refused == [1])
-        let retry = await DesktopWindows.waitForReturns([(1, 10)], from: display) { _ in
+        #expect(refused.remaining == [1])
+        #expect(!refused.adjusted)
+        let retry = await WindowReturn.settle([windows[0]], from: display) { _ in
             .init(pid: 10, layer: 0, title: "", bounds: home, onScreen: true)
         }
-        #expect(retry.isEmpty)
+        #expect(retry.remaining.isEmpty)
+        #expect(!retry.adjusted)
+    }
+
+    @MainActor @Test func returningATileChecksItsSizeAfterItLeavesTheDisplay() async {
+        let display = CGRect(x: 1440, y: 900, width: 1170, height: 643)
+        let home = CGRect(x: 52, y: 380, width: 580, height: 409)
+        var repairs = 0
+        let window = WindowReturn(id: 1, pid: 10, original: home) { repairs += 1 }
+        // An explicit return and the cleanup of a cancelled capture must both wait for AppKit.
+        for cancelled in [false, true] {
+            repairs = 0
+            let cleanup = Task { @MainActor in
+                await WindowReturn.settle([window], from: display) { _ in
+                    var frame = home
+                    if repairs == 0 { frame.size.height = 593 }
+                    return .init(pid: 10, layer: 0, title: "", bounds: frame, onScreen: true)
+                }
+            }
+            if cancelled { cleanup.cancel() }
+            let result = await cleanup.value
+            #expect(repairs == 1)
+            #expect(result.remaining.isEmpty)
+            #expect(!result.adjusted)
+        }
+    }
+
+    @MainActor @Test func returningStopsAtTheAppsSizeLimitAndLeavesOtherWindowsAlone() async {
+        let display = CGRect(x: 1440, y: 900, width: 1170, height: 643)
+        let home = CGRect(x: 80, y: 60, width: 484, height: 382)
+        var attempts: [UInt32] = []
+        let windows = (1...5).map { index in
+            WindowReturn(id: UInt32(index), pid: 10, original: home) { attempts.append(UInt32(index)) }
+        }
+        let result = await WindowReturn.settle(windows, from: display) { id in
+            var frame = home
+            frame.size.height = id == 2 ? 383 : 451
+            if id == 3 { frame.origin.x = 800 }
+            return .init(pid: id == 4 ? 11 : 10, layer: 0, title: "", bounds: frame, onScreen: id != 5)
+        }
+        #expect(attempts == [1, 1])
+        #expect(result.remaining.isEmpty)
+        #expect(result.adjusted)
     }
 
     @Test func appExclusion() {

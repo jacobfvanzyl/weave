@@ -416,7 +416,7 @@ final class Stage {
         return landed.size
     }
 
-    private static func close(_ a: CGRect, _ b: CGRect) -> Bool {
+    static func close(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) <= 2 && abs(a.minY - b.minY) <= 2 && abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
     }
 
@@ -447,11 +447,9 @@ final class Stage {
             let stageBounds = display.bounds
             let wasMoved = moved
             restoreWindow()
-            let deadline = Date().addingTimeInterval(0.5)
-            while wasMoved, Date() < deadline, let now = Windows.live(windowID)?.bounds, now.intersects(stageBounds) {
-                // Stop cancels the task which was waiting for the display.
-                // Give macOS time to put the window back even in that case.
-                await Task { try? await Task.sleep(for: .milliseconds(20)) }.value
+            if wasMoved, let record {
+                let window = WindowReturn(id: windowID, pid: record.app, original: original, element: element)
+                _ = await WindowReturn.settle([window], from: stageBounds)
             }
             display.destroy()
         } else if display != nil {

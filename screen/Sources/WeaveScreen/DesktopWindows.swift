@@ -250,28 +250,16 @@ final class DesktopWindows {
     /// Failed Bring, failed launch, Return and disconnect share one rule.
     /// A successful AX call doesn't prove the window left the display. Keep
     /// the original geometry and the claim until WindowServer confirms it.
-    private func returnHome(_ previous: [Moved]) async {
+    @discardableResult
+    private func returnHome(_ previous: [Moved]) async -> WindowReturn.Result {
         let area = display.bounds
         for window in previous where AXIsProcessTrusted() && window.matches {
             _ = window.move(to: window.original)
         }
-        let retained = await Self.waitForReturns(previous.map { ($0.id, $0.pid) }, from: area, live: Windows.live)
-        for window in previous where !retained.contains(window.id) { forget(window.id) }
-    }
-
-    static func waitForReturns(_ windows: [(id: CGWindowID, pid: pid_t)], from area: CGRect,
-                               live: (CGWindowID) -> Windows.Live?) async -> Set<CGWindowID> {
-        let deadline = ContinuousClock.now + .milliseconds(500)
-        while true {
-            let retained = Set(windows.compactMap { window -> CGWindowID? in
-                guard let now = live(window.id), now.pid == window.pid, now.bounds.intersects(area) else { return nil }
-                return window.id
-            })
-            if retained.isEmpty || ContinuousClock.now >= deadline { return retained }
-            // A stop cancels the capture task. Its cleanup still needs time
-            // for the move before macOS chooses where to put the window.
-            await Task { try? await Task.sleep(for: .milliseconds(20)) }.value
-        }
+        let windows = previous.map { WindowReturn(id: $0.id, pid: $0.pid, original: $0.original, element: $0.element) }
+        let result = await WindowReturn.settle(windows, from: area)
+        for window in previous where !result.remaining.contains(window.id) { forget(window.id) }
+        return result
     }
 
     func restore(only: (id: CGWindowID, pid: pid_t)? = nil, ending: Bool = false) async {
@@ -288,13 +276,16 @@ final class DesktopWindows {
         adjusting = true
         defer { adjusting = false }
         blur()
-        await returnHome(previous)
+        let result = await returnHome(previous)
         if ending {
             for window in moved { Stage.unclaim(window.id) }
             moved.removeAll()
+        } else if !result.remaining.isEmpty {
+            report(error: "A window couldn't be returned. Check Accessibility and try again.")
+        } else if result.adjusted {
+            report(error: "The windows returned, but an app kept a different size or position.")
         } else {
-            let failed = previous.contains { item in moved.contains { $0.id == item.id } }
-            report(error: failed ? "A window couldn't be returned. Check Accessibility and try again." : nil)
+            report()
         }
     }
 
