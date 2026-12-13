@@ -20,7 +20,7 @@ export function WorktreePicker({ repository, selected, hostId, list, onChoose, o
   list?: AppActions['listWorktreeBases'];
   selected?: string;
   onChoose(path: string): void;
-  onCheckout(branch: string): void;
+  onCheckout(branch: string, requireLocal: boolean): void;
   onCancel(): void;
 }) {
   const [query, setQuery] = useState('');
@@ -43,13 +43,13 @@ export function WorktreePicker({ repository, selected, hostId, list, onChoose, o
     checkedOut.add(name);
     rows.push({ id: `branch:${name}`, name, description: `Check out in a new worktree · ${head.slice(0, 7)}` });
   }
-  const cursor = useResultCursor(rows, (row) => row.worktree ? onChoose(row.worktree.path) : onCheckout(row.name));
+  const cursor = useResultCursor(rows, (row) => row.worktree ? onChoose(row.worktree.path) : onCheckout(row.name, true));
   const name = branch.trim();
   const problem = name && branchProblem(name, repository.worktrees);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (name && !problem) onCheckout(name);
+    if (name && !problem) onCheckout(name, false);
   };
   if (adding) {
     return (

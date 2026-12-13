@@ -296,7 +296,7 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
             selected={worktree.existingBranch ? undefined : chosen?.path}
             hostId={hostId}
             list={listBases}
-            onCheckout={(branch) => { worktree.checkout(branch); setError(undefined); setView('form'); }}
+            onCheckout={(branch, requireLocal) => { worktree.checkout(branch, requireLocal); setError(undefined); setView('form'); }}
             onChoose={(path) => {
               worktree.choose(path);
               setError(undefined);

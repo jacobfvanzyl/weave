@@ -36,7 +36,8 @@ export function WorktreeFields({ worktree: w, open, limitedHost }: {
   if (!repository || !base) return null;
   const remote = w.fromRemote || w.missingOrigin;
   const knownDefault = w.page?.branches.find((ref) => ref.remote === 'origin' && ref.name === repository.defaultBranch);
-  const label = remote ? `origin/${w.originDefault ? knownDefault?.name ?? 'HEAD' : base.name}` : baseLabel(base);
+  const target = w.target ?? { remote: 'origin', name: knownDefault?.name ?? 'HEAD' };
+  const label = remote ? baseLabel(target) : baseLabel(base);
   const source = w.missingOrigin ? 'Unavailable' : remote ? (w.originDefault && knownDefault ? 'Last known' : 'Fetch on start') : base.remote ? 'Cached' : 'Local';
   const dirtyBase = !remote && !base.remote && !base.revision && repository.worktrees.some((tree) => tree.branch === base.name && tree.changes);
   const preview = worktreePreview(repository.repo, w.name);
@@ -71,7 +72,7 @@ export function WorktreeFields({ worktree: w, open, limitedHost }: {
                 <span className='min-w-0 truncate font-medium'>{label}</span>
                 <span className='ml-auto shrink-0 text-xs text-muted-foreground'>{source}</span>
               </PickerField>
-              {w.missingOrigin && <p role='alert' className='text-destructive'>Origin is unavailable. Choose a local or cached base.</p>}
+              {w.missingOrigin && <p role='alert' className='text-destructive'>{target.remote === 'origin' ? 'Origin' : target.remote} is unavailable. Choose a local or cached base.</p>}
               {limitedHost && !w.missingOrigin && (
                 <p className='text-xs/relaxed wrap-anywhere text-muted-foreground'>
                   Using local commits. Update Weave on {limitedHost} to search branches and fetch from origin.
@@ -81,7 +82,8 @@ export function WorktreeFields({ worktree: w, open, limitedHost }: {
               {w.canFetch && (
                 <Label className='flex min-h-6 cursor-pointer items-center gap-2 font-normal text-muted-foreground pointer-coarse:min-h-10'>
                   <Checkbox checked={remote} onCheckedChange={w.setFromOrigin} />
-                  {w.originDefault ? 'Fetch origin’s current default on start' : 'Fetch latest from origin on start'}
+                  {w.originDefault ? 'Fetch origin’s current default on start' : target.name !== base.name
+                    ? `Fetch ${baseLabel(target)} on start` : `Fetch latest from ${target.remote} on start`}
                 </Label>
               )}
             </div>

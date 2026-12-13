@@ -188,7 +188,7 @@ describe('choosing where a new Session runs', () => {
     expect(button('Worktree')).toHaveTextContent('feature/terminal-tabs');
     expect(calls.createWorktree).not.toHaveBeenCalled();
     await user.click(start());
-    expect(calls.createWorktree).toHaveBeenCalledWith({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs' });
+    expect(calls.createWorktree).toHaveBeenCalledWith({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs', requireLocal: true });
     expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
   });
 
@@ -259,6 +259,50 @@ describe('choosing where a new Session runs', () => {
     }
   });
 
+  it('does not silently recreate a vanished local pick, while a manually entered branch can still be created', async () => {
+    const calls = actions();
+    calls.createWorktree.mockRejectedValueOnce(new Error('That local branch no longer exists'));
+    const { user } = await open(calls);
+    await user.click(button('Worktree'));
+    await user.click(await screen.findByRole('option', { name: /feature\/terminal-tabs.*Check out/ }));
+    await user.click(start());
+    expect(await screen.findByRole('alert')).toHaveTextContent('no longer exists');
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ requireLocal: true });
+    expect(calls.createThread).not.toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Worktree' }));
+    await user.click(button('Check out a branch…'));
+    await user.type(screen.getByLabelText('Branch to check out'), 'feature/terminal-tabs');
+    await user.click(button('Use branch'));
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[1][0]).toEqual({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs' });
+    expect(calls.createThread).toHaveBeenCalledOnce();
+  });
+
+  it.each(['local', 'remote', 'from here'])('can start from the exact upstream of a %s pick', async (kind) => {
+    const calls = actions();
+    const fetch = { remote: 'team/fork', name: 'trunk' };
+    const listWorktreeBases = async () => ({ hasOrigin: true, branches: [
+      { name: 'dev', head: '1111111', fetch },
+      { name: 'dev', remote: 'origin', head: '2222222' },
+      { ...fetch, head: '3333333', fetch },
+    ] });
+    const user = userEvent.setup();
+    const target = { hostId: 'host-mac', projectId: 'p-weave', newWorktree: true, localBase: kind === 'from here' ? 'dev' : undefined };
+    render(<Form overrides={{ ...calls, listWorktreeBases }} target={target} />);
+    await screen.findByRole('button', { name: 'Start from' });
+    if (kind !== 'from here') {
+      await user.click(button('Start from'));
+      await user.click(screen.getByRole('option', { name: kind === 'local' ? /^dev.*Local/ : /team\/fork\/trunk.*Fetch/ }));
+    }
+    if (kind !== 'remote') {
+      expect(button('Start from')).toHaveTextContent('devLocal');
+      await user.click(screen.getByRole('checkbox', { name: 'Fetch team/fork/trunk on start' }));
+    }
+    expect(button('Start from')).toHaveTextContent('team/fork/trunk');
+    await user.click(start());
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'trunk', fetchFrom: 'team/fork' });
+  });
+
   it('does no Git writes when switching modes, choosing bases or cancelling', async () => {
     const calls = actions();
     const onClose = vi.fn();
@@ -289,7 +333,7 @@ describe('choosing where a new Session runs', () => {
     expect(screen.getByRole('checkbox')).toHaveAccessibleName(/current default/);
     await user.click(start());
     expect(calls.createWorktree).toHaveBeenCalledWith({
-      hostId: 'host-mac', repo: project, branch: suggested, startFromOrigin: true,
+      hostId: 'host-mac', repo: project, branch: suggested, fetchFrom: 'origin',
     });
     expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
   });
@@ -309,7 +353,7 @@ describe('choosing where a new Session runs', () => {
     expect(button('Start from')).toHaveTextContent('Fetch on start');
     await user.click(start());
     expect(calls.createWorktree).toHaveBeenCalledWith({
-      hostId: 'host-mac', repo: project, branch: 'feature/keyboard', base: 'release/v2', startFromOrigin: true,
+      hostId: 'host-mac', repo: project, branch: 'feature/keyboard', base: 'release/v2', fetchFrom: 'origin',
     });
   });
 
@@ -320,12 +364,12 @@ describe('choosing where a new Session runs', () => {
     await user.click(button('Start from'));
     await user.click(screen.getByRole('option', { name: /origin\/main/ }));
     await user.click(start());
-    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'main', startFromOrigin: true });
+    expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'main', fetchFrom: 'origin' });
     await user.click(await screen.findByRole('button', { name: 'Start from' }));
     await user.click(screen.getByRole('option', { name: /Origin default/ }));
     await user.click(start());
     const retry = calls.createWorktree.mock.calls[1][0];
-    expect(retry.startFromOrigin).toBe(true);
+    expect(retry.fetchFrom).toBe('origin');
     expect(retry).not.toHaveProperty('base');
     expect(retry.branch).toBe(calls.createWorktree.mock.calls[0][0].branch);
   });
@@ -349,7 +393,7 @@ describe('choosing where a new Session runs', () => {
     await user.click(screen.getByRole('option', { name: /origin\/main.*Cached/ }));
     await user.click(start());
     expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/origin/main' });
-    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('startFromOrigin');
+    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('fetchFrom');
   });
 
   it('uses the cached default of a non-origin remote when there is no matching local branch', async () => {
@@ -368,7 +412,7 @@ describe('choosing where a new Session runs', () => {
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     await user.click(start());
     expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/upstream/stable' });
-    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('startFromOrigin');
+    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('fetchFrom');
   });
 
   it('shows the actual local branch and warns about edits when the cached default has vanished', async () => {
@@ -563,7 +607,7 @@ describe('choosing where a new Session runs', () => {
     await user.selectOptions(screen.getByLabelText('Start with'), 'Terminal');
     await user.click(start());
     expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/origin/release/v2' });
-    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('startFromOrigin');
+    expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('fetchFrom');
     expect(calls.startTerminal).toHaveBeenCalledWith({ hostId: 'host-mac', directory: checkout });
     expect(calls.createThread).not.toHaveBeenCalled();
   });
@@ -578,7 +622,7 @@ describe('choosing where a new Session runs', () => {
     await user.click(start());
     const input = calls.createWorktree.mock.calls[0][0];
     expect(input.base).toBe('refs/heads/main');
-    expect(input).not.toHaveProperty('startFromOrigin');
+    expect(input).not.toHaveProperty('fetchFrom');
   });
 
   it('requires a new choice when the initially displayed Local checkout changed before Start', async () => {

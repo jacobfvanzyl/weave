@@ -1565,15 +1565,8 @@ impl Connection {
         self.hello_info()?;
         let git = &self.shared.git;
         let repository = git.repository(&request.repo).await?;
-        git.create(
-            &repository,
-            &request.branch,
-            request.base.as_deref(),
-            request
-                .start_from_origin
-                .then(|| git_environment(&self.shared)),
-        )
-        .await
+        git.create(&repository, &request, || git_environment(&self.shared))
+            .await
     }
 
     /// `worktrees/remove`: refused while a thread in it is busy, or when it has changes

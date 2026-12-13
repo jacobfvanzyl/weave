@@ -5772,6 +5772,19 @@ export interface WorktreeBase {
    * The full commit id as last seen in this repository.
    */
   head: string;
+  /**
+   * A configured remote this ref can fetch from. For a local branch this is its
+   * upstream, whose name may differ. No remote URL or credentials are sent.
+   */
+  fetch?: RemoteBranch | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "RemoteBranch".
+ */
+export interface RemoteBranch {
+  remote: string;
+  name: string;
 }
 /**
  * `worktrees/create`: a new worktree for `branch`, beside the repository as
@@ -5795,10 +5808,15 @@ export interface CreateWorktreeRequest {
    */
   base?: string | null;
   /**
-   * Fetch `base` (an unqualified branch name, by default origin's default branch) from
-   * `origin` and start a new branch at that commit. Requires feature `worktree_bases`.
+   * Fetch `base` (an unqualified branch name, by default the remote's HEAD)
+   * from this configured remote and start a new branch there. Requires `worktree_bases`.
    */
-  startFromOrigin?: boolean;
+  fetchFrom?: string | null;
+  /**
+   * Check out an existing local branch only. Never create it if it disappeared,
+   * even from a remote-tracking ref. Mutually exclusive with a base or fetch.
+   */
+  requireLocal?: boolean;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema

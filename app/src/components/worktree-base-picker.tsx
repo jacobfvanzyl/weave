@@ -26,7 +26,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
   const { page, loading, error, more, retry } = useBranchSearch(list, hostId, repository.repo, worktree.page, query);
   const items = new Map<string, Result>();
   const current = worktree.fromRemote && worktree.originDefault ? undefined
-    : worktree.base && (worktree.fromRemote ? `origin/${worktree.base.name}` : baseLabel(worktree.base));
+    : worktree.base && (worktree.fromRemote && worktree.target ? baseLabel(worktree.target) : baseLabel(worktree.base));
   const add = (base: Base, source: string, fetch: boolean, head?: string) => {
     const id = `${source}/${baseLabel(base)}`;
     items.set(id, { id, base, source, fetch, head });
@@ -34,7 +34,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
   if (list) {
     if (worktree.hasOrigin && !query) items.set('default', { id: 'default', source: 'Fetch', fetch: true });
     for (const branch of page?.branches ?? []) {
-      const latest = branch.remote === 'origin' && worktree.hasOrigin;
+      const latest = !!branch.remote && (branch.remote === 'origin' ? worktree.hasOrigin : !!branch.fetch);
       add(branch, latest ? 'Fetch' : branch.remote ? 'Cached' : 'Local', latest, branch.head);
     }
   } else {

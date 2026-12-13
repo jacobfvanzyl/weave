@@ -1,5 +1,5 @@
 //! The two ways to choose a worktree's starting point. Browsing only reads local refs.
-//! An explicit start from origin fetches one branch, independently of the person's checkout.
+//! An explicit fresh start fetches one branch, independently of the person's checkout.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -12,6 +12,7 @@ use tokio::io::BufReader;
 use weave_host_protocol::errors;
 use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
 use weave_host_protocol::worktrees::ListWorktreeBasesResponse;
+use weave_host_protocol::worktrees::RemoteBranch;
 use weave_host_protocol::worktrees::WorktreeBase;
 
 use super::Git;
@@ -27,10 +28,7 @@ impl Git {
     ) -> Result<ListWorktreeBasesResponse, Error> {
         let dir = &request.repo;
         let config = self.configured_remotes(dir).await;
-        let mut names: Vec<_> = config
-            .lines()
-            .filter_map(|key| key.strip_prefix("remote.")?.strip_suffix(".url"))
-            .collect();
+        let mut names: Vec<_> = remote_names(&config).collect();
         let preferred = if names.contains(&"origin") {
             Some("origin")
         } else {
@@ -52,7 +50,7 @@ impl Git {
                 &[
                     "for-each-ref",
                     "--sort=refname",
-                    "--format=%(refname)%00%(objectname)%00%(symref)",
+                    "--format=%(refname)%00%(objectname)%00%(symref)%00%(upstream:remotename)%00%(upstream:remoteref)",
                     "refs/heads",
                     "refs/remotes",
                 ],
@@ -93,6 +91,7 @@ impl Git {
             dir,
             &[
                 "config",
+                "--null",
                 "--name-only",
                 "--get-regexp",
                 r"^remote\..+\.url$",
@@ -109,31 +108,27 @@ impl Git {
     pub(super) async fn fetch_base(
         &self,
         dir: &Path,
+        remote: &str,
         base: Option<&str>,
         mut environment: BTreeMap<String, String>,
     ) -> Result<String, Error> {
+        // The client can name only a configured remote, never a path, URL or refspec.
+        if !remote_names(&self.configured_remotes(dir).await).any(|name| name == remote) {
+            return Err(errors::git_failed(
+                "This remote is unavailable. Check the repository’s remotes or choose a local base.",
+            ));
+        }
         let source = if let Some(name) = base {
             self.check_branch_name(dir, name).await?;
-            if name.starts_with("refs/") || name.starts_with("origin/") {
+            if name.starts_with("refs/") || name.starts_with(&format!("{remote}/")) {
                 return Err(Error::invalid_params()
-                    .data("Use a branch name without refs/ or origin/ to fetch from origin"));
+                    .data("Use a plain branch name without refs/ or the remote prefix"));
             }
             format!("refs/heads/{name}")
         } else {
-            // Ask origin for today's default, even if the cached origin/HEAD is stale.
+            // Ask for today's default, even if the cached HEAD is stale.
             "HEAD".to_owned()
         };
-        // Without this check git could interpret 'origin' as a path beside the checkout.
-        if !self
-            .configured_remotes(dir)
-            .await
-            .lines()
-            .any(|key| key == "remote.origin.url")
-        {
-            return Err(errors::git_failed(
-                "This repository has no origin remote. Choose a local base or configure origin.",
-            ));
-        }
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce)
             .map_err(|error| Error::internal_error().data(format!("randomness failed: {error}")))?;
@@ -158,7 +153,7 @@ impl Git {
                 "--no-write-fetch-head",
                 "--refmap=",
                 "--",
-                "origin",
+                remote,
                 &spec,
             ],
             environment,
@@ -181,7 +176,7 @@ impl Git {
             .map(|head| head.trim().to_owned())
         } else {
             Err(errors::git_failed(format!(
-                "Could not fetch {} from origin. Check the branch and the Host's access, or choose a local base.",
+                "Could not fetch {} from {remote}. Check the branch and the Host's access, or choose a local base.",
                 base.unwrap_or("the default branch"),
             )))
         };
@@ -192,6 +187,20 @@ impl Git {
         cleanup?;
         Ok(head)
     }
+}
+
+/// Read only remote names whose configuration has a URL. Git also accepts local
+/// paths, refspecs and transport URLs where a remote name would ordinarily go.
+fn remote_names(config: &str) -> impl Iterator<Item = &str> {
+    config
+        .split('\0')
+        .filter_map(|key| key.strip_prefix("remote.")?.strip_suffix(".url"))
+        .filter(|name| {
+            !name.starts_with(['-', '~'])
+                && !name.contains([':', '\\', '\u{fffd}'])
+                && !name.chars().any(char::is_control)
+                && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        })
 }
 
 /// Git's refname sort puts local branches before remote ones and main before master.
@@ -225,7 +234,8 @@ async fn page(
         let Some((reference, fields)) = text.trim_end().split_once('\0') else {
             continue;
         };
-        let Some((head, "")) = fields.split_once('\0') else {
+        let mut fields = fields.split('\0');
+        let (Some(head), Some("")) = (fields.next(), fields.next()) else {
             continue;
         };
         let (name, remote, label) = if let Some(name) = reference.strip_prefix("refs/heads/") {
@@ -260,7 +270,23 @@ async fn page(
             continue;
         }
         let rows = if primary { &mut first } else { &mut rest };
+        let target = if let Some(remote) = remote {
+            Some((remote, name))
+        } else {
+            fields.next().zip(
+                fields
+                    .next()
+                    .and_then(|reference| reference.strip_prefix("refs/heads/")),
+            )
+        };
+        let fetch = target
+            .filter(|(remote, _)| remotes.contains(remote))
+            .map(|(remote, name)| RemoteBranch {
+                remote: remote.to_owned(),
+                name: name.to_owned(),
+            });
         rows.push(WorktreeBase {
+            fetch,
             name: name.to_owned(),
             remote: remote.map(str::to_owned),
             head: head.to_owned(),

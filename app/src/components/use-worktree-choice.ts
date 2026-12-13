@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AppActions, NewCheckout, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
-import { type Base, automaticBranch, baseRequest, branchProblem, initialBase, inside, worktreeSettings } from '@/session/worktree';
+import { type Base, automaticBranch, baseRequest, branchProblem, fetchTarget, initialBase, inside, worktreeSettings } from '@/session/worktree';
 
 type Actions = Pick<AppActions, 'listWorktrees' | 'createWorktree'>;
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -64,10 +64,11 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
   const [suggestion, setSuggestion] = useState('');
   const [selectedBase, setSelectedBase] = useState<Base>();
   const [fromOrigin, setFromOrigin] = useState<boolean>();
-  const [firstPage, setFirstPage] = useState<{ lookup: typeof info.lookup; page?: WorktreeBases; blocked?: boolean; error?: string }>();
+  const [firstPage, setFirstPage] = useState<{ lookup: typeof info.lookup; page?: WorktreeBases; here?: Base; blocked?: boolean; error?: string }>();
   const [attempt, setAttempt] = useState(0);
   const [created, setCreated] = useState<WorktreeSummary>();
-  const [existingBranch, setExistingBranch] = useState<string>();
+  const [checkout, setCheckout] = useState<{ branch: string; requireLocal: boolean }>();
+  const existingBranch = checkout?.branch;
   const [failedBranch, setFailedBranch] = useState<string>();
   const previousProject = useRef<string | undefined>(undefined);
 
@@ -80,7 +81,7 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
     previousProject.current = on ? projectId : undefined;
     setPlace(undefined);
     setCreated(undefined);
-    setExistingBranch(undefined);
+    setCheckout(undefined);
     setFailedBranch(undefined);
     setSelectedBase(localBase ? { name: localBase } : undefined);
     if (!keepDraft) {
@@ -110,16 +111,28 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
           // On an inconclusive search use the equally valid flat suggestion.
           blocked = !matches || matches.nextCursor !== undefined || blocks(matches);
         }
-        if (live) setFirstPage({ lookup: info.lookup, page, blocked });
+        // “New worktree from here” supplies just the checked-out branch name.
+        // Look up its tracked upstream too, even if it sorts beyond the first page.
+        const match = (all: WorktreeBases) => all.branches.find((ref) => !ref.remote && ref.name === localBase);
+        let here = localBase ? match(page) : undefined;
+        if (localBase && !here && live && page.nextCursor !== undefined) {
+          here = await list({ hostId, repo: repository.repo, query: localBase }).then(match, () => undefined);
+        }
+        if (live) setFirstPage({ lookup: info.lookup, page, blocked, here });
       },
       (error) => { if (live) setFirstPage({ lookup: info.lookup, error: describe(error) }); },
     );
     return () => { live = false; };
-  }, [info.lookup, repository, making, !!list, hostId, attempt]);
+  }, [info.lookup, repository, making, !!list, hostId, attempt, localBase]);
   const page = loaded?.page;
-  const base = selectedBase ?? (repository && initialBase(repository, page));
+  const selected = selectedBase && !selectedBase.remote && !selectedBase.revision && !selectedBase.fetch
+    && loaded?.here?.name === selectedBase.name ? loaded.here : selectedBase;
+  const base = selected ?? (repository && initialBase(repository, page));
   const hasOrigin = Boolean(page?.hasOrigin && list);
-  const canFetch = hasOrigin && (!selectedBase || (!selectedBase.revision && (!selectedBase.remote || selectedBase.remote === 'origin')));
+  // Preserve the exact remote and branch shown when the person chose a base.
+  // The Host validates the remote again on Start, even after a reconnect.
+  const target = selected && fetchTarget(selected);
+  const canFetch = !selectedBase ? hasOrigin : !!(list && target && (target.remote !== 'origin' || hasOrigin));
   const fromRemote = canFetch && (fromOrigin ?? preferences.fromOrigin);
   const originDefault = !selectedBase;
   const here = repository && inside(repository, cwd);
@@ -145,7 +158,7 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
     if (!tree || !repository) return;
     setNew(false);
     setFailedBranch(undefined);
-    setExistingBranch(undefined);
+    setCheckout(undefined);
     setPlace({ ...tree, repo: repository.repo });
   };
 
@@ -153,11 +166,15 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
     ...info,
     chosen, recovered, directory, requiresRepository, missingCheckout, making, setNew, choose,
     created: created && chosen && sameCheckout(created, chosen) ? chosen : undefined,
-    branch, setBranch, automatic, name, problem, base, page, hasOrigin, canFetch, originDefault, fromRemote, setFromOrigin,
-    loadingBases, branchError, missingOrigin, canStart,
+    branch, setBranch, automatic, name, problem, base, page, hasOrigin, canFetch, originDefault, fromRemote,
+    setFromOrigin(value: boolean) {
+      if (value && selected && target) setSelectedBase({ ...selected, fetch: target });
+      setFromOrigin(value);
+    },
+    loadingBases, branchError, missingOrigin, canStart, target,
     existingBranch,
-    checkout(branch: string) {
-      setExistingBranch(branch);
+    checkout(branch: string, requireLocal: boolean) {
+      setCheckout({ branch, requireLocal });
       setNew(false);
     },
     chooseBase(next: Base | undefined, fetch: boolean) {
@@ -188,7 +205,9 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
         return expected.path === inside(latest, cwd)?.path ? cwd : expected.path;
       }
       const input: NewCheckout = { hostId, repo: repository.repo, branch: making ? name : existingBranch! };
+      if (!making && checkout?.requireLocal) input.requireLocal = true;
       if (making && base) {
+        if (fromRemote && selected && target) setSelectedBase({ ...selected, fetch: target });
         setFromOrigin(fromRemote);
         Object.assign(input, baseRequest(fromRemote && originDefault ? undefined : base, fromRemote));
       }
@@ -209,12 +228,12 @@ export function useWorktreeChoice({ actions, on, projectId, hostId, cwd, canWork
       setCreated(made);
       setPlace({ ...made, repo: repository.repo });
       setNew(false);
-      setExistingBranch(undefined);
+      setCheckout(undefined);
       if (!info.isCurrent()) {
         info.retry();
         throw new Error('The Host connection changed. Check the created worktree and try again.');
       }
-      // Allow the immediate launch using Git's answer. Any reuse must pass
+      // The Host verified Git’s checkout after setup hooks. Any reuse must pass
       // the fresh check above, with no synthetic entries in its result.
       info.replace({ ...repository, worktrees: [...repository.worktrees, made] });
       return path;

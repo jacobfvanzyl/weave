@@ -28,7 +28,7 @@ use crate::threads::ThreadId;
 /// The Host offers the `worktrees/*` methods, in `features`.
 pub const FEATURE: &str = "worktrees";
 
-/// The Host offers [`ListWorktreeBasesRequest`] and [`CreateWorktreeRequest::start_from_origin`].
+/// The Host offers [`ListWorktreeBasesRequest`] and fresh or local-only [`CreateWorktreeRequest`]s.
 pub const WORKTREE_BASES_FEATURE: &str = "worktree_bases";
 
 /// The Host offers [`InitRepositoryRequest`], in `features`.
@@ -179,6 +179,18 @@ pub struct WorktreeBase {
     pub remote: Option<String>,
     /// The full commit id as last seen in this repository.
     pub head: String,
+    /// A configured remote this ref can fetch from. For a local branch this is its
+    /// upstream, whose name may differ. No remote URL or credentials are sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<RemoteBranch>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteBranch {
+    pub remote: String,
+    pub name: String,
 }
 
 /// `worktrees/create`: a new worktree for `branch`, beside the repository as
@@ -198,10 +210,14 @@ pub struct CreateWorktreeRequest {
     /// else the primary worktree's HEAD. Refused for a branch that exists.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<String>,
-    /// Fetch `base` (an unqualified branch name, by default origin's default branch) from
-    /// `origin` and start a new branch at that commit. Requires feature `worktree_bases`.
+    /// Fetch `base` (an unqualified branch name, by default the remote's HEAD)
+    /// from this configured remote and start a new branch there. Requires `worktree_bases`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch_from: Option<String>,
+    /// Check out an existing local branch only. Never create it if it disappeared,
+    /// even from a remote-tracking ref. Mutually exclusive with a base or fetch.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub start_from_origin: bool,
+    pub require_local: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]

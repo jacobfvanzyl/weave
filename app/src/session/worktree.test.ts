@@ -37,7 +37,7 @@ describe('Git worktree choices', () => {
   });
 
   it('distinguishes an explicit fetch, the local branch, a cached remote, and a revision', () => {
-    expect(baseRequest({ name: 'main' }, true)).toEqual({ base: 'main', startFromOrigin: true });
+    expect(baseRequest({ name: 'main' }, true)).toEqual({ base: 'main', fetchFrom: 'origin' });
     expect(baseRequest({ name: 'feature/theme' }, false)).toEqual({ base: 'refs/heads/feature/theme' });
     expect(baseRequest({ name: 'main', remote: 'origin' }, false)).toEqual({ base: 'refs/remotes/origin/main' });
     expect(baseRequest({ name: 'main', remote: 'upstream' }, true)).toEqual({ base: 'refs/remotes/upstream/main' });

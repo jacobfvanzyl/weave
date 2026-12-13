@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "message(&CreateWorktreeRequest { start_from_origin: true, ..create })"
+expression: "message(&CreateWorktreeRequest\n{ fetch_from: Some(\"origin\".to_owned()), ..create.clone() })"
 ---
 {
   "method": "worktrees/create",
@@ -8,6 +8,6 @@ expression: "message(&CreateWorktreeRequest { start_from_origin: true, ..create 
     "repo": "/Users/jaco/Projects/weave",
     "branch": "feature/auth",
     "base": "main",
-    "startFromOrigin": true
+    "fetchFrom": "origin"
   }
 }

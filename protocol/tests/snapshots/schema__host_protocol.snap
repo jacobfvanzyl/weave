@@ -7541,11 +7541,37 @@ expression: schema()
         "head": {
           "type": "string",
           "description": "The full commit id as last seen in this repository."
+        },
+        "fetch": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteBranch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A configured remote this ref can fetch from. For a local branch this is its\nupstream, whose name may differ. No remote URL or credentials are sent."
         }
       },
       "required": [
         "name",
         "head"
+      ]
+    },
+    "RemoteBranch": {
+      "type": "object",
+      "properties": {
+        "remote": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "remote",
+        "name"
       ]
     },
     "CreateWorktreeRequest": {
@@ -7565,9 +7591,16 @@ expression: schema()
           ],
           "description": "What a new branch starts from: a branch, tag or commit. The default branch when absent,\nelse the primary worktree's HEAD. Refused for a branch that exists."
         },
-        "startFromOrigin": {
+        "fetchFrom": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Fetch `base` (an unqualified branch name, by default the remote's HEAD)\nfrom this configured remote and start a new branch there. Requires `worktree_bases`."
+        },
+        "requireLocal": {
           "type": "boolean",
-          "description": "Fetch `base` (an unqualified branch name, by default origin's default branch) from\n`origin` and start a new branch at that commit. Requires feature `worktree_bases`."
+          "description": "Check out an existing local branch only. Never create it if it disappeared,\neven from a remote-tracking ref. Mutually exclusive with a base or fetch."
         }
       },
       "required": [

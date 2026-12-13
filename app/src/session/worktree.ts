@@ -35,7 +35,7 @@ export const inside = (repository: RepositoryListing, cwd: string) =>
     .filter(({ path }) => cwd === path || cwd.startsWith(`${path}/`))
     .sort((left, right) => right.path.length - left.path.length)[0];
 
-export type Base = Pick<BranchRef, 'name' | 'remote'> & { revision?: boolean };
+export type Base = Pick<BranchRef, 'name' | 'remote' | 'fetch'> & { revision?: boolean };
 
 /** The Host lists both copies of its preferred default first. A clone can have only
  * the remote-tracking copy, or a stale remote HEAD that no longer names any ref.
@@ -73,11 +73,18 @@ export function automaticBranch() {
   return `weave/${crypto.randomUUID().slice(0, 10).replace('-', '')}`;
 }
 
-export function baseRequest(base: Base | undefined, fresh: boolean): Pick<NewCheckout, 'base' | 'startFromOrigin'> {
+/** A local branch can track a differently named branch on another remote. */
+export function fetchTarget(base: Base) {
+  if (base.revision) return;
+  return base.fetch ?? (!base.remote || base.remote === 'origin' ? { remote: 'origin', name: base.name } : undefined);
+}
+
+export function baseRequest(base: Base | undefined, fresh: boolean): Pick<NewCheckout, 'base' | 'fetchFrom'> {
   // Only an explicit selection pins the name. Origin's current HEAD may differ from
   // the last known default in the local clone.
-  if (!base) return fresh ? { startFromOrigin: true } : {};
+  if (!base) return fresh ? { fetchFrom: 'origin' } : {};
   if (base.revision) return { base: base.name };
-  if (fresh && (!base.remote || base.remote === 'origin')) return { base: base.name, startFromOrigin: true };
+  const target = fresh && fetchTarget(base);
+  if (target) return { base: target.name, fetchFrom: target.remote };
   return { base: base.remote ? `refs/remotes/${base.remote}/${base.name}` : `refs/heads/${base.name}` };
 }

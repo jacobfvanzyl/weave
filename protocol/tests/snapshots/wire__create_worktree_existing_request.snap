@@ -1,0 +1,12 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&CreateWorktreeRequest { base: None, require_local: true, ..create })"
+---
+{
+  "method": "worktrees/create",
+  "params": {
+    "repo": "/Users/jaco/Projects/weave",
+    "branch": "feature/auth",
+    "requireLocal": true
+  }
+}

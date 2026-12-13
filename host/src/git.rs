@@ -17,6 +17,7 @@ use std::time::Duration;
 use agent_client_protocol::Error;
 use weave_agents::environment::LiveEnvironment;
 use weave_host_protocol::errors;
+use weave_host_protocol::worktrees::CreateWorktreeRequest;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
 use weave_host_protocol::worktrees::Divergence;
 use weave_host_protocol::worktrees::GitLocation;
@@ -356,16 +357,22 @@ impl Git {
 
     /// Make a worktree of `repository` for `branch` beside it, as worktrunk would: a new
     /// branch from `base` (else the default branch, else the primary worktree's HEAD), or one
-    /// that exists, on a remote alone included. With `fetch_env`, start a new branch at the
-    /// commit fetched from origin using the Host's git credentials.
+    /// that exists, on a remote alone included. Only an explicit fetch uses the Host's
+    /// git credentials. A branch selected from the local list must still exist.
     pub(crate) async fn create(
         &self,
         repository: &Repository,
-        branch: &str,
-        base: Option<&str>,
-        fetch_env: Option<BTreeMap<String, String>>,
+        request: &CreateWorktreeRequest,
+        fetch_env: impl FnOnce() -> BTreeMap<String, String>,
     ) -> Result<CreateWorktreeResponse, Error> {
         let dir = &repository.primary;
+        let branch = request.branch.as_str();
+        let base = request.base.as_deref();
+        let specified = base.is_some() || request.fetch_from.is_some();
+        if request.require_local && specified {
+            return Err(Error::invalid_params()
+                .data("An existing local branch cannot also have a starting base"));
+        }
         self.check_branch_name(dir, branch).await?;
         if let Some(base) = base
             && (base.is_empty() || base.starts_with('-'))
@@ -390,7 +397,11 @@ impl Git {
         }
         let path_text = path.display().to_string();
         let local = self.local_branch(dir, branch).await?;
-        let specified = base.is_some() || fetch_env.is_some();
+        if request.require_local && !local {
+            return Err(Error::invalid_params().data(format!(
+                "The local branch {branch} no longer exists. Choose a branch again."
+            )));
+        }
         if local && specified {
             return Err(Error::invalid_params().data(format!(
                 "{branch} exists already; a base is for a new branch"
@@ -402,8 +413,8 @@ impl Git {
         } else {
             self.default_branch(repository).await
         };
-        let fresh = if let Some(environment) = fetch_env {
-            Some(self.fetch_base(dir, base, environment).await?)
+        let fresh = if let Some(remote) = request.fetch_from.as_deref() {
+            Some(self.fetch_base(dir, remote, base, fetch_env()).await?)
         } else {
             None
         };
@@ -422,20 +433,19 @@ impl Git {
         {
             args.push(base);
         }
-        if self.run(dir, &args, WRITE_TIMEOUT).await.is_err() {
-            // A post-checkout hook can fail *after* Git registered the checkout. Hook output
-            // and partial-clone diagnostics can contain credentials. Report only verified state
-            // and leave the checkout (including anything the hook wrote) for the person.
-            let retained = self
-                .read(dir, &["worktree", "list", "--porcelain", "-z"])
-                .await
-                .is_ok_and(|listed| {
-                    parse_worktrees(&listed).into_iter().any(|entry| {
-                        entry.path == path
-                            && !entry.prunable
-                            && entry.branch.as_deref() == Some(branch)
-                    })
-                });
+        let succeeded = self.run(dir, &args, WRITE_TIMEOUT).await.is_ok();
+        // A hook can return success while detaching HEAD or switching branches. Another
+        // can fail after writing files. Report only verified state, never hook diagnostics,
+        // and leave the checkout (including those files) for the person.
+        let retained = self
+            .read(dir, &["worktree", "list", "--porcelain", "-z"])
+            .await
+            .is_ok_and(|listed| {
+                parse_worktrees(&listed).into_iter().any(|entry| {
+                    entry.path == path && !entry.prunable && entry.branch.as_deref() == Some(branch)
+                })
+            });
+        if !succeeded {
             return Err(errors::git_failed(if retained {
                 format!(
                     "Git created the worktree at {path_text}, but setup failed. Check the checkout and its hooks before reusing it."
@@ -444,8 +454,13 @@ impl Git {
                 "Git couldn't create the worktree. Check the base, destination and checkout hooks on the Host.".to_owned()
             }));
         }
+        if !retained || !path.is_dir() {
+            return Err(errors::git_failed(format!(
+                "Git finished setup, but {branch} couldn’t be verified at {path_text}. Check the worktree and choose it again."
+            )));
+        }
         Ok(CreateWorktreeResponse {
-            path: canonical(&path),
+            path,
             branch: branch.to_owned(),
             created_branch: !local,
         })

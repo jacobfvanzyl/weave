@@ -250,6 +250,7 @@ use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::ListWorktreesResponse;
 use weave_host_protocol::worktrees::ReleaseWorktreeRequest;
 use weave_host_protocol::worktrees::ReleaseWorktreeResponse;
+use weave_host_protocol::worktrees::RemoteBranch;
 use weave_host_protocol::worktrees::RemoveWorktreeRequest;
 use weave_host_protocol::worktrees::RemoveWorktreeResponse;
 use weave_host_protocol::worktrees::RepositoryFile;
@@ -1219,11 +1220,16 @@ fn worktrees() {
                     name: "main".to_owned(),
                     remote: None,
                     head: "41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a".to_owned(),
+                    fetch: Some(RemoteBranch {
+                        remote: "team".to_owned(),
+                        name: "trunk".to_owned()
+                    }),
                 },
                 WorktreeBase {
                     name: "main".to_owned(),
                     remote: Some("origin".to_owned()),
                     head: "bf2017075240a57d328b88b55cb671c32c0ffb14".to_owned(),
+                    fetch: None,
                 },
             ],
             next_cursor: Some(200),
@@ -1234,13 +1240,22 @@ fn worktrees() {
         repo: "/Users/jaco/Projects/weave".into(),
         branch: "feature/auth".to_owned(),
         base: Some("main".to_owned()),
-        start_from_origin: false,
+        fetch_from: None,
+        require_local: false,
     };
     insta::assert_json_snapshot!("create_worktree_request", message(&create));
     insta::assert_json_snapshot!(
         "create_worktree_from_origin_request",
         message(&CreateWorktreeRequest {
-            start_from_origin: true,
+            fetch_from: Some("origin".to_owned()),
+            ..create.clone()
+        })
+    );
+    insta::assert_json_snapshot!(
+        "create_worktree_existing_request",
+        message(&CreateWorktreeRequest {
+            base: None,
+            require_local: true,
             ..create
         })
     );

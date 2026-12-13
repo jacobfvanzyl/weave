@@ -1,12 +1,16 @@
 ---
 source: protocol/tests/wire.rs
-expression: "round_trip(&ListWorktreeBasesResponse\n{\n    branches:\n    vec![WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: None, head:\n        \"41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a\".to_owned(),\n    }, WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: Some(\"origin\".to_owned()), head:\n        \"bf2017075240a57d328b88b55cb671c32c0ffb14\".to_owned(),\n    },], next_cursor: Some(200), has_origin: true,\n})"
+expression: "round_trip(&ListWorktreeBasesResponse\n{\n    branches:\n    vec![WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: None, head:\n        \"41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a\".to_owned(), fetch:\n        Some(RemoteBranch\n        { remote: \"team\".to_owned(), name: \"trunk\".to_owned() }),\n    }, WorktreeBase\n    {\n        name: \"main\".to_owned(), remote: Some(\"origin\".to_owned()), head:\n        \"bf2017075240a57d328b88b55cb671c32c0ffb14\".to_owned(), fetch: None,\n    },], next_cursor: Some(200), has_origin: true,\n})"
 ---
 {
   "branches": [
     {
       "name": "main",
-      "head": "41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a"
+      "head": "41ee083c9d7e5f2a1b3c4d5e6f7a8b9c0d1e2f3a",
+      "fetch": {
+        "remote": "team",
+        "name": "trunk"
+      }
     },
     {
       "name": "main",

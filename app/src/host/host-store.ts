@@ -2360,7 +2360,9 @@ export class HostStore {
       const { branches, nextCursor, hasOrigin } = await connection.request('worktrees/bases', request);
       return {
         hasOrigin,
-        branches: branches.map(({ name, remote, head }) => ({ name, head, ...(remote ? { remote } : {}) })),
+        branches: branches.map(({ name, remote, head, fetch }) => ({
+          name, head, ...(remote ? { remote } : {}), ...(fetch ? { fetch } : {}),
+        })),
         ...(nextCursor != null ? { nextCursor } : {}),
       };
     } catch (error) {
@@ -2368,15 +2370,18 @@ export class HostStore {
     }
   }
 
-  async #createWorktree({ hostId, repo, branch, base, startFromOrigin }: NewCheckout): Promise<string> {
+  async #createWorktree({ hostId, repo, branch, base, fetchFrom, requireLocal }: NewCheckout): Promise<string> {
     const connection = this.#requestable(hostId);
-    if (startFromOrigin && !connection.supports(HOST_PROTOCOL.features.worktreeBases)) {
-      throw new Error('Update the Host to fetch from origin, or choose a local base.');
+    if ((fetchFrom || requireLocal) && !connection.supports(HOST_PROTOCOL.features.worktreeBases)) {
+      throw new Error('Update the Host to use this branch, or choose a local checkout.');
     }
     try {
       const created = await connection.request('worktrees/create', {
-        repo, branch, ...(base ? { base } : {}), ...(startFromOrigin ? { startFromOrigin } : {}),
+        repo, branch, ...(base ? { base } : {}), ...(fetchFrom ? { fetchFrom } : {}), ...(requireLocal ? { requireLocal } : {}),
       });
+      if (created.branch !== branch || (requireLocal && created.createdBranch)) {
+        throw new Error('The checkout changed. Check the worktree and choose it again.');
+      }
       return created.path;
     } catch (error) {
       throw failed("Couldn't make the worktree", error);

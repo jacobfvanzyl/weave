@@ -120,7 +120,7 @@ describe.skipIf(!devHostAvailable())('worktrees through the Host store with a de
     const bases = await store.actions.listWorktreeBases?.({ hostId, repo, query: 'origin/main' });
     expect(bases).toMatchObject({ hasOrigin: true, branches: [{ name: 'main', remote: 'origin', head: localTip }] });
     expect(git(repo, 'rev-parse', 'origin/main')).toEqual(localTip);
-    const request = { hostId, repo, startFromOrigin: true, branch: 'feature/latest' };
+    const request = { hostId, repo, fetchFrom: 'origin', branch: 'feature/latest' };
     await expect(store.actions.createWorktree({ ...request, base: 'gone' })).rejects.toThrow(/origin/);
     expect(existsSync(`${repo}.feature-latest`)).toBe(false);
     const path = await store.actions.createWorktree({ ...request, base: 'main' });

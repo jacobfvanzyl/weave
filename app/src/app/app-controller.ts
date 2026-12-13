@@ -92,10 +92,16 @@ export type WorktreeSummary = {
   threads: string[];
 };
 
-export type BranchRef = { name: string; remote?: string; head: string };
+export type BranchRef = {
+  name: string;
+  remote?: string;
+  head: string;
+  /** For a local ref, the actual remote and branch it tracks, where configured. */
+  fetch?: { remote: string; name: string };
+};
 export type WorktreeBases = { branches: BranchRef[]; nextCursor?: number; hasOrigin: boolean };
 export type ListBases = { hostId: string; repo: string; query?: string; cursor?: number };
-export type NewCheckout = { hostId: string; repo: string; branch: string; base?: string; startFromOrigin?: boolean };
+export type NewCheckout = { hostId: string; repo: string; branch: string; base?: string; fetchFrom?: string; requireLocal?: boolean };
 
 /** A git repository on a Host's computer and its worktrees. */
 export type RepositoryListing = {

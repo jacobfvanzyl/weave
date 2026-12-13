@@ -185,7 +185,7 @@ request with `unauthenticated`.
   [Service tools](#service-tools)), and `carry` (WVE-195): `dispatcher/carry` and the
   `dispatcher` auth (see [Connections the Dispatcher carries](#connections-the-dispatcher-carries)),
   and `repos_init` (WVE-178): `repos/init` (see [A repository of its own](#a-repository-of-its-own)),
-  and `worktree_bases` (WVE-276) for `worktrees/bases` and a fresh start from origin in
+  and `worktree_bases` (WVE-276) for `worktrees/bases` and explicit branch and remote selection in
   `worktrees/create` (see [Worktrees](#worktrees)),
   and `credentials` (WVE-239): `credentials/sync` (see [Credentials](#credentials)),
   and `dotfiles` (WVE-243): `dotfiles/plan`, `dotfiles/put` and `dotfiles/apply` (see
@@ -1496,12 +1496,15 @@ tracks; `threads` are the threads the Host has a record of in it (in its directo
 the deepest worktree winning), open or not, blank ones aside, most recently active first.
 
 **`worktrees/bases`** `{repo, query?, cursor?}` →
-`{branches: {name, remote?, head}[], nextCursor?, hasOrigin}` (feature `worktree_bases`)
+`{branches: {name, remote?, head, fetch?: {remote, name}}[], nextCursor?, hasOrigin}` (feature `worktree_bases`)
 
 Lists local and remote-tracking branches without contacting a remote. `name` is the branch
 name, including any slashes. Only remote-tracking branches have a `remote` name. `head` is
 the full commit id cached here. Tags and symbolic refs such as `origin/HEAD` are omitted.
-`hasOrigin` says whether a remote named `origin` is configured, even before its first fetch.
+`fetch` names the configured remote and branch a fresh start can use. For a local branch
+this is its upstream, including when the branch names differ. A remote-tracking ref without
+a configured remote is available only as a cached base. `hasOrigin` says whether a remote
+named `origin` is configured, even before its first fetch.
 
 `query` matches any part of the branch name or `remote/name`, ignoring case. The preferred
 remote is `origin`, else the first. Local and preferred remote copies of its default branch
@@ -1509,7 +1512,7 @@ remote is `origin`, else the first. Local and preferred remote copies of its def
 Omit `cursor` for the first page of up to 100 matches. When `nextCursor` is present, pass it
 as `cursor` with the same query for the next page. Restart when the query or branches change.
 
-**`worktrees/create`** `{repo, branch, base?, startFromOrigin?}` → `{path, branch, createdBranch?}`
+**`worktrees/create`** `{repo, branch, base?, fetchFrom?, requireLocal?}` → `{path, branch, createdBranch?}`
 
 Makes a worktree for `branch` beside the repository. Without a base, git checks out a local
 branch that exists or tracks one that exists only on a remote. Otherwise the Host creates a
@@ -1518,13 +1521,21 @@ branch from the repository's default branch, falling back to the primary worktre
 local branch and can name a branch, tag or commit. To select a branch from `worktrees/bases`
 unambiguously, use `refs/heads/<name>` or `refs/remotes/<remote>/<name>`.
 
-Send `startFromOrigin: true` only to a Host advertising `worktree_bases`. It also requires
-a new local branch. Here `base` is an unqualified branch name such as `feature/auth`.
-Omit it to use origin's current HEAD. The Host fetches just that ref using its own git
-credentials without prompting, then starts the branch at the fetched commit. It leaves
-the primary checkout, remote-tracking refs and `FETCH_HEAD` alone. A missing origin or failed
-fetch returns `git_failed` without exposing transport diagnostics, creating a branch or
-worktree, or falling back to a cached commit.
+Send `requireLocal` or `fetchFrom` only to a Host advertising `worktree_bases`.
+`requireLocal: true` is for an existing local branch selected from the list. The Host
+rejects a missing branch, even with a matching remote-tracking ref. A client that wants
+Git to create a branch if missing leaves this flag out. A required local branch cannot
+also have a base or a fetch.
+
+`fetchFrom` names a configured remote such as `origin`. It requires a new local branch.
+Here `base` is the branch name on that remote, such as `feature/auth`. Omit it to use the
+remote's current HEAD. The Host fetches just that ref using its own git credentials
+without prompting, then starts the branch at the fetched commit. It leaves the primary
+checkout, remote-tracking refs and `FETCH_HEAD` alone. A missing remote or failed fetch
+returns `git_failed` without exposing transport diagnostics, creating a branch or worktree,
+or falling back to a cached commit. The Host verifies the checkout's path and branch again
+after setup hooks finish. If it cannot confirm them, it returns `git_failed` and leaves
+the checkout in place for recovery.
 
 Invalid params when a branch name fails `git check-ref-format --branch`, another worktree
 has the branch checked out, the destination already exists, or a selected base would reuse
