@@ -44,7 +44,7 @@ export type ScreenState =
   | { kind: 'reconnecting'; message?: string };
 
 /** A label and process identity picked by the person, or a Virtual Desktop without a real window id. */
-export type ScreenProps = { window: number; title: string; app: string; pid?: number; ownDisplay?: boolean; desktop?: boolean };
+export type ScreenProps = { window: number; title: string; app: string; pid?: number; ownDisplay?: boolean; desktop?: boolean; binding?: string };
 export type DesktopWindows = Extract<ScreenStreamMessage, { desktop: unknown }>['desktop'];
 
 /** The windows as a picker lists them: on screen first, each group in the Host's order, front to back. */

@@ -4,7 +4,7 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { SessionBlock, SessionLayout } from '@/host/protocol';
-import { SCREEN_BLOCK, screenSource } from '@/session/blocks';
+import { isScreen, screenSource } from '@/session/blocks';
 import { layoutBlocks } from '@/session/layout';
 
 /** A shared layout can name a source, never grant access to it on this device. */
@@ -29,7 +29,7 @@ export function useScreenViews(hostId: string, layout: SessionLayout) {
     lastLayout.current = layout;
     if (before === layout || !views.size) return;
     const sources = (snapshot: SessionLayout) => new Map(layoutBlocks(snapshot)
-      .filter(({ type }) => type === SCREEN_BLOCK)
+      .filter(isScreen)
       .map((block) => [block.id, screenSource(hostId, block)]));
     const was = sources(before);
     const now = sources(layout);
@@ -63,7 +63,7 @@ export function useVisibleScreens(
   focused: string | undefined,
   focus: (id: string) => void,
 ) {
-  const screens = shown.filter(({ type }) => type === SCREEN_BLOCK);
+  const screens = shown.filter(isScreen);
   const [previous, setPrevious] = useState(() => new Map<string, ReturnType<typeof outlet>>());
   let outlets = previous;
   if (previous.size !== screens.length || screens.some(({ id }) => !previous.has(id))) {

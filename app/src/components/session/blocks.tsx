@@ -17,11 +17,12 @@ import { Spinner } from '@/components/ui/spinner';
 import type { BlockAction } from '@/components/session/tab-blocks';
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadOf } from '@/session/blocks';
+import { APP_BLOCK, SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadOf } from '@/session/blocks';
 import { FONT_SIZE, loadFontSize, onFontSize, setFontSize, type SurfaceState, type TerminalNotice, terminalName, terminalState } from '@/terminal/terminals';
 import { useWebTerminal } from '@/terminal/web/use-web-terminal';
 import { useTerminalFind } from '@/terminal/web/terminal-find';
-import { screenBlockType } from '@/components/session/screen-block';
+import type { AppView } from '@/app/app-window-views';
+import { appBlockType, screenBlockType } from '@/components/session/screen-block';
 
 /** What a Block is drawn with: the app, its Session, and how it stands in the layout. */
 export type BlockContext = {
@@ -35,7 +36,10 @@ export type BlockContext = {
   onOpenThread(key: string): void;
   /** Takes the Block out of the layout, as for one whose thread or terminal is gone. */
   onRemove(): void;
-  /** Consent to view only this source, held by this device while this Session is open. */
+  /** An App Block keeps its assignment while its view and control can stop independently. */
+  appView?: AppView;
+  onChooseApp?(): void;
+  /** Consent to view only this source, held by this device. */
   viewing?: boolean;
   onViewing?(enabled: boolean): void;
   /** The person explicitly picked a new source or placement, shared through the layout. */
@@ -336,7 +340,7 @@ const unknown: BlockType = {
   },
 };
 
-const types = new Map<string, BlockType>([[THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType]]);
+const types = new Map<string, BlockType>([[THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
 
 /** Adds a Block type, or replaces one: its reverse-DNS name, and how it's drawn. */
 export const registerBlockType = (type: string, definition: BlockType) => { types.set(type, definition); };

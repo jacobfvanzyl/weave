@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from '@hugeicons/react';
-import { BubbleChatIcon, ComputerTerminal01Icon, MonitorDotIcon, Folder02Icon, GitBranchIcon, LaptopIcon, Link01Icon, PinIcon, PinOffIcon } from '@hugeicons/core-free-icons';
+import { AppWindowMacIcon, BubbleChatIcon, ComputerTerminal01Icon, MonitorDotIcon, Folder02Icon, GitBranchIcon, LaptopIcon, Link01Icon, PinIcon, PinOffIcon } from '@hugeicons/core-free-icons';
 import { useWorkspace } from '@/app/workspace';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { Button } from '@/components/ui/button';
@@ -8,7 +8,7 @@ import { sinceLabel } from '@/lib/since-label';
 import { type Destination } from '@/session/work-index';
 import { botStateLabel } from '@/session/bots';
 
-const icons = { Terminal: ComputerTerminal01Icon, Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
+const icons = { App: AppWindowMacIcon, Terminal: ComputerTerminal01Icon, Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
 
 export function WorkIcon({ item }: { item: Destination }) {
   return item.kind === 'Bot'

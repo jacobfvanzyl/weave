@@ -11,6 +11,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent }
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
+import { useAppWindowViews } from '@/app/app-window-views';
 import { BlockCommands } from '@/app/block-commands';
 import { useCommand } from '@/app/commands';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
@@ -39,9 +40,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import type { SessionBlock, SessionTab } from '@/host/protocol';
+import type { ScreenWindow, SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
+import { APP_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -125,8 +126,19 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const canTerminals = Boolean(host?.canTerminals);
   const canScreens = Boolean(host?.canScreens && !host.screenIssue && actions.listScreens && actions.attachScreen);
   const canDesktop = Boolean(canScreens && host?.canScreenDesktop);
+  const canKeep = Boolean(canScreens && host?.canAppWindows && host.canScreenDisplays && actions.keepWindow);
   const [windowTarget, setWindowTarget] = useState<Target>();
-  const { isViewing, viewing } = useScreenViews(session.hostId, layout);
+  const [appTarget, setAppTarget] = useState<{ at: Target } | { replace: SessionBlock }>();
+  const screenViews = useScreenViews(session.hostId, layout);
+  const localViews = useAppWindowViews(model, session);
+  const workspace = useWorkspace();
+  const apps = workspace.apps ?? localViews;
+  const isViewing = (block: SessionBlock) => block.type === APP_BLOCK
+    ? apps.get(session, block)?.kind === 'viewing' : screenViews.isViewing(block);
+  const viewing = (block: SessionBlock, enabled: boolean) => {
+    if (block.type === APP_BLOCK) apps.set(session, block, enabled ? { kind: 'viewing' } : undefined);
+    else screenViews.viewing(block, enabled);
+  };
   // A Bot's Session shows its first tab, and never writes another.
   const tab = bot ? layout.tabs[0] : tabInFront(layout, view);
   useEffect(() => {
@@ -194,7 +206,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
   const shownKeys = shown.flatMap((block) => keyOf(block) ?? []);
   const frontKey = keyOf(focused);
-  const { pins, togglePin } = useWorkspace();
+  const { pins, togglePin } = workspace;
   const threadPin = frontKey ? `thread:${frontKey}` : undefined;
   useCommand('thread.pin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && !pins.has(threadPin));
   useCommand('thread.unpin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && pins.has(threadPin));
@@ -295,6 +307,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
+    appView: block.type === APP_BLOCK ? apps.get(session, block) : undefined,
+    onChooseApp: canKeep ? () => setAppTarget({ replace: block }) : undefined,
     viewing: isViewing(block),
     onViewing: (enabled) => viewing(block, enabled),
     onProps: (props) => {
@@ -310,6 +324,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const menu = (block: SessionBlock) => {
     const items = (blockType(block.type).actions?.(block, context(block)) ?? []).filter((item) => !(isLocked(block) && item.destructive));
     const key = keyOf(block);
+    if (block.type === APP_BLOCK) {
+      const item = workspace.work.find((item) => item.kind === 'App' && item.hostId === session.hostId
+        && item.key === block.id && item.binding === screenOf(block)?.binding);
+      if (item) items.unshift({ title: pins.has(item.id) ? 'Unpin from Home' : 'Pin to Home', run: () => togglePin(item.id) });
+    }
     if (!bot && key) {
       const pin = `thread:${key}`;
       items.unshift({ title: pins.has(pin) ? 'Unpin from Home' : 'Pin to Home', run: () => togglePin(pin) });
@@ -348,6 +367,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
   };
 
   const sessionName = directoryName(session.directory);
+  const appOwner = bot?.name ?? model.known?.find(({ hostId, directory }) =>
+    hostId === session.hostId && directory === session.directory)?.git?.branch ?? sessionName;
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
@@ -389,6 +410,29 @@ export function SessionView({ controller, session, members, leading, phone = fal
     viewing(block, true);
     update((current) => place(current, block, target));
     setPending({ block: block.id });
+  };
+  const keep = async (window: ScreenWindow, reconnect?: SessionBlock) => {
+    if (!appTarget || !actions.keepWindow || window.binding) return;
+    setAppTarget(undefined);
+    const replace = 'replace' in appTarget ? appTarget.replace : reconnect;
+    const block = appBlock(window, replace?.id);
+    const change: LayoutChange = (current) => {
+      if (!replace) return 'at' in appTarget ? place(current, block, appTarget.at) : current;
+      const previous = findBlock(current, block.id)?.block;
+      // A conflicting edit on another device must never release a new assignment.
+      if (!previous || screenSource(session.hostId, previous) !== screenSource(session.hostId, replace)) return current;
+      const replaced = setBlockProps(current, block.id, block.props);
+      return minimizeBlock(replaced, block.id, false);
+    };
+    const choosing = { kind: 'keeping' } as const;
+    apps.set(session, block, choosing);
+    setPending({ block: block.id });
+    try {
+      await actions.keepWindow(session.key, block, change);
+      apps.set(session, block, { kind: 'viewing' }, choosing);
+    } catch (cause) {
+      apps.set(session, block, { kind: 'failed', message: describe(cause) }, choosing);
+    }
   };
   const startTerminal = async (target: Target = here()) => {
     setError(undefined);
@@ -517,14 +561,16 @@ export function SessionView({ controller, session, members, leading, phone = fal
     }
     const ended = blocks.map(ending);
     const count = { threads: ended.filter(({ thread }) => thread).length, terminals: ended.filter(({ terminal }) => terminal).length };
+    const apps = blocks.filter((block) => block.type === APP_BLOCK).length;
     const parts = [
+      ...(apps ? [`returns ${apps === 1 ? 'its window' : `its ${apps} windows`} to the Mac`] : []),
       ...(count.threads ? [`closes ${count.threads === 1 ? 'its thread' : `its ${count.threads} threads`}`] : []),
       ...(count.terminals ? [`ends ${count.terminals === 1 ? 'its terminal' : `its ${count.terminals} terminals`}`] : []),
     ];
     setConfirm({
       title: `Close ${tabName(closing)}?`,
       description: parts.length > 0
-        ? `Closing the tab ${parts.join(' and ')}${ended.some(({ busy }) => busy) ? ', and something in it is still running' : ''}. Threads open again from the list of closed threads; terminals that end are gone.${ends ? ` It's the last tab in ${sessionName}, so the Session ends too.` : ''}`
+        ? `Closing the tab ${parts.join(' and ')}${ended.some(({ busy }) => busy) ? ', and something in it is still running' : ''}.${count.threads ? ' Threads can be reopened.' : ''}${count.terminals ? ' Terminals that end are gone.' : ''}${ends ? ` It's the last tab in ${sessionName}, so the Session ends too.` : ''}`
         : `Closing the tab takes its ${blocks.length === 1 ? 'Block' : `${blocks.length} Blocks`} out of the layout, on every device${ends ? `, and ends the Session ${sessionName}` : ''}.`,
       action: 'Close tab',
       run,
@@ -627,6 +673,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     viewing(existing, true);
     bring(existing);
   }, canDesktop);
+  useCommand('app.window', () => setAppTarget({ at: here() }), canKeep);
   useCommand('screen.window', () => setWindowTarget(here()), canScreens);
   useCommand('terminal.new', () => void startTerminal(), canTerminals);
   useCommand('block.add', () => setAdding({ target: here(), anchor: overFocused() }));
@@ -847,6 +894,9 @@ export function SessionView({ controller, session, members, leading, phone = fal
             locked={locked?.id} allows={locked ? (block, target) => botAllows(layout, locked.id, block, target) : undefined} />}
 
       {portals}
+      {appTarget && canKeep && <WindowPicker host={host?.name ?? 'Mac'} load={() => actions.listScreens!(session.hostId)}
+        keep={{ hostId: session.hostId, session: appOwner, saved: layoutBlocks(layout), replacing: 'replace' in appTarget ? appTarget.replace.id : undefined }}
+        onClose={() => setAppTarget(undefined)} onPick={keep} />}
       {windowTarget && canScreens && <WindowPicker host={host?.name ?? 'Mac'} load={() => actions.listScreens!(session.hostId)}
         onClose={() => setWindowTarget(undefined)} onPick={(window) => {
           setWindowTarget(undefined);
@@ -883,6 +933,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
         }}
         onDesktop={canDesktop ? () => {
           showScreen(desktopBlock(), adding?.target);
+          setAdding(undefined);
+        } : undefined}
+        onApp={canKeep ? () => {
+          setAppTarget({ at: adding?.target ?? here() });
           setAdding(undefined);
         } : undefined}
         onWindow={canScreens ? () => {

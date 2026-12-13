@@ -48,6 +48,8 @@ import type {
 import { sessionKey, sessionOfKey, threadKey } from '@/app/app-controller';
 import { ThreadReadState } from '@/app/thread-read-state';
 import { ScreenError } from '@/screen/screens';
+import { screenOf, screenSource } from '@/session/blocks';
+import { findBlock } from '@/session/layout';
 import { type ClientTool, toolError } from './client-tools';
 import { CONNECTION_CLOSED, ConnectError, HostConnection, HostError, type HostEvent, type OpenedThread } from './connection';
 import type { DeviceKey } from './device-key';
@@ -66,6 +68,7 @@ import {
   type ContentBlock,
   type DispatcherHost,
   type GitLocation,
+  type HostSession,
   type HostTerminal,
   type Occurrence,
   type PendingRequest,
@@ -74,6 +77,7 @@ import {
   type QueuedPrompt as HostQueuedPrompt,
   type Schedule,
   type ScreenWindow,
+  type SessionBlock,
   type ThreadEventNotification,
   type ThreadListing,
   type ThreadState,
@@ -756,7 +760,8 @@ export class HostStore {
     },
     attachTerminal: (id) => this.#attachTerminal(id),
     listScreens: (hostId) => this.#listScreens(hostId),
-    attachScreen: (hostId, window, pid) => this.#attachScreen(hostId, window, pid),
+    keepWindow: (key, block, change) => this.#keepWindow(key, block, change),
+    attachScreen: (hostId, window, pid, binding) => this.#attachScreen(hostId, window, pid, binding),
     screenPermissions: (hostId) => this.#screensOf(hostId).request('screens/permissions', {}),
     peekThread: (key) => this.#peek(key),
     addBot: async ({ name, hostId, agentId, job }) => {
@@ -2186,8 +2191,35 @@ export class HostStore {
     }
   }
 
-  async #attachScreen(hostId: string, window: number, pid?: number): Promise<ScreenTicket> {
+  /** Only an explicit picker choice initiates this operation. A layout
+   * arriving from disk, a watcher or a reconnect never moves a Mac window. */
+  async #keepWindow(key: string, block: SessionBlock, change: LayoutChange): Promise<void> {
+    const { hostId, directory } = sessionOfKey(key);
     const connection = this.#screensOf(hostId);
+    const source = screenOf(block);
+    if (!connection.supports(HOST_PROTOCOL.features.screensAppWindows) || !source?.binding || !source.pid) {
+      throw new ScreenError('unavailable', 'Update weave and weave-screen on the Mac to keep app windows.');
+    }
+    const saved = await new Promise<HostSession | undefined>((resolve) => this.#sessions.update(hostId, directory, change, resolve));
+    const current = saved && findBlock(this.#sessions.open(hostId, saved.directory).layout, block.id)?.block;
+    if (!saved || !current || this.#hosts.get(hostId)?.connection !== connection || connection.closed
+        || screenSource(hostId, current) !== screenSource(hostId, block)) {
+      throw new ScreenError('unavailable', 'The App Block changed or could not be saved. Choose the window again.');
+    }
+    try {
+      await connection.request('screens/keepWindow', {
+        directory: saved.directory, window: source.window, pid: source.pid, binding: source.binding,
+      });
+    } catch (error) {
+      throw screenError("Couldn't keep this window", error);
+    }
+  }
+
+  async #attachScreen(hostId: string, window: number, pid?: number, binding?: string): Promise<ScreenTicket> {
+    const connection = this.#screensOf(hostId);
+    if (binding && !connection.supports(HOST_PROTOCOL.features.screensAppWindows)) {
+      throw new ScreenError('unavailable', 'This Mac needs an updated Host to open App Blocks.');
+    }
     if (window === 0 && !connection.supports(HOST_PROTOCOL.features.screensDesktop)) {
       throw new ScreenError('unavailable', 'Update weave and weave-screen on the Mac to open a Virtual Desktop.');
     }
@@ -2199,7 +2231,7 @@ export class HostStore {
     const { local, stream } = route;
     let ticket: string;
     try {
-      ({ ticket } = await connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}) }));
+      ({ ticket } = await connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}), ...(binding ? { binding } : {}) }));
     } catch (error) {
       throw screenError("Couldn't show the window", error);
     }
@@ -2801,6 +2833,7 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.reposClone) ? { canClone: true } : {}),
         ...(entry.connection?.hello.host.projectsRoot ? { projectsRoot: entry.connection.hello.host.projectsRoot } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screens) ? { canScreens: true, screenIssue: this.#screenRoute(hostId).issue } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.screensAppWindows) ? { canAppWindows: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDesktop) ? { canScreenDesktop: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDisplay) ? { canScreenDisplays: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensInput) ? { canScreenInput: true } : {}),

@@ -31,6 +31,7 @@ export function primaryAction(item: Destination) {
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
     case 'Terminal': return 'Go to terminal';
+    case 'App': return 'Go to App Block';
     case 'Screen': return 'Go to Screen Block';
     case 'Session': return 'Open Session';
     case 'Bot': return 'Open Bot';
@@ -53,6 +54,7 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
       links(item.link.projectId);
       break;
     case 'Terminal':
+    case 'App':
     case 'Screen':
     case 'Thread':
     case 'Session': {

@@ -340,6 +340,45 @@ const flows: Record<string, Flow> = {
       await button('Pause weekly-prune').waitFor();
     },
   },
+  appWindows: {
+    mock: 'apps',
+    async run({ page, mod, role, button, capture }) {
+      // These two windows have the same app, bundle and PID. One is already in another worktree.
+      const picker = async () => {
+        await page.keyboard.press(mod + '+Shift+a');
+        await role('option', /Release notes.*Go to fix-reconnect/).waitFor();
+      };
+      await picker();
+      await role('option', /weave — docs.*Keep here/).waitFor();
+      await capture('picker');
+      await role('option', /weave — docs/).click();
+      await button('Control').click();
+      await button(/^(Stop controlling|Stop$)/).first().waitFor();
+      await capture('control');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press(mod + '+k');
+      await role('combobox', 'Search work and commands').fill('type:app');
+      await role('option', /Release notes/).waitFor();
+      assert.equal(await page.getByRole('option').count(), 2);
+      await capture('search');
+      await role('option', /Release notes/).click();
+      await button('Open window').waitFor();
+      assert.equal(await button('Disconnect screen').count(), 0);
+      await capture('other');
+      await picker();
+      await role('option', /weave — docs.*Go to main/).waitFor();
+      await capture('assigned');
+      await role('option', /weave — docs/).click();
+      await button('Control').waitFor();
+      assert.equal(await button('Control').getAttribute('aria-pressed'), 'false');
+      await capture('return');
+      await page.keyboard.press(mod + '+w');
+      await button('Disconnect screen').waitFor({ state: 'hidden' });
+      await picker();
+      await role('option', /weave — docs.*Keep here/).waitFor();
+      await page.keyboard.press('Escape');
+    },
+  },
   apps: {
     mock: 'desktop',
     async run({ page, phone, role, button, capture }) {

@@ -2,7 +2,7 @@
 // demand, such as a newer version of an agent being out, or what the Dispatcher says of a Host.
 import { describe, expect, it } from 'vitest';
 import { sessionKey, threadKey } from '@/app/app-controller';
-import { threadBlock, threadOf } from '@/session/blocks';
+import { appBlock, place, screenOf, threadBlock, threadOf } from '@/session/blocks';
 import { sessionSummaries } from '@/session/sessions';
 import { indexWork } from '@/session/work-index';
 import { layoutBlocks, placeBlock, removeBlock } from '@/session/layout';
@@ -1226,10 +1226,15 @@ describe('HostStore Sessions', () => {
    * A Host that keeps Sessions and what's in them: it saves what's set under the next revision,
    * unless told to conflict, and counts what's added as the Session's.
    */
-  const sessionsHost = (kept: { revision: number; layout?: unknown; threads?: string[]; ended?: boolean } = { revision: 0 }) => {
+  const sessionsHost = (kept: { revision: number; layout?: unknown; threads?: string[]; ended?: boolean } = { revision: 0 }, apps = false) => {
     const conflicts = { next: 0 };
     const host = scriptedHost(() => [], {
-      'host/hello': hello([HOST_PROTOCOL.features.sessions, HOST_PROTOCOL.features.sessionsAdd]),
+      'host/hello': hello([HOST_PROTOCOL.features.sessions, HOST_PROTOCOL.features.sessionsAdd, ...(apps ? [
+        HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDisplay,
+        HOST_PROTOCOL.features.screensAppWindows, HOST_PROTOCOL.features.screensSurfaces,
+      ] : [])]),
+      'screens/keepWindow': () => ({ result: { ok: true } }),
+      'screens/attach': () => ({ result: { ticket: 'local' } }),
       'sessions/watch': () => ({ result: { sessions: kept.revision > 0 || kept.layout ? [{ directory: '/work', revision: kept.revision, layout: kept.layout ?? null, createdAt: 1, threads: kept.threads ?? [], terminals: [] }] : [] } }),
       'sessions/get': () => kept.ended ? { error: { code: HOST_PROTOCOL.errors.noSession, message: 'no Session', data: 'there is no Session at /work' } } : ({ result: { session: { directory: '/work', revision: kept.revision, layout: kept.layout ?? null, createdAt: 1, threads: kept.threads ?? [] } } }),
       'sessions/add': (params) => {
@@ -1255,6 +1260,67 @@ describe('HostStore Sessions', () => {
   const sideBySide = (...shown: ReturnType<typeof threadBlock>[]) => ({
     version: 2,
     tabs: [{ id: 't', root: shown.length === 1 ? { kind: 'block', ...shown[0] } : { kind: 'row', children: shown.map((block) => ({ kind: 'block', ...block })) } }],
+  });
+
+  const safari = { id: 20, pid: 42, onScreen: true, title: 'Docs', app: 'Safari', width: 1000, height: 700, scale: 2 };
+  it('saves the chosen App Block through a revision conflict, then keeps exactly that window before any view', async () => {
+    const { host, conflicts } = sessionsHost({ revision: 1, layout: sideBySide(threadBlock(THREAD, 't1')) }, true);
+    const layers = { open: async () => { throw new Error('Only the viewer opens a layer'); } };
+    const store = storeFor(host.socket, { routes: {
+      ...webRoutes(host.socket),
+      local: { find: async () => HOST, connector: host.socket('local', 'local') },
+      screenStream: async () => 'ws://local.invalid', screenLayers: layers,
+    } });
+    try {
+      await store.start();
+      await settle();
+      expect(store.snapshot().hosts[0].canAppWindows).toBe(true);
+      conflicts.next = 1;
+      const block = appBlock(safari, 'my-app');
+      await store.actions.keepWindow!(KEY, block, (layout) => place(layout, block));
+      const choice = { window: 20, pid: 42, binding: screenOf(block)!.binding };
+      expect(host.params['screens/keepWindow']).toEqual([{ ...choice, directory: '/work' }]);
+      expect(host.asked.filter((name) => name === 'sessions/set' || name.startsWith('screens/')))
+        .toEqual(['sessions/set', 'sessions/set', 'screens/keepWindow']);
+      expect(await store.actions.attachScreen!(HOST, 20, 42, choice.binding))
+        .toEqual({ url: 'ws://local.invalid', ticket: 'local', layers });
+      expect(host.params['screens/attach']).toEqual([choice]);
+    } finally { store.stop(); }
+  });
+
+  it.each(['removed', 'disconnected', 'replaced'] as const)('never keeps a window for a Block %s before the layout save completes', async (event) => {
+    const { host } = sessionsHost({ revision: 1, layout: sideBySide(threadBlock(THREAD, 't1')) }, true);
+    const store = storeFor(host.socket);
+    try {
+      await store.start();
+      await settle();
+      const block = appBlock(safari);
+      const action = store.actions.keepWindow!(KEY, block, (layout) => place(layout, block));
+      if (event === 'disconnected') host.close(HOST_PROTOCOL.websocket.closeRevoked);
+      else {
+        const other = appBlock({ ...safari, id: 21 }, block.id);
+        store.actions.updateLayout!(KEY, (layout) => {
+          const left = removeBlock(layout, block.id);
+          return event === 'removed' ? left : place(left, other);
+        });
+      }
+      await expect(action).rejects.toThrow(/could not be saved/);
+      await settle();
+      expect(host.asked).not.toContain('screens/keepWindow');
+    } finally { store.stop(); }
+  });
+
+  it('loading a saved App Block never asks the Mac to move, list or stream windows', async () => {
+    const { host } = sessionsHost({ revision: 1, layout: sideBySide(appBlock(safari)) }, true);
+    const store = storeFor(host.socket);
+    try {
+      await store.start();
+      await settle();
+      store.actions.selectSession?.(KEY);
+      await settle();
+      expect(store.snapshot().session?.layout.tabs).toHaveLength(1);
+      expect(host.asked.filter((name) => name.startsWith('screens/'))).toEqual([]);
+    } finally { store.stop(); }
   });
 
   it.each(['revoked', 'forgotten'])('removes saved Session paths, Blocks and ownership when a pairing is %s', async (how) => {

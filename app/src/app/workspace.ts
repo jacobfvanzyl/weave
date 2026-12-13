@@ -1,12 +1,14 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { type AppModel, type SessionSummary, threadKey } from './app-controller';
 import { useCommand } from './commands';
+import { type AppWindowViews, useAppWindowViews } from './app-window-views';
 import { type Destination, indexWork, nextWaiting, waitingWork } from '@/session/work-index';
 import { openExternal } from './external-links';
 import type { ProjectLink } from './project-links';
 import { type Navigate, type WorkAction, workActions } from './work-actions';
 
 type Workspace = {
+  apps?: AppWindowViews;
   work: Destination[];
   waiting: Destination[];
   pinned: Destination[];
@@ -37,6 +39,7 @@ function loadPins(dispatcher?: string): string[] {
 /** Pins stay on this device, including while the Host which owns a destination is away. */
 export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[]): Workspace {
   const dispatcher = model.dispatcher?.id;
+  const apps = useAppWindowViews(model);
   const [saved, setSaved] = useState<{ dispatcher?: string; ids: string[] }>();
   const pins = useMemo(() => new Set(saved && saved.dispatcher === dispatcher ? saved.ids : loadPins(dispatcher)), [saved, dispatcher]);
   const togglePin = (id: string) => {
@@ -59,6 +62,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
   }, [work, pins]);
   const open = (item: Destination) => {
     switch (item.kind) {
+      case 'App':
       case 'Screen':
       case 'Terminal': navigate.block(item.session, item.key); break;
       case 'Thread': navigate.reveal(item.key); break;
@@ -75,7 +79,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
   const next = nextWaiting(waiting, selected, model.selectedKey);
   useCommand('work.waiting', () => next && open(next), !!next);
   const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
-  return { work, waiting, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
+  return { apps, work, waiting, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 
 /** Session history is per window. A Session which has since ended is skipped on the way back. */

@@ -66,7 +66,7 @@ export type ScreenOptions = {
   /** Input gestures are reserved while Control is pending or active. */
   controlling?: boolean;
   onControl?(focused: boolean): void;
-  attach?(hostId: string, window: number, pid?: number): Promise<ScreenTicket>;
+  attach?(hostId: string, window: number, pid?: number, binding?: string): Promise<ScreenTicket>;
   /** Tests give their own. */
   decoder?: DecoderFactory<VideoFrame>;
   codecs?(): Promise<ScreenCodec[]>;
@@ -77,6 +77,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
   const { hostId, props, canScreens } = options;
   const windowId = props?.window;
   const pid = props?.pid;
+  const binding = props?.binding;
   const desktop = props?.desktop === true && windowId === 0;
   const canDesktop = Boolean(options.canDesktop);
   /** What the stream asks for: a display of the window's own, where the Host gives one. */
@@ -173,6 +174,10 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
       setState({ kind: 'unavailable', message: 'This Mac needs an updated weave-screen helper to open a Virtual Desktop.' });
       return;
     }
+    if (binding && !ownDisplay) {
+      setState({ kind: 'unavailable', message: 'The Mac needs a dedicated display for an App Block.' });
+      return;
+    }
     if (!desktop && !pid) {
       setState({ kind: 'closed' });
       return;
@@ -236,7 +241,8 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
       stream.current = undefined;
       setState({ kind: 'failed', message });
     };
-    void attach(hostId, windowId, pid).then((ticket) => {
+    const request = binding ? attach(hostId, windowId, pid, binding) : attach(hostId, windowId, pid);
+    void request.then((ticket) => {
       if (stale) return;
       const scale = ratio();
       const size = devicePixels(box.current?.getBoundingClientRect() ?? { width: 1, height: 1 }, scale);
@@ -312,14 +318,18 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
       };
       const isolated = () => {
         if (stale) return false;
-        if (!desktop || placement?.virtual) return true;
+        if ((!desktop && !binding) || placement?.virtual) return true;
+        if (binding) {
+          fail('The Mac did not confirm the dedicated display for this window. No picture was shown.');
+          return false;
+        }
         fail('The Mac didn’t identify a Virtual Desktop before sending video. No picture was shown.');
         return false;
       };
       opened = openScreenStream({ url: ticket.url, ticket: ticket.ticket, size, codecs, ownDisplay, scale, surfaces: Boolean(layers) }, {
         opened: (window) => {
           // A window that isn't on the Mac's screen isn't drawn there, so no picture comes.
-          if (window.id !== windowId || (!desktop && window.pid !== pid)) {
+          if (window.id !== windowId || (!desktop && window.pid !== pid) || (window.binding ?? undefined) !== binding) {
             fail('This window changed before it opened. Choose it again to continue.');
             return;
           }
@@ -338,6 +348,10 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
         desktop: (status) => { if (!stale && desktop) setManaged(status); },
         display: (placed) => {
           if (stale) return;
+          if (binding && (!placed.virtual || !placed.id || (placement && placed.id !== placement.id))) {
+            fail('The Mac lost the dedicated display for this window. Choose the window again.');
+            return;
+          }
           if (desktop && (!placed.virtual || !placed.id || (placement && placed.id !== placement.id))) {
             fail('The Mac couldn’t isolate the Virtual Desktop. No other display will be shown.');
             return;
@@ -415,7 +429,7 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
       if (stream.current === opened) stream.current = undefined;
       if (player.current === playing) player.current = undefined;
     };
-  }, [hostId, windowId, pid, desktop, canDesktop, canScreens, codecs, visible, attempt, ownDisplay]);
+  }, [hostId, windowId, pid, binding, desktop, canDesktop, canScreens, codecs, visible, attempt, ownDisplay]);
 
   // The measurements, each second while they're on.
   useEffect(() => {

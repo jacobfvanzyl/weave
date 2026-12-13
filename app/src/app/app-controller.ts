@@ -1,4 +1,4 @@
-import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
+import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
@@ -62,6 +62,8 @@ export type HostSummary = {
   screenIssue?: string;
   /** Whether it moves a window onto a display of its own when its Block asks (`screens_display`). */
   canScreenDisplays?: boolean;
+  /** A window can stay on its own display for a Session even without viewers. */
+  canAppWindows?: boolean;
   /** A shared Virtual Desktop, isolated from the physical display (screens_desktop). */
   canScreenDesktop?: boolean;
   /** Whether it passes clicks, scrolls, keys and text from a screen Block to its window (`screens_input`). */
@@ -703,11 +705,13 @@ export type AppActions = ThreadActions & {
    * where it has no screens.
    */
   listScreens?(hostId: string): Promise<ScreenWindow[]>;
+  /** Only for a window explicitly chosen here. Save its Block, then ask the Host to keep that window. */
+  keepWindow?(sessionKey: string, block: SessionBlock, change: LayoutChange): Promise<void>;
   /**
    * A ticket for a window's stream on a Host, and where the page opens it (WVE-236). Rejects
    * with a `ScreenError`, `unknownWindow` for an id its computer no longer has.
    */
-  attachScreen?(hostId: string, window: number, pid?: number): Promise<ScreenTicket>;
+  attachScreen?(hostId: string, window: number, pid?: number, binding?: string): Promise<ScreenTicket>;
   /** Check only. A permission prompt is available from the Host's local CLI. */
   screenPermissions?(hostId: string): Promise<{ screenRecording: boolean; accessibility: boolean }>;
   /** Opens a window's stream at a ticket's `url`: a WebSocket, unless this controller scripts one, as the mock does. */

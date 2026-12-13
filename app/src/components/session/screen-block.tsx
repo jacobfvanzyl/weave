@@ -66,13 +66,15 @@ function ScreenBody({ block, context }: ViewProps) {
     </div>
   );
   const desktop = source.desktop;
-  const available = host?.canScreens && !host.screenIssue && (!desktop || host.canScreenDesktop);
-  const choose = !desktop && list && (
-    <Button size='sm' variant='outline' onClick={() => setPicking(true)}>Pick another window</Button>
-  );
+  const kept = !!source.binding;
+  const available = host?.canScreens && !host.screenIssue && (!desktop || host.canScreenDesktop)
+    && (!kept || (host.canAppWindows && host.canScreenDisplays));
+  const choose = kept
+    ? context.onChooseApp && <Button size='sm' variant='outline' onClick={context.onChooseApp}>Choose a window…</Button>
+    : !desktop && list && <Button size='sm' variant='outline' onClick={() => setPicking(true)}>Pick another window</Button>;
   const primary = (
     <Button className='h-8 px-3 pointer-coarse:h-10' onClick={() => context.onViewing?.(true)}>
-      {desktop ? 'Open desktop' : 'View window'}
+      {desktop ? 'Open desktop' : kept ? 'Open window' : 'View window'}
     </Button>
   );
   const name = host?.name ?? 'Mac';
@@ -84,11 +86,16 @@ function ScreenBody({ block, context }: ViewProps) {
             ? host?.screenIssue ?? 'Update weave and install weave-screen beside it on the Mac, then restart the Host.'
             : 'The picture will be available when the Host reconnects.'}
         </ScreenNotice>
+      ) : context.appView?.kind === 'keeping' ? (
+        <ScreenNotice title={`Keeping this window on ${name}…`} busy />
+      ) : context.appView?.kind === 'failed' ? (
+        <ScreenNotice title='Couldn’t keep this window' actions={<>{choose}{close}</>}>{context.appView.message}</ScreenNotice>
       ) : !context.viewing || (!desktop && !source.pid) ? (
         <ScreenNotice desktop={desktop} title={desktop ? 'Virtual Desktop' : windowName(source)}
-          actions={<>{(desktop || !!source.pid) && primary}{choose}</>}>
+          actions={<>{(desktop || !!source.pid) && primary}{!kept && choose}</>}>
           {desktop
             ? `An extra display in the current login on ${name}. Viewers can see anything macOS puts there. Your Mac may rearrange windows. Control starts off.`
+            : kept ? `Open only this window on ${name}. Control starts off. Close the Block to return the window to your Mac.`
             : !source.pid ? 'Pick the window again to verify which app owns it.'
               : `View this window on ${name}${source.ownDisplay ? ' on a display of its own' : ' in place'}. Control starts off.`}
         </ScreenNotice>
@@ -96,7 +103,7 @@ function ScreenBody({ block, context }: ViewProps) {
         <LiveScreen key={screenSource(session.hostId, block)} block={block} context={context} source={source}
           choose={choose} hostName={name} canControl={!!host.canScreenInput} canDisplay={!!host.canScreenDisplays} />
       )}
-      {picking && list && (
+      {picking && list && !kept && (
         <WindowPicker host={name} load={() => list(session.hostId)} onClose={() => setPicking(false)} onPick={(window) => {
           setPicking(false);
           context.onProps?.(screenBlock(window, block.id).props ?? {});
@@ -215,7 +222,11 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
     switch (state.kind) {
       case 'unsupported': return <ScreenNotice title='Video decoding unavailable' desktop={desktop}>This device needs a web view with H.264 or HEVC decoding.</ScreenNotice>;
       case 'permission': return <ScreenNotice title='Allow Screen Recording' desktop={desktop} actions={again}>{state.message}<ScreenPermissionHelp /></ScreenNotice>;
-      case 'closed': return <ScreenNotice title={desktop ? 'Desktop closed' : 'Window closed'} desktop={desktop}
+      case 'closed': return source.binding ? (
+        <ScreenNotice title='Window no longer assigned' actions={choose}>
+          This Mac stopped keeping the window for this Session. Choose an open window to continue.
+        </ScreenNotice>
+      ) : <ScreenNotice title={desktop ? 'Desktop closed' : 'Window closed'} desktop={desktop}
         actions={desktop ? again : choose}>{desktop ? 'Open the desktop again to continue.' : `${source.app || 'The app'} no longer has this window.`}</ScreenNotice>;
       case 'failed':
       case 'unavailable': return <ScreenNotice title={`Can’t show this ${target}`} desktop={desktop} actions={<>{again}{choose}</>}>{state.message}</ScreenNotice>;
@@ -299,7 +310,7 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
             <span className={holding ? '@max-[20rem]/screen:hidden' : '@max-[21rem]/screen:hidden'}>{requesting ? 'Cancel' : inputOn ? 'Stop' : 'Control'}</span>
           </Button>
         )}
-        <Button variant='ghost' size='icon' aria-label='Disconnect screen' title='Disconnect screen' onClick={disconnect}>
+        <Button variant='ghost' size='icon' aria-label='Disconnect screen' title={source.binding ? 'Stop viewing. Keep this window in the Session.' : 'Disconnect screen'} onClick={disconnect}>
           <HugeiconsIcon icon={PowerIcon} strokeWidth={1.8} />
         </Button>
       </div>
@@ -379,5 +390,21 @@ export const screenBlockType: BlockType = {
       : [];
     return [...display, { title: on ? 'Hide measurements' : 'Show measurements', run: () => setMeasuring(!on) }];
   },
+  Body: ScreenBody,
+};
+
+/** Placement belongs to the whole Session. Disconnecting only affects this device. */
+export const appBlockType: BlockType = {
+  icon: AppWindowMacIcon,
+  title: (block) => {
+    const props = screenOf(block);
+    return props ? windowName(props) : 'App window';
+  },
+  actions: (_block, context) => [
+    ...(context.onChooseApp && context.appView?.kind !== 'keeping'
+      ? [{ title: 'Replace app window…', run: context.onChooseApp }] : []),
+    { title: 'Return window to Mac', run: context.onRemove },
+    { title: measuring() ? 'Hide measurements' : 'Show measurements', run: () => setMeasuring(!measuring()) },
+  ],
   Body: ScreenBody,
 };

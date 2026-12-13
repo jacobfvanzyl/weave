@@ -1,7 +1,8 @@
 // The Block types the app has (ADR 0031): a reverse-DNS name each, and what its props point at.
 // A thread exists apart from its Block: closing the Block closes it, and it can be shown again in
 // another. A terminal is one to one with its Block: closing the Block ends it (WVE-203). A screen
-// shows a window of the Host's computer, which closing the Block leaves alone (WVE-236).
+// shows a window or Virtual Desktop (ADR 0040). An App Block keeps one window on its own
+// display between views and returns it when the Block closes (ADR 0042).
 import { HOST_PROTOCOL, type ScreenWindow, type SessionBlock, type SessionLayout } from '@/host/protocol';
 import type { ScreenProps } from '@/screen/screens';
 import { type Target, findBlock, layoutBlocks, newId, placeBlock } from './layout';
@@ -9,12 +10,23 @@ import { type Target, findBlock, layoutBlocks, newId, placeBlock } from './layou
 export const THREAD_BLOCK = 'weave.thread';
 export const TERMINAL_BLOCK = 'weave.terminal';
 export const SCREEN_BLOCK = HOST_PROTOCOL.screens.blockType;
+export const APP_BLOCK = HOST_PROTOCOL.screens.appBlockType;
+export const isScreen = ({ type }: SessionBlock) => type === SCREEN_BLOCK || type === APP_BLOCK;
 
 export const threadBlock = (threadId: string, id = newId()): SessionBlock => ({ id, type: THREAD_BLOCK, props: { threadId } });
 export const terminalBlock = (terminalId: string, id = newId()): SessionBlock => ({ id, type: TERMINAL_BLOCK, props: { terminalId } });
 
 export const screenBlock = (window: Pick<ScreenWindow, 'id' | 'title' | 'app' | 'pid'>, id = newId()): SessionBlock =>
   ({ id, type: SCREEN_BLOCK, props: { window: window.id, title: window.title, app: window.app, pid: window.pid } });
+
+/** One assignment, independent of the app's other windows. Never recreate a binding on replay. */
+export const appBlock = (window: ScreenWindow, id = newId()): SessionBlock => ({
+  id, type: APP_BLOCK,
+  props: {
+    binding: crypto.randomUUID().replaceAll('-', ''), window: window.id, pid: window.pid,
+    title: window.title, app: window.app, ...(window.bundleId ? { bundleId: window.bundleId } : {}),
+  },
+});
 
 /** Zero is kCGNullWindowID, never a window or the Mac’s physical display. */
 export const desktopBlock = (id = newId()): SessionBlock =>
@@ -23,7 +35,7 @@ export const desktopBlock = (id = newId()): SessionBlock =>
 /** Local consent follows one precisely identified source, never any Block with the same id. */
 export function screenSource(hostId: string, block: SessionBlock) {
   const props = screenOf(block);
-  return props && JSON.stringify([hostId, block.id, props.window, props.pid, props.ownDisplay]);
+  return props && JSON.stringify([hostId, block.id, props.window, props.pid, props.ownDisplay, props.binding]);
 }
 
 const prop = (block: SessionBlock, type: string, name: string) => {
@@ -38,9 +50,17 @@ export const terminalOf = (block: SessionBlock) => prop(block, TERMINAL_BLOCK, '
 
 /** The window a screen's Block shows, if it names one. */
 export function screenOf(block: SessionBlock): ScreenProps | undefined {
-  if (block.type !== SCREEN_BLOCK) return undefined;
-  const { window, title, app, pid, desktop, ownDisplay } = block.props ?? {};
+  if (!isScreen(block)) return undefined;
+  const { window, title, app, pid, desktop, ownDisplay, binding, bundleId } = block.props ?? {};
   if (typeof window !== 'number' || !Number.isInteger(window) || window < 0 || window > 0xffffffff) return undefined;
+  const validOwner = typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
+  if (block.type === APP_BLOCK) {
+    if (!validOwner || !window || desktop !== undefined || (ownDisplay !== undefined && ownDisplay !== true)
+        || typeof binding !== 'string' || !/^[0-9a-f]{32}$/.test(binding)
+        || typeof title !== 'string' || typeof app !== 'string' || (bundleId != null && typeof bundleId !== 'string')) return undefined;
+    return { window, pid, binding, title, app, ownDisplay: true };
+  }
+  if (binding !== undefined) return undefined;
   if (window === 0) {
     return desktop === true && ownDisplay === true
       ? { window, app: 'Virtual Desktop', title: '', desktop: true, ownDisplay: true } : undefined;
@@ -48,7 +68,7 @@ export function screenOf(block: SessionBlock): ScreenProps | undefined {
   if (desktop) return undefined;
   return {
     window,
-    ...(typeof pid === 'number' && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff ? { pid } : {}),
+    ...(validOwner ? { pid } : {}),
     title: typeof title === 'string' ? title : '',
     app: typeof app === 'string' ? app : '',
     ...(ownDisplay === true ? { ownDisplay: true } : {}),

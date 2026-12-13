@@ -123,6 +123,13 @@ own (WVE-206).
   The Host must never share a physical display. Use `?mock=desktop` for simulated pictures.
   `visible-screens.tsx` keeps each visible Screen attached across changes to the Block tree.
   Keep this lifetime tied to visibility. The last disconnect restores the desktop's windows.
+- An App Block (ADR 0042) keeps one window for its Session between viewers. Use
+  `?mock=apps` for two windows from one process in different worktrees. `⌘⇧A` lists
+  windows on explicit request. Save the Block before `screens/keepWindow`. A saved
+  layout or reconnect never issues that request on its own. `app-window-views.ts`
+  remembers a choice for one exact assignment in this app only. Closing or replacing
+  that Block releases it on the Host. A disconnect only stops this viewer. Control
+  always starts off.
 - Everything the person does to a layout is a command (`src/app/commands.ts`): keys, the Mac's
   menu bar, a Block's menu and the palette run the same ones. Add to the table there, and handle
   it with `useCommand` in the component that can do it. Palette aliases are for an explicit
@@ -229,7 +236,7 @@ Dispatcher no Host has joined, `unpaired`, the pairing screen, `markdown`, the f
 Markdown reply, `terminals`, a thread with its worktree's terminals to place, and `session`, a
 Session someone arranged: two tabs, Blocks docked side by side and one above another, a floating
 terminal, a minimized thread and a Block of a type the app doesn't have), `desk` (two threads side
-by side), `review` (transcript and changes), `screens` (window failure states) and `desktop`
+by side), `review` (transcript and changes), `screens` (window failure states), `apps` (App Blocks) and `desktop`
 (a dedicated display simulated with generated frames). `?idiom=phone` or `?idiom=pad`
 stands in for the device in a browser, since the layout follows the device, not the window's width.
 The Mac and iOS debug builds also accept a launch argument, e.g. `--mock=desk` or
@@ -239,7 +246,7 @@ that change device preferences. A release build ignores these launch arguments.
 
 Use `bun run build` followed by `bun run ui:check` or `bun run ui:check --browser webkit`
 to replay Home, worktree creation, search actions and aliases, focus and shared controls across
-Blocks, chat, Bot schedules, app selection and desktop controls against built fixtures. The desktop
+Blocks, chat, Bot schedules, App Block ownership, app selection and desktop controls against built fixtures. The desktop
 check also tracks the same canvas through zoom, float and dock on Mac. The harness serves
 only the selected fixture and its bundled assets in a new browser context. It starts no
 server and never pairs a Host.

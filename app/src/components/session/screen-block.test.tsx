@@ -1,6 +1,8 @@
 import { act, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppActions, AppModel, OpenSession } from '@/app/app-controller';
+import { useAppWindowViews } from '@/app/app-window-views';
 import { runCommand } from '@/app/commands';
 import { useMockController } from '@/app/use-mock-controller';
 import { AppShell } from '@/components/app-shell';
@@ -10,7 +12,7 @@ import { screenBlockType } from '@/components/session/screen-block';
 import { ScreenError } from '@/screen/screens';
 import { screenSocket } from '@/screen/testing';
 import type { ScreenLayers } from '@/screen/layer';
-import { desktopBlock, screenBlock } from '@/session/blocks';
+import { appBlock, desktopBlock, screenBlock } from '@/session/blocks';
 import { layoutWith, removeBlock, setBlockProps } from '@/session/layout';
 import { useScreenViews } from './visible-screens';
 
@@ -34,6 +36,129 @@ beforeEach(() => {
 });
 
 const newBlock = () => screen.findByRole('menu', { name: 'New Block' });
+
+describe('App Blocks', () => {
+  const safari = { id: 101, pid: 501, title: 'weave — docs', app: 'Safari', width: 1280, height: 800, scale: 2, onScreen: true };
+
+  it('remembers a choice made before the layout, but forgets a removed or replaced assignment', () => {
+    const old = desktopBlock('same');
+    const chosen = appBlock(safari, old.id);
+    const replaced = appBlock(safari, old.id);
+    const session: OpenSession = { key: 'mac:/repo', hostId: 'mac', directory: '/repo', layout: layoutWith([old]), saved: true };
+    const inSession = (block: typeof chosen) => ({ ...session, layout: layoutWith([block]) });
+    const view = renderHook((active) => useAppWindowViews({ session: active } as AppModel), { initialProps: session });
+    const choice = { kind: 'keeping' } as const;
+    act(() => view.result.current.set(session, chosen, choice));
+    view.rerender({ ...session });
+    expect(view.result.current.get(session, chosen)).toBe(choice);
+    view.rerender(inSession(chosen));
+    act(() => view.result.current.set(session, chosen, { kind: 'viewing' }, choice));
+    expect(view.result.current.get(session, chosen)).toEqual({ kind: 'viewing' });
+    view.rerender(inSession(replaced));
+    expect(view.result.current.get(session, replaced)).toBeUndefined();
+    view.rerender(inSession(chosen));
+    expect(view.result.current.get(session, chosen)).toBeUndefined();
+    act(() => view.result.current.set(session, chosen, choice));
+    view.rerender(session);
+    act(() => view.result.current.set(session, chosen, { kind: 'viewing' }, choice));
+    expect(view.result.current.get(session, chosen)).toBeUndefined();
+  });
+
+  async function pick(overrides: Partial<AppActions> | ((actions: AppActions) => Partial<AppActions>)) {
+    const user = userEvent.setup();
+    function Mac() {
+      const controller = useMockController('apps');
+      const actions = typeof overrides === 'function' ? overrides(controller.actions) : overrides;
+      return <AppShell controller={{ ...controller, actions: { ...controller.actions, ...actions } }} />;
+    }
+    render(<Mac />);
+    act(() => { expect(runCommand('app.window')).toBe(true); });
+    expect(await screen.findByRole('option', { name: /Release notes.*Go to fix-reconnect/ })).toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: /weave — docs.*Keep here/ }));
+    return user;
+  }
+
+  it('reconnects an unassigned window in the existing slot only after a new selection', async () => {
+    const attachScreen = vi.fn(async () => { throw new ScreenError('unknownWindow', 'The helper restarted.'); });
+    const selected = vi.fn();
+    const user = await pick((actions) => ({
+      attachScreen,
+      // The saved assignment is gone, but the live Mac still has that window.
+      listScreens: async (id) => (await actions.listScreens!(id)).map((item) => item.id === safari.id ? safari : item),
+      async keepWindow(key, block, change) {
+        actions.updateLayout!(key, change);
+        selected(block.id, block.props?.binding);
+      },
+    }));
+    expect(await screen.findByText('Window no longer assigned')).toBeInTheDocument();
+    expect(selected).toHaveBeenCalledTimes(1);
+    act(() => { runCommand('app.window'); });
+    const reconnect = await screen.findByRole('option', { name: /weave — docs.*Reconnect/ });
+    expect(selected).toHaveBeenCalledTimes(1);
+    await user.click(reconnect);
+    await waitFor(() => expect(attachScreen).toHaveBeenCalledTimes(2));
+    expect(selected).toHaveBeenCalledTimes(2);
+    expect(selected.mock.calls[1][0]).toBe(selected.mock.calls[0][0]);
+    expect(selected.mock.calls[1][1]).not.toBe(selected.mock.calls[0][1]);
+    expect(screen.getAllByText('Window no longer assigned')).toHaveLength(1);
+  });
+
+  it('keeps a failed assignment visible for an explicit replacement without attaching', async () => {
+    const attachScreen = vi.fn();
+    const failed = vi.fn(() => { throw new Error('Window is already in use.'); });
+    const user = await pick((actions) => ({
+      attachScreen,
+      async keepWindow(key, _block, change) {
+        actions.updateLayout!(key, change);
+        failed();
+      },
+    }));
+    expect(await screen.findByText('Window is already in use.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Choose a window…' }));
+    expect(await screen.findByRole('dialog', { name: 'Replace app window' })).toBeInTheDocument();
+    expect(attachScreen).not.toHaveBeenCalled();
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['confirmed', 'wrong assignment', 'no display', 'not virtual', 'changed display'])(
+    'opens a local surface only for the selected window on its dedicated display (%s)', async (scenario) => {
+      const { host, connect, socket } = screenSocket();
+      const close = vi.fn();
+      const open = vi.fn<ScreenLayers['open']>(async (_service, events) => {
+        events({ type: 'picture', width: 1280, height: 800 });
+        return { close, place: vi.fn() };
+      });
+      const attachScreen = vi.fn<NonNullable<AppActions['attachScreen']>>(async () => ({ url: 'ws://screen.invalid', ticket: 'test', layers: { open } }));
+      const user = await pick({ attachScreen, connectScreen: connect });
+      await waitFor(() => expect(host.subprotocol()).not.toBe(''));
+      expect(attachScreen).toHaveBeenCalledTimes(1);
+      const [, id, pid, binding] = attachScreen.mock.calls[0];
+      expect([id, pid, binding]).toEqual([101, 501, expect.stringMatching(/^[a-f0-9]{32}$/)]);
+      const display = { id: 42, virtual: true, width: 1280, height: 800 };
+      act(() => {
+        host.open();
+        host.say({ window: { ...safari, binding: scenario === 'wrong assignment' ? undefined : binding }, codec: 'h264' });
+        if (scenario !== 'no display') host.say({ display: { ...display, virtual: scenario !== 'not virtual' } });
+        host.say({ input: { available: true } });
+        host.say({ surfaces: { service: 'opaque' } });
+      });
+      expect(host.said()[0]).toMatchObject({ ownDisplay: true, surfaces: true });
+      if (scenario === 'confirmed' || scenario === 'changed display') {
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Control' })).toBeEnabled());
+        expect(open).toHaveBeenCalledTimes(1);
+        if (scenario === 'changed display') act(() => host.say({ display: { ...display, id: 43 } }));
+        else {
+          await user.click(screen.getByRole('button', { name: 'Disconnect screen' }));
+          expect(await screen.findByRole('button', { name: 'Open window' })).toBeInTheDocument();
+        }
+        await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+      } else expect(open).not.toHaveBeenCalled();
+      expect(socket.close).toHaveBeenCalledTimes(1);
+      if (scenario !== 'confirmed') expect(await screen.findByText(/dedicated display|changed before it opened/)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Control' })).not.toBeInTheDocument();
+    },
+  );
+});
 
 describe('a dedicated desktop', () => {
   it.each(['hide', 'disconnect'])('keeps one viewer through zoom, float and dock, then releases on %s', async (end) => {

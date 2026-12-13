@@ -2,9 +2,12 @@
 /// <reference types="bun" />
 // Real pairing and RPCs, isolated fake windows. src-tauri/tests/relay.rs opens the actual
 // stream over the Dispatcher. Here we stop at the hand-off to the native transport.
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { sessionKey } from '@/app/app-controller';
+import { appBlock, place, screenOf } from '@/session/blocks';
+import { layoutBlocks, removeBlock } from '@/session/layout';
 import { websocketConnector } from './connection';
 import { webRoutes } from './routes';
 import { devStore, startDevDispatcher, type DevDispatcher } from './testing/dev-dispatcher';
@@ -43,6 +46,53 @@ describe.skipIf(!devHostHasScreens())('the local screen permission command', () 
 });
 
 describe.skipIf(!devHostHasScreens())('a paired device asking a Mac to share', () => {
+  it('keeps a window from one device, lets another view it, and returns it when the second closes the Block', async () => {
+    const host = await startDevHost({ screens: true });
+    const log = () => readFile(join(dirname(host.cwd), 'screen', 'serve.log'), 'utf8');
+    const screenStream = vi.fn(async () => 'ws://fixture.invalid');
+    const routes = { ...webRoutes(websocketConnector), screenStream };
+    const { store: mac } = devStore({ routes, deviceName: 'Mac' });
+    const { store: pad } = devStore({ routes, deviceName: 'iPad' });
+    let dispatcher: DevDispatcher | undefined;
+    try {
+      dispatcher = await startDevDispatcher();
+      const id = await dispatcher.join(host, 'studio');
+      for (const store of [mac, pad]) {
+        await store.start();
+        await store.actions.pairDispatcher({ url: dispatcher.url, code: await dispatcher.offer() });
+        await vi.waitFor(() => expect(store.snapshot().hosts[0]).toMatchObject({
+          status: 'connected', canAppWindows: true,
+        }), { timeout: 15_000 });
+      }
+      const directory = await realpath(host.cwd);
+      const key = sessionKey(id, directory);
+      const window = (await mac.actions.listScreens!(id))[0];
+      const slot = appBlock(window);
+      const { binding } = screenOf(slot)!;
+      await mac.actions.keepWindow!(key, slot, (layout) => place(layout, slot));
+      await vi.waitFor(() => expect(pad.snapshot().known?.some((entry) => entry.directory === directory)).toBe(true));
+      pad.actions.selectSession!(key);
+      await vi.waitFor(() => expect(layoutBlocks(pad.snapshot().session!.layout)).toContainEqual(slot));
+      expect(screenStream).not.toHaveBeenCalled();
+      // A saved assignment can be viewed here without this device listing unrelated windows.
+      await expect(pad.actions.attachScreen!(id, window.id, window.pid)).rejects.toMatchObject({ kind: 'unknownWindow' });
+      const remote = await pad.actions.attachScreen!(id, window.id, window.pid, binding);
+      expect(remote.ticket).toBeTruthy();
+      expect(remote.layers).toBeUndefined();
+      expect(screenStream).toHaveBeenCalledExactlyOnceWith({ hostId: id, local: false });
+      pad.actions.updateLayout!(key, (layout) => removeBlock(layout, slot.id));
+      await vi.waitFor(async () => expect(await log()).toContain(`releaseWindow ${window.id} ${window.pid} ${binding}`));
+      await expect(mac.actions.attachScreen!(id, window.id, window.pid, binding)).rejects.toMatchObject({ kind: 'unknownWindow' });
+      expect((await log()).match(/^keepWindow /gm)).toHaveLength(1);
+      expect(await log()).not.toMatch(/prompt|start /);
+    } finally {
+      pad.stop();
+      mac.stop();
+      await host.stop();
+      await dispatcher?.stop();
+    }
+  }, 60_000);
+
   it('preflights permissions, verifies ownership and requests separate tickets without opening a picture or prompt', async () => {
     const host = await startDevHost({ screens: true });
     const fixture = join(dirname(host.cwd), 'screen');

@@ -29,7 +29,7 @@ type Kept = {
   /** What its Host was asked to count as its own, or wouldn't: not asked again. */
   asked: Set<string>;
   /** Changes not saved yet, the oldest first. */
-  changes: LayoutChange[];
+  changes: { change: LayoutChange; saved?: (session?: HostSession) => void }[];
   /** What it shows: its saved layout or draft, with the changes on top. */
   shown?: SessionLayout;
   writing: boolean;
@@ -175,12 +175,12 @@ export class HostSessions {
   }
 
   /** Makes `change` to the Session's layout, here at once and on its Host for every device. */
-  update(hostId: string, directory: string, change: LayoutChange) {
+  update(hostId: string, directory: string, change: LayoutChange, saved?: (session?: HostSession) => void) {
     const kept = this.#entry(hostId, directory);
     const before = this.#shown(kept);
     const after = tidy(change(before));
-    if (same(before, after)) return;
-    kept.changes.push(change);
+    if (same(before, after)) { saved?.(); return; }
+    kept.changes.push({ change, saved });
     kept.shown = after;
     this.#deps.changed();
     void this.#save(kept);
@@ -219,7 +219,7 @@ export class HostSessions {
 
   #shown(kept: Kept): SessionLayout {
     const base = this.#base(kept);
-    kept.shown ??= kept.changes.reduce((layout, change) => tidy(change(layout)), base);
+    kept.shown ??= kept.changes.reduce((layout, { change }) => tidy(change(layout)), base);
     return kept.shown;
   }
 
@@ -238,6 +238,7 @@ export class HostSessions {
   #end(key: string, kept: Kept) {
     // Gone for good: one made there later starts with nothing of it.
     this.#kept.delete(key);
+    for (const pending of kept.changes) pending.saved?.();
     kept.changes = [];
   }
 
@@ -252,8 +253,9 @@ export class HostSessions {
         if (!connection || connection.closed) return;
         const base = this.#base(kept);
         const changes = [...kept.changes];
-        const next = changes.reduce((layout, change) => tidy(change(layout)), base);
-        const settle = () => {
+        const next = changes.reduce((layout, { change }) => tidy(change(layout)), base);
+        const settle = (session?: HostSession) => {
+          for (const pending of changes) pending.saved?.(session);
           kept.changes = kept.changes.slice(changes.length);
           kept.shown = undefined;
         };
@@ -278,7 +280,8 @@ export class HostSessions {
             ifRevision: kept.session?.revision ?? 0,
           });
           if (this.#deps.connection(kept.hostId) !== connection) return;
-          settle();
+          if (!kept.changes.length) return; // Ended while waiting for the write.
+          settle(session);
           kept = this.#saved(kept, session);
         } catch (error) {
           if (error instanceof HostError && error.code === HOST_PROTOCOL.errors.revisionConflict) {
@@ -309,6 +312,12 @@ export class HostSessions {
         }
       }
     } finally {
+      // An offline layout edit may retry on reconnect. The one-time action
+      // waiting for a confirmed save must never follow it to a new connection.
+      for (const pending of kept.changes) {
+        pending.saved?.();
+        delete pending.saved;
+      }
       kept.writing = false;
       this.#deps.changed();
     }

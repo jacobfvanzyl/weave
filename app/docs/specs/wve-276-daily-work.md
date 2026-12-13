@@ -19,7 +19,7 @@ the result's actions. Pins stay on this device for this Dispatcher. An urgent pi
 appears under Needs you until it no longer needs a decision.
 
 Use the search field or **⌘K**. Type words in any order to narrow the list. Examples
-include `type:thread is:waiting reconnect`, `type:terminal build`, `type:screen desktop`
+include `type:thread is:waiting reconnect`, `type:terminal build`, `type:app safari`, `type:screen desktop`
 and `is:pinned`. Filters are also available as controls.
 
 Type `>` for commands. Start with `>ns` for New Session, `>wt` for New Worktree, `>vd` for
@@ -30,7 +30,7 @@ Search and are listed under **Settings → Shortcuts**.
 | Filter | Values |
 | --- | --- |
 | `is:` | `waiting`, `running`, `unread`, `pinned` |
-| `type:` | `session`, `thread`, `bot`, `terminal`, `screen`, `project`, `host`, `link` |
+| `type:` | `session`, `thread`, `bot`, `terminal`, `app`, `screen`, `project`, `host`, `link` |
 
 Return runs the action named for the selected row. **⌘Return**, a right-click or the row's
 actions button opens a second search for actions on *that result*. Escape goes back to the
@@ -182,7 +182,31 @@ it on another device. If the Bot has moved on, check the earlier thread for **Un
 this device**. Copy the text and choose where to send it. The reader lists attachment
 names without resending files.
 
-## Bring Mac windows into the Session
+## Keep a window beside your work
+
+Choose **New Block → App window…**, press **⌘⇧A** or search for `>app`. Select
+**Keep here** beside a window. It moves to its own display on the Session's Mac.
+A second window from the same app can live in a different Session. Adding or removing
+a display may change other window positions on the Mac.
+
+- Use **⌘K** and search for the app, window title or `type:app`. You can pin the
+  result to Home. The window picker offers **Go to** for windows already assigned.
+  Either route takes you to the owning Session, tab and Block.
+- Switch to a thread or another Session and come back. The Mac keeps the window
+  tucked away, even if every viewer disconnects. On another device choose
+  **Open window**. Use **Control** to interact, and Escape to stop.
+- **Disconnect** stops viewing here. Use **Return window to Mac** in the Block
+  menu or close the Block to release it for everyone. The application stays open.
+  **Replace app window…** releases the previous window when you save the new choice.
+- A Mac lock, lost permission, closed window or Host restart can break the assignment.
+  Use **Choose a window…** to reconnect. If the same window is still available,
+  the picker offers **Reconnect** in its existing Block. Weave won't guess from a
+  document title. If the app refuses to restore its old position, check it on the Mac.
+
+To view a window where it is, choose **View window in place…**. For several windows,
+menus or separate dialog windows in one picture, use the Virtual Desktop.
+
+## Bring Mac windows to the Virtual Desktop
 
 A Mac Host with the optional `weave-screen` helper can show a single window or provide
 one **Virtual Desktop** shared by its viewers. A Virtual Desktop is an extra monitor in
@@ -241,5 +265,6 @@ so macOS can recognize the helper.
   view is a separate choice. This release gives agents no screen or input tools.
 
 See [ADR 0040](../../../docs/adr/0040-the-host-shares-a-window-or-a-dedicated-virtual-desktop.md)
-for the display boundary and [the helper guide](../../../screen/AGENTS.md) for offscreen
+for the display boundary, [ADR 0042](../../../docs/adr/0042-an-app-block-keeps-one-window-for-its-session.md)
+for App Blocks and [the helper guide](../../../screen/AGENTS.md) for offscreen
 tests and the optional disposable-display check.

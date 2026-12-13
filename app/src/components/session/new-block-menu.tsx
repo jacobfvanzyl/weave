@@ -42,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -60,6 +60,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
   onTerminal(terminal: TerminalSummary): void;
+  onApp?(): void;
   onWindow?(): void;
   onDesktop?(): void;
 }) {
@@ -77,7 +78,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
     ...elsewhere.terminals.map(terminalRow),
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
-  const fresh = ordered.length > 0 || canTerminals || onWindow || onDesktop || screenIssue;
+  const fresh = ordered.length > 0 || canTerminals || onApp || onWindow || onDesktop || screenIssue;
   const more = reopen.length > 0 || directory.length > 0;
 
   const item = (row: Row) => (
@@ -96,7 +97,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
         <HugeiconsIcon icon={icon} strokeWidth={2} className='text-icon-muted' aria-hidden />
         {label}
       </DropdownMenuSubTrigger>
-      <DropdownMenuSubContent finalFocus={open} aria-label={label} className='max-w-80 min-w-44'>{rows}</DropdownMenuSubContent>
+      <DropdownMenuSubContent finalFocus={open} aria-label={label} className='max-w-80 min-w-44 pointer-coarse:[&_[role=menuitem]]:min-h-11'>{rows}</DropdownMenuSubContent>
     </DropdownMenuSub>
   );
 
@@ -109,7 +110,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
       picked.current = details.reason === 'item-press';
       onOpenChange(next);
     }}>
-      <DropdownMenuContent finalFocus={() => !picked.current} aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48'>
+      <DropdownMenuContent finalFocus={() => !picked.current} aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
         {ordered.length > 0 && sub('New thread', BubbleChatIcon, ordered.map((agent) => (
           <DropdownMenuItem key={agent.id} onClick={() => onNewThread(agent.id)}>{agent.name}</DropdownMenuItem>
         )))}
@@ -128,6 +129,12 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
             </span>
           </DropdownMenuItem>
         )}
+        {onApp && (
+          <DropdownMenuItem onClick={onApp}>
+            <HugeiconsIcon icon={AppWindowMacIcon} strokeWidth={1.8} className='text-icon-muted' aria-hidden />
+            App window…
+          </DropdownMenuItem>
+        )}
         {onDesktop && (
           <DropdownMenuItem onClick={onDesktop}>
             <HugeiconsIcon icon={MonitorDotIcon} strokeWidth={1.8} className='text-icon-muted' aria-hidden />
@@ -137,7 +144,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
         {onWindow && (
           <DropdownMenuItem onClick={onWindow}>
             <HugeiconsIcon icon={AppWindowMacIcon} strokeWidth={1.8} className='text-icon-muted' aria-hidden />
-            Window…
+            {onApp ? 'View window in place…' : 'Window…'}
           </DropdownMenuItem>
         )}
         {fresh && more && <DropdownMenuSeparator />}

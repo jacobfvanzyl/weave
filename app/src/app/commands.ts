@@ -32,6 +32,7 @@ export const tabDigits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export const COMMANDS = [
   spec('thread.new', 'New Thread', 'Session', 'Mod+N'),
   spec('screen.desktop', 'Open Virtual Desktop', 'Session', undefined, 'vd'),
+  spec('app.window', 'Add App Window…', 'Session', 'Mod+Shift+A', 'app'),
   spec('screen.window', 'Show a Mac Window…', 'Session'),
   spec('terminal.new', 'New Terminal', 'Session', 'Mod+Shift+N'),
   spec('block.add', 'New Block…', 'Session', 'Mod+O'),

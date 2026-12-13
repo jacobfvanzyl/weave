@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AppModel, BotSummary, SessionSummary, ThreadSummary } from '@/app/app-controller';
-import { desktopBlock, screenBlock, terminalBlock } from './blocks';
+import { appBlock, desktopBlock, screenBlock, terminalBlock } from './blocks';
 import { LAYOUT_VERSION } from './layout';
 import { botSelection } from './bots';
-import { findWork, indexWork, nextWaiting, recentWork, searchTerms, waitingWork } from './work-index';
+import { filterWork, findWork, indexWork, nextWaiting, recentWork, searchTerms, waitingWork } from './work-index';
 
 const thread = (id: string, overrides: Partial<ThreadSummary> = {}): ThreadSummary => ({
   key: `mac/${id}`, hostId: 'mac', threadId: id, title: id, cwd: '/src/reader',
@@ -41,6 +41,27 @@ function destinations(overrides: Partial<AppModel> = {}) {
 }
 
 describe('the work index', () => {
+  it('finds two assignments from the same process by window and Session, without indexing their bindings as text', () => {
+    const window = { id: 101, pid: 501, title: 'Reference', app: 'Safari', width: 1280, height: 800, scale: 2, onScreen: true };
+    const layout = (id: number) => ({
+      version: LAYOUT_VERSION, tabs: [{ id: 'one', root: { kind: 'block' as const, ...appBlock({ ...window, id }, 'same') } }],
+    });
+    const work = destinations({
+      known: [session.directory, bot.home].map((directory, i) => ({ hostId: 'mac', directory, layout: layout(i + 101), threads: [] })),
+    });
+    const apps = filterWork(work, ['type:app'], new Set());
+    expect(apps).toHaveLength(2);
+    expect(new Set(apps.map(({ id }) => id)).size).toBe(2);
+    expect(findWork(apps, ['safari', 'sidebar'])).toMatchObject([
+      { kind: 'App', title: 'Safari — Reference', key: 'same', window: 101, pid: 501, owner: 'sidebar', session: session.key },
+    ]);
+    expect(findWork(apps, ['safari', 'scout'])).toMatchObject([
+      { kind: 'App', key: 'same', window: 102, pid: 501, owner: 'Scout', session: botSelection(bot.id) },
+    ]);
+    for (const item of apps) if (item.kind === 'App') expect(findWork(work, [item.binding])).toEqual([]);
+    expect(filterWork(work, ['type:screen'], new Set())).toEqual([]);
+  });
+
   it('indexes only existing screens and terminals, scoped to the Session or Bot that owns them', () => {
     const saved = {
       version: LAYOUT_VERSION, tabs: [{ id: 'one', title: 'Dev', root: { kind: 'block' as const, ...desktopBlock('same') } }],

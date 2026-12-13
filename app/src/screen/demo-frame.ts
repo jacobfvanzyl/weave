@@ -44,6 +44,49 @@ function picture(scene: Scene) {
   canvas.height = height;
   const pen = canvas.getContext('2d');
   if (!pen) return;
+  if (scene.appWindow && windows[0]) {
+    const { app, title, id } = windows[0];
+    const scale = Math.min(width / 530, height / 378, 2);
+    const w = width / scale;
+    pen.scale(scale, scale);
+    pen.fillStyle = '#171923';
+    pen.fillRect(0, 0, w, height / scale);
+    pen.fillStyle = '#282936';
+    pen.fillRect(0, 0, w, 46);
+    for (const [i, color] of ['#fd6b68', '#f6be56', '#62c787'].entries()) {
+      pen.fillStyle = color;
+      pen.beginPath();
+      pen.arc(18 + 17 * i, 23, 5.5, 0, 2 * Math.PI);
+      pen.fill();
+    }
+    pen.fillStyle = '#373945';
+    pen.beginPath();
+    pen.roundRect(w * .23, 9, w * .54, 28, 8);
+    pen.fill();
+    pen.fillStyle = '#d9d9eb';
+    pen.font = '500 13px system-ui';
+    pen.textAlign = 'center';
+    pen.fillText(app === 'Safari' ? 'weave.test' : app, w / 2, 28);
+    pen.textAlign = 'left';
+    const x = Math.max(32, (w - 560) / 2);
+    pen.fillStyle = '#aaabca';
+    pen.fillText(`Simulated ${app} window`, x, 88);
+    pen.font = '600 30px system-ui';
+    pen.fillStyle = '#f5f4ff';
+    pen.fillText(title || app, x, 136);
+    pen.font = '500 16px system-ui';
+    const topics = app === 'Notes' ? ['Milk', 'Coffee', 'Oats'] : ['Working with Blocks', 'Keeping a window with a Session', 'Switching between devices'];
+    for (const [i, label] of topics.entries()) {
+      pen.fillStyle = '#2c3040';
+      pen.fillRect(x, 162 + 49 * i, w - 2 * x, 1);
+      pen.fillStyle = '#baa9ff';
+      pen.fillText(`0${i + 1}`, x, 193 + 49 * i);
+      pen.fillStyle = '#e1e3f4';
+      pen.fillText(label, x + 44, 193 + 49 * i);
+    }
+    pen.fillText(scene.typed[id] ?? '', x, 338);
+    return canvas;
+  }
   pen.save();
   pen.scale(width / 1280, height / 800);
   const sky = pen.createLinearGradient(250, 0, 870, 800);
@@ -121,7 +164,7 @@ function picture(scene: Scene) {
 }
 
 /** This packet stays in the scripted socket. No live connection uses the demo decoder. */
-type Scene = { windows: ScreenWindow[]; typed: Record<number, string>; size: Size; tiled: boolean };
+type Scene = { appWindow?: boolean; windows: ScreenWindow[]; typed: Record<number, string>; size: Size; tiled: boolean };
 
 export function demoFrame(scene: Scene, deliver: (data: string | ArrayBuffer) => void) {
   const wire = HOST_PROTOCOL.screenStream;

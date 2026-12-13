@@ -10,7 +10,7 @@ import { type CommandSpec, keysLabel } from '@/app/commands';
 
 const icons: Record<string, Parameters<typeof HugeiconsIcon>[0]['icon']> = {
   'thread.new': BubbleChatIcon, 'terminal.new': ComputerTerminal01Icon, 'screen.desktop': MonitorDotIcon,
-  'screen.window': AppWindowMacIcon, 'block.add': GridViewIcon, 'session.new': AddSquareIcon,
+  'app.window': AppWindowMacIcon, 'screen.window': AppWindowMacIcon, 'block.add': GridViewIcon, 'session.new': AddSquareIcon,
   'worktree.new': GitBranchPlusIcon, 'bot.new': BotIcon, 'session.end': StopIcon, 'project.add': FolderAddIcon,
   'connections.open': ServerStack01Icon, 'settings.open': Settings02Icon,
   'tab.new': AddSquareIcon, 'tab.rename': Edit02Icon, 'tab.balance': GridViewIcon, 'tab.close': Cancel01Icon,
