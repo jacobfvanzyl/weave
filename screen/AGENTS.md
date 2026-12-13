@@ -51,8 +51,9 @@ WEAVE_SCREEN_TEST_CODECS=1 WEAVE_SCREEN_TEST_VIDEO_DIR="$frames" \
 ```
 
 The fixture writes `h264.bin` and `hevc.bin` without overwriting files. Each browser
-replays the codecs it advertises through the app's player. The check verifies pixel
-brightness and dimensions before and after resize and can replay a requested keyframe.
+replays the codecs it advertises through the app's player. The check verifies the dimensions,
+grey centre and four coloured corner markers on both sides of a resize. The markers catch
+mirroring and chroma errors. The player can request a replay of a keyframe.
 It uses no windows, real displays, sockets or permissions. Keep relay and live checks separate.
 
 **Separate live test, disabled by default.** `liveDedicatedDisplayLifecycle` creates a temporary

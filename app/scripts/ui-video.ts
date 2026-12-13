@@ -10,6 +10,7 @@ async function play(bytes: Uint8Array) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Canvas rendering is unavailable.');
   const pixels: number[][] = [];
+  const corners: number[][][] = [];
   let received: (() => void) | undefined;
   let retry: (() => void) | undefined;
   let failure: Error | undefined;
@@ -21,6 +22,9 @@ async function play(bytes: Uint8Array) {
       context.drawImage(picture, 0, 0);
       const rgba = context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
       pixels.push([canvas.width, canvas.height, ...rgba]);
+      // The helper draws each patch one eighth of the image in from the corner.
+      corners.push([[1, 1], [7, 1], [1, 7], [7, 7]].map(([x, y]) =>
+        Array.from(context.getImageData(canvas.width * x / 8, canvas.height * y / 8, 1, 1).data)));
       received?.();
     },
     askKeyframe() { retry?.(); },
@@ -53,7 +57,7 @@ async function play(bytes: Uint8Array) {
       }
       if (failure) throw failure;
     }
-    return { pixels, retries: player.counts.keyframesAsked };
+    return { pixels, corners, retries: player.counts.keyframesAsked };
   } finally {
     player.close();
   }

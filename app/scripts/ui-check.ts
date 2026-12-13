@@ -427,12 +427,20 @@ async function checkVideo(page: Page, directory: string) {
     return video.checkVideo();
   }, moduleUrl);
   assert(results.length, 'No supported video codecs');
-  for (const { codec, pixels, retries } of results) {
+  for (const { codec, pixels, corners, retries } of results) {
     assert.deepEqual(pixels.map(([w, h]) => [w, h]), [[640, 480], [640, 480], [480, 640], [480, 640]]);
     for (const [index, [, , r, g, b, a]] of pixels.entries()) {
       // Neutral chroma and limited-range luma 70 and 130 produce gray 63 and 133.
       const expected = index < 2 ? 63 : 133;
       assert(a === 255 && [r, g, b].every((value) => Math.abs(value - expected) <= 10), 'Wrong pixels for ' + codec);
+      // Red and green above blue and yellow. Allow conversion and compression
+      // differences, but catch flipped axes, lost chroma and swapped channels.
+      const markers = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]];
+      for (const [corner, rgb] of markers.entries()) {
+        const actual = corners[index][corner];
+        assert(actual[3] === 255 && rgb.every((value, channel) => Math.abs(actual[channel] - value) <= 40),
+          `Wrong corner ${corner} for ${codec} frame ${index} (${actual})`);
+      }
     }
     console.log('PASS', browser + '-video-' + codec, { frames: pixels.length, keyframesRequested: retries });
   }

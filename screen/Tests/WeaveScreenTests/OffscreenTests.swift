@@ -218,6 +218,7 @@ import Testing
             if index > 0 { encoder.suspend() }
             encoder.beginStream(size: size)
             let image = try makeImage(size: size, brightness: UInt8(70 + index * 60))
+            try markCorners(image)
             encoder.encode(image, pts: CMClockGetTime(CMClockGetHostTimeClock()))
             try output.wait()
             encoder.requestKeyframe()
@@ -358,6 +359,39 @@ import Testing
             }
             offered.stop()
             #expect(!offered.send(image, pts: .zero))
+        }
+    }
+
+    /// Colour and orientation references for the app's WebCodecs check.
+    /// Even offsets and widths keep each 2 × 2 group on one CbCr sample.
+    private func markCorners(_ buffer: CVPixelBuffer) throws {
+        try #require(CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        let width = CVPixelBufferGetWidth(buffer)
+        let height = CVPixelBufferGetHeight(buffer)
+        try #require(width >= 192 && height >= 192 && width % 16 == 0 && height % 16 == 0)
+        try #require(CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        let luma = try #require(CVPixelBufferGetBaseAddressOfPlane(buffer, 0))
+        let chroma = try #require(CVPixelBufferGetBaseAddressOfPlane(buffer, 1))
+        let lumaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 0)
+        let chromaStride = CVPixelBufferGetBytesPerRowOfPlane(buffer, 1)
+        // BT.709 video range. Top left to bottom right in reading order.
+        let patches: [(y: Int32, cb: UInt8, cr: UInt8)] = [
+            (63, 102, 240), (173, 42, 26), (32, 240, 118), (219, 16, 138),
+        ]
+        for (index, colour) in patches.enumerated() {
+            let left = (index.isMultiple(of: 2) ? 1 : 7) * width / 8 - 24
+            let top = (index < 2 ? 1 : 7) * height / 8 - 24
+            for row in top..<(top + 48) {
+                memset(luma.advanced(by: row * lumaStride + left), colour.y, 48)
+                if row.isMultiple(of: 2) {
+                    let start = row / 2 * chromaStride + left
+                    for column in stride(from: 0, to: 48, by: 2) {
+                        chroma.storeBytes(of: colour.cb, toByteOffset: start + column, as: UInt8.self)
+                        chroma.storeBytes(of: colour.cr, toByteOffset: start + column + 1, as: UInt8.self)
+                    }
+                }
+            }
         }
     }
 
