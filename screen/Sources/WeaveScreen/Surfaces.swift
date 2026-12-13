@@ -21,6 +21,7 @@ final class Surfaces: @unchecked Sendable {
     private let port: mach_port_t
     private let stats: Stats
     private let access: DeliveryPermit
+    private let announced = Once()
     private let lock = NSLock()
     // Under `lock`.
     private var subscribers: [mach_port_t] = []
@@ -59,6 +60,14 @@ final class Surfaces: @unchecked Sendable {
 
     struct Failure: Error {
         let message: String
+    }
+
+    /// A resize can pause delivery while the first announcement is queued.
+    /// Retry after the mode change, claiming only at actual delivery.
+    func announce(to sink: Sink) {
+        sink.sendControl(Wire.eventFrame(.surfaces(service: service, error: nil)), allowed: { [access, announced] in
+            access.allows() && announced.claim()
+        })
     }
 
     /// Whether anyone takes the surfaces now.

@@ -66,4 +66,58 @@ import Testing
             }
         }
     }
+
+    @Test func keepingAndReleasingAnAppWindowRequireTheWholeIdentity() throws {
+        let token = "0123456789abcdef0123456789abcdef"
+        let key = try #require(WindowBinding(window: .max, pid: .max, binding: token))
+        for type in ["keepWindow", "releaseWindow"] {
+            let prefix = #"{"type":"\#(type)","request":7,"#
+            let fields = #""window":4294967295,"pid":2147483647,"binding":"\#(token)""#
+            let command: ServeCommand = type == "keepWindow" ? .keepWindow(request: 7, key) : .releaseWindow(request: 7, key)
+            #expect(ServeCommand.parse(prefix + fields + "}") == command)
+            #expect(ServeCommand.parse(#"{"type":"\#(type)","request":true,"# + fields + "}") == nil)
+            for invalid in [fields + #","capture":1"#, #""window":1,"pid":2"#,
+                            #""window":1,"binding":"\#(token)""#, #""pid":1,"binding":"\#(token)""#] {
+                #expect(ServeCommand.parse(prefix + invalid + "}") == .invalidRequest(request: 7))
+            }
+        }
+    }
+
+    @Test func boundStartsAreNeverDowngradedToOrdinaryWindowsOrDesktops() {
+        let token = "0123456789abcdef0123456789abcdef"
+        let start = #"{"type":"start","capture":8,"width":1000,"height":600,"#
+        let fields = #""window":9,"pid":7,"binding":"\#(token)""#
+        var options = CaptureOptions(window: 9)
+        options.pid = 7
+        options.binding = WindowBinding(window: 9, pid: 7, binding: token)
+        options.virtualDisplay = true
+        options.box = PixelSize(width: 1000, height: 600)
+        #expect(ServeCommand.parse(start + fields + #","virtualDisplay":true}"#) == .start(capture: 8, options))
+        for suffix in ["}", #","virtualDisplay":false}"#, #","virtualDisplay":1}"#] {
+            guard case .refused(capture: 8, _) = ServeCommand.parse(start + fields + suffix) else {
+                Issue.record("Accepted a binding without a virtual display")
+                continue
+            }
+        }
+        var invalid = [#""window":9,"binding":"\#(token)""#]
+        for number in ["-1", "0", "0.2", "1.0", "1.000000000000000001", "true", "null", #""12""#, "4294967296"] {
+            invalid.append(#""window":\#(number),"pid":7,"binding":"\#(token)""#)
+            invalid.append(#""window":9,"pid":\#(number),"binding":"\#(token)""#)
+        }
+        invalid.append(#""window":9,"pid":2147483648,"binding":"\#(token)""#)
+        for value in ["true", "null", "7", "[]", #""""#, #""\#(token.uppercased())""#,
+                      #""\#(token.dropLast())""#, #""\#(token)0""#, #""\#(token.dropLast())g""#,
+                      #""\#(token.dropLast())\n""#, #""\#(token.dropLast(2))é""#] {
+            invalid.append(#""window":9,"pid":7,"binding":\#(value)"#)
+        }
+        for fields in invalid {
+            for type in ["keepWindow", "releaseWindow"] {
+                #expect(ServeCommand.parse(#"{"type":"\#(type)","request":4,"# + fields + "}") == .invalidRequest(request: 4))
+            }
+            guard case .refused(capture: 8, _) = ServeCommand.parse(start + fields + #","virtualDisplay":true}"#) else {
+                Issue.record("Accepted a malformed App Block identity")
+                continue
+            }
+        }
+    }
 }

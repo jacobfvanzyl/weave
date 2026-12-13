@@ -4,6 +4,14 @@ import Foundation
 import ScreenCaptureKit
 
 enum Permissions {
+    /// Only `serve` implements keepWindow and releaseWindow. This is a
+    /// capability, independent of grants the person can change at any time.
+    static func serving(_ status: [String: Bool]) -> [String: Bool] {
+        var reply = status
+        reply["appWindows"] = true
+        return reply
+    }
+
     /// `permissions [--request]`: what this process holds, after asking for Screen Recording if
     /// `request`. macOS attributes the request to the responsible process: the app that started
     /// this one's process tree (a terminal, or the app a helper is bundled in).

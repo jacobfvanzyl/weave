@@ -8,7 +8,7 @@ import Foundation
 /// Stdout carries capture mode's frames, each after the 4-byte big-endian id of the capture it
 /// belongs to; two kinds are added: END, a capture's end with the status its own process would
 /// have exited with, and REPLY, the answer to a request, whose id is the request's. Stdin carries
-/// capture mode's commands, each with the capture's id, and `start` and `list`.
+/// capture mode's commands, each with the capture's id, and requests for the helper.
 public enum Serve {
     /// The wire version of serving, which `--version` prints beside capture mode's.
     public static let version = 1
@@ -71,6 +71,22 @@ public enum Serve {
     }
 }
 
+/// The Host gives each assignment a fresh, opaque name. A window number
+/// alone can be recycled, even within one application's lifetime.
+public struct WindowBinding: Equatable, Sendable {
+    public let window: UInt32
+    public let pid: Int32
+    public let binding: String
+
+    public init?(window: UInt32, pid: Int32, binding: String) {
+        guard window > 0, pid > 0, binding.utf8.count == 32,
+              binding.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        self.window = window
+        self.pid = pid
+        self.binding = binding
+    }
+}
+
 /// A line on a serving helper's stdin. Lines that aren't JSON, carry no id or name an unknown
 /// command are ignored (nil); a `start` that doesn't parse is `refused`, so the capture can end
 /// with status 2.
@@ -79,6 +95,9 @@ public enum ServeCommand: Equatable, Sendable {
     case permissions(request: UInt32, allowPrompt: Bool)
     /// `{"type":"list","request"}`: reply with `list`'s output, or `{"code","error"}`.
     case list(request: UInt32)
+    case keepWindow(request: UInt32, WindowBinding)
+    case releaseWindow(request: UInt32, WindowBinding)
+    case invalidRequest(request: UInt32)
     /// `{"type":"start","capture","window",…}`: a capture with capture mode's options, as
     /// `width`, `height`, `codec`, `fps`, `bitrate`, `stats`, `virtualDisplay`, `scale`,
     /// `surfaces` and `encode`.
@@ -100,6 +119,10 @@ public enum ServeCommand: Equatable, Sendable {
         case "list":
             guard let request = id(object["request"]) else { return nil }
             return .list(request: request)
+        case "keepWindow", "releaseWindow":
+            guard let request = id(object["request"]) else { return nil }
+            guard object.count == 5, let binding = binding(object) else { return .invalidRequest(request: request) }
+            return type == "keepWindow" ? .keepWindow(request: request, binding) : .releaseWindow(request: request, binding)
         case "start":
             guard let capture = id(object["capture"]) else { return nil }
             do {
@@ -111,6 +134,18 @@ public enum ServeCommand: Equatable, Sendable {
             guard let capture = id(object["capture"]), let command = Command.parse(object: object, type: type) else { return nil }
             return .capture(capture, command)
         }
+    }
+
+    private static func binding(_ object: [String: Any]) -> WindowBinding? {
+        // A fractional JSON number must not round to a different window
+        // or owner when Foundation converts it to a Double.
+        func integer(_ name: String) -> UInt32? {
+            guard let number = object[name] as? NSNumber, !["d", "f"].contains(String(cString: number.objCType)) else { return nil }
+            return id(number)
+        }
+        guard let window = integer("window"), let owner = integer("pid"), let pid = Int32(exactly: owner),
+              let token = object["binding"] as? String else { return nil }
+        return WindowBinding(window: window, pid: pid, binding: token)
     }
 
     /// A positive whole number that fits in 32 bits.
@@ -155,6 +190,12 @@ public enum ServeCommand: Equatable, Sendable {
         options.bitrate = try integer("bitrate", in: 100_000...1_000_000_000)
         options.stats = try flag("stats") ?? false
         options.virtualDisplay = try flag("virtualDisplay") ?? false
+        if object["binding"] != nil {
+            guard let binding = binding(object), options.virtualDisplay else {
+                throw UsageError("An App Block needs its window, owner, binding and virtual display.")
+            }
+            options.binding = binding
+        }
         options.surfaces = try flag("surfaces") ?? false
         options.encode = try flag("encode") ?? true
         if let value = object["scale"], !(value is NSNull) {

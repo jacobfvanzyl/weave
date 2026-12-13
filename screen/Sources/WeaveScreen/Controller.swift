@@ -51,6 +51,10 @@ final class CaptureController: @unchecked Sendable {
     private var stage: Stage?
     private var stageResize: (box: PixelSize, scale: Double?)?
     private var stageTask: Task<Void, Never>?
+    /// Borrowed from the assignment. Only a temporary stage is released
+    /// when this controller stops.
+    private let appWindow: AppWindowView?
+    private var appResize: (box: PixelSize, scale: Double?)?
     private let desktop: DedicatedDesktop?
     private var desktopResize: (box: PixelSize, scale: Double?, stamp: DesktopReadiness.Stamp)?
     private var picture: DesktopReadiness.Stamp?
@@ -70,13 +74,17 @@ final class CaptureController: @unchecked Sendable {
     /// Starts the capture, writing to `sink`, and returns once it has stopped, with the exit code.
     /// `ready` is given the controller once it takes commands; it never is when the capture
     /// couldn't start.
-    static func run(_ options: CaptureOptions, sink: Sink, ready: @escaping @Sendable (CaptureController) -> Void) async -> Exit {
+    static func run(_ options: CaptureOptions, sink: Sink, appWindow: AppWindowView? = nil,
+                    ready: @escaping @Sendable (CaptureController) -> Void) async -> Exit {
         guard !Task.isCancelled else { return .ok }
+        guard options.binding == appWindow?.key else { return .notFound }
         guard CGPreflightScreenCaptureAccess() else {
+            appWindow?.invalidate()
             log("Screen Recording permission is not granted")
             return .permission
         }
         guard !Stage.isLocked() else {
+            appWindow?.invalidate()
             sink.sendControl(Wire.eventFrame(.error(message: "Unlock this Mac before sharing a Screen.")))
             return .failure
         }
@@ -98,18 +106,25 @@ final class CaptureController: @unchecked Sendable {
                 return Permissions.isDenied(error) ? .permission : .failure
             }
         }
+        if let appWindow, !(await appWindow.ready()) { return Task.isCancelled ? .ok : .notFound }
         let content: SCShareableContent
         do {
             content = try await Windows.shareable(excludingDesktop: false)
         } catch {
             if Task.isCancelled { return .ok }
+            if Permissions.isDenied(error) || Stage.isLocked() || !CGPreflightScreenCaptureAccess() { appWindow?.invalidate() }
             log("could not list windows: \(error.localizedDescription)")
             return Permissions.isDenied(error) ? .permission : .failure
         }
         guard !Task.isCancelled else { return .ok }
-        guard !Stage.isLocked(), CGPreflightScreenCaptureAccess() else { return .permission }
+        guard !Stage.isLocked(), CGPreflightScreenCaptureAccess() else {
+            appWindow?.invalidate()
+            return .permission
+        }
         guard let window = content.windows.first(where: { $0.windowID == options.window }), Windows.eligible(window),
-              options.pid == nil || window.owningApplication?.processID == options.pid else {
+              options.pid == nil || window.owningApplication?.processID == options.pid,
+              appWindow == nil || window.isOnScreen else {
+            appWindow?.invalidate()
             log("no window \(options.window)")
             return .notFound
         }
@@ -123,7 +138,16 @@ final class CaptureController: @unchecked Sendable {
         // The helper stays alive until cleanup has put any moved window back.
         var stage: Stage?
         var displayEvent: Wire.Display?
-        if options.virtualDisplay, let box = options.box {
+        if let appWindow {
+            guard let box = options.box,
+                  let placed = await appWindow.resize(box: box, scale: options.scale), appWindow.permitsDelivery() else {
+                if Task.isCancelled { return .ok }
+                sink.sendControl(Wire.eventFrame(.error(message: "The App window couldn't be verified on its display.")))
+                return .notFound
+            }
+            displayEvent = placed.event
+            geometry = FrameGeometry(width: Double(placed.window.width), height: Double(placed.window.height), scale: Double(placed.scale))
+        } else if options.virtualDisplay, let box = options.box {
             let result = await Stage.prepare(windowID: window.windowID, pid: window.owningApplication?.processID ?? 0,
                                              box: box, scale: options.scale, fps: options.fps)
             switch result {
@@ -143,19 +167,21 @@ final class CaptureController: @unchecked Sendable {
             return .ok
         }
         let controller = CaptureController(options: options, window: window, filter: filter, geometry: geometry, sink: sink,
-                                           stage: stage, displayEvent: displayEvent)
+                                           stage: stage, displayEvent: displayEvent, appWindow: appWindow)
         return await controller.capture(ready: ready)
     }
 
     private init(options: CaptureOptions, window: SCWindow?, filter: SCContentFilter, geometry: FrameGeometry, sink: Sink,
-                 stage: Stage?, displayEvent: Wire.Display?, desktop: DedicatedDesktop? = nil) {
+                 stage: Stage?, displayEvent: Wire.Display?, desktop: DedicatedDesktop? = nil, appWindow: AppWindowView? = nil) {
         self.options = options
         self.stage = stage
+        self.appWindow = appWindow
         self.desktop = desktop
         self.picture = desktop?.readiness.current
         let identity = desktop?.identity
         let pid = window?.owningApplication?.processID ?? 0
         self.access = DeliveryPermit {
+            if let appWindow { return appWindow.permitsDelivery() }
             guard CGPreflightScreenCaptureAccess() else { return false }
             if let identity { return identity.permitsDesktop }
             return !Stage.isLocked() && pid > 0 && Windows.live(options.window)?.pid == pid
@@ -188,7 +214,7 @@ final class CaptureController: @unchecked Sendable {
         if let displayEvent { sink.sendControl(Wire.eventFrame(.display(displayEvent))) }
         switch surfaces {
         case .success(let offered)?:
-            sink.sendControl(Wire.eventFrame(.surfaces(service: offered.service, error: nil)), allowed: { [access] in access.allows() })
+            offered.announce(to: sink)
         case .failure(let failure)?:
             log(failure.message)
             sink.sendControl(Wire.eventFrame(.surfaces(service: nil, error: failure.message)))
@@ -231,6 +257,7 @@ final class CaptureController: @unchecked Sendable {
                 try await stream.start(size: size, fps: options.fps, fullSize: size == fullSize(), use: locked { running })
                 log("capturing \(desktop == nil ? "window \(windowID)" : "virtual desktop")\(sink.id.map { " (capture \($0))" } ?? "") at \(size), \(options.codec.rawValue), up to \(options.fps) fps")
             } catch {
+                if Permissions.isDenied(error) { appWindow?.invalidate() }
                 stop(.failed("could not start capture: \(error.localizedDescription)"))
             }
         }
@@ -284,7 +311,9 @@ final class CaptureController: @unchecked Sendable {
     private func mayCapture() -> Bool {
         guard locked({ stopReason == nil }) else { return false }
         guard access.allows() else {
-            stop(.failed("Screen Recording, the unlocked session or the shared display is no longer available."))
+            if access.invalidated {
+                stop(.failed("Screen Recording, the unlocked session or the shared display is no longer available."))
+            }
             return false
         }
         return true
@@ -349,7 +378,10 @@ final class CaptureController: @unchecked Sendable {
     private func checkLive() {
         guard mayCapture() else { return }
         guard CGPreflightScreenCaptureAccess() else { return stop(.failed("Screen Recording permission was withdrawn.")) }
-        guard let live = Windows.live(windowID), live.pid == pid else { return stop(.closed) }
+        guard let live = Windows.live(windowID), live.pid == pid else {
+            appWindow?.invalidate()
+            return stop(.closed)
+        }
         locked { input }?.refreshPermission()
         lock.lock()
         let changed = live.title != title
@@ -381,7 +413,11 @@ final class CaptureController: @unchecked Sendable {
 
     private func streamStopped(_ error: Error?) {
         if desktop != nil { return stop(.failed("The virtual desktop stream ended. Sharing has stopped.")) }
-        if Windows.live(windowID) == nil { return stop(.closed) }
+        if let error, Permissions.isDenied(error) { appWindow?.invalidate() }
+        if Windows.live(windowID)?.pid != pid {
+            appWindow?.invalidate()
+            return stop(.closed)
+        }
         stop(.failed("capture of window \(windowID) stopped: \(error?.localizedDescription ?? "the stream ended")"))
     }
 
@@ -471,9 +507,30 @@ final class CaptureController: @unchecked Sendable {
     /// Sill found it wedged a running stream on macOS 27 (`WindowCapture.swift`).
     private func restart() async {
         while true {
-            let resize = locked {
-                defer { desktopResize = nil }
-                return desktopResize
+            let (resize, appChange) = locked {
+                defer { desktopResize = nil; appResize = nil }
+                return (desktopResize, appResize)
+            }
+            if let appWindow, let appChange {
+                // A mode change can move the display and window separately.
+                // Stop pixels first. Only the same verified window on the
+                // same display may resume, through its individual filter.
+                await stream.stop()
+                guard let placed = await appWindow.resize(box: appChange.box, scale: appChange.scale) else {
+                    stop(.failed("The App window couldn't be resized on its display. Sharing has stopped."))
+                    return
+                }
+                let current = locked {
+                    guard stopReason == nil, appResize == nil else { return false }
+                    geometry = FrameGeometry(width: Double(placed.window.width), height: Double(placed.window.height), scale: Double(placed.scale))
+                    box = appChange.box
+                    access.resume()
+                    return true
+                }
+                if !current { continue }
+                sink.sendControl(Wire.eventFrame(.display(placed.event)), allowed: { [access] in access.allows() })
+                sendWindowEvent()
+                if case .success(let offered)? = surfaces { offered.announce(to: sink) }
             }
             if let desktop, let resize, mayCapture() {
                 // ScreenCaptureKit must let go of the previous mode before
@@ -503,12 +560,12 @@ final class CaptureController: @unchecked Sendable {
                 let target = Sizing.outputSize(pointsWidth: geometry.width, pointsHeight: geometry.height, scale: geometry.scale, box: box)
                 let full = Sizing.outputSize(pointsWidth: geometry.width, pointsHeight: geometry.height, scale: geometry.scale, box: nil)
                 // A change of what the frames are for counts as a new size.
-                let same = resize == nil && !encodingChanged && target == outputSize && running == wantedUse()
+                let same = resize == nil && appChange == nil && !encodingChanged && target == outputSize && running == wantedUse()
                 return (target, full, same, stopReason != nil)
             }
             if !same, !stopping {
                 encoder.suspend()
-                if resize == nil { await stream.stop() }
+                if resize == nil && appChange == nil { await stream.stop() }
                 if mayCapture() {
                     let use = locked { () -> WindowStream.Use in
                         outputSize = target
@@ -524,6 +581,7 @@ final class CaptureController: @unchecked Sendable {
                         try await stream.start(size: target, fps: options.fps, fullSize: target == full, use: use)
                         log("capture restarted at \(target)")
                     } catch {
+                        if Permissions.isDenied(error) { appWindow?.invalidate() }
                         stop(.failed("could not restart capture at \(target): \(error.localizedDescription)"))
                     }
                 }
@@ -587,6 +645,14 @@ final class CaptureController: @unchecked Sendable {
                     desktopResize = (size, scale, stamp)
                 }
                 scheduleRestart(after: 0.2)
+            } else if appWindow != nil {
+                locked {
+                    access.pause()
+                    encoder.suspend()
+                    if case .success(let offered)? = surfaces { offered.pause() }
+                    appResize = (size, scale)
+                }
+                scheduleRestart(after: 0.2)
             } else if locked({ stage != nil }) {
                 stageResize(to: size, scale: scale)
             } else {
@@ -614,8 +680,10 @@ final class CaptureController: @unchecked Sendable {
                 guard let self else { return nil }
                 return self.locked { InputPoster.Picture(width: self.geometry.width, height: self.geometry.height, size: self.outputSize) }
             },
-            permitted: { [windowID, pid] in
-                !Stage.isLocked() && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted() && CGPreflightPostEventAccess()
+            authorized: { [appWindow, access] in appWindow == nil || access.allows() },
+            permitted: { [windowID, pid, appWindow] in
+                if let appWindow { return CGPreflightPostEventAccess() && appWindow.permitsInput() }
+                return !Stage.isLocked() && CGPreflightScreenCaptureAccess() && AXIsProcessTrusted() && CGPreflightPostEventAccess()
                     && Windows.live(windowID)?.pid == pid
             },
             report: { [weak self] available, reason in

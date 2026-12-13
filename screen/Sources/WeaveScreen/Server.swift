@@ -94,12 +94,16 @@ final class Captures: @unchecked Sendable {
 /// file, so any process of this file exiting interrupts every other one's streams (measured on
 /// macOS 27.2: a `list` beside a `capture`, two captures where one ends, the same through a link).
 ///
-/// At rest, with nothing captured, nothing runs: a thread blocked reading stdin, the output
+/// At rest, with nothing captured or kept, nothing runs: a thread blocked reading stdin, the output
 /// thread waiting on its queue, and AppKit's loop, which the virtual display needs.
 enum Server {
     static func run() async -> Exit {
         let output = Output(fd: STDOUT_FILENO)
         let captures = Captures()
+        let appWindows = AppWindows()
+        // A burst of slow setups must leave room for explicit cleanup.
+        let keeps = DispatchSemaphore(value: 32)
+        let releases = DispatchSemaphore(value: 32)
         let running = DispatchGroup()
         let done = Once()
         let stopped = DispatchSemaphore(value: 0)
@@ -107,6 +111,7 @@ enum Server {
         // The Host going away (stdin closed, stdout broken, or a stop signal) stops every capture.
         let shutDown: @Sendable () -> Void = {
             guard done.claim() else { return }
+            _ = appWindows.shutdown()
             captures.stopAll()
             stopped.signal()
         }
@@ -129,14 +134,38 @@ enum Server {
                     running.enter()
                     Task { @MainActor in
                         defer { running.leave() }
-                        let status = Permissions.status(request: allowPrompt)
+                        let status = Permissions.serving(Permissions.status(request: allowPrompt))
+                        if status["screenRecording"] != true || status["accessibility"] != true || Stage.isLocked() {
+                            appWindows.revokeAll()
+                        }
                         output.send(Serve.frame(request, Serve.reply, payload: Wire.json(status)))
+                    }
+                case .invalidRequest(let request):
+                    output.send(Serve.frame(request, Serve.reply, payload: appReply(.failure(.init(.usage, "Invalid App window request.")))))
+                case .keepWindow(let request, let key), .releaseWindow(let request, let key):
+                    let requests: DispatchSemaphore
+                    if case .keepWindow = command { requests = keeps } else { requests = releases }
+                    guard requests.wait(timeout: .now()) == .success else {
+                        let busy = AppWindowFailure(.failure, "Too many App window requests. Try again.")
+                        output.send(Serve.frame(request, Serve.reply, payload: appReply(.failure(busy))))
+                        continue
+                    }
+                    // Register on the reader before it can accept a racing
+                    // start or release. Never block stdin on an AX response.
+                    let work: AppWindows.Work
+                    if case .keepWindow = command { work = appWindows.keep(key) }
+                    else { work = appWindows.release(key) }
+                    running.enter()
+                    Task {
+                        defer { requests.signal(); running.leave() }
+                        let payload = appReply(await work.value)
+                        output.send(Serve.frame(request, Serve.reply, payload: payload))
                     }
                 case .list(let request):
                     running.enter()
                     Task {
                         defer { running.leave() }
-                        let reply = await listReply()
+                        let reply = await listReply(keeping: appWindows)
                         let denied = Wire.json(Failure(code: Exit.permission.rawValue,
                                                        error: "Unlock this Mac and allow Screen Recording to list windows."))
                         output.send(Serve.frame(request, Serve.reply, payload: reply),
@@ -148,22 +177,37 @@ enum Server {
                         log("capture \(id) is running already; its start is ignored")
                         continue
                     }
+                    let view: AppWindowView?
+                    switch appWindows.begin(id, options: options) {
+                    case .success(let admitted): view = admitted
+                    case .failure(let error):
+                        captures.end(id)
+                        output.send(Serve.prefix(id) + Wire.eventFrame(.error(message: error.message)))
+                        output.send(Serve.endFrame(id, code: error.code.rawValue))
+                        continue
+                    }
                     running.enter()
                     let task = Task {
                         let stats = Stats()
                         stats.capture = id
                         let sink = Sink(output: output, id: id, stats: stats)
-                        let code = await CaptureController.run(options, sink: sink) { captures.ready(id, $0) }
+                        let code = await CaptureController.run(options, sink: sink, appWindow: view) { captures.ready(id, $0) }
+                        appWindows.end(id, window: options.window, view: view)
                         sink.finish()
                         captures.end(id)
                         output.send(Serve.endFrame(id, code: code.rawValue))
                         running.leave()
                     }
+                    view?.starting(task)
                     captures.starting(id, task)
                 case .refused(let id, let error):
+                    // A malformed duplicate must not end the running capture.
+                    guard captures.begin(id) else { continue }
                     log("capture \(id) refused: \(error.description)")
+                    captures.end(id)
                     output.send(Serve.endFrame(id, code: Exit.usage.rawValue))
                 case .capture(let id, let command):
+                    if command == .stop { appWindows.stop(id) }
                     captures.handle(id, command)
                 }
             }
@@ -180,6 +224,7 @@ enum Server {
                 continuation.resume()
             }
         }
+        for cleanup in appWindows.shutdown() { _ = await cleanup.value }
         signals.forEach { $0.cancel() }
         output.finish()
         log("served")
@@ -187,22 +232,34 @@ enum Server {
     }
 
     /// `list`'s output, or why there is none: `{"code": 3}` without Screen Recording.
-    static func listReply() async -> Data {
+    static func listReply(keeping appWindows: AppWindows) async -> Data {
         guard CGPreflightScreenCaptureAccess() else {
+            appWindows.revokeAll()
             return failure(.permission, "Screen Recording permission is not granted")
         }
-        guard !Stage.isLocked() else { return failure(.failure, "Unlock this Mac before listing windows.") }
+        guard !Stage.isLocked() else {
+            appWindows.revokeAll()
+            return failure(.failure, "Unlock this Mac before listing windows.")
+        }
         do {
-            let windows = try await Windows.list()
+            let windows = try await Windows.list(keeping: appWindows)
             return (try? JSONSerialization.data(withJSONObject: ["windows": windows], options: [.sortedKeys, .withoutEscapingSlashes]))
                 ?? failure(.failure, "the windows couldn't be written as JSON")
         } catch {
             let code: Exit = Permissions.isDenied(error) ? .permission : .failure
+            if code == .permission || Stage.isLocked() || !CGPreflightScreenCaptureAccess() { appWindows.revokeAll() }
             return failure(code, "could not list windows: \(error.localizedDescription)")
         }
     }
 
     private struct Failure: Encodable { let code: Int32; let error: String }
+
+    static func appReply(_ answer: AppWindows.Answer) -> Data {
+        switch answer {
+        case .success: Wire.json(["ok": true])
+        case .failure(let error): Wire.json(Failure(code: error.code.rawValue, error: error.message))
+        }
+    }
 
     private static func failure(_ code: Exit, _ message: String) -> Data {
         log(message)

@@ -45,10 +45,15 @@ enum Windows {
     static let systemOwners: Set<String> = ["Window Server", "Dock", "Control Centre", "Control Center", "SystemUIServer"]
 
     /// `list`'s windows: on-screen first, front to back, then the rest.
-    static func list() async throws -> [[String: Any]] {
+    static func list(keeping appWindows: AppWindows? = nil) async throws -> [[String: Any]] {
         guard !Stage.isLocked(), CGPreflightScreenCaptureAccess() else { throw StageFailure("Unlock this Mac and allow Screen Recording to list windows.") }
         let content = try await shareable(excludingDesktop: true)
         guard !Stage.isLocked(), CGPreflightScreenCaptureAccess() else { throw StageFailure("Unlock this Mac and allow Screen Recording to list windows.") }
+        let assignments = await appWindows?.listed() ?? [:]
+        func binding(_ window: SCWindow) -> String? {
+            guard let key = assignments[window.windowID], window.owningApplication?.processID == key.pid else { return nil }
+            return key.binding
+        }
 
         // Front-to-back order of what is on screen, from the window server.
         var order: [CGWindowID: Int] = [:]
@@ -64,6 +69,9 @@ enum Windows {
         var perApp: [pid_t: Int] = [:]
         for window in candidates { perApp[window.owningApplication?.processID ?? 0, default: 0] += 1 }
         let shown = candidates.filter { window in
+            // An assigned window stays identifiable when it loses its
+            // title or its owner opens another window.
+            if binding(window) != nil { return true }
             if let title = window.title, !title.isEmpty { return true }
             return window.isOnScreen && perApp[window.owningApplication?.processID ?? 0] == 1
         }
@@ -76,7 +84,7 @@ enum Windows {
         let result = sorted.map { window in
             let app = window.owningApplication
             let bundle = app?.bundleIdentifier ?? ""
-            return [
+            var item: [String: Any] = [
                 "id": window.windowID,
                 "title": window.title ?? "",
                 "app": app?.applicationName ?? "",
@@ -86,7 +94,9 @@ enum Windows {
                 "height": window.frame.height,
                 "scale": scale(of: window.frame),
                 "onScreen": window.isOnScreen,
-            ] as [String: Any]
+            ]
+            if let binding = binding(window) { item["binding"] = binding }
+            return item
         }
         guard !Stage.isLocked(), CGPreflightScreenCaptureAccess() else { throw StageFailure("Screen Recording is no longer available.") }
         return result

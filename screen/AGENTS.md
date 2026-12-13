@@ -1,7 +1,8 @@
 # screen
 
-`weave-screen` is the Mac helper for Screen Blocks (WVE-276). One `weave-screen serve` per Host
-lists windows and shares either a specific window or a dedicated virtual desktop. The Mac app can
+`weave-screen` is the Mac helper for Screen and App Blocks (WVE-276). One `weave-screen serve` per Host
+lists windows, keeps App windows on their own displays between views and shares either a specific
+window or a dedicated virtual desktop. The Mac app can
 receive IOSurfaces directly. Other devices receive hardware-encoded video through the Host.
 This package builds on the WVE-236 spike at `b315b0f5`. Its measurements below describe the
 original window tests. The historical evidence is in `../docs/research/window-capture-prior-art-and-a-host-capturer.md`
@@ -80,7 +81,9 @@ Accessibility lookup or input posting. Never set this variable in the normal tes
   the captures a process runs), `Main.swift` (the command line, and `capture`'s stdin and signals),
   `Windows.swift` (`list`, and one window's live title), `Verify.swift`,
   `VirtualDisplay.swift` (private display and AX identity APIs), `Stage.swift` (a single window on
-  its own display and repair after a killed run), `DedicatedDesktop.swift` (lifetime, filter and
+  its own display and repair after a killed run), `AppWindows.swift` (assignments and the captures
+  that borrow them), `KeptWindow.swift` (the retained display and its window's identity),
+  `WindowReturn.swift` (verification of the restored frame), `DedicatedDesktop.swift` (lifetime, filter and
   commands for a whole virtual desktop), `DesktopWindows.swift` (window management and input),
   `DesktopApplications.swift` (explicit selection and launch), `ApplicationCatalog.swift`,
   `ApplicationRequests.swift` and `ApplicationWindow.swift` (signed bundles, viewer lifetimes
@@ -98,8 +101,8 @@ CoreGraphics' `CGVirtualDisplay`, `CGVirtualDisplayDescriptor`, `CGVirtualDispla
 `CGVirtualDisplayMode`, which are in no public header. Every class and method is looked up by name
 through the Objective-C runtime and its type encoding checked before it is called
 (`VirtualDisplay.unavailable()` checks them all without making anything), so a Mac whose
-CoreGraphics lacks or changed them can report the failure. A staged window can still be shared
-where it is. A dedicated desktop fails closed. This same file resolves `_AXUIElementGetWindow`
+CoreGraphics lacks or changed them can report the failure. An ordinary Screen window can still
+be shared where it is. Both an App window and a dedicated desktop fail closed. This same file resolves `_AXUIElementGetWindow`
 at runtime to match an Accessibility window to its WindowServer number and owner. If that symbol
 is unavailable, bringing a window is unavailable. Keep these private APIs in this file.
 
@@ -244,14 +247,23 @@ so the two don't disturb each other; a copy elsewhere is safe to run beside eith
   the frame carries.
 - **Stdin** is JSON lines.
   - `{"type":"permissions","request"[,"allowPrompt":true]}` returns a REPLY with the two
-    permission booleans. Only a local CLI request can set `allowPrompt` through the Host. Missing
+    permission booleans and `"appWindows":true`. This advertises the keep and release commands
+    even when access is denied. Only a local CLI request can set `allowPrompt` through the Host. Missing
     flags, numbers and strings never request a prompt.
   - `{"type":"list","request"}`: a REPLY with `list`'s output, `{"windows":[…]}`, or
-    `{"code","error"}` (3 without Screen Recording).
-  - `{"type":"start","capture","window"[,"pid","width","height","codec","fps","bitrate","stats","virtualDisplay","scale","surfaces","encode"]}`:
+    `{"code","error"}` (3 without Screen Recording). Each confirmed App window also has a
+    `binding` string. Omit it for ordinary windows.
+  - `{"type":"keepWindow","request","window","pid","binding"}` keeps one visible, movable
+    window on its own display. `{"type":"releaseWindow","request","window","pid","binding"}`
+    returns that window. Both take exactly those fields. Use a positive UInt32 window number,
+    a positive Int32 owner pid and exactly 32 lowercase hexadecimal digits for the binding.
+    Reply with `{"ok":true}` on success or `{"code","error"}` with a nonzero code on refusal.
+  - `{"type":"start","capture","window"[,"pid","binding","width","height","codec","fps","bitrate","stats","virtualDisplay","scale","surfaces","encode"]}`:
     a capture, with capture mode's options under these names (`"encode": false` is `--no-encode`).
     A positive window id selects a window and `pid` must match its owner when given. A zero id
     is reserved for a dedicated desktop and requires `virtualDisplay:true`, `width` and `height`.
+    An App window requires its matching `binding`, `window` and `pid`, `virtualDisplay:true`
+    and both dimensions. A bound start may only borrow a confirmed assignment.
     An id that is running already is ignored. With `stats`, its lines on stderr say `"capture"`.
   - `{"type":"bring","capture","window","pid"}` moves one selected application window to the
     dedicated desktop. `{"type":"restore","capture"}` returns all its managed windows. Both
@@ -279,10 +291,11 @@ so the two don't disturb each other; a copy elsewhere is safe to run beside eith
 - **ScreenCaptureKit's window list** is asked for one request at a time in the process, and given
   up on after 10 s with an error: two processes asking at once have both waited forever (measured,
   the same day), and one request that never answers must not hold up the rest.
-- **The end.** Stdin closing, stdout breaking, SIGTERM, SIGINT or SIGHUP stop every capture, which
-  put back any window they moved, then the process exits 0. It runs AppKit's loop from the start,
+- **The end.** Stdin closing, stdout breaking, SIGTERM, SIGINT or SIGHUP stop every capture,
+  cancel pending assignments and return all kept and temporarily moved windows before exit.
+  The process runs AppKit's loop from the start,
   as a `--virtual-display` capture does, since any capture may ask for a display.
-- **At rest**, with nothing captured, nothing runs on a clock: a thread blocked on stdin, the
+- **At rest**, with nothing captured or kept, nothing runs on a clock: a thread blocked on stdin, the
   output thread waiting on its queue, AppKit's loop waiting for events. Measured 2026-11-16 on this
   MacBook Air, after two captures had run and ended: no CPU time added over a minute at rest (`ps`'s
   CPU time, to 10 ms, unchanged), 0.0 % in `top`, under one idle wakeup a second, a 13 to 16 MB
@@ -290,6 +303,45 @@ so the two don't disturb each other; a copy elsewhere is safe to run beside eith
   spell: an idle one costs only its memory, and its exit is the very event that interrupts other
   streams of the file, so the fewer exits the better; a Host that let it go would have to wait out
   each exit before the next capture could start.
+
+### App windows
+
+The Host owns Session membership and gives each explicit selection a fresh binding. Only
+`keepWindow` can create a stage. Neither reopening a layout, `list` nor `start` can recreate one.
+Assignments live only in this helper. Never write a binding to the repair record or a log.
+After a release, a lost target or a helper restart, the Host must require a fresh selection.
+
+- Reserve the window number on stdin, before asynchronous setup. Repeating the same keep while
+  it is pending joins it. Once placed, a repeat checks the same retained window. Reject a
+  conflicting owner, number or binding, including an ordinary capture already starting or running.
+  Two windows of one app can belong to separate Sessions. The same `Stage.claim` also prevents
+  the dedicated desktop from taking a parked window.
+- Check Screen Recording, Accessibility, the unlocked login, ScreenCaptureKit eligibility and
+  WindowServer visibility. Use the window's original size and display scale within the usual
+  `VirtualLayout` limits. Confirm the actual placement before success. A parked window keeps
+  its display and original AX element, the frame observer, and a once-a-second validity check.
+  No SCStream, video encoder, surface service or input poster exists for a parked window.
+- The Host shares one capture across viewers. Use `SCContentFilter(desktopIndependentWindow:)`
+  and the ordinary native surface or hardware video path. Verify the original AX element, pid,
+  window number, full containment, display identity, permissions and login before delivery,
+  including queued output, late subscriptions and input. Pause delivery through a mode change.
+  Resume only on the same verified display. Send the `display` event with that id on start and
+  resize. Never emit an in-place fallback for an App window.
+- `stop` drops the viewer resources and leaves the window parked. An admitted resize settles
+  before a new capture can borrow the display. Explicit release cancels a resize, revokes the
+  capture and waits for the original frame using `WindowReturn`. Repeated releases join any
+  cleanup already underway. An absent assignment is already released. A stale key cannot touch
+  a newer owner. A lock, revoked grant, closed or replaced window, or lost display also ends
+  the assignment, even without a viewer. Always accept cleanup while locked. If Accessibility
+  is gone or an app refuses its old frame, the Mac can choose where the window lands.
+- There are at most eight simultaneous assignments, further limited by available diagonal
+  corners, and 65,536 unique binding attempts per helper lifetime to bound replay tracking.
+  Keep and release each have 32 pending request slots. Setup has ten seconds, including up
+  to four for ScreenCaptureKit. A new capture may wait four seconds for an old one to close.
+  Release allows 500 ms for a capture to drain before putting the window back.
+- `AppWindowTests` uses synthetic stages and controlled pauses for cancellation, same-app
+  windows, rapid reopen, stale requests, target loss, shutdown and restoration. Use the
+  separate live checks with consenting disposable windows for real movement and capture.
 
 ### Bitrate
 
@@ -476,8 +528,9 @@ that is the same window filter, so FORMAT, FRAME, the other EVENTs and idle fram
   minimized (moving it would bring it back onto the person's screen), full screen, its app hidden,
   not on a Space the person can see, a position that isn't settable, and one that doesn't land on
   the display (at least 90 % of it inside) within a second of the move, which is put back first.
-- **Putting it back.** On `stop`, EOF, SIGTERM, SIGINT, SIGHUP, `--seconds`, the window closing or
-  any failure: the capture stops, the window goes back to its frame, then the display is removed
+- **Putting it back.** For a temporary stage, `stop`, EOF, SIGTERM, SIGINT, SIGHUP, `--seconds`,
+  the window closing or a failure ends the capture and returns the window. App windows stay
+  parked between captures as described above. In either case the display is removed
   once the window list shows the window off it (at most half a second), so macOS never chooses
   where it lands. Stop signals are held from before the window moves, so one can't end the process
   with the window away. The Host waits 2 s for a capture to end after its `stop` (`LINGER`), 5 s

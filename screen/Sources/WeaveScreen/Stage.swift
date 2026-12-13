@@ -57,6 +57,9 @@ final class Stage {
     private let appName: String
     /// Where the window was, in global points, before it was moved.
     private let original: CGRect
+    /// Set only for App Blocks. The serving helper owns this display
+    /// independently of any capture and can revoke it from the stdin thread.
+    private let assignment: DeliveryPermit?
     private let refreshHz: Double
     /// The way home as written to disk; its `placed` follows the window's size.
     private var record: Repair.Record?
@@ -76,15 +79,16 @@ final class Stage {
     private var frameKeeper: FrameKeeper?
     private var keepScheduled = false
     private var keepTries = 0
-    /// The display went away without being asked to; the capture goes on where the window is.
+    /// An ordinary capture can continue in place. App Blocks revoke the assignment instead.
     var onLost: ((String) -> Void)?
 
-    private init(windowID: CGWindowID, element: AXUIElement, appName: String, original: CGRect,
+    private init(windowID: CGWindowID, element: AXUIElement, appName: String, original: CGRect, assignment: DeliveryPermit?,
                  refreshHz: Double, box: PixelSize, plan: VirtualLayout.Plan) {
         self.windowID = windowID
         self.element = element
         self.appName = appName
         self.original = original
+        self.assignment = assignment
         self.refreshHz = refreshHz
         self.box = box
         self.plan = plan
@@ -96,7 +100,7 @@ final class Stage {
     /// Moves window `windowID` of process `pid` onto a new virtual display sized for `box` at
     /// `scale`. A failure leaves everything as it was and says why, as a sentence for the person.
     static func prepare(windowID: CGWindowID, pid: pid_t, box: PixelSize, scale: Double?,
-                        fps: Int) async -> Result<(Stage, Placed), StageFailure> {
+                        fps: Int, assignment: DeliveryPermit? = nil) async -> Result<(Stage, Placed), StageFailure> {
         guard !Task.isCancelled else { return .failure(.init("capture cancelled")) }
         if ProcessInfo.processInfo.environment["WEAVE_SCREEN_NO_VIRTUAL_DISPLAY"] == "1" {
             return .failure(.init("virtual displays are turned off (WEAVE_SCREEN_NO_VIRTUAL_DISPLAY); capturing the window where it is"))
@@ -114,20 +118,22 @@ final class Stage {
         // the last still puts the window back: the two would move it against each other, and
         // this one would take the display it is leaving for its home.
         let waited = Date().addingTimeInterval(4)
-        while staged.contains(windowID), Date() < waited, !Task.isCancelled {
+        while assignment == nil, staged.contains(windowID), Date() < waited, !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(20))
         }
         guard !staged.contains(windowID) else {
             return .failure(.init("the window is still leaving the display it had; capturing it where it is"))
         }
-        guard !Task.isCancelled, !isLocked(), CGPreflightScreenCaptureAccess() else { return .failure(.init("capture cancelled")) }
+        guard !Task.isCancelled, assignment?.allows() != false, !isLocked(), CGPreflightScreenCaptureAccess() else { return .failure(.init("capture cancelled")) }
         Repair.run()
 
         guard !Task.isCancelled, let live = Windows.live(windowID), live.pid == pid else { return .failure(.init("the window went away")) }
-        guard let element = AX.exactWindow(windowID, pid: pid) else {
+        guard let element = AX.exactWindow(windowID, pid: pid, whileActive: {
+            !Task.isCancelled && assignment?.allows() != false
+        }) else {
             return .failure(.init("the window couldn't be found through Accessibility, so it can't be moved; capturing it where it is"))
         }
-        AXUIElementSetMessagingTimeout(element, 1)
+        AXUIElementSetMessagingTimeout(element, assignment == nil ? 1 : 0.25)
         if AX.bool(element, kAXMinimizedAttribute) {
             return .failure(.init("the window is minimized, and moving it would bring it back onto your screen; capturing it where it is"))
         }
@@ -143,13 +149,21 @@ final class Stage {
         guard AX.settable(element, kAXPositionAttribute) else {
             return .failure(.init("the app doesn't let its window be moved; capturing it where it is"))
         }
-        let original = AX.frame(element) ?? live.bounds
+        let frame = AX.frame(element)
+        if assignment != nil {
+            guard let frame, Self.close(frame, live.bounds), live.layer == 0, assignment?.allows() == true else {
+                return .failure(.init("the window changed before it could be moved"))
+            }
+        }
+        let original = frame ?? live.bounds
         let scale = VirtualLayout.displayScale(scale)
         let plan = VirtualLayout.plan(box: box, scale: scale, menuBar: measuredMenuBar ?? VirtualLayout.assumedMenuBar)
         let appName = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "the app"
-        let stage = Stage(windowID: windowID, element: element, appName: appName, original: original,
+        let stage = Stage(windowID: windowID, element: element, appName: appName, original: original, assignment: assignment,
                           refreshHz: fps > 60 ? 120 : 60, box: box, plan: plan)
-        guard !Task.isCancelled, claim(windowID) else { return .failure(.init("the window is on another display already")) }
+        guard !Task.isCancelled, assignment?.allows() != false, claim(windowID) else {
+            return .failure(.init("the window is on another display already"))
+        }
         do {
             let placed = try await stage.stage(pid: pid)
             return .success((stage, placed))
@@ -157,6 +171,19 @@ final class Stage {
             await stage.release()
             return .failure(error)
         }
+    }
+
+    /// Preserve the original AX element across captures. Looking the number
+    /// up again would allow a replacement window in the same app to inherit it.
+    func target(for key: WindowBinding) -> KeptWindow.Target? {
+        guard assignment?.allows() == true, !released, let display, display.isAlive,
+              key.window == windowID, key.pid == record?.app, Self.staged.contains(windowID) else { return nil }
+        return KeptWindow.Target(key: key, display: display.identity, element: Unchecked(element))
+    }
+
+    func stillOwns(_ displayID: CGDirectDisplayID) -> Bool {
+        !released && assignment?.allows() == true && Self.staged.contains(windowID)
+            && display?.displayID == displayID && display?.isAlive == true && display?.hasRequestedMode == true
     }
 
     private func stage(pid: pid_t) async throws(StageFailure) -> Placed {
@@ -174,7 +201,7 @@ final class Stage {
         lap("placed")
         try await measureMenuBar()
         lap("menu bar measured")
-        guard !Task.isCancelled, !released else { throw StageFailure("capture cancelled") }
+        guard !Task.isCancelled, !released, assignment?.allows() != false else { throw StageFailure("capture cancelled") }
         startWatchingArrangement()
 
         // The way home goes on disk before the window moves, for a run that is killed meanwhile.
@@ -203,6 +230,10 @@ final class Stage {
             self.keepScheduled = false
             guard let kept = self.kept, let now = AX.frame(self.element), self.canMove,
                   self.display?.bounds.contains(kept) == true else { return }
+            if self.assignment != nil, self.display?.bounds.contains(now) != true {
+                self.lost("The App window left its display.")
+                return
+            }
             if Self.close(now, kept) { self.keepTries = 0; return }
             guard self.keepTries < 3 else { return }
             self.keepTries += 1
@@ -245,7 +276,7 @@ final class Stage {
     private func makeDisplay() throws(StageFailure) -> VirtualDisplay {
         var last = ""
         for serial in Self.freeSerials().prefix(4) {
-            guard !Task.isCancelled, !Self.isLocked(), CGPreflightScreenCaptureAccess() else { throw StageFailure("capture cancelled") }
+            guard !Task.isCancelled, assignment?.allows() != false, !Self.isLocked(), CGPreflightScreenCaptureAccess() else { throw StageFailure("capture cancelled") }
             do {
                 let max = VirtualLayout.maxDisplayPixels
                 let made = try VirtualDisplay(name: "weave-screen \(serial)", points: (plan.display.width, plan.display.height),
@@ -270,7 +301,7 @@ final class Stage {
 
     /// A new plan: the display's mode changes in place if its size does, and it is placed again.
     private func apply(_ next: VirtualLayout.Plan) async throws(StageFailure) {
-        guard let display, !released, !Task.isCancelled, display.identity.permitsDesktop else {
+        guard let display, !released, !Task.isCancelled, assignment?.allows() != false, display.identity.permitsDesktop else {
             throw StageFailure("the virtual display is gone")
         }
         let changed = next.display != plan.display || next.scale != plan.scale
@@ -343,12 +374,13 @@ final class Stage {
     /// Recheck on the main actor immediately before each forward write.
     /// Cleanup must still restore a window that was moved before a stop.
     private var canMove: Bool {
-        guard !released, !Task.isCancelled, let record, let display,
+        guard !released, !Task.isCancelled, assignment?.allows() != false, let record, let display,
               display.isAlive, display.hasRequestedMode, display.identity.permitsDesktop,
               CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
-              Windows.live(windowID)?.pid == record.app,
+              let live = Windows.live(windowID), live.pid == record.app,
+              assignment == nil || (live.layer == 0 && live.onScreen),
               VirtualDisplay.windowID(element, pid: record.app) == windowID else { return false }
-        return !Task.isCancelled
+        return !Task.isCancelled && assignment?.allows() != false
     }
 
     /// Measure the minimum on both the first move and later resizes. Give
@@ -423,6 +455,10 @@ final class Stage {
     /// Puts the window back where and as it was.
     private func restoreWindow() {
         guard moved, let record, VirtualDisplay.windowID(element, pid: record.app) == windowID else { return }
+        if assignment != nil {
+            WindowReturn(id: windowID, pid: record.app, original: original, element: element).retry()
+            return
+        }
         let error = AX.move(element, to: original)
         if error != .success, error != .invalidUIElement {
             log("couldn't put \(appName)'s window back at \(original): \(AX.name(error))")
@@ -436,13 +472,16 @@ final class Stage {
     /// Puts the window back, then removes the display once the window server shows the window off
     /// it (at most half a second), so the window goes exactly where it was and not wherever macOS
     /// would put it. Safe to call twice.
-    func release() async {
-        guard !released else { return }
+    @discardableResult
+    func release() async -> Bool {
+        guard !released else { return true }
         released = true
+        assignment?.revoke()
         kept = nil
         frameKeeper?.stop()
         frameKeeper = nil
         stopWatchingArrangement()
+        var restored = true
         if let display, display.isAlive {
             let stageBounds = display.bounds
             let wasMoved = moved
@@ -450,6 +489,9 @@ final class Stage {
             if wasMoved, let record {
                 let window = WindowReturn(id: windowID, pid: record.app, original: original, element: element)
                 _ = await WindowReturn.settle([window], from: stageBounds)
+                if assignment != nil, let live = Windows.live(windowID), live.pid == record.app {
+                    restored = Self.close(live.bounds, original)
+                }
             }
             display.destroy()
         } else if display != nil {
@@ -459,10 +501,16 @@ final class Stage {
         freeSerial()
         if record != nil { Repair.forget(window: windowID) }
         Self.staged.remove(windowID)
+        return restored
     }
 
     private func fallback(_ message: String) async {
         guard !released else { return }
+        if let assignment {
+            assignment.revoke()
+            onLost?("The App window's display is unavailable.")
+            return
+        }
         await release()
         onLost?(message)
     }
@@ -472,6 +520,11 @@ final class Stage {
     /// back where it was, and tell the capture, which goes on where the window is.
     private func lost(_ reason: String) {
         guard !released else { return }
+        if let assignment {
+            assignment.revoke()
+            onLost?(reason)
+            return
+        }
         released = true
         kept = nil
         frameKeeper?.stop()
@@ -582,13 +635,15 @@ private func frameKeeperHeard(_ observer: AXObserver, _ element: AXUIElement, _ 
 // MARK: - Accessibility
 
 enum AX {
-    static func exactWindow(_ id: CGWindowID, pid: pid_t) -> AXUIElement? {
+    static func exactWindow(_ id: CGWindowID, pid: pid_t, whileActive: () -> Bool = { true }) -> AXUIElement? {
+        guard whileActive() else { return nil }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.25)
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
               let candidates = value as? [AXUIElement] else { return nil }
         for candidate in candidates {
+            guard whileActive() else { return nil }
             AXUIElementSetMessagingTimeout(candidate, 0.25)
             if VirtualDisplay.windowID(candidate, pid: pid) == id { return candidate }
         }

@@ -340,6 +340,38 @@ import Testing
         #expect(!access.allows())
     }
 
+    @Test func aPausedSurfaceAnnouncementCanBeRetriedOnlyOnceWhileAuthorized() throws {
+        for revoked in [true, false] {
+            let access = DeliveryPermit()
+            let offered = try Surfaces.start(stats: Stats(), capture: 11, access: access).get()
+            defer { offered.stop() }
+            let pipe = Pipe()
+            let writer = Output(fd: pipe.fileHandleForWriting.fileDescriptor)
+            let sink = Sink(output: writer, id: 11, stats: Stats())
+            offered.announce(to: sink)
+            access.pause()
+            let processed = DispatchSemaphore(value: 0)
+            writer.send(Serve.endFrame(5, code: 0), allowed: { processed.signal(); return true })
+            writer.start()
+            try #require(processed.wait(timeout: .now() + 2) == .success)
+            if revoked { access.revoke() }
+            access.resume()
+            offered.announce(to: sink)
+            offered.announce(to: sink)
+            writer.finish()
+            try pipe.fileHandleForWriting.close()
+            let frames = try Serve.parse(pipe.fileHandleForReading.readToEnd() ?? Data())
+            #expect(frames.map(\.id) == (revoked ? [5] : [5, 11]))
+            if !revoked {
+                let event = try #require(frames.last)
+                #expect(event.kind == Wire.Kind.event.rawValue)
+                let object = try JSONDecoder().decode([String: String].self, from: event.payload)
+                #expect(object["type"] == "surfaces")
+                #expect(object["service"] == offered.service)
+            }
+        }
+    }
+
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))
     func suspensionWhileACallbackIsBlockedRetiresItsWholeMailbox() throws {
         let size = PixelSize(width: 640, height: 480)

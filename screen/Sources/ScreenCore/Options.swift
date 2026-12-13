@@ -16,6 +16,8 @@ public struct CaptureOptions: Equatable, Sendable {
     /// A positive window's owner when selected by the person. Recheck next
     /// to the SCWindow lookup in case WindowServer reused its number.
     public var pid: Int32?
+    /// Only `serve` can borrow a window already on its own display.
+    public var binding: WindowBinding?
     /// kCGNullWindowID is reserved for a desktop this helper makes. A bare zero is invalid.
     public var desktop: Bool { window == 0 && virtualDisplay }
     /// The output box in pixels; a side of 0 is unbounded.
