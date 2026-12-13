@@ -309,7 +309,14 @@ const flows: Record<string, Flow> = {
       const field = role('textbox', 'Text to type on the Mac');
       const backspace = button('Press Backspace on the Mac');
       assert(await backspace.isDisabled());
-      await view.click();
+      const picture = page.locator('[data-slot="screen-canvas"]');
+      const bounds = await picture.boundingBox();
+      assert(bounds);
+      const landscape = bounds.width > bounds.height;
+      await picture.click({ position: {
+        x: bounds.width * (landscape ? 0.75 : 0.5),
+        y: bounds.height * (landscape ? 0.5 : 0.75),
+      } });
       await field.fill('192');
       assert(await backspace.isDisabled());
       await button('Type').click();

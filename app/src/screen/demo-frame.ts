@@ -7,7 +7,38 @@ import type { DecoderFactory } from './player';
 
 type Size = { width: number; height: number };
 
-function picture(windows: ScreenWindow[], typed: string, { width, height }: Size, tiled: boolean) {
+type Layout = { windows: Pick<ScreenWindow, 'app' | 'id'>[]; size: Size; tiled: boolean };
+
+/** Draw and select simulated windows from the same rectangles, including after a rotation. */
+function frames({ windows, size: { width, height }, tiled }: Layout) {
+  const columns = width > height ? windows.length : 1;
+  const rows = columns === 1 ? windows.length : 1;
+  const widths = windows.map((win) => win.app === 'Calculator' ? 376 : 740);
+  const extent = Math.max(400, ...widths) + (windows.length - 1) * 236;
+  return widths.map((wide, index) => {
+    const w = width / columns;
+    const h = (height - 58) / rows;
+    const offset = index - (windows.length - 1) / 2;
+    const scale = tiled ? Math.min((w - 26) / wide, (h - 26) / 538)
+      : Math.min(width / (extent + 115), height / (738 + windows.length * 36));
+    const cx = tiled ? w * (index % columns + 0.5) : width / 2 + offset * 236 * scale;
+    const cy = tiled ? 58 + h * (Math.floor(index / columns) + 0.5) : height / 2 + offset * 36 * scale;
+    return { wide, scale, x: cx - wide / 2 * scale, y: cy - 269 * scale };
+  });
+}
+
+export function demoWindowAt(layout: Layout, point: { x: number; y: number }) {
+  const px = point.x * layout.size.width;
+  const py = point.y * layout.size.height;
+  const placed = frames(layout);
+  for (let i = placed.length - 1; i >= 0; i--) {
+    const { x, y, wide, scale } = placed[i];
+    if (px >= x && py >= y && px < x + wide * scale && py < y + 538 * scale) return layout.windows[i].id;
+  }
+}
+
+function picture(scene: Scene) {
+  const { windows, size: { width, height } } = scene;
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -31,30 +62,17 @@ function picture(windows: ScreenWindow[], typed: string, { width, height }: Size
     pen.fill();
   }
   pen.restore();
-  const extent = Math.max(400, ...windows.map((win) => win.app === 'Calculator' ? 376 : 740)) + (windows.length - 1) * 236;
-  const scale = Math.min(width / (extent + 115), height / (738 + windows.length * 36));
   pen.fillStyle = '#eeefff';
   pen.font = `500 ${Math.max(14, Math.min(28, width / 24, height / 14))}px system-ui`;
   pen.fillText('Simulated desktop', 24, Math.min(45, height * .08));
-  const columns = width > height ? windows.length : 1;
-  const rows = columns === 1 ? windows.length : 1;
+  const placed = frames(scene);
   for (const [index, win] of windows.entries()) {
     const calc = win.app === 'Calculator';
-    const wide = calc ? 376 : 740;
+    const typed = scene.typed[win.id] ?? '';
+    const { wide, scale, x, y } = placed[index];
     pen.save();
-    const offset = index - (windows.length - 1) / 2;
-    if (tiled) {
-      const w = width / columns;
-      const h = (height - 58) / rows;
-      const fit = Math.min((w - 26) / wide, (h - 26) / 538);
-      pen.translate(w * (index % columns + 0.5), 58 + h * (Math.floor(index / columns) + 0.5));
-      pen.scale(fit, fit);
-      pen.translate(-wide / 2, -269);
-    } else {
-      pen.translate(width / 2, height / 2);
-      pen.scale(scale, scale);
-      pen.translate(-wide / 2 + offset * 236, -269 + offset * 36);
-    }
+    pen.translate(x, y);
+    pen.scale(scale, scale);
     pen.shadowColor = '#10102999';
     pen.shadowBlur = 48;
     pen.shadowOffsetY = 15;
@@ -103,7 +121,7 @@ function picture(windows: ScreenWindow[], typed: string, { width, height }: Size
 }
 
 /** This packet stays in the scripted socket. No live connection uses the demo decoder. */
-type Scene = { windows: ScreenWindow[]; typed: string; size: Size; tiled: boolean };
+type Scene = { windows: ScreenWindow[]; typed: Record<number, string>; size: Size; tiled: boolean };
 
 export function demoFrame(scene: Scene, deliver: (data: string | ArrayBuffer) => void) {
   const wire = HOST_PROTOCOL.screenStream;
@@ -123,7 +141,7 @@ export const demoDecoder: DecoderFactory<VideoFrame> = ({ output }) => ({
   },
   decode({ data, timestamp }) {
     const scene: Scene = JSON.parse(new TextDecoder().decode(data));
-    const canvas = picture(scene.windows, scene.typed, scene.size, scene.tiled);
+    const canvas = picture(scene);
     if (!canvas) throw new Error('The simulated desktop needs a drawing context.');
     output(new VideoFrame(canvas, { timestamp }));
   },

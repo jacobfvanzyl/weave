@@ -4,7 +4,7 @@ import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAc
 import { promptBlocks } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
 import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
-import { demoDecoder, demoFrame } from '@/screen/demo-frame';
+import { demoDecoder, demoFrame, demoWindowAt } from '@/screen/demo-frame';
 import { ScreenError } from '@/screen/screens';
 import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
 import { emptyLayout, LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
@@ -487,24 +487,26 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
   let listed: ScreenApplication[] = [];
   let state = 0;
   let desktop: number[] = [];
-  let typed = '';
+  let typed: Record<number, string> = {};
+  let keyboard: number | undefined;
   let controlling = false;
   let tiled = false;
   let size = { width: 1280, height: 800 };
   const fit = (requested: { width: number; height: number }) => {
-    const ratio = Math.min(2, 1600 / Math.max(requested.width, requested.height), Math.sqrt(1_440_000 / (requested.width * requested.height)));
+    const ratio = Math.min(2, 2732 / Math.max(requested.width, requested.height), Math.sqrt(3_145_728 / (requested.width * requested.height)));
     const even = (px: number) => Math.max(160, Math.round(px * ratio / 2) * 2);
     return { width: even(requested.width), height: even(requested.height) };
   };
   const placed = () => socket.onmessage?.({ data: JSON.stringify({ display: { virtual: true, id: 7, ...size, scale: 2, fitted: true } }) });
+  const scene = () => ({ windows: desktop.flatMap((id) => visible().filter((win) => id === win.id)), typed, size, tiled });
   const paint = () => {
     if (typeof VideoFrame !== 'function') return;
-    const windows = desktop.flatMap((id) => visible().filter((win) => id === win.id));
-    demoFrame({ windows, typed, size, tiled }, (data) => socket.onmessage?.({ data }));
+    demoFrame(scene(), (data) => socket.onmessage?.({ data }));
   };
   const report = () => {
     if (controlling) socket.onmessage?.({ data: JSON.stringify({ control: { focused: false } }) });
     controlling = false;
+    keyboard = undefined;
     paint();
     socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop, canOpenApps: true } }) });
     socket.onmessage?.({ data: JSON.stringify({ input: desktop.length ? { available: true } : { available: false, reason: 'Bring a window here to control it.' } }) });
@@ -542,7 +544,6 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
         report();
         socket.onmessage?.({ data: JSON.stringify({ applicationOpened: { id } }) });
       } else if (request.bring && visible().some((window) => window.id === request.bring.window && window.pid === request.bring.pid)) {
-        typed = '';
         tiled = false;
         desktop = [...new Set([...desktop, request.bring.window])];
         report();
@@ -557,23 +558,23 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
         report();
       } else if (request.restore) {
         tiled = false;
-        typed = '';
+        typed = {};
         desktop = [];
         report();
       } else if (request.focus) {
+        keyboard = undefined;
         controlling = Boolean(request.focus.focused && desktop.length);
         if (request.focus.focused) socket.onmessage?.({ data: JSON.stringify({ control: { focused: controlling } }) });
       } else if (controlling && request.pointer?.action === 'down') {
-        const { x, y } = request.pointer;
-        const ready = x > 0.25 && x < 0.75 && y > 0.1 && y < 0.9;
+        keyboard = demoWindowAt(scene(), request.pointer);
+        const ready = keyboard !== undefined;
         socket.onmessage?.({ data: JSON.stringify({ keyboard: { ready } }) });
       } else if (request.keyframe) {
         paint();
-      } else if (controlling && request.key?.code === 'Backspace') {
-        typed = [...typed].slice(0, -1).join('');
-        paint();
-      } else if (controlling && request.text) {
-        typed = [...(typed + request.text.text)].slice(-32).join('');
+      } else if (controlling && keyboard !== undefined && (request.text || request.key?.code === 'Backspace')) {
+        const previous = typed[keyboard] ?? '';
+        typed[keyboard] = request.text ? [...(previous + request.text.text)].slice(-32).join('')
+          : [...previous].slice(0, -1).join('');
         paint();
       }
     },
