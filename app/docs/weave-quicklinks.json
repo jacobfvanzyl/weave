@@ -1,0 +1,47 @@
+[
+  {
+    "name": "Search Weave",
+    "link": "weave://search",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Needs You",
+    "link": "weave://search?q=is%3Awaiting",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Running",
+    "link": "weave://search?q=is%3Arunning",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Unread",
+    "link": "weave://search?q=is%3Aunread",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Pinned",
+    "link": "weave://search?q=is%3Apinned",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Bots",
+    "link": "weave://search?q=type%3Abot",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Terminals",
+    "link": "weave://search?q=type%3Aterminal",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Screens",
+    "link": "weave://search?q=type%3Ascreen",
+    "openWith": "Weave"
+  },
+  {
+    "name": "Weave · Project Links",
+    "link": "weave://search?q=type%3Alink",
+    "openWith": "Weave"
+  }
+]

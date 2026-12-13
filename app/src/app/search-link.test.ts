@@ -1,7 +1,21 @@
 import { describe, expect, it } from 'vitest';
+import quicklinks from '../../docs/weave-quicklinks.json';
+import { parseSearch } from '@/session/work-index';
 import { searchLink, searchRequest } from './search-link';
 
 describe('weave search links', () => {
+  it('opens each Raycast Quicklink as an empty search or a recognized work filter', () => {
+    expect(quicklinks.some(({ link }) => link === 'weave://search')).toBe(true);
+    expect(new Set(quicklinks.map(({ link }) => link)).size).toBe(quicklinks.length);
+    for (const { link, openWith } of quicklinks) {
+      expect(openWith).toBe('Weave');
+      const query = searchRequest(link)?.query;
+      expect(query).toBeDefined();
+      expect(searchLink(query!)).toBe(link);
+      if (query) expect(parseSearch(query)).toEqual({ words: [], selected: [query] });
+    }
+  });
+
   it('uses only the query text, including punctuation, filter words and non-ASCII text', () => {
     const query = 'type:project is:pinned Café + notes & #42/%';
     const link = searchLink('  ' + query + '  ')!;

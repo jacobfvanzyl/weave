@@ -54,7 +54,12 @@ or choose **Unpin search from Home** in the same filter menu.
 
 ### Reopen a search from Raycast or Shortcuts
 
-In **⌘K**, enter a work search, open **Filter results**, then choose **Copy search link**.
+For ready-made searches, download [Weave Quicklinks](../weave-quicklinks.json) and choose
+[Import Quicklinks](https://manual.raycast.com/quicklinks#import-quicklinks) in Raycast.
+The file includes Search Weave, Needs You, Running, Unread, Pinned, Bots, Terminals,
+Screens and Project Links. It contains no Project names or pairing details.
+
+For a custom search, enter it in **⌘K**, open **Filter results**, then choose **Copy search link**.
 Save the link as a Quicklink in Raycast or as an open-URL action in Shortcuts. For instance,
 `weave://search?q=type%3Abot+is%3Awaiting` shows Bots awaiting a decision.
 `weave://search` opens the palette ready for typing.
