@@ -95,6 +95,16 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
     } else if (reconnect) onPick(window, reconnect);
     else if (!window.binding) onPick(window);
   });
+  const empty = listing.kind === 'listed' && !matches.length && !busy.length;
+  const recheck = keep && empty;
+  const emptyMessage = () => {
+    if (terms.length) return 'No windows match that search.';
+    if (keep) return 'No windows available.';
+    if (returning) return 'No managed windows are available. Refresh or return all windows.';
+    if (managed && onApplications) return 'No other visible windows. Open an app to bring its window here.';
+    if (managed) return 'No other visible windows. Open a window on the Mac, then refresh.';
+    return 'No windows available. Open a window on the Mac, then refresh.';
+  };
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className='flex max-h-[min(32rem,calc(var(--app-height)-2rem))] w-[min(29rem,calc(100%-1.25rem))] flex-col gap-3 overflow-hidden sm:max-w-lg' initialFocus={softKeyboard() ? false : input}>
@@ -115,9 +125,11 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
             <Input ref={input} aria-label='Filter windows' className='h-10 rounded-lg pl-8 text-base md:text-sm pointer-coarse:h-11' value={query} autoComplete='off' autoCapitalize='off' placeholder={keep ? 'App, title or Session' : 'App or window title'}
               {...cursor.input} onChange={(event) => { cursor.reset(); setQuery(event.target.value); }} />
           </div>
-          <Button size='icon-lg' variant='ghost' aria-label='Refresh windows' title='Refresh windows' disabled={listing.kind === 'listing'}
-            onClick={() => { cursor.reset(); refresh(); input.current?.focus(); }}>
+          <Button size={recheck ? 'lg' : 'icon-lg'} variant={recheck ? 'outline' : 'ghost'} aria-label='Refresh windows' title='Refresh windows'
+            className='pointer-coarse:h-11 pointer-coarse:min-w-11' disabled={listing.kind === 'listing'}
+            onClick={() => { cursor.reset(); refresh(); if (!softKeyboard()) input.current?.focus(); }}>
             <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.8} />
+            {recheck && 'Refresh'}
           </Button>
         </div>
         <div className='@container/windows min-h-0 overflow-y-auto overscroll-contain'>
@@ -128,9 +140,10 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
               {listing.permission && <ScreenPermissionHelp />}
             </div>
           )}
-          {listing.kind === 'listed' && !matches.length && !busy.length && (
+          {empty && (
             <p role='status' className='px-2 py-5 text-center text-sm text-muted-foreground'>
-              {terms.length ? 'No windows match that search.' : returning ? 'No managed windows are available. Refresh or return all windows.' : managed ? onApplications ? 'No other visible windows. Open an app to bring its window here.' : 'No other visible windows. Open a window on the Mac, then refresh.' : 'No windows available. Open a window on the Mac, then refresh.'}
+              {emptyMessage()}
+              {recheck && <span className='mt-1 block text-xs'>If you just returned a window, refresh when it’s back on the Mac.</span>}
             </p>
           )}
           <ul hidden={!matches.length} role='listbox' aria-label='Windows on the Mac' id={cursor.listId}>

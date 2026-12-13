@@ -675,6 +675,30 @@ describe('a window on a display of its own (WVE-236)', () => {
 });
 
 describe('the windows to pick from', () => {
+  it('keeps the filter through an explicit refresh while a window returns to the Mac', async () => {
+    const user = userEvent.setup();
+    const choose = vi.fn();
+    const safari = { id: 101, pid: 501, title: 'Calendar', app: 'Safari', width: 920, height: 512, scale: 2, onScreen: true };
+    const load = vi.fn().mockResolvedValueOnce([{ ...safari, id: 102, title: 'Mail' }]).mockResolvedValueOnce([safari]);
+    render(<WindowPicker host='mac' load={load} onPick={choose} onClose={vi.fn()}
+      keep={{ hostId: 'mac', session: 'Work', saved: [] }} />);
+    await screen.findByRole('option', { name: /Mail/ });
+    const input = screen.getByRole('combobox');
+    await user.type(input, 'Calendar{Enter}');
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('status')).toHaveTextContent(/back on the Mac/);
+    const refresh = screen.getByRole('button', { name: 'Refresh windows' });
+    expect(refresh).toHaveTextContent('Refresh');
+    await user.click(refresh);
+    await screen.findByRole('option', { name: /Calendar.*Keep here/ });
+    expect(input).toHaveValue('Calendar');
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(choose).not.toHaveBeenCalled();
+    await user.click(input);
+    await user.keyboard('{Enter}');
+    expect(choose).toHaveBeenCalledExactlyOnceWith(safari);
+  });
+
   it('offers local permission help and retries on demand without picking for the person', async () => {
     const user = userEvent.setup();
     const choose = vi.fn();
