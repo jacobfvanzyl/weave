@@ -2229,11 +2229,31 @@ export class HostStore {
     const route = this.#screenRoute(hostId);
     if (!route.stream) throw new ScreenError('unavailable', route.issue);
     const { local, stream } = route;
+    const attach = () => connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}), ...(binding ? { binding } : {}) });
     let ticket: string;
     try {
-      ({ ticket } = await connection.request('screens/attach', { window, ...(window !== 0 && pid ? { pid } : {}), ...(binding ? { binding } : {}) }));
+      ({ ticket } = await attach());
     } catch (error) {
-      throw screenError("Couldn't show the window", error);
+      if (!binding || !failedWith(error, HOST_PROTOCOL.errors.screenPermission)) {
+        throw screenError("Couldn't show the window", error);
+      }
+      // A failed preflight can end an assignment even when macOS reports
+      // both grants again. Check without prompting, then ask once for the
+      // same binding. Only a new selection may ever keep a window again.
+      const access = await connection.request('screens/permissions', {}).catch(() => undefined);
+      if (!access) throw new ScreenError('unavailable', 'Couldn’t check access on the Mac. Try again.');
+      if (!access.screenRecording || !access.accessibility) {
+        const setting = !access.screenRecording ? 'Screen & System Audio Recording' : 'Accessibility';
+        throw new ScreenError('permission', `On the Mac, allow Weave in System Settings → Privacy & Security → ${setting}.`);
+      }
+      try {
+        ({ ticket } = await attach());
+      } catch (retry) {
+        if (failedWith(retry, HOST_PROTOCOL.errors.screenPermission)) {
+          throw new ScreenError('unavailable', 'The Mac couldn’t verify access to this window. Make sure it’s unlocked and try again.');
+        }
+        throw screenError("Couldn't show the window", retry);
+      }
     }
     // This Mac's own Host hands its windows' surfaces to the core's layers (WVE-236, the local path).
     const layers = local && connection.supports(HOST_PROTOCOL.features.screensSurfaces) ? this.#routes.screenLayers : undefined;

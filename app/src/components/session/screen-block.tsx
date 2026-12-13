@@ -221,7 +221,9 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const over = (() => {
     switch (state.kind) {
       case 'unsupported': return <ScreenNotice title='Video decoding unavailable' desktop={desktop}>This device needs a web view with H.264 or HEVC decoding.</ScreenNotice>;
-      case 'permission': return <ScreenNotice title='Allow Screen Recording' desktop={desktop} actions={again}>{state.message}<ScreenPermissionHelp /></ScreenNotice>;
+      case 'permission': return <ScreenNotice title={source.binding ? 'Check Mac permissions' : 'Allow Screen Recording'} desktop={desktop} actions={again}>
+        {state.message}<ScreenPermissionHelp />
+      </ScreenNotice>;
       case 'closed': return source.binding ? (
         <ScreenNotice title='Window no longer assigned' actions={choose}>
           This Mac stopped keeping the window for this Session. Choose an open window to continue.

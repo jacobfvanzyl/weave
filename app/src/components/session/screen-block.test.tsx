@@ -78,6 +78,13 @@ describe('App Blocks', () => {
     return user;
   }
 
+  it('does not send someone missing Accessibility to the Screen Recording setting', async () => {
+    await pick({ attachScreen: async () => { throw new ScreenError('permission', 'Allow Accessibility on the Mac.'); } });
+    expect(await screen.findByText('Check Mac permissions')).toBeInTheDocument();
+    expect(screen.getByText(/Allow Accessibility/)).toBeInTheDocument();
+    expect(screen.queryByText('Allow Screen Recording')).not.toBeInTheDocument();
+  });
+
   it('reconnects an unassigned window in the existing slot only after a new selection', async () => {
     const attachScreen = vi.fn(async () => { throw new ScreenError('unknownWindow', 'The helper restarted.'); });
     const selected = vi.fn();

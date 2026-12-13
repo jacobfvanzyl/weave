@@ -129,7 +129,9 @@ own (WVE-206).
   layout or reconnect never issues that request on its own. `app-window-views.ts`
   remembers a choice for one exact assignment in this app only. Closing or replacing
   that Block releases it on the Host. A disconnect only stops this viewer. Control
-  always starts off.
+  always starts off. After a permission error opening an assigned window, read access
+  without prompting. If both grants are present, retry attachment once with the original
+  binding. When the assignment is gone, offer a new selection.
 - Everything the person does to a layout is a command (`src/app/commands.ts`): keys, the Mac's
   menu bar, a Block's menu and the palette run the same ones. Add to the table there, and handle
   it with `useCommand` in the component that can do it. Palette aliases are for an explicit

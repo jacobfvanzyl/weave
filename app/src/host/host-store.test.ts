@@ -131,15 +131,16 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
   return { socket, asked, askedDispatcher, params, connects, notify, close, closeApi, state, dispatcher };
 }
 
-const screenHost = () => scriptedHost(() => [], {
+const screenHost = (answers: Answers = {}) => scriptedHost(() => [], {
   'host/hello': () => ({ result: {
     protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
-    features: [HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDesktop],
+    features: [HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDesktop, HOST_PROTOCOL.features.screensAppWindows],
     acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' },
   } }),
   'screens/permissions': () => ({ result: { screenRecording: true, accessibility: false } }),
   'screens/list': () => ({ result: { windows: [] } }),
   'screens/attach': () => ({ result: { ticket: 'local' } }),
+  ...answers,
 });
 
 const settle = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -205,6 +206,43 @@ describe('HostStore', () => {
       expect(host.asked.filter((method) => method.startsWith('screens/'))).toEqual(['screens/permissions']);
     } finally { store.stop(); }
   });
+
+  it.each(['released', 'retained', 'denied again', 'no recording', 'no accessibility'] as const)(
+    'rechecks access after an App attach refusal without choosing another window (%s)', async (condition) => {
+      const denied = { error: { code: HOST_PROTOCOL.errors.screenPermission, message: 'Allow recording.' } };
+      const permission = { screenRecording: condition !== 'no recording', accessibility: condition !== 'no accessibility' };
+      let requests = 0;
+      const host = screenHost({
+        'screens/permissions': () => ({ result: permission }),
+        'screens/attach': () => {
+          if (++requests === 1 || condition === 'denied again') return denied;
+          if (condition === 'released') return { error: { code: HOST_PROTOCOL.errors.unknownWindow, message: 'Gone.' } };
+          return { result: { ticket: 'existing' } };
+        },
+      });
+      const store = storeFor(host.socket, { routes: {
+        ...webRoutes(host.socket),
+        local: { find: async () => HOST, connector: host.socket('local', 'local') },
+        screenStream: async () => 'ws://local.invalid',
+      } });
+      const choice = { window: 30, pid: 80, binding: 'a'.repeat(32) };
+      try {
+        await store.start();
+        await settle();
+        const attached = store.actions.attachScreen!(HOST, choice.window, choice.pid, choice.binding);
+        if (condition === 'retained') await expect(attached).resolves.toMatchObject({ ticket: 'existing' });
+        else if (condition === 'released') await expect(attached).rejects.toMatchObject({ kind: 'unknownWindow' });
+        else if (condition === 'denied again') await expect(attached).rejects.toMatchObject({ kind: 'unavailable' });
+        else await expect(attached).rejects.toMatchObject({
+          kind: 'permission', message: condition === 'no recording' ? expect.stringMatching(/recording/i) : expect.stringMatching(/Accessibility/),
+        });
+        expect(host.params['screens/permissions']).toEqual([{}]);
+        expect(host.params['screens/attach']).toEqual(permission.screenRecording && permission.accessibility ? [choice, choice] : [choice]);
+        expect(host.asked).not.toContain('screens/keepWindow');
+        expect(host.asked).not.toContain('screens/list');
+      } finally { store.stop(); }
+    },
+  );
 
   it('still reaches this Mac’s local stream when its Dispatcher cannot carry one', async () => {
     const host = screenHost();
