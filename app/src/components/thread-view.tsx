@@ -3,6 +3,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, InformationCircleIcon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon, SparklesIcon, StopIcon, UserMultiple02Icon } from '@hugeicons/core-free-icons';
 import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, OpenThread, ThreadSummary } from '@/app/app-controller';
 import { useCommand } from '@/app/commands';
+import { useBlockCommand } from '@/app/block-commands';
 import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
 import { ChangesSheet } from '@/chat/edit-view';
 import { threadLink } from '@/app/work-actions';
@@ -341,8 +342,8 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
     setOutlining(false);
     setLinkResult(undefined);
   }, [thread.key]);
-  useCommand('thread.outline', () => setOutlining(true), focused && !thread.loading && entries.some((entry) => entry.kind === 'message'));
-  useCommand('thread.changes', () => setReviewing(true), focused && canReview);
+  useBlockCommand('thread.outline', () => setOutlining(true), focused, !thread.loading && entries.some((entry) => entry.kind === 'message'));
+  useBlockCommand('thread.changes', () => setReviewing(true), focused, canReview);
   useCommand('thread.copyLink', () => void copyLink(), focused && !!summary);
   useThreadAsks(thread.key, (what) => {
     if (what === 'status') setStatusShown(true);

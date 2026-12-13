@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { FileEditIcon, LeftToRightListNumberIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
+import { MoreHorizontalIcon } from '@hugeicons/core-free-icons';
 import { type CommandId, keysLabel, onCommand, runCommand, tabDigits, useCommandsOn } from '@/app/commands';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -31,40 +31,19 @@ export function tabIndexFor(key: string, at: number, length: number) {
 }
 
 const groups: CommandId[][] = [
-  ['thread.pin', 'thread.unpin', 'thread.copyLink', 'composer.focus'],
-  ['block.splitRight', 'block.splitDown', 'block.zoom', 'tab.balance'],
+  ['tab.balance'],
   ['work.waiting', 'history.back', 'history.forward', 'home.open', 'palette.open', 'settings.open'],
 ];
 
-/** Immediate actions for the focused Block, including a route to controls when the sidebar is hidden. */
+/** Tab and navigation commands that stay available with the sidebar hidden. */
 export function SessionTools() {
   const commands = useCommandsOn();
-  const active = (id: CommandId) => commands.some((command) => command.id === id);
   const menus = groups.map((group) => group.flatMap((id) => commands.find((command) => command.id === id) ?? [])).filter((items) => items.length);
   return (
     <div className='ml-auto flex shrink-0 items-center gap-1 text-muted-foreground'>
-      {active('thread.changes') && (
-        <Button variant='ghost' aria-label='Review thread changes' title='Review thread changes' className='gap-1.5 rounded-lg text-foreground'
-          onClick={() => runCommand('thread.changes')}>
-          <HugeiconsIcon icon={FileEditIcon} strokeWidth={1.75} className='size-4' />
-          <span className='hidden lg:inline'>Changes</span>
-        </Button>
-      )}
-      {active('thread.outline') && (
-        <Button size='icon' variant='ghost' aria-label='Thread outline' title={`Thread outline (${keysLabel('Mod+Shift+O')})`} className='rounded-lg'
-          onClick={() => runCommand('thread.outline')}>
-          <HugeiconsIcon icon={LeftToRightListNumberIcon} strokeWidth={1.8} className='size-4' />
-        </Button>
-      )}
-      {active('thread.find') && (
-        <Button size='icon' variant='ghost' aria-label='Find in Block' title={`Find (${keysLabel('Mod+F')})`} className='rounded-lg'
-          onClick={() => runCommand('thread.find')}>
-          <HugeiconsIcon icon={Search01Icon} strokeWidth={1.8} className='size-4' />
-        </Button>
-      )}
       {menus.length > 0 && (
         <DropdownMenu>
-          <DropdownMenuTrigger render={<Button size='icon' variant='ghost' aria-label='Session menu' title='Session menu' className='rounded-lg' />}>
+          <DropdownMenuTrigger render={<Button size='icon' variant='ghost' aria-label='Session menu' title='Session menu' className='rounded-full pointer-coarse:size-11' />}>
             <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} className='size-4' />
           </DropdownMenuTrigger>
           <DropdownMenuContent portalLabel='Session actions' align='end' className='min-w-56'>

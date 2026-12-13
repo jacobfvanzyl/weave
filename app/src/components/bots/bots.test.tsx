@@ -124,6 +124,13 @@ describe("a Bot's Session", () => {
     const block = await within(view).findByRole('group', { name: 'Block, Morning sweep of the issue tracker' });
     expect(within(block).queryByRole('button', { name: /^Close/ })).not.toBeInTheDocument();
     expect(within(block).queryByRole('button', { name: /^Float/ })).not.toBeInTheDocument();
+    const rail = block.querySelector('[data-slot="block-rail"]') as HTMLElement;
+    expect(rail).not.toHaveClass('cursor-grab');
+    expect(within(rail).getByRole('button', { name: 'Find in Block' })).toBeVisible();
+    await user.click(within(rail).getByRole('button', { name: /tracker actions$/ }));
+    expect(screen.getByRole('menuitem', { name: 'Thread status' })).toBeVisible();
+    expect(screen.queryByRole('menuitem', { name: /Delete thread|Pin to Home/ })).toBeNull();
+    await user.keyboard('{Escape}');
     // No New Block in its title row, as in any Session's: its Block's splits open it, and it
     // offers terminals, and no thread.
     expect(within(view).queryByRole('button', { name: /^New Block/ })).not.toBeInTheDocument();

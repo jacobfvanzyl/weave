@@ -1,11 +1,12 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { runCommand } from '@/app/commands';
+import { BlockCommands, useBlockCommands } from '@/app/block-commands';
 import { Ghostty, screenText, type TerminalCore } from './core';
 import { findInTerminal } from './find';
-import { askTerminalFind, useTerminalFind } from './terminal-find';
+import { useTerminalFind } from './terminal-find';
 import { TerminalView } from './view';
 
 const wasm = resolve(process.cwd(), 'src/terminal/web/generated/weave-terminal.wasm');
@@ -73,8 +74,13 @@ describe.skipIf(!existsSync(wasm))('Find in a terminal replica', () => {
   });
 });
 
-function Search({ id, view, focused }: { id: string; view: TerminalView; focused: boolean }) {
-  return useTerminalFind(id, view, focused);
+function Search({ view, focused }: { view?: TerminalView; focused: boolean }) {
+  return useTerminalFind(view, focused);
+}
+
+function Rail() {
+  const find = useBlockCommands()['thread.find'];
+  return find && <button onClick={find}>Find</button>;
 }
 
 describe.skipIf(!existsSync(wasm))('the terminal Find bar', () => {
@@ -95,7 +101,7 @@ describe.skipIf(!existsSync(wasm))('the terminal Find bar', () => {
 
   it('navigates, refreshes after output, returns the keyboard and sends no bytes or resize to the program', async () => {
     const { view, input, fit, field } = await setup();
-    render(<Search id="left" view={view} focused />);
+    render(<Search view={view} focused />);
     view.focus();
     act(() => { expect(runCommand('thread.find')).toBe(true); });
     const search = screen.getByRole('textbox', { name: 'Find in terminal' });
@@ -121,13 +127,22 @@ describe.skipIf(!existsSync(wasm))('the terminal Find bar', () => {
     expect(view.text().at(-1)).toBe('extra result');
   });
 
-  it('keeps the command scoped to a focused Block and the menu scoped to its own terminal', async () => {
-    const { view } = await setup();
-    render(<Search id="right" view={view} focused={false} />);
-    expect(runCommand('thread.find')).toBe(false);
-    act(() => askTerminalFind('left'));
-    expect(screen.queryByRole('search')).not.toBeInTheDocument();
-    act(() => askTerminalFind('right'));
-    expect(screen.getByRole('search', { name: 'Find in terminal' })).toBeInTheDocument();
+  it('offers Find once each terminal is ready and keeps its rail independent of keyboard focus', async () => {
+    const left = await setup();
+    const right = await setup();
+    const pair = (ready: boolean) => <>
+      <section aria-label="left"><BlockCommands><Rail /><Search view={left.view} focused /></BlockCommands></section>
+      <section aria-label="right"><BlockCommands><Rail /><Search view={ready ? right.view : undefined} focused={false} /></BlockCommands></section>
+    </>;
+    const { rerender } = render(pair(false));
+    const first = within(screen.getByRole('region', { name: 'left' }));
+    const second = within(screen.getByRole('region', { name: 'right' }));
+    expect(second.queryByRole('button', { name: 'Find' })).toBeNull();
+    rerender(pair(true));
+    fireEvent.click(second.getByRole('button', { name: 'Find' }));
+    expect(second.getByRole('search', { name: 'Find in terminal' })).toBeInTheDocument();
+    expect(first.queryByRole('search')).toBeNull();
+    act(() => { expect(runCommand('thread.find')).toBe(true); });
+    expect(first.getByRole('textbox', { name: 'Find in terminal' })).toHaveFocus();
   });
 });

@@ -329,7 +329,7 @@ export function ChatPane({
   );
   const composer = useRef<ComposerHandle>(null);
   const insertText = useCallback((text: string) => composer.current?.insertText(text), []);
-  const find = useThreadFind(rows, focused && !loading, findRequest);
+  const find = useThreadFind(rows, focused, findRequest, loading);
   const requests = useRequestTargets(loading ? undefined : model);
   // Which work logs are open is this pane's to keep while the thread is on screen, and no more:
   // each folds again when the thread is shown again.

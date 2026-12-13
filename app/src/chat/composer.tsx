@@ -7,7 +7,8 @@ import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
 import { composerDrafts, discardComposerDraft, submitComposerDraft, watchComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
 import { softKeyboard } from '@/app/use-soft-keyboard';
-import { keysLabel, useCommand } from '@/app/commands';
+import { useBlockCommand } from '@/app/block-commands';
+import { keysLabel } from '@/app/commands';
 import type { ComposerFiles } from './composer-paths';
 import { useComposerSuggestions } from './composer-suggestions';
 import { addUnsentFiles, AttachmentPicker, ComposerAttachments, useComposerAttachments } from './composer-attachments';
@@ -374,7 +375,7 @@ export function Composer({
   const draftRef = useRef(draft);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   // The Mac's Focus Composer (⌘L).
-  useCommand('composer.focus', () => textareaRef.current?.focus(), focused);
+  useBlockCommand('composer.focus', () => textareaRef.current?.focus(), focused);
   const running = model.turn.status === 'running';
   const text = draft.text;
   useLayoutEffect(() => {

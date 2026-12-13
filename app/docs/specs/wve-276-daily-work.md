@@ -115,10 +115,19 @@ prompt automatically.
 
 ## Work in a Session
 
-Use the tab bar's **+**, a split action or **⌘O** to choose a Block. A Session remembers
-its layout on the Host. A phone presents one Block at a time. Choose another Block in the
-strip or use search to reveal it directly. With a hardware keyboard, a jump to a thread
-moves typing to its composer. You can leave an unsent draft in another Block.
+Use the **+** next to the tab pills, a split action or **⌘O** to choose a Block. A Session
+remembers its layout on the Host. Every Block keeps its own header. On a Mac or iPad,
+the controls at the right split, float, zoom or close that Block. Use **More** for any
+controls that don’t fit. A floating Block offers **Dock** and **Minimize**.
+
+A thread’s **Changes**, **Thread outline** and **Find** apply to that conversation, even
+when you were typing in a different Block. Use **More** to pin the thread to Home, copy
+its link, check its status or focus its composer. **Find** in a terminal searches that
+terminal’s screen and scrollback.
+
+A phone presents one Block at a time. Tap another name in the Block header or use search
+to reveal it directly. With a hardware keyboard, a jump to a thread moves typing to its
+composer. You can leave an unsent draft in another Block.
 
 | Action | Hardware keyboard |
 | --- | --- |

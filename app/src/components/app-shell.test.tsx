@@ -594,10 +594,13 @@ describe('a Session someone arranged', () => {
         expect(within(session).getByRole('button', { name: label })).toBeInTheDocument();
       }
     }
-    // Under the pointer an icon says what it does, without the Block's name.
-    const hints = within(within(session).getByRole('group', { name: 'Block, Bring Alpha back' }).querySelector('[data-slot="block-rail"]') as HTMLElement)
-      .getAllByRole('button').map((button) => button.title);
-    expect(hints).toEqual(['Split Right', 'Split Down', 'Float', 'Zoom', 'More', 'Close']);
+    // A thread's extra tools never displace the common trailing controls.
+    for (const name of ['Bring Alpha back', 'cargo test -p weave-tui']) {
+      const rail = within(session).getByRole('group', { name: `Block, ${name}` }).querySelector('[data-slot="block-rail"]') as HTMLElement;
+      expect(rail.lastElementChild).toHaveAttribute('data-slot', 'block-actions');
+      expect(within(rail.lastElementChild as HTMLElement).getAllByRole('button').map((button) => button.title))
+        .toEqual(['Split Right', 'Split Down', 'Float', 'Zoom', 'More', 'Close']);
+    }
     await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
     await pick(user, 'From this directory', /Nightly dependency check/);
     const nightly = await within(session).findByRole('group', { name: 'Block, Nightly dependency check' });
@@ -678,24 +681,36 @@ describe('a Session someone arranged', () => {
     expect(await within(session).findByRole('group', { name: 'Block, Alpha, again' })).toBeInTheDocument();
     expect(within(session).queryByRole('textbox', { name: 'Block name' })).not.toBeInTheDocument();
 
-    // Its menu has no rename, and a terminal's name isn't anyone's to give.
+    // The menu also reaches rename with a keyboard or touch. A terminal's name follows its contents.
     await user.click(within(session).getByRole('button', { name: 'Alpha, again actions' }));
     expect(await screen.findByRole('menuitem', { name: 'Thread status' })).toBeInTheDocument();
-    expect(screen.queryByRole('menuitem', { name: /Rename/u })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Rename Block…' }));
+    expect(within(alpha).getByRole('textbox', { name: 'Block name' })).toHaveFocus();
     await user.keyboard('{Escape}');
     await user.dblClick(title(within(session).getByRole('group', { name: 'Block, cargo test -p weave-tui' })));
     expect(within(session).queryByRole('textbox', { name: 'Block name' })).not.toBeInTheDocument();
   });
 
-  it('keeps the names in a split visible and reveals their controls on hover and focus', () => {
+  it('keeps the controls visible on docked, floating and zoomed Blocks', async () => {
+    const user = userEvent.setup();
     const session = open();
-    const alpha = within(session).getByRole('group', { name: 'Block, Bring Alpha back' });
-    const rail = alpha.querySelector('[data-slot="block-rail"]') as HTMLElement;
-    expect(rail).not.toHaveClass('opacity-0');
-    expect(rail.querySelector('[data-slot="block-title"]')).toHaveTextContent('Bring Alpha back');
-    expect(rail.querySelector('[data-slot="block-actions"]')).toHaveClass('opacity-0', 'group-hover/rail:opacity-100', 'group-focus-within/rail:opacity-100');
-    expect(rail).toHaveClass('cursor-grab');
-    expect(within(alpha).queryByRole('button', { name: 'Bring Alpha back controls' })).not.toBeInTheDocument();
+    for (const group of within(session).getAllByRole('group', { name: /^(Block|Floating), / })) {
+      const rail = group.querySelector('[data-slot="block-rail"]') as HTMLElement;
+      expect(rail).toHaveClass('cursor-grab');
+      expect(rail).not.toHaveClass('opacity-0');
+      expect(rail.querySelector('[data-slot="block-actions"]')).not.toHaveClass('opacity-0');
+      expect(within(rail).getByRole('button', { name: /^Close / })).toBeVisible();
+    }
+    await user.click(within(session).getByRole('button', { name: 'Maximize Steer handling in the TUI' }));
+    const floating = await within(session).findByRole('group', { name: 'Floating, Steer handling in the TUI' });
+    expect(within(floating).getByRole('button', { name: 'Find in Block' })).toBeVisible();
+    await user.click(within(floating).getByRole('button', { name: 'Zoom Steer handling in the TUI' }));
+    const zoomed = within(session).getByRole('group', { name: 'Block, Steer handling in the TUI' });
+    const controls = zoomed.querySelector('[data-slot="block-actions"]') as HTMLElement;
+    expect(within(controls).getAllByRole('button').map((button) => button.title)).toEqual(['Dock', 'Minimize', 'Unzoom', 'More', 'Close']);
+    await user.click(within(controls).getByRole('button', { name: 'Minimize Steer handling in the TUI' }));
+    expect(within(session).getByRole('button', { name: 'Maximize Steer handling in the TUI' })).toBeVisible();
+    expect(within(session).getByRole('group', { name: 'Block, Bring Alpha back' })).toBeVisible();
   });
 
   describe('on a touch screen', () => {
@@ -710,32 +725,18 @@ describe('a Session someone arranged', () => {
     });
     afterEach(() => { window.matchMedia = matchMedia; });
 
-    it('shows a Block’s controls once its strip is tapped, and puts them away again', async () => {
+    it('keeps every rail available without tapping a strip, including after focus moves', async () => {
       const user = userEvent.setup();
       const session = open();
       const alpha = within(session).getByRole('group', { name: 'Block, Bring Alpha back' });
-      const strip = within(alpha).getByRole('button', { name: 'Bring Alpha back controls' });
-      expect(strip).toHaveAttribute('aria-expanded', 'false');
-      expect(within(alpha).queryByRole('button', { name: 'Close Bring Alpha back' })).not.toBeInTheDocument();
-      expect(alpha.querySelector('[data-slot="block-title"]')).not.toBeInTheDocument();
-
-      // Tapped, its row has the name's pill and the icons'.
-      await user.click(strip);
-      expect(strip).toHaveAttribute('aria-expanded', 'true');
-      expect(within(alpha).getByRole('button', { name: 'Close Bring Alpha back' })).toBeInTheDocument();
+      expect(within(alpha).queryByRole('button', { name: 'Bring Alpha back controls' })).toBeNull();
       expect(alpha.querySelector('[data-slot="block-title"]')).toHaveTextContent('Bring Alpha back');
-      // A press in the Block leaves them; one outside it puts them away.
-      fireEvent.pointerDown(within(alpha).getByRole('textbox', { name: 'Message agent' }));
-      expect(within(alpha).getByRole('button', { name: 'Close Bring Alpha back' })).toBeInTheDocument();
+      const split = within(alpha).getByRole('button', { name: 'Split Bring Alpha back right' });
+      expect(split).toBeVisible();
       fireEvent.pointerDown(within(session).getByRole('group', { name: 'Block, Update the Host protocol spec' }));
-      await waitFor(() => expect(within(alpha).queryByRole('button', { name: 'Close Bring Alpha back' })).not.toBeInTheDocument());
-      expect(strip).toHaveAttribute('aria-expanded', 'false');
-
-      // Tapping the strip again puts them away too.
-      await user.click(strip);
-      expect(within(alpha).getByRole('button', { name: 'Split Bring Alpha back right' })).toBeInTheDocument();
-      await user.click(strip);
-      expect(within(alpha).queryByRole('button', { name: 'Split Bring Alpha back right' })).not.toBeInTheDocument();
+      expect(split).toBeVisible();
+      await user.click(split);
+      expect(await newBlock()).toBeInTheDocument();
     });
   });
 

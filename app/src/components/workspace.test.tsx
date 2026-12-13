@@ -24,6 +24,7 @@ afterEach(() => {
   localStorage.clear();
   applyAppearance(appearance());
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe('finding work', () => {
@@ -177,6 +178,106 @@ describe('finding work', () => {
 });
 
 describe('focused tools and keyboard navigation', () => {
+  it('runs the owning thread’s tools without waiting for pointer or keyboard focus to change', async () => {
+    const user = userEvent.setup();
+    render(<Workspace scenario='desk' />);
+    const left = screen.getByRole('group', { name: /Block, Keep closed threads/ });
+    const right = screen.getByRole('group', { name: /Block, Keep focus/ });
+    const tools = (block: HTMLElement) => within(block.querySelector('[data-slot="block-rail"]') as HTMLElement);
+    const composer = (block: HTMLElement) => within(block).getByRole('textbox', { name: 'Message agent' });
+    const header = within(document.querySelector('[data-slot="thread-header"]') as HTMLElement);
+    expect(header.queryByRole('button', { name: /Find in Block|Thread outline|Review thread changes/ })).toBeNull();
+    expect(tools(right).queryByRole('button', { name: 'Review thread changes' })).toBeNull();
+    await user.type(composer(right), 'Keep this draft');
+    expect(commandOn('thread.changes')).toBe(false);
+    // A programmatic click, like an assistive activation, has no preceding pointerdown.
+    fireEvent.click(tools(left).getByRole('button', { name: 'Review thread changes' }));
+    expect(screen.getByRole('dialog', { name: /Thread changes/ })).toHaveTextContent('src/recent.ts');
+    await user.keyboard('{Escape}');
+    act(() => composer(left).focus());
+    fireEvent.click(tools(right).getByRole('button', { name: 'Thread outline' }));
+    expect(screen.getByRole('option')).toHaveTextContent('Check how tab switching works');
+    await user.keyboard('{Escape}');
+    act(() => composer(left).focus());
+    fireEvent.click(tools(right).getByRole('button', { name: 'Find in Block' }));
+    expect(within(right).getByRole('textbox', { name: 'Find in thread' })).toHaveFocus();
+    expect(within(left).queryByRole('search')).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(tools(right).getByRole('button', { name: /switch actions$/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Focus the Composer' }));
+    expect(composer(right)).toHaveFocus();
+    expect(composer(right)).toHaveValue('Keep this draft');
+    await user.click(header.getByRole('button', { name: 'Session menu' }));
+    const menu = screen.getByRole('menu');
+    expect(menu).toHaveTextContent('Balance Splits');
+    expect(menu).not.toHaveTextContent(/Thread|Composer|Split Right|Split Down|Zoom/);
+  });
+
+  it('moves overflow into the same Block menu at narrow widths and keeps both splits together', async () => {
+    // happy-dom has no layout. Report the dimensions of just this rail and its More button.
+    const observers = new Map<Element, () => void>();
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(readonly measure: () => void) {}
+      observe(element: Element) { observers.set(element, this.measure); }
+      unobserve(element: Element) { observers.delete(element); }
+      disconnect() {}
+    });
+    const user = userEvent.setup();
+    render(<Workspace scenario='desk' />);
+    const left = screen.getByRole('group', { name: /Block, Keep closed threads/ });
+    const row = left.querySelector('[data-slot="block-rail"]') as HTMLElement;
+    const more = within(row).getByRole('button', { name: /Recent actions$/ });
+    const resize = (width: number, button: number) => {
+      Object.defineProperty(row, 'clientWidth', { configurable: true, value: width });
+      Object.defineProperty(more, 'offsetWidth', { configurable: true, value: button });
+      act(() => observers.get(row)!());
+    };
+    const buttons = () => within(row).getAllByRole('button').map((button) => button.title);
+    act(() => within(row).getByRole('button', { name: 'Find in Block' }).focus());
+    resize(320, 40);
+    expect(buttons()).toEqual(['Split Right', 'Split Down', 'More', 'Close']);
+    expect(more).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('menuitem', { name: 'Float' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Review changes…' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Thread outline…' }));
+    expect(screen.getByRole('combobox', { name: 'Search prompts' })).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: 'Find in thread…' }));
+    const search = within(left).getByRole('textbox', { name: 'Find in thread' });
+    expect(search).toHaveFocus();
+    await user.type(search, 'closed');
+    await user.click(more);
+    await user.click(screen.getByRole('menuitem', { name: 'Find in thread…' }));
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue('closed');
+    expect(search).toHaveSelection('closed');
+    await user.keyboard('{Escape}');
+    resize(100, 28);
+    expect(buttons()).toEqual(['More']);
+    await user.click(more);
+    expect(screen.getByRole('menuitem', { name: 'Close' })).toBeInTheDocument();
+    await user.click(screen.getByRole('menuitem', { name: 'Split Right' }));
+    expect(await screen.findByRole('menu', { name: 'New Block' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    resize(600, 28);
+    expect(buttons().slice(-6)).toEqual(['Split Right', 'Split Down', 'Float', 'Zoom', 'More', 'Close']);
+    expect(within(row).getByRole('button', { name: 'Review thread changes' })).toBeVisible();
+  });
+
+  it('aligns the shared controls on a Screen and its neighboring thread', () => {
+    render(<Workspace scenario='desktop' />);
+    const desktop = screen.getByRole('group', { name: 'Block, Virtual Desktop' });
+    const thread = screen.getByRole('textbox', { name: 'Message agent' }).closest('[data-slot="docked-block"]')!;
+    for (const block of [desktop, thread]) {
+      const actions = block.querySelector('[data-slot="block-rail"]')!.lastElementChild as HTMLElement;
+      expect(within(actions).getAllByRole('button').map((button) => button.title))
+        .toEqual(['Split Right', 'Split Down', 'Float', 'Zoom', 'More', 'Close']);
+    }
+    expect(within(desktop).queryByRole('button', { name: /Find in Block|Thread outline|Review thread changes/ })).toBeNull();
+  });
+
   it('moves the keyboard with a Block command and sends only to the highlighted thread', async () => {
     const user = userEvent.setup();
     const sent = vi.fn();
@@ -262,8 +363,7 @@ describe('focused tools and keyboard navigation', () => {
     const user = userEvent.setup();
     const copy = vi.spyOn(platform(), 'writeClipboard').mockRejectedValueOnce(new Error('no access')).mockResolvedValue();
     render(<Workspace scenario='review' />);
-    await user.click(screen.getByRole('button', { name: /Recent actions/ }));
-    await user.click(screen.getByRole('menuitem', { name: 'Thread outline…' }));
+    await user.click(screen.getByRole('button', { name: 'Thread outline' }));
     const button = screen.getByRole('button', { name: 'Copy messages' });
     await user.click(button);
     expect(await screen.findByText(/Couldn’t copy/)).toBeInTheDocument();
@@ -300,14 +400,41 @@ describe('focused tools and keyboard navigation', () => {
     expect(composer).toHaveValue('Is this covered?');
   });
 
-  it('uses a single row on a phone with one Block and keeps its actions in reach', async () => {
+  it('keeps the phone’s only Block in its own rail below the pill tab', async () => {
     document.documentElement.dataset.deviceIdiom = 'phone';
     const user = userEvent.setup();
     render(<Workspace scenario='review' />);
     expect(screen.queryByRole('tablist', { name: 'Blocks in this tab' })).not.toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /Recent actions/ }));
-    await user.click(screen.getByRole('menuitem', { name: 'Review changes…' }));
+    expect(document.querySelector('[data-slot="tab-picker"]')).toHaveClass('rounded-full');
+    const rail = document.querySelector('[data-slot="block-rail"]') as HTMLElement;
+    expect(rail.closest('header')).toBeNull();
+    expect(within(rail).getByRole('button', { name: /Recent actions/ })).toBeVisible();
+    expect(within(rail).getByRole('button', { name: 'Close Keep closed threads out of Recent' })).toBeVisible();
+    await user.click(within(rail).getByRole('button', { name: 'Review thread changes' }));
     expect(await screen.findByRole('dialog', { name: /Thread changes/ })).toBeInTheDocument();
+  });
+
+  it('replaces phone tools and the link target as arrow keys switch Blocks', async () => {
+    document.documentElement.dataset.deviceIdiom = 'phone';
+    const user = userEvent.setup();
+    const copy = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
+    render(<Workspace scenario='desk' />);
+    const picker = within(screen.getByRole('tablist', { name: 'Blocks in this tab' }));
+    const first = picker.getByRole('tab', { name: /Keep closed threads/ });
+    const second = picker.getByRole('tab', { name: /Keep focus/ });
+    act(() => first.focus());
+    expect(screen.getByRole('button', { name: 'Review thread changes' })).toBeVisible();
+    await user.keyboard('{ArrowRight}');
+    expect(second).toHaveFocus();
+    expect(second).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('button', { name: 'Review thread changes' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: /switch actions$/ }));
+    await user.click(screen.getByRole('menuitem', { name: 'Copy thread link' }));
+    expect(copy).toHaveBeenCalledWith('weave://thread/host-mac/focus');
+    act(() => second.focus());
+    await user.keyboard('{ArrowLeft}');
+    expect(first).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Review thread changes' })).toBeVisible();
   });
 
   it('moves between tabs with arrows and the numbered commands and balances the current layout', async () => {
@@ -315,6 +442,9 @@ describe('focused tools and keyboard navigation', () => {
     render(<Workspace scenario='session' />);
     const tabs = within(screen.getByRole('tablist', { name: 'Tabs' }));
     const first = tabs.getAllByRole('tab')[0];
+    expect(first.parentElement?.parentElement).toHaveClass('rounded-full', 'bg-muted/50');
+    expect(first).toHaveClass('rounded-full', 'bg-muted');
+    expect(tabs.queryByRole('button')).toBeNull();
     act(() => first.focus());
     await user.keyboard('{ArrowRight}');
     expect(tabs.getByRole('tab', { name: 'Notes' })).toHaveAttribute('aria-selected', 'true');

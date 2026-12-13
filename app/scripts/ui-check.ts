@@ -180,12 +180,55 @@ const flows: Record<string, Flow> = {
       }
     },
   },
+  rails: {
+    mock: 'desk',
+    async run({ page, phone, role, capture }) {
+      const rail = (id: string) => page.locator((phone ? '' : '[data-block="' + id + '"] ') + '[data-slot="block-rail"]');
+      const draft = 'Keep the left draft.';
+      const left = page.locator('[data-block-id="review"]');
+      const composer = left.getByRole('textbox', { name: 'Message agent' });
+      await composer.fill(draft);
+      await capture('threads');
+      if (phone) await role('tab', /Keep focus after/).click();
+      const right = rail('focus');
+      const find = right.getByRole('button', { name: 'Find in Block' });
+      if (await find.isVisible()) await find.click();
+      else {
+        await right.getByTitle('More', { exact: true }).click();
+        await role('menuitem', 'Find in thread…').click();
+      }
+      const field = page.locator('[data-block-id="focus"]').getByRole('textbox', { name: 'Find in thread' });
+      await field.waitFor();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Find in thread');
+      await field.fill('keyboard');
+      await field.press('Escape');
+      if (phone) await role('tab', /Keep closed threads/).click();
+      assert.equal(await composer.inputValue(), draft);
+      await rail('review').getByRole('button', { name: 'Review thread changes' }).click();
+      const changes = role('dialog', /Thread changes/);
+      await changes.getByText('src/recent.ts', { exact: true }).filter({ visible: true }).first().waitFor();
+      await page.keyboard.press('Escape');
+      await changes.waitFor({ state: 'hidden' });
+      assert.equal(await composer.inputValue(), draft);
+    },
+  },
   split: {
     mock: 'desktop',
     async run({ page, phone, mod, role }) {
       // Cancelling restores the opener. Choosing a terminal must leave the new
       // Block selected after the menu has completed its focus restoration.
       if (phone) await role('tab', /Virtual Desktop/).click();
+      else {
+        // The thread has extra tools, but its layout buttons must line up with the Screen's.
+        const rails = await page.locator('[data-slot="block-rail"]').evaluateAll((rows) => rows.map((row) => {
+          const right = row.getBoundingClientRect().right;
+          const actions = [...row.querySelectorAll<HTMLButtonElement>('[data-slot="block-actions"] button')];
+          return actions.map((button) => [button.title, Math.round(right - button.getBoundingClientRect().right)]);
+        }));
+        assert.equal(rails.length, 2);
+        assert.deepEqual(rails[0].map(([label]) => label), ['Split Right', 'Split Down', 'Float', 'Zoom', 'More', 'Close']);
+        assert.deepEqual(rails[0], rails[1]);
+      }
       const original = role('button', 'Open desktop');
       await original.focus();
       const menu = role('menu', 'New Block');

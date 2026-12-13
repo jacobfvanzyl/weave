@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useCommand } from '@/app/commands';
+import { useBlockCommand } from '@/app/block-commands';
 import { FindBar } from '@/components/find-bar';
 import { cn } from '@/lib/utils';
 import type { TerminalResult } from './find';
 import type { TerminalView } from './view';
 
-/** A rail's menu targets its own Block, even if another Block still has the keyboard. */
-const byBlock = new Map<string, () => void>();
-export const askTerminalFind = (blockId: string) => byBlock.get(blockId)?.();
-
-export function useTerminalFind(blockId: string, view: TerminalView | undefined, focused: boolean) {
+export function useTerminalFind(view: TerminalView | undefined, focused: boolean) {
   const input = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState<string>();
   const [result, setResult] = useState<TerminalResult>();
@@ -20,11 +16,7 @@ export function useTerminalFind(blockId: string, view: TerminalView | undefined,
     input.current.select();
   }, []);
   // Find is the same command in a thread or a terminal, owned by the focused Block.
-  useCommand('thread.find', open, focused && !!view);
-  useEffect(() => {
-    byBlock.set(blockId, open);
-    return () => { byBlock.delete(blockId); };
-  }, [blockId, open]);
+  useBlockCommand('thread.find', open, focused, !!view);
 
   const needle = query?.trim();
   const search = useCallback((at: number, reveal: boolean) => {

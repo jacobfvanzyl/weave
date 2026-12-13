@@ -472,9 +472,7 @@ describe('a window on a display of its own (WVE-236)', () => {
     const session = screen.getByRole('region', { name: 'Session weave' });
     await user.click(within(session).getByRole('tab', { name: 'Calculator' }));
     const calculator = await within(session).findByRole('group', { name: 'Block, Calculator' });
-    // On a touch screen the rail is a strip until it's tapped.
-    const strip = within(calculator).queryByRole('button', { name: 'Calculator controls' });
-    if (strip) await user.click(strip);
+    expect(within(calculator).getByRole('button', { name: 'Calculator actions' })).toBeVisible();
     await user.click(within(calculator).getByRole('button', { name: 'View window' }));
     expect(await within(calculator).findByRole('img', { name: 'On a virtual display' })).toBeInTheDocument();
     expect(within(calculator).queryByText(/Kept on the Mac's screen/)).not.toBeInTheDocument();

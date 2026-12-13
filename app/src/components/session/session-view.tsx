@@ -11,16 +11,17 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent }
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
+import { BlockCommands } from '@/app/block-commands';
+import { useCommand } from '@/app/commands';
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useWorkspace } from '@/app/workspace';
-import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
-import { useCommand } from '@/app/commands';
 import { BotHeading } from '@/components/bots/bot-heading';
 import { WindowPicker } from '@/components/session/window-picker';
 import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
 import { NameInput } from '@/components/session/name-input';
+import { SessionTools, tabIndexFor, useNumberedTabs } from '@/components/session/session-tools';
 import { type BlockActions, BlockRail, TabBlocks } from '@/components/session/tab-blocks';
 import { useScreenViews, useVisibleScreens } from '@/components/session/visible-screens';
 import { useTabDrag } from '@/components/session/use-tab-drag';
@@ -530,10 +531,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
     });
   };
 
+  const firstBlock = (listed: SessionTab) => (listed.id === tab.id ? focused : undefined) ?? tabBlocks(listed)[0];
   const tabName = (named: SessionTab) => {
     if (named.title) return named.title;
-    const blocks = tabBlocks(named);
-    const first = (named.id === tab.id ? focused : undefined) ?? blocks[0];
+    const first = firstBlock(named);
     return first ? title(first) : 'Empty tab';
   };
   const stepTab = (by: number) => {
@@ -577,6 +578,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     setPending({ block: block.id });
   };
   const minimize = (block: SessionBlock, minimized: boolean) => {
+    if (minimized && zoomed?.id === block.id) changeView((current) => toggleZoom(current, layout, block.id));
     update((current) => minimizeBlock(current, block.id, minimized));
     if (!minimized) setPending({ block: block.id });
   };
@@ -669,15 +671,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
   // Block dragged onto it into one. The pill is only as wide as its tabs, scrolling when they
   // don't fit, so the rest of the rail stays empty, where on the Mac it drags the window.
   /** The mark of what a tab shows first: the Block in front, in the tab on screen. */
-  const tabIcon = (listed: SessionTab) => {
-    const first = (listed.id === tab.id ? focused : undefined) ?? tabBlocks(listed)[0];
-    return first ? blockType(first.type).icon : undefined;
-  };
-  const tabMark = (listed: SessionTab) => {
-    const icon = tabIcon(listed);
-    return icon && (
+  const tabMark = (first: SessionBlock | undefined) => {
+    const glyph = first && icon(first);
+    return glyph && (
       <span aria-hidden='true' className='grid size-5 shrink-0 place-items-center rounded-md border border-foreground/10 bg-background text-foreground/80'>
-        <HugeiconsIcon icon={icon} strokeWidth={2} className='size-3' />
+        <HugeiconsIcon icon={glyph} strokeWidth={2} className='size-3' />
       </span>
     );
   };
@@ -685,21 +683,16 @@ export function SessionView({ controller, session, members, leading, phone = fal
   // When the Block rail below already names the focused thread, identify the tab by
   // the Session instead. The picker still lists each tab's contents by name.
   const phoneTitle = !tab.title && inTab > 1 ? `${sessionName} · ${inTab} Blocks` : tabName(tab);
-  const single = phone && !bot && inTab === 1 && focused;
-  const phoneActions = single && (
-    <BlockRail block={single} among={[single]} focusedId={single.id} actions={blockActions}
-      title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={1} marksFocus={false} inline />
-  );
   // On the iPhone the picker holds the tab in front alone, as wide as the rail. Tapping it lists the
   // tabs to pick from, where there's more than one, and renames it, which a double click does elsewhere.
   const phoneTabRail = (
     <>
-      <div data-slot='tab-picker' className='flex h-10 min-w-0 flex-1 items-stretch'>
-        <div className='flex min-w-0 flex-1 items-center gap-1.5 text-sm font-medium text-foreground'>
+      <div data-slot='tab-picker' className='flex h-11 min-w-0 flex-1 items-stretch rounded-full bg-muted/50 p-1'>
+        <div className='flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-foreground/10 bg-muted px-1 text-xs text-foreground'>
           {renaming === tab.id
             ? (
               <>
-                {tabMark(tab)}
+                {tabMark(firstBlock(tab))}
                 <NameInput label='Tab name' name={tab.title ?? ''} placeholder={tabName({ ...tab, title: undefined })}
                   onKeep={(next) => update((current) => renameTab(current, tab.id, next))} onDone={() => setRenaming(undefined)} />
               </>
@@ -707,8 +700,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
             : (
               <DropdownMenu>
                 <DropdownMenuTrigger render={<button type='button' aria-label={`Tab ${phoneTitle}, ${layout.tabs.indexOf(tab) + 1} of ${layout.tabs.length}`}
-                  className='flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-lg px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50' />}>
-                  {single ? mark(single) : tabMark(tab)}
+                  className='flex h-full min-w-0 flex-1 items-center gap-1.5 rounded-full px-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50' />}>
+                  {tabMark(firstBlock(tab))}
                   <span className='min-w-0 truncate'>{phoneTitle}</span>
                   <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className='size-3.5 shrink-0 text-muted-foreground' />
                 </DropdownMenuTrigger>
@@ -717,7 +710,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
                     <DropdownMenuItem key={listed.id} aria-current={listed.id === tab.id ? 'true' : undefined}
                       onClick={() => changeView((current) => showTab(current, listed.id))}>
                       <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} className={cn('size-3.5', listed.id !== tab.id && 'invisible')} />
-                      {tabMark(listed)}
+                      {tabMark(firstBlock(listed))}
                       <span className='min-w-0 flex-1 truncate'>{tabName(listed)}</span>
                     </DropdownMenuItem>
                   ))}
@@ -737,8 +730,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
             )}
         </div>
       </div>
-      {phoneActions}
-      <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' className='shrink-0' onClick={(event) => openTab({ element: event.currentTarget })}>
+      <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' className='size-11 rounded-full' onClick={(event) => openTab({ element: event.currentTarget })}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
       </Button>
     </>
@@ -748,20 +740,21 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const orderedTabs = tabDrag.order.flatMap((id) => layout.tabs.find((candidate) => candidate.id === id) ?? []);
   const tabRail = (
     <>
-      <div ref={tabDrag.rail} className='group/rail grid h-9 min-w-0 auto-cols-max grid-flow-col items-stretch gap-1 overflow-x-auto px-0.5 [scrollbar-width:none]'>
+      <div ref={tabDrag.rail} className='grid h-9 min-w-0 auto-cols-max grid-flow-col items-stretch gap-1 overflow-x-auto rounded-full bg-muted/50 p-1 [scrollbar-width:none] pointer-coarse:h-11'>
         <div role='tablist' aria-label='Tabs' className='contents'>
           {orderedTabs.map((listed, index) => {
             const selected = listed.id === tab.id;
             const name = tabName(listed);
-            const first = (selected ? focused : undefined) ?? tabBlocks(listed)[0];
-            const icon = first ? blockType(first.type).icon : undefined;
+            const first = firstBlock(listed);
+            const icon = tabMark(first);
             return (
               <div key={listed.id} role='tab' tabIndex={selected ? 0 : -1} aria-selected={selected} aria-label={name}
                 data-tab-drop={listed.id} title={name} style={{ gridColumn: index + 1, gridRow: 1 }}
                 {...tabDrag.tabProps(listed.id)}
                 className={cn(
-                  'flex max-w-72 min-w-0 cursor-default items-center gap-2 rounded-lg border border-transparent pr-9 pl-2.5 text-xs text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset pointer-coarse:pr-10',
-                  selected && 'border-border bg-chat-background font-medium text-foreground shadow-xs',
+                  'flex max-w-56 min-w-0 cursor-default items-center gap-1.5 rounded-full border border-transparent pr-7 pl-1 text-xs text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset pointer-coarse:pr-9',
+                  !icon && 'pl-3',
+                  selected && 'border-foreground/10 bg-muted text-foreground',
                   tabDrag.dragging === listed.id && 'relative z-10 border-foreground/20 bg-muted text-foreground shadow-md',
                   renaming === listed.id && 'w-48',
                 )}
@@ -781,7 +774,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
                   tabDrag.rail.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
                 }}>
                 {renaming !== listed.id && <>
-                  {icon && <HugeiconsIcon icon={icon} strokeWidth={1.8} aria-hidden className='size-3.5 shrink-0 text-icon-muted' />}
+                  {icon}
                   {first && <span aria-hidden className='contents'>{mark(first)}</span>}
                   <span className='truncate'>{name}</span>
                 </>}
@@ -797,14 +790,13 @@ export function SessionView({ controller, session, members, leading, phone = fal
               </div>
             : <Button key={listed.id} size='icon-xs' variant='ghost' aria-label={`Close tab ${tabName(listed)}`} title='Close tab'
                 tabIndex={listed.id === tab.id ? 0 : -1} style={{ gridColumn: index + 1, gridRow: 1 }}
-                className={cn('relative mr-1.5 place-self-center justify-self-end rounded-md hover:opacity-100 focus-visible:opacity-100 pointer-coarse:size-7 pointer-coarse:opacity-100',
-                  listed.id === tab.id ? 'opacity-65' : 'opacity-0 group-hover/rail:opacity-60', tabDrag.dragging && 'invisible')}
+                className={cn('relative mr-1 place-self-center justify-self-end rounded-full opacity-60 hover:opacity-100 focus-visible:opacity-100 pointer-coarse:mr-0.5 pointer-coarse:size-8', tabDrag.dragging && 'invisible')}
                 onClick={() => closeTab(listed)}>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} />
               </Button>
         ))}
       </div>
-      <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' data-tab-drop='new' className='shrink-0' onClick={(event) => openTab({ element: event.currentTarget })}>
+      <Button size='icon' variant='ghost' aria-label='New tab' title='New tab' data-tab-drop='new' className='rounded-full pointer-coarse:size-11' onClick={(event) => openTab({ element: event.currentTarget })}>
         <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />
       </Button>
     </>
@@ -838,9 +830,9 @@ export function SessionView({ controller, session, members, leading, phone = fal
       )}
       {phone
         ? (
-          <>
-            {focused && !single && (
-              // One Block at a time: the tab's Blocks by name, and the one in front's menu and close.
+          <BlockCommands>
+            {focused && (
+              // One Block at a time. The rail always belongs to the one in front.
               <div {...swipe}>
                 <BlockRail block={focused} among={tabBlocks(tab)} focusedId={focused.id} locked={locked?.id}
                   actions={blockActions} title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={inTab} marksFocus={false} />
@@ -849,7 +841,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
             {focused
               ? <div key={focused.id} data-block-id={focused.id} tabIndex={-1} role='tabpanel' className='flex min-h-0 min-w-0 flex-1 flex-col'>{body(focused)}</div>
               : empty}
-          </>
+          </BlockCommands>
         )
         : <TabBlocks tab={tab} focusedId={focused?.id} zoomedId={zoomed?.id} actions={blockActions} title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={inTab} marksFocus={shown.length > 1} empty={empty}
             locked={locked?.id} allows={locked ? (block, target) => botAllows(layout, locked.id, block, target) : undefined} />}

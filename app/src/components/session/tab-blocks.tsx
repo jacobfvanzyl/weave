@@ -1,26 +1,30 @@
 // A tab's Blocks on the Mac and the iPad (WVE-203): those docked, in rows and columns with edges
-// to drag, each with a rail of its name and the same icons for any Block, as pills in a row atop
-// it that show under the pointer or when tapped; those floating over them; and, at the bottom right,
+// to drag, each with its own persistent rail; those floating over them; and, at the bottom right,
 // the names of the floating ones put away. A docked Block is dragged by its rail to
 // another's edge or middle, or to a tab.
-import { tabIndexFor } from '@/components/session/session-tools';
-import { Fragment, useEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   ArrowExpand01Icon,
   ArrowShrink01Icon,
   Cancel01Icon,
+  FileEditIcon,
   LayoutTwoColumnIcon,
   LayoutTwoRowIcon,
+  LeftToRightListNumberIcon,
   Maximize01Icon,
   MinusSignIcon,
   MoreHorizontalIcon,
   PictureInPictureExitIcon,
   PictureInPictureOnIcon,
+  Search01Icon,
 } from '@hugeicons/core-free-icons';
+import { BlockCommands, useBlockCommands } from '@/app/block-commands';
+import { keysLabel } from '@/app/commands';
+import { tabIndexFor } from '@/components/session/session-tools';
 import { NameInput } from '@/components/session/name-input';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { SessionBlock, SessionFloating, SessionFrame, SessionNode, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
 import { THREAD_BLOCK } from '@/session/blocks';
@@ -31,7 +35,6 @@ export type BlockActions = {
   focus(blockId: string): void;
   close(block: SessionBlock): void;
   zoom(blockId: string): void;
-  /** Opens what docks on `side` of the Block. */
   /** Opens New Block for beside it, at the button that asked. */
   split(blockId: string, side: Side, anchor?: Element): void;
   /** Floats a docked Block over its tab, or docks a floating one. */
@@ -89,7 +92,7 @@ const BLOCK_CARD = 'overflow-hidden rounded-xl border border-border shadow-[0_0_
 const surface = (block: SessionBlock) => block.type === THREAD_BLOCK ? 'bg-chat-background' : 'bg-block-background';
 
 /** Something a Block's type offers of its own. */
-export type BlockAction = { title: string; destructive?: boolean; run(): void };
+export type BlockAction = { title: string; destructive?: boolean; run(anchor?: Element): void };
 
 /** An icon, as the icon set gives them. */
 type IconSvgElement = Parameters<typeof HugeiconsIcon>[0]['icon'];
@@ -200,165 +203,154 @@ function useBlockDrag(move: BlockActions['move'], allows?: TabProps['allows']) {
 
 type Drag = ReturnType<typeof useBlockDrag>;
 
-/** One of a rail's icons: named with its Block for a screen reader, and by what it does under the pointer. */
-function RailButton({ label, hint, icon, pressed, className, onClick }: {
+type MenuAction = BlockAction & { takesFocus?: boolean };
+type RailAction = MenuAction & {
   label: string;
-  hint: string;
+  hint?: string;
   icon: IconSvgElement;
   pressed?: boolean;
-  className?: string;
-  onClick(event: MouseEvent<HTMLButtonElement>): void;
-}) {
-  return (
-    <Button size='icon-sm' variant='ghost' aria-label={label} title={hint} aria-pressed={pressed} className={className} onClick={onClick}>
-      <HugeiconsIcon icon={icon} strokeWidth={2} />
-    </Button>
-  );
+  text?: string;
+};
+
+/** Count buttons at this Block's width and this pointer's target size. Keep space for a
+ * readable title (two names on the phone), then give the shared controls first choice. */
+function useRailRoom(picker: boolean) {
+  const rail = useRef<HTMLDivElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
+  const previousFocus = useRef<Element | null>(null);
+  const [slots, setSlots] = useState(Infinity);
+  useLayoutEffect(() => {
+    const row = rail.current;
+    const button = more.current;
+    if (!row || !button) return;
+    const measure = () => {
+      const width = row.clientWidth;
+      const step = button.offsetWidth + 1;
+      if (!width || step <= 1) return;
+      const title = picker ? 156 : 112;
+      const minimum = width >= step * 2 + 56 ? 2 : 1;
+      previousFocus.current = row.contains(document.activeElement) ? document.activeElement : null;
+      setSlots(Math.max(minimum, Math.floor((width - title) / step)));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const resize = new ResizeObserver(measure);
+    resize.observe(row);
+    resize.observe(button);
+    return () => resize.disconnect();
+  }, [picker]);
+  // A resize can move the focused button into the menu. Hand focus to its trigger.
+  useLayoutEffect(() => {
+    const previous = previousFocus.current;
+    previousFocus.current = null;
+    if (previous && !previous.isConnected && document.activeElement === document.body) more.current?.focus({ preventScroll: true });
+  }, [slots]);
+  return { rail, more, slots };
 }
 
-/** Where the pointer hovers, as the Mac's does, and a touch screen's doesn't. */
-const HOVERS = '(hover: hover) and (pointer: fine)';
-
-/**
- * Whether a Block's controls wait for the pointer over it, as on the Mac, rather than for a tap:
- * not on a touch screen. Where there's no `matchMedia` to ask, they wait for
- * the pointer.
- */
-function useHoverControls() {
-  const query = () => (typeof window.matchMedia !== 'function' ? undefined : window.matchMedia(HOVERS));
-  const [hovers, setHovers] = useState(() => query()?.matches ?? true);
-  useEffect(() => {
-    const list = query();
-    if (!list) return;
-    const update = () => setHovers(list.matches);
-    update();
-    list.addEventListener?.('change', update);
-    return () => list.removeEventListener?.('change', update);
-  }, []);
-  return hovers;
-}
-
-/** A Block's title and its icons, each a pill over or atop it, as Rex's are. */
-const PILL = 'pointer-events-auto flex min-h-7 items-center rounded-lg';
-
-/**
- * A Block's rail: its name and, apart from it, the same icons whatever the Block is. Docked, it has
- * split right, split down, float, zoom when its tab has another Block to zoom over, a menu of what
- * its type offers, and close; floating, it has dock and minimize in place of the splits. They're
- * two pills, the name's at the left and the icons' at the right: where the pointer hovers, as on
- * the Mac, they keep a row atop the Block, empty until the pointer is over that row, one of them
- * has the keyboard, the name is typed over or the menu is open; on a touch
- * screen, a slim strip atop the Block shows them in a row of its own when tapped, pushing the body
- * down (a native terminal under it follows), until it's tapped again or something outside the
- * Block is pressed. The rail is the Block's handle wherever it isn't a button (on a touch screen, its name's pill), but for a locked one: dragging it moves
- * a docked Block, and `onHandle` takes the drags for a floating one, to move it. A name clicked
- * twice is typed over in place, where the Block's type lets it be renamed. With `among`, as on the
- * iPhone, which shows one Block at a time, the rail is a row atop it that names each of the tab's
- * Blocks to pick between, and has only the menu and close.
- */
-export function BlockRail({ block, among, inline = false, floating = false, drag, onHandle, ...props }: TabProps & {
+/** A Block's own tools precede the same trailing controls in every rail. The phone
+ * shows one Block at a time and uses the name area to switch between them. */
+export function BlockRail({ block, among, floating = false, drag, onHandle, ...props }: TabProps & {
   block: SessionBlock;
-  /** The Blocks to pick between, this one among them. */
+  /** The Blocks to pick between on the phone, this one among them. */
   among?: SessionBlock[];
-  /** On the phone a lone Block shares its tab's title row. */
-  inline?: boolean;
   floating?: boolean;
   drag?: Drag;
   onHandle?(event: ReactPointerEvent): void;
 }) {
   const { actions, title, mark } = props;
   const name = title(block);
-  const own = props.menu(block);
   const zoomed = props.zoomedId === block.id;
   const pinned = props.locked === block.id;
   const handle = !pinned && Boolean(onHandle ?? drag);
-  const arrange = !among;
+  const picker = !!among && among.length > 1;
+  const { rail, more, slots } = useRailRoom(picker);
+  const commands = useBlockCommands();
   const [renaming, setRenaming] = useState<string>();
+  const rename = props.rename?.(block);
+  const editing = rename && renaming === block.id;
   const [menuOpen, setMenuOpen] = useState(false);
-  const hovers = useHoverControls();
-  // On a touch screen: whether the strip has been tapped to show the controls.
-  const [expanded, setExpanded] = useState(false);
-  const rail = useRef<HTMLDivElement>(null);
-  // The controls stay while the name is typed over or the menu is open.
-  const keep = menuOpen || Boolean(renaming);
-  const keepOpen = useRef(keep);
-  keepOpen.current = keep;
+  const takesFocus = useRef(false);
   useEffect(() => {
-    if (!expanded) return;
-    // A press outside the Block puts the controls away, but not one in the menu they opened.
-    const press = (event: PointerEvent) => {
-      const card = rail.current?.parentElement;
-      if (keepOpen.current || !card || (event.target instanceof Node && card.contains(event.target))) return;
-      setExpanded(false);
-    };
-    document.addEventListener('pointerdown', press, true);
-    return () => document.removeEventListener('pointerdown', press, true);
-  }, [expanded]);
-  /** A Block's name: typed over while it's being renamed, else what a double click renames. */
-  const named = (shown: SessionBlock) => {
-    const label = title(shown);
-    const rename = props.rename?.(shown);
-    if (rename && renaming === shown.id) {
-      return <NameInput label='Block name' name={label} maxLength={200} className='w-44' onKeep={rename} onDone={() => setRenaming(undefined)} />;
-    }
-    return <span className='truncate' onDoubleClick={() => { if (rename) setRenaming(shown.id); }}>{label}</span>;
+    if (picker) rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, [block.id, picker, editing]);
+
+  const tools: RailAction[] = [];
+  if (commands['thread.changes']) tools.push({
+    title: 'Review changes…', label: 'Review thread changes', text: 'Changes', icon: FileEditIcon, run: commands['thread.changes'],
+  });
+  if (commands['thread.outline']) tools.push({
+    title: 'Thread outline…', label: 'Thread outline', hint: `Thread outline (${keysLabel('Mod+Shift+O')})`,
+    icon: LeftToRightListNumberIcon, run: commands['thread.outline'],
+  });
+  if (commands['thread.find']) tools.push({
+    title: block.type === THREAD_BLOCK ? 'Find in thread…' : 'Find in terminal…', label: 'Find in Block',
+    hint: `Find (${keysLabel('Mod+F')})`, icon: Search01Icon, run: commands['thread.find'], takesFocus: true,
+  });
+
+  const layout: RailAction[] = [];
+  if (!among) {
+    if (!floating) layout.push(
+      { title: 'Split Right', label: `Split ${name} right`, icon: LayoutTwoColumnIcon, run: (at) => actions.split(block.id, 'right', at), takesFocus: true },
+      { title: 'Split Down', label: `Split ${name} down`, icon: LayoutTwoRowIcon, run: (at) => actions.split(block.id, 'down', at), takesFocus: true },
+    );
+    if (!pinned) layout.push({
+      title: floating ? 'Dock' : 'Float', label: floating ? `Dock ${name}` : `Float ${name}`,
+      icon: floating ? PictureInPictureExitIcon : PictureInPictureOnIcon, run: () => actions.float(block),
+    });
+    if (floating && !pinned) layout.push({ title: 'Minimize', label: `Minimize ${name}`, icon: MinusSignIcon, run: () => actions.minimize(block, true) });
+    if (props.inTab > 1 || zoomed) layout.push({
+      title: zoomed ? 'Unzoom' : 'Zoom', label: zoomed ? `Unzoom ${name}` : `Zoom ${name}`,
+      icon: zoomed ? ArrowShrink01Icon : ArrowExpand01Icon, pressed: zoomed, run: () => actions.zoom(block.id),
+    });
+  }
+  const close: RailAction | undefined = pinned ? undefined : {
+    title: 'Close', label: `Close ${name}`, icon: Cancel01Icon, run: () => actions.close(block), destructive: true,
   };
-  useEffect(() => {
-    if (!among || inline) return;
-    rail.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
-  }, [block.id, !!among, inline]);
-  const icon = among ? 'size-10 rounded-lg pointer-coarse:size-11' : 'rounded-md';
-  const buttons = (
-    <>
-      {arrange && !floating && <RailButton label={`Split ${name} right`} hint='Split Right' icon={LayoutTwoColumnIcon} className={icon} onClick={(event) => actions.split(block.id, 'right', event.currentTarget)} />}
-      {arrange && !floating && <RailButton label={`Split ${name} down`} hint='Split Down' icon={LayoutTwoRowIcon} className={icon} onClick={(event) => actions.split(block.id, 'down', event.currentTarget)} />}
-      {arrange && !pinned && (
-        <RailButton label={floating ? `Dock ${name}` : `Float ${name}`} hint={floating ? 'Dock' : 'Float'}
-          icon={floating ? PictureInPictureExitIcon : PictureInPictureOnIcon} className={icon} onClick={() => actions.float(block)} />
-      )}
-      {arrange && floating && !pinned && <RailButton label={`Minimize ${name}`} hint='Minimize' icon={MinusSignIcon} className={icon} onClick={() => actions.minimize(block, true)} />}
-      {arrange && (props.inTab > 1 || zoomed) && (
-        <RailButton label={zoomed ? `Unzoom ${name}` : `Zoom ${name}`} hint={zoomed ? 'Unzoom' : 'Zoom'}
-          icon={zoomed ? ArrowShrink01Icon : ArrowExpand01Icon} pressed={zoomed} className={icon} onClick={() => actions.zoom(block.id)} />
-      )}
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <DropdownMenuTrigger disabled={!inline && own.length === 0} render={<Button size='icon-sm' variant='ghost' aria-label={`${name} actions`} title='More' className={icon} />}>
-          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent portalLabel='Block actions' align='end'>
-          <DropdownMenuGroup>
-            {inline && props.rename?.(block) && <DropdownMenuItem onClick={() => setRenaming(block.id)}>Rename Block…</DropdownMenuItem>}
-            {own.map((item) => (
-              <DropdownMenuItem key={item.title} variant={item.destructive ? 'destructive' : undefined} onClick={item.run}>{item.title}</DropdownMenuItem>
-            ))}
-          </DropdownMenuGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {!pinned && !inline && <RailButton label={`Close ${name}`} hint='Close' icon={Cancel01Icon} className={icon} onClick={() => actions.close(block)} />}
-    </>
+
+  // Keep Split Right and Split Down together. At the smallest widths More alone
+  // still reaches every action, including Close, without scrolling past the title.
+  const showClose = close && slots >= 2;
+  const room = slots - (showClose ? 2 : 1);
+  const layoutCount = layout.length <= room ? layout.length : room >= 2 ? 2 : 0;
+  const toolCount = layoutCount === layout.length ? Math.max(0, room - layoutCount) : 0;
+  const own: MenuAction[] = [];
+  if (rename) own.push({ title: 'Rename Block…', run: () => setRenaming(block.id), takesFocus: true });
+  if (commands['composer.focus']) own.push({ title: 'Focus the Composer', run: commands['composer.focus'], takesFocus: true });
+  own.push(...props.menu(block));
+  const groups = [tools.slice(toolCount), own, layout.slice(layoutCount), close && !showClose ? [close] : []].filter((items) => items.length);
+  const buttonSize = among ? 'size-11 rounded-lg' : 'rounded-md pointer-coarse:size-10';
+  const button = (item: RailAction) => (
+    <Button key={item.title} size='icon' variant='ghost' aria-label={item.label} title={item.hint ?? item.title}
+      aria-pressed={item.pressed} onClick={(event) => item.run(event.currentTarget)}
+      className={cn(buttonSize, 'focus-visible:ring-inset', item.text && '@[36rem]/rail:w-auto @[36rem]/rail:gap-1.5 @[36rem]/rail:px-2')}>
+      <HugeiconsIcon icon={item.icon} strokeWidth={1.8} />
+      {item.text && <span className='hidden @[36rem]/rail:inline'>{item.text}</span>}
+    </Button>
   );
 
-  if (inline) {
-    if (renaming === block.id) return <div className='flex min-w-0 flex-1 items-center'>{named(block)}</div>;
-    return buttons;
-  }
-
-  if (among) {
-    return (
-      <div ref={rail} data-slot='block-rail' className={cn('flex h-11 shrink-0 items-stretch gap-1 border-b pr-1 text-xs', surface(block), handle && 'cursor-grab touch-none')}
-        onPointerDown={(event) => {
-          if (renaming || pinned) return;
-          if (onHandle) onHandle(event);
-          else drag?.start(event, block, name);
-        }}>
-        <div role='tablist' aria-label='Blocks in this tab' className='flex min-w-0 flex-1 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none]'>
+  // The name and empty space are the handle. A menu in a portal also bubbles through this row.
+  const grab = (event: ReactPointerEvent) => {
+    if (!handle || editing) return;
+    if (event.target instanceof Element && event.target.closest('button, input, [role="menu"]')) return;
+    if (onHandle) onHandle(event);
+    else drag?.start(event, block, name);
+  };
+  const typeIcon = props.icon?.(block);
+  return (
+    <div ref={rail} data-slot='block-rail' onPointerDown={grab}
+      className={cn('@container/rail flex min-w-0 shrink-0 items-center gap-1.5 border-b border-border/60 px-1 text-xs text-muted-foreground',
+        among ? 'h-11' : 'h-9 bg-muted/15 pointer-coarse:h-11', among && surface(block), handle && 'cursor-grab touch-none')}>
+      {picker && !editing ? (
+        <div role='tablist' aria-label='Blocks in this tab' className='flex h-full min-w-0 flex-1 items-stretch overflow-x-auto overscroll-x-contain [scrollbar-width:none]'>
           {among.map((listed, index) => {
             const selected = listed.id === block.id;
             return (
               <div key={listed.id} role='tab' tabIndex={selected ? 0 : -1} aria-selected={selected} title={title(listed)}
-                className={cn('flex min-w-0 cursor-default items-center gap-1.5 border-b-2 border-transparent px-2.5 text-muted-foreground outline-none focus-visible:bg-accent',
-                  among.length === 2 ? 'flex-1 justify-center' : 'max-w-[55%] shrink-0', selected && 'border-primary text-foreground')}
+                className={cn('flex min-w-0 cursor-default items-center gap-1.5 border-b-2 border-transparent px-2 text-muted-foreground outline-none focus-visible:bg-accent',
+                  among.length === 2 ? 'flex-1 justify-center' : 'max-w-[65%] shrink-0', selected && 'border-primary text-foreground')}
                 onClick={() => actions.focus(listed.id)}
+                onDoubleClick={() => { if (props.rename?.(listed)) setRenaming(listed.id); }}
                 onKeyDown={(event) => {
                   if (event.target !== event.currentTarget || event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
                   const to = tabIndexFor(event.key, index, among.length);
@@ -368,73 +360,61 @@ export function BlockRail({ block, among, inline = false, floating = false, drag
                   event.currentTarget.parentElement?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
                 }}>
                 {mark(listed)}
-                {named(listed)}
+                <span className='truncate'>{title(listed)}</span>
               </div>
             );
           })}
         </div>
-        <div className='flex shrink-0 items-center gap-0.5' onPointerDown={(event) => event.stopPropagation()}>
-          {buttons}
+      ) : (
+        <div data-slot='block-title' title={name} className='flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden pl-1.5 font-medium text-foreground'>
+          {typeIcon && <HugeiconsIcon icon={typeIcon} strokeWidth={2} aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground @max-[9rem]/rail:hidden' />}
+          {mark(block)}
+          {editing
+            ? <NameInput label='Block name' name={name} maxLength={200} className='w-44' onKeep={rename} onDone={() => setRenaming(undefined)} />
+            : <span className='truncate' onDoubleClick={() => { if (rename) setRenaming(block.id); }}>{name}</span>}
         </div>
+      )}
+      {tools.length > 0 && toolCount > 0 && (
+        <div data-slot='block-tools' role='group' aria-label={`Tools for ${name}`} className='flex shrink-0 items-center gap-px border-r pr-1'>
+          {tools.slice(0, toolCount).map(button)}
+        </div>
+      )}
+      <div data-slot='block-actions' className='flex shrink-0 items-center gap-px'>
+        {layout.slice(0, layoutCount).map(button)}
+        <DropdownMenu open={menuOpen} onOpenChange={(open) => {
+          if (open) takesFocus.current = false;
+          setMenuOpen(open);
+        }}>
+          <DropdownMenuTrigger disabled={!groups.length} render={<Button ref={more} size='icon' variant='ghost' aria-label={`${name} actions`} title='More'
+            className={cn(buttonSize, 'focus-visible:ring-inset')} />}>
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={2} />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent portalLabel='Block actions' finalFocus={() => !takesFocus.current} align='end'
+            className='w-auto min-w-44 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
+            {groups.map((items, index) => (
+              <DropdownMenuGroup key={items[0].title}>
+                {index > 0 && <DropdownMenuSeparator />}
+                {items.map((item) => (
+                  <DropdownMenuItem key={item.title} variant={item.destructive ? 'destructive' : undefined} onClick={() => {
+                    takesFocus.current = !!item.takesFocus;
+                    // Let the menu item finish handling the press before moving focus
+                    // into an existing field or a second menu anchored to this trigger.
+                    const anchor = more.current ?? undefined;
+                    if (item.takesFocus) queueMicrotask(() => item.run(anchor));
+                    else item.run(anchor);
+                  }}>{item.title}</DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {showClose && button(close)}
       </div>
-    );
-  }
-
-  const typeIcon = props.icon?.(block);
-  // A press on the rail that isn't on one of its buttons, or the name being typed, drags the Block.
-  const grab = (event: ReactPointerEvent) => {
-    if (!handle || renaming) return;
-    if (event.target instanceof Element && event.target.closest('button, input, [role="menu"]')) return;
-    if (onHandle) onHandle(event);
-    else drag?.start(event, block, name);
-  };
-  const multiple = props.inTab > 1 || floating;
-  const pills = (
-    <>
-      <div data-slot='block-title' title={name}
-        className={cn(PILL, 'relative min-w-0 max-w-80 gap-1.5 pr-2 pl-1.5 text-xs font-medium text-foreground', handle && !hovers && 'cursor-grab touch-none')}
-        onPointerDown={hovers ? undefined : grab}>
-        {typeIcon && <HugeiconsIcon icon={typeIcon} strokeWidth={2} aria-hidden='true' className='size-3.5 shrink-0 text-muted-foreground' />}
-        {mark(block)}
-        {named(block)}
-      </div>
-      <div data-slot='block-actions' className={cn(PILL, 'relative min-w-0 gap-px overflow-x-auto px-0.5 text-muted-foreground [scrollbar-width:none]', hovers && multiple && !keep && 'opacity-0 transition-opacity group-hover/rail:opacity-100 group-focus-within/rail:opacity-100')}>
-        {buttons}
-      </div>
-    </>
-  );
-
-  if (hovers) {
-    // Names stay visible across a split. The controls appear in the same space on hover or focus.
-    return (
-      <div ref={rail} data-slot='block-rail' data-shown={keep || undefined} onPointerDown={grab}
-        className={cn(handle && 'cursor-grab touch-none', 'group/rail flex shrink-0 items-center justify-between gap-2 px-1.5 transition-opacity duration-150 hover:opacity-100 has-focus-visible:opacity-100 data-shown:opacity-100 motion-reduce:transition-none',
-          multiple ? 'h-9 border-b border-border/60 bg-muted/15' : 'h-9 opacity-0')}>
-        {pills}
-      </div>
-    );
-  }
-
-  // A touch screen's: a slim strip atop the Block, its row of controls once it's tapped.
-  return (
-    <div ref={rail} data-slot='block-rail' data-expanded={expanded || undefined}
-      className={cn('relative flex shrink-0 items-center justify-between gap-2', expanded ? 'h-10 px-1' : multiple ? 'h-8 border-b border-border/60' : 'h-4')}>
-      <button type='button' aria-label={`${name} controls`} aria-expanded={expanded}
-        className='absolute inset-0 flex justify-center pt-1 outline-none focus-visible:bg-accent/50'
-        onClick={() => setExpanded((shown) => !shown)}>
-        {!expanded && (multiple
-          ? <span className='flex min-w-0 flex-1 items-center gap-2 self-center px-3 pb-1 text-xs'>
-              {mark(block)}<span className='truncate'>{name}</span>
-              <HugeiconsIcon icon={MoreHorizontalIcon} className='ml-auto size-4 shrink-0 text-muted-foreground' strokeWidth={2} />
-            </span>
-          : <span aria-hidden='true' className='h-1 w-8 rounded-full bg-muted-foreground/40' />)}
-      </button>
-      {expanded && pills}
     </div>
   );
 }
 
-/** What fills a Block, under its rail's row, or strip on a touch screen. */
+/** What fills a Block under its rail. */
 const Body = ({ block, body }: { block: SessionBlock; body: TabProps['body'] }) => (
   <div data-block-id={block.id} tabIndex={-1} className='flex min-h-0 min-w-0 flex-1 flex-col'>
     {body(block)}
@@ -442,7 +422,7 @@ const Body = ({ block, body }: { block: SessionBlock; body: TabProps['body'] }) 
 );
 
 /** A Block in its place in the tab's tree, or the one zoomed to fill the tab. */
-function DockedBlock({ block, drag, ...props }: TabProps & { block: SessionBlock; drag?: Drag }) {
+function DockedBlock({ block, drag, floating, ...props }: TabProps & { block: SessionBlock; drag?: Drag; floating?: boolean }) {
   const { actions, focusedId } = props;
   const focused = block.id === focusedId;
   return (
@@ -451,8 +431,10 @@ function DockedBlock({ block, drag, ...props }: TabProps & { block: SessionBlock
       className={cn('group/block relative isolate flex min-h-0 min-w-0 flex-1 flex-col', BLOCK_CARD, surface(block), focused && props.marksFocus && FOCUS_EDGE)}
       onFocusCapture={() => { if (!focused) actions.focus(block.id); }}
       onPointerDownCapture={() => { if (!focused) actions.focus(block.id); }}>
-      <BlockRail {...props} block={block} drag={drag} />
-      <Body key={block.id} block={block} body={props.body} />
+      <BlockCommands>
+        <BlockRail {...props} block={block} drag={drag} floating={floating} />
+        <Body key={block.id} block={block} body={props.body} />
+      </BlockCommands>
     </div>
   );
 }
@@ -568,9 +550,11 @@ function FloatingBlock({ item, bounds, ...props }: TabProps & { item: SessionFlo
       )}
       onFocusCapture={() => { if (!focused) actions.focus(block.id); }}
       onPointerDownCapture={() => { if (!focused) actions.focus(block.id); }}>
-      <BlockRail {...props} block={block} floating
-        onHandle={(event) => track(event, (from, dx, dy) => ({ ...from, x: from.x + dx, y: from.y + dy }))} />
-      <Body key={block.id} block={block} body={props.body} />
+      <BlockCommands>
+        <BlockRail {...props} block={block} floating
+          onHandle={(event) => track(event, (from, dx, dy) => ({ ...from, x: from.x + dx, y: from.y + dy }))} />
+        <Body key={block.id} block={block} body={props.body} />
+      </BlockCommands>
       <div role='separator' aria-label={`Resize ${props.title(block)}`} className='absolute right-0 bottom-0 z-10 size-4 cursor-nwse-resize touch-none'
         onPointerDown={(event) => track(event, (from, dx, dy) => ({ ...from, width: from.width + dx, height: from.height + dy }))} />
     </div>
@@ -614,7 +598,7 @@ export function TabBlocks({ tab, empty, ...props }: TabProps & { tab: SessionTab
     // Inset from the window's edges, so the Blocks' rounded corners show.
     <div ref={body} data-slot='session-tab' role='tabpanel' className='relative flex min-h-0 min-w-0 flex-1 p-1 pt-0'>
       {zoomed
-        ? <DockedBlock {...props} block={zoomed} />
+        ? <DockedBlock {...props} block={zoomed} floating={floating.some((item) => item.block.id === zoomed.id)} />
         : tab.root
           ? <NodeView {...props} node={tab.root} path={[]} drag={drag} />
           : empty}

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { useCommand } from '@/app/commands';
+import { useBlockCommand } from '@/app/block-commands';
 import { FindBar } from '@/components/find-bar';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { FIND_LIMIT, findPattern } from '@/lib/find';
@@ -166,7 +166,7 @@ function Excerpt({ hit }: { hit: Hit }) {
 }
 
 /** A search belongs to this pane, including a closed work log it temporarily reveals. */
-export function useThreadFind(rows: readonly TimelineRow[], focused: boolean, findRequest?: number) {
+export function useThreadFind(rows: readonly TimelineRow[], focused: boolean, findRequest?: number, loading?: boolean) {
   const viewport = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const previous = useRef<HTMLElement | null>(null);
@@ -185,7 +185,7 @@ export function useThreadFind(rows: readonly TimelineRow[], focused: boolean, fi
       setIndex(0);
     }
   };
-  useCommand('thread.find', open, focused);
+  useBlockCommand('thread.find', open, focused, !loading);
   useEffect(() => {
     if (findRequest !== undefined && findRequest !== lastRequest.current) open();
     lastRequest.current = findRequest;
