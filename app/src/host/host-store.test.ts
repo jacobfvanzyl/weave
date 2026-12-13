@@ -188,10 +188,13 @@ describe('HostStore', () => {
     const host = screenHost();
     const routes = webRoutes(host.socket);
     if (mode === 'older Dispatcher') routes.screenStream = async () => 'ws://fixture.invalid';
-    const store = storeFor(host.socket, { routes });
+    const storage = memoryStorage({ ...PAIRED, name: 'Dispatcher on homelab' });
+    const store = storeFor(host.socket, { routes, storage });
     try {
       await store.start();
       await settle();
+      expect(store.snapshot().dispatcher?.name).toBe('homelab');
+      expect((await storage.load())?.name).toBe('Dispatcher on homelab');
       const { canScreens, screenIssue } = store.snapshot().hosts[0];
       expect(canScreens).toBe(true);
       expect(screenIssue).toMatch(mode === 'browser' ? /Weave app/ : /Dispatcher on homelab/);

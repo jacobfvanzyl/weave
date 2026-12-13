@@ -255,6 +255,9 @@ const sentence = (text: string) => {
   return /[.!?…]$/.test(capital) ? capital : `${capital}.`;
 };
 
+/** The service includes "Dispatcher on " in its default name. Keep the pairing unchanged. */
+const dispatcherComputer = ({ name }: DispatcherRecord) => name.replace(/^Dispatcher on (?=\S)/, '');
+
 const keyOf = (followed: { hostId: string; threadId: string }) => threadKey(followed.hostId, followed.threadId);
 
 const failedWith = (error: unknown, code: number) => error instanceof HostError && error.code === code;
@@ -868,7 +871,7 @@ export class HostStore {
   /** The Dispatcher's API, for a request the person waits on, or why there's none. */
   #dispatcherApi(): DispatcherConnection {
     const connection = this.#dispatcher?.connection;
-    if (!connection || connection.closed) throw new Error(`The Dispatcher${this.#dispatcher ? ` on ${this.#dispatcher.record.name}` : ''} can't be reached now.`);
+    if (!connection || connection.closed) throw new Error(`The Dispatcher${this.#dispatcher ? ` on ${dispatcherComputer(this.#dispatcher.record)}` : ''} can't be reached now.`);
     return connection;
   }
 
@@ -2155,7 +2158,7 @@ export class HostStore {
         return { issue: 'Reconnect to the Dispatcher to view Mac windows and desktops.' };
       }
       if (!dispatcher.connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.carryScreens)) {
-        return { issue: `Update the Dispatcher on ${dispatcher.record.name} to view Mac windows and desktops.` };
+        return { issue: `Update the Dispatcher on ${dispatcherComputer(dispatcher.record)} to view Mac windows and desktops.` };
       }
     }
     return { local, stream };
@@ -2856,7 +2859,7 @@ export class HostStore {
         ? {
             dispatcher: {
               id: dispatcher.record.dispatcherId,
-              name: dispatcher.record.name,
+              name: dispatcherComputer(dispatcher.record),
               url: dispatcher.record.url,
               status: dispatcher.status,
               ...(dispatcher.error ? { error: dispatcher.error } : {}),
