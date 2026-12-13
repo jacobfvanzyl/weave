@@ -99,13 +99,15 @@ function Shortcuts() {
   const [filter, setFilter] = useState('');
   const query = filter.trim().toLocaleLowerCase();
   const shortcuts = COMMANDS.flatMap((spec) => {
-    if (!spec.keys) return [];
-    const keys = keysLabel(spec.keys);
-    return `${spec.group} ${spec.title} ${keys}`.toLocaleLowerCase().includes(query) ? [{ ...spec, keys }] : [];
+    const alias = spec.alias ? `>${spec.alias}` : '';
+    const keys = spec.keys ? keysLabel(spec.keys) : '';
+    if (!keys && !alias) return [];
+    return `${spec.group} ${spec.title} ${keys} ${alias}`.toLocaleLowerCase().includes(query) ? [{ ...spec, keys, alias }] : [];
   });
   return (
     <div className='flex min-h-0 flex-col gap-2'>
       <Input type='search' aria-label='Search shortcuts' placeholder='Search shortcuts' value={filter} onChange={(event) => setFilter(event.target.value)} />
+      {shortcuts.some(({ alias }) => alias) && <p className='text-xs text-muted-foreground'>Type a name beginning with &gt; in Search, then press Return.</p>}
       <div role='region' tabIndex={0} aria-label='Shortcuts' className='min-h-0 overflow-y-auto overscroll-contain rounded-md outline-ring focus-visible:outline-2'>
         {COMMAND_GROUPS.map((group) => {
           const shown = shortcuts.filter((command) => command.group === group);
@@ -114,10 +116,13 @@ function Shortcuts() {
             <section key={group} className='mb-3'>
               <h3 className='py-2 text-xs font-medium text-muted-foreground'>{group}</h3>
               <dl className='divide-y'>
-                {shown.map(({ id, title, keys }) => (
+                {shown.map(({ id, title, keys, alias }) => (
                   <div key={id} className='flex items-center justify-between gap-2 py-1.5'>
                     <dt>{title}</dt>
-                    <dd><kbd className='rounded-md border bg-muted/50 px-1.5 py-0.5 font-sans text-xs'>{keys}</kbd></dd>
+                    <dd className='flex shrink-0 items-center gap-2'>
+                      {alias && <code className='text-xs text-muted-foreground'>{alias}</code>}
+                      {keys && <kbd className='rounded-md border bg-muted/50 px-1.5 py-0.5 font-sans text-xs'>{keys}</kbd>}
+                    </dd>
                   </div>
                 ))}
               </dl>

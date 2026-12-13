@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { COMMANDS, COMMAND_GROUPS, commandForKeys, commandOn, isCommand, keysLabel, keysOf, onCommand, runCommand } from './commands';
+import { COMMANDS, COMMAND_GROUPS, commandForKeys, commandOn, findCommands, isCommand, keysLabel, keysOf, onCommand, runCommand } from './commands';
 
 const press = (code: string, mods: Partial<Record<'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey', boolean>> = {}) =>
   ({ code, metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...mods });
@@ -11,8 +11,18 @@ describe('the table of commands', () => {
     expect(COMMANDS.every(({ group }) => COMMAND_GROUPS.includes(group))).toBe(true);
     const keys = COMMANDS.flatMap((command) => 'keys' in command ? [command.keys] : []);
     expect(new Set(keys).size).toBe(keys.length);
+    const aliases = COMMANDS.flatMap(({ alias }) => alias ?? []);
+    expect(new Set(aliases).size).toBe(aliases.length);
     expect(isCommand('block.splitRight')).toBe(true);
     expect(isCommand('block.nonsense')).toBe(false);
+  });
+
+  it('reserves aliases for command mode and never substitutes an unrelated command for one', () => {
+    const withoutSession = COMMANDS.filter(({ id }) => id !== 'session.new');
+    expect(findCommands(withoutSession, ['ns'], true)).toEqual([]);
+    expect(findCommands(COMMANDS, ['ns'], false).some(({ id }) => id === 'session.new')).toBe(false);
+    expect(findCommands(COMMANDS, ['wait'], true).map(({ id }) => id)).toEqual(['work.waiting']);
+    expect(findCommands(COMMANDS, ['session', 'new'], false)[0].id).toBe('session.new');
   });
 
   it('has the keys of a Mac’s terminals', () => {

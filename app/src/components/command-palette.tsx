@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Cancel01Icon, CommandIcon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
-import { type CommandId, type CommandSpec, COMMAND_GROUPS, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
+import { type CommandId, type CommandSpec, findCommands, keysLabel, runCommand, useCommandsOn } from '@/app/commands';
 import { platform } from '@/app/platform';
 import { searchLink } from '@/app/search-link';
 import { primaryAction } from '@/app/work-actions';
@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { PaletteActions } from '@/components/palette-actions';
+import { PaletteCommand } from '@/components/palette-command';
 import { PaletteFilters } from '@/components/palette-filters';
 import { usePaletteRows } from '@/components/use-palette-rows';
 import { useResultCursor } from '@/components/use-result-cursor';
@@ -39,10 +40,9 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
   // A search from outside the app must never preselect a command, even before the
   // first Host has connected. Typing a new query returns to normal search.
   const linked = linkedQuery !== undefined && query === linkedQuery;
-  const matching: Result[] = linked || selected.length ? [] : COMMAND_GROUPS
-    .flatMap((group) => commands.filter((command) => command.group === group))
-    .filter(({ title, group }) => words.every((word) => `${group} ${title}`.toLocaleLowerCase().includes(word)))
-    .map((command) => ({ id: command.id, command, group: 'Commands' }));
+  const matches = linked || selected.length ? [] : findCommands(commands, words, onlyCommands);
+  const grouped = !words.length || matches.every((command) => command.group === matches[0].group);
+  const matching: Result[] = matches.map((command) => ({ id: command.id, command, group: grouped ? command.group : 'Commands' }));
   const places = useMemo(() => onlyCommands ? [] : selected.length || words.length
     ? rows(findWork(selected.length ? filterWork(work, selected, pins) : work, words), 'Results') : [
       ...rows(waiting, 'Needs you'),
@@ -154,11 +154,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                       }}
                       className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted pointer-coarse:min-h-11'>
                       {'command' in result ? (
-                        <>
-                          <span className='w-14 shrink-0 text-xs text-muted-foreground'>{result.command.group}</span>
-                          <span className='min-w-0 flex-1 truncate'>{result.command.title}</span>
-                          {result.command.keys && <kbd className='shrink-0 font-sans text-xs text-muted-foreground'>{keysLabel(result.command.keys)}</kbd>}
-                        </>
+                        <PaletteCommand command={result.command} grouped={grouped} aliases={onlyCommands} />
                       ) : (
                         <>
                           <WorkIcon item={result.item} />
@@ -198,7 +194,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
               </div>
             )}
             <div className='flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground'>
-              <button type='button' className='rounded-sm outline-ring hover:text-foreground focus-visible:outline-2'
+              <button type='button' className='-my-1 min-h-7 rounded-sm outline-ring hover:text-foreground focus-visible:outline-2 pointer-coarse:min-h-9'
                 onClick={() => {
                   cursor.reset();
                   setQuery(onlyCommands ? query.replace(/^\s*>\s*/, '') : `> ${query}`);

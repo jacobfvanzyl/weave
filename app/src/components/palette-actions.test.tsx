@@ -25,6 +25,34 @@ function actions(query: string) {
 
 beforeEach(() => localStorage.clear());
 
+describe('commands in search', () => {
+  it.each(['>new session', '>NS', '> session new'])('opens New Session for %s even with New Thread enabled', async (query) => {
+    render(<Workspace scenario='desk' />);
+    const input = search(query);
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('New Session');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByRole('dialog', { name: 'New Session' })).toBeInTheDocument();
+  });
+
+  it('shows short names in command mode and only offers actions the Host supports', async () => {
+    render(<Workspace scenario='desk' />);
+    const input = search('>');
+    expect(screen.getByText('>wt')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: '>vd' } });
+    expect(screen.queryByRole('option')).toBeNull();
+    fireEvent.change(input, { target: { value: '>wt' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(await screen.findByRole('tab', { name: 'New worktree' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('offers an available desktop explicitly and never runs a typed alias without Return', () => {
+    render(<Workspace scenario='desktop' />);
+    search('>vd');
+    expect(screen.getByRole('option', { selected: true })).toHaveTextContent('Open Virtual Desktop');
+    expect(document.querySelector('[data-slot="screen-canvas"]')).toBeNull();
+  });
+});
+
 describe('reusable searches', () => {
   it('copies only the typed work search on request, retaining the query and selection', async () => {
     const user = userEvent.setup();

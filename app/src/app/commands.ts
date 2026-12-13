@@ -20,20 +20,23 @@ export type CommandSpec = {
    * letter, a digit, `[`, `]`, `,`, `=`, `-`, `Enter`, or `Left`, `Right`, `Up`, `Down`.
    */
   keys?: string;
+  /** A short name typed after > in the palette. It never installs a key binding. */
+  alias?: string;
 };
 
-const spec = (id: string, title: string, group: CommandGroup, keys?: string): CommandSpec => ({ id, title, group, ...(keys ? { keys } : {}) });
+const spec = (id: string, title: string, group: CommandGroup, keys?: string, alias?: string): CommandSpec =>
+  ({ id, title, group, ...(keys ? { keys } : {}), ...(alias ? { alias } : {}) });
 
 export const tabDigits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 
 export const COMMANDS = [
   spec('thread.new', 'New Thread', 'Session', 'Mod+N'),
-  spec('screen.desktop', 'Open Virtual Desktop', 'Session'),
+  spec('screen.desktop', 'Open Virtual Desktop', 'Session', undefined, 'vd'),
   spec('screen.window', 'Show a Mac Window…', 'Session'),
   spec('terminal.new', 'New Terminal', 'Session', 'Mod+Shift+N'),
   spec('block.add', 'New Block…', 'Session', 'Mod+O'),
-  spec('session.new', 'New Session…', 'Session'),
-  spec('worktree.new', 'New Worktree…', 'Session', 'Mod+Alt+N'),
+  spec('session.new', 'New Session…', 'Session', undefined, 'ns'),
+  spec('worktree.new', 'New Worktree…', 'Session', 'Mod+Alt+N', 'wt'),
   spec('bot.new', 'New Bot…', 'Session'),
   spec('session.end', 'End Session…', 'Session'),
   spec('project.add', 'Add Project…', 'Session'),
@@ -65,7 +68,7 @@ export const COMMANDS = [
   spec('home.open', 'Home', 'Go', 'Mod+Shift+H'),
   spec('history.back', 'Go Back', 'Go', 'Mod+['),
   spec('history.forward', 'Go Forward', 'Go', 'Mod+]'),
-  spec('work.waiting', 'Next Waiting Request', 'Go', 'Mod+Shift+U'),
+  spec('work.waiting', 'Next Waiting Request', 'Go', 'Mod+Shift+U', 'wait'),
   spec('sidebar.toggle', 'Toggle Sidebar', 'Go', 'Mod+B'),
   ...tabDigits.map((n) => spec(`tab.go${n}`, n === 9 ? 'Last Tab' : `Go to Tab ${n}`, 'Go', `Mod+${n}`)),
   spec('tab.next', 'Next Tab', 'Go', 'Mod+Shift+]'),
@@ -84,6 +87,26 @@ export const COMMANDS = [
 export type CommandId = (typeof COMMANDS)[number]['id'];
 
 export const COMMAND_GROUPS: readonly CommandGroup[] = ['Session', 'Tab', 'Block', 'Go'];
+
+/** A title match comes before a group match. Otherwise "new session" can start a thread. */
+export function findCommands(enabled: readonly CommandSpec[], words: readonly string[], onlyCommands: boolean) {
+  const phrase = words.join(' ');
+  const alias = onlyCommands && phrase ? COMMANDS.find((command) => command.alias === phrase) : undefined;
+  if (alias) return enabled.filter(({ id }) => id === alias.id);
+  const score = ({ title, group }: CommandSpec) => {
+    const name = title.replace(/…$/, '').toLocaleLowerCase();
+    if (!phrase || name === phrase) return 0;
+    if (name.startsWith(phrase)) return 1;
+    if (words.every((word) => name.includes(word))) return 2;
+    const label = `${group.toLocaleLowerCase()} ${name}`;
+    return words.every((word) => label.includes(word)) ? 3 : undefined;
+  };
+  return COMMAND_GROUPS.flatMap((group) => enabled.filter((command) => command.group === group))
+    .flatMap((command) => {
+      const rank = score(command);
+      return rank === undefined ? [] : [{ command, rank }];
+    }).sort((a, b) => a.rank - b.rank).map(({ command }) => command);
+}
 
 export const commandSpec = (id: string): CommandSpec | undefined => COMMANDS.find((command) => command.id === id);
 export const isCommand = (id: unknown): id is CommandId => typeof id === 'string' && commandSpec(id) !== undefined;
