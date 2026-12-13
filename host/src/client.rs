@@ -2118,6 +2118,7 @@ impl Connection {
             let root = live
                 .as_ref()
                 .map_or_else(|| thread_id.clone(), |thread| thread.summary().thread_id);
+            registry.check_thread_id(&root)?;
             (live, registry.known.get(&root).cloned())
         };
         // A thread belongs to the agent it was started with.
@@ -2293,8 +2294,14 @@ impl Connection {
     async fn delete(&self, request: DeleteThreadRequest) -> Result<Empty, Error> {
         let hello = self.hello_info()?;
         let thread_id = request.thread_id;
-        let live = self.shared.registry().live(&thread_id);
-        let known = self.shared.registry().known.get(&thread_id).cloned();
+        let (live, known) = {
+            let registry = self.shared.registry();
+            registry.check_thread_id(&thread_id)?;
+            (
+                registry.live(&thread_id),
+                registry.known.get(&thread_id).cloned(),
+            )
+        };
         let agent_id = live
             .as_ref()
             .map(|thread| thread.agent_id.clone())
@@ -3422,6 +3429,7 @@ async fn take_up_with(
     additional_directories: Vec<PathBuf>,
     policy: PermissionPolicy,
 ) -> Result<(ThreadHandle, Vec<String>), Error> {
+    shared.registry().check_thread_id(&thread_id)?;
     let (instance, git) = tokio::join!(
         shared.instance(agent, &cwd, headless(agent.options)),
         shared.git.locate(&cwd),
@@ -3991,6 +3999,8 @@ fn open(
     servers: Servers,
     git: Option<GitLocation>,
 ) -> Result<ThreadHandle, Error> {
+    // Check again after the asynchronous ACP setup, including ids returned by session/new.
+    shared.registry().check_thread_id(&thread_id)?;
     let (journal, blank, agent_sessions, title, agent_title, last_activity_ms, queue, starter) =
         match origin {
             Origin::New {

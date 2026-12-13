@@ -1286,6 +1286,23 @@ pub(crate) struct Registry {
 }
 
 impl Registry {
+    /// An agent can expose even an unused ACP session in its own history.
+    /// Opening that id as an unrecorded thread would give the same conversation
+    /// two journals. Deleting it would leave the real thread unable to resume.
+    pub(crate) fn check_thread_id(&self, id: &ThreadId) -> Result<(), Error> {
+        if !self.known.contains_key(id)
+            && let Some((owner, _)) = self
+                .known
+                .iter()
+                .find(|(_, record)| record.agent_sessions.contains(id))
+        {
+            return Err(Error::invalid_params().data(format!(
+                "That agent session belongs to Weave thread {owner}. Use that thread id."
+            )));
+        }
+        Ok(())
+    }
+
     /// The open thread `thread_id` is, or belongs to as a subagent.
     pub(crate) fn live(&self, thread_id: &ThreadId) -> Option<ThreadHandle> {
         self.threads.get(&self.root(thread_id)).cloned()

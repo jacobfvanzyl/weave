@@ -857,3 +857,68 @@ async fn an_agent_that_cant_resume_or_load_keeps_its_process() {
     assert_eq!(world.launched().len(), started, "nothing started");
     client.turn(&thread_id, "hello").await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_acp_ids_of_a_moved_blank_thread_never_open_or_delete_a_second_thread() {
+    let world = World::new(Ok("98.0.0"), None);
+    let daemon = world.daemon();
+    let mut client = Client::new(&daemon).await;
+    let id = client.create(&world, "claude").await.thread_id;
+    client
+        .connection
+        .send(UpdateAgentRequest {
+            agent_id: "claude".to_owned(),
+        })
+        .await
+        .expect("update");
+    for _ in 0..2 {
+        client
+            .connection
+            .send(ReopenThreadRequest {
+                thread_id: id.clone(),
+            })
+            .await
+            .expect("move");
+    }
+    client.turn(&id, "the first prompt").await;
+    // A person can still see these ids in the agent's own CLI or traces.
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(world.dir.path().join("agent-state.json")).expect("state"),
+    )
+    .expect("sessions");
+    let private: Vec<_> = saved["sessions"]
+        .as_array()
+        .expect("list")
+        .iter()
+        .map(|entry| ThreadId::new(entry["id"].as_str().expect("id").to_owned()))
+        .filter(|other| *other != id)
+        .collect();
+    assert_eq!(private.len(), 2);
+    let other = Client::new(&daemon).await;
+    for thread_id in &private {
+        let attach = AttachThreadRequest {
+            thread_id: thread_id.clone(),
+            after: None,
+            agent_id: Some("claude".to_owned()),
+            cwd: Some(world.dir.path().to_path_buf()),
+            trace: false,
+            observe: false,
+        };
+        let result = other.connection.send(attach).await;
+        assert!(
+            result.is_err(),
+            "attaching by an ACP id started another copy"
+        );
+        let delete = weave_host_protocol::threads::DeleteThreadRequest {
+            thread_id: thread_id.clone(),
+            agent_id: Some("claude".to_owned()),
+        };
+        let result = other.connection.send(delete).await;
+        assert!(
+            result.is_err(),
+            "deleting a private id removed the underlying session"
+        );
+    }
+    client.turn(&id, "still available").await;
+    daemon.shutdown().await;
+}
