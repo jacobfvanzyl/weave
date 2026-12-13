@@ -114,7 +114,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
         setActing(undefined);
       } else onOpenChange(next);
     }}>
-      <DialogContent className='flex max-h-[min(34rem,calc(var(--app-height)-2rem))] w-[min(36rem,calc(100%-1.25rem))] flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-xl'
+      <DialogContent data-work-search='' className='flex w-[min(36rem,calc(100%-1.25rem))] translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-xl'
         showCloseButton={false} initialFocus={input}>
         <DialogHeader className='sr-only'>
           <DialogTitle>Commands</DialogTitle>

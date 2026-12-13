@@ -120,12 +120,18 @@ const flows: Record<string, Flow> = {
     async run({ page, mod, role, capture }) {
       await page.keyboard.press(mod + '+k');
       const search = role('combobox', 'Search work and commands');
+      const top = () => search.evaluate((node) => node.getBoundingClientRect().top);
+      await role('dialog', 'Commands').evaluate(async (node) => {
+        await Promise.all(node.getAnimations().map((animation) => animation.finished));
+      });
+      const anchored = await top();
       for (const [query, title] of [
         ['>new session', 'New Session'], ['>ns', 'New Session'], ['>wait', 'Next Waiting Request'],
         ['>vd', 'Open Virtual Desktop'], ['>wt', 'New Worktree'],
       ]) {
         await search.fill(query);
         await page.getByRole('option', { selected: true }).filter({ hasText: title }).waitFor();
+        assert(Math.abs(await top() - anchored) < 1, 'Search moved when the result count changed');
       }
       await capture('worktree');
       await search.press('Enter');

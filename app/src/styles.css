@@ -508,6 +508,18 @@ html[data-device-idiom="phone"] [data-slot="alert-dialog-content"] {
   overflow-y: auto;
 }
 
+/* Anchor the field where the largest result list starts. Filtering, no matches and the
+   action panel can then shrink the list without moving the field under someone's finger. */
+html [data-slot="dialog-content"][data-work-search] {
+  --search-top: max(1rem, calc(env(safe-area-inset-top) + 0.5rem));
+  --search-bottom: max(1rem, calc(env(safe-area-inset-bottom) + 0.5rem));
+  --search-space: calc(var(--app-height) - var(--search-top) - var(--search-bottom));
+  --search-height: min(34rem, var(--search-space));
+  top: calc(var(--search-top) + (var(--search-space) - var(--search-height)) / 2);
+  max-height: var(--search-height);
+  overflow: hidden;
+}
+
 /* An inline diagram pans sideways but leaves a vertical swipe to scroll the transcript, which
    Streamdown's touch-action: none would take; fullscreen still pans every way. */
 [data-streamdown="mermaid-block"] [role="application"] { touch-action: pan-y !important; }
