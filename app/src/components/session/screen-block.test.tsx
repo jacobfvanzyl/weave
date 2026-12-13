@@ -283,14 +283,22 @@ describe('a dedicated desktop', () => {
     } finally {
       bounds.mockRestore();
     }
-    act(() => {
-      host.open();
-      host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
-      host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
-      host.say({ desktop: { windows: [1] } });
-      host.say({ input: { available: true } });
-    });
-    expect(screen.getByText('Waiting for the Virtual Desktop…')).toBeInTheDocument();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      act(() => {
+        host.open();
+        host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+        host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
+        host.say({ desktop: { windows: [1] } });
+        host.say({ input: { available: true } });
+      });
+      expect(screen.getByText('Waiting for the Virtual Desktop…')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+      act(() => vi.advanceTimersByTime(3000));
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
     expect(screen.getByRole('button', { name: 'Control' })).toBeDisabled();
     act(() => host.say({ surfaces: { service: 'opaque' } }));
     const control = screen.getByRole('button', { name: 'Control' });

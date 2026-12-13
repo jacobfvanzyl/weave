@@ -342,7 +342,7 @@ const flows: Record<string, Flow> = {
   },
   appWindows: {
     mock: 'apps',
-    async run({ page, phone, mod, role, button, capture }) {
+    async run({ page, phone, mac, mod, role, button, capture }) {
       // These two windows have the same app, bundle and PID. One is already in another worktree.
       const picker = async () => {
         await page.keyboard.press(mod + '+Shift+a');
@@ -380,9 +380,31 @@ const flows: Record<string, Flow> = {
       await role('option', /weave — docs.*Go to main/).waitFor();
       await capture('assigned');
       await role('option', /weave — docs/).click();
-      await button('Control').waitFor();
-      assert.equal(await button('Control').getAttribute('aria-pressed'), 'false');
+      const control = await button('Control').elementHandle();
+      assert(control);
+      await control.waitForElementState('enabled');
+      assert.equal(await control.getAttribute('aria-pressed'), 'false');
       await capture('return');
+      if (!phone) {
+        // Zoom temporarily unmounts the adjacent Block. Moving back to it
+        // must restore keyboard focus there without reconnecting the window.
+        const app = role('group', 'Block, weave — docs · Safari');
+        const thread = page.locator('[data-block="review"]');
+        const viewer = app.locator('canvas').first();
+        const canvas = await viewer.elementHandle();
+        await button('Control').focus();
+        await page.keyboard.press(mod + '+Shift+Enter');
+        await thread.waitFor({ state: 'hidden' });
+        await page.keyboard.press(mod + '+Shift+Enter');
+        await thread.waitFor();
+        // The portrait tablet puts the window below the Thread.
+        await page.keyboard.press(mod + (mac ? '+Alt+ArrowLeft' : '+Alt+ArrowUp'));
+        await page.waitForFunction(() => document.querySelector('[data-block="review"][data-focused]'));
+        await page.keyboard.press(mod + (mac ? '+Alt+ArrowRight' : '+Alt+ArrowDown'));
+        await page.waitForFunction(() => document.querySelector('[data-focused] [data-block-id] canvas'));
+        assert.equal(await app.getAttribute('data-focused'), 'true');
+        assert(await viewer.evaluate((node, before) => node === before, canvas), 'Changing focus reconnected the App');
+      }
       await page.keyboard.press(mod + '+w');
       await button('Disconnect screen').waitFor({ state: 'hidden' });
       await picker();

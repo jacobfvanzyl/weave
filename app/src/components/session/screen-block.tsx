@@ -113,6 +113,16 @@ function ScreenBody({ block, context }: ViewProps) {
   );
 }
 
+/** A normal first frame takes a moment. Offer retry only if it stalls. */
+function WaitingForPicture({ desktop, target, retry }: { desktop: boolean; target: string; retry: React.ReactNode }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(timer);
+  }, []);
+  return <ScreenNotice desktop={desktop} title={`Waiting for the ${target}…`} busy actions={slow && retry} />;
+}
+
 type LiveProps = ViewProps & {
   source: ScreenProps;
   hostName: string;
@@ -235,8 +245,9 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
       case 'paused': return <ScreenNotice title='Paused while Weave is in the background' desktop={desktop} />;
       case 'connecting': return <ScreenNotice title={`Connecting to ${hostName}…`} desktop={desktop} busy />;
       case 'reconnecting': return <ScreenNotice title={`Reconnecting to ${hostName}…`} desktop={desktop} busy actions={again}>{state.message}</ScreenNotice>;
-      case 'waiting': return <ScreenNotice desktop={desktop} title={state.hidden ? 'Window hidden' : `Waiting for the ${target}…`}
-        busy={!state.hidden} actions={state.hidden ? choose : again}>{state.hidden ? `Show this window on ${hostName} to continue.` : undefined}</ScreenNotice>;
+      case 'waiting': return state.hidden
+        ? <ScreenNotice desktop={desktop} title='Window hidden' actions={choose}>Show this window on {hostName} to continue.</ScreenNotice>
+        : <WaitingForPicture desktop={desktop} target={target} retry={again} />;
       case 'showing': return null;
     }
   })();
