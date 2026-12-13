@@ -306,11 +306,12 @@ describe('a dedicated desktop', () => {
   it('opens the Virtual Desktop already in the layout without creating a duplicate', async () => {
     const user = userEvent.setup();
     render(<MockApp scenario='desktop' />);
-    act(() => runCommand('screen.desktop'));
-    await screen.findByRole('button', { name: 'Bring a window here' });
+    const desktop = within(screen.getByRole('group', { name: 'Block, Virtual Desktop' }));
+    act(() => expect(runCommand('screen.desktop')).toBe(true));
+    await desktop.findByRole('button', { name: 'Bring a window here' });
     expect(screen.getAllByRole('group', { name: 'Block, Virtual Desktop' })).toHaveLength(1);
-    await user.click(screen.getByRole('button', { name: 'Disconnect screen' }));
-    expect(screen.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
+    await user.click(desktop.getByRole('button', { name: 'Disconnect screen' }));
+    expect(desktop.getByRole('button', { name: 'Open desktop' })).toBeInTheDocument();
   });
 
   it('arranges managed windows and returns just the selected one without enabling control', async () => {
