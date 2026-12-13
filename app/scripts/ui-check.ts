@@ -20,7 +20,7 @@ const { values } = parseArgs({
 });
 const devices = {
   mac: { width: 1320, height: 840, idiom: '' },
-  tablet: { width: 748, height: 968, idiom: 'pad' },
+  tablet: { width: 820, height: 1180, idiom: 'pad' },
   phone: { width: 390, height: 844, idiom: 'phone' },
 };
 const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--dist dir] [--out screenshots-dir] [--video-dir synthetic-frames]';
@@ -109,7 +109,7 @@ const flows: Record<string, Flow> = {
   },
   focus: {
     mock: 'desk',
-    async run({ page, phone, mod, role }) {
+    async run({ page, phone, mac, mod, role, button }) {
       const composer = (id: string) => page.locator('[data-block-id="' + id + '"]').getByRole('textbox', { name: 'Message agent' });
       const draft = 'Keep this draft on the left.';
       await composer('review').fill(draft);
@@ -131,6 +131,15 @@ const flows: Record<string, Flow> = {
       if (phone) await role('tab', /Keep closed threads/).click();
       else await page.keyboard.press(mod + '+Alt+ArrowLeft');
       assert.equal(await composer('review').inputValue(), draft);
+      if (!mac && !phone) {
+        assert(await composer('review').evaluate((node) => node.clientWidth > 300), 'iPad split composer is too narrow');
+        await button(/^Show Sessions/).click();
+        const sidebar = role('dialog', 'Sidebar');
+        await sidebar.waitFor();
+        await page.keyboard.press('Escape');
+        await sidebar.waitFor({ state: 'hidden' });
+        assert.equal(await composer('review').inputValue(), draft);
+      }
     },
   },
   worktree: {

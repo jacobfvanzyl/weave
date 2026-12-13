@@ -54,10 +54,10 @@ describe('finding work', () => {
     expect(await screen.findByRole('combobox', { name: 'Search work and commands' })).toBeVisible();
   });
 
-  it('dismisses the sidebar sheet when going Home or navigating from search on a narrow iPad', async () => {
+  it.each([740, 820])('dismisses the sidebar sheet on navigation on a %ipx iPad', async (width) => {
     const user = userEvent.setup();
     document.documentElement.dataset.deviceIdiom = 'pad';
-    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(740);
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(width);
     render(<Workspace />);
     await user.click(await screen.findByRole('button', { name: /Show Sessions/ }));
     const sidebar = await screen.findByRole('dialog', { name: 'Sidebar' });
