@@ -29,7 +29,10 @@ transfer, resize, restore, disconnect, permission loss, display removal and scre
 For a Mac with both H.264 and HEVC hardware support, set `WEAVE_SCREEN_TEST_CODECS=1` when
 running `swift test`. The fixture encodes portrait and landscape IOSurfaces, requests fresh
 keyframes and decodes the resulting stream in memory. The same-size restart test also checks
-that a surface-only interval cannot replay pixels from the previous encoder. `WEAVE_SCREEN_TEST_PRIVATE_API=1` also
+that a surface-only interval cannot replay pixels from the previous encoder. The stall tests
+hold a private work queue to simulate a stuck encoder. With the codecs enabled they also
+keep a real encoded frame idle beyond its deadline and request a new keyframe before
+stalling the next frame. `WEAVE_SCREEN_TEST_PRIVATE_API=1` also
 checks the current system's Objective-C selectors, type encodings and AX number lookup symbol
 without creating a display.
 
@@ -528,9 +531,14 @@ that is the same window filter, so FORMAT, FRAME, the other EVENTs and idle fram
   arrives meanwhile waits in a one-slot mailbox where a newer frame replaces it. At most three
   capture surfaces are held (in the encoder, waiting, and the last one kept for keyframe requests),
   and `queueDepth` is 5, so the pool always has two to deliver into.
-- **Nothing runs when there is nothing to do,** with one exception. The window's size comes with
+- **Stalled encoding.** Each admitted frame has five seconds to return. One delayed check
+  runs outside the encoder queue and follows the current frame's deadline. Replacing a
+  waiting frame cannot extend it. If the deadline expires, the helper revokes buffered
+  frames, stops that capture and releases control. A still picture has no deadline.
+  Teardown queues disposal of the hardware session without waiting for a stuck driver.
+- **Window lifetime.** The window's size comes with
   each frame (`contentRect` over `contentScale`, and `scaleFactor`); its title is read from the
-  window server at most once a second, after a frame. The exception: when a window closes,
+  window server at most once a second, after a frame. When a window closes,
   ScreenCaptureKit on macOS 27.2 neither stops the stream nor sends a stopped frame (measured), and
   without Accessibility there's no notification of a closed window. So a timer asks the window
   server about that one window every two seconds, with a second's leeway. When the window's app
@@ -633,9 +641,10 @@ So:
   running the installed `weave-screen list` or `capture` beside the Host, or a Host restarted while
   its old helper is still putting windows back, and the old one's exit lands beside the new one's
   captures.
-- **A capture that never ends** (a hardware encoder that stops answering, say) can't be killed on
-  its own: the Host gives up on it after its wait (2 s, 5 s with a display) and forgets it, and it
-  runs on in the helper until the helper ends.
+- **A blocked system call** can outlive a capture. A stuck VideoToolbox queue no longer holds
+  up returning windows or telling the viewer. If the driver never returns, that queue and
+  its outstanding frame can remain until the helper exits. The Host still has a bounded
+  wait for capture shutdown (2 s, 5 s with a display).
 - **Still windows weren't still** on 2026-11-16: a test window that draws once, and a plain label
   window, were captured at 20 to 58 frames a second, each marked wholly dirty, not the pairs a
   second measured before. On the local path each costs a Mach message; on the decoded path an
@@ -649,6 +658,6 @@ So:
   key repeat of its own (the client sends repeats); no pressure, no gestures but scrolling.
 - **Audio, the cursor** (`showsCursor` is off; a pointer moving over the window makes no frames),
   thumbnails in `list`, dirty-rectangle coding, several sizes of one window at once.
-- **Sill's encoder watchdog and slow-state session replacement.** A hardware encoder that stops
-  answering stalls the stream until it is stopped.
+- **Automatic encoder replacement.** Reopening a failed view starts a new capture. The helper
+  leaves that choice to the person after an encoder timeout.
 - **Linux.** It is a macOS program; the Host should say it has no screens elsewhere.

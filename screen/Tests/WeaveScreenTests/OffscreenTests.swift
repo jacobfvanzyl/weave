@@ -134,6 +134,80 @@ import Testing
         }
     }
 
+    // No hardware required. Holding the work queue simulates a VideoToolbox call
+    // that never returns, including the case where session teardown cannot run.
+    @Test func stalledEncoderReleasesTheCaptureAndRejectsLateWork() throws {
+        let output = EncodedOutput()
+        let queue = DispatchQueue(label: "test.weave-screen.stall")
+        let encoder = VideoEncoder(settings: .init(codec: .h264, fps: 30), stats: Stats(),
+                                   encodeQueue: queue, frameTimeout: .milliseconds(80),
+                                   onOutput: { output.append($0) }, onFailure: { output.fail($0) })
+        let size = PixelSize(width: 640, height: 480)
+        let frame = try makeImage(size: size, brightness: 70)
+        queue.suspend()
+        defer { queue.resume(); queue.sync {} }
+        encoder.beginStream(size: size)
+        #expect(encoder.encode(frame, pts: .zero))
+        // A newer frame in the mailbox cannot restart the clock on the first.
+        #expect(encoder.encode(frame, pts: .zero))
+        #expect(output.ready.wait(timeout: .now() + 2) == .success)
+        #expect(output.lock.withLock { output.failure?.contains("stalled") == true })
+        encoder.beginStream(size: size)
+        #expect(!encoder.encode(frame, pts: .zero))
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async { encoder.finish(); done.signal() }
+        #expect(done.wait(timeout: .now() + 1) == .success)
+        #expect(output.lock.withLock { output.stream.isEmpty })
+    }
+
+    @Test func encoderTimeoutIgnoresRetiredFramesAndIdleStreams() throws {
+        let output = EncodedOutput()
+        let queue = DispatchQueue(label: "test.weave-screen.idle")
+        let encoder = VideoEncoder(settings: .init(codec: .h264, fps: 30), stats: Stats(),
+                                   encodeQueue: queue, frameTimeout: .milliseconds(80),
+                                   onOutput: { output.append($0) }, onFailure: { output.fail($0) })
+        let size = PixelSize(width: 640, height: 480)
+        let frame = try makeImage(size: size, brightness: 70)
+        queue.suspend()
+        defer { queue.resume(); queue.sync {} }
+        encoder.beginStream(size: size)
+        #expect(encoder.encode(frame, pts: .zero))
+        encoder.suspend()
+        encoder.beginStream(size: size)
+        #expect(output.ready.wait(timeout: .now() + .milliseconds(220)) == .timedOut)
+        #expect(encoder.encode(frame, pts: .zero))
+        encoder.suspend()
+        #expect(output.ready.wait(timeout: .now() + .milliseconds(220)) == .timedOut)
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["WEAVE_SCREEN_TEST_CODECS"] == "1"))
+    func aStillPictureStaysCurrentUntilAnActualFrameStalls() throws {
+        let size = PixelSize(width: 640, height: 480)
+        let image = try makeImage(size: size, brightness: 180)
+        let output = EncodedOutput()
+        let queue = DispatchQueue(label: "test.weave-screen.still")
+        let encoder = VideoEncoder(settings: .init(codec: .hevc, fps: 30), stats: Stats(),
+                                   encodeQueue: queue, frameTimeout: .seconds(1),
+                                   onOutput: { output.append($0) }, onFailure: { output.fail($0) })
+        defer { encoder.finish() }
+        encoder.beginStream(size: size)
+        #expect(encoder.encode(image, pts: .zero))
+        try output.wait()
+        let permit = try #require(output.lock.withLock { output.permits.first })
+        // No work pending after the first picture. Waiting longer than the
+        // deadline must not revoke the viewer or discard the cached picture.
+        #expect(output.ready.wait(timeout: .now() + 1.25) == .timedOut)
+        #expect(permit.allows())
+        encoder.requestKeyframe()
+        try output.wait()
+        queue.suspend()
+        defer { queue.resume(); queue.sync {} }
+        #expect(encoder.encode(image, pts: .zero))
+        #expect(output.ready.wait(timeout: .now() + 3) == .success)
+        #expect(!permit.allows())
+        #expect(output.lock.withLock { output.permits.count == 2 && output.failure != nil })
+    }
+
     private func exercise(_ codec: Codec) throws {
         let output = EncodedOutput()
         let encoder = VideoEncoder(settings: .init(codec: codec, fps: 30), stats: Stats(),

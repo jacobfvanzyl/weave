@@ -5,8 +5,8 @@
 // the encoder, a one-slot mailbox behind it where a newer frame replaces a waiting one, timestamps
 // that only go forward). Changed for weave-screen: H.264 beside HEVC, hardware required with no
 // software fallback, low-latency rate control when granted, no periodic keyframes, a new session
-// when the frames' size changes, and output as weave-screen's wire frames. Sill's watchdog and
-// slow-state session replacement are left out.
+// when the frames' size changes, and output as weave-screen's wire frames. A stalled frame ends
+// the capture in Weave. It never replaces a live session behind the viewer.
 
 import CoreMedia
 import CoreVideo
@@ -57,7 +57,8 @@ final class VideoEncoder: @unchecked Sendable {
     private let stats: Stats
     private let onOutput: @Sendable (Output) -> Void
     private let onFailure: @Sendable (String) -> Void
-    private let encodeQueue = DispatchQueue(label: "weave-screen.encode", qos: .userInteractive)
+    private let encodeQueue: DispatchQueue
+    private let frameTimeout: DispatchTimeInterval
 
     // encodeQueue only.
     private var session: VTCompressionSession?
@@ -66,8 +67,9 @@ final class VideoEncoder: @unchecked Sendable {
     // Under `lock`.
     private let lock = NSLock()
     private typealias Frame = Unchecked<(buffer: CVPixelBuffer, pts: CMTime)>
-    /// A frame is on its way into VideoToolbox or inside it.
-    private var inside = false
+    /// Set only while one frame is on its way into VideoToolbox or inside it.
+    private var frameDeadline: DispatchTime?
+    private var checkingFrame = false
     private var waiting: Frame?
     /// The newest captured frame: re-encoded when a keyframe is asked for and the window is still.
     private var lastFrame: Unchecked<CVPixelBuffer>?
@@ -82,10 +84,15 @@ final class VideoEncoder: @unchecked Sendable {
     /// The description last sent in a FORMAT; nil sends the next one again.
     private var lastDescription: Data?
 
-    init(settings: Settings, stats: Stats, onOutput: @escaping @Sendable (Output) -> Void,
+    init(settings: Settings, stats: Stats,
+         encodeQueue: DispatchQueue = DispatchQueue(label: "weave-screen.encode", qos: .userInteractive),
+         frameTimeout: DispatchTimeInterval = .seconds(5),
+         onOutput: @escaping @Sendable (Output) -> Void,
          onFailure: @escaping @Sendable (String) -> Void) {
         self.settings = settings
         self.stats = stats
+        self.encodeQueue = encodeQueue
+        self.frameTimeout = frameTimeout
         self.onOutput = onOutput
         self.onFailure = onFailure
     }
@@ -132,17 +139,19 @@ final class VideoEncoder: @unchecked Sendable {
     /// wire output before switching modes. The encoder queue disposes of the
     /// hardware session before it ever admits a new generation's first frame.
     func suspend() {
-        lock.withLock {
-            guard let permit else { return }
-            permit.revoke()
-            self.permit = nil
-            waiting = nil
-            lastFrame = nil
-            inside = false
-            keyframeRequested = false
-            lastDescription = nil
-            encodeQueue.async { [self] in discardSession() }
-        }
+        lock.withLock { suspendLocked() }
+    }
+
+    private func suspendLocked() {
+        guard let permit else { return }
+        permit.revoke()
+        self.permit = nil
+        waiting = nil
+        lastFrame = nil
+        frameDeadline = nil
+        keyframeRequested = false
+        lastDescription = nil
+        encodeQueue.async { [self] in discardSession() }
     }
 
     /// Only after the old sample queue has drained. A format and keyframe
@@ -168,24 +177,53 @@ final class VideoEncoder: @unchecked Sendable {
     }
 
     func finish() {
-        lock.withLock { dead = true }
-        suspend()
-        encodeQueue.sync { discardSession() }
+        // Revocation is synchronous. Never wait for VideoToolbox to drain on
+        // the capture task. The queue may be stuck in the very call that failed.
+        lock.withLock {
+            dead = true
+            suspendLocked()
+        }
     }
 
     private func admitLocked(_ frame: Frame) {
         guard let permit else { return }
-        if inside {
+        if frameDeadline != nil {
             if waiting != nil { stats.add(\.dropped) }   // the newer frame wins
             waiting = frame
             return
         }
-        inside = true
+        let deadline = DispatchTime.now() + frameTimeout
+        frameDeadline = deadline
+        if !checkingFrame { watchLocked(until: deadline) }
         encodeQueue.async { [self] in submit(frame, permit: permit) }
     }
 
+    /// One check per timeout interval, independent of the queue that may be
+    /// blocked. A newer frame gets its own deadline. A still picture has none.
+    private func watchLocked(until deadline: DispatchTime) {
+        checkingFrame = true
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline) { [weak self] in
+            self?.checkFrame()
+        }
+    }
+
+    private func checkFrame() {
+        let stalled = lock.withLock {
+            checkingFrame = false
+            guard !dead, let deadline = frameDeadline else { return false }
+            if deadline > .now() {
+                watchLocked(until: deadline)
+                return false
+            }
+            dead = true
+            suspendLocked()
+            return true
+        }
+        if stalled { onFailure("Video encoding stalled. Reopen the view to try again.") }
+    }
+
     private func reencodeIfIdleLocked() {
-        guard keyframeRequested, !inside, waiting == nil, let last = lastFrame else { return }
+        guard keyframeRequested, frameDeadline == nil, waiting == nil, let last = lastFrame else { return }
         if let expected, Self.size(of: last.value) != expected { return }
         // Stamped now, on the capture's clock (the host time clock); `submit` keeps it after the
         // last frame's.
@@ -275,7 +313,7 @@ final class VideoEncoder: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard self.permit === permit else { return }
-        inside = false
+        frameDeadline = nil
         guard !dead else { return }
         if let next = waiting {
             waiting = nil
