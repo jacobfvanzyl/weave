@@ -157,9 +157,12 @@ describe.skipIf(!devHostAvailable())('a Session that ends', () => {
       const elsewhere = await prompted();
       const created = await prompted();
       const key = sessionKey(hostId, realpathSync(host.cwd));
-      pad.actions.addToSession?.(key, { threads: [created.key.slice(created.key.indexOf('/') + 1)], terminals: [] });
+      const threadId = created.key.slice(created.key.indexOf('/') + 1);
+      pad.actions.addToSession?.(key, { threads: [threadId], terminals: [] });
       mac.actions.selectSession?.(key);
-      await waitFor(() => mac.snapshot().session, 'the Mac to show it');
+      // Selecting a directory can show a blank Session before the Host has saved
+      // the iPad's change. End it only once the Mac knows which thread belongs to it.
+      await waitFor(() => mac.snapshot().session?.own?.threads.includes(threadId), 'the Mac to see the Session’s thread');
 
       // The Mac ends it: the iPad hears, the thread it had open closes, and nothing is left of it.
       await mac.actions.endSession?.(key);
