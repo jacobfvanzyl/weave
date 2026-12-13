@@ -16,8 +16,9 @@ Each change is marked `weave:` where it is made.
   watches, so sizing the spacer re-fired the observer. That frame painted content that had shrunk
   under a held turn at a scroll position the browser had clamped, then snapped back: the
   transcript flashed down by what folded (204px for a short turn ending) and back. The spacer is
-  now the content's sibling in the viewport (`MessageScrollerContent`), so nothing the handler
-  does resizes what it watches, and the observers call `handleResize` directly. The geometry
+  now the content's sibling in the viewport (`MessageScrollerContent`). The observers call
+  `handleResize` directly to position the turn. Only publication to React waits until the next
+  frame, since showing or hiding the docked Latest button resizes the viewport. The geometry
   sizes the spacer from the content's own box (`getTailSpacerHeight`, `getContentBoxBottom`)
   and reads the content's padding from the content (`getElementScrollTop`).
 - **Following glides.** While following the live end, a reply that grows is followed a quarter

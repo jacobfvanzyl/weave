@@ -238,6 +238,13 @@ const flows: Record<string, Flow> = {
   thread: {
     mock: 'review',
     async run({ page, mod, role, button, capture }) {
+      // The scroller adjusts this sibling in a ResizeObserver, before paint.
+      // Even a 0.01ms height transition can leave WebKit one frame behind.
+      const instant = await page.locator('[data-message-scroller-spacer]').first().evaluate((element) => {
+        const style = getComputedStyle(element);
+        return style.transitionProperty === 'none' || style.transitionDuration.split(',').every((time) => parseFloat(time) === 0);
+      });
+      assert(instant, 'Reduce Motion must leave the transcript spacer unanimated');
       await page.keyboard.press(mod + '+f');
       const find = role('textbox', 'Find in thread');
       await find.fill('recent');

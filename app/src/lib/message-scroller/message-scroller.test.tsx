@@ -2188,6 +2188,30 @@ describe("MessageScroller in weave", () => {
     expect(rendered.message("prompt").getBoundingClientRect().top).toBe(64)
   })
 
+  it("waits until after resize delivery to show the docked Latest button", async () => {
+    const rendered = await renderTestScroller({ messages: history })
+    await rendered.rerender([
+      ...history,
+      { id: "prompt", height: 20, scrollAnchor: true },
+      { id: "reply", height: 8 },
+    ])
+    expect(rendered.button().dataset.active).toBe("false")
+
+    // The reply grows past the held turn. Activating the docked button here
+    // would shrink the viewport while its observer is still delivering.
+    rendered.message("reply").dataset.testHeight = "180"
+    act(() => {
+      resizeObservers.forEach((observer) => {
+        if (observer.has(rendered.content())) observer.trigger()
+      })
+    })
+    expect(rendered.message("prompt").getBoundingClientRect().top).toBe(64)
+    expect(rendered.button().dataset.active).toBe("false")
+
+    await act(async () => flushAnimationFrames(1))
+    expect(rendered.button().dataset.active).toBe("true")
+  })
+
   it("glides to the live end as a reply grows, a little each frame", async () => {
     reducedMotion = false
     const rendered = await renderTestScroller({ autoScroll: true, defaultScrollPosition: "end", messages: history })

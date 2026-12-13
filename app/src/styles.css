@@ -309,7 +309,9 @@ html[data-compact] [data-bot-state] [data-slot='bot-avatar'] { @apply size-6; }
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* A nonzero duration gives every element an implicit transition on all
+       properties, including heights written in the transcript's resize observer. */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

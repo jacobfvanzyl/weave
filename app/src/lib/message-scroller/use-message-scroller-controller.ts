@@ -180,6 +180,8 @@ function useMessageScrollerController({
     []
   )
 
+  const resizingRef = React.useRef(false)
+
   const commitScrollState = React.useCallback(() => {
     const nextState = getMessageScrollerScrollable({
       content: contentRef.current,
@@ -201,7 +203,9 @@ function useMessageScrollerController({
         : nextState
 
     writeStateAttributes(publishedState)
-    stateStore.setSnapshot(publishedState)
+    if (!resizingRef.current) {
+      stateStore.setSnapshot(publishedState)
+    }
   }, [reconcileFollowMode, stateStore, writeStateAttributes])
 
   const scheduleStateCommit = React.useCallback(() => {
@@ -581,7 +585,7 @@ function useMessageScrollerController({
     return false
   }, [scrollToEnd, setTailSpacerHeight])
 
-  const handleResize = React.useCallback(() => {
+  const positionAfterResize = React.useCallback(() => {
     if (modeRef.current === "following-bottom" && autoScrollRef.current) {
       followToEnd()
       return
@@ -616,15 +620,26 @@ function useMessageScrollerController({
       return
     }
 
-    scheduleStateCommit()
     scheduleVisibilitySync()
   }, [
     drainReleasedSpacer,
     followToEnd,
     reanchorToAnchoredMessage,
-    scheduleStateCommit,
     scheduleVisibilitySync,
   ])
+
+  // weave: hold the turn before paint. Publishing to React can show or hide
+  // the docked Latest button and resize this same viewport, so let the next
+  // frame publish the settled position once ResizeObserver has finished.
+  const handleResize = React.useCallback(() => {
+    resizingRef.current = true
+    try {
+      positionAfterResize()
+    } finally {
+      resizingRef.current = false
+      scheduleStateCommit()
+    }
+  }, [positionAfterResize, scheduleStateCommit])
 
   const observeVisibility = React.useCallback(() => {
     const viewport = viewportRef.current
