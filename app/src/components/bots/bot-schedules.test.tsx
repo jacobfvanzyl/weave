@@ -71,6 +71,66 @@ describe('Bot schedules', () => {
     }
   });
 
+  it('keeps the latest result when a manual run finishes between the schedule and history requests', async () => {
+    const pending: ScheduleRun = { id: 'run', at: Date.now(), state: 'waiting', manual: true };
+    const schedule: ScheduleSummary = {
+      id: 'one', name: 'Check', zone: 'UTC', wakeUp: false, cron: '0 9 * * *', prompt: 'Check the build.',
+      last: pending, missed: 'latest',
+    };
+    const result: ScheduleRun = { ...pending, state: 'finished', outcome: 'ended', threadId: 't1' };
+    const botSchedules = vi.fn(async () => [schedule]);
+    const scheduleRuns = vi.fn(async () => [result]);
+    const user = userEvent.setup();
+    render(<Panel actions={{ botSchedules, scheduleRuns }} />);
+    const toggle = await screen.findByRole('button', { name: 'History for Check' });
+    expect(screen.getByText('Waiting')).toBeInTheDocument();
+    await user.click(toggle);
+    const history = await screen.findByRole('list', { name: 'Recent runs of Check' });
+    expect(history).toHaveTextContent('Completed');
+    expect(screen.queryByText('Waiting')).not.toBeInTheDocument();
+    await user.click(toggle);
+    expect(screen.getByText('Completed')).toBeInTheDocument();
+    expect(scheduleRuns).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps an open history in sync when the schedule summary returns a later result first', async () => {
+    const pending: ScheduleRun = { id: 'run', at: Date.now(), state: 'started', threadId: 't1' };
+    const schedule: ScheduleSummary = {
+      id: 'one', name: 'Check', zone: 'UTC', wakeUp: false, cron: '0 9 * * *', prompt: 'Check the build.',
+      last: pending, missed: 'latest',
+    };
+    const result: ScheduleRun = { ...pending, state: 'failed', why: 'Agent exited' };
+    const botSchedules = vi.fn().mockResolvedValueOnce([schedule]).mockResolvedValue([{ ...schedule, last: result }]);
+    const scheduleRuns = vi.fn(async () => [pending]);
+    const user = userEvent.setup();
+    render(<Panel actions={{ botSchedules, scheduleRuns }} />);
+    await user.click(await screen.findByRole('button', { name: 'History for Check' }));
+    const history = await screen.findByRole('list', { name: 'Recent runs of Check' });
+    expect(history).toHaveTextContent('Started');
+    await user.click(screen.getByRole('button', { name: 'Refresh schedules' }));
+    await screen.findAllByText('Failed');
+    expect(history).toHaveTextContent('Agent exited');
+    expect(within(history).getAllByRole('listitem')).toHaveLength(1);
+    expect(screen.queryByText('Started')).not.toBeInTheDocument();
+  });
+
+  it('shows a newer manual run above an earlier history while the list catches up', async () => {
+    const before: ScheduleRun = { id: 'first', at: Date.now() - 1000, state: 'finished', outcome: 'ended' };
+    const latest: ScheduleRun = { id: 'next', at: Date.now(), state: 'waiting', manual: true };
+    const schedule: ScheduleSummary = {
+      id: 'one', name: 'Check', zone: 'UTC', wakeUp: false, cron: '0 9 * * *', prompt: 'Check the build.',
+      last: latest, missed: 'latest',
+    };
+    const user = userEvent.setup();
+    render(<Panel actions={{ botSchedules: async () => [schedule], scheduleRuns: async () => [before] }} />);
+    await user.click(await screen.findByRole('button', { name: 'History for Check' }));
+    const history = await screen.findByRole('list', { name: 'Recent runs of Check' });
+    const items = within(history).getAllByRole('listitem');
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveTextContent('Waiting · Manual');
+    expect(items[1]).toHaveTextContent('Completed');
+  });
+
   it('keeps keyboard focus during idle checks and waits while confirming a manual run', async () => {
     vi.useFakeTimers();
     try {

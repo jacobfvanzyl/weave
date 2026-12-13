@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, BubbleChatIcon, Calendar03Icon, Clock01Icon, Delete02Icon, HistoryIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 import type { AppActions, AppController, BotSummary, ScheduleAction, ScheduleRun, ScheduleSummary } from '@/app/app-controller';
@@ -33,7 +33,20 @@ function RunState({ run }: { run: ScheduleRun }) {
 
 type ReadThread = (threadId: string, description: string) => void;
 
-function RecentRuns({ schedule, load, refresh, onRead }: {
+// The Dispatcher reads the newest occurrence for both the schedule and its
+// history. The requests can straddle a state change and finish in either order.
+function latestRun(known: ScheduleRun | undefined, read: ScheduleRun | undefined) {
+  if (!known || !read) return read ?? known;
+  if (known.id !== read.id) return known.at > read.at ? known : read;
+  if (known.state === 'waiting') return read;
+  if (known.state === 'started' && read.state !== 'waiting') return read;
+  return known;
+}
+
+type RememberRun = (id: string, run: ScheduleRun) => void;
+
+function RecentRuns({ schedule, load, refresh, onRead, remember }: {
+  remember: RememberRun;
   schedule: ScheduleSummary;
   load: NonNullable<AppActions['scheduleRuns']>;
   refresh: number;
@@ -45,17 +58,23 @@ function RecentRuns({ schedule, load, refresh, onRead }: {
     let current = true;
     setError(undefined);
     load(schedule.id).then(
-      (listed) => { if (current) setRuns(listed); },
+      (listed) => {
+        if (!current) return;
+        setRuns(listed);
+        if (listed[0]) remember(schedule.id, listed[0]);
+      },
       (cause) => { if (current) setError(describe(cause)); },
     );
     return () => { current = false; };
-  }, [load, schedule.id, refresh]);
+  }, [load, schedule.id, refresh, remember]);
   if (error) return <p role='alert' className='text-destructive'>{error}</p>;
   if (!runs) return <Spinner aria-label='Loading recent runs' />;
-  if (runs.length === 0) return <p className='text-muted-foreground'>No runs yet.</p>;
+  const { last } = schedule;
+  const history = last ? [last, ...runs.filter((run) => run.id !== last.id)] : runs;
+  if (history.length === 0) return <p className='text-muted-foreground'>No runs yet.</p>;
   return (
     <ol aria-label={`Recent runs of ${schedule.name}`} className='divide-y divide-border'>
-      {runs.map((run) => {
+      {history.map((run) => {
         const { threadId } = run;
         const time = runTime(run.at, schedule.zone);
         return (
@@ -81,7 +100,8 @@ function RecentRuns({ schedule, load, refresh, onRead }: {
   );
 }
 
-function ScheduleRow({ schedule, actions, connected, disabled, working, refresh, onRead, onChange }: {
+function ScheduleRow({ schedule, actions, connected, disabled, working, refresh, onRead, remember, onChange }: {
+  remember: RememberRun;
   schedule: ScheduleSummary;
   actions: AppActions;
   connected: boolean;
@@ -142,7 +162,7 @@ function ScheduleRow({ schedule, actions, connected, disabled, working, refresh,
         {expanded && (
           <div className='grid gap-1 border-t border-border pt-2'>
             <p className='text-muted-foreground'>{schedule.missed === 'latest' ? 'Catches up on the latest missed run.' : 'Skips missed runs.'}</p>
-            {connected && actions.scheduleRuns && <RecentRuns refresh={refresh} schedule={schedule} load={actions.scheduleRuns} onRead={onRead} />}
+            {connected && actions.scheduleRuns && <RecentRuns refresh={refresh} schedule={schedule} load={actions.scheduleRuns} onRead={onRead} remember={remember} />}
           </div>
         )}
       </div>
@@ -181,6 +201,11 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
   const newButton = useRef<HTMLButtonElement>(null);
   const confirmTitle = useRef<HTMLHeadingElement>(null);
   const [schedules, setSchedules] = useState<ScheduleSummary[]>();
+  const remember = useCallback<RememberRun>((id, run) => {
+    setSchedules((current) => current?.map((item) => item.id === id
+      ? { ...item, last: latestRun(item.last, run) }
+      : item));
+  }, []);
   const [adding, setAdding] = useState(false);
   const [confirm, setConfirm] = useState<Confirmation>();
   const [busy, setBusy] = useState<string>();
@@ -200,7 +225,13 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
     setLoading(true);
     setError(undefined);
     actions.botSchedules(bot.id).then(
-      (listed) => { if (current) setSchedules(listed); },
+      (listed) => {
+        if (!current) return;
+        setSchedules((previous) => {
+          const known = new Map(previous?.map(({ id, last }) => [id, last]));
+          return listed.map((item) => ({ ...item, last: latestRun(known.get(item.id), item.last) }));
+        });
+      },
       (cause) => { if (current) setError(describe(cause)); },
     ).finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
@@ -272,7 +303,7 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
       <ul aria-label='Schedules and wake-ups' className='grid min-w-0 gap-2'>
         {schedules?.map((schedule) => (
           <ScheduleRow key={schedule.id} schedule={schedule} actions={actions} connected={connected} disabled={disabled} working={busy === schedule.id}
-            refresh={refresh.version} onRead={actions.peekThread ? onRead : undefined} onChange={(action) => {
+            refresh={refresh.version} remember={remember} onRead={actions.peekThread ? onRead : undefined} onChange={(action) => {
               if (action === 'remove' || action === 'run') setConfirm({ schedule, action });
               else void act(schedule, action);
             }} />
