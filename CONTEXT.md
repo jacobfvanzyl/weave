@@ -149,7 +149,7 @@ A named piece of the person's work, kept by the Dispatcher, with at most one loc
 _Avoid_: workspace, space, repo
 
 **Session**:
-One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds only the threads and terminals given a Block in it and those they started, not everything in its directory; a Project's Sessions are those in its locations. A Bot's Session, at its home, is listed as the Bot: one tab, its thread's Block locked to the top left.
+One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds the threads and terminals given a Block in it, those they started, and the individual Mac windows the person assigned to its App Blocks. A Project's Sessions are those in its locations. A Bot's Session is listed as the Bot and has one tab at its home with its thread's Block locked to the top left.
 _Avoid_: workspace, space, window
 
 **Tab**:
@@ -157,11 +157,15 @@ One arrangement of Blocks in a Session: docked side by side and one above anothe
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows, such as a thread, terminal or Screen on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized. A thread or terminal given a Block belongs to the Session. Closing the Block closes the thread, ends the terminal or stops viewing the Screen. The person can show a closed thread in another Block.
+What one place in a tab shows on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized. Closing it closes the thread, ends the terminal, stops viewing the Screen or returns the App Block's window to the Mac. The person can show a closed thread in another Block.
 _Avoid_: pane, panel, widget
 
+**App Block**:
+One window the person keeps for a Session on its Host's Mac. It stays on a display of its own when the person switches away, even with no viewers. Two windows of one application can belong to different Sessions. Releasing a window leaves the application running.
+_Avoid_: application, Space, app session
+
 **Screen**:
-A live view of a window or the Virtual Desktop on a Host's Mac. Closing the view leaves the applications running.
+A live view of a window or the Virtual Desktop on a Host's Mac. When the last view ends, any windows moved for that view return to the Mac. The applications keep running.
 _Avoid_: Surface, mirror
 
 **Virtual Desktop**:
