@@ -4,6 +4,7 @@
 // Dispatcher's API on it as on any other device, and never holds the key. The pairing is the one
 // the computer's CLI keeps (`weave dispatcher connect`): the Mac is one device to the Dispatcher.
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectError, type ConnectErrorKind, type Connector } from '@/host/connection';
 import type { DeviceKey } from '@/host/device-key';
 import { DispatcherConnection, type DispatcherNotification } from '@/host/dispatcher';
@@ -20,6 +21,10 @@ export const onIos = () => isTauri() && (globalThis as { __WEAVE_DEVICE__?: stri
 
 /** Whether the page runs in the Mac's app. */
 export const onMac = () => isTauri() && !onIos();
+
+// WKWebView can report document.hasFocus() as false until the first touch.
+// On iOS Tao checks the window scene's foreground activation state.
+export const iosWindowActive = () => getCurrentWindow().isFocused();
 
 /** What a relayed connection tells the page (`relay::Incoming`). */
 export type Incoming =

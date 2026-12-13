@@ -13,7 +13,7 @@ import type { HostStoreOptions } from '@/host/host-store';
 import { HOST_PROTOCOL } from '@/host/protocol';
 import { pageStorage } from '@/host/storage';
 import { macNotify } from '@/mac/notify';
-import { MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, tauriCore } from '@/mac/routes';
+import { iosWindowActive, MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, tauriCore } from '@/mac/routes';
 
 /** What the store needs of the device: its pairing, its key, its routes and its client tools. */
 export type DeviceStore = Pick<HostStoreOptions, 'storage' | 'keyFor' | 'newKey' | 'socket' | 'routes' | 'clientTools' | 'deviceName'>;
@@ -24,6 +24,8 @@ export type QuickMenuStatus = { waiting: number; paired: boolean; canStart: bool
 export type Platform = {
   /** The device: the iPad or iPhone, or the Mac, in the app's shell, or a browser alone. */
   kind: 'ios' | 'mac' | 'web';
+  /** Where the web view's own focus does not tell us whether its window is active. */
+  windowActive?(): Promise<boolean>;
   /**
    * How it draws terminals (ADR 0022): in the page itself, with libghostty-vt in WebAssembly
    * (`page`, WVE-205), where the core passes it their streams. In a browser alone a terminal's
@@ -99,6 +101,7 @@ const mac: Platform = {
 /** The iPad and iPhone (WVE-221): the Mac's core, with a pairing of the device's own and no Host beside it. */
 const ios: Platform = {
   kind: 'ios',
+  windowActive: iosWindowActive,
   terminals: 'page',
   keys: 'page',
   localHost: false,

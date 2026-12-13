@@ -35,6 +35,7 @@ export function useInboxNavigation(controller: AppController, reveal: (selection
   const { dispatcher, inbox } = model;
   const [intent, setIntent] = useState<Intent>();
   const [lookup, setLookup] = useState<Lookup>();
+  const heading = useRef<HTMLHeadingElement>(null);
   const open = (id: string) => setIntent({ id });
   const dismiss = useCallback(() => setIntent(undefined), []);
   useEffect(() => {
@@ -103,8 +104,8 @@ export function useInboxNavigation(controller: AppController, reveal: (selection
       : failure || (preview ? [model.threads.find((row) => row.key === key)?.title, host?.name].filter(Boolean).join(' · ') : 'Checking the latest state with Weave.');
     dialog = (
       <Dialog open onOpenChange={(shown) => { if (!shown) dismiss(); }}>
-        <DialogContent key={intent.id} initialFocus={false} className={preview ? 'flex max-h-[80dvh] flex-col gap-1 sm:max-w-xl' : undefined}>
-          <DialogTitle className="flex items-center gap-2 pr-8">
+        <DialogContent key={intent.id} initialFocus={heading} className={preview ? 'flex max-h-[80dvh] flex-col gap-1 sm:max-w-xl' : undefined}>
+          <DialogTitle ref={heading} tabIndex={-1} className="flex items-center gap-2 pr-8 outline-none">
             {!resolved && !offline && !failure && !preview && <Spinner aria-hidden className="size-4" />}
             {title}
           </DialogTitle>

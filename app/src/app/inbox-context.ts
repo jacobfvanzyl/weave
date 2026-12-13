@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect } from 'react';
 import type { InboxItem } from '@/host/protocol';
 import { requestKey } from '@/session/inbox';
+import { platform } from './platform';
 
 export type RequestTarget = {
   key: string;
@@ -29,13 +30,15 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
       .map((item) => [item.request.pendingId, item.id]));
     if (!waiting.size) return;
     const visible = new Set<Element>();
-    let focused = document.hasFocus();
-    const check = () => {
-      if (!focused || !document.hasFocus() || document.visibilityState !== 'visible') return;
+    const windowActive = platform().windowActive;
+    let generation = 0;
+    let blurred = false;
+    const markVisible = () => {
+      if (document.visibilityState !== 'visible') return;
       for (const card of visible) {
         const request = card.getAttribute('data-request-id');
         const id = request && waiting.get(request);
-        if (!id || card.closest('[inert], [aria-hidden="true"], [hidden]')) continue;
+        if (!id || !view.contains(card) || card.closest('[inert], [aria-hidden="true"], [hidden], [data-closed]')) continue;
         const rect = card.getBoundingClientRect();
         const bounds = view.getBoundingClientRect();
         const top = Math.max(0, bounds.top, rect.top);
@@ -49,6 +52,19 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
         markSeen(id);
       }
     };
+    const check = () => {
+      const current = ++generation;
+      if (blurred || !visible.size || !waiting.size || document.visibilityState !== 'visible') return;
+      if (!windowActive) {
+        if (document.hasFocus()) markVisible();
+        return;
+      }
+      // Recheck geometry after the native reply. A blur, another visibility
+      // check or an unmount invalidates it, even if the request is unchanged.
+      void windowActive().then((active) => {
+        if (active && current === generation) markVisible();
+      }, () => {});
+    };
     const observer = new IntersectionObserver((entries) => {
       for (const entry of entries) {
         if (entry.isIntersecting) visible.add(entry.target);
@@ -57,8 +73,8 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
       check();
     });
     for (const card of view.querySelectorAll('[data-request-id]')) observer.observe(card);
-    const blur = () => { focused = false; };
-    const focus = () => { focused = document.hasFocus(); check(); };
+    const blur = () => { blurred = true; generation++; };
+    const focus = () => { blurred = false; check(); };
     // A notification can open a dialog while the web view is resuming. The card
     // can already intersect before it can be hit, with no subsequent scroll.
     const dialog = view.closest('[role="dialog"]');
@@ -69,15 +85,16 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
     window.addEventListener('blur', blur);
     window.addEventListener('focus', focus);
     document.addEventListener('visibilitychange', focus);
-    document.addEventListener('focusin', check);
+    document.addEventListener('focusin', focus);
     view.addEventListener('scroll', check, { passive: true });
     return () => {
+      generation++;
       observer.disconnect();
       dialog?.removeEventListener('animationend', opened);
       window.removeEventListener('blur', blur);
       window.removeEventListener('focus', focus);
       document.removeEventListener('visibilitychange', focus);
-      document.removeEventListener('focusin', check);
+      document.removeEventListener('focusin', focus);
       view.removeEventListener('scroll', check);
     };
   }, [key, items, markSeen, rows, viewport]);

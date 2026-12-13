@@ -3,6 +3,7 @@ import { useRef } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { InboxContext, InboxThread, useVisibleRequests } from '@/app/inbox-context';
 import { inboxLink, requestOpenInbox } from '@/app/open-thread';
+import * as platforms from '@/app/platform';
 import { useMockController } from '@/app/use-mock-controller';
 import { threadBlock } from '@/session/blocks';
 import { layoutWith } from '@/session/layout';
@@ -59,6 +60,7 @@ it('keeps a live question in an earlier Bot thread out of the successor’s Sess
   render(<App successor />);
   act(() => requestOpenInbox('scout'));
   const view = await screen.findByRole('dialog', { name: 'Permission requested' });
+  await waitFor(() => expect(within(view).getByRole('heading', { name: 'Permission requested' })).toHaveFocus());
   expect(within(view).getByText('gh issue list')).toBeInTheDocument();
   expect(document.querySelector('[data-session]')).toBeNull();
 });
@@ -87,7 +89,7 @@ it('never redirects unknown or dismissed items to the first request', async () =
   expect(document.querySelector('[data-session]')).toBeNull();
 });
 
-it.each(['scroll', 'animationend'])('checks the focused, unobscured card again on %s', (event) => {
+function observeRequest(dialog = false) {
   const markSeen = vi.fn();
   const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
   const items = ['a', 'b'].map((id) => ({ id, hostId: 'h', live: true,
@@ -103,9 +105,9 @@ it.each(['scroll', 'animationend'])('checks the focused, unobscured card again o
     const viewport = useRef<HTMLDivElement>(null);
     useVisibleRequests(viewport, cards);
     const view = <div ref={viewport}><div data-request-id="a">A</div><div data-request-id="b">B</div></div>;
-    return event === 'animationend' ? <div role="dialog">{view}</div> : view;
+    return dialog ? <div role="dialog">{view}</div> : view;
   }
-  render(<InboxContext.Provider value={{ items, markSeen }}><InboxThread.Provider value="h/t">
+  const { unmount } = render(<InboxContext.Provider value={{ items, markSeen }}><InboxThread.Provider value="h/t">
     <Transcript />
   </InboxThread.Provider></InboxContext.Provider>);
   const card = screen.getByText('B');
@@ -113,6 +115,11 @@ it.each(['scroll', 'animationend'])('checks the focused, unobscured card again o
   const hit = vi.fn(() => document.body as Element);
   const previous = document.elementFromPoint;
   document.elementFromPoint = hit;
+  return { observe, card, focus, markSeen, hit, unmount, restore: () => { document.elementFromPoint = previous; } };
+}
+
+it.each(['scroll', 'animationend'])('checks the focused, unobscured card again on %s', (event) => {
+  const { observe, card, focus, markSeen, hit, restore } = observeRequest(event === 'animationend');
   try {
     observe([{ target: card, isIntersecting: true }]);
     expect(markSeen).not.toHaveBeenCalled();
@@ -136,6 +143,42 @@ it.each(['scroll', 'animationend'])('checks the focused, unobscured card again o
     fireEvent(target, new Event(event));
     expect(markSeen.mock.calls).toEqual([['b']]);
   } finally {
-    document.elementFromPoint = previous;
+    restore();
+  }
+});
+
+it('uses the active iOS scene on a cold tap and ignores late native replies', async () => {
+  const pending: ((active: boolean) => void)[] = [];
+  const windowActive = () => new Promise<boolean>((resolve) => pending.push(resolve));
+  vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), kind: 'ios', windowActive });
+  const { observe, card, markSeen, hit, restore, unmount } = observeRequest(true);
+  const answer = async (active: boolean) => {
+    expect(pending).toHaveLength(1);
+    pending.shift()!(active);
+    await Promise.resolve();
+  };
+  try {
+    hit.mockReturnValue(card);
+    observe([{ target: card, isIntersecting: true }]);
+    await answer(false);
+    fireEvent.focus(window);
+    fireEvent.blur(window);
+    await answer(true);
+    fireEvent.focus(window);
+    hit.mockReturnValue(document.body);
+    await answer(true);
+    expect(markSeen).not.toHaveBeenCalled();
+    hit.mockReturnValue(card);
+    fireEvent.focus(window);
+    await answer(true);
+    expect(markSeen.mock.calls).toEqual([['b']]);
+    const other = screen.getByText('A');
+    hit.mockReturnValue(other);
+    observe([{ target: other, isIntersecting: true }]);
+    unmount();
+    await answer(true);
+    expect(markSeen).toHaveBeenCalledTimes(1);
+  } finally {
+    restore();
   }
 });
