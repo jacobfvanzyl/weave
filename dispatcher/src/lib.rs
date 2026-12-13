@@ -43,6 +43,7 @@ mod link;
 pub mod machines;
 pub mod paths;
 mod projects;
+mod push;
 mod renewer;
 mod scheduler;
 pub mod signins;
@@ -229,6 +230,8 @@ pub(crate) struct Shared {
     pub(crate) project_clones: projects::ProjectClones,
     /// Rung when dotfiles settings change or credentials unlock.
     pub(crate) dotfiles_changed: Notify,
+    push: push::Provider,
+    push_task: Mutex<Option<JoinHandle<()>>>,
     scheduler: Mutex<Option<JoinHandle<()>>>,
     renewer_task: Mutex<Option<JoinHandle<()>>>,
     dotfiles_task: Mutex<Option<JoinHandle<()>>>,
@@ -270,10 +273,13 @@ impl Dispatcher {
             dotfiles: dotfiles::Dotfiles::default(),
             project_clones: projects::ProjectClones::default(),
             dotfiles_changed: Notify::new(),
+            push: push::Provider::default(),
+            push_task: Mutex::new(None),
             scheduler: Mutex::new(None),
             renewer_task: Mutex::new(None),
             dotfiles_task: Mutex::new(None),
         });
+        *lock(&shared.push_task) = Some(tokio::spawn(push::run(Arc::clone(&shared))));
         let scheduler = tokio::spawn(scheduler::run(Arc::clone(&shared)));
         *lock(&shared.scheduler) = Some(scheduler);
         let renewer_task = tokio::spawn(renewer::run(Arc::clone(&shared)));
@@ -302,6 +308,10 @@ impl Dispatcher {
     /// Stop: close every Host's connection. Work written down stays for the next start.
     pub async fn stop(&self) {
         self.shared.stop.cancel();
+        let push_task = lock(&self.shared.push_task).take();
+        if let Some(task) = push_task {
+            let _ = task.await;
+        }
         let scheduler = lock(&self.shared.scheduler).take();
         if let Some(scheduler) = scheduler {
             let _ = scheduler.await;
@@ -620,6 +630,7 @@ impl Shared {
         .inspect(|_| {
             self.renew_backoffs.clear_all();
             self.sync_credentials();
+            self.push.wake.notify_one();
             self.credentials_changed.notify_one();
             self.dotfiles_changed.notify_one();
         })
@@ -627,6 +638,7 @@ impl Shared {
 
     pub(crate) fn lock_credentials(&self) -> Result<CredentialsStatus, Error> {
         let status = self.credentials.lock(&self.store)?;
+        self.push.clear();
         self.credentials_changed.notify_one();
         Ok(status)
     }

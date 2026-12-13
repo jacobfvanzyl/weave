@@ -1375,6 +1375,13 @@ export type BotColor =
  */
 export type BotState = "working" | "needsYou" | "idle";
 /**
+ * Apple issues independent device tokens for each environment.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PushEnvironment".
+ */
+export type PushEnvironment = "sandbox" | "production";
+/**
  * Whether the Dispatcher can read the credentials it keeps.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9641,6 +9648,37 @@ export interface NewBotThreadRequest {
   bot: string;
 }
 /**
+ * `push/register` replaces this authenticated device's registration. Omit the
+ * token to unregister. The client cannot choose a device ID or a generation.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "RegisterPushRequest".
+ */
+export interface RegisterPushRequest {
+  topic: string;
+  environment: PushEnvironment;
+  token?: string | null;
+}
+/**
+ * `push/configure` installs a provider key over the local socket only.
+ * Omit the key to disable delivery and forget the encrypted key.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ConfigurePushRequest".
+ */
+export interface ConfigurePushRequest {
+  key?: PushKey | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PushKey".
+ */
+export interface PushKey {
+  teamId: string;
+  keyId: string;
+  privateKey: string;
+}
+/**
  * `inbox/list`: all outstanding requests, unseen and seen.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10586,6 +10624,7 @@ export const HOST_PROTOCOL = {
       "botsWatch": "bots_watch",
       "botsAvatar": "bots_avatar",
       "botsRead": "bots_read",
+      "push": "push",
       "inbox": "inbox",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
@@ -10854,6 +10893,8 @@ export interface DispatcherRequests {
   "bots/remove": { params: RemoveBotRequest; result: Empty };
   "bots/send": { params: SendToBotRequest; result: SentToBot };
   "bots/newThread": { params: NewBotThreadRequest; result: BotResponse };
+  "push/register": { params: RegisterPushRequest; result: Empty };
+  "push/configure": { params: ConfigurePushRequest; result: Empty };
   "inbox/list": { params: ListInboxRequest; result: ListInboxResponse };
   "inbox/get": { params: GetInboxItemRequest; result: InboxItemResponse };
   "inbox/markSeen": { params: MarkInboxSeenRequest; result: InboxItemResponse };

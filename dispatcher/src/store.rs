@@ -12,6 +12,7 @@ pub(crate) mod dotfiles;
 mod inbox;
 mod machines;
 mod projects;
+pub(crate) mod push;
 mod schedules;
 
 pub(crate) use bots::BotChange;
@@ -56,7 +57,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 20] = [
+const MIGRATIONS: [&str; 21] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -391,6 +392,8 @@ const MIGRATIONS: [&str; 20] = [
     );
     CREATE INDEX inbox_by_resolution ON inbox_items (resolved_at, created_at, id);
 ",
+    // Write notification work in the same transaction as either insertion (WVE-280).
+    include_str!("store/push.sql"),
 ];
 
 /// A Host that joined the Dispatcher, or was paired with it before Hosts joined it.

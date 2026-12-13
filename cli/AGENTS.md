@@ -310,6 +310,10 @@ environment; they live in `weave credentials` (`fly` and `tailscale` by default)
 `scripts/host-image/build` builds and pushes the Host container image.
 
 
+`weave credentials apns --team-id TEAM --key-id KEY --file PATH` and
+`weave credentials remove-apns` (WVE-280) use only the local Dispatcher's socket.
+Never take an Apple private key as an argument or print it.
+
 `weave credentials` (`commands/credentials.rs`; ADR 0036, WVE-239) manages what the Dispatcher
 keeps encrypted: `unlock` (which sets the passphrase the first time), `lock`, `login` (runs
 `claude auth login` or `codex login` in a private temporary directory and sends the resulting

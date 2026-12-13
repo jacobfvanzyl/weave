@@ -31,6 +31,7 @@ use weave_host_protocol::devices::ListDevicesRequest;
 use weave_host_protocol::devices::OfferDeviceRequest;
 use weave_host_protocol::devices::RevokeDeviceRequest;
 use weave_host_protocol::devices::auth_message;
+use weave_host_protocol::dispatcher::ConfigurePushRequest;
 use weave_host_protocol::dispatcher::DISPATCHER_PROTOCOL;
 use weave_host_protocol::dispatcher::DISPATCHER_SUBPROTOCOL;
 use weave_host_protocol::dispatcher::DispatcherAddress;
@@ -40,6 +41,8 @@ use weave_host_protocol::dispatcher::DispatcherStatusRequest;
 use weave_host_protocol::dispatcher::ListHostsRequest;
 use weave_host_protocol::dispatcher::ListSchedulesRequest;
 use weave_host_protocol::dispatcher::OfferHostRequest;
+use weave_host_protocol::dispatcher::PushEnvironment;
+use weave_host_protocol::dispatcher::RegisterPushRequest;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
@@ -264,6 +267,41 @@ async fn a_device_pairs_once_then_proves_its_key_and_asks_the_dispatcher() {
     let (paired, device, key) = pair(&url, &code).await;
     assert_eq!(device.name, "Mac", "the offer named it");
     assert_eq!(paired.hello().id, status.id);
+    let registration = RegisterPushRequest {
+        topic: "com.veezee.weave".into(),
+        environment: PushEnvironment::Sandbox,
+        token: Some("12af".into()),
+    };
+    let forbidden = cli
+        .send(registration.clone())
+        .await
+        .expect_err("no device identity on the socket");
+    assert!(errors::is(&forbidden, errors::FORBIDDEN));
+    paired
+        .send(registration.clone())
+        .await
+        .expect("register this device");
+    let invalid = paired
+        .send(RegisterPushRequest {
+            topic: "other".into(),
+            ..registration.clone()
+        })
+        .await
+        .expect_err("another app");
+    assert!(!format!("{invalid:?}").contains("12af"));
+    let forbidden = paired
+        .send(ConfigurePushRequest { key: None })
+        .await
+        .expect_err("no remote key administration");
+    assert!(errors::is(&forbidden, errors::FORBIDDEN));
+    paired
+        .send(RegisterPushRequest {
+            token: None,
+            ..registration
+        })
+        .await
+        .expect("withdraw");
+
     let told = tokio::time::timeout(WAIT, cli.paired())
         .await
         .expect("told in time")

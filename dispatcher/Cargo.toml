@@ -23,6 +23,7 @@ croner = { workspace = true }
 futures = { workspace = true }
 getrandom = { workspace = true }
 jiff = { workspace = true }
+p256 = { workspace = true, features = ["pem"] }
 reqwest = { workspace = true }
 rusqlite = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

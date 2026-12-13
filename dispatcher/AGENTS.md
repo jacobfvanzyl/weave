@@ -27,7 +27,11 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
 - `store.rs`: its state in SQLite (`rusqlite`, bundled): `hosts` and `deliveries`, and in
   `store/calls.rs` the `calls` from Hosts' agents and the turns they began (`follows`). Migrations are
   numbered SQL in `MIGRATIONS`, applied in order and recorded in `PRAGMA user_version`; never
-  edit one once released, add the next. The twentieth (WVE-278) added `inbox_items`, one
+  edit one once released, add the next. The twenty-first (WVE-280) adds the separate
+  encrypted provider key, paired registrations and inbox outbox (`store/push.sql`).
+  `push.rs` leases work and rechecks the Host watch before sending it to APNs through
+  `push/apns.rs`. Never log the URL, provider body or headers. Keep the signing key out
+  of named credentials, Host syncs and agent tools. The twentieth (WVE-278) added `inbox_items`, one
   per Host and pending ID. `store/inbox.rs` reconciles a Host's snapshot and changes from
   `link.rs`. `inbox.rs` invalidates watchers after the write and on link changes. A lost link
   leaves its items open. `tests/bots.rs` exercises two devices, restart and offline resolution.

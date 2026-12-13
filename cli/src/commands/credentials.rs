@@ -16,6 +16,7 @@ use clap::ValueEnum;
 use weave_dispatcher::credentials::SHORTEST_PASSPHRASE;
 use weave_dispatcher::signins;
 use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
+use weave_host_protocol::dispatcher::ConfigurePushRequest;
 use weave_host_protocol::dispatcher::Credential;
 use weave_host_protocol::dispatcher::CredentialKind;
 use weave_host_protocol::dispatcher::CredentialsState;
@@ -23,6 +24,8 @@ use weave_host_protocol::dispatcher::CredentialsStatus;
 use weave_host_protocol::dispatcher::CredentialsStatusRequest;
 use weave_host_protocol::dispatcher::ListCredentialsRequest;
 use weave_host_protocol::dispatcher::LockCredentialsRequest;
+use weave_host_protocol::dispatcher::PUSH_FEATURE;
+use weave_host_protocol::dispatcher::PushKey;
 use weave_host_protocol::dispatcher::RemoveCredentialRequest;
 use weave_host_protocol::dispatcher::RenewCredentialRequest;
 use weave_host_protocol::dispatcher::SetCredentialRequest;
@@ -63,6 +66,20 @@ enum CredentialsCommand {
     /// Keep a credential, in place of one of that name. Its value is typed without showing,
     /// piped in, or read from a file.
     Set(SetArgs),
+    /// Install a Dispatcher-only APNs signing key on this computer.
+    Apns {
+        /// Apple Developer team ID that owns the app.
+        #[arg(long)]
+        team_id: String,
+        /// Apple key ID for this .p8 file.
+        #[arg(long)]
+        key_id: String,
+        /// Apple's .p8 file. Its contents never appear on the command line.
+        #[arg(long)]
+        file: PathBuf,
+    },
+    /// Disable push delivery and forget the APNs signing key on this computer.
+    RemoveApns,
     /// Forget a credential.
     Remove(RemoveArgs),
 }
@@ -121,7 +138,15 @@ struct RemoveArgs {
 }
 
 pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
-    let dispatcher = connect(&dispatcher::paths()?).await?;
+    let paths = dispatcher::paths()?;
+    let dispatcher = if matches!(
+        &args.command,
+        Some(CredentialsCommand::Apns { .. } | CredentialsCommand::RemoveApns)
+    ) {
+        dispatcher::connect_here(&paths).await?
+    } else {
+        connect(&paths).await?
+    };
     let done = async {
         require(&dispatcher, CREDENTIALS_FEATURE, "credentials")?;
         match args
@@ -273,6 +298,34 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                 if failed > 0 {
                     bail!("renewing {failed} sign-in(s) failed");
                 }
+            }
+            CredentialsCommand::Apns {
+                team_id,
+                key_id,
+                file,
+            } => {
+                require(&dispatcher, PUSH_FEATURE, "push")?;
+                let private_key =
+                    std::fs::read_to_string(file).context("reading the APNs signing key")?;
+                dispatcher
+                    .send(ConfigurePushRequest {
+                        key: Some(PushKey {
+                            team_id,
+                            key_id,
+                            private_key,
+                        }),
+                    })
+                    .await
+                    .map_err(said)?;
+                println!("APNs signing key stored on this Dispatcher.");
+            }
+            CredentialsCommand::RemoveApns => {
+                require(&dispatcher, PUSH_FEATURE, "push")?;
+                dispatcher
+                    .send(ConfigurePushRequest { key: None })
+                    .await
+                    .map_err(said)?;
+                println!("APNs signing key removed.");
             }
             CredentialsCommand::Set(SetArgs {
                 name,

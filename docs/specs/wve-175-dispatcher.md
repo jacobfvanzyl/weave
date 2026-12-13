@@ -588,7 +588,8 @@ name through the Host tools (WVE-208), as any thread's does.
   (12 hours unless the Bot says otherwise), by the Dispatcher's clock, the Bot is `paused`,
   saying since when, and its schedules' occurrences are skipped
   ([Occurrences](#occurrences)); `bots/send` still delivers. It goes on by itself once the
-  thread no longer waits. Nothing tells the person but the Bot's state yet (WVE-177).
+  thread no longer waits. The inbox can alert the person about the underlying request
+  independently of the Bot's pause timer (WVE-280).
 - **Removing.** `bots/remove` forgets a Bot, its schedules, wake-ups among them, and the
   prompts still waiting for it; its threads and its home stay on its Host. Removing its Host
   (`hosts/remove`) removes it the same way; a Host that leaves keeps it, and its prompts wait.
@@ -848,8 +849,6 @@ The app shows the Bots from a Dispatcher that keeps them (WVE-178, ADR 0031), wa
   which wait for WVE-217 and a successor on another Host: `thread/setSuccessor` names only a
   thread on the same Host. A home recorded as a Project's locations are, with its remote,
   waits for moving too.
-- A push when a Bot's requests go unanswered (WVE-177). "Unread" is each device's own, in the
-  app (WVE-178), not in the Bot's state.
 - Changing a Bot's policy in the app.
 - Bots in the TUI.
 
@@ -1263,6 +1262,49 @@ The first mark on an outstanding item sets `seenAt` for all devices. Listing, wa
 looking up an item leaves it unchanged. To answer, attach to the indicated thread, check the
 exact pending ID is still there and use the Host's `pending/answer` after a fresh choice.
 
+### Request alerts (WVE-280, ADR 0043)
+
+A Dispatcher advertising `push` can send visible alerts over outbound HTTP/2 directly to
+APNs. The inbox works with delivery disabled, with no Apple account and with no public Edge.
+
+**`push/register`** `{topic, environment, token?}` → `{}`
+
+Only a paired device can register itself. The Dispatcher gets its ID from the authenticated
+connection. The topic is `com.veezee.weave`, the environment is `sandbox` or `production`,
+and the token is hexadecimal. Omit it to withdraw. A repeated registration refreshes its
+timestamp. Changing the token, environment or owning device creates a fresh generation.
+Revoking a device removes its registration and deliveries.
+
+**`push/configure`** `{key?: {teamId, keyId, privateKey}}` → `{}`
+
+Only the local socket accepts this request. Unlock credentials before installing a key.
+The Dispatcher encrypts the PKCS#8 PEM in a dedicated slot that never appears in credential
+lists, Host syncs or agent tools. Omit the key to disable delivery and remove it. Locking
+drops the cached bearer and pauses delivery. The Dispatcher renews its
+[provider token](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
+after 45 minutes of use.
+
+Each unseen, outstanding item and registration generation gets a delivery in the transaction
+that brought the pair together. It becomes due 30 seconds after request creation and expires
+at the earlier of the Host deadline and one hour after creation. The worker leases up to four
+deliveries for 60 seconds. It rechecks the lease, device, item, expiry and Host watch before
+sending. A disconnected Host delays the attempt until a fresh snapshot. A seen or resolved
+item cancels unsent work. An alert already in transit can still arrive.
+
+The [alert](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)
+says “A request is waiting.” Its only application data is the opaque item ID, reused as the
+collapse ID. Apple accepting the request records neither a view nor an answer. Retry an
+ambiguous send with exponential backoff, at most five sends in all. Respect a numeric
+`Retry-After`, pause a throttled registration for at least a minute and wait at least
+15 minutes after a server error. A [token rejection](https://developer.apple.com/documentation/usernotifications/handling-notification-responses-from-apns)
+only retires the matching generation if no newer registration superseded it. A 410 timestamp
+also fences out earlier invalidations. Other permanent errors finish that delivery.
+
+An iOS build with Push Notifications enabled offers **Settings → Request alerts → Enable**.
+It [registers](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns)
+on launch and resume with authorization. A tap follows the inbox lookup above. There are no
+lock-screen actions to answer the request.
+
 ## The CLI
 
 | Command | What it does |
@@ -1301,6 +1343,8 @@ exact pending ID is still there and use the Host's `pending/answer` after a fres
 | `weave credentials login <agent> [--name N] [--device-auth]` | signs in through `<agent>`'s own program in a private temporary directory and keeps the result on the Dispatcher |
 | `weave credentials renew [name]` | renews the named sign-in now on the Dispatcher, or every sign-in when omitted |
 | `weave credentials set <name> [--kind token\|sign-in] [--agent A] [--file F]` | keeps one: its value typed without showing, piped in, or read from F; never an argument. A sign-in is for `--agent`, or the agent called `<name>` |
+| `weave credentials apns --team-id TEAM --key-id KEY --file PATH` | installs an Apple .p8 file on the local Dispatcher |
+| `weave credentials remove-apns` | deletes the local Dispatcher's signing key and disables delivery |
 | `weave credentials remove <name>` | forgets one |
 | `weave --project <p>`, `weave run --project <p>`, `weave schedules add --project <p>` | work in the Project's location on the Host in question: `--host`'s, or this computer's without it (`schedules add` always names one), a git Project's primary worktree. Never another Host's: a Project with no location there is refused, saying where it is and `weave projects add --to <p> [--host <h>] <dir>`. Refused with `--cwd`. While the Dispatcher doesn't answer, it goes by the last list |
 | `weave threads [list] --project <p> [--host <h>]` | only the threads `containing` places in that Project on that Host, the thread's Host id from its hello |

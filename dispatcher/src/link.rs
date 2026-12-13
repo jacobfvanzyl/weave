@@ -309,6 +309,7 @@ fn update_inbox(
     match result {
         Ok(changed) => {
             if changed {
+                shared.push.wake.notify_one();
                 shared.inbox_watchers.changed();
             }
             true

@@ -470,6 +470,14 @@ expression: schema()
       "params": "NewBotThreadRequest",
       "result": "BotResponse"
     },
+    "push/register": {
+      "params": "RegisterPushRequest",
+      "result": "Empty"
+    },
+    "push/configure": {
+      "params": "ConfigurePushRequest",
+      "result": "Empty"
+    },
     "inbox/list": {
       "params": "ListInboxRequest",
       "result": "ListInboxResponse"
@@ -608,6 +616,7 @@ expression: schema()
         "botsWatch": "bots_watch",
         "botsAvatar": "bots_avatar",
         "botsRead": "bots_read",
+        "push": "push",
         "inbox": "inbox",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
@@ -14290,6 +14299,74 @@ expression: schema()
         "bot"
       ],
       "description": "`bots/newThread`: start a Bot's new thread, by id or name. Prompts for it wait from now on;\nonce its current thread is idle, that thread is asked to save what's worth keeping to the\nBot's memory files, note itself in `threads/` in the home and commit; then a new thread\nstarts in the home, the old one names it as its successor, and the prompts that waited go\ninto it. Invalid params, saying why, for a Bot with no thread yet or one starting one\nalready."
+    },
+    "RegisterPushRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "topic": {
+          "type": "string"
+        },
+        "environment": {
+          "$ref": "#/$defs/PushEnvironment"
+        },
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "topic",
+        "environment"
+      ],
+      "description": "`push/register` replaces this authenticated device's registration. Omit the\ntoken to unregister. The client cannot choose a device ID or a generation."
+    },
+    "PushEnvironment": {
+      "type": "string",
+      "enum": [
+        "sandbox",
+        "production"
+      ],
+      "description": "Apple issues independent device tokens for each environment."
+    },
+    "ConfigurePushRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PushKey"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "description": "`push/configure` installs a provider key over the local socket only.\nOmit the key to disable delivery and forget the encrypted key."
+    },
+    "PushKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "teamId": {
+          "type": "string"
+        },
+        "keyId": {
+          "type": "string"
+        },
+        "privateKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "teamId",
+        "keyId",
+        "privateKey"
+      ]
     },
     "ListInboxRequest": {
       "type": "object",

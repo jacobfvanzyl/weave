@@ -38,6 +38,7 @@ use crate::lock;
 use crate::signins;
 use crate::store::Store;
 use crate::store::credentials::SealedKey;
+use crate::store::push::SealedProvider;
 
 /// The fewest characters a new passphrase may have.
 pub const SHORTEST_PASSPHRASE: usize = 12;
@@ -155,6 +156,7 @@ fn binding(name: &str, kind: CredentialKind) -> Vec<u8> {
     format!("weave credential\n{kind}\n{name}").into_bytes()
 }
 
+const PUSH_BINDING: &[u8] = b"weave APNs provider key v1";
 const KEY_BINDING: &[u8] = b"weave credentials key";
 
 fn locked() -> Error {
@@ -164,6 +166,21 @@ fn locked() -> Error {
 }
 
 impl Credentials {
+    // This unaddressable slot can never be selected for a Host, git remote or machine.
+    pub(crate) fn seal_provider(&self, plain: &[u8]) -> Result<SealedProvider, Error> {
+        let nonce = random::<NONCE_LENGTH>()?;
+        let sealed = seal(&self.key()?, &nonce, plain, PUSH_BINDING)?;
+        Ok(SealedProvider {
+            nonce: nonce.to_vec(),
+            sealed,
+        })
+    }
+
+    pub(crate) fn open_provider(&self, key: &SealedProvider) -> Result<Zeroizing<Vec<u8>>, Error> {
+        opened(&self.key()?, &key.nonce, &key.sealed, PUSH_BINDING)
+            .ok_or_else(|| internal("could not open APNs credentials".to_owned()))
+    }
+
     pub(crate) fn is_unlocked(&self) -> bool {
         lock(&self.key).is_some()
     }

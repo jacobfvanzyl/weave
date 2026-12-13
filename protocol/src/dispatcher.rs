@@ -138,6 +138,8 @@ pub const BOTS_READ_FEATURE: &str = "bots_read";
 
 /// The person's outstanding requests across Hosts (WVE-278).
 pub const INBOX_FEATURE: &str = "inbox";
+/// Paired iOS registrations and local-only provider configuration (WVE-280).
+pub const PUSH_FEATURE: &str = "push";
 /// The [`DispatcherHello::features`] entry of a Dispatcher that carries a screen's stream
 /// ([`CarriedStream::Screen`], WVE-236); one without it refuses `hosts/open` for one.
 pub const CARRY_SCREENS_FEATURE: &str = "carry_screens";
@@ -2016,6 +2018,62 @@ pub struct InboxItem {
     /// Absent when the request went away while disconnected and the outcome is unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolution: Option<Resolution>,
+}
+
+/// Apple issues independent device tokens for each environment.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum PushEnvironment {
+    Sandbox,
+    Production,
+}
+
+/// `push/register` replaces this authenticated device's registration. Omit the
+/// token to unregister. The client cannot choose a device ID or a generation.
+#[derive(Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "push/register", response = Empty)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RegisterPushRequest {
+    pub topic: String,
+    pub environment: PushEnvironment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+impl std::fmt::Debug for RegisterPushRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisterPushRequest")
+            .finish_non_exhaustive()
+    }
+}
+
+/// `push/configure` installs a provider key over the local socket only.
+/// Omit the key to disable delivery and forget the encrypted key.
+#[derive(Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "push/configure", response = Empty)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfigurePushRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<PushKey>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushKey {
+    pub team_id: String,
+    pub key_id: String,
+    pub private_key: String,
+}
+
+impl std::fmt::Debug for ConfigurePushRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigurePushRequest")
+            .finish_non_exhaustive()
+    }
 }
 
 /// `inbox/list`: all outstanding requests, unseen and seen.

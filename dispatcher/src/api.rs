@@ -59,6 +59,7 @@ use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
 use weave_host_protocol::dispatcher::CancelCloneProjectRequest;
 use weave_host_protocol::dispatcher::ClearDotfilesRequest;
 use weave_host_protocol::dispatcher::CloneProjectRequest;
+use weave_host_protocol::dispatcher::ConfigurePushRequest;
 use weave_host_protocol::dispatcher::CredentialResponse;
 use weave_host_protocol::dispatcher::CredentialsStatusRequest;
 use weave_host_protocol::dispatcher::DISPATCHER_CARRY_SUBPROTOCOL;
@@ -107,8 +108,10 @@ use weave_host_protocol::dispatcher::OfferHostResponse;
 use weave_host_protocol::dispatcher::OpenHostRequest;
 use weave_host_protocol::dispatcher::PROJECTS_CLONE_FEATURE;
 use weave_host_protocol::dispatcher::PROJECTS_FEATURE;
+use weave_host_protocol::dispatcher::PUSH_FEATURE;
 use weave_host_protocol::dispatcher::PauseScheduleRequest;
 use weave_host_protocol::dispatcher::ProjectResponse;
+use weave_host_protocol::dispatcher::RegisterPushRequest;
 use weave_host_protocol::dispatcher::RemoveBotRequest;
 use weave_host_protocol::dispatcher::RemoveCredentialRequest;
 use weave_host_protocol::dispatcher::RemoveHostRequest;
@@ -261,6 +264,7 @@ pub(crate) fn features() -> Vec<String> {
         BOTS_AVATAR_FEATURE.to_owned(),
         BOTS_READ_FEATURE.to_owned(),
         INBOX_FEATURE.to_owned(),
+        PUSH_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),
@@ -448,7 +452,7 @@ impl Connection {
         }
     }
 
-    /// For what only a client on the Dispatcher's own computer may ask: `devices/*`.
+    /// For local administration, including pairing and the APNs signing key.
     fn local_first(&self) -> Result<(), Error> {
         self.greeted_first()?;
         match self.peer {
@@ -703,6 +707,8 @@ async fn handlers(
     let on_revoke = Arc::clone(connection);
     let on_offer_host = Arc::clone(connection);
     let on_watch_bots = Arc::clone(connection);
+    let register_push = Arc::clone(connection);
+    let configure_push = Arc::clone(connection);
     let on_inbox = Arc::clone(connection);
     let stop_inbox = Arc::clone(connection);
     let on_unwatch_bots = Arc::clone(connection);
@@ -764,6 +770,28 @@ async fn handlers(
                 cx.spawn(async move {
                     responder.respond_with_result(connection.revoke_device(request).await)
                 })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: RegisterPushRequest, responder: Responder<_>, _cx| {
+                responder.respond_with_result(register_push.greeted_first().and_then(|()| {
+                    let device = lock(&register_push.device);
+                    let device = device
+                        .as_ref()
+                        .ok_or_else(|| Error::new(errors::FORBIDDEN, "pair this device first"))?;
+                    register_push.shared.register_push(&device.id, &request)
+                }))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: ConfigurePushRequest, responder: Responder<_>, _cx| {
+                responder.respond_with_result(
+                    configure_push
+                        .local_first()
+                        .and_then(|()| configure_push.shared.configure_push(request)),
+                )
             },
             agent_client_protocol::on_receive_request!(),
         )
