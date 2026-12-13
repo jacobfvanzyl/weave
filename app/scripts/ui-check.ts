@@ -384,6 +384,11 @@ try {
           errors.push('Blocked request to ' + url.origin);
           return route.abort();
         });
+        // The iOS simulator may support decoding but lack a video encoder. The
+        // sample desktop should still present a picture and accept input.
+        if (flow === 'desktop') {
+          await page.addInitScript(() => Object.defineProperty(globalThis, 'VideoEncoder', { value: undefined, configurable: true }));
+        }
         await page.goto(start);
         await page.locator('#root > *').first().waitFor({ state: 'attached' });
         await page.evaluate(async () => { await document.fonts.ready; });

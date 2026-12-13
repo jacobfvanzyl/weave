@@ -128,7 +128,8 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   const controlButton = useRef<HTMLButtonElement>(null);
   const { state, placed, scale, setScale, measured, retry, display, ownDisplay, local, input, send, managed, title, keyboardReady, applications } = useScreen(box, canvas, {
     hostId: session.hostId, props: source, canScreens: true, canOwnDisplay: canDisplay, canDesktop: desktop,
-    attach: actions.attachScreen, connect: actions.connectScreen, holdSize: typing || !!picking,
+    attach: actions.attachScreen, connect: actions.connectScreen, decoder: actions.screenDecoder,
+    holdSize: typing || !!picking,
     controlling: control === 'pending' || control === 'on',
     onControl: (granted) => setControl((was) => {
       if (was !== 'pending' && was !== 'on') return was;

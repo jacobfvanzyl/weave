@@ -2,6 +2,7 @@ import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, Occu
 import type { AcpTranscript } from '@/chat/acp-transcript';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
+import type { DecoderFactory } from '@/screen/player';
 
 /**
  * The connection to the Dispatcher's API, through which the app lists the person's Hosts and
@@ -712,6 +713,8 @@ export type AppActions = ThreadActions & {
   screenPermissions?(hostId: string): Promise<{ screenRecording: boolean; accessibility: boolean }>;
   /** Opens a window's stream at a ticket's `url`: a WebSocket, unless this controller scripts one, as the mock does. */
   connectScreen?(url: string, subprotocol: string): StreamSocket;
+  /** Only a scripted stream supplies its own decoder. Hardware video is decoded by the page. */
+  screenDecoder?: DecoderFactory<VideoFrame>;
   /**
    * Shows the thread `key` to read only, beside what's on screen, or with no key stops: one that
    * wasn't open before is closed again once nothing else needs it, as a Bot's earlier thread.

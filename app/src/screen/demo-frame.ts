@@ -1,6 +1,9 @@
-// Only ?mock=desktop imports this. Exercise WebCodecs, the wire format and the real player without
-// a Mac, Screen Recording access, or images of anyone’s work. There is no fallback in a live stream.
+// The desktop fixture runs on the viewing device. A viewer needs a decoder only.
+// iOS simulators in particular may expose VideoDecoder without a usable VideoEncoder.
+// Send a small description of each synthetic picture to the fixture's decoder. The
+// separate ui-video check exercises the Mac encoder and the real WebCodecs decoder.
 import { HOST_PROTOCOL, type ScreenWindow } from '@/host/protocol';
+import type { DecoderFactory } from './player';
 
 type Size = { width: number; height: number };
 
@@ -99,35 +102,32 @@ function picture(windows: ScreenWindow[], typed: string, { width, height }: Size
   return canvas;
 }
 
-/** Encode an independent picture for each change in the scripted stream. */
-export async function demoFrame(windows: ScreenWindow[], typed: string, { width, height }: Size, tiled: boolean, deliver: (data: string | ArrayBuffer) => void) {
-  const canvas = picture(windows, typed, { width, height }, tiled);
-  if (!canvas) return;
-  const encoder = new VideoEncoder({
-    error: () => {},
-    output: (chunk, metadata) => {
-      const config = metadata?.decoderConfig;
-      const desc = config?.description;
-      if (!config || !desc) return;
-      const bytes = ArrayBuffer.isView(desc) ? new Uint8Array(desc.buffer, desc.byteOffset, desc.byteLength) : new Uint8Array(desc);
-      const description = btoa(String.fromCharCode(...bytes));
-      deliver(JSON.stringify({ format: { codec: config.codec, width, height, description } }));
-      const wire = HOST_PROTOCOL.screenStream;
-      const data = new Uint8Array(wire.frameHeader + chunk.byteLength);
-      data[0] = wire.frame;
-      data[1] = wire.keyframe;
-      new DataView(data.buffer).setBigUint64(2, BigInt(chunk.timestamp));
-      chunk.copyTo(data.subarray(wire.frameHeader));
-      deliver(data.buffer);
-    },
-  });
-  const frame = new VideoFrame(canvas, { timestamp: Math.floor(performance.now() * 1000) });
-  try {
-    encoder.configure({ codec: 'avc1.4D0028', width, height, bitrate: 7_000_000, framerate: 24, latencyMode: 'realtime', avc: { format: 'avc' } });
-    encoder.encode(frame, { keyFrame: true });
-    await encoder.flush();
-  } finally {
-    frame.close();
-    if (encoder.state !== 'closed') encoder.close();
-  }
+/** This packet stays in the scripted socket. No live connection uses the demo decoder. */
+type Scene = { windows: ScreenWindow[]; typed: string; size: Size; tiled: boolean };
+
+export function demoFrame(scene: Scene, deliver: (data: string | ArrayBuffer) => void) {
+  const wire = HOST_PROTOCOL.screenStream;
+  const content = new TextEncoder().encode(JSON.stringify(scene));
+  const data = new Uint8Array(wire.frameHeader + content.length);
+  data[0] = wire.frame;
+  data[1] = wire.keyframe;
+  new DataView(data.buffer).setBigUint64(2, BigInt(Math.floor(performance.now() * 1000)));
+  data.set(content, wire.frameHeader);
+  deliver(JSON.stringify({ format: { codec: 'demo', ...scene.size, description: '' } }));
+  deliver(data.buffer);
 }
+
+export const demoDecoder: DecoderFactory<VideoFrame> = ({ output }) => ({
+  configure(format) {
+    if (format.codec !== 'demo') throw new Error('Expected a simulated desktop.');
+  },
+  decode({ data, timestamp }) {
+    const scene: Scene = JSON.parse(new TextDecoder().decode(data));
+    const canvas = picture(scene.windows, scene.typed, scene.size, scene.tiled);
+    if (!canvas) throw new Error('The simulated desktop needs a drawing context.');
+    output(new VideoFrame(canvas, { timestamp }));
+  },
+  queueSize: 0,
+  reset() {},
+  close() {},
+});

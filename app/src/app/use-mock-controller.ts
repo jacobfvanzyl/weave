@@ -4,6 +4,7 @@ import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAc
 import { promptBlocks } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
 import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
+import { demoDecoder, demoFrame } from '@/screen/demo-frame';
 import { ScreenError } from '@/screen/screens';
 import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
 import { emptyLayout, LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
@@ -489,7 +490,6 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
   let typed = '';
   let controlling = false;
   let tiled = false;
-  let generation = 0;
   let size = { width: 1280, height: 800 };
   const fit = (requested: { width: number; height: number }) => {
     const ratio = Math.min(2, 1600 / Math.max(requested.width, requested.height), Math.sqrt(1_440_000 / (requested.width * requested.height)));
@@ -498,14 +498,9 @@ function scriptedScreen(url: string, launched: ScreenWindow[]): StreamSocket {
   };
   const placed = () => socket.onmessage?.({ data: JSON.stringify({ display: { virtual: true, id: 7, ...size, scale: 2, fitted: true } }) });
   const paint = () => {
-    if (typeof VideoEncoder !== 'function') return;
-    const current = ++generation;
+    if (typeof VideoFrame !== 'function') return;
     const windows = desktop.flatMap((id) => visible().filter((win) => id === win.id));
-    void import('@/screen/demo-frame').then(({ demoFrame }) => demoFrame(windows, typed, size, tiled, (data) => {
-      if (current === generation && state === 1) socket.onmessage?.({ data });
-    })).catch(() => {
-      if (current === generation && state === 1) socket.onmessage?.({ data: JSON.stringify({ desktop: { windows: desktop, error: 'This web view can’t encode the simulated desktop.' } }) });
-    });
+    demoFrame({ windows, typed, size, tiled }, (data) => socket.onmessage?.({ data }));
   };
   const report = () => {
     if (controlling) socket.onmessage?.({ data: JSON.stringify({ control: { focused: false } }) });
@@ -1523,6 +1518,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         return Promise.reject(new ScreenError('other', 'The mock has no Host to stream windows from.'));
       },
       connectScreen: (url) => scriptedScreen(url, launched.current),
+      screenDecoder: demoDecoder,
     };
     // The actions read the latest state through refs, so they never change.
   }, []);
