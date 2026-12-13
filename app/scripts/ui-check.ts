@@ -173,6 +173,30 @@ const flows: Record<string, Flow> = {
       }
     },
   },
+  split: {
+    mock: 'desktop',
+    async run({ page, phone, mod, role }) {
+      // Cancelling restores the opener. Choosing a terminal must leave the new
+      // Block selected after the menu has completed its focus restoration.
+      if (phone) await role('tab', /Virtual Desktop/).click();
+      const original = role('button', 'Open desktop');
+      await original.focus();
+      const menu = role('menu', 'New Block');
+      await page.keyboard.press(mod + '+o');
+      await menu.waitFor();
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement?.textContent === 'Open desktop');
+      await page.keyboard.press(mod + '+o');
+      await role('menuitem', 'From this directory').press('ArrowRight');
+      await role('menuitem', /nvim protocol/).click();
+      await menu.waitFor({ state: 'hidden' });
+      const terminal = phone ? role('tab', /nvim protocol/) : role('group', 'Block, nvim protocol/src/terminals.rs');
+      await terminal.waitFor();
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      assert.equal(await terminal.getAttribute(phone ? 'aria-selected' : 'data-focused'), 'true');
+    },
+  },
   worktree: {
     mock: 'desk',
     async run({ page, mod, role, button, capture }) {

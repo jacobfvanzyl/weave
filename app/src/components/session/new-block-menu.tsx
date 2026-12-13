@@ -2,7 +2,7 @@
 // with one of the Host's agents, a terminal, a window of the Host's computer where it shows them
 // (WVE-236), a closed thread to open again, or a thread or terminal in the directory that no Block
 // shows. The arrows move and Return picks, as in any menu.
-import type { ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AppWindowMacIcon, ArrowTurnBackwardIcon, BubbleChatIcon, ComputerTerminal01Icon, Folder01Icon, MonitorDotIcon } from '@hugeicons/core-free-icons';
 import type { AgentChoice, TerminalSummary, ThreadSummary } from '@/app/app-controller';
@@ -98,10 +98,16 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
     </DropdownMenuSub>
   );
 
+  // A selection transfers the keyboard to the chosen Block. Restoring the
+  // opener on dismissal would select its Block again, even after the split.
+  const picked = useRef(false);
   const at = anchor && ('element' in anchor ? anchor.element : overPoint(anchor.over));
   return (
-    <DropdownMenu open={open} onOpenChange={onOpenChange}>
-      <DropdownMenuContent aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48'>
+    <DropdownMenu open={open} onOpenChange={(next, details) => {
+      picked.current = details.reason === 'item-press';
+      onOpenChange(next);
+    }}>
+      <DropdownMenuContent finalFocus={() => !picked.current} aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48'>
         {ordered.length > 0 && sub('New thread', BubbleChatIcon, ordered.map((agent) => (
           <DropdownMenuItem key={agent.id} onClick={() => onNewThread(agent.id)}>{agent.name}</DropdownMenuItem>
         )))}
