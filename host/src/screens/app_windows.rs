@@ -21,6 +21,7 @@ use serde_json::json;
 use tokio::sync::watch;
 use weave_host_protocol::errors;
 use weave_host_protocol::screens::APP_BLOCK_TYPE;
+use weave_host_protocol::screens::KeepBlocker;
 use weave_host_protocol::screens::KeepWindowRequest;
 use weave_host_protocol::screens::KeepWindowResponse;
 use weave_host_protocol::screens::Window;
@@ -292,6 +293,24 @@ fn changed() -> Error {
     Error::invalid_params().data("The saved App Block changed. Choose the window again.")
 }
 
+impl Windows {
+    /// A picker can explain a conflict up front. Always check it again
+    /// under this same lock when the person makes a selection.
+    pub(super) fn keep_blocker(&self, id: u32) -> Option<KeepBlocker> {
+        if self
+            .captures
+            .get(&0)
+            .is_some_and(|desktop| desktop.manages(id))
+        {
+            Some(KeepBlocker::VirtualDesktop)
+        } else if self.captures.contains_key(&id) {
+            Some(KeepBlocker::Screen)
+        } else {
+            None
+        }
+    }
+}
+
 impl Screens {
     /// An active capture and a keep cannot race to claim the same window. Reserve it
     /// before asking the helper, so even a remove and re-add during preflight revokes it.
@@ -334,15 +353,13 @@ impl Screens {
             {
                 return Err(Error::invalid_params().data("Choose a fresh App Block binding."));
             }
-            if windows.captures.contains_key(&id)
-                || windows
-                    .captures
-                    .get(&0)
-                    .is_some_and(|capture| capture.manages(id))
-            {
-                return Err(errors::screens_unavailable(
-                    "Disconnect other views or return this window from the Virtual Desktop first.",
-                ));
+            if let Some(blocker) = windows.keep_blocker(id) {
+                return Err(errors::screens_unavailable(match blocker {
+                    KeepBlocker::VirtualDesktop => {
+                        "Return this window from the Virtual Desktop first."
+                    }
+                    KeepBlocker::Screen => "Disconnect other views of this window first.",
+                }));
             }
             let app = Arc::new(Assignment {
                 request: request.clone(),

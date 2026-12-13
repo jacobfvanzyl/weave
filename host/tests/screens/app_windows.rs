@@ -4,6 +4,7 @@
 use super::*;
 use pretty_assertions::assert_eq;
 use weave_host_protocol::screens::APP_WINDOWS_FEATURE;
+use weave_host_protocol::screens::KeepBlocker;
 use weave_host_protocol::screens::KeepWindowRequest;
 use weave_host_protocol::screens::Window;
 use weave_host_protocol::sessions::EndSessionRequest;
@@ -852,6 +853,16 @@ async fn active_views_and_the_virtual_desktop_cannot_trade_a_window_with_an_app_
         .stream(&world.ticket(&client, 1).await, (800, 600), &[])
         .await;
     until_frame(&mut ordinary).await;
+    let listed = list(&client).await;
+    assert_eq!(
+        listed.iter().find(|w| w.id == 1).unwrap().keep_blocked_by,
+        Some(KeepBlocker::Screen)
+    );
+    assert!(
+        listed
+            .iter()
+            .all(|w| w.id == 1 || w.keep_blocked_by.is_none())
+    );
     client
         .send(app.clone())
         .await
@@ -866,6 +877,11 @@ async fn active_views_and_the_virtual_desktop_cannot_trade_a_window_with_an_app_
     let bring = json!({"bring":{"window":1,"pid":4001}});
     send(&mut desktop, bring.clone()).await;
     assert_eq!(update(&mut desktop, "desktop").await["windows"], json!([1]));
+    let listed = list(&client).await;
+    assert_eq!(
+        listed.iter().find(|w| w.id == 1).unwrap().keep_blocked_by,
+        Some(KeepBlocker::VirtualDesktop)
+    );
     client
         .send(app.clone())
         .await
@@ -873,7 +889,16 @@ async fn active_views_and_the_virtual_desktop_cannot_trade_a_window_with_an_app_
     assert!(!log(&world).contains("keepWindow"));
     send(&mut desktop, json!({"restore":{}})).await;
     assert_eq!(update(&mut desktop, "desktop").await["windows"], json!([]));
+    assert!(
+        list(&client)
+            .await
+            .iter()
+            .all(|w| w.keep_blocked_by.is_none())
+    );
     client.send(app.clone()).await.expect("returned");
+    assert!(list(&client).await.iter().any(|w| {
+        w.id == 1 && w.binding.as_deref() == Some(FIRST) && w.keep_blocked_by.is_none()
+    }));
     send(&mut desktop, bring).await;
     let failed = update(&mut desktop, "desktop").await;
     assert_eq!(failed["windows"], json!([]));

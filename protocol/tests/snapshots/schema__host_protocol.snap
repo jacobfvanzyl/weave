@@ -8844,6 +8844,17 @@ expression: schema()
           ],
           "description": "The public id of its live App Block assignment, if any."
         },
+        "keepBlockedBy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ScreenKeepBlocker"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omitted for an assigned window. Other viewers can share an ordinary Screen."
+        },
         "width": {
           "type": "integer",
           "format": "uint32",
@@ -8876,6 +8887,14 @@ expression: schema()
         "onScreen"
       ],
       "description": "A window on the Host's computer, as its window server describes it."
+    },
+    "ScreenKeepBlocker": {
+      "type": "string",
+      "enum": [
+        "screen",
+        "virtualDesktop"
+      ],
+      "description": "A conflicting use at the time of a listing. Only the Host can authorize a keep."
     },
     "ScreenPermissionsRequest": {
       "type": "object",

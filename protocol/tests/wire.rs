@@ -3063,6 +3063,7 @@ fn window() -> weave_host_protocol::screens::Window {
         bundle_id: Some("com.apple.iphonesimulator".to_owned()),
         pid: 81_734,
         binding: None,
+        keep_blocked_by: None,
         width: 456,
         height: 972,
         scale: 2.0,
@@ -3097,6 +3098,7 @@ fn screens() {
                         bundle_id: None,
                         pid: 612,
                         binding: None,
+                        keep_blocked_by: None,
                         width: 920,
                         height: 436,
                         scale: 1.0,
@@ -3127,9 +3129,17 @@ fn screens() {
             }),
             "response": round_trip(&KeepWindowResponse { ok: true }),
             "listed": round_trip(&ScreensResponse {
-                windows: vec![weave_host_protocol::screens::Window {
-                    binding: Some(binding.clone()), ..window()
-                }],
+                windows: vec![
+                    weave_host_protocol::screens::Window {
+                        binding: Some(binding.clone()), ..window()
+                    },
+                    weave_host_protocol::screens::Window {
+                        id: 4128, keep_blocked_by: Some(weave_host_protocol::screens::KeepBlocker::Screen), ..window()
+                    },
+                    weave_host_protocol::screens::Window {
+                        id: 4129, keep_blocked_by: Some(weave_host_protocol::screens::KeepBlocker::VirtualDesktop), ..window()
+                    },
+                ],
             }),
             "attach": message(&AttachScreenRequest {
                 window: 4127, pid: Some(81_734), binding: Some(binding),

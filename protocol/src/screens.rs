@@ -48,6 +48,16 @@ pub const BLOCK_TYPE: &str = "weave.screen";
 /// A saved reference to a kept window. Only `screens/keepWindow` can make it live.
 pub const APP_BLOCK_TYPE: &str = "weave.app";
 
+/// A conflicting use at the time of a listing. Only the Host can authorize a keep.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "ScreenKeepBlocker"))]
+#[serde(rename_all = "camelCase")]
+pub enum KeepBlocker {
+    Screen,
+    VirtualDesktop,
+}
+
 /// A window on the Host's computer, as its window server describes it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -66,6 +76,9 @@ pub struct Window {
     /// The public id of its live App Block assignment, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binding: Option<String>,
+    /// Omitted for an assigned window. Other viewers can share an ordinary Screen.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_blocked_by: Option<KeepBlocker>,
     /// Its size in points.
     pub width: u32,
     pub height: u32,

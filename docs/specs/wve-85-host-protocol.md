@@ -2142,6 +2142,7 @@ type ScreenWindow = {
   bundleId?: string;
   pid: number;
   binding?: string;      // public id of a kept window, absent on ordinary windows
+  keepBlockedBy?: 'screen' | 'virtualDesktop';
   width: number;         // in points
   height: number;
   scale: number;         // pixels per point on its display
@@ -2155,6 +2156,11 @@ The windows of the Host's computer, front to back, as the helper lists them. Wit
 Recording granted to the helper it answers `screen_permission`, whose `data.permission`
 (`screenRecording`) tells a client what to ask the person to allow, in System Settings, Privacy &
 Security, Screen & System Audio Recording. A Host without screens answers `screens_unavailable`.
+
+For an unassigned window the Host may include `keepBlockedBy` when an ordinary Screen
+is using it or it is on the Virtual Desktop. Explain how to free that window in the
+App picker. This field describes a moment in time. It does not prevent viewing a Screen
+or returning a desktop window. The Host checks for conflicts again at `screens/keepWindow`.
 
 **`screens/permissions`** `{allowPrompt?}` → `{screenRecording, accessibility}`
 

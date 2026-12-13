@@ -272,6 +272,7 @@ impl From<Listed> for Window {
         Self {
             id: listed.id,
             binding: listed.binding,
+            keep_blocked_by: None,
             title: listed.title,
             app: listed.app,
             bundle_id: listed.bundle_id,
@@ -363,7 +364,15 @@ impl Screens {
         choices: &Mutex<Choices>,
     ) -> Result<Vec<Window>, Error> {
         let serving = self.preflight(false).await?;
-        let windows = self.listed(&serving).await?;
+        let mut windows = self.listed(&serving).await?;
+        {
+            let current = lock(&self.windows);
+            for window in &mut windows {
+                if window.binding.is_none() {
+                    window.keep_blocked_by = current.keep_blocker(window.id);
+                }
+            }
+        }
         *lock(choices) = Choices::new(&serving, &windows);
         Ok(windows)
     }
@@ -502,6 +511,7 @@ impl Screens {
                 bundle_id: None,
                 pid: 0,
                 binding: None,
+                keep_blocked_by: None,
                 width: 0,
                 height: 0,
                 scale: 1.0,

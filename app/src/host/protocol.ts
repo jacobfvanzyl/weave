@@ -907,6 +907,13 @@ export type BlockedKind = "permission" | "question" | "auth";
  */
 export type TerminalFormat = "text" | "vt";
 /**
+ * A conflicting use at the time of a listing. Only the Host can authorize a keep.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ScreenKeepBlocker".
+ */
+export type ScreenKeepBlocker = "screen" | "virtualDesktop";
+/**
  * A docked Block, or several side by side or one above another.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -6458,6 +6465,10 @@ export interface ScreenWindow {
    * The public id of its live App Block assignment, if any.
    */
   binding?: string | null;
+  /**
+   * Omitted for an assigned window. Other viewers can share an ordinary Screen.
+   */
+  keepBlockedBy?: ScreenKeepBlocker | null;
   /**
    * Its size in points.
    */

@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "json!({\n    \"keep\":\n    message(&KeepWindowRequest\n    {\n        directory: PathBuf::from(\"/work/project\"), window: 4127, pid: 81_734,\n        binding: binding.clone(),\n    }), \"response\": round_trip(&KeepWindowResponse { ok: true }), \"listed\":\n    round_trip(&ScreensResponse\n    {\n        windows:\n        vec![weave_host_protocol::screens::Window\n        { binding: Some(binding.clone()), ..window() }],\n    }), \"attach\":\n    message(&AttachScreenRequest\n    { window: 4127, pid: Some(81_734), binding: Some(binding), }),\n    \"permission\":\n    round_trip(&weave_host_protocol::errors::screen_permission(\"accessibility\")),\n})"
+expression: "json!({\n    \"keep\":\n    message(&KeepWindowRequest\n    {\n        directory: PathBuf::from(\"/work/project\"), window: 4127, pid: 81_734,\n        binding: binding.clone(),\n    }), \"response\": round_trip(&KeepWindowResponse { ok: true }), \"listed\":\n    round_trip(&ScreensResponse\n    {\n        windows:\n        vec![weave_host_protocol::screens::Window\n        { binding: Some(binding.clone()), ..window() },\n        weave_host_protocol::screens::Window\n        {\n            id: 4128, keep_blocked_by:\n            Some(weave_host_protocol::screens::KeepBlocker::Screen),\n            ..window()\n        }, weave_host_protocol::screens::Window\n        {\n            id: 4129, keep_blocked_by:\n            Some(weave_host_protocol::screens::KeepBlocker::VirtualDesktop),\n            ..window()\n        },],\n    }), \"attach\":\n    message(&AttachScreenRequest\n    { window: 4127, pid: Some(81_734), binding: Some(binding), }),\n    \"permission\":\n    round_trip(&weave_host_protocol::errors::screen_permission(\"accessibility\")),\n})"
 ---
 {
   "keep": {
@@ -24,6 +24,30 @@ expression: "json!({\n    \"keep\":\n    message(&KeepWindowRequest\n    {\n    
         "bundleId": "com.apple.iphonesimulator",
         "pid": 81734,
         "binding": "0123456789abcdef0123456789abcdef",
+        "width": 456,
+        "height": 972,
+        "scale": 2.0,
+        "onScreen": true
+      },
+      {
+        "id": 4128,
+        "title": "iPhone 17 Pro",
+        "app": "Simulator",
+        "bundleId": "com.apple.iphonesimulator",
+        "pid": 81734,
+        "keepBlockedBy": "screen",
+        "width": 456,
+        "height": 972,
+        "scale": 2.0,
+        "onScreen": true
+      },
+      {
+        "id": 4129,
+        "title": "iPhone 17 Pro",
+        "app": "Simulator",
+        "bundleId": "com.apple.iphonesimulator",
+        "pid": 81734,
+        "keepBlockedBy": "virtualDesktop",
         "width": 456,
         "height": 972,
         "scale": 2.0,
