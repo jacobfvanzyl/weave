@@ -823,32 +823,21 @@ mod tests {
 
     use super::*;
 
-    /// A `rex` that logs its arguments and answers as Rex would.
+    /// Linux can reject a freshly written executable if a concurrent fork
+    /// inherited the open writer. Share a read-only script and vary only
+    /// the data beside its per-test symlink.
     fn fake_rex(dir: &Path, blocks: &[&str]) -> PathBuf {
         let rex = dir.join("rex");
-        let listed: Vec<String> = blocks
+        let listed: Vec<_> = blocks
             .iter()
-            .map(|block| format!(r#"{{"block_id": "{block}"}}"#))
+            .map(|block| serde_json::json!({ "block_id": block }))
             .collect();
-        let script = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$*\" in\n  \
-             *' block ls '*) echo '{{\"blocks\": [{listed}]}}' ;;\n  \
-             *' split -s '*) echo '{{\"block_ids\": [\"block:new-'$(wc -l < '{log}' | tr -d ' ')'\"]}}' ;;\n  \
-             *' block call '*) echo '{{\"rows\": 30}}' ;;\n  \
-             *' block close '*block:stuck) exit 1 ;;\n  \
-             *' session.view '*) cat '{view}' ;;\n  \
-             *' session.list_clients '*) echo '{clients}' ;;\n\
-             esac\n",
-            log = dir.join("log").display(),
-            listed = listed.join(", "),
-            view = dir.join("view.json").display(),
-            clients = r#"{"clients": [{"client_id": "client:mac", "info": {"kind": "app"}}, {"client_id": "client:cli", "info": {"kind": "cli"}}]}"#,
-        );
-        std::fs::write(&rex, script).expect("rex");
+        let data = serde_json::json!({ "blocks": listed });
+        std::fs::write(dir.join("blocks.json"), data.to_string()).expect("listed blocks");
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&rex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        if !rex.is_symlink() {
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rex");
+            std::os::unix::fs::symlink(fixture, &rex).expect("link fake rex");
         }
         rex
     }
