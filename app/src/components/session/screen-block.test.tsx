@@ -199,7 +199,7 @@ describe('a dedicated desktop', () => {
     for (const [label, code] of [
       ['Tab', 'Tab'], ['Left Arrow', 'ArrowLeft'], ['Up Arrow', 'ArrowUp'],
       ['Down Arrow', 'ArrowDown'], ['Right Arrow', 'ArrowRight'], ['Backspace', 'Backspace'],
-      ['Escape', 'Escape'], ['Return', 'Enter'],
+      ['Esc', 'Escape'], ['Return', 'Enter'],
     ]) {
       const before = host.said().length;
       await user.click(press(label));

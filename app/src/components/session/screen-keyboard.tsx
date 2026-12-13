@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { MAX_TEXT, type ScreenInputMessage } from '@/screen/input';
 
 const keys = [
-  { code: 'Escape', label: 'Escape', text: 'Esc' },
+  { code: 'Escape', label: 'Esc', text: 'Esc' },
   { code: 'Tab', label: 'Tab', text: 'Tab' },
   { code: 'ArrowLeft', label: 'Left Arrow', icon: ArrowLeft02Icon },
   { code: 'ArrowUp', label: 'Up Arrow', icon: ArrowUp02Icon },
@@ -62,7 +62,7 @@ export function ScreenKeyboard({ send, close, ready }: {
         {keys.map((key) => (
           <Button key={key.code} type='button' variant='ghost' size='lg' className='min-w-0 bg-muted/60 px-0 pointer-coarse:h-11'
             disabled={!canPress} aria-label={`Press ${key.label} on the Mac`} title={`Press ${key.label} on the Mac`} onClick={() => press(key.code)}>
-            {'icon' in key ? <HugeiconsIcon icon={key.icon} strokeWidth={1.8} /> : key.text}
+            {'icon' in key ? <HugeiconsIcon icon={key.icon} strokeWidth={1.8} /> : key.code === 'Backspace' ? <span className='text-base'>{key.text}</span> : key.text}
           </Button>
         ))}
       </div>

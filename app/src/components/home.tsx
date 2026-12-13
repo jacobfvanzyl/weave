@@ -70,7 +70,7 @@ function PinnedSearches() {
           <Button type='button' variant='ghost' className='h-8 min-w-0 shrink gap-2 rounded-l-xl rounded-r-none pl-2.5 pr-1.5 focus-visible:ring-inset pointer-coarse:h-11'
             aria-label={`Open search ${title}, ${count} ${count === 1 ? 'result' : 'results'}`} title={query} onClick={() => openSearch(query)}>
             <HugeiconsIcon icon={Search01Icon} strokeWidth={1.7} aria-hidden className='hidden shrink-0 text-muted-foreground @md/home:block' />
-            <span className='truncate'>{title}</span>
+            <span className='truncate'>{title}</span>{' '}
             <span className='text-primary tabular-nums'>{count}</span>
           </Button>
           <Button variant='ghost' size='icon-lg' className='rounded-l-none rounded-r-xl text-muted-foreground focus-visible:ring-inset pointer-coarse:size-11'

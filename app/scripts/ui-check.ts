@@ -348,7 +348,7 @@ const flows: Record<string, Flow> = {
       assert.equal(await field.inputValue(), '');
       await backspace.click();
       await button('Press Left Arrow on the Mac').click();
-      await button('Press Escape on the Mac').click();
+      await button('Press Esc on the Mac').click();
       assert.equal(await button('Stop controlling').getAttribute('aria-pressed'), 'true');
       assert.equal(await field.evaluate((node) => document.activeElement === node), true);
       await capture('keys');
