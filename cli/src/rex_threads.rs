@@ -428,34 +428,28 @@ mod tests {
 
     use super::*;
 
-    /// A `rex` that logs its arguments and answers as Rex would, with `sessions` labelled.
+    /// Keep the executable read-only. On Linux a parallel fork can inherit a
+    /// writer to a freshly made script and stop its first invocation (ETXTBSY).
     fn fake_rex(dir: &Path, sessions: &[(&str, &str)], blocks: &[&str]) -> PathBuf {
+        let sessions: Vec<_> = sessions
+            .iter()
+            .map(|(id, label)| serde_json::json!({ "session_id": id, "label": label }))
+            .collect();
+        let blocks: Vec<_> = blocks
+            .iter()
+            .map(|block| serde_json::json!({ "block_id": block }))
+            .collect();
+        for (file, data) in [
+            ("sessions.json", serde_json::json!({ "sessions": sessions })),
+            ("blocks.json", serde_json::json!({ "blocks": blocks })),
+        ] {
+            std::fs::write(dir.join(file), data.to_string()).expect("Rex response");
+        }
         let rex = dir.join("rex");
-        let sessions: Vec<String> = sessions
-            .iter()
-            .map(|(id, label)| format!(r#"{{"session_id": "{id}", "label": "{label}"}}"#))
-            .collect();
-        let blocks: Vec<String> = blocks
-            .iter()
-            .map(|block| format!(r#"{{"block_id": "{block}"}}"#))
-            .collect();
-        let script = format!(
-            "#!/bin/sh\necho \"$@\" >> '{log}'\ncase \"$2\" in\n  \
-             whoami) echo '{{\"endpoint\": \"unix:///tmp/rex.sock\"}}' ;;\n  \
-             ls) echo '{{\"sessions\": [{sessions}]}}' ;;\n  \
-             new) echo '{{\"session_id\": \"session:new\", \"initial_windows\": [{{\"window_id\": \"window:first\", \"block_ids\": [\"block:first\"]}}]}}' ;;\n  \
-             window) [ \"$3\" = new ] && echo '{{\"window_id\": \"window:more\", \"block_ids\": [\"block:more\"]}}' ;;\n  \
-             block) echo '{{\"blocks\": [{blocks}]}}' ;;\n\
-             esac\n",
-            log = dir.join("log").display(),
-            sessions = sessions.join(", "),
-            blocks = blocks.join(", "),
-        );
-        std::fs::write(&rex, script).expect("rex");
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&rex, std::fs::Permissions::from_mode(0o755)).expect("mode");
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rex");
+            std::os::unix::fs::symlink(fixture, &rex).expect("link fake rex");
         }
         rex
     }
@@ -571,6 +565,10 @@ mod tests {
                     .ends_with("window rename -s session:weave window:more Parser fixed")),
             "{:?}",
             log(dir.path())
+        );
+        assert_eq!(
+            follower.record.tab("s-1").map(|tab| tab.title.as_str()),
+            Some("Parser fixed")
         );
     }
 
