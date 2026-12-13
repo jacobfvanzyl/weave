@@ -168,6 +168,7 @@ describe('choosing where a new Session runs', () => {
     expect(screen.getAllByRole('option', { name: /fix-reconnect/ })).toHaveLength(1);
     await user.keyboard('{Enter}');
     expect(button('Worktree')).toHaveTextContent('fix-reconnect');
+    expect(button('Worktree')).toHaveAccessibleDescription(/fix-reconnect/);
     await user.click(button('Start'));
     expect(calls.createWorktree).not.toHaveBeenCalled();
     expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: expect.stringMatching(/fix-reconnect$/) }));
@@ -208,6 +209,8 @@ describe('choosing where a new Session runs', () => {
     await user.click(await screen.findByRole('tab', { name: 'New worktree' }));
     await user.click(await screen.findByRole('button', { name: 'Start from' }));
     await user.click(screen.getByRole('option', { name: /fix-reconnect/ }));
+    expect(button('Start from')).toHaveAccessibleDescription(/fix-reconnect Local/);
+    expect(button('Project')).toHaveAccessibleDescription('weave');
     await user.type(branch(), 'feature/keyboard');
     await user.selectOptions(screen.getByLabelText('Start with'), 'Codex');
     await user.click(button('Add a first message'));

@@ -55,7 +55,8 @@ export function WorktreeFields({ worktree: w, open, limitedHost }: {
             : chosen ? (
               <>
                 <span className='min-w-0 truncate font-medium'>{chosen.branch ?? 'Detached HEAD'}</span>
-                <span className='ml-auto max-w-[46%] truncate text-xs text-muted-foreground'>{directoryName(chosen.path)}</span>
+                <span aria-hidden className='ml-auto max-w-[46%] truncate text-xs text-muted-foreground'>{directoryName(chosen.path)}</span>
+                <span className='sr-only'>{chosen.path}</span>
               </>
             ) : <span className='font-medium'>{w.missingCheckout ? 'Choose a worktree' : 'This directory'}</span>}
         </PickerField>

@@ -37,11 +37,12 @@ export function PickerField({ id, icon, iconClassName, title, onOpen, children }
       id={id}
       type='button'
       title={title}
+      aria-describedby={`${id}-value`}
       className='flex h-9 w-full min-w-0 items-center gap-2 rounded-lg border border-input bg-input-background px-2.5 text-left text-base pointer-coarse:h-11 outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30 md:text-sm/relaxed'
       onClick={onOpen}
     >
       <HugeiconsIcon icon={icon} strokeWidth={1.75} className={cn('size-3.5 shrink-0', iconClassName ?? 'text-muted-foreground')} aria-hidden />
-      <span className='flex min-w-0 flex-1 items-baseline gap-1.5'>{children}</span>
+      <span id={`${id}-value`} className='flex min-w-0 flex-1 items-baseline gap-1.5'>{children}</span>
       <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={2} className='size-3.5 shrink-0 text-muted-foreground' aria-hidden />
     </button>
   );
