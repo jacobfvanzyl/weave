@@ -81,7 +81,7 @@ export function WorktreeBasePicker({ worktree, hostId, list, onBack }: {
           );
         })}
       </ul>
-      {loading && <p role='status' className='flex items-center gap-2 px-2 text-muted-foreground'><Spinner />Looking up branches…</p>}
+      {loading && <p role='status' className='flex items-center gap-2 px-2 text-muted-foreground'><Spinner aria-hidden />Looking up branches…</p>}
       {error && <div role='alert' className='grid gap-2 text-destructive'>
         <span className='wrap-anywhere'>{error}</span>
         <Button variant='outline' onClick={page?.nextCursor !== undefined ? more : retry}>Try again</Button>

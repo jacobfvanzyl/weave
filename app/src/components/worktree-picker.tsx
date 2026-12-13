@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useState, type FormEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { GitBranchIcon, GitBranchPlusIcon, Search01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
@@ -90,7 +91,7 @@ export function WorktreePicker({ repository, selected, hostId, list, onChoose, o
           </li>
         ))}
       </ul>
-      {loading && <p role='status' className='px-2 text-muted-foreground'>Looking up local branches…</p>}
+      {loading && <p role='status' className='flex items-center gap-2 px-2 text-muted-foreground'><Spinner aria-hidden />Looking up local branches…</p>}
       {error && <div role='alert' className='grid gap-2 text-destructive'>
         <span className='wrap-anywhere'>{error}</span>
         <Button variant='outline' onClick={page?.nextCursor !== undefined ? more : retry}>Try again</Button>

@@ -1,6 +1,7 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AiBrainIcon, ArrowRight01Icon, Loading03Icon } from '@hugeicons/core-free-icons';
+import { AiBrainIcon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import { cn } from '@/lib/utils';
 import type { TranscriptMessage } from './acp-transcript';
 import { ContentBlocksView } from './content-block-view';
@@ -106,10 +107,10 @@ export function WorkLogView({
         aria-expanded={expandable ? open : undefined}
         aria-controls={expandable ? stepsId : undefined}
         onClick={() => onOpenChange(!open)}
-        className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none [&_svg]:size-3.5 [&_svg]:shrink-0"
+        className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none [&_svg:not([data-slot=spinner])]:size-3.5 [&_svg]:shrink-0"
       >
         {working
-          ? <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} className="animate-spin motion-reduce:animate-none" />
+          ? <Spinner aria-hidden className="h-4 w-5" />
           : (
             <HugeiconsIcon
               icon={ArrowRight01Icon}
@@ -117,7 +118,7 @@ export function WorkLogView({
               className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-90')}
             />
           )}
-        <span className={cn('shrink-0 font-medium', working && 'text-foreground shimmer')}>{label}</span>
+        <span className={cn('shrink-0 font-medium', working && 'text-foreground')}>{label}</span>
         {working && row.since !== undefined && <LiveDuration since={row.since} />}
         {working && row.activeStep && (
           <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.activeStep}</span>

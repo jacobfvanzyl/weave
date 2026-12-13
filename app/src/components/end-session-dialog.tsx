@@ -63,7 +63,7 @@ export function EndSessionDialog({ session, controller, onClose, onEnded }: {
         {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
         <AlertDialogFooter>
           <AlertDialogCancel>Keep it</AlertDialogCancel>
-          <Button variant='destructive' disabled={ending} onClick={() => void end()}>{ending ? 'Ending…' : 'End Session'}</Button>
+          <Button variant='destructive' busy={ending} onClick={() => void end()}>{ending ? 'Ending…' : 'End Session'}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, InformationCircleIcon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon, SparklesIcon, StopIcon, UserMultiple02Icon } from '@hugeicons/core-free-icons';
@@ -81,7 +82,7 @@ function RenameDialog({ thread, actions, open, onOpenChange }: {
           <Input aria-label='Title' autoFocus maxLength={200} value={title} onChange={(event) => setTitle(event.target.value)} />
           {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
           <DialogFooter>
-            <Button type='submit' disabled={saving || !title.trim()}>{saving ? 'Renaming…' : 'Rename'}</Button>
+            <Button type='submit' busy={saving} disabled={!title.trim()}>{saving ? 'Renaming…' : 'Rename'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>
@@ -229,12 +230,12 @@ function UpdateNotice({ update, updating, reopening, onUpdate, onMove, onDismiss
         <div className='mt-1.5 empty:hidden'>
           {update.available
             ? (
-              <Button size='sm' variant='outline' disabled={updating || reopening} onClick={onMove}>
+              <Button size='sm' variant='outline' busy={reopening} disabled={updating} onClick={onMove}>
                 {reopening ? 'Moving…' : `Move to ${update.available}`}
               </Button>
             )
             : (
-              <Button size='sm' variant='outline' disabled={updating || reopening} onClick={onUpdate}>
+              <Button size='sm' variant='outline' busy={updating || reopening} onClick={onUpdate}>
                 {updating ? 'Updating…' : reopening ? 'Moving…' : `Update to ${update.latest}`}
               </Button>
             )}
@@ -254,7 +255,8 @@ function UpdateNotice({ update, updating, reopening, onUpdate, onMove, onDismiss
  * reached: the transcript catches up once it is.
  */
 function ConnectionNotice({ host, dispatcher }: { host: HostSummary; dispatcher?: DispatcherSummary }) {
-  const text = dispatcher && dispatcher.status !== 'connected'
+  const dispatcherAway = dispatcher && dispatcher.status !== 'connected';
+  const text = dispatcherAway
     ? `Can't reach the Dispatcher on ${dispatcher.name}, which ${host.name} is reached through.`
     : host.status === 'connecting'
       ? `Connecting to ${host.name}…`
@@ -263,6 +265,7 @@ function ConnectionNotice({ host, dispatcher }: { host: HostSummary; dispatcher?
         : `${host.name} isn't connected.${host.error ? ` ${host.error}` : ''}`;
   return (
     <p role='status' data-slot='connection-notice' className='shrink-0 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground'>
+      {!dispatcherAway && (host.status === 'connecting' || host.status === 'reconnecting') && <Spinner aria-hidden className='mr-1.5 size-4' />}
       {text}
     </p>
   );

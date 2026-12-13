@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useId, type ReactNode, type RefObject } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, ArrowUp01Icon, Cancel01Icon, Search01Icon } from '@hugeicons/core-free-icons';
@@ -65,7 +66,7 @@ export function FindBar({
           />
           <span id={hint} className="sr-only">{description} Return for next, Shift Return for previous, Escape to close.</span>
           <span role="status" className="shrink-0 px-1 text-xs text-muted-foreground tabular-nums">
-            {query.trim() && (pending ? 'Finding…' : count ? `${position + 1} of ${count}` : 'No matches')}
+            {query.trim() && (pending ? <><Spinner aria-hidden className="mr-1 size-4" />Finding…</> : count ? `${position + 1} of ${count}` : 'No matches')}
           </span>
           <Button type="button" size="icon" variant="ghost" aria-label="Previous match" title="Previous match (Shift Return)" className="pointer-coarse:size-9" disabled={!count} onClick={() => navigate(-1)}>
             <HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={2} />

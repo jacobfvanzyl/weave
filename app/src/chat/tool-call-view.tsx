@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useId, useLayoutEffect, useMemo, useState } from 'react';
 import { HugeiconsIcon, type IconSvgElement } from '@hugeicons/react';
 import {
@@ -10,7 +11,6 @@ import {
   File01Icon,
   FileEditIcon,
   Globe02Icon,
-  Loading03Icon,
   Search01Icon,
   Settings02Icon,
   Shield01Icon,
@@ -138,23 +138,12 @@ export function ToolCallView({
     if (normalized.category === 'execute' && normalized.command) label = normalized.command;
     else if (label === normalized.rawTitle && tool.title.trim()) label = tool.title;
   }
-  const icon = busy
-    ? Loading03Icon
-    : normalized.failed
-      ? AlertCircleIcon
-      : categoryIcon[normalized.category];
-
   const rowInner = (
     <>
-      <HugeiconsIcon
-        icon={icon}
-        strokeWidth={busy ? 2 : 1.75}
-        className={cn(
-          'size-3.5 shrink-0',
-          busy && 'animate-spin text-muted-foreground motion-reduce:animate-none',
-          normalized.failed ? 'text-destructive' : 'text-muted-foreground',
-        )}
-      />
+      {busy ? <Spinner className="size-4" aria-hidden /> : (
+        <HugeiconsIcon icon={normalized.failed ? AlertCircleIcon : categoryIcon[normalized.category]} strokeWidth={1.75}
+          className={cn('size-3.5 shrink-0', normalized.failed ? 'text-destructive' : 'text-muted-foreground')} />
+      )}
       <span className={cn('flex min-w-0 flex-1 items-baseline gap-1.5', !waiting && 'truncate')}>
         {normalized.verb && (
           <span className={cn('shrink-0', normalized.failed ? 'text-destructive/80' : 'text-muted-foreground')}>

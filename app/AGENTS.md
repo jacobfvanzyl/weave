@@ -251,8 +251,9 @@ that change device preferences. A release build ignores these launch arguments.
 
 Use `bun run build` followed by `bun run ui:check` or `bun run ui:check --browser webkit`
 to replay Home, worktree creation, search actions and aliases, focus and shared controls across
-Blocks, chat, Bot schedules, App Block ownership, app selection and desktop controls against built fixtures. The desktop
-check also tracks the same canvas through zoom, float and dock on Mac. The harness serves
+Blocks, chat, Bot schedules, App Block ownership, app selection and desktop controls against
+built fixtures. The running Thread check covers both motion preferences. The desktop check
+also tracks the same canvas through zoom, float and dock on Mac. The harness serves
 only the selected fixture and its bundled assets in a new browser context. It starts no
 server and never pairs a Host.
 Pass `--device phone`, `--device tablet` or `--device mac` to narrow the run, `--out <dir>`
@@ -358,6 +359,10 @@ dev Dispatcher takes it off the person's: use a simulator.
 ## Conventions
 
 - Tests run in Vitest with happy-dom and Testing Library; query by role and accessible name.
+- Loading and running work use `Spinner`, an eight-bar waveform in the active theme. Give a
+  standalone wave an accessible label, or use `aria-hidden` beside a label that already names
+  the work. `<Button busy={…}>` shows it and disables repeated clicks. Reduce Motion leaves
+  the bars still. Waiting and unread indicators keep their distinct dots.
 - Typography and fonts follow shadcn `base-mira` with Rex's hierarchy as reference (WVE-267,
   `src/styles.css`): bundled `@fontsource-variable/geist` (`Geist Variable`) is `--font-sans` and
   `--font-heading` for the app shell and thread prose, while `"JetBrains Mono Nerd Font"` stays

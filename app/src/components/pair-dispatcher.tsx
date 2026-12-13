@@ -9,7 +9,6 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Spinner } from '@/components/ui/spinner';
 import { pairingLink, websocketUrl } from '@/host/storage';
 import { cn } from '@/lib/utils';
 import icon from '../../assets/app-icon.svg';
@@ -212,8 +211,8 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
           </div>}
         </Alert>
       )}
-      <Button type='submit' className='h-10 w-full gap-2 rounded-lg text-sm pointer-coarse:h-11' disabled={pairing || !ready || invalid}>
-        {pairing && <Spinner aria-hidden />}{pairing ? 'Pairing…' : 'Pair'}
+      <Button type='submit' className='h-10 w-full gap-2 rounded-lg text-sm pointer-coarse:h-11' busy={pairing} disabled={!ready || invalid}>
+        {pairing ? 'Pairing…' : 'Pair'}
       </Button>
     </form>
   );

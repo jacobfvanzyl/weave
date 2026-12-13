@@ -133,7 +133,7 @@ export function WindowPicker({ host, load, keep, managed, returning = false, onA
           </Button>
         </div>
         <div className='@container/windows min-h-0 overflow-y-auto overscroll-contain'>
-          {listing.kind === 'listing' && <p role='status' className='flex justify-center gap-2 py-4 text-sm text-muted-foreground'><Spinner />Finding windows…</p>}
+          {listing.kind === 'listing' && <p role='status' className='flex justify-center gap-2 py-4 text-sm text-muted-foreground'><Spinner aria-hidden />Finding windows…</p>}
           {listing.kind === 'failed' && (
             <div className='wrap-anywhere py-2 text-sm text-muted-foreground'>
               <p role='alert'>{listing.message}</p>

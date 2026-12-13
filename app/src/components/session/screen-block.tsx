@@ -1,5 +1,6 @@
 // Viewing a window or dedicated desktop is an explicit choice on this device. The Host's layout
 // remembers the chosen source. Stream tickets, viewing state and control never go in it.
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, AppWindowMacIcon, Cancel01Icon, Cursor01Icon, GridViewIcon, KeyboardIcon, Layers01Icon, MonitorDotIcon, PowerIcon, Undo03Icon, ZoomInIcon } from '@hugeicons/core-free-icons';
@@ -262,7 +263,9 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
       }}>
       <div className='flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain border-b px-1.5 py-1 text-xs [scrollbar-width:none] pointer-coarse:[&_button]:min-h-9 @max-[18rem]/screen:gap-0 pointer-coarse:[&_button]:min-w-9' role='group' aria-label='Screen controls'>
         <span className='mr-auto flex min-w-0 flex-1 items-center gap-1.5 truncate px-1 text-muted-foreground' title={title || hostName}>
-          <span className={cn('size-1.5 shrink-0 rounded-full', inputOn ? 'bg-warning' : live ? 'bg-green' : 'bg-muted-foreground/60')} />
+          {requesting ? <Spinner aria-hidden className='size-4' /> : (
+            <span className={cn('size-1.5 shrink-0 rounded-full', inputOn ? 'bg-warning' : live ? 'bg-green' : 'bg-muted-foreground/60')} />
+          )}
           <span className='truncate @max-[18rem]/screen:sr-only' role='status'>
             {requesting ? 'Requesting…' : inputOn ? 'Control on' : desktop && managed?.windows.length ? `${managed.windows.length} ${managed.windows.length === 1 ? 'window' : 'windows'}` : 'View only'}
             {selectWindow && !typing && <span className='@max-[37rem]/screen:sr-only'> · Select a window to type</span>}

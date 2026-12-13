@@ -27,7 +27,7 @@ function Status({ status }: { status: DispatcherSummary['status'] | HostSummary[
   return (
     <span role='status' className='inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground'>
       {retrying
-        ? <Spinner className='size-3' aria-hidden />
+        ? <Spinner className='size-4' aria-hidden />
         : <span aria-hidden className={cn('size-1.5 rounded-full', status === 'connected' ? 'bg-success' : status === 'unreachable' ? 'bg-warning' : 'bg-destructive')} />}
       {statusNames[status]}
     </span>
@@ -36,8 +36,8 @@ function Status({ status }: { status: DispatcherSummary['status'] | HostSummary[
 
 function Retry({ label, pending, disabled, onClick }: { label: string; pending: boolean; disabled: boolean; onClick(): void }) {
   return (
-    <Button variant='outline' aria-label={label} className={cn('w-fit gap-1.5', touch)} disabled={disabled} onClick={onClick}>
-      {pending ? <Spinner aria-hidden /> : <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
+    <Button variant='outline' aria-label={label} busy={pending} className={cn('w-fit gap-1.5', touch)} disabled={disabled} onClick={onClick}>
+      {!pending && <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
       {pending ? 'Reconnecting…' : 'Reconnect'}
     </Button>
   );
@@ -104,9 +104,9 @@ function ScreenAccess({ host, check }: { host: HostSummary; check: CheckAccess }
     <section aria-label={`Screen sharing on ${host.name}`} className='mt-0.5 grid min-w-0 gap-1'>
       <div className='flex min-w-0 flex-wrap items-center justify-between gap-1'>
         <span className='text-muted-foreground'>{host.canScreenDesktop ? 'Windows and Virtual Desktop' : 'Window sharing'}</span>
-        <Button variant='outline' size='sm' disabled={pending} className='pointer-coarse:h-9'
+        <Button variant='outline' size='sm' busy={pending} className='pointer-coarse:h-9'
           aria-label={`${label} on ${host.name}`} onClick={() => void read()}>
-          {pending && <Spinner />} {label}
+          {label}
         </Button>
       </div>
       {host.screenIssue && <p className='wrap-anywhere text-muted-foreground'>{host.screenIssue}</p>}
@@ -160,7 +160,7 @@ function ForgetDispatcher({ dispatcher, busy, onForget }: { dispatcher: Dispatch
     <AlertDialog>
       <AlertDialogTrigger render={<Button variant='ghost' aria-label='Forget the Dispatcher' disabled={!!busy}
         className={cn(touch, 'gap-1.5 text-muted-foreground hover:text-destructive')} />}>
-        {busy === 'forget' ? <Spinner /> : <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.75} aria-hidden />}
+        {busy === 'forget' ? <Spinner aria-hidden /> : <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.75} aria-hidden />}
         Forget
       </AlertDialogTrigger>
       <AlertDialogContent initialFocus={cancel} className='max-h-[calc(var(--app-height)-2rem)] w-[calc(100%-2rem)] overflow-y-auto wrap-anywhere'>
@@ -271,9 +271,9 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
                 <div className='flex items-center gap-2'>
                   <h3 id={hostsHeading} className='font-semibold'>Hosts</h3>
                   {hosts.length > 0 && <span className='text-muted-foreground'>{away ? 'Last listed' : `${online} of ${hosts.length} connected`}</span>}
-                  {!away && refresh && <Button variant='ghost' size='icon' className={cn(touch, 'ml-auto text-muted-foreground')} disabled={!!busy}
+                  {!away && refresh && <Button variant='ghost' size='icon' className={cn(touch, 'ml-auto text-muted-foreground')} busy={busy === 'refresh'} disabled={!!busy}
                     aria-label='Refresh Hosts' title='Refresh Hosts' onClick={() => void perform('refresh', refresh)}>
-                    {busy === 'refresh' ? <Spinner /> : <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
+                    {busy !== 'refresh' && <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
                   </Button>}
                 </div>
                 {hosts.length > 0 ? (

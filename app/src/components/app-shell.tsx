@@ -108,7 +108,7 @@ function NoSession({ controller, selected, known, leading, children }: {
               <EmptyTitle>{directory}</EmptyTitle>
               <EmptyDescription>
                 {host.status === 'connected'
-                  ? <><Spinner className='mr-1.5 inline size-3' />Opening the Session…</>
+                  ? <><Spinner aria-hidden className='mr-1.5 h-4 w-5' />Opening the Session…</>
                   : `${host.name} isn't connected.${host.error ? ` ${host.error}` : ''}`}
               </EmptyDescription>
             </EmptyHeader>

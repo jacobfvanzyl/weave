@@ -201,7 +201,7 @@ export function AddProjectDialog({ controller, target, onClose, onAdded }: {
           )}
           {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
           <DialogFooter>
-            <Button type='submit' disabled={!located || adding || (existing ? to !== undefined : !joined && !name.trim())}>
+            <Button type='submit' busy={adding} disabled={!located || (existing ? to !== undefined : !joined && !name.trim())}>
               {existing ? `Use ${existing.name}` : joined ? `Add to ${joined.name}` : 'Add Project'}
             </Button>
           </DialogFooter>

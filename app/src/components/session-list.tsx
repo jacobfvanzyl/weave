@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, FilterHorizontalIcon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon, Home01Icon, LaptopIcon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
@@ -80,7 +81,7 @@ function Tile({ name, label, branch, pinned, title, activity, unread, state, at,
           {branch && <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.7} className='size-3.5 shrink-0 text-icon-muted' />}
           <span className='truncate text-sm font-medium text-sidebar-foreground' title={title}>{branch ?? name}</span>
           {pinned && <HugeiconsIcon icon={PinIcon} strokeWidth={1.8} className='size-3 shrink-0 text-primary' />}
-          <ActivityIndicator activity={activity} unread={unread} className='size-2 shrink-0' />
+          <ActivityIndicator activity={activity} unread={unread} />
           <span className='ml-auto shrink-0 text-xs text-muted-foreground tabular-nums'>{sinceLabel(at)}</span>
         </span>
         {label !== undefined && (
@@ -449,7 +450,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
       <SidebarContent key={selectedView} {...pull.handlers}>
         {pull.state !== 'idle' && (
           <p role='status' className='py-2 text-center text-xs text-muted-foreground'>
-            {pull.state === 'pulled' ? 'Release to refresh' : 'Refreshing…'}
+            {pull.state === 'pulled' ? 'Release to refresh' : <><Spinner aria-hidden className='mr-1.5 size-4' />Refreshing…</>}
           </p>
         )}
         {dispatcher && away && dispatcher.status !== 'connecting' && (

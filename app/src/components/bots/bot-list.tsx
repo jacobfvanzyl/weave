@@ -4,6 +4,7 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, PinIcon, PinOffIcon } from '@hugeicons/core-free-icons';
 import type { BotSummary } from '@/app/app-controller';
 import { useWorkspace } from '@/app/workspace';
+import { ActivityMark } from '@/components/activity-indicator';
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { type GroupFold, SectionHeading } from '@/components/group-heading';
@@ -11,27 +12,20 @@ import { SidebarGroup, SidebarGroupAction, SidebarMenu, SidebarMenuButton, Sideb
 import { cn } from '@/lib/utils';
 import { type BotRowState, botSelection, botRowState, botRowSubscript, botStateLabel } from '@/session/bots';
 
-const dots: Record<BotRowState, string | undefined> = {
+const marks = {
   needsYou: 'bg-warning',
-  working: 'bg-info motion-safe:animate-pulse',
+  working: 'wave',
   unread: 'bg-unread',
   away: undefined,
   idle: undefined,
-};
+} as const;
 
-/** A Bot's state as a dot, as a thread's activity shows: needs you, working, or unread. */
-export function BotStateDot({ state, className }: { state: BotRowState; className?: string }) {
-  const color = dots[state];
-  if (!color) return null;
-  return (
-    <span role='img' aria-label={botStateLabel[state]} title={botStateLabel[state]} data-slot='bot-state' data-state={state}
-      className={cn('size-2 shrink-0 rounded-full', className)}>
-      <span aria-hidden='true' className={cn('block size-full rounded-full', color)} />
-    </span>
-  );
+export function BotStateIndicator({ state, className }: { state: BotRowState; className?: string }) {
+  const mark = marks[state];
+  return mark ? <ActivityMark slot='bot-state' state={state} label={botStateLabel[state]} mark={mark} className={className} /> : null;
 }
 
-/** One Bot: its avatar, name, single-line last-message subscript, and right-edge state dot. */
+/** One Bot with its avatar, name, last message and activity. */
 function BotRow({ bot, unread, selected, onOpen }: { bot: BotSummary; unread: ReadonlySet<string>; selected: boolean; onOpen(): void }) {
   const { pins, togglePin } = useWorkspace();
   const pin = botSelection(bot.id);
@@ -52,7 +46,7 @@ function BotRow({ bot, unread, selected, onOpen }: { bot: BotSummary; unread: Re
               <span data-bot-preview className={cn('truncate text-xs', state === 'needsYou' ? 'text-warning' : 'text-muted-foreground')}>{detail}</span>
             </span>
             {pinned && <HugeiconsIcon icon={PinIcon} className='size-3 text-primary' strokeWidth={1.8} />}
-            <BotStateDot state={state} className='mr-1 shrink-0' />
+            <BotStateIndicator state={state} className='mr-1 shrink-0' />
           </SidebarMenuButton>
         </ContextMenuTrigger>
         <ContextMenuContent aria-label={`${bot.name} actions`}>
@@ -100,7 +94,7 @@ export function BotList({ bots, unread, canAdd, canStart, query, selected, fold,
   return (
     <SidebarGroup role='group' aria-label='Bots' data-slot='bot-list' className='py-1.5'>
       {/* A section's title, as Projects' and Hosts' are, with its chevron aligned with Project headings. */}
-      <SectionHeading name='Bots' fold={fold} indicator={state ? <BotStateDot state={state} /> : undefined} />
+      <SectionHeading name='Bots' fold={fold} indicator={state ? <BotStateIndicator state={state} /> : undefined} />
       {canAdd && (
         <SidebarGroupAction aria-label='New Bot' title='New Bot' className='top-3 right-2.5 text-muted-foreground' disabled={!canStart} onClick={onNewBot}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />

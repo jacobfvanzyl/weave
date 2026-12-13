@@ -7,7 +7,6 @@ import type { AppController, CreatedThread, ProjectSummary, SessionSummary, Star
 import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useResultCursor } from '@/components/use-result-cursor';
-import { Spinner } from '@/components/ui/spinner';
 import { knownDirectories } from '@/app/thread-list';
 import { type CloneProjectTarget, cloneableHosts } from '@/components/clone-project-dialog';
 import { DirectoryPicker } from '@/components/directory-picker';
@@ -421,8 +420,8 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
           </div>
           <DialogFooter className='shrink-0 flex-row justify-end border-t px-5 py-3'>
             <Button type='button' variant='ghost' size='lg' className='rounded-lg pointer-coarse:h-11' disabled={starting} onClick={onClose}>Cancel</Button>
-            <Button type='submit' size='lg' className='min-w-0 rounded-lg px-3 pointer-coarse:h-11' disabled={!ready}>
-              {starting ? <Spinner /> : <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />}
+            <Button type='submit' busy={starting} size='lg' className='min-w-0 rounded-lg px-3 pointer-coarse:h-11' disabled={!ready}>
+              {!starting && <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />}
               {starting ? 'Starting…' : firstMessage ? 'Start and send' : creatingCheckout ? 'Create and start' : 'Start'}
             </Button>
           </DialogFooter>

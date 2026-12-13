@@ -1,8 +1,9 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { QueuedPrompt } from '@/app/app-controller';
 import type { SessionConfigOption } from '@/host/protocol';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, Loading03Icon, PlayListAddIcon, SendIcon, StopIcon } from '@hugeicons/core-free-icons';
+import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, PlayListAddIcon, SendIcon, StopIcon } from '@hugeicons/core-free-icons';
 import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
 import { composerDrafts, discardComposerDraft, submitComposerDraft, watchComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
@@ -276,7 +277,7 @@ function QueuedPrompts({
           <span className="shrink-0">{prompt.steering ? 'Steering' : 'Queued'}</span>
           <span className="min-w-0 flex-1 truncate text-foreground">{promptSummary(prompt)}</span>
           {prompt.origin && <span className="max-w-1/3 shrink-0 truncate" title={prompt.origin}>from {prompt.origin}</span>}
-          {prompt.steering && <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} className="size-3 motion-safe:animate-spin" />}
+          {prompt.steering && <Spinner aria-hidden className="size-4" />}
           {onRemove && !prompt.steering && (
             <Button type="button" size="icon-sm" variant="ghost" className="pointer-coarse:size-9" aria-label={`Remove queued message: ${promptSummary(prompt)}`} onClick={() => onRemove(prompt.id)}>
               <HugeiconsIcon data-icon="inline-start" icon={Cancel01Icon} strokeWidth={2} />

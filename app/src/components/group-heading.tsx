@@ -32,7 +32,7 @@ function FoldChevron({ open }: { open: boolean }) {
 export function SectionHeading({ name, fold, indicator }: {
   name: string;
   fold?: GroupFold;
-  /** Custom dot shown while collapsed (e.g. a Bot state dot), instead of `ActivityIndicator`. */
+  /** Custom indicator shown while collapsed (e.g. a Bot's activity), instead of `ActivityIndicator`. */
   indicator?: ReactNode;
 }) {
   return (
@@ -41,7 +41,7 @@ export function SectionHeading({ name, fold, indicator }: {
         {...(fold ? { render: <button type='button' />, 'aria-expanded': fold.open, onClick: fold.onToggle } : {})}
         className='h-8 w-full cursor-default gap-2 pr-9 text-left text-xs font-medium tracking-wide text-muted-foreground'>
         <span className='min-w-0 truncate'>{name}</span>
-        {fold && !fold.open && (indicator ?? <ActivityIndicator activity={fold.activity} unread={fold.unread} className='size-2 shrink-0' />)}
+        {fold && !fold.open && (indicator ?? <ActivityIndicator activity={fold.activity} unread={fold.unread} />)}
         {fold && <FoldChevron open={fold.open} />}
       </SidebarGroupLabel>
     </h2>
@@ -65,7 +65,7 @@ export function GroupHeading({ name, icon, iconClassName, fold, title, children 
       <HugeiconsIcon icon={icon} strokeWidth={1.75} className={iconClassName} aria-hidden />
       <span className='min-w-0 truncate'>{name}</span>
       {children}
-      {fold && !fold.open && <ActivityIndicator activity={fold.activity} unread={fold.unread} className='size-2 shrink-0' />}
+      {fold && !fold.open && <ActivityIndicator activity={fold.activity} unread={fold.unread} />}
       {fold && <FoldChevron open={fold.open} />}
     </SidebarGroupLabel>
   );

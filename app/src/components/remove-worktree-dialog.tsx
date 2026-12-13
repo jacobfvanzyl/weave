@@ -68,7 +68,7 @@ export function RemoveWorktreeDialog({ hostId, worktree, actions, open, onOpenCh
         {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button variant='destructive' disabled={removing} onClick={() => void remove()}>
+          <Button variant='destructive' busy={removing} onClick={() => void remove()}>
             {hasChanges ? 'Remove anyway' : 'Remove'}
           </Button>
         </AlertDialogFooter>

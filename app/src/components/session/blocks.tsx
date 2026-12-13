@@ -119,22 +119,22 @@ const thread: BlockType = {
       return <Notice action={<Button size='sm' variant='outline' onClick={context.onRemove}>Remove from the layout</Button>}>{failure}</Notice>;
     }
     if (host && host.status !== 'connected') return <Notice>{host.name} isn't connected.</Notice>;
-    return <Notice><Spinner className='mr-1.5 inline size-3' />Opening the thread…</Notice>;
+    return <Notice><Spinner className='mr-1.5 w-5 h-4' aria-hidden />Opening the thread…</Notice>;
   },
 };
 
-/** A dot and words for what a terminal is doing. */
+/** Activity in a Terminal title, with the command or status available to assistive technology. */
 export function TerminalMark({ terminal }: { terminal: TerminalSummary }) {
   const state = terminalState(terminal);
   if (state.kind === 'idle') return null;
-  const color = state.kind === 'running'
-    ? 'bg-primary'
+  const mark = state.kind === 'running'
+    ? 'wave'
     : state.kind === 'exited'
       ? state.code === 0 ? 'bg-success' : 'bg-destructive'
-      : { working: 'bg-primary', blocked: 'bg-warning', error: 'bg-destructive', done: 'bg-success' }[state.state];
+      : { working: 'wave', blocked: 'bg-warning', error: 'bg-destructive', done: 'bg-success' }[state.state];
   return (
     <span className='inline-flex shrink-0 items-center' title={state.text}>
-      <span aria-hidden='true' className={cn('size-1.5 rounded-full', color, (state.kind === 'running' || (state.kind === 'status' && state.state === 'working')) && 'animate-pulse')} />
+      {mark === 'wave' ? <Spinner className='size-4' aria-hidden /> : <span aria-hidden className={cn('size-1.5 rounded-full', mark)} />}
       <span className='sr-only'>{state.text}</span>
     </span>
   );
@@ -167,7 +167,7 @@ function useNotice() {
 /** How a drawn terminal's stream stands, above it: connecting, why it isn't there, or what its program said. */
 function TerminalStatus({ state, notice, retry }: { state: SurfaceState; notice?: TerminalNotice; retry(): void }) {
   const status = state.kind === 'connecting'
-    ? <><Spinner className='size-3' /> Connecting to the terminal…</>
+    ? <><Spinner className='size-4' aria-hidden /> Connecting to the terminal…</>
     : state.kind === 'attached' && state.restore === 'vt'
       ? "This Host's terminals use another Ghostty, so the history from before attaching isn't here."
       : state.kind === 'exited'
@@ -319,7 +319,7 @@ const terminal: BlockType = {
   Body({ block, context }) {
     const { session, controller } = context;
     const found = terminalIn(block, session);
-    if (!session.terminals) return <Notice><Spinner className='mr-1.5 inline size-3' />Listing the terminals…</Notice>;
+    if (!session.terminals) return <Notice><Spinner className='mr-1.5 w-5 h-4' aria-hidden />Listing the terminals…</Notice>;
     if (!found) return <Notice action={<Button size='sm' variant='outline' onClick={context.onCheckTerminals}>Check again</Button>}>Waiting for the Host to confirm this terminal.</Notice>;
     const drawn = platform().terminals;
     if (drawn === 'text') return <TerminalText terminal={found} />;

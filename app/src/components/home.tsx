@@ -130,7 +130,7 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
         <PinnedSearches />
         {connecting ? (
           <div role='status' className='flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground'>
-            <Spinner />Connecting…
+            <Spinner className='h-5 w-7' aria-hidden />Connecting…
           </div>
         ) : connected.length === 0 ? (
           model.hosts.length === 0 && model.dispatcher?.status === 'connected' ? <FirstHost /> : <Offline model={model} />

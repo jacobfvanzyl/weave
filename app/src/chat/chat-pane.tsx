@@ -17,7 +17,6 @@ import {
   ArrowDownToLineIcon,
   Cancel01Icon,
   CheckmarkCircle02Icon,
-  Loading03Icon,
 } from '@hugeicons/core-free-icons';
 import type {
   AcpTranscript,
@@ -126,7 +125,7 @@ function MessageEntryView({
           })}
         </BubbleGroup>
         {message.optimistic && (
-          <span className="text-xs text-muted-foreground">Sending…</span>
+          <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"><Spinner aria-hidden className="size-4" />Sending…</span>
         )}
         {!message.optimistic && (!isStreaming || isUser) && <MessageActions message={message} insertText={insertText} />}
       </MessageContent>
@@ -160,7 +159,7 @@ function CompactionView({ entry }: { entry: TranscriptCompaction }) {
     >
       <MarkerIcon>
         {isRunning
-          ? <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} className="animate-spin motion-reduce:animate-none" />
+          ? <Spinner aria-hidden className="size-3.5" />
           : isFailed
             ? <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} />
             : entry.status === 'cancelled'
@@ -188,7 +187,7 @@ function ClientToolView({ entry }: { entry: TranscriptClientTool }) {
   return (
     <Marker variant="border" data-slot="client-tool">
       <MarkerIcon>
-        <HugeiconsIcon icon={entry.status === 'pending' ? Loading03Icon : CheckmarkCircle02Icon} strokeWidth={1.75} />
+        {entry.status === 'pending' ? <Spinner aria-hidden className="size-3.5" /> : <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={1.75} />}
       </MarkerIcon>
       <MarkerContent>{text}</MarkerContent>
     </Marker>
@@ -405,7 +404,7 @@ export function ChatPane({
         {find.bar}
         {loading ? (
           <div className="flex min-h-0 flex-1 items-center justify-center" data-slot="chat-loading">
-            <Spinner aria-label="Loading the thread" className="size-5 text-muted-foreground" />
+            <Spinner aria-label="Loading the thread" className="h-8 w-11" />
           </div>
         ) : <MessageScrollerProvider autoScroll={!find.current}>
           <MessageScroller className="flex-1">

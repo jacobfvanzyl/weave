@@ -126,7 +126,7 @@ function ScheduleRow({ schedule, actions, connected, disabled, working, refresh,
         <div className='grid min-w-0 flex-1 gap-0.5'>
           <div className='flex items-center gap-1.5'>
             <h3 className='min-w-0 flex-1 text-sm font-medium'>{schedule.wakeUp ? 'Wake-up' : name}</h3>
-            {working && <Spinner className='size-3.5' aria-label='Updating schedule' />}
+            {working && <Spinner className='size-4' aria-label='Updating schedule' />}
             {paused ? <span className='text-warning'>Paused</span> : passed && <span className='text-muted-foreground'>Past</span>}
           </div>
           <span className='text-muted-foreground'>{cadence(schedule)} · {zone}</span>
@@ -277,8 +277,8 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
       <div className='flex items-center gap-2'>
         <h3 className='mr-auto font-semibold'>Schedules and wake-ups</h3>
         <Button variant='ghost' size='icon' className={touch} title='Refresh schedules' aria-label='Refresh schedules'
-          disabled={disabled} onClick={() => reload()}>
-          {loading ? <Spinner /> : <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
+          busy={loading} disabled={disabled} onClick={() => reload()}>
+          {!loading && <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
         </Button>
         {actions.addBotSchedule && (
           <Button type='button' ref={newButton} className={touch} disabled={!connected || !!busy} onClick={() => setAdding(true)}>

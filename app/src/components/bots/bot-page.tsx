@@ -7,7 +7,7 @@ import type { AppController, BotChange, BotSummary, ThreadSummary } from '@/app/
 import { threadKey } from '@/app/app-controller';
 import { runCommand } from '@/app/commands';
 import { BotAvatar, BotAvatarPicker } from '@/components/bots/bot-avatar';
-import { BotStateDot } from '@/components/bots/bot-list';
+import { BotStateIndicator } from '@/components/bots/bot-list';
 import { BotSchedules } from '@/components/bots/bot-schedules';
 import { ThreadReader } from '@/components/bots/thread-reader';
 import { NativeSelect } from '@/components/fields';
@@ -169,7 +169,7 @@ function Settings({ controller, bot }: { controller: AppController; bot: BotSumm
       </div>
       {error && <Alert variant='destructive'><AlertDescription>{error}</AlertDescription></Alert>}
       <div className='flex items-center gap-2'>
-        <Button type='submit' className='pointer-coarse:min-h-11' disabled={!actions.updateBot || !changed || !valid || saving}>{saving ? 'Saving…' : 'Save'}</Button>
+        <Button type='submit' className='pointer-coarse:min-h-11' busy={saving} disabled={!actions.updateBot || !changed || !valid}>{saving ? 'Saving…' : 'Save'}</Button>
         {saved && !changed && <span role='status' className='text-xs text-muted-foreground'>Saved. New threads start this way.</span>}
       </div>
     </form>
@@ -264,7 +264,7 @@ export function BotPage({ controller, bot, open, onOpenChange, phone = false, on
               <div className='grid min-w-0 gap-1'>
                 <SheetTitle className='flex items-center gap-2 text-base'>
                   <span className='min-w-0 truncate'>{bot.name}</span>
-                  <BotStateDot state={state} />
+                  <BotStateIndicator state={state} />
                 </SheetTitle>
                 <SheetDescription className='truncate'>{agent} · {bot.startingThread ? 'starting a new thread' : botStateLabel[state]}</SheetDescription>
               </div>

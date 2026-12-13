@@ -124,7 +124,7 @@ export function ApplicationPicker({ host, applications, onWindows, onClose }: {
             </div>
             <div className='min-h-0 overflow-y-auto overscroll-contain'>
               {page.kind === 'loading'
-                ? <p role='status' className='flex justify-center gap-2 py-4 text-sm text-muted-foreground'><Spinner />Finding apps…</p>
+                ? <p role='status' className='flex justify-center gap-2 py-4 text-sm text-muted-foreground'><Spinner aria-hidden />Finding apps…</p>
                 : !matches.length && <p role='status' className='px-2 py-5 text-center text-sm text-muted-foreground'>
                   {terms.length ? 'No apps match that search.' : 'No other apps are available. Try choosing a window.'}
                 </p>}
@@ -146,7 +146,7 @@ export function ApplicationPicker({ host, applications, onWindows, onClose }: {
         {page.kind === 'error' && <p role='alert' className='overflow-y-auto text-sm/relaxed wrap-anywhere text-destructive'>{page.message}</p>}
         <div className='flex shrink-0 flex-wrap items-center justify-between gap-2 border-t pt-3 pointer-coarse:[&_button]:min-h-11'>
           {page.kind === 'opening'
-            ? <p role='status' className='flex items-center gap-2 text-sm text-muted-foreground'><Spinner />Opening on the Mac…</p>
+            ? <p role='status' className='flex items-center gap-2 text-sm text-muted-foreground'><Spinner aria-hidden />Opening on the Mac…</p>
             : page.kind === 'confirm' ? (
               <>
                 <Button ref={back} variant='ghost' onClick={backToList}>Back</Button>

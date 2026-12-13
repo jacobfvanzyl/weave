@@ -320,6 +320,7 @@ const flows: Record<string, Flow> = {
       });
       await latest.waitFor({ state: 'hidden' });
       await button(/^Jump to previous request/).waitFor();
+      await checkWaveform(page);
     },
   },
   bot: {
@@ -529,6 +530,23 @@ const flows: Record<string, Flow> = {
     },
   },
 };
+
+// Exercise both motion preferences on the actual running Thread. A CSS regression can
+// otherwise leave the right SVG markup but eight solid, unchanging bars.
+async function checkWaveform(page: Page) {
+  const wave = page.locator('[data-slot="thread-activity"][data-state="running"] [data-slot="spinner"]:visible').first();
+  await wave.waitFor();
+  const bars = wave.locator('rect');
+  const still = await bars.evaluateAll((nodes) => nodes.map((node) => getComputedStyle(node).transform));
+  assert.equal(still.length, 8);
+  assert(new Set(still).size >= 4, 'Reduce Motion should leave a shaped wave');
+  assert.equal(await wave.evaluate((svg) => svg.getAnimations({ subtree: true }).length), 0);
+  const box = await wave.boundingBox();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const phases = await bars.evaluateAll((nodes) => nodes.map((node) => node.getAnimations()[0]?.effect?.getTiming().delay));
+  assert(!phases.includes(undefined) && new Set(phases).size === 8, 'The eight bars must be in different phases');
+  assert.deepEqual(await wave.boundingBox(), box, 'Animation moved the activity indicator');
+}
 
 /** Compile the production decoder and player in a separate, offline test page. */
 async function checkVideo(page: Page, directory: string) {

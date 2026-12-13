@@ -86,8 +86,8 @@ function ProjectDialog({ controller, project, asking, onClose }: {
           <DialogFooter>
             <Button type='button' variant='ghost' onClick={onClose}>Cancel</Button>
             {asking?.kind === 'rename'
-              ? <Button type='submit' disabled={!name.trim() || working}>Rename</Button>
-              : <Button type='submit' variant='destructive' disabled={working}>{asking?.kind === 'removeHost' ? 'Remove location' : 'Remove Project'}</Button>}
+              ? <Button type='submit' busy={working} disabled={!name.trim()}>Rename</Button>
+              : <Button type='submit' variant='destructive' busy={working}>{asking?.kind === 'removeHost' ? 'Remove location' : 'Remove Project'}</Button>}
           </DialogFooter>
         </form>
       </DialogContent>

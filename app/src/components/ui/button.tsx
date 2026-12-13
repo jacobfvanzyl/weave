@@ -1,6 +1,7 @@
 import { Button as ButtonPrimitive } from "@base-ui/react/button"
 import { cva, type VariantProps } from "class-variance-authority"
 
+import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
@@ -45,15 +46,25 @@ function Button({
   className,
   variant = "default",
   size = "default",
+  busy,
+  disabled,
+  children,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants> & {
+  /** Keep the action's label readable while it runs and prevent a second submission. */
+  busy?: boolean
+}) {
   return (
     <ButtonPrimitive
       data-slot="button"
       data-size={size}
-      className={cn(buttonVariants({ variant, size, className }))}
+      className={cn(buttonVariants({ variant, size, className }), busy && "disabled:opacity-100")}
+      disabled={busy || disabled}
+      aria-busy={busy || undefined}
       {...props}
-    />
+    >
+      {busy ? <><Spinner aria-hidden />{children}</> : children}
+    </ButtonPrimitive>
   )
 }
 

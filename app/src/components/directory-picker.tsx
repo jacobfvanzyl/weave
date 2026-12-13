@@ -1,3 +1,4 @@
+import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowRight01Icon, ArrowUp01Icon, Clock01Icon, Folder01Icon, Home01Icon } from '@hugeicons/core-free-icons';
@@ -84,6 +85,7 @@ export function DirectoryPicker({ list, start, recent = [], onChoose, onCancel }
           <HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={2} />
         </Button>
         <p className='min-w-0 flex-1 truncate font-mono text-xs' aria-live='polite' title={listing?.path}>
+          {loading && <Spinner aria-hidden className='mr-1.5 size-4' />}
           {listing ? homePath(listing.path, listing.home) : 'Listing…'}
         </p>
         <Button type='button' size='icon' variant='ghost' aria-label='Home' disabled={loading} onClick={() => void go(undefined)}>

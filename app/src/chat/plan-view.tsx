@@ -1,8 +1,8 @@
+import { Spinner } from '@/components/ui/spinner';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   CheckmarkCircle02Icon,
   CircleIcon,
-  Loading03Icon,
   Task01Icon,
 } from '@hugeicons/core-free-icons';
 import type { TranscriptPlan } from './acp-transcript';
@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 
 const stepStatus = {
   pending: { label: 'Pending', icon: CircleIcon, color: 'text-muted-foreground' },
-  in_progress: { label: 'In progress', icon: Loading03Icon, color: 'text-primary' },
+  in_progress: { label: 'In progress' },
   completed: { label: 'Completed', icon: CheckmarkCircle02Icon, color: 'text-success' },
 } as const;
 
@@ -52,7 +52,9 @@ export function PlanView({ plan }: { plan: TranscriptPlan }) {
                 const status = stepStatus[entry.status];
                 return (
                   <li key={`${entry.content}-${index}`} className="flex items-start gap-2 text-sm/relaxed">
-                    <HugeiconsIcon icon={status.icon} strokeWidth={1.75} className={cn('mt-1 size-3.5 shrink-0', status.color)} aria-hidden />
+                    {'icon' in status
+                      ? <HugeiconsIcon icon={status.icon} strokeWidth={1.75} className={cn('mt-1 size-4 shrink-0', status.color)} aria-hidden />
+                      : <Spinner className="mt-1 size-4" aria-hidden />}
                     <span className="min-w-0 flex-1 wrap-anywhere">
                       <span className="sr-only">{status.label}. </span>
                       {entry.content}

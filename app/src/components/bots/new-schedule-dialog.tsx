@@ -198,7 +198,7 @@ export function NewScheduleDialog({ bot, trigger, connected, add, onClose, onAdd
           {error && <Alert variant='destructive'><AlertDescription className='wrap-anywhere'>{error}</AlertDescription></Alert>}
           <DialogFooter>
             <Button type='button' variant='outline' className='pointer-coarse:min-h-11' disabled={saving} onClick={onClose}>Cancel</Button>
-            <Button type='submit' className='pointer-coarse:min-h-11' disabled={!connected || saving || !draft.name.trim() || !draft.prompt.trim() || !draft.zone.trim()}>
+            <Button type='submit' className='pointer-coarse:min-h-11' busy={saving} disabled={!connected || !draft.name.trim() || !draft.prompt.trim() || !draft.zone.trim()}>
               {saving ? 'Creating…' : 'Create schedule'}
             </Button>
           </DialogFooter>

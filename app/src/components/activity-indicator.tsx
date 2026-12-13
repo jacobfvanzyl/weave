@@ -1,25 +1,33 @@
 import type { ThreadActivity } from '@/app/app-controller';
+import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
 
 const indicators = {
-  waiting: { label: 'Waiting for you', color: 'bg-warning' },
-  running: { label: 'Running', color: 'bg-info motion-safe:animate-pulse' },
-  unread: { label: 'Finished since you last looked', color: 'bg-success' },
-};
+  waiting: { label: 'Waiting for you', mark: 'bg-warning' },
+  running: { label: 'Running', mark: 'wave' },
+  unread: { label: 'Finished since you last looked', mark: 'bg-success' },
+} as const;
 
-/** A thread's activity as a dot: waiting, running, or a turn that ended while you weren't looking. */
-export function ActivityIndicator({ activity, unread, className }: {
-  activity?: ThreadActivity;
-  unread?: boolean;
+/** Running work moves. Dots for requests and unread work stay still. */
+export function ActivityMark({ slot, state, label, mark, className }: {
+  slot: 'thread-activity' | 'bot-state';
+  state: string;
+  label: string;
+  mark: 'wave' | 'bg-warning' | 'bg-unread' | 'bg-success';
   className?: string;
 }) {
-  const state = activity === 'waiting' || activity === 'running' ? activity : unread ? 'unread' : undefined;
-  if (!state) return null;
-  const indicator = indicators[state];
   return (
-    <span role='img' aria-label={indicator.label} title={indicator.label} data-slot='thread-activity' data-state={state}
-      className={cn('size-2 shrink-0 rounded-full', className)}>
-      <span aria-hidden='true' className={cn('block size-full rounded-full', indicator.color)} />
+    <span role='img' aria-label={label} title={label} data-slot={slot} data-state={state}
+      className={cn('inline-flex shrink-0', mark === 'wave' ? 'size-4' : ['size-2 rounded-full', mark], className)}>
+      {mark === 'wave' && <Spinner className='size-full' aria-hidden />}
     </span>
   );
+}
+
+export function ActivityIndicator({ activity, unread }: {
+  activity?: ThreadActivity;
+  unread?: boolean;
+}) {
+  const state = activity === 'waiting' || activity === 'running' ? activity : unread ? 'unread' : undefined;
+  return state ? <ActivityMark slot='thread-activity' state={state} {...indicators[state]} /> : null;
 }

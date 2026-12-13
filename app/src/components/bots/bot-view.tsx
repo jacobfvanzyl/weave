@@ -69,6 +69,7 @@ function FirstPrompt({ controller, bot, leading, onOpenBot }: { controller: AppC
       )}
       {error && <Alert variant='destructive' className='m-2 w-auto'><AlertDescription>{error}</AlertDescription></Alert>}
       <p role='status' data-slot='bot-no-thread' className='shrink-0 border-b border-border bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground'>
+        {transcript.entries.length > 0 && <Spinner aria-hidden className='mr-1.5 size-4' />}
         {transcript.entries.length === 0
           ? `${bot.name} has no thread yet. Your first message starts one, in its home on ${bot.hostName}.`
           : `Starting ${bot.name}'s first thread…`}
@@ -127,7 +128,7 @@ export function BotView({ controller, bot, session, leading, phone, reveal, onRe
         <EmptyHeader>
           <EmptyDescription>
             {host?.status === 'connected' || !host
-              ? <><Spinner className='mr-1.5 inline size-3' />Opening {bot.name}…</>
+              ? <><Spinner aria-hidden className='mr-1.5 h-4 w-5' />Opening {bot.name}…</>
               : `${host.name} isn't connected.${host.error ? ` ${host.error}` : ''}`}
           </EmptyDescription>
         </EmptyHeader>

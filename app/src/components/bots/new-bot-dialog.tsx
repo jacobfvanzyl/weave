@@ -118,7 +118,7 @@ export function NewBotDialog({ controller, open, onClose, onAdded }: {
           </div>
           <DialogFooter className='shrink-0 flex-row justify-end border-t px-4 py-3'>
             <Button type='button' size='lg' variant='ghost' disabled={adding} className='h-9 rounded-lg px-4 text-sm pointer-coarse:h-11' onClick={onClose}>Cancel</Button>
-            <Button type='submit' size='lg' disabled={!ready} className='h-9 rounded-lg px-4 text-sm pointer-coarse:h-11'>{adding ? 'Adding…' : 'Add Bot'}</Button>
+            <Button type='submit' size='lg' busy={adding} disabled={!ready} className='h-9 rounded-lg px-4 text-sm pointer-coarse:h-11'>{adding ? 'Adding…' : 'Add Bot'}</Button>
           </DialogFooter>
         </form>
       </DialogContent>

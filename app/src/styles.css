@@ -305,6 +305,29 @@ html[data-compact] [data-bot-state] [data-slot='bot-avatar'] { @apply size-6; }
   html[data-compact] [data-bot-state] { min-height: 2.75rem; }
 }
 
+/* Each bar travels out from the same centerline. The icon never changes the
+   width or height of its row. Filled action buttons need contrasting ink. */
+[data-slot='spinner'] { --wave-period: 2464ms; }
+[data-slot='spinner'] rect {
+  transform-origin: center;
+}
+.bg-primary [data-slot='spinner'] rect {
+  fill: color-mix(in srgb, var(--primary-foreground) 74%, currentColor);
+}
+@keyframes weave-wave {
+  0%, 100% { transform: scaleY(0.25); }
+  50% { transform: scaleY(1); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-slot='spinner'] rect {
+    animation: weave-wave var(--wave-period) cubic-bezier(.37, 0, .63, 1) infinite;
+  }
+}
+@media (forced-colors: active) {
+  [data-slot='spinner'] rect { fill: CanvasText; }
+  .bg-primary [data-slot='spinner'] rect { fill: ButtonText; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

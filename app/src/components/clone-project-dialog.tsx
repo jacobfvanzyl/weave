@@ -254,8 +254,8 @@ export function CloneProjectDialog({ controller, target, onClose, onCloned }: {
             <Button type='button' variant='ghost' disabled={cancelling} onClick={cancel}>
               {cancelling ? 'Cancelling…' : 'Cancel'}
             </Button>
-            <Button type='submit' disabled={!host || !path.trim() || cloning}>
-              <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} />
+            <Button type='submit' busy={cloning} disabled={!host || !path.trim()}>
+              {!cloning && <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} />}
               {cloning ? 'Cloning…' : 'Clone'}
             </Button>
           </DialogFooter>

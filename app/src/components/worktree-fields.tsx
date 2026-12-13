@@ -12,7 +12,7 @@ import { baseLabel, worktreePreview } from '@/session/worktree';
 import type { WorktreeChoice } from './use-worktree-choice';
 
 function Pending({ children }: { children: React.ReactNode }) {
-  return <p role='status' className='flex items-center gap-2 text-xs text-muted-foreground'><Spinner />{children}</p>;
+  return <p role='status' className='flex items-center gap-2 text-xs text-muted-foreground'><Spinner aria-hidden />{children}</p>;
 }
 
 function Failed({ text, retry }: { text: string; retry(): void }) {
