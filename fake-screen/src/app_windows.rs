@@ -88,7 +88,9 @@ impl AppWindows {
             .as_u64()
             .and_then(|pid| u32::try_from(pid).ok())
             .unwrap_or_default();
-        note(&format!("{operation} {window} {pid} {binding}"));
+        // Tests can withdraw a delay or revoke access as soon as they see this
+        // line. Publish it only once the move or release has been decided.
+        let decided = || note(&format!("{operation} {window} {pid} {binding}"));
         let marked = |name: &str| flag(dir, &format!("{window}.{name}"));
         let target = (pid, binding.to_owned());
         let response = if window == 0
@@ -140,6 +142,7 @@ impl AppWindows {
                     binding: binding.to_owned(),
                     late,
                 });
+                decided();
                 return;
             }
             if marked("badkeep") {
@@ -148,6 +151,7 @@ impl AppWindows {
                 json!({"ok":true})
             }
         };
+        decided();
         send(request, REPLY, response.to_string().as_bytes());
     }
 
