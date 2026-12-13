@@ -611,6 +611,27 @@ impl Journal {
         ))
     }
 
+    /// Publish recovery as a unit. A client can read a dormant thread from
+    /// disk until its task and journal have been put back in the registry.
+    pub(crate) fn recover(
+        path: &Path,
+        records: Vec<Record>,
+        finish: impl FnOnce(&mut Self),
+    ) -> io::Result<Self> {
+        // Stage the few recovery records in memory. The ordinary reopen
+        // path still just opens the file for append. Only interrupted work
+        // needs the same atomic replacement used to repair a failed write.
+        let before = records.len();
+        let mut journal = Self::new(records, None, None);
+        finish(&mut journal);
+        if journal.records.len() == before {
+            return Self::reopen(path, journal.records);
+        }
+        journal.path = Some(path.to_path_buf());
+        journal.file = Some(journal.rewrite()?);
+        Ok(journal)
+    }
+
     /// Remove the journal from disk: its thread has nothing worth keeping.
     pub(crate) fn discard(&mut self) {
         self.file = None;
@@ -686,12 +707,13 @@ impl Journal {
         };
         let temporary = path.with_extension("jsonl.tmp");
         let written = (|| {
-            let mut file = private_file(&temporary, true)?;
+            let mut file = io::BufWriter::new(private_file(&temporary, true)?);
             for record in &self.records {
-                let line = serde_json::to_string(record).map_err(io::Error::other)?;
-                writeln!(file, "{line}")?;
+                serde_json::to_writer(&mut file, record).map_err(io::Error::other)?;
+                file.write_all(b"\n")?;
             }
-            file.sync_all()?;
+            file.flush()?;
+            file.get_ref().sync_all()?;
             std::fs::rename(&temporary, path)
         })();
         if let Err(error) = written {
@@ -1759,6 +1781,66 @@ mod tests {
             shown_title(&read(&path).expect("read")).as_deref(),
             Some("Renamed")
         );
+    }
+
+    #[test]
+    fn readers_see_the_interruption_and_its_continuation_together() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let id = ThreadId::new("s1");
+        let path = path_for(dir.path(), &id);
+        let start = |turn: &str, continues: Option<&str>| Entry::TurnStarted {
+            thread_id: id.clone(),
+            at_ms: now_ms(),
+            prompt: Vec::new(),
+            origin: None,
+            queued_id: None,
+            turn_id: Some(turn.to_owned()),
+            key: None,
+            continues: continues.map(str::to_owned),
+        };
+        let mut before = Journal::create(dir.path(), &id, header("s1")).expect("create");
+        before.append(start("first", None));
+        drop(before);
+        let latest = || turn(&read(&path).expect("read"), &id, Some("first")).expect("first");
+        let records = read(&path).expect("old journal");
+        let mut after = Journal::recover(&path, records, |journal| {
+            journal.append(Entry::turn_ended(id.clone(), &Err(errors::interrupted())));
+            // A reconnecting observer here used to stop with an interrupted turn.
+            assert!(latest().running);
+            journal.append(start("next", Some("first")));
+        })
+        .expect("recover");
+        assert_eq!(latest().continued_in.as_deref(), Some("next"));
+        assert_eq!(after.head(), 3);
+        after.append(Entry::turn_ended(
+            id.clone(),
+            &Ok(PromptResponse::new(StopReason::EndTurn)),
+        ));
+        let saved = read(&path).expect("continued journal");
+        assert_eq!(saved.len(), 5);
+        assert!(open_turns(&saved).is_empty());
+    }
+
+    #[test]
+    fn a_failed_recovery_leaves_the_original_journal_for_the_next_start() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let id = ThreadId::new("s1");
+        let path = path_for(dir.path(), &id);
+        drop(Journal::create(dir.path(), &id, header("s1")).expect("create"));
+        let before = std::fs::read(&path).expect("contents");
+        // Force the replacement file to fail without changing permissions.
+        std::fs::create_dir(path.with_extension("jsonl.tmp")).expect("block rewrite");
+        let records = read(&path).expect("old journal");
+        let recovered = Journal::recover(&path, records, |journal| {
+            journal.append(Entry::QueuePaused {
+                reason: QueuePause::Interrupted,
+            });
+        });
+        assert!(recovered.is_err());
+        assert_eq!(std::fs::read(&path).expect("original journal"), before);
+        // No interrupted work means no replacement, even on this volume.
+        let records = read(&path).expect("journal");
+        Journal::recover(&path, records, |_| {}).expect("ordinary reopen");
     }
 
     #[test]

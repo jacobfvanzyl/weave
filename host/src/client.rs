@@ -3829,53 +3829,54 @@ async fn reopen(
                 })
                 .unwrap_or(policy);
             let open_turns = journal::open_turns(&records);
-            let mut interrupted = None;
-            let mut journal = match Journal::reopen(&path, records) {
-                Ok(journal) => journal,
-                Err(error) => return Err((journal_error(&error), Some(instance))),
-            };
-            // A turn the stopped Host was running was cut off with it (WVE-144). A headless
-            // thread continues its own once, unless that turn was a continuation already, so a
-            // turn that brings the Host down can't do it again and again.
-            for open in open_turns {
-                journal.append(Entry::turn_ended(
-                    open.thread_id.clone(),
-                    &Err(errors::interrupted()),
-                ));
-                if open.thread_id == thread_id
-                    && policy.is_headless()
-                    && open.continues.is_none()
-                    && let Some(turn_id) = open.turn_id
-                {
-                    interrupted = Some((open.origin, turn_id));
+            let recovered = Journal::recover(&path, records, |journal| {
+                let mut interrupted = None;
+                // A turn the stopped Host was running was cut off with it (WVE-144). A headless
+                // thread continues its own once, unless that turn was a continuation already, so a
+                // turn that brings the Host down can't do it again and again.
+                for open in open_turns {
+                    journal.append(Entry::turn_ended(
+                        open.thread_id.clone(),
+                        &Err(errors::interrupted()),
+                    ));
+                    if open.thread_id == thread_id
+                        && policy.is_headless()
+                        && open.continues.is_none()
+                        && let Some(turn_id) = open.turn_id
+                    {
+                        interrupted = Some((open.origin, turn_id));
+                    }
                 }
-            }
-            // The continuation starts with the interrupted turn's end, in the journal, before
-            // the agent is prompted (WVE-168): nobody reading it finds one without the other.
-            continuation = interrupted.map(|(origin, continues)| {
-                let turn_id = crate::queue::new_id();
-                let (_, started_ms) = journal.append(Entry::TurnStarted {
-                    thread_id: thread_id.clone(),
-                    at_ms: now_ms(),
-                    prompt: vec![ContentBlock::from(thread::CONTINUE.to_owned())],
-                    origin: Some(origin.clone()),
-                    queued_id: None,
-                    turn_id: Some(turn_id.clone()),
-                    key: None,
-                    continues: Some(continues),
+                // The continuation starts with the interrupted turn's end, in the journal, before
+                // the agent is prompted (WVE-168): nobody reading it finds one without the other.
+                continuation = interrupted.map(|(origin, continues)| {
+                    let turn_id = crate::queue::new_id();
+                    let (_, started_ms) = journal.append(Entry::TurnStarted {
+                        thread_id: thread_id.clone(),
+                        at_ms: now_ms(),
+                        prompt: vec![ContentBlock::from(thread::CONTINUE.to_owned())],
+                        origin: Some(origin.clone()),
+                        queued_id: None,
+                        turn_id: Some(turn_id.clone()),
+                        key: None,
+                        continues: Some(continues),
+                    });
+                    Box::new(Continuation {
+                        origin,
+                        turn_id,
+                        started_ms,
+                    })
                 });
-                Box::new(Continuation {
-                    origin,
-                    turn_id,
-                    started_ms,
-                })
+                if interrupt(&mut queue, &policy) {
+                    journal.append(Entry::QueuePaused {
+                        reason: QueuePause::Interrupted,
+                    });
+                }
             });
-            if interrupt(&mut queue, &policy) {
-                journal.append(Entry::QueuePaused {
-                    reason: QueuePause::Interrupted,
-                });
+            match recovered {
+                Ok(journal) => (Some(journal), policy),
+                Err(error) => return Err((journal_error(&error), Some(instance))),
             }
-            (Some(journal), policy)
         }
         None => {
             // The new journal's header carries the queue, paused or not.
