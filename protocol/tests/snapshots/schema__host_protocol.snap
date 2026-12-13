@@ -6479,7 +6479,7 @@ expression: schema()
       "required": [
         "threadId"
       ],
-      "description": "`thread/reopen`: stop the thread's agent and take the thread up again in a new process\nof the version the agent's new threads get, through ACP `session/resume` or\n`session/load`. The thread keeps its id and journal, where an `agentReopened` event marks\nthe change. While a turn runs or a request waits, it waits for them. When the new version\ncan't take the thread up, the old one does again, and the event says why. Anything that\nlived only in the old process, such as its background commands, ends with it."
+      "description": "`thread/reopen`: move this thread to the version its agent's new threads get.\nBefore its first prompt, prepare a fresh ACP session before stopping the old process.\nOtherwise wait for turns and requests, then resume or load, falling back to the old\nversion if necessary. The thread keeps its id and journal. An `agentReopened` event\nmarks the change. Background commands in the old process end with it."
     },
     "ReopenThreadResponse": {
       "type": "object",

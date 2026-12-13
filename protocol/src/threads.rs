@@ -1,6 +1,6 @@
 //! Threads: listing them, creating them, attaching to them and letting them go.
 //!
-//! A thread's id is its agent's ACP session id ([`ThreadId`]). Subagent threads are reached
+//! A thread keeps its first ACP session id ([`ThreadId`]). Subagent threads are reached
 //! through their parent: requests for them go to the parent's agent, and their events into the
 //! parent's journal.
 
@@ -38,7 +38,7 @@ use crate::queue::QueuedPrompt;
 use crate::turns::TurnId;
 use crate::worktrees::GitLocation;
 
-/// A thread's id: the id of its agent's ACP session (ADR 0021).
+/// A thread keeps its first ACP session id across agent updates (ADRs 0021, 0041).
 pub type ThreadId = SessionId;
 
 /// A thread's journal, by an id that changes only when the Host starts a new journal for
@@ -769,12 +769,11 @@ pub struct SetConfigOptionRequest {
     pub value: SessionConfigOptionValue,
 }
 
-/// `thread/reopen`: stop the thread's agent and take the thread up again in a new process
-/// of the version the agent's new threads get, through ACP `session/resume` or
-/// `session/load`. The thread keeps its id and journal, where an `agentReopened` event marks
-/// the change. While a turn runs or a request waits, it waits for them. When the new version
-/// can't take the thread up, the old one does again, and the event says why. Anything that
-/// lived only in the old process, such as its background commands, ends with it.
+/// `thread/reopen`: move this thread to the version its agent's new threads get.
+/// Before its first prompt, prepare a fresh ACP session before stopping the old process.
+/// Otherwise wait for turns and requests, then resume or load, falling back to the old
+/// version if necessary. The thread keeps its id and journal. An `agentReopened` event
+/// marks the change. Background commands in the old process end with it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[request(method = "thread/reopen", response = ReopenThreadResponse)]

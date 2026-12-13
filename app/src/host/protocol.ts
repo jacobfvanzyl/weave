@@ -5171,12 +5171,11 @@ export interface SetSessionConfigOptionResponse {
   } | null;
 }
 /**
- * `thread/reopen`: stop the thread's agent and take the thread up again in a new process
- * of the version the agent's new threads get, through ACP `session/resume` or
- * `session/load`. The thread keeps its id and journal, where an `agentReopened` event marks
- * the change. While a turn runs or a request waits, it waits for them. When the new version
- * can't take the thread up, the old one does again, and the event says why. Anything that
- * lived only in the old process, such as its background commands, ends with it.
+ * `thread/reopen`: move this thread to the version its agent's new threads get.
+ * Before its first prompt, prepare a fresh ACP session before stopping the old process.
+ * Otherwise wait for turns and requests, then resume or load, falling back to the old
+ * version if necessary. The thread keeps its id and journal. An `agentReopened` event
+ * marks the change. Background commands in the old process end with it.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "ReopenThreadRequest".

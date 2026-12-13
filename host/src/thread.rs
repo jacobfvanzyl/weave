@@ -7,6 +7,8 @@
 //! get, once no turn runs and no request waits, taking the thread up again through ACP; the
 //! journal goes on, marked where the version changed.
 
+mod session;
+
 use std::cmp::Ordering as Order;
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -104,6 +106,7 @@ use weave_host_protocol::turns::SteerTurnResponse;
 use weave_host_protocol::turns::TurnId;
 use weave_host_protocol::worktrees::GitLocation;
 
+use self::session::AcpSession;
 use crate::Agent;
 use crate::Shared;
 use crate::host_tools;
@@ -466,6 +469,7 @@ impl Summary {
 pub(crate) struct ThreadHandle {
     pub(crate) commands: mpsc::UnboundedSender<Command>,
     pub(crate) agent: AgentHandle,
+    pub(crate) session: AcpSession,
     pub(crate) key: LaunchKey,
     pub(crate) agent_id: String,
     /// Where the agent's protocol is traced, for each attached client that asked.
@@ -515,6 +519,7 @@ pub(crate) fn ended() -> Error {
 /// What a newly opened thread starts with.
 pub(crate) struct Opened {
     pub(crate) thread_id: ThreadId,
+    pub(crate) agent_sessions: Vec<ThreadId>,
     pub(crate) instance: Instance,
     pub(crate) agent: ThreadAgent,
     /// The agent as the Host resolved it, to start again if the thread is reopened.
@@ -576,6 +581,7 @@ pub(crate) const CONTINUE: &str = "[weave] The weave Host stopped while your las
 pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
     let Opened {
         thread_id,
+        agent_sessions,
         instance,
         agent,
         resolved,
@@ -633,8 +639,10 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         process: _,
     } = instance;
     let options = key.options();
+    let session = AcpSession::new(&thread_id, agent_sessions.last());
     let handle = ThreadHandle {
         commands: commands_tx,
+        session: session.clone(),
         agent: connection.handle(),
         key,
         agent_id: agent.id.clone(),
@@ -649,6 +657,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         registry.known.insert(
             thread_id.clone(),
             Recorded {
+                agent_sessions,
                 agent: handle.key.spec().clone(),
                 choice: Some(RecordedChoice::Named(agent.id.clone())),
                 cwd: cwd.clone(),
@@ -669,6 +678,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
     servers.bind(&thread_id);
     let mut actor = Actor {
         root: thread_id,
+        session,
         servers,
         shared: Arc::clone(shared),
         handle: connection.handle(),
@@ -887,6 +897,7 @@ fn stepped(reported: Option<ContextUsage>, now: Option<ContextUsage>) -> Option<
 
 struct Actor {
     root: ThreadId,
+    session: AcpSession,
     /// The MCP servers of the agent's process, which go with it: the Host MCP server's
     /// declaration, and their statuses.
     servers: Servers,
@@ -1420,7 +1431,8 @@ impl Actor {
         if thread_id == self.root {
             self.turn_from(&origin);
         }
-        self.handle.prompt(thread_id.clone(), prompt.clone())?;
+        self.handle
+            .prompt(self.session.for_agent(&thread_id), prompt.clone())?;
         self.blank.store(false, Ordering::Relaxed);
         let (seq, at) = self.record(Entry::TurnStarted {
             thread_id: thread_id.clone(),
@@ -1588,7 +1600,7 @@ impl Actor {
             },
         );
         let prompt = vec![ContentBlock::from(CONTINUE.to_owned())];
-        match self.handle.prompt(root.clone(), prompt) {
+        match self.handle.prompt(self.session.id.clone(), prompt) {
             Ok(()) => self.blank.store(false, Ordering::Relaxed),
             Err(error) => {
                 tracing::warn!(thread = %self.root, %error, "couldn't continue an interrupted turn");
@@ -1632,10 +1644,11 @@ impl Actor {
         }
         let tag = self.next_steer;
         self.next_steer += 1;
-        match self
-            .handle
-            .steer(steer.thread_id.clone(), steer.prompt.clone(), tag)
-        {
+        match self.handle.steer(
+            self.session.for_agent(&steer.thread_id),
+            steer.prompt.clone(),
+            tag,
+        ) {
             Ok(()) => {
                 self.steers.insert(tag, steer);
             }
@@ -1691,12 +1704,13 @@ impl Actor {
             |pending| pending.thread_id.as_ref() == Some(thread_id),
             Resolution::Cancelled,
         );
-        if let Err(error) = self.handle.cancel(thread_id.clone()) {
+        if let Err(error) = self.handle.cancel(self.session.for_agent(thread_id)) {
             tracing::warn!(%error, "failed to send session/cancel");
         }
     }
 
-    fn agent_event(&mut self, event: AgentEvent) {
+    fn agent_event(&mut self, mut event: AgentEvent) {
+        self.session.for_clients(&mut event);
         match event {
             // What the agent tells the person outside the conversation is for whoever is
             // attached now: it isn't journaled, as ACP keeps it out of the session's history.
@@ -2344,17 +2358,9 @@ impl Actor {
                  process; new threads start the agent's current version",
             )
         };
-        if !self.handle.agent().is_some_and(takes_threads_up) {
+        let blank = self.blank.load(Ordering::Relaxed);
+        if !blank && !self.handle.agent().is_some_and(takes_threads_up) {
             return Err(cant());
-        }
-        // An agent may keep nothing of a thread before its first prompt (Claude Code writes no
-        // transcript until then), so neither version could take a blank one up, and a new
-        // thread is all it would be.
-        if self.blank.load(Ordering::Relaxed) {
-            return Err(Error::invalid_request().data(
-                "nothing has been sent in the thread, so there's nothing to move and it stays \
-                 as it was; new threads start the agent's current version",
-            ));
         }
         let agent = self.shared.resolve(&self.resolved.id).await?;
         let wanted = agent
@@ -2366,6 +2372,26 @@ impl Actor {
                 describe(&error)
             ))
         })?;
+        if blank {
+            // There may be no saved history to resume. Keep the original
+            // process and its MCP declaration until the new one is ready.
+            let (session, snapshot, servers) = match self.new_session(&fresh, &agent).await {
+                Ok(setup) => setup,
+                Err(error) => {
+                    fresh.connection.shutdown().await;
+                    return Err(Error::internal_error().data(format!(
+                        "{wanted} couldn't open the blank thread, so it stays as it was: {}",
+                        describe(&error)
+                    )));
+                }
+            };
+            let previous = self.agent.release.clone();
+            self.let_go().await;
+            self.session = session;
+            servers.bind(&self.root);
+            self.servers = servers;
+            return Ok(self.carry_on_with(fresh, agent, snapshot, previous, None));
+        }
         if !fresh.init().is_some_and(takes_threads_up) {
             fresh.connection.shutdown().await;
             return Err(cant());
@@ -2420,6 +2446,41 @@ impl Actor {
         Ok(instance)
     }
 
+    async fn new_session(
+        &mut self,
+        instance: &Instance,
+        agent: &Agent,
+    ) -> Result<(AcpSession, Snapshot, Servers), Error> {
+        let (setup, _, servers) = crate::client::setup(
+            &self.shared,
+            agent,
+            instance,
+            self.cwd.clone(),
+            self.additional_directories.clone(),
+        );
+        let response = instance.connection.new_session(&setup).await?;
+        let id = response.session_id;
+        if self.shared.registry().known.iter().any(|(other, record)| {
+            other != &self.root && (*other == id || record.agent_sessions.contains(&id))
+        }) {
+            return Err(
+                Error::invalid_request().data("the agent returned another thread's session")
+            );
+        }
+        let mut snapshot = Snapshot {
+            modes: response.modes,
+            config_options: response.config_options.unwrap_or_default(),
+        };
+        session::restore_settings(
+            &instance.connection.handle(),
+            &id,
+            &self.snapshot,
+            &mut snapshot,
+        )
+        .await?;
+        Ok((AcpSession::new(&self.root, Some(&id)), snapshot, servers))
+    }
+
     /// Close the thread in the running process, and stop it.
     async fn let_go(&mut self) {
         self.close_in_agent().await;
@@ -2438,7 +2499,7 @@ impl Actor {
                 .is_some()
         });
         if closes {
-            let close = self.handle.close_session(self.root.clone());
+            let close = self.handle.close_session(self.session.id.clone());
             if let Ok(Err(error)) = tokio::time::timeout(CLOSE_TIMEOUT, close).await {
                 tracing::debug!(%error, "the agent didn't close the session");
             }
@@ -2464,13 +2525,13 @@ impl Actor {
         let (modes, config_options) = if resumes {
             instance
                 .connection
-                .resume_session(self.root.clone(), &setup)
+                .resume_session(self.session.id.clone(), &setup)
                 .await
                 .map(|response| (response.modes, response.config_options))?
         } else {
             let loaded = instance
                 .connection
-                .load_session(self.root.clone(), &setup)
+                .load_session(self.session.id.clone(), &setup)
                 .await
                 .map(|response| (response.modes, response.config_options));
             instance.discard_queued_events();
@@ -2528,19 +2589,26 @@ impl Actor {
                 update
             })
         });
+        let agent_session = self
+            .blank
+            .load(Ordering::Relaxed)
+            .then(|| self.session.id.clone());
         {
             let mut registry = self.shared.registry();
             if let Some(handle) = registry.threads.get_mut(&self.root) {
                 handle.agent = self.handle.clone();
+                handle.session = self.session.clone();
                 handle.key = key.clone();
                 handle.feed = agent.feed();
             }
             if let Some(known) = registry.known.get_mut(&self.root) {
                 known.agent = key.spec().clone();
+                known.agent_sessions.extend(agent_session.iter().cloned());
             }
         }
         self.resolved = agent;
         self.record(Entry::AgentReopened {
+            agent_session,
             agent: Box::new(self.agent.clone()),
             previous,
             modes: self.snapshot.modes.clone(),

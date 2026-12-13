@@ -20,6 +20,8 @@ use weave_acp_core::AgentConnection;
 use weave_acp_core::ClientOptions;
 use weave_acp_core::Preset;
 use weave_acp_core::schema::ContentBlock;
+use weave_acp_core::schema::SessionConfigKind;
+use weave_acp_core::schema::SessionConfigOptionValue;
 use weave_agents::environment::Environment;
 use weave_agents::lock::Lock;
 use weave_agents::registry::Fetched;
@@ -41,8 +43,11 @@ use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::Service;
 use weave_host_protocol::threads::AttachThreadRequest;
+use weave_host_protocol::threads::CloseThreadRequest;
 use weave_host_protocol::threads::CreateThreadRequest;
+use weave_host_protocol::threads::ListThreadsRequest;
 use weave_host_protocol::threads::ReopenThreadRequest;
+use weave_host_protocol::threads::SetConfigOptionRequest;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::ThreadState;
 use weave_host_protocol::turns::StartTurnRequest;
@@ -615,11 +620,28 @@ async fn a_version_that_cant_take_the_thread_up_gives_way_to_the_old_one() {
 }
 
 #[tokio::test]
-async fn a_blank_thread_stays_as_it_was_with_nothing_to_move() {
+async fn a_blank_thread_moves_in_place_even_when_the_agent_saved_nothing() {
     let world = World::new(Ok("98.0.0"), None);
+    world
+        .versions
+        .lock()
+        .expect("lock")
+        .amnesiac
+        .push("98.0.0".to_owned());
     let daemon = world.daemon();
     let mut client = Client::new(&daemon).await;
-    let thread_id = client.create(&world, "claude").await.thread_id;
+    let state = client.create(&world, "claude").await;
+    let id = state.thread_id;
+    let set_model = |value: &str| SetConfigOptionRequest {
+        thread_id: id.clone(),
+        config_id: "model".into(),
+        value: SessionConfigOptionValue::value_id(value.to_owned()),
+    };
+    client
+        .connection
+        .send(set_model("large"))
+        .await
+        .expect("select a model");
     client
         .connection
         .send(UpdateAgentRequest {
@@ -627,19 +649,164 @@ async fn a_blank_thread_stays_as_it_was_with_nothing_to_move() {
         })
         .await
         .expect("agents/update");
-    let started = world.launched().len();
-    let error = client
+    let reopen = ReopenThreadRequest {
+        thread_id: id.clone(),
+    };
+    let moved = client
         .connection
-        .send(ReopenThreadRequest {
-            thread_id: thread_id.clone(),
+        .send(reopen.clone())
+        .await
+        .expect("move blank");
+    assert_eq!(moved.version.as_deref(), Some("98.0.0"));
+    client.events_until(is_reopened).await;
+    let attach = AttachThreadRequest {
+        thread_id: id.clone(),
+        after: None,
+        agent_id: None,
+        cwd: None,
+        trace: false,
+        observe: false,
+    };
+    let other = Client::new(&daemon).await;
+    let after = other
+        .connection
+        .send(attach.clone())
+        .await
+        .expect("other client")
+        .state;
+    assert!(after.blank);
+    assert!(after.config_options.iter().any(|option|
+        option.id.to_string() == "model" && matches!(&option.kind, SessionConfigKind::Select(select) if select.current_value.to_string() == "large")
+    ));
+    other
+        .connection
+        .send(set_model("huge"))
+        .await
+        .expect("configure via the original id");
+    other
+        .connection
+        .send(reopen.clone())
+        .await
+        .expect("reopen twice before prompting");
+    assert_eq!(after.thread_id, id);
+    assert_eq!(after.journal.id, state.journal.id);
+    assert_eq!(
+        after.agent.release.map(|r| r.version).as_deref(),
+        Some("98.0.0")
+    );
+    let list = ListThreadsRequest {
+        agent_id: Some("claude".to_owned()),
+        ..Default::default()
+    };
+    assert!(
+        other
+            .connection
+            .send(list.clone())
+            .await
+            .expect("blank hidden")
+            .threads
+            .is_empty()
+    );
+    let events = client.turn(&id, "first message").await;
+    assert!(events.iter().all(|(_, event)| match event {
+        ThreadEvent::Update { notification } => notification.session_id == id,
+        _ => true,
+    }));
+    assert!(events.iter().any(|(_, event)| matches!(event, ThreadEvent::Update { notification } if notification.session_id == id)));
+    assert!(
+        matches!(events.last(), Some((_, ThreadEvent::TurnEnded { thread_id, error: None, .. })) if *thread_id == id)
+    );
+    let threads = other
+        .connection
+        .send(list.clone())
+        .await
+        .expect("listed once")
+        .threads;
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].info.session_id, id);
+    client
+        .connection
+        .send(reopen)
+        .await
+        .expect("resume prompted thread");
+    client.turn(&id, "still on the same thread").await;
+    daemon.shutdown().await;
+
+    // Persist the ACP id through suspension and again across a closed thread's new journal.
+    for close in [true, false] {
+        let daemon = world.daemon();
+        let mut client = Client::new(&daemon).await;
+        let attached = client
+            .connection
+            .send(attach.clone())
+            .await
+            .expect("attach after restart");
+        assert_eq!(attached.state.thread_id, id);
+        assert!(!attached.state.blank);
+        let events = client.turn(&id, "after restart").await;
+        assert!(
+            matches!(events.last(), Some((_, ThreadEvent::TurnEnded { thread_id, error: None, .. })) if *thread_id == id)
+        );
+        assert_eq!(
+            client
+                .connection
+                .send(list.clone())
+                .await
+                .expect("listed")
+                .threads
+                .len(),
+            1
+        );
+        if close {
+            client
+                .connection
+                .send(CloseThreadRequest {
+                    thread_id: id.clone(),
+                })
+                .await
+                .expect("close");
+        }
+        daemon.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn a_blank_thread_needs_no_resume_capability_and_a_failed_move_preserves_its_process() {
+    let world = World::new(Ok("98.0.0"), None);
+    world.versions.lock().expect("lock").minimal = true;
+    let daemon = world.daemon();
+    let mut client = Client::new(&daemon).await;
+    let id = client.create(&world, "claude").await.thread_id;
+    client
+        .connection
+        .send(UpdateAgentRequest {
+            agent_id: "claude".to_owned(),
         })
         .await
-        .expect_err("nothing to move");
-    assert!(error.to_string().contains("nothing to move"), "{error}");
-    assert_eq!(world.launched().len(), started, "nothing started");
-    // It carries on in the process it had.
-    client.turn(&thread_id, "hello").await;
-    assert_eq!(world.launched().len(), started);
+        .expect("install");
+    world
+        .versions
+        .lock()
+        .expect("lock")
+        .broken
+        .push("98.0.0".to_owned());
+    let reopen = ReopenThreadRequest {
+        thread_id: id.clone(),
+    };
+    let error = client
+        .connection
+        .send(reopen.clone())
+        .await
+        .expect_err("fails to start");
+    assert!(error.to_string().contains("doesn't start"), "{error}");
+    world.versions.lock().expect("lock").broken.clear();
+    let moved = client
+        .connection
+        .send(reopen)
+        .await
+        .expect("retry in the same blank thread");
+    assert_eq!(moved.version.as_deref(), Some("98.0.0"));
+    client.turn(&id, "first").await;
 }
 
 #[tokio::test]
@@ -677,6 +844,7 @@ async fn an_agent_that_cant_resume_or_load_keeps_its_process() {
     let daemon = world.daemon();
     let mut client = Client::new(&daemon).await;
     let thread_id = client.create(&world, "claude").await.thread_id;
+    client.turn(&thread_id, "the agent has history now").await;
     let started = world.launched().len();
     let error = client
         .connection

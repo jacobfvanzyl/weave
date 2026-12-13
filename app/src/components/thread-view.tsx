@@ -219,12 +219,7 @@ function UpdateNotice({ update, updating, reopening, onUpdate, onMove, onDismiss
       <AlertTitle>{shortName(update.name)} {update.latest} is out; this thread runs {update.running}.</AlertTitle>
       <AlertDescription>
         {update.available && (update.blank
-          ? (
-            <>
-              The Host has {update.available} for new threads. Nothing has been sent in this one, so it stays on{' '}
-              {update.running}: start a new thread to use {update.available}.
-            </>
-          )
+          ? 'Move this thread and keep your draft here.'
           : (
             <>
               The Host has {update.available} for new threads. Moving this one ends its background commands and running
@@ -232,11 +227,9 @@ function UpdateNotice({ update, updating, reopening, onUpdate, onMove, onDismiss
             </>
           ))}
         <div className='mt-1.5 empty:hidden'>
-          {update.available && update.blank
-            ? null
-            : update.available
+          {update.available
             ? (
-              <Button size='sm' variant='outline' disabled={reopening} onClick={onMove}>
+              <Button size='sm' variant='outline' disabled={updating || reopening} onClick={onMove}>
                 {reopening ? 'Moving…' : `Move to ${update.available}`}
               </Button>
             )

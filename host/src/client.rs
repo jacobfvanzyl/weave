@@ -6,6 +6,7 @@
 //! one, which the next thread for that agent and directory takes.
 
 use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::future::Future;
 use std::path::Path;
@@ -2271,7 +2272,16 @@ impl Connection {
         // The agent's part runs it in the thread's directory. One that's gone, as a removed
         // worktree, leaves the agent its own history of the thread; the Host forgets it anyway.
         if cwd.is_dir() {
-            self.delete_in_agent(&agent_id, &cwd, &thread_id).await?;
+            // A queued reopen may have finished while we waited for the close.
+            let current = self
+                .shared
+                .registry()
+                .known
+                .get(&thread_id)
+                .or(known.as_ref())
+                .and_then(|record| record.agent_sessions.last().cloned());
+            self.delete_in_agent(&agent_id, &cwd, current.as_ref().unwrap_or(&thread_id))
+                .await?;
         } else {
             tracing::info!(%thread_id, cwd = %cwd.display(), "deleting a thread whose directory is gone; its agent keeps its history");
         }
@@ -2483,7 +2493,10 @@ impl Connection {
         let thread = self.live(&request.thread_id)?;
         thread
             .agent
-            .set_mode(request.thread_id.clone(), request.mode_id.clone())
+            .set_mode(
+                thread.session.for_agent(&request.thread_id),
+                request.mode_id.clone(),
+            )
             .await?;
         let update = SessionUpdate::CurrentModeUpdate(CurrentModeUpdate::new(request.mode_id));
         thread.send(Command::Changed {
@@ -2500,7 +2513,11 @@ impl Connection {
         let thread = self.live(&request.thread_id)?;
         let options = thread
             .agent
-            .set_config_option(request.thread_id.clone(), request.config_id, request.value)
+            .set_config_option(
+                thread.session.for_agent(&request.thread_id),
+                request.config_id,
+                request.value,
+            )
             .await?;
         let update = SessionUpdate::ConfigOptionUpdate(ConfigOptionUpdate::new(options.clone()));
         thread.send(Command::Changed {
@@ -2994,6 +3011,29 @@ async fn agent_threads(
 
     let mut threads = Vec::new();
     let mut agents_own = listed.sessions;
+    // Agents differ about whether they list sessions that never had a prompt.
+    // Suppress the retired ids. Only the current one represents the thread.
+    let mut moved = HashMap::new();
+    for (id, record) in &known {
+        if record.agent_id() != Some(agent.id.as_str()) {
+            continue;
+        }
+        if let Some((current, retired)) = record.agent_sessions.split_last() {
+            moved.insert(id, None);
+            for unused in retired {
+                moved.insert(unused, None);
+            }
+            moved.insert(current, Some(id));
+        }
+    }
+    agents_own.retain_mut(|info| match moved.get(&info.session_id) {
+        Some(Some(thread)) => {
+            info.session_id.clone_from(thread);
+            true
+        }
+        Some(None) => false,
+        None => true,
+    });
     // An agent may list more than `cwd` asks: Claude's lists the repository's other worktrees.
     agents_own.retain(|info| !blank.contains(&info.session_id) && in_scope(&info.cwd));
     if request.cursor.is_none() {
@@ -3647,6 +3687,13 @@ async fn reopen(
     // Nothing closes the journal while it's taken up (`Daemon::close_unclaimed`).
     let _taking_up = TakingUp::new(shared, &thread_id);
     let recovered = recoverable(shared, &thread_id);
+    let agent_sessions = shared
+        .registry()
+        .known
+        .get(&thread_id)
+        .map(|record| record.agent_sessions.clone())
+        .unwrap_or_default();
+    let agent_session = agent_sessions.last().unwrap_or(&thread_id);
     let capabilities = instance
         .init()
         .map(|init| init.agent_capabilities.clone())
@@ -3662,13 +3709,13 @@ async fn reopen(
     let opened = if load {
         instance
             .connection
-            .load_session(thread_id.clone(), &setup)
+            .load_session(agent_session.clone(), &setup)
             .await
             .map(|response| (response.modes, response.config_options))
     } else if can_resume {
         instance
             .connection
-            .resume_session(thread_id.clone(), &setup)
+            .resume_session(agent_session.clone(), &setup)
             .await
             .map(|response| (response.modes, response.config_options))
     } else {
@@ -3788,6 +3835,7 @@ async fn reopen(
         policy,
         snapshot,
         Origin::Reopened {
+            agent_sessions,
             journal: journal.map(Box::new),
             title,
             agent_title,
@@ -3861,6 +3909,7 @@ enum Origin {
     /// and the title and queue the Host kept for it, the last title its agent gave it, and when
     /// it was last active.
     Reopened {
+        agent_sessions: Vec<ThreadId>,
         journal: Option<Box<Journal>>,
         title: Option<String>,
         agent_title: Option<String>,
@@ -3892,59 +3941,63 @@ fn open(
     servers: Servers,
     git: Option<GitLocation>,
 ) -> Result<ThreadHandle, Error> {
-    let (journal, blank, title, agent_title, last_activity_ms, queue, starter) = match origin {
-        Origin::New {
-            started_by,
-            started_by_host,
-            labels,
-        } => (
-            None,
-            true,
-            None,
-            None,
-            None,
-            Queue::default(),
-            (
+    let (journal, blank, agent_sessions, title, agent_title, last_activity_ms, queue, starter) =
+        match origin {
+            Origin::New {
                 started_by,
                 started_by_host,
-                None,
                 labels,
-                Usage::default(),
+            } => (
+                None,
+                true,
+                Vec::new(),
                 None,
                 None,
+                None,
+                Queue::default(),
+                (
+                    started_by,
+                    started_by_host,
+                    None,
+                    labels,
+                    Usage::default(),
+                    None,
+                    None,
+                ),
             ),
-        ),
-        Origin::Reopened {
-            journal,
-            title,
-            agent_title,
-            last_activity_ms,
-            queue,
-            started_by,
-            started_by_host,
-            successor,
-            labels,
-            usage,
-            last_message,
-            continuation,
-        } => (
-            journal,
-            false,
-            title,
-            agent_title,
-            last_activity_ms,
-            queue,
-            (
+            Origin::Reopened {
+                agent_sessions,
+                journal,
+                title,
+                agent_title,
+                last_activity_ms,
+                queue,
                 started_by,
                 started_by_host,
                 successor,
                 labels,
-                *usage,
-                last_message.map(|msg| *msg),
-                continuation.map(|continuation| *continuation),
+                usage,
+                last_message,
+                continuation,
+            } => (
+                journal,
+                false,
+                agent_sessions,
+                title,
+                agent_title,
+                last_activity_ms,
+                queue,
+                (
+                    started_by,
+                    started_by_host,
+                    successor,
+                    labels,
+                    *usage,
+                    last_message.map(|msg| *msg),
+                    continuation.map(|continuation| *continuation),
+                ),
             ),
-        ),
-    };
+        };
     let (started_by, started_by_host, successor, labels, usage, last_message, continuation) =
         starter;
     let journal = match journal {
@@ -3960,6 +4013,7 @@ fn open(
                 git.clone(),
             );
             if let Entry::Header {
+                agent_sessions: carried_sessions,
                 queue: carried,
                 queue_paused,
                 started_by: starter,
@@ -3971,6 +4025,7 @@ fn open(
                 ..
             } = &mut header
             {
+                carried_sessions.clone_from(&agent_sessions);
                 carried_labels.clone_from(&labels);
                 *carried_usage =
                     (usage.context.is_some() || usage.last_compaction.is_some()).then(|| {
@@ -4001,6 +4056,7 @@ fn open(
         shared,
         Opened {
             thread_id,
+            agent_sessions,
             instance,
             agent: agent.thread_agent(initialize),
             resolved: agent.clone(),

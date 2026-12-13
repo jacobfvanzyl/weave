@@ -387,7 +387,8 @@ unused.
 
 ### Identity and states
 
-A thread's id is the agent's own ACP session id. Subagent threads are reached through
+A thread keeps its first ACP session id (ADR 0041). A replacement session on a blank
+reopen is private to the Host. Subagent threads are reached through
 their parent: the Host routes requests for them to the parent's process, and their events
 go into the parent's journal.
 
@@ -601,7 +602,15 @@ agent's session is closed (ACP `session/close`, when supported) and its process 
 
 Feature `agents/updates`. Moves an open thread to the version its agent's new threads
 launch, as after `agents/update`. The Host starts that version; one that doesn't start fails
-the request with the thread as it was. Then it closes its session in the old process (ACP
+the request with the thread as it was.
+
+Before the first prompt, agents may have no history. For a blank thread the Host opens a fresh
+ACP session with `session/new` in the new process, keeping the thread id, journal, attachments
+to clients and blank state. It reapplies mode and config selections the agent still offers
+before stopping the old process. A setup failure leaves the original process in place. Reopening
+never submits a prompt. Clients see the usual `agentReopened` event.
+
+For a thread that has been prompted, it closes its session in the old process (ACP
 `session/close`, when supported), stops it, and takes the thread up in the new one with
 ACP `session/resume`, or `session/load` with the agent's replay discarded, as after a Host
 restart. The thread keeps its id and journal, where an `agentReopened` event marks the
@@ -612,10 +621,8 @@ the answer with it.
 
 When the new version can't take the thread up, the old one does again, and `agentReopened`
 says why in `failed`. When that fails too, the thread closes. An agent that can't resume or
-load sessions fails the request with method not found, and its process stays; new threads
-get the new version. So does a blank thread (one nobody has prompted), with invalid request:
-an agent may keep nothing of a session before its first prompt (claude-agent-acp can't resume
-one), so a new thread takes its place. `version` is what the thread runs now.
+load a prompted thread fails the request with method not found and its process stays.
+`version` is what the thread runs now.
 
 **`thread/delete`** `{threadId, agentId?}` → `{}`
 

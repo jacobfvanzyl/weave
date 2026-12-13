@@ -196,10 +196,7 @@ export type AgentUpdateNotice = {
    * runs: the agent was updated on the Host, and Move takes the thread there.
    */
   available?: string;
-  /**
-   * Nothing has been sent in the thread, so its Host won't move it (WVE-219): its agent may have
-   * kept nothing of it to take up. Update still updates the agent, for new threads.
-   */
+  /** No first prompt yet. The Host starts the new agent with a fresh ACP session in this thread. */
   blank?: boolean;
 };
 

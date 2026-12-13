@@ -129,8 +129,10 @@ threads of an older one, which tell their clients (`agents/updateAvailable`,
 launcher; `thread/reopen` has the thread's task swap its agent process for one of the
 current version once no turn runs or request waits, taking the thread up through ACP resume
 or load, journaling `agentReopened`, and going back to the old version when the new one
-can't (`tests/updates.rs`); a blank thread it refuses, since the agent may have
-kept nothing of it to take up. An ACP `initialize` from a client of the old protocol is answered with
+can't (`tests/updates.rs`). A blank thread may have no history. It takes a fresh ACP session
+in the new process before the old one stops, keeping the thread id. `thread/session.rs`
+translates the root's id at the agent boundary. The journal and `Recorded` keep the replacement
+ids through suspension and close (ADR 0041). An ACP `initialize` from a client of the old protocol is answered with
 the protocol version, so it reloads into the current weave. Before it stops, the Host drains
 (WVE-143, `Shared::begin_drain`): `Actor::prompt` refuses new turns with `host_stopping`,
 `enqueue` queues and `advance` holds the queue, while `wait_for_turns` waits, up to

@@ -102,6 +102,9 @@ pub(crate) enum Entry {
         version: u32,
         #[serde(alias = "sessionId")]
         thread_id: ThreadId,
+        /// ACP sessions created by blank reopens, in order. Only the last is still in use.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        agent_sessions: Vec<ThreadId>,
         agent: AgentSpec,
         /// How the agent was chosen; absent in journals from before it was recorded.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +220,9 @@ pub(crate) enum Entry {
     /// The thread's agent was started again (`thread/reopen`).
     #[serde(rename_all = "camelCase")]
     AgentReopened {
+        /// The replacement ACP session on a blank reopen. Never sent to clients.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent_session: Option<ThreadId>,
         agent: Box<ThreadAgent>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         previous: Option<AgentRelease>,
@@ -418,6 +424,7 @@ impl Entry {
         Self::Header {
             version: VERSION,
             thread_id,
+            agent_sessions: Vec::new(),
             agent,
             choice: Some(RecordedChoice::Named(agent_id.to_owned())),
             cwd,
@@ -510,6 +517,7 @@ impl Entry {
                 modes,
                 config_options,
                 failed,
+                ..
             } => ThreadEvent::AgentReopened {
                 agent: agent.clone(),
                 previous: previous.clone(),
@@ -752,6 +760,8 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<Record>> {
 /// whether it was closed or left open by a Host that stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorded {
+    /// ACP session ids created when moving this thread before its first prompt.
+    pub(crate) agent_sessions: Vec<ThreadId>,
     pub agent: AgentSpec,
     pub choice: Option<RecordedChoice>,
     pub cwd: PathBuf,
@@ -1286,6 +1296,7 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
     let header = lines.next()?;
     let Entry::Header {
         thread_id,
+        mut agent_sessions,
         agent,
         choice,
         cwd,
@@ -1335,12 +1346,17 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
             messages.note_entry(&record.entry, at, &thread_id);
         }
         // Escaped inside a string, these can't match text an agent wrote.
-        if line.starts_with(r#"{"type":"renamed""#)
+        if line.starts_with(r#"{"type":"agentReopened""#)
+            || line.starts_with(r#"{"type":"renamed""#)
             || line.starts_with(r#"{"type":"continuedIn""#)
             || line.starts_with(r#"{"type":"labelled""#)
             || line.contains(r#""sessionUpdate":"session_info_update""#)
         {
             match serde_json::from_str::<Record>(&line).map(|record| record.entry) {
+                Ok(Entry::AgentReopened {
+                    agent_session: Some(id),
+                    ..
+                }) => agent_sessions.push(id),
                 Ok(Entry::Renamed { title, .. }) => renamed = Some(title),
                 Ok(Entry::ContinuedIn {
                     successor: named, ..
@@ -1373,6 +1389,7 @@ fn record_of(path: &Path) -> Option<(ThreadId, Recorded)> {
     Some((
         thread_id,
         Recorded {
+            agent_sessions,
             agent,
             choice,
             cwd,

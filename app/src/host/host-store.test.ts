@@ -538,7 +538,7 @@ describe("HostStore, a thread's failures", () => {
     store.stop();
   });
 
-  it('updates the agent of a thread nothing was sent in without asking its Host to move it', async () => {
+  it('updates a blank thread in place and offers Move in other blank threads', async () => {
     let launches = '0.86.0';
     const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', version: launches } as AgentSummary], {
       'threads/list': () => ({
@@ -551,21 +551,24 @@ describe("HostStore, a thread's failures", () => {
         launches = '0.94.0';
         return { result: { version: '0.94.0' } };
       },
-      'thread/reopen': () => ({ error: { code: -32600, message: 'Invalid request', data: refusal } }),
+      'thread/reopen': () => ({ result: { version: '0.94.0' } }),
     });
     const store = await both(host);
     expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update).toMatchObject({ running: '0.86.0', latest: '0.94.0', blank: true });
     expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update?.available).toBeUndefined();
     await store.actions.forThread!(threadKey(HOST, OTHER)).updateAgent();
     expect(host.asked).toContain('agents/update');
-    expect(host.asked).not.toContain('thread/reopen');
+    expect(host.params['thread/reopen']).toEqual([{ threadId: OTHER }]);
+    expect(host.asked).not.toContain('thread/create');
+    host.notify('thread/event', {
+      threadId: OTHER, seq: 1, at: 0,
+      event: { kind: 'agentReopened', agent: { id: 'claude', name: 'Claude', initialize: { protocolVersion: 1 }, release: { name: 'claude-agent-acp', version: '0.94.0' } }, configOptions: [] },
+    });
+    await settle();
     expect(store.snapshot().threadErrors).toBeUndefined();
     expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.updating).toBeUndefined();
-    // Even without a second `agents/updateAvailable`, refreshing `agents/list` flips both open
-    // threads to `available: '0.94.0'` so the blank notice says new threads launch it now.
-    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update).toMatchObject({
-      running: '0.86.0', latest: '0.94.0', available: '0.94.0', blank: true,
-    });
+    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update).toBeUndefined();
+    // The other blank thread can now move without another update.
     expect(store.snapshot().open?.[threadKey(HOST, THREAD)]?.update).toMatchObject({
       running: '0.86.0', latest: '0.94.0', available: '0.94.0', blank: true,
     });

@@ -141,7 +141,7 @@ describe('ThreadView', () => {
     expect(screen.getByRole('button', { name: 'Updating…' })).toBeDisabled();
   });
 
-  it('updates the agent of a thread nothing was sent in, which stays on its version, and says so', async () => {
+  it('can move a blank thread in place, including a draft, after the agent was updated elsewhere', async () => {
     const user = userEvent.setup();
     const handlers = actions();
     const thread: OpenThread = {
@@ -151,11 +151,18 @@ describe('ThreadView', () => {
     const { rerender } = render(<ThreadView controller={controller(thread, handlers)} thread={thread} />);
     await user.click(screen.getByRole('button', { name: 'Update to 0.94.0' }));
     expect(handlers.updateAgent).toHaveBeenCalled();
-    // Updated on the Host: nothing to move, so no Move, and where the new version is.
+    const draft = screen.getByRole('textbox');
+    await user.type(draft, 'A thought I have not sent');
     const updated = { ...thread, update: { ...thread.update!, available: '0.94.0' } };
     rerender(<ThreadView controller={controller(updated, handlers)} thread={updated} />);
-    expect(screen.getByText(/Nothing has been sent in this one, so it stays on 0\.86\.0: start a new thread to use 0\.94\.0\./)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^(Move|Update)/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/start a new thread/i)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Move to 0.94.0' }));
+    expect(handlers.reopenThread).toHaveBeenCalledOnce();
+    const moved = { ...thread, update: undefined };
+    rerender(<ThreadView controller={controller(moved, handlers)} thread={moved} />);
+    expect(screen.getByRole('textbox')).toHaveValue('A thought I have not sent');
+    expect(handlers.send).not.toHaveBeenCalled();
+    await user.clear(draft);
   });
 
   it('shows what failed in its own thread only, and dismisses it', async () => {

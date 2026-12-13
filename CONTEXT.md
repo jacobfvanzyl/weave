@@ -53,7 +53,7 @@ _Avoid_: remote tool, plugin
 ### Threads
 
 **Thread**:
-A conversation with one agent in one directory on one Host, which it never leaves, identified by the id of the agent's ACP session.
+A conversation with one agent in one directory on one Host, which it never leaves, identified by the id of the agent's first ACP session.
 _Avoid_: session (a Session is something else, and ACP's session is the agent's side of a thread), chat, conversation
 
 **Open thread**:
@@ -101,7 +101,7 @@ A client's relationship with an open thread: it receives the thread's events and
 _Avoid_: subscribe, join, connect
 
 **Reopen**:
-Moving an open thread to a new process of its agent, on the version the agent's new threads get, keeping the thread's id and journal.
+Moving an open thread to a new process of its agent, on the version the agent's new threads get, keeping the thread's id and journal. Before the first prompt the new process can start a fresh ACP session for it.
 _Avoid_: restart, reload (the TUI's own restart)
 
 ### Work while the person is away

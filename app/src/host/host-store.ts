@@ -2574,20 +2574,10 @@ export class HostStore {
     } finally {
       followed.updating = false;
     }
-    if (entry) {
-      // Refresh the Host's agent list directly so `#updateNotice` sees what new threads launch now,
-      // even on a blank thread or against an older Host that doesn't re-send `agents/updateAvailable`.
-      if (followed.state?.blank) await this.#loadAgents(entry);
-      else void this.#loadAgents(entry);
-    }
+    // Other open threads can move too, even if the Host doesn't repeat the update notice.
+    if (entry) void this.#loadAgents(entry);
     if (version === followed.update?.running) {
       followed.update = undefined;
-      this.#changed();
-      return;
-    }
-    // The Host moves no thread nothing was sent in (its agent may have kept nothing of it). The
-    // agent is updated for new threads all the same, and the notice says this one stays (`blank`).
-    if (followed.state?.blank) {
       this.#changed();
       return;
     }
