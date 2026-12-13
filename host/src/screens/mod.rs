@@ -364,9 +364,18 @@ impl Screens {
         choices: &Mutex<Choices>,
     ) -> Result<Vec<Window>, Error> {
         let serving = self.preflight(false).await?;
+        self.settle_returns().await;
         let mut windows = self.listed(&serving).await?;
         {
             let current = lock(&self.windows);
+            // A slow return, or one that began during the list, is neither a
+            // live destination nor a window the person can choose yet.
+            windows.retain(|window| {
+                current
+                    .apps
+                    .get(&window.id)
+                    .is_none_or(|entry| entry.returning().is_none())
+            });
             for window in &mut windows {
                 if window.binding.is_none() {
                     window.keep_blocked_by = current.keep_blocker(window.id);

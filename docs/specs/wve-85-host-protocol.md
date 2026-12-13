@@ -2157,6 +2157,11 @@ Recording granted to the helper it answers `screen_permission`, whose `data.perm
 (`screenRecording`) tells a client what to ask the person to allow, in System Settings, Privacy &
 Security, Screen & System Audio Recording. A Host without screens answers `screens_unavailable`.
 
+After a person releases an App window, the binding can disappear before the Mac finishes
+returning the window. The picker waits up to one second from the start of the return
+before reading window sizes. A window still returning is omitted until a fresh list after
+the helper confirms the return. Refreshing does not extend the wait.
+
 For an unassigned window the Host may include `keepBlockedBy` when an ordinary Screen
 is using it or it is on the Virtual Desktop. Explain how to free that window in the
 App picker. This field describes a moment in time. It does not prevent viewing a Screen

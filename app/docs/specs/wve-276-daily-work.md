@@ -208,6 +208,9 @@ a display may change other window positions on the Mac.
   **Open window**. Use **Control** to interact, and Escape to stop.
 - **Disconnect** stops viewing here. Use **Return window to Mac** in the Block
   menu or close the Block to release it for everyone. The application stays open.
+  To move it to another Session, release it first, then choose **Keep here** in
+  that Session. If the Mac is still returning it, choose **Refresh windows** once
+  the window is back.
   **Replace app window…** releases the previous window when you save the new choice.
 - A Mac lock, lost permission, closed window or Host restart can break the assignment.
   Use **Choose a window…** to reconnect. If the same window is still available,

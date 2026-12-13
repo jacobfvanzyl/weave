@@ -17,6 +17,7 @@ pub(super) struct AppWindows {
     kept: HashMap<u32, (u32, String)>,
     used: HashSet<String>,
     pending: Vec<Pending>,
+    returning: Vec<(u32, u32)>,
 }
 
 struct Pending {
@@ -111,6 +112,11 @@ impl AppWindows {
                 if self.kept.get(&window) == Some(&target) {
                     self.kept.remove(&window);
                 }
+                if marked("delayrelease") {
+                    self.returning.push((window, request));
+                    decided();
+                    return;
+                }
                 json!({"ok":true})
             }
         } else if flag(dir, "denied") {
@@ -156,6 +162,13 @@ impl AppWindows {
     }
 
     pub(super) fn finish_pending(&mut self, dir: Option<&Path>) {
+        self.returning.retain(|(window, request)| {
+            if flag(dir, &format!("{window}.delayrelease")) {
+                return true;
+            }
+            send(*request, REPLY, br#"{"ok":true}"#);
+            false
+        });
         self.pending.retain(|pending| {
             let delay = if pending.late {
                 "latekeep"

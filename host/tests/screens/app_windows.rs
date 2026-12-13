@@ -656,6 +656,61 @@ async fn a_timed_out_keep_still_releases_a_late_move() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reopening_the_picker_during_a_return_offers_a_window_ready_to_keep() {
+    let world = World::new();
+    let client = world.client().await;
+    let app = request(world.path(), 1, FIRST);
+    keep(&client, &app).await;
+    world.order(1, "delayrelease");
+    client.send(save(&app, json!({}))).await.expect("removed");
+    wait_for(&world, "releaseWindow 1 4001", 1).await;
+
+    // The helper no longer reports a binding, but the original frame isn't back yet.
+    let checks = log(&world).matches("permissions").count();
+    let ((), ()) = tokio::join!(
+        async {
+            wait_for(&world, "permissions", checks + 1).await;
+            world.withdraw(1, "delayrelease");
+        },
+        async {
+            let windows = list(&client).await;
+            assert!(windows.iter().any(|w| w.id == 1 && w.binding.is_none()));
+            let next = request(world.path(), 1, SECOND);
+            client
+                .send(save(&next, layout(&next)))
+                .await
+                .expect("saved");
+            client.send(next.clone()).await.expect("immediate reselect");
+            ticket(&client, &next).await;
+        }
+    );
+    assert_eq!(log(&world).matches("keepWindow").count(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_return_never_looks_available_or_holds_up_other_choices_indefinitely() {
+    let world = World::new();
+    let client = world.client().await;
+    let app = request(world.path(), 1, FIRST);
+    keep(&client, &app).await;
+    world.order(1, "delayrelease");
+    client.send(save(&app, json!({}))).await.expect("removed");
+    wait_for(&world, "releaseWindow 1 4001", 1).await;
+    let windows = tokio::time::timeout(Duration::from_secs(3), list(&client))
+        .await
+        .expect("a stalled return must not block the picker");
+    assert_eq!(windows.iter().map(|w| w.id).collect::<Vec<_>>(), [2, 3]);
+    world.withdraw(1, "delayrelease");
+    tokio::time::timeout(WAIT, async {
+        while !list(&client).await.iter().any(|w| w.id == 1) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the next refresh after confirmation makes the window available");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_restore_keeps_the_window_unavailable_and_retries_only_the_old_binding() {
     let world = World::new();
     let client = world.client().await;
@@ -674,10 +729,12 @@ async fn a_failed_restore_keeps_the_window_unavailable_and_retries_only_the_old_
         .send(attachment(&app))
         .await
         .expect_err("the old claim is revoked");
-    client
+    let blocked = client
         .send(other.clone())
         .await
         .expect_err("still restoring");
+    assert!(errors::is(&blocked, errors::SCREENS_UNAVAILABLE));
+    assert!(blocked.message.contains("returning to the Mac"));
     assert_eq!(log(&world).matches("keepWindow").count(), 1);
     world.withdraw(1, "rejectrelease");
     wait_for(&world, "releaseWindow 1 4001", 2).await;

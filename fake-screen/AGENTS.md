@@ -30,6 +30,8 @@ capture to stop, waits for them all, restores the parked windows and exits 0.
   and `<window>.latekeep` postpones the move itself until the file goes away, even if the
   first release already arrived. `<window>.rejectkeep` refuses the move, `<window>.badkeep`
   moves it but gives an invalid reply, and `<window>.rejectrelease` refuses the restore.
+  `<window>.delayrelease` removes the binding from the list immediately but holds the
+  restore acknowledgement until the file goes away, as while the Mac returns its frame.
 - Individual windows require their listed pid (4001 through 4003). A missing or mismatched
   owner ends the capture with status 4. Window 0 requires `virtualDisplay` and both dimensions.
   Its `desktop` event lists the windows managed by `bring` and `restore`, starting empty.

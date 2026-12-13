@@ -19,6 +19,7 @@ use futures::future::Shared;
 use serde_json::Value;
 use serde_json::json;
 use tokio::sync::watch;
+use tokio::time::Instant;
 use weave_host_protocol::errors;
 use weave_host_protocol::screens::APP_BLOCK_TYPE;
 use weave_host_protocol::screens::KeepBlocker;
@@ -216,7 +217,7 @@ enum Phase {
     Checking,
     Keeping,
     Live,
-    Releasing,
+    Releasing { wait_until: Instant },
 }
 
 /// The request future can pass from a cancelled caller to cleanup without cancelling
@@ -232,6 +233,13 @@ pub(super) struct Registration {
 impl Registration {
     fn live(&self) -> bool {
         *self.phase.borrow() == Phase::Live
+    }
+
+    pub(super) fn returning(&self) -> Option<Instant> {
+        match *self.phase.borrow() {
+            Phase::Releasing { wait_until } => Some(wait_until),
+            _ => None,
+        }
     }
 }
 
@@ -312,6 +320,26 @@ impl Windows {
 }
 
 impl Screens {
+    /// The Mac drops the binding before restoring the original frame. Give a
+    /// just-started return time to finish before the picker reads the geometry.
+    /// The deadline belongs to the return, so retries and refreshes can't keep
+    /// delaying other windows. No Session or capture operation waits here.
+    pub(super) async fn settle_returns(&self) {
+        let now = Instant::now();
+        let returning: Vec<_> = lock(&self.windows)
+            .apps
+            .values()
+            .filter_map(|entry| {
+                let until = entry.returning().filter(|until| *until > now)?;
+                Some((until, entry.phase.subscribe()))
+            })
+            .collect();
+        for (until, mut phase) in returning {
+            // Releasing is terminal. Removing the registration drops its sender.
+            let _ = tokio::time::timeout_at(until, phase.changed()).await;
+        }
+    }
+
     /// An active capture and a keep cannot race to claim the same window. Reserve it
     /// before asking the helper, so even a remove and re-add during preflight revokes it.
     fn reserve(
@@ -329,6 +357,11 @@ impl Screens {
             let mut windows = lock(&self.windows);
             let id = request.window;
             if let Some(existing) = windows.apps.get(&id) {
+                if existing.returning().is_some() {
+                    return Err(errors::screens_unavailable(
+                        "This window is returning to the Mac. Refresh the window list in a moment.",
+                    ));
+                }
                 if existing.app.request != *request
                     || existing.app.block != block
                     || !existing.app.helper.ptr_eq(&Arc::downgrade(helper))
@@ -401,7 +434,7 @@ impl Screens {
         let (keep, mut phase) = self.reserve(sessions, &helper, &request)?;
         if !keep.original {
             phase
-                .wait_for(|phase| matches!(phase, Phase::Live | Phase::Releasing))
+                .wait_for(|phase| matches!(phase, Phase::Live | Phase::Releasing { .. }))
                 .await
                 .map_err(|_| changed())?;
             if *phase.borrow() != Phase::Live {
@@ -440,7 +473,7 @@ impl Screens {
         })?;
         tokio::select! {
             biased;
-            _ = phase.wait_for(|phase| *phase == Phase::Releasing) => return Err(changed()),
+            _ = phase.wait_for(|phase| matches!(phase, Phase::Releasing { .. })) => return Err(changed()),
             // Time out the RPC, never the helper's acknowledgement. Cleanup still
             // accounts for a late move even after the caller has stopped waiting.
             result = tokio::time::timeout(LIST_TIMEOUT, reply) => result
@@ -498,14 +531,18 @@ impl Screens {
         else {
             return;
         };
-        match entry.phase.send_replace(Phase::Releasing) {
-            Phase::Releasing => return,
+        let prior = *entry.phase.borrow();
+        match prior {
+            Phase::Releasing { .. } => return,
             Phase::Checking => {
                 windows.apps.remove(&id);
                 return;
             }
             Phase::Keeping | Phase::Live => {}
         }
+        entry.phase.send_replace(Phase::Releasing {
+            wait_until: Instant::now() + Duration::from_secs(1),
+        });
         windows.tickets.remove(&id);
         if let Some(capture) = windows.captures.get(&id) {
             capture.revoke();
