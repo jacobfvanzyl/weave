@@ -4625,7 +4625,10 @@ impl ChatWidget {
 
     /// Draw the inline viewport. Returns where the terminal cursor belongs, if anywhere.
     pub fn render(&self, area: Rect, buf: &mut Buffer) -> Option<Position> {
-        let now = Instant::now();
+        self.render_at(area, buf, Instant::now())
+    }
+
+    fn render_at(&self, area: Rect, buf: &mut Buffer, now: Instant) -> Option<Position> {
         let above = self.lines_above_input(area.width, now);
         if self.part == ThreadPart::Transcript {
             // The newest rows, when the live output is taller than the pane.
@@ -4649,10 +4652,13 @@ impl ChatWidget {
     /// Draw the whole screen in fullscreen mode: the transcript, with the status, input and
     /// footer pinned below it. Returns where the terminal cursor belongs, if anywhere.
     pub fn render_screen(&self, area: Rect, buf: &mut Buffer) -> Option<Position> {
+        self.render_screen_at(area, buf, Instant::now())
+    }
+
+    fn render_screen_at(&self, area: Rect, buf: &mut Buffer, now: Instant) -> Option<Position> {
         let Some(view) = &self.transcript else {
-            return self.render(area, buf);
+            return self.render_at(area, buf, now);
         };
-        let now = Instant::now();
         let mut above = vec![self.transcript_note(now)];
         above.extend(self.status_block(now));
         // As in Codex, the input takes at most two thirds of the screen, but at least 8 rows.
@@ -5728,9 +5734,13 @@ mod tests {
     }
 
     fn rows(chat: &ChatWidget, width: u16) -> Vec<String> {
+        rows_at(chat, width, Instant::now())
+    }
+
+    fn rows_at(chat: &ChatWidget, width: u16, now: Instant) -> Vec<String> {
         let area = Rect::new(0, 0, width, chat.desired_height(width));
         let mut buf = Buffer::empty(area);
-        chat.render(area, &mut buf);
+        chat.render_at(area, &mut buf, now);
         (0..area.height)
             .map(|y| {
                 (0..area.width)
@@ -6226,7 +6236,7 @@ mod tests {
             "**Inspecting the parser**\n\nLooking at tokens.".into(),
         ))));
         assert!(
-            rows(&chat, 60)
+            rows_at(&chat, 60, chat.turn.as_ref().unwrap().started)
                 .iter()
                 .any(|row| row.starts_with("• Inspecting the parser (0s • esc to interrupt)"))
         );
@@ -6414,18 +6424,7 @@ mod tests {
                 .status(ToolCallStatus::InProgress),
         )));
 
-        let area = Rect::new(0, 0, 60, chat.desired_height(60));
-        let mut buf = Buffer::empty(area);
-        chat.render(area, &mut buf);
-        let rows: Vec<String> = (0..area.height)
-            .map(|y| {
-                (0..area.width)
-                    .map(|x| buf[(x, y)].symbol())
-                    .collect::<String>()
-                    .trim_end()
-                    .to_owned()
-            })
-            .collect();
+        let rows = rows_at(&chat, 60, chat.turn.as_ref().unwrap().started);
         // The bullet animates while the call runs.
         assert!(rows[1].ends_with(" Run tests"), "{rows:?}");
         assert!(
@@ -6456,9 +6455,13 @@ mod tests {
     }
 
     fn screen_rows(chat: &ChatWidget, width: u16, height: u16) -> Vec<String> {
+        screen_rows_at(chat, width, height, Instant::now())
+    }
+
+    fn screen_rows_at(chat: &ChatWidget, width: u16, height: u16, now: Instant) -> Vec<String> {
         let area = Rect::new(0, 0, width, height);
         let mut buf = Buffer::empty(area);
-        chat.render_screen(area, &mut buf);
+        chat.render_screen_at(area, &mut buf, now);
         (0..height)
             .map(|y| {
                 (0..width)
@@ -6764,7 +6767,9 @@ mod tests {
                 .any(|row| row.contains("Working") || row.contains("cargo")),
             "{live:#?}"
         );
-        let status = rows(&composer, 60);
+        // Compare widths at the same instant, before the bullet blinks.
+        let started = composer.turn.as_ref().unwrap().started;
+        let status = rows_at(&composer, 60, started);
         assert!(
             status
                 .iter()
@@ -6772,7 +6777,7 @@ mod tests {
             "{status:#?}"
         );
         // A step too long for the pane is cut to it.
-        let narrow = rows(&composer, 40);
+        let narrow = rows_at(&composer, 40, started);
         assert!(
             narrow
                 .iter()
@@ -6962,7 +6967,12 @@ mod tests {
         chat.handle_agent_event(update(SessionUpdate::CompactionSummaryChunk(
             CompactionSummaryChunk::new("c9", "stray".into()),
         )));
-        let rows = screen_rows(&chat, 60, 14);
+        let started = chat
+            .compactions
+            .iter()
+            .find_map(Compaction::started)
+            .unwrap();
+        let rows = screen_rows_at(&chat, 60, 14, started);
         assert!(
             rows.iter()
                 .any(|row| row.starts_with("• Compacting context (0s • esc to interrupt)")),
