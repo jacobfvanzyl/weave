@@ -193,10 +193,13 @@ impl World {
         self.host.as_ref().expect("a Host here").dispatcher()
     }
 
-    /// Wait until this computer's Host has forgotten the Dispatcher.
+    /// Revocation clears the Host's live connection before removing the record the
+    /// next CLI process reads. Wait for both views of that change.
     fn forgotten(&self) {
+        let paths = weave_host::DaemonPaths::in_dir(self.dir.path().join("here/host"));
+        let record = paths.dispatcher();
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while self.joined().is_some() {
+        while self.joined().is_some() || record.exists() {
             assert!(std::time::Instant::now() < deadline, "forgotten in time");
             std::thread::sleep(Duration::from_millis(20));
         }
