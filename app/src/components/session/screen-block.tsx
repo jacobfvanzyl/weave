@@ -142,6 +142,8 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
 
   const [dismissed, setDismissed] = useState<string>();
   const live = state.kind === 'showing' || state.kind === 'waiting';
+  // The Host accepts window and app requests only after the display has been created.
+  const desktopReady = desktop && live && display?.virtual;
   const enabled = canControl && input?.available === true && state.kind === 'showing';
   const inputOn = enabled && control === 'on';
   const requesting = control === 'pending';
@@ -159,8 +161,8 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
   useEffect(() => {
     if (!enabled) setControl('off');
     if (!inputOn) setTyping(false);
-    if (!live || (picking === 'apps' && !applications)) setPicking(undefined);
-  }, [enabled, inputOn, live, picking, applications]);
+    if (!desktopReady || (picking === 'apps' && !applications)) setPicking(undefined);
+  }, [enabled, inputOn, desktopReady, picking, applications]);
   useEffect(() => {
     if (!requesting) return;
     const timer = setTimeout(() => {
@@ -241,13 +243,13 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
             {selectWindow && !typing && <span className='@max-[37rem]/screen:sr-only'> · Select a window to type</span>}
           </span>
         </span>
-        {desktop && live && actions.listScreens && (
+        {desktopReady && actions.listScreens && (
           <Button variant='outline' className='@max-[27rem]/screen:px-1.5' aria-label='Bring a window here' title='Bring a window here'
             onClick={() => { stop(); setDismissed(undefined); setPicking('bring'); }}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={1.9} /><span className={cn('@max-[16rem]/screen:hidden', !desktopEmpty && '@max-[21rem]/screen:hidden')}>Bring<span className='@max-[27rem]/screen:hidden'> a window</span></span>
           </Button>
         )}
-        {desktop && !!managed?.windows.length && (managed.windows.length === 1 ? (
+        {desktopReady && !!managed?.windows.length && (managed.windows.length === 1 ? (
           <Button variant='ghost' size='icon' aria-label='Restore windows' title='Return the window to its original position'
             onClick={() => { stop(); setDismissed(undefined); send({ restore: {} }); }}>
             <HugeiconsIcon icon={Undo03Icon} strokeWidth={1.8} />
@@ -334,11 +336,11 @@ function LiveScreen({ block, context, source, hostName, canControl, canDisplay, 
           </div>
         )}
       </div>
-      {picking === 'apps' && applications && (
+      {desktopReady && picking === 'apps' && applications && (
         <ApplicationPicker host={hostName} applications={applications}
           onWindows={() => setPicking('bring')} onClose={() => setPicking(undefined)} />
       )}
-      {picking && picking !== 'apps' && actions.listScreens && (
+      {desktopReady && picking && picking !== 'apps' && actions.listScreens && (
         <WindowPicker host={hostName} load={() => actions.listScreens!(session.hostId)} managed={managed?.windows ?? []}
           onApplications={picking === 'bring' && applications ? () => setPicking('apps') : undefined}
           returning={picking === 'return'} onClose={() => setPicking(undefined)} onPick={(chosen) => {

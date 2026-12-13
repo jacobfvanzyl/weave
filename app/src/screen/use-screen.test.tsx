@@ -25,7 +25,7 @@ const instantDecoder: DecoderFactory<VideoFrame> = ({ output }) => ({
 function Harness(props: Partial<ScreenOptions>) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { state, display, ownDisplay, title, managed } = useScreen(box, canvas, {
+  const { state, display, ownDisplay, title, managed, placed } = useScreen(box, canvas, {
     hostId: 'h',
     props: { window: WINDOW.id, pid: WINDOW.pid, title: WINDOW.title, app: WINDOW.app },
     canScreens: true,
@@ -38,6 +38,7 @@ function Harness(props: Partial<ScreenOptions>) {
       <canvas ref={canvas} />
       <p data-testid='hidden'>{String(state.kind === 'waiting' && !!state.hidden)}</p>
       <p data-testid='title'>{title}</p>
+      <p data-testid='placed'>{placed && `${placed.width}x${placed.height}`}</p>
       <p data-testid='managed'>{managed?.windows.join(',')}</p>
       <p data-testid='state'>{state.kind}{'message' in state && state.message ? `: ${state.message}` : ''}</p>
       <p data-testid='display'>{ownDisplay ? 'asked' : 'not asked'}{display ? display.virtual ? `, own ${display.width}x${display.height}` : `, kept: ${display.reason}` : ''}</p>
@@ -86,6 +87,33 @@ describe('a screen on a Block', () => {
       end.frame(1, true);
     });
     await waitFor(() => expect(stateText()).toBe('showing'));
+  });
+
+  it('places the first picture even when it matches the default 300 × 150 canvas', async () => {
+    const hostEnd = host();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 150));
+    const decoder: DecoderFactory<VideoFrame> = (events) => instantDecoder({
+      ...events,
+      output: (picture) => events.output({ ...picture, displayWidth: 300, displayHeight: 150 } as VideoFrame),
+    });
+    render(<Harness decoder={decoder} attach={hostEnd.attach} connect={hostEnd.connect} />);
+    for (const count of [1, 2]) {
+      await waitFor(() => expect(hostEnd.sockets).toHaveLength(count));
+      const { host: end } = hostEnd.last();
+      expect(screen.getByTestId('placed')).toBeEmptyDOMElement();
+      act(() => {
+        end.open();
+        end.say({ window: WINDOW, codec: 'hevc' });
+        end.say({ format: { ...FORMAT, width: 300, height: 150 } });
+        end.frame(1, true);
+      });
+      await waitFor(() => expect(stateText()).toBe('showing'));
+      expect(screen.getByTestId('placed')).toHaveTextContent('300x150');
+      if (count === 1) {
+        setVisibility('hidden');
+        setVisibility('visible');
+      }
+    }
   });
 
   it('closes its stream while the page is hidden, and opens another when it shows again', async () => {

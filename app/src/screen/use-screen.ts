@@ -200,7 +200,9 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
     let pictureTimer: ReturnType<typeof setTimeout> | undefined;
     let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     const surface = canvas.current;
+    let hasCanvasFrame = false;
     const clearPicture = () => {
+      hasCanvasFrame = false;
       if (surface) surface.width = 0;
       setFrame(undefined);
     };
@@ -244,7 +246,9 @@ export function useScreen(box: RefObject<HTMLElement | null>, canvas: RefObject<
         draw: (picture) => {
           const surface = canvas.current;
           if (!surface || stale) return;
-          if (surface.width !== picture.displayWidth || surface.height !== picture.displayHeight) {
+          // A fresh canvas already measures 300 × 150, even before its first picture.
+          if (!hasCanvasFrame || surface.width !== picture.displayWidth || surface.height !== picture.displayHeight) {
+            hasCanvasFrame = true;
             surface.width = picture.displayWidth;
             surface.height = picture.displayHeight;
             setFrame({ width: picture.displayWidth, height: picture.displayHeight });

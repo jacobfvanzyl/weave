@@ -21,6 +21,7 @@ import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
 import { NameInput } from '@/components/session/name-input';
 import { type BlockActions, BlockRail, TabBlocks } from '@/components/session/tab-blocks';
+import { useVisibleScreens } from '@/components/session/visible-screens';
 import { useTabDrag } from '@/components/session/use-tab-drag';
 import { ThreadHeader } from '@/components/thread-view';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -303,10 +304,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
     return items;
   };
   const rename = (block: SessionBlock) => blockType(block.type).rename?.(block, { controller, session });
-  const body = (block: SessionBlock) => {
+  const { body, portals } = useVisibleScreens(shown, (block) => {
     const { Body } = blockType(block.type);
     return <Body block={block} context={context(block)} />;
-  };
+  }, focused?.id, focus);
 
   /**
    * Where something new goes without saying: docked beside the Block with the keyboard, to its
@@ -839,6 +840,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
         : <TabBlocks tab={tab} focusedId={focused?.id} zoomedId={zoomed?.id} actions={blockActions} title={title} mark={mark} icon={icon} body={body} menu={menu} rename={rename} inTab={inTab} marksFocus={shown.length > 1} empty={empty}
             locked={locked?.id} allows={locked ? (block, target) => botAllows(layout, locked.id, block, target) : undefined} />}
 
+      {portals}
       {windowTarget && canScreens && <WindowPicker host={host?.name ?? 'Mac'} load={() => actions.listScreens!(session.hostId)}
         onClose={() => setWindowTarget(undefined)} onPick={(window) => {
           setWindowTarget(undefined);

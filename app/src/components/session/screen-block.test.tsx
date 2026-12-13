@@ -34,6 +34,53 @@ beforeEach(() => {
 const newBlock = () => screen.findByRole('menu', { name: 'New Block' });
 
 describe('a dedicated desktop', () => {
+  it.each(['hide', 'disconnect'])('keeps one viewer through zoom, float and dock, then releases on %s', async (end) => {
+    const user = userEvent.setup();
+    const { host, socket, connect } = screenSocket();
+    const close = vi.fn();
+    const layers: ScreenLayers = {
+      async open(_service, events) {
+        events({ type: 'picture', width: 1280, height: 800 });
+        return { close, place: vi.fn() };
+      },
+    };
+    const attachScreen = vi.fn(async () => ({ url: 'ws://screen.invalid', ticket: 'test', layers }));
+    function Desktop() {
+      const { model, actions } = useMockController('desktop');
+      return <AppShell controller={{ model, actions: { ...actions, attachScreen, connectScreen: connect } }} />;
+    }
+    render(<Desktop />);
+    await user.click(screen.getByRole('button', { name: 'Open desktop' }));
+    await waitFor(() => expect(host.subprotocol()).not.toBe(''));
+    act(() => {
+      host.open();
+      host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+      host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
+      host.say({ desktop: { windows: [1] } });
+      host.say({ surfaces: { service: 'opaque' } });
+    });
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-slot="screen-canvas"]');
+    expect(canvas).toBeInTheDocument();
+    for (const action of ['Zoom', 'Unzoom', 'Float', 'Dock']) {
+      await user.click(await screen.findByRole('button', { name: `${action} Virtual Desktop` }));
+      const floating = action === 'Float';
+      const pane = await screen.findByRole('group', { name: `${floating ? 'Floating' : 'Block'}, Virtual Desktop` });
+      expect(pane).toContainElement(canvas);
+      expect(within(pane).getByRole('button', { name: 'Restore windows' })).toBeInTheDocument();
+      expect(socket.close).not.toHaveBeenCalled();
+      expect(close).not.toHaveBeenCalled();
+      expect(attachScreen).toHaveBeenCalledTimes(1);
+    }
+    if (end === 'hide') {
+      await user.click(screen.getByRole('button', { name: 'Zoom Update the Host protocol spec' }));
+    } else {
+      await user.click(screen.getByRole('button', { name: 'Disconnect screen' }));
+    }
+    expect(canvas).not.toBeInTheDocument();
+    expect(socket.close).toHaveBeenCalledTimes(1);
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
   it('waits for a private control grant, separates text from Return and never takes back a transferred grant', async () => {
     const user = userEvent.setup();
     const { host, connect } = screenSocket();
@@ -150,6 +197,9 @@ describe('a dedicated desktop', () => {
     act(() => {
       host.open();
       host.say({ window: { id: 0, pid: 0, onScreen: false }, codec: 'h264' });
+    });
+    expect(screen.queryByRole('button', { name: 'Bring a window here' })).toBeNull();
+    act(() => {
       host.say({ display: { id: 42, virtual: true, width: 1280, height: 800 } });
       host.say({ desktop: { windows: [] } });
       host.say({ surfaces: { service: 'opaque' } });
