@@ -1,9 +1,12 @@
-//! A `weave.screen` Block shows a window or a dedicated Virtual Desktop on the Host's Mac
+//! A `weave.screen` Block shows a window or a dedicated Virtual Desktop on the Host's Mac.
+//! A `weave.app` Block keeps one window on its own display between views
 //! (WVE-236, WVE-276). Each stream starts view-only. The Host checks a single-use ticket
 //! against the local socket or paired device. Only a local viewer can take native surfaces.
 //!
 //! [`ListScreensRequest`] gives individual windows. [`AttachScreenRequest`] opens access to
 //! one window or to window 0, the shared Virtual Desktop, over a separate WebSocket ([`stream`]).
+
+use std::path::PathBuf;
 
 use agent_client_protocol::JsonRpcRequest;
 use agent_client_protocol::JsonRpcResponse;
@@ -35,9 +38,15 @@ pub const INPUT_FEATURE: &str = "screens_input";
 /// the observational permission check. Only a local CLI can request a permission prompt.
 pub const DESKTOP_FEATURE: &str = "screens_desktop";
 
+/// The Host can keep individual windows for a Session between views.
+pub const APP_WINDOWS_FEATURE: &str = "screens_app_windows";
+
 /// A Session records the selected target and its presentation. Live tickets, surfaces and
 /// the user's grant of control are specific to a viewer and never go into the layout.
 pub const BLOCK_TYPE: &str = "weave.screen";
+
+/// A saved reference to a kept window. Only `screens/keepWindow` can make it live.
+pub const APP_BLOCK_TYPE: &str = "weave.app";
 
 /// A window on the Host's computer, as its window server describes it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -54,6 +63,9 @@ pub struct Window {
     pub bundle_id: Option<String>,
     /// Its app's process.
     pub pid: i32,
+    /// The public id of its live App Block assignment, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
     /// Its size in points.
     pub width: u32,
     pub height: u32,
@@ -96,6 +108,34 @@ pub struct ScreenPermissionsResponse {
     pub accessibility: bool,
 }
 
+/// `screens/keepWindow`: on an explicit choice from this client's window list, keep the
+/// window for the saved App Block. This neither opens a stream nor grants control.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "screens/keepWindow", response = KeepWindowResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct KeepWindowRequest {
+    /// The Session that holds the App Block.
+    pub directory: PathBuf,
+    /// The positive window id from `screens/list`.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub window: u32,
+    /// Its positive owner PID.
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
+    pub pid: i32,
+    /// A random public id shared with the Block, 32 lowercase hexadecimal digits.
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = "^[0-9a-f]{32}$")))]
+    pub binding: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct KeepWindowResponse {
+    /// True on success. Refusals are RPC errors.
+    #[cfg_attr(feature = "schema", schemars(extend("const" = true)))]
+    pub ok: bool,
+}
+
 /// `screens/attach`: a ticket for the window's stream, good once, for
 /// [`stream::TICKET_LIFETIME_MS`], to the device that asked. Answered
 /// [`crate::errors::UNKNOWN_WINDOW`] for a window the Host's computer doesn't have.
@@ -109,6 +149,9 @@ pub struct AttachScreenRequest {
     /// Required for a window. The owner seen in `screens/list`, checked again on capture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<i32>,
+    /// Required only for a kept App window. Its stream must request `ownDisplay`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
@@ -192,7 +235,8 @@ pub mod stream {
         /// The codecs the client decodes, preferred first. HEVC when none are named.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         pub codecs: Vec<Codec>,
-        /// Required for window 0. For an individual window this asks for a display of its own, where it keeps
+        /// Required for window 0 and every view of a kept App window. For any other
+        /// individual window this asks for a display of its own, where it keeps
         /// drawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).
         /// Like the codec, it's the capture's, chosen by the stream that starts it: a stream that
         /// joins a running capture gets what runs, and learns which from [`Message::Display`].

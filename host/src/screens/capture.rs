@@ -87,6 +87,8 @@ pub(crate) struct Fit {
 /// One window's capture.
 pub(crate) struct Capture {
     pub(crate) window_id: u32,
+    /// A retained App window, like the desktop, may never fall back in place.
+    retained: bool,
     /// Its id in the serving helper.
     id: u32,
     /// What it encodes in, chosen by the stream that started it.
@@ -106,8 +108,8 @@ struct State {
     format: Option<Utf8Bytes>,
     /// The latest `display` event, as the [`Message::Display`] streams are sent.
     display: Option<Utf8Bytes>,
-    /// A desktop has no physical-display fallback. Keep its identity across resizes.
-    desktop_display: Option<u32>,
+    /// For a desktop or an App window, require one stable display across resizes.
+    display_id: Option<u32>,
     /// Only the helper's current resize generation can re-enable desktop input.
     generation: u32,
     /// A desktop's latest managed windows, without a transient command error.
@@ -227,6 +229,9 @@ impl Capture {
         if window.id != 0 {
             start["pid"] = json!(window.pid);
         }
+        if let Some(binding) = &window.binding {
+            start["binding"] = json!(binding);
+        }
         if own_display {
             start["virtualDisplay"] = json!(true);
             if let Some(scale) = fit.scale {
@@ -235,6 +240,7 @@ impl Capture {
         }
         let capture = Arc::new(Self {
             window_id: window.id,
+            retained: window.binding.is_some(),
             id,
             codec,
             own_display,
@@ -242,7 +248,7 @@ impl Capture {
                 window: window.clone(),
                 format: None,
                 display: None,
-                desktop_display: None,
+                display_id: None,
                 generation: 0,
                 desktop: None,
                 can_open_apps: false,
@@ -291,6 +297,34 @@ impl Capture {
         (!state.ended).then(|| state.window.clone())
     }
 
+    pub(super) fn reserved_display(&self) -> bool {
+        self.window_id == 0 || self.retained
+    }
+
+    pub(super) fn manages(&self, id: u32) -> bool {
+        lock(&self.state)
+            .desktop
+            .as_ref()
+            .is_some_and(|ids| ids.contains(&id))
+    }
+
+    /// The App Block was removed. Stop accepting input and discard queued pictures
+    /// immediately, even when the helper takes time to restore the window.
+    pub(super) fn revoke(self: &Arc<Self>) {
+        let mut state = lock(&self.state);
+        if !self.retained || state.ended {
+            return;
+        }
+        self.release(&mut state);
+        for viewer in state.streams.values() {
+            viewer.outbox.revoke();
+        }
+        if !state.stopping {
+            state.stopping = true;
+            self.stop();
+        }
+    }
+
     /// What the helper encodes for now, which a stream for input alone joins with, so that it
     /// resizes nothing ([`Open::input_only`]).
     ///
@@ -316,10 +350,12 @@ impl Capture {
         let outbox = Arc::new(Outbox::joining());
         let window = {
             let mut state = lock(&self.state);
-            if state.ended {
+            if state.ended && !self.reserved_display() {
                 return Ok(None);
             }
-            if state.stopping {
+            // The helper has sent END but Screens::ended may still be waiting
+            // for the windows lock to retire this capture and its tickets.
+            if state.stopping || state.ended {
                 return Err(super::JoinError::Stopping);
             }
             if !codecs.is_empty() && !codecs.contains(&self.codec) {
@@ -414,7 +450,7 @@ impl Capture {
     /// Stream `stream` resized to `fit`, which the helper takes, as the stream acted last.
     pub(crate) fn resize(&self, stream: u64, fit: Fit) {
         let mut state = lock(&self.state);
-        if state.streams.contains_key(&stream) {
+        if !state.stopping && !state.ended && state.streams.contains_key(&stream) {
             self.acted(&mut state, stream, fit);
         }
     }
@@ -451,13 +487,13 @@ impl Capture {
     }
 
     fn ready(&self, state: &State) -> bool {
-        !state.ended && !state.stopping && (self.window_id != 0 || state.desktop_display.is_some())
+        !state.ended && !state.stopping && (!self.reserved_display() || state.display_id.is_some())
     }
 
     /// No desktop video or native surface may precede identification of the dedicated
     /// display. A replacement display could be the person's physical desktop.
-    fn refuse_desktop(self: &Arc<Self>, state: &mut State) {
-        if self.window_id != 0 || state.stopping || state.ended {
+    fn refuse_display(self: &Arc<Self>, state: &mut State) {
+        if !self.reserved_display() || state.stopping || state.ended {
             return;
         }
         self.release(state);
@@ -578,6 +614,25 @@ impl Capture {
     /// Moving a window is a separate action: an empty desktop has no input target.
     /// The helper rechecks ownership and Accessibility at the point of the move.
     pub(crate) fn desktop(&self, stream: u64, command: ClientMessage) {
+        if self.window_id != 0 {
+            return;
+        }
+        let Some(screens) = self.screens.upgrade() else {
+            return;
+        };
+        let windows = lock(&screens.windows);
+        if let ClientMessage::Bring { window, .. } = &command
+            && windows.apps.contains_key(window)
+        {
+            let state = lock(&self.state);
+            if let Some(viewer) = state.streams.get(&stream)
+                && let Some(message) =
+                    state.desktop_status(Some("Return the window from its App Block first."))
+            {
+                viewer.outbox.text(message);
+            }
+            return;
+        }
         let restoring = matches!(command, ClientMessage::Restore {});
         let line = match command {
             ClientMessage::Bring { window, pid } if window > 0 && pid > 0 => {
@@ -592,7 +647,7 @@ impl Capture {
             _ => return,
         };
         let mut state = lock(&self.state);
-        if self.window_id != 0 || !self.ready(&state) || !state.streams.contains_key(&stream) {
+        if !self.ready(&state) || !state.streams.contains_key(&stream) {
             return;
         }
         if restoring {
@@ -606,9 +661,8 @@ impl Capture {
     /// Stops the capture. One that hasn't ended after its linger is given up on.
     pub(crate) fn stop(self: &Arc<Self>) {
         self.send(json!({"type": "stop"}));
-        // Keep the sole desktop reserved until END or process death. A slow restore
-        // must never create a second desktop beside a still-running one.
-        if self.window_id == 0 {
+        // A slow restore or park cannot admit a second capture of the same stage.
+        if self.reserved_display() {
             return;
         }
         let capture = Arc::downgrade(self);
@@ -713,7 +767,8 @@ impl Capture {
     }
 
     fn ask_keyframe(&self, state: &mut State) {
-        if state.ended
+        if state.stopping
+            || state.ended
             || state
                 .keyframe_asked
                 .is_some_and(|asked| asked.elapsed() < KEYFRAME_RETRY)
@@ -751,7 +806,7 @@ impl Capture {
         });
         let mut state = lock(&self.state);
         if !self.ready(&state) {
-            self.refuse_desktop(&mut state);
+            self.refuse_display(&mut state);
             return;
         }
         // A helper that encodes before saying where its surfaces are offers none.
@@ -774,7 +829,7 @@ impl Capture {
         let bytes = Bytes::from(payload);
         let mut state = lock(&self.state);
         if !self.ready(&state) {
-            self.refuse_desktop(&mut state);
+            self.refuse_display(&mut state);
             return;
         }
         if keyframe {
@@ -818,17 +873,15 @@ impl Capture {
             Some("display") => {
                 let display = display(&event);
                 let mut state = lock(&self.state);
-                if self.window_id == 0 {
+                if self.reserved_display() {
                     if !display.own
                         || display.id.is_none_or(|id| id == 0)
-                        || state
-                            .desktop_display
-                            .is_some_and(|id| display.id != Some(id))
+                        || state.display_id.is_some_and(|id| display.id != Some(id))
                     {
-                        self.refuse_desktop(&mut state);
+                        self.refuse_display(&mut state);
                         return;
                     }
-                    state.desktop_display = display.id;
+                    state.display_id = display.id;
                 }
                 let text = text(&Message::Display(display));
                 if self.window_id == 0 && state.display.as_ref().is_some_and(|old| old != &text) {
@@ -873,7 +926,7 @@ impl Capture {
             Some("surfaces") => {
                 let mut state = lock(&self.state);
                 if !self.ready(&state) {
-                    self.refuse_desktop(&mut state);
+                    self.refuse_display(&mut state);
                     return;
                 }
                 let offered = event["service"]
@@ -922,6 +975,7 @@ impl Capture {
     /// The capture is over: the streams hear why, and close, and a later stream of its window
     /// starts another. Only the first ending counts.
     pub(super) fn end(self: &Arc<Self>, ending: Ending) {
+        let closed;
         {
             let mut state = lock(&self.state);
             if state.ended {
@@ -929,6 +983,7 @@ impl Capture {
             }
             self.release(&mut state);
             state.ended = true;
+            closed = state.closed || matches!(ending, Ending::Exit(EXIT_NO_WINDOW));
             let (message, close) = match &ending {
                 Ending::Exit(code) if state.closed || *code == EXIT_NO_WINDOW => {
                     (Message::Closed {}, CLOSE_CLOSED)
@@ -990,7 +1045,7 @@ impl Capture {
             serving.inner.forget(self.id);
         }
         if let Some(screens) = self.screens.upgrade() {
-            screens.ended(self);
+            screens.ended(self, closed);
         }
     }
 }
@@ -1152,6 +1207,19 @@ impl Outbox {
         }
         state.ended = true;
         state.queue.push_back(Out::End(text, code));
+        drop(state);
+        self.ready.notify_one();
+    }
+
+    fn revoke(&self) {
+        let mut state = lock(&self.state);
+        state.queue.clear();
+        state.frames = 0;
+        state.bytes = 0;
+        state.ended = true;
+        state
+            .queue
+            .push_back(Out::End(text(&Message::Closed {}), CLOSE_CLOSED));
         drop(state);
         self.ready.notify_one();
     }

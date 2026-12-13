@@ -2,6 +2,8 @@
 //! frames, each capture on a thread of its own (`AGENTS.md` says what it does, and
 //! `WEAVE_FAKE_SCREEN_DIR` how a test steers it).
 
+mod app_windows;
+
 use std::collections::HashMap;
 use std::io::BufRead as _;
 use std::io::Write as _;
@@ -13,6 +15,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 use serde_json::json;
+
+use app_windows::AppWindows;
+use app_windows::owner;
 
 /// The directory it logs to and takes orders from.
 const DIR_VARIABLE: &str = "WEAVE_FAKE_SCREEN_DIR";
@@ -80,7 +85,9 @@ fn serve(dir: Option<PathBuf>) -> ExitCode {
     });
     let mut captures: HashMap<u32, mpsc::Sender<Option<String>>> = HashMap::new();
     let mut threads = Vec::new();
+    let mut apps = AppWindows::default();
     loop {
+        apps.finish_pending(dir.as_deref());
         if let Some(dir) = &dir
             && std::fs::remove_file(dir.join("die")).is_ok()
         {
@@ -118,10 +125,13 @@ fn serve(dir: Option<PathBuf>) -> ExitCode {
                     );
                     continue;
                 }
-                let result = json!({
+                let mut result = json!({
                     "screenRecording": !flag("denied"),
                     "accessibility": !flag("noaccessibility"),
                 });
+                if !flag("no-app-windows") {
+                    result["appWindows"] = json!(true);
+                }
                 send(request, REPLY, result.to_string().as_bytes());
             }
             Some("list") => {
@@ -129,15 +139,37 @@ fn serve(dir: Option<PathBuf>) -> ExitCode {
                     continue;
                 };
                 note("list");
+                if dir
+                    .as_deref()
+                    .is_some_and(|dir| dir.join("bad-list").exists())
+                {
+                    send(request, REPLY, br#"{"ok":true}"#);
+                    continue;
+                }
                 let denied = dir
                     .as_deref()
                     .is_some_and(|dir| dir.join("denied").exists());
-                send(request, REPLY, listing(denied).to_string().as_bytes());
+                send(
+                    request,
+                    REPLY,
+                    listing(denied, dir.as_deref(), &mut apps)
+                        .to_string()
+                        .as_bytes(),
+                );
+            }
+            Some("keepWindow" | "releaseWindow") => {
+                if let (Some(request), Some(window)) = (id("request"), id("window")) {
+                    apps.change(dir.as_deref(), request, window, &order, &note);
+                }
             }
             Some("start") => {
                 let Some(capture) = id("capture") else {
                     continue;
                 };
+                if !apps.allows_start(&order) {
+                    send(capture, END, br#"{"code":4}"#);
+                    continue;
+                }
                 let (tell, told) = mpsc::channel();
                 captures.insert(capture, tell);
                 let dir = dir.clone();
@@ -165,23 +197,25 @@ fn serve(dir: Option<PathBuf>) -> ExitCode {
     for thread in threads {
         let _ = thread.join();
     }
+    apps.shutdown(&note);
     note("exit 0");
     ExitCode::SUCCESS
 }
 
 /// The windows, or why there are none.
-fn listing(denied: bool) -> Value {
+fn listing(denied: bool, dir: Option<&Path>, apps: &mut AppWindows) -> Value {
     if denied {
         return json!({"code": 3, "error": "Screen Recording isn't granted"});
     }
     let windows: Vec<Value> = [(1, "Notes"), (FLOOD, "Flood"), (STUBBORN, "Stubborn")]
         .into_iter()
-        .map(|(id, title)| {
-            json!({
+        .filter_map(|(id, title)| {
+            let mut window = json!({
                 "id": id, "title": title, "app": "Fake", "bundleId": "com.example.fake",
-                "pid": 4000 + id, "width": 800, "height": 600.4, "scale": 2.0,
+                "pid": owner(dir, id), "width": 800, "height": 600.4, "scale": 2.0,
                 "onScreen": id != STUBBORN,
-            })
+            });
+            apps.list(dir, id, &mut window).then_some(window)
         })
         .collect();
     json!({"windows": windows})
@@ -202,7 +236,7 @@ fn start(id: u32, order: &Value, dir: Option<PathBuf>, told: mpsc::Receiver<Opti
         eprintln!("start needs a window");
         return 2;
     };
-    if window > STUBBORN || (window != 0 && order["pid"] != 4000 + window) {
+    if window > STUBBORN || (window != 0 && order["pid"] != owner(dir.as_deref(), window)) {
         eprintln!("no window {window}");
         return 4;
     }

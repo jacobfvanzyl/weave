@@ -1,5 +1,5 @@
-//! Sessions: what's in each, and their layouts, which the Host keeps without reading them
-//! (ADR 0031, WVE-202, WVE-203).
+//! Sessions and their layouts (ADR 0031, WVE-202, WVE-203). The Host preserves arbitrary
+//! documents, inspecting only membership for blank threads and retained App windows.
 //!
 //! A Session is known by its directory: the deepest worktree a directory is in, or the directory
 //! itself outside a repository, as a terminal's scope is. A client makes one (`sessions/set`,
@@ -9,7 +9,7 @@
 //! layout is set, so it survives the Host's restarts and updates. A Host with nowhere to keep
 //! them, as one inside a client, keeps them in memory.
 //!
-//! Lock order: the Sessions' state before the registry and the terminals' state, which the
+//! Lock order: the Sessions' state before screens, the registry and the terminals' state, which the
 //! closures that give a Session's threads and terminals take. Nothing holding either of those
 //! calls in here.
 
@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use agent_client_protocol::ConnectionTo;
@@ -35,6 +36,7 @@ use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::worktrees::GitLocation;
 
 use crate::journal::now_ms;
+use crate::screens::Screens;
 use crate::thread::lock;
 
 /// Which of the threads and terminals a Session's record names are still there, read from the
@@ -46,6 +48,8 @@ pub(crate) struct Sessions {
     /// Where each Session's file is; none keeps them in memory only.
     dir: Option<PathBuf>,
     state: Mutex<State>,
+    /// A saved change can revoke a window. Loading a layout never starts the helper.
+    screens: Option<Arc<Screens>>,
 }
 
 #[derive(Default)]
@@ -158,11 +162,33 @@ impl Sessions {
         }
         Self {
             dir,
+            screens: None,
             state: Mutex::new(State {
                 records,
                 watchers: BTreeMap::new(),
             }),
         }
+    }
+
+    pub(crate) fn with_screens(mut self, screens: Option<Arc<Screens>>) -> Self {
+        self.screens = screens;
+        self
+    }
+
+    /// Check an App Block and act on its registration in one step with respect to any
+    /// layout change or Session removal. Never hold the lock over a helper round trip.
+    pub(crate) fn with_layout<T>(
+        &self,
+        directory: &Path,
+        check: impl FnOnce(Option<&serde_json::Value>) -> T,
+    ) -> T {
+        let state = lock(&self.state);
+        check(
+            state
+                .records
+                .get(directory)
+                .and_then(|record| record.layout.as_ref()),
+        )
     }
 
     /// The Sessions' directories.
@@ -318,6 +344,9 @@ impl Sessions {
             return Err(Error::internal_error()
                 .data(format!("couldn't keep the Session's layout: {error}")));
         }
+        if let Some(screens) = &self.screens {
+            screens.layout_changed(directory, record.layout.as_ref());
+        }
         let session = record.session(contents, true);
         state.records.insert(directory.to_path_buf(), record);
         tell(
@@ -368,6 +397,9 @@ impl Sessions {
             .collect();
         for path in &ended {
             state.records.remove(path);
+            if let Some(screens) = &self.screens {
+                screens.layout_changed(path, None);
+            }
             if let Some(dir) = &self.dir {
                 remove_file(&file_for(dir, path));
             }

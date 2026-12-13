@@ -7,7 +7,8 @@ as they build `weave-holder`, and give it to the Host as its `ScreenHelper`.
 
 It runs as `serve`, as the real helper does under the Host: one process, each capture on a thread
 of its own, its frames after the capture's id and an END when it's over, and a REPLY to each
-`list` and `permissions` request. On stdin's EOF it tells every capture to stop, waits for them all, and exits 0.
+`list`, `permissions`, `keepWindow` and `releaseWindow` request. On stdin's EOF it tells every
+capture to stop, waits for them all, restores the parked windows and exits 0.
 
 `WEAVE_FAKE_SCREEN_DIR` names a directory it logs to and takes orders from:
 
@@ -16,9 +17,19 @@ of its own, its frames after the capture's id and an END when it's over, and a R
   No permission operation calls the OS. A file `old-helper` silently ignores the request,
   simulating the original prototype. A file `invalid-permissions` sends a malformed reply.
   The Host must issue no listing, capture or prompt in response to either fault.
+  `no-app-windows` omits the optional `appWindows: true` permission reply field.
 - `list` gives windows 1 (`Notes`), 2 (`Flood`) and 3 (`Stubborn`), 800×600 points at 2x; with
   a file `denied` there it replies `{"code": 3}`, as without Screen Recording, and a `start` ends
-  with status 3.
+  with status 3. `bad-list` omits the windows field. `same-app` gives every window owner 4001.
+- `app_windows.rs` keeps assignments without starting captures. The fake logs `keepWindow`
+  and `releaseWindow` with window, pid and binding in `serve.log`, and `restored <window>`
+  for each one still parked at EOF. Releases must match exactly. For a kept window, `list`
+  gives its binding and `start` requires that binding and `virtualDisplay: true`.
+  `<window>.changed` changes the pid and `<window>.close` removes the window from the list.
+  `<window>.nobinding` hides its binding. `<window>.delaykeep` postpones the reply to a move
+  and `<window>.latekeep` postpones the move itself until the file goes away, even if the
+  first release already arrived. `<window>.rejectkeep` refuses the move, `<window>.badkeep`
+  moves it but gives an invalid reply, and `<window>.rejectrelease` refuses the restore.
 - Individual windows require their listed pid (4001 through 4003). A missing or mismatched
   owner ends the capture with status 4. Window 0 requires `virtualDisplay` and both dimensions.
   Its `desktop` event lists the windows managed by `bring` and `restore`, starting empty.

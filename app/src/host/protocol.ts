@@ -6455,6 +6455,10 @@ export interface ScreenWindow {
    */
   pid: number;
   /**
+   * The public id of its live App Block assignment, if any.
+   */
+  binding?: string | null;
+  /**
    * Its size in points.
    */
   width: number;
@@ -6487,6 +6491,41 @@ export interface ScreenPermissionsResponse {
   accessibility: boolean;
 }
 /**
+ * `screens/keepWindow`: on an explicit choice from this client's window list, keep the
+ * window for the saved App Block. This neither opens a stream nor grants control.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "KeepWindowRequest".
+ */
+export interface KeepWindowRequest {
+  /**
+   * The Session that holds the App Block.
+   */
+  directory: string;
+  /**
+   * The positive window id from `screens/list`.
+   */
+  window: number;
+  /**
+   * Its positive owner PID.
+   */
+  pid: number;
+  /**
+   * A random public id shared with the Block, 32 lowercase hexadecimal digits.
+   */
+  binding: string;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "KeepWindowResponse".
+ */
+export interface KeepWindowResponse {
+  /**
+   * True on success. Refusals are RPC errors.
+   */
+  ok: true;
+}
+/**
  * `screens/attach`: a ticket for the window's stream, good once, for
  * [`stream::TICKET_LIFETIME_MS`], to the device that asked. Answered
  * [`crate::errors::UNKNOWN_WINDOW`] for a window the Host's computer doesn't have.
@@ -6503,6 +6542,10 @@ export interface AttachScreenRequest {
    * Required for a window. The owner seen in `screens/list`, checked again on capture.
    */
   pid?: number | null;
+  /**
+   * Required only for a kept App window. Its stream must request `ownDisplay`.
+   */
+  binding?: string | null;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -6543,8 +6586,8 @@ export interface HostSession {
   revision: number;
   /**
    * Its layout, as the last client to set it wrote it; absent before any did, and in
-   * `sessions/list`. The Host never reads it: [`layout::Layout`] is the shape clients agree
-   * on.
+   * `sessions/list`. [`layout::Layout`] is the shape clients agree on. The Host inspects
+   * membership for blank threads and kept App windows only.
    */
   layout?: SessionLayout | null;
   /**
@@ -6620,9 +6663,8 @@ export interface SessionSplit {
   sizes?: number[] | null;
 }
 /**
- * What one place in a tab shows. It points at something on the Session's Host, such as a thread or a
- * terminal, which the Host doesn't read. A client that closes one closes what it shows: a
- * thread, which can be shown again, or a terminal, which ends with its Block (ADR 0031).
+ * What one place in a tab shows. It points at something on the Session's Host.
+ * Closing a Block may close a thread, end a terminal or return a kept window.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "SessionBlock".
@@ -6634,9 +6676,8 @@ export interface SessionBlock {
   id: string;
   /**
    * A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`
-   * (`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,
-   * [`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as
-   * text.
+   * (`props.terminalId`), `weave.screen` or `weave.app` (a kept window with a binding).
+   * A client without the type shows the type and props as text.
    */
   type: string;
   /**
@@ -6759,8 +6800,8 @@ export interface UnwatchSessionsRequest {
 }
 /**
  * `sessions/end`: end the Session `directory` is in, for good. Its open threads close, as
- * `thread/close` closes them, its terminals end, and its layout is forgotten: nothing brings it
- * back. What else is in its directory, which was never the Session's, is left as it is. Its
+ * `thread/close` closes them, its terminals end, any kept windows are released and its layout
+ * is forgotten. What else is in its directory, which was never the Session's, is left as it is. Its
  * directory stays, a worktree too. Refused, with nothing closed, while a thread in it runs a
  * turn or waits on a request, or a terminal in it runs a command (`session_busy`); `no_session`
  * when it has none.
@@ -10166,7 +10207,8 @@ export interface ScreenStreamOpen {
    */
   codecs?: ScreenCodec[];
   /**
-   * Required for window 0. For an individual window this asks for a display of its own, where it keeps
+   * Required for window 0 and every view of a kept App window. For any other
+   * individual window this asks for a display of its own, where it keeps
    * drawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).
    * Like the codec, it's the capture's, chosen by the stream that starts it: a stream that
    * joins a running capture gets what runs, and learns which from [`Message::Display`].
@@ -10429,7 +10471,8 @@ export const HOST_PROTOCOL = {
     "closeFailed": 4012
   },
   "screens": {
-    "blockType": "weave.screen"
+    "blockType": "weave.screen",
+    "appBlockType": "weave.app"
   },
   "errors": {
     "unauthenticated": -32060,
@@ -10485,6 +10528,7 @@ export const HOST_PROTOCOL = {
     "screens": "screens",
     "screensDisplay": "screens_display",
     "screensDesktop": "screens_desktop",
+    "screensAppWindows": "screens_app_windows",
     "screensSurfaces": "screens_surfaces",
     "screensInput": "screens_input",
     "turnIds": "turnIds",
@@ -10592,6 +10636,7 @@ export interface HostRequests {
   "terminals/attach": { params: AttachTerminalRequest; result: AttachTerminalResponse };
   "screens/list": { params: ListScreensRequest; result: ScreensResponse };
   "screens/permissions": { params: ScreenPermissionsRequest; result: ScreenPermissionsResponse };
+  "screens/keepWindow": { params: KeepWindowRequest; result: KeepWindowResponse };
   "screens/attach": { params: AttachScreenRequest; result: AttachScreenResponse };
   "sessions/list": { params: ListSessionsRequest; result: ListSessionsResponse };
   "sessions/get": { params: GetSessionRequest; result: SessionResponse };

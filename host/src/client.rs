@@ -108,12 +108,15 @@ use weave_host_protocol::queue::QueuePause;
 use weave_host_protocol::queue::RemoveQueuedRequest;
 use weave_host_protocol::queue::RemoveQueuedResponse;
 use weave_host_protocol::queue::ResumeQueueRequest;
+use weave_host_protocol::screens::APP_WINDOWS_FEATURE as SCREENS_APP_WINDOWS_FEATURE;
 use weave_host_protocol::screens::AttachScreenRequest;
 use weave_host_protocol::screens::AttachScreenResponse;
 use weave_host_protocol::screens::DESKTOP_FEATURE as SCREENS_DESKTOP_FEATURE;
 use weave_host_protocol::screens::DISPLAY_FEATURE as SCREENS_DISPLAY_FEATURE;
 use weave_host_protocol::screens::FEATURE as SCREENS_FEATURE;
 use weave_host_protocol::screens::INPUT_FEATURE as SCREENS_INPUT_FEATURE;
+use weave_host_protocol::screens::KeepWindowRequest;
+use weave_host_protocol::screens::KeepWindowResponse;
 use weave_host_protocol::screens::ListScreensRequest;
 use weave_host_protocol::screens::SURFACES_FEATURE as SCREENS_SURFACES_FEATURE;
 use weave_host_protocol::screens::ScreenPermissionsRequest;
@@ -248,6 +251,8 @@ use crate::modes;
 use crate::nvim;
 use crate::queue::Queue;
 use crate::repos;
+use crate::screens::Choices;
+use crate::screens::PendingKeep;
 use crate::screens::Screens;
 use crate::service_tools;
 use crate::terminals;
@@ -301,6 +306,8 @@ struct Connection {
     device: Mutex<Option<DeviceInfo>>,
     /// Open threads this client is attached to.
     attached: Mutex<HashSet<ThreadId>>,
+    /// Window identities offered on this connection by the serving helper.
+    screen_choices: Mutex<Choices>,
 }
 
 /// A thread opened for a client, ready to attach it to.
@@ -364,6 +371,7 @@ async fn serve_as(
         hello: Mutex::new(None),
         device: Mutex::new(None),
         attached: Mutex::new(HashSet::new()),
+        screen_choices: Mutex::new(Choices::default()),
     });
     if counted {
         shared.registry().clients += 1;
@@ -423,6 +431,7 @@ async fn handlers(
     let on_attach = Arc::clone(connection);
     let on_watch_terminals = Arc::clone(connection);
     let on_watch_sessions = Arc::clone(connection);
+    let on_keep = Arc::clone(connection);
     let on_any = Arc::clone(connection);
     Builder::new(Host)
         .name("weave-host")
@@ -693,6 +702,30 @@ async fn handlers(
         )
         .on_receive_request(
             answer!(connection, screen_permissions),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: KeepWindowRequest,
+                        responder: Responder<KeepWindowResponse>,
+                        cx: ConnectionTo<HostClient>| {
+                let connection = Arc::clone(&on_keep);
+                let cancellation = responder.cancellation();
+                cx.spawn(async move {
+                    let result = tokio::select! {
+                        biased;
+                        _ = cancellation.cancelled() => Err(Error::request_cancelled()),
+                        result = connection.keep_window(request) => result,
+                    };
+                    match result {
+                        Ok(keep) => keep.finish(
+                            &connection.shared.sessions,
+                            &connection.screen_choices,
+                            responder,
+                        ),
+                        Err(error) => responder.respond_with_error(error),
+                    }
+                })
+            },
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
@@ -1238,6 +1271,7 @@ impl Connection {
                             SCREENS_FEATURE,
                             SCREENS_DISPLAY_FEATURE,
                             SCREENS_DESKTOP_FEATURE,
+                            SCREENS_APP_WINDOWS_FEATURE,
                             SCREENS_INPUT_FEATURE,
                         ]
                         .into_iter()
@@ -1955,8 +1989,22 @@ impl Connection {
     }
 
     async fn list_screens(&self, _request: ListScreensRequest) -> Result<ScreensResponse, Error> {
-        let windows = self.screens()?.list().await?;
+        let windows = self.screens()?.list(&self.screen_choices).await?;
         Ok(ScreensResponse { windows })
+    }
+
+    async fn keep_window(&self, mut request: KeepWindowRequest) -> Result<PendingKeep, Error> {
+        let screens = self.screens()?;
+        let directory = request.directory;
+        let (scope, _) = self.shared.session_scope(&directory).await?;
+        request.directory = scope.clone();
+        let keep = screens
+            .keep(&self.shared.sessions, &self.screen_choices, request)
+            .await?;
+        if self.shared.session_scope(&directory).await?.0 != scope {
+            return Err(errors::no_session(&scope));
+        }
+        Ok(keep)
     }
 
     async fn screen_permissions(
@@ -1980,7 +2028,9 @@ impl Connection {
     ) -> Result<AttachScreenResponse, Error> {
         let screens = self.screens()?;
         let device = lock(&self.device).as_ref().map(|device| device.id.clone());
-        let (ticket, expires_at) = screens.ticket(request.window, request.pid, device).await?;
+        let (ticket, expires_at) = screens
+            .ticket(&self.shared.sessions, request, device)
+            .await?;
         Ok(AttachScreenResponse { ticket, expires_at })
     }
 

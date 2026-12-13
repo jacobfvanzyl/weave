@@ -14,10 +14,10 @@
 //! or terminal elsewhere in its directory isn't its, until a client adds it. A thread that
 //! closes stays its; one that's deleted, and a terminal that ends, leave it.
 //!
-//! A Session's layout is a document the Host stores and versions but never reads: tabs, each a
+//! A Session's layout is a document the Host stores and versions: tabs, each a
 //! tree of `row` and `column` nodes with Blocks at the leaves, and Blocks floating over them,
-//! some of them minimized ([`layout`]). Each write gives it a new revision, the newest write wins, and every client
-//! watching the Session is sent the new revision. Focus, zoom, the tab in front and scroll
+//! some of them minimized ([`layout`]). Each write gives it a new revision. The newest write
+//! wins and every client watching the Session gets it. Focus, zoom, the tab in front and scroll
 //! positions stay on each device, and are never written to it.
 
 use std::path::PathBuf;
@@ -58,8 +58,8 @@ pub struct Session {
     /// Its layout's revision: 0 before any client set one, then one more with every write.
     pub revision: u64,
     /// Its layout, as the last client to set it wrote it; absent before any did, and in
-    /// `sessions/list`. The Host never reads it: [`layout::Layout`] is the shape clients agree
-    /// on.
+    /// `sessions/list`. [`layout::Layout`] is the shape clients agree on. The Host inspects
+    /// membership for blank threads and kept App windows only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(with = "Option<layout::Layout>"))]
     pub layout: Option<serde_json::Value>,
@@ -187,8 +187,8 @@ pub struct UnwatchSessionsRequest {
 }
 
 /// `sessions/end`: end the Session `directory` is in, for good. Its open threads close, as
-/// `thread/close` closes them, its terminals end, and its layout is forgotten: nothing brings it
-/// back. What else is in its directory, which was never the Session's, is left as it is. Its
+/// `thread/close` closes them, its terminals end, any kept windows are released and its layout
+/// is forgotten. What else is in its directory, which was never the Session's, is left as it is. Its
 /// directory stays, a worktree too. Refused, with nothing closed, while a thread in it runs a
 /// turn or waits on a request, or a terminal in it runs a command (`session_busy`); `no_session`
 /// when it has none.
@@ -220,8 +220,8 @@ pub struct SessionEndedNotification {
     pub directory: PathBuf,
 }
 
-/// The layout document clients write to a Session and read back. The Host keeps it as JSON it
-/// doesn't read, so these types are the clients' agreement, not the Host's: a client checks
+/// The layout document clients write to a Session and read back. The Host preserves it as
+/// JSON, including types it doesn't know. A client checks
 /// [`Layout::version`] before it trusts the rest, and new Block types change nothing here.
 pub mod layout {
     use serde::Deserialize;
@@ -287,9 +287,8 @@ pub mod layout {
         pub sizes: Option<Vec<f64>>,
     }
 
-    /// What one place in a tab shows. It points at something on the Session's Host, such as a thread or a
-    /// terminal, which the Host doesn't read. A client that closes one closes what it shows: a
-    /// thread, which can be shown again, or a terminal, which ends with its Block (ADR 0031).
+    /// What one place in a tab shows. It points at something on the Session's Host.
+    /// Closing a Block may close a thread, end a terminal or return a kept window.
     #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
     #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
     #[cfg_attr(feature = "schema", schemars(rename = "SessionBlock"))]
@@ -298,9 +297,8 @@ pub mod layout {
         /// Permanent and opaque, unique in the layout.
         pub id: String,
         /// A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`
-        /// (`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,
-        /// [`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as
-        /// text.
+        /// (`props.terminalId`), `weave.screen` or `weave.app` (a kept window with a binding).
+        /// A client without the type shows the type and props as text.
         #[serde(rename = "type")]
         pub block_type: String,
         /// What the type needs, as it defines.

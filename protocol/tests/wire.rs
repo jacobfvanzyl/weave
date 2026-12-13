@@ -3062,6 +3062,7 @@ fn window() -> weave_host_protocol::screens::Window {
         app: "Simulator".to_owned(),
         bundle_id: Some("com.apple.iphonesimulator".to_owned()),
         pid: 81_734,
+        binding: None,
         width: 456,
         height: 972,
         scale: 2.0,
@@ -3073,6 +3074,8 @@ fn window() -> weave_host_protocol::screens::Window {
 fn screens() {
     use weave_host_protocol::screens::AttachScreenRequest;
     use weave_host_protocol::screens::AttachScreenResponse;
+    use weave_host_protocol::screens::KeepWindowRequest;
+    use weave_host_protocol::screens::KeepWindowResponse;
     use weave_host_protocol::screens::ListScreensRequest;
     use weave_host_protocol::screens::ScreenPermissionsRequest;
     use weave_host_protocol::screens::ScreenPermissionsResponse;
@@ -3093,6 +3096,7 @@ fn screens() {
                         app: "Finder".to_owned(),
                         bundle_id: None,
                         pid: 612,
+                        binding: None,
                         width: 920,
                         height: 436,
                         scale: 1.0,
@@ -3105,12 +3109,32 @@ fn screens() {
     insta::assert_json_snapshot!(
         "attach_screen",
         json!({
-            "request": message(&AttachScreenRequest { window: 4127, pid: Some(81_734) }),
-            "desktop": message(&AttachScreenRequest { window: 0, pid: None }),
+            "request": message(&AttachScreenRequest { window: 4127, pid: Some(81_734), binding: None }),
+            "desktop": message(&AttachScreenRequest { window: 0, pid: None, binding: None }),
             "response": round_trip(&AttachScreenResponse {
                 ticket: "k2Vx".to_owned(),
                 expires_at: 1_760_180_030_000,
             }),
+        })
+    );
+    let binding = "0123456789abcdef0123456789abcdef".to_owned();
+    insta::assert_json_snapshot!(
+        "screen_app_window",
+        json!({
+            "keep": message(&KeepWindowRequest {
+                directory: PathBuf::from("/work/project"),
+                window: 4127, pid: 81_734, binding: binding.clone(),
+            }),
+            "response": round_trip(&KeepWindowResponse { ok: true }),
+            "listed": round_trip(&ScreensResponse {
+                windows: vec![weave_host_protocol::screens::Window {
+                    binding: Some(binding.clone()), ..window()
+                }],
+            }),
+            "attach": message(&AttachScreenRequest {
+                window: 4127, pid: Some(81_734), binding: Some(binding),
+            }),
+            "permission": round_trip(&weave_host_protocol::errors::screen_permission("accessibility")),
         })
     );
     insta::assert_json_snapshot!(

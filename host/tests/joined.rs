@@ -368,6 +368,7 @@ async fn the_dispatcher_may_only_start_and_follow_threads() {
         "terminals/write",
         "turn/start",
         "screens/attach",
+        "screens/keepWindow",
         "screens/list",
         "screens/permissions",
         "worktrees/bases",

@@ -914,7 +914,18 @@ enum ScreenGot {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_screens_stream_goes_through_the_dispatcher() {
+    screen_stream(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_can_keep_and_view_an_app_window_and_leave_it_parked_on_its_host() {
+    screen_stream(true).await;
+}
+
+async fn screen_stream(retained: bool) {
+    use weave_host_protocol::screens::APP_WINDOWS_FEATURE;
     use weave_host_protocol::screens::AttachScreenRequest;
+    use weave_host_protocol::screens::KeepWindowRequest;
     use weave_host_protocol::screens::ListScreensRequest;
     use weave_host_protocol::screens::ScreenPermissionsRequest;
     use weave_host_protocol::screens::ScreenSize;
@@ -922,6 +933,8 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
     use weave_host_protocol::screens::stream::ClientMessage;
     use weave_host_protocol::screens::stream::KEYFRAME;
     use weave_host_protocol::screens::stream::Open;
+    use weave_host_protocol::sessions::EndSessionRequest;
+    use weave_host_protocol::sessions::SetSessionRequest;
 
     let orders = tempfile::tempdir().expect("tempdir");
     let helper = weave_host::screens::ScreenHelper::new(fake_screen())
@@ -961,10 +974,48 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
         .expect("screens/list")
         .windows;
     assert_eq!(windows.len(), 3);
+    let directory = orders.path().to_owned();
+    let binding = retained.then(|| "9876543210abcdef9876543210abcdef".to_owned());
+    if let Some(binding) = &binding {
+        assert!(
+            connection
+                .hello()
+                .features
+                .iter()
+                .any(|f| f == APP_WINDOWS_FEATURE)
+        );
+        assert!(windows[0].binding.is_none());
+        connection
+            .send(SetSessionRequest {
+                directory: directory.clone(),
+                if_revision: None,
+                layout: serde_json::json!({"version":2,"tabs":[{"id":"tab","root":{
+                    "kind":"block","type":"weave.app","id":"chosen","props":{
+                        "window":1,"pid":4001,"binding":binding,"title":"Notes","app":"Fake"
+                    }
+                }}]}),
+            })
+            .await
+            .expect("save the App Block on the Host");
+        assert!(
+            connection
+                .send(KeepWindowRequest {
+                    directory: directory.clone(),
+                    window: 1,
+                    pid: 4001,
+                    binding: binding.clone(),
+                })
+                .await
+                .expect("screens/keepWindow")
+                .ok
+        );
+        assert!(!orders.path().join("1.log").exists());
+    }
     let ticket = connection
         .send(AttachScreenRequest {
             window: 1,
             pid: Some(4001),
+            binding: binding.clone(),
         })
         .await
         .expect("screens/attach")
@@ -976,7 +1027,7 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
             height: 600,
         },
         codecs: Vec::new(),
-        own_display: false,
+        own_display: retained,
         scale: None,
         // Even if requested, local service names must never reach a carried stream.
         surfaces: true,
@@ -989,6 +1040,7 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
         .send(AttachScreenRequest {
             window: 1,
             pid: Some(4001),
+            binding: binding.clone(),
         })
         .await
         .expect("a local client's ticket")
@@ -1038,6 +1090,7 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
         panic!("opened first");
     };
     assert_eq!(opened["window"]["id"], 1);
+    assert_eq!(opened["window"]["binding"].as_str(), binding.as_deref());
     let flags = loop {
         match screen_next(&mut socket).await {
             ScreenGot::Frame(flags) => break flags,
@@ -1080,6 +1133,24 @@ async fn a_screens_stream_goes_through_the_dispatcher() {
     })
     .await
     .expect("the capture stopped in time");
+    if let Some(binding) = binding {
+        let windows = connection
+            .send(ListScreensRequest {})
+            .await
+            .expect("still parked")
+            .windows;
+        assert_eq!(windows[0].binding.as_ref(), Some(&binding));
+        connection
+            .send(EndSessionRequest { directory })
+            .await
+            .expect("end the Session");
+        let windows = connection
+            .send(ListScreensRequest {})
+            .await
+            .expect("restored")
+            .windows;
+        assert!(windows[0].binding.is_none());
+    }
     connection.shutdown().await;
     hub.stop().await;
 }

@@ -31,6 +31,7 @@ use weave_remote::websocket::RemoteConfig;
 use super::JoinError;
 use super::Screens;
 use super::capture::Capture;
+use super::capture::First;
 use super::capture::Fit;
 use super::capture::Out;
 use super::capture::Outbox;
@@ -78,13 +79,14 @@ pub(crate) async fn serve<T: Transport>(
                 return;
             }
         };
-    let mut window = match screens.tickets.take(&open.ticket, carried.as_deref()) {
-        Ok(window) => window,
+    let mut ticket = match screens.tickets.take(&open.ticket, carried.as_deref()) {
+        Ok(ticket) => ticket,
         Err(why) => {
             close(&mut socket, CLOSE_TICKET, why).await;
             return;
         }
     };
+    let window = &mut ticket.window;
     let stream = shared.next_client.fetch_add(1, Ordering::Relaxed);
     // A stream for input alone takes the size the window is captured at, so it resizes nothing.
     let fit = match open.input_only.then(|| screens.running_fit(window.id)) {
@@ -101,29 +103,32 @@ pub(crate) async fn serve<T: Transport>(
     let surfaces = open.surfaces && carried.is_none();
     let joined = match screens
         .join(
-            &window,
+            &shared.sessions,
+            &ticket,
             &open.codecs,
             open.own_display,
-            stream,
-            fit,
-            surfaces,
+            First {
+                stream,
+                fit,
+                surfaces,
+            },
         )
         .await
     {
         Ok(joined) => joined,
         Err(JoinError::Stopping) => {
-            // The last viewer is still returning windows. The client backs off
-            // and obtains a fresh ticket, leaving the single desktop reserved.
+            // The last view is still parking or returning windows. The client
+            // backs off and obtains a fresh ticket after END.
             close(
                 &mut socket,
                 u16::from(CloseCode::Again),
-                "The Mac is returning windows.",
+                "The Mac is finishing the previous view.",
             )
             .await;
             return;
         }
         Err(JoinError::Failed(message)) => {
-            tracing::info!(window = window.id, %message, "a screen stream couldn't join");
+            tracing::info!(window = ticket.window.id, %message, "a screen stream couldn't join");
             let text = serde_json::to_string(&Message::Error { message }).unwrap_or_default();
             if send_frame(&mut socket, Frame::text(text)).await.is_some() {
                 close(&mut socket, CLOSE_FAILED, "").await;

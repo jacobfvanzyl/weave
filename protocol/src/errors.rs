@@ -70,8 +70,8 @@ pub const CREDENTIALS_LOCKED: i32 = -32086;
 /// The agent's process exited, or closed its connection, before it answered `initialize`,
 /// `session/new`, `session/load` or `session/resume`; [`AgentDidNotStart`] is its data.
 pub const AGENT_DID_NOT_START: i32 = -32087;
-/// The Host's computer hasn't let its screen helper record the screen; `data.permission` names
-/// the permission to grant (`screenRecording`), so a client can tell the person where.
+/// The Host's screen helper needs a permission. `data.permission` names
+/// `screenRecording` or `accessibility`, so a client can tell the person where to grant it.
 pub const SCREEN_PERMISSION: i32 = -32088;
 /// The Host has no screens, as off macOS or without `weave-screen` installed beside it, or its
 /// screen helper failed; the message says why.
@@ -348,15 +348,18 @@ pub fn describe_agent_did_not_start(error: &Error) -> Option<String> {
     Some(format!("{}\n\n{}", error.message, earlier.join("\n")))
 }
 
-/// The Host may not record the screen, which macOS asks of it and not of the helper it runs: the
-/// person grants `permission` (now only `screenRecording`) to `weave` in System Settings.
+/// The Mac hasn't granted the Host access to record the screen or move a window.
 pub fn screen_permission(permission: &str) -> Error {
-    Error::new(
-        SCREEN_PERMISSION,
-        "the Host's computer doesn't let weave record its screen: allow weave in System \
-         Settings, Privacy & Security, Screen & System Audio Recording",
-    )
-    .data(serde_json::json!({"permission": permission}))
+    let message = match permission {
+        "accessibility" => {
+            "To move this window, allow weave in System Settings, Privacy & Security, Accessibility on the Host's Mac."
+        }
+        _ => {
+            "the Host's computer doesn't let weave record its screen: allow weave in System \
+              Settings, Privacy & Security, Screen & System Audio Recording"
+        }
+    };
+    Error::new(SCREEN_PERMISSION, message).data(serde_json::json!({"permission": permission}))
 }
 
 pub fn screens_unavailable(why: impl Into<String>) -> Error {

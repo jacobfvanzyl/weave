@@ -1713,7 +1713,8 @@ A Session is one directory on the Host's computer, the threads and terminals a c
 it, and the layout clients show them in: tabs of Blocks, docked side by side or floating, each
 of which points at a thread, a terminal or something else on this Host. The Host keeps the
 layout so that every device shows the same one, as Herdr's core keeps its spaces' layout. It
-stores and versions the layout but never reads it.
+stores and versions the layout. The Host checks membership for blank thread expiry and
+to confirm or revoke an [App window](#screens) assignment.
 
 **Identity.** A Session is known by its directory, which is a terminal's scope: the deepest
 worktree a directory is in, or the directory itself outside a repository, with symlinks
@@ -1827,8 +1828,9 @@ while a thread of its runs a turn or waits on a request, or a terminal of its ru
 
 ### The layout
 
-The layout is the clients' document, not the Host's: the Host keeps it as JSON it doesn't read,
-so new Block types never change the protocol. Its shape is in `weave-host-protocol`
+The clients own the layout. The Host stores it as JSON. For retained windows it checks
+Block positions, ids and `weave.app` props. It leaves other props opaque and accepts
+unfamiliar Block types. The layout's shape is in `weave-host-protocol`
 (`sessions::layout`), with golden fixtures and in the JSON Schema the app's types come from, so
 every client agrees on it. A client checks `version` (2 now, `layoutVersion`) before it trusts
 the rest. A Block in a tab is docked in the tab's tree, alone in its place, or floats over it,
@@ -1853,7 +1855,7 @@ type SessionNode =
   | ({ kind: "block" } & SessionBlock);
 type SessionBlock = {
   id: string;                    // unique in the layout
-  type: string;                  // reverse-DNS: weave.thread {threadId}, weave.terminal {terminalId}, weave.screen {window, pid?, title, app, ownDisplay?}, …
+  type: string;                  // e.g. weave.thread, weave.terminal, weave.screen, weave.app
   props?: Record<string, unknown>;
 };
 ```
@@ -2120,13 +2122,15 @@ otherwise close its terminals along with its threads.
 ## Screens
 
 A `weave.screen` Block shows a single window or a dedicated Virtual Desktop on the Host's
-Mac (WVE-236, WVE-276, ADR 0040). With `weave-screen` installed beside it the Host advertises
+Mac (WVE-236, WVE-276, ADR 0040). A `weave.app` Block keeps a chosen window on that Mac
+for its Session between views. With `weave-screen` installed beside it the Host advertises
 `screens`. An explicit `WEAVE_SCREEN_HELPER` selects the helper for development. Tests use
 `weave-fake-screen` with a fixture directory and synthetic windows.
 
 The optional features are `screens_display` for moving a window to a display of its own,
-`screens_surfaces` for video surfaces on a local connection, `screens_input` for explicit control, and
-`screens_desktop` for the shared Virtual Desktop and permission checks. The Dispatcher
+`screens_surfaces` for video surfaces on a local connection, `screens_input` for explicit control,
+`screens_desktop` for the shared Virtual Desktop and permission checks, and
+`screens_app_windows` for keeping individual windows. The Dispatcher
 advertises `carry_screens` when it supports carrying screen streams. A paired client needs
 that feature and the corresponding Host feature.
 
@@ -2137,6 +2141,7 @@ type ScreenWindow = {
   app: string;           // its app's name
   bundleId?: string;
   pid: number;
+  binding?: string;      // public id of a kept window, absent on ordinary windows
   width: number;         // in points
   height: number;
   scale: number;         // pixels per point on its display
@@ -2156,7 +2161,7 @@ Security, Screen & System Audio Recording. A Host without screens answers `scree
 Reads the two macOS permission states. By default this check never prompts. A request with
 `allowPrompt: true` is accepted only from `weave-cli` on the Host's owner-checked Unix socket.
 An app, an in-process connection and a carried connection get `forbidden` for such a request.
-The listing, attachment and stream operations never request a system prompt.
+Listing, keeping, attaching and opening a stream never request a system prompt.
 
 Before listing windows, giving a ticket, opening a stream or requesting a prompt, the Host
 checks permissions without prompting on that same helper process. A helper that fails to
@@ -2165,13 +2170,48 @@ The Host reports `screens_unavailable` with instructions to update the helper an
 the Host. This check protects Macs with an early helper that could prompt during a listing.
 An explicit check still returns both flags when either permission is denied.
 
-**`screens/attach`** `{window, pid?}` → `{ticket, expiresAt}`
+**`screens/keepWindow`** `{directory, window, pid, binding}` → `{ok: true}`
+
+Only the person's explicit selection from `screens/list` on this connection can keep a
+window. A local client or paired device may ask. Services and agent tools cannot. Choose a
+positive u32 window id and positive i32 owner PID. Generate a fresh public binding of 32
+lowercase hexadecimal digits. First save a single Block of type `weave.app` in that Session
+with `props: {window, pid, binding, title, app, bundleId?}` from that selection. Wait for
+`sessions/set` to succeed, then send `screens/keepWindow` with the Session directory and
+the three matching identity fields. Never issue this request on layout replay or reconnect.
+
+The Host checks the resolved Session, the unique saved Block and its id, the same helper's
+current listing, Screen Recording and Accessibility before and after the move. A missing
+Session gives `no_session`, an invalid reference gives invalid params, and a stale window
+or owner gives `unknown_window`. The Host refuses conflicting assignments. Repeating the
+same live choice is idempotent. Two windows of the same app can belong to different Sessions.
+A Virtual Desktop cannot take a kept window, and a keep cannot take a desktop's managed
+window or an ordinary capture already in use.
+
+An accepted keep moves just that window to its own virtual display. It grants no control
+and starts no capture. The saved reference persists across Host restarts but the assignment
+lives only as long as the same window and helper. A saved Block alone never moves or opens
+anything. The person must choose again after the assignment is lost.
+
+Moving the same Block between tabs, floating, minimizing, renaming and hiding it preserve
+the assignment. A successful layout write that removes, replaces, duplicates or retargets
+that Block revokes the assignment. Ending the Session or removing its worktree does too.
+The Host drops control, closes the views and asks the same helper to return the window.
+There is no client release request. Revocation also cancels a pending move. A cancelled
+or failed keep returns any window it moved, including a late success. The Host reserves
+the window until cleanup completes or the helper dies.
+
+**`screens/attach`** `{window, pid?, binding?}` → `{ticket, expiresAt}`
 
 For an individual window the client supplies both its id and the positive owner PID from
 `screens/list`. A missing window or mismatched owner gives `unknown_window`. The helper checks
 the identity again as it begins capture. Window 0 names the Virtual Desktop and needs no PID.
 A missing Screen Recording grant prevents viewing. Accessibility is additionally required to
-move a window or control it.
+move a window or control it. A kept window requires both permissions and the exact binding
+shown in the listing. No other target, including window 0, accepts a binding. A binding is
+public and grants no authority by itself. The Host checks it against the current helper,
+live assignment, owner and saved Block at ticket issue and again at stream open, including
+when joining a running capture. Tickets cannot cross assignment or helper changes.
 
 A ticket opens one stream within 30 seconds. The Host consumes it at the first attempt.
 A device ticket works only over a connection the Dispatcher carries for that same device.
@@ -2196,8 +2236,8 @@ Each window streams over a WebSocket of its own, with subprotocol `weave-screen`
    frames (below); a Host without `screens_surfaces` ignores it. `inputOnly: true` opens the
    stream to send [input](#input) to a window that may be shown elsewhere: its `size` sets the
    capture's only when it starts one, so a Block that shows the window keeps its size.
-   A Virtual Desktop requires `ownDisplay: true`, including for a viewer joining a capture.
-   If the previous desktop is still restoring its windows, the Host closes with WebSocket
+   A Virtual Desktop and a kept window require `ownDisplay: true`, even to join a capture.
+   If its previous capture is still stopping, the Host closes with WebSocket
    code 1013 (Try Again Later), without an error frame. Back off and request a fresh ticket.
 2. The Host answers `{"window": ScreenWindow, "codec": "hevc" | "h264"}`. A window is captured
    once for all its streams, in the codec the stream that started the capture chose; a client
@@ -2281,10 +2321,15 @@ type ScreenDisplay =
   | { virtual: false; reason: string };  // captured where it is: why, a sentence for the person
 ```
 
-The first stream chooses the presentation. For an individual window, `virtual: false` means
+The first stream chooses the presentation of an ordinary window. For it, `virtual: false` means
 capture continues in place. The reason tells the viewer whether the helper could not move the
 window or another viewer already opened it in place. A second viewer cannot move the first
-viewer's window. The helper puts a moved window back when capture stops.
+viewer's window. The helper puts an ordinary moved window back when capture stops.
+
+Every view of a kept window uses its existing display. A missing, zero or changed display id
+or a fallback in place fails the view before it can use that display's pictures or surfaces.
+When the last viewer leaves, the helper parks the window on its display with no stream,
+capture, encoder, input or control. A later view starts a fresh capture with no control grant.
 
 **Virtual Desktop.** All viewers of window 0 on a Host share one dedicated display. It starts
 empty. Only a desktop stream accepts these requests.
@@ -2399,11 +2444,11 @@ How the Host captures:
 * One helper process, `weave-screen serve`, lists the windows and runs every capture. The Host
   starts it on first need and keeps it: macOS interrupts every ScreenCaptureKit stream of a
   program's file when any process of that file exits, so a process per window, or a short one to
-  list, would cut the others' pictures. At rest it uses no CPU.
-* The first stream starts a capture and the last stream leaving stops it. An individual window's
+  list, would cut the others' pictures. Parked windows need no video work.
+* The first stream starts a capture and the last stream leaving stops it. An ordinary window's
   capture has 2 seconds to end, or 5 on a display of its own, before the Host forgets it.
-  A dedicated Virtual Desktop stays reserved until its helper finishes restoring the managed
-  windows and sends END, or the helper process exits. This prevents overlapping desktops.
+  A dedicated Virtual Desktop or a kept window stays reserved until its helper sends END
+  or the process exits. This prevents two captures sharing a display during teardown.
 * The size follows the stream that last opened or resized; when it leaves, the one that acted
   before it. The helper is told only when the size changes, or, with a display of the window's
   own, the scale.
@@ -2430,10 +2475,17 @@ and local service capabilities.
   stdout, each a big-endian u32 id, a kind byte, a big-endian u32 length and the payload. A
   request's id is the request's; every other frame's is the capture's.
 * `{"type":"permissions","request":number,"allowPrompt"?:boolean}` returns a `0x05` REPLY
-  with `screenRecording` and `accessibility` booleans.
+  with `screenRecording` and `accessibility` booleans. Only helpers that also report
+  `appWindows: true` can receive App window commands. An older helper still serves ordinary
+  views and the Host reports `screens_unavailable` for a keep without probing new commands.
 * `{"type": "list", "request"}` is answered with a `0x05` REPLY: `{"windows": ScreenWindow[]}`, or
   `{"code", "error"}`, code 3 without Screen Recording.
-* `{"type": "start", "capture", "window", "pid"?, "width", "height", "codec": "hevc" | "h264",
+* `{"type":"keepWindow"|"releaseWindow","request","window","pid","binding"}` returns a
+  `0x05` REPLY of `{"ok":true}` or `{"code":number,"error":string}` with a nonzero code.
+  A release applies to that exact assignment only. No Session path or app launch command
+  reaches the helper. A kept window's `list` entry and `start` both carry the binding.
+  Its `start` requires `virtualDisplay: true`. Its `stop` parks the window.
+* `{"type": "start", "capture", "window", "pid"?, "binding"?, "width", "height", "codec": "hevc" | "h264",
   "surfaces", "encode", "virtualDisplay"?, "scale"?}` starts a capture. Its frames: `0x01` FORMAT
   (the `format` above, as JSON), `0x02` FRAME (the flags, timestamp and access unit, which the Host
   passes on behind its own kind byte), `0x03` EVENT (JSON: `{"type": "window", "title", "width",
@@ -2461,8 +2513,8 @@ and local service capabilities.
   treated as zero. The Host ignores input status for any earlier resize. The helper can
   combine consecutive resizes and report readiness for the latest one. This number stays
   between the Host and its helper.
-* Stdin closing stops every capture, which put back any window they moved, then the helper
-  exits 0.
+* Stdin closing stops every capture and restores moved and parked windows, including
+  pending moves. The helper then exits 0.
 * Capture status codes are 0 for completion, 1 for failure, 2 for invalid options, 3 for
   missing Screen Recording permission and 4 for a missing window.
 
@@ -2576,9 +2628,9 @@ returns the agent's error unchanged.
 | -32084 | `revision_conflict` | `sessions/set`'s `ifRevision` isn't the Session's revision; `data: {revision}` |
 | -32085 | `session_busy` | a thread in the Session runs a turn or waits on a request, or a terminal in it runs a command; `data: {threads, terminals}` |
 | -32087 | `agent_did_not_start` | the agent's process exited, or closed its connection, before it answered `initialize`, `session/new`, `session/load` or `session/resume`, so `thread/create`, reopening a thread or a headless run failed. The message reads like "claude exited before starting (exit 127): …", ending with its last line of stderr; `data: {agentId, status?, stderr, error?}`, `status` such as `exit 127` or `signal 9`, `stderr` its last 20 lines or 4 KB, `error` why its process couldn't be started at all. Never journaled (WVE-245) |
-| -32088 | `screen_permission` | the Host's computer doesn't let its screen helper record the screen; `data: {permission: "screenRecording"}` names what to grant (see [Screens](#screens)) |
+| -32088 | `screen_permission` | the helper needs a permission. `data.permission` names `screenRecording` or `accessibility` (see [Screens](#screens)) |
 | -32089 | `screens_unavailable` | the Host has no screens (off macOS, or no `weave-screen` beside it), or its helper failed; the message says why |
-| -32090 | `unknown_window` | the Host's computer has no window by that id |
+| -32090 | `unknown_window` | a window, its owner or its assignment no longer matches |
 
 ## Versioning
 

@@ -133,35 +133,41 @@ impl Serving {
         tokio::time::timeout(limit, gone).await.is_ok()
     }
 
-    /// Sends `request` with an id, and waits for its reply; None if the helper died first.
-    pub(super) async fn request(&self, mut request: Value) -> Option<Vec<u8>> {
+    /// Queue the line now, so a concurrent release can never overtake a keep. Waiting for
+    /// the reply doesn't borrow the helper and can pass to the task that cleans up a race.
+    pub(super) fn request(
+        &self,
+        mut request: Value,
+    ) -> impl Future<Output = Option<Vec<u8>>> + use<> {
         let id = self.id();
         let (reply, replied) = oneshot::channel();
         {
             let mut state = lock(&self.inner.state);
-            if state.dead {
-                return None;
+            if !state.dead {
+                state.requests.insert(id, reply);
+                request["request"] = Value::from(id);
+                self.send(&request);
             }
-            state.requests.insert(id, reply);
         }
         // Forgotten however the wait ends, given up on too.
-        let _waiting = Waiting {
-            inner: &self.inner,
+        let waiting = Waiting {
+            inner: Arc::clone(&self.inner),
             id,
         };
-        request["request"] = Value::from(id);
-        self.send(&request);
-        replied.await.ok()
+        async move {
+            let _waiting = waiting;
+            replied.await.ok()
+        }
     }
 }
 
 /// A request waiting for its reply, forgotten when the wait ends.
-struct Waiting<'a> {
-    inner: &'a Inner,
+struct Waiting {
+    inner: Arc<Inner>,
     id: u32,
 }
 
-impl Drop for Waiting<'_> {
+impl Drop for Waiting {
     fn drop(&mut self) {
         lock(&self.inner.state).requests.remove(&self.id);
     }

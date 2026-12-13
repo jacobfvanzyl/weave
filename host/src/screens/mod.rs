@@ -23,20 +23,25 @@
 //!   REPLY, JSON.
 //! - Stdin is JSON lines. `{"type": "list", request}` is answered with `{"windows": [Window]}`,
 //!   the protocol's [`Window`] with sizes in points, or `{code, error}`. A `permissions` request
-//!   takes `allowPrompt` and reports `screenRecording` and `accessibility`. Only an explicit request
-//!   from the local socket CLI can enable prompting. `{"type": "start", capture, window, pid?,
+//!   takes `allowPrompt` and reports `screenRecording`, `accessibility` and optionally `appWindows`.
+//!   Only an explicit request from the local socket CLI can enable prompting.
+//! - With `appWindows: true`, `keepWindow` and `releaseWindow` take `request, window, pid, binding`
+//!   and answer `{ok:true}` or `{code,error}`. The same public binding accompanies a retained
+//!   window in `list` and in `start`, which requires `virtualDisplay`. See [`app_windows`].
+//! - `{"type": "start", capture, window, pid?, binding?,
 //!   width, height, codec, surfaces, encode, virtualDisplay, scale}` starts a
 //!   capture; then, each with `capture`: `{"type": "keyframe"}`, `{"type": "resize", width,
 //!   height[, scale]}`, `{"type": "encode", "on"}`, `{"type": "stop"}` and input.
 //! - `surfaces` checks in a Mach service for the weave app on this computer to take each
 //!   frame's surface from, and says which in a `surfaces` EVENT (`{service}`, or `{error}`) before
 //!   its first FORMAT; `"encode": false` starts without encoding, until `encode` turns it on.
-//! - `virtualDisplay` (both sides given) moves the window onto a display of its own sized for
+//! - `virtualDisplay` (both sides given) moves an ordinary window onto a display of its own sized for
 //!   the box, at `scale` (1 to 4), and puts it back when the capture stops, which takes it up to
 //!   about a second. Its `display` EVENT, `{"virtual": true, id, width, height, scale,
 //!   windowWidth, windowHeight, fitted}` or `{"virtual": false, reason}`, says where the window
-//!   is, at the start and after each resize; the second form isn't a failure, and the capture
-//!   goes on with the window where it is.
+//!   is, at the start and after each resize. Only an ordinary window may continue in place.
+//!   A kept window uses its existing display and parks there when capture stops. Missing or
+//!   changing display identity fails the view.
 //! - Window 0 requires a dedicated virtual display. Its nonzero identity must stay fixed. Never
 //!   fall back to capturing another display. Each viewer can ask to `bring` a window by id
 //!   and pid, `returnWindow` by the same pair, `tile`, `cascade` or `restore` the managed
@@ -54,16 +59,19 @@
 //!   on a change whether input reaches the window. The stream must focus explicitly. Blur the
 //!   helper on loss of availability, a transfer to another stream or the viewer disconnecting.
 
+mod app_windows;
 pub(crate) mod capture;
 pub(crate) mod input;
 pub(crate) mod serving;
 pub(crate) mod stream;
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::Weak;
 use std::time::Duration;
 
 use agent_client_protocol::Error;
@@ -71,16 +79,21 @@ use serde::Deserialize;
 use serde_json::json;
 use weave_host_protocol::Timestamp;
 use weave_host_protocol::errors;
+use weave_host_protocol::screens::AttachScreenRequest;
 use weave_host_protocol::screens::ScreenPermissionsResponse;
 use weave_host_protocol::screens::Window;
 use weave_host_protocol::screens::stream::Codec;
 use weave_host_protocol::screens::stream::TICKET_LIFETIME_MS;
 
+pub(crate) use self::app_windows::Choices;
+pub(crate) use self::app_windows::PendingKeep;
 use self::capture::Capture;
+use self::capture::First;
 use self::capture::Fit;
 use self::capture::Outbox;
 use self::serving::Inner;
 use self::serving::Serving;
+use crate::sessions::Sessions;
 use crate::thread::lock;
 use crate::tickets::Tickets;
 
@@ -167,13 +180,41 @@ impl ScreenHelper {
 /// The Host's screens: its helper, the tickets for their streams, and the captures running.
 pub(crate) struct Screens {
     helper: ScreenHelper,
-    /// The serving helper, once something has needed it. Kept for good: at rest it does nothing,
-    /// and an exit of the helper is the one thing that interrupts other streams of its file.
-    serving: Mutex<Option<Arc<Serving>>>,
-    pub(crate) tickets: Tickets<Window>,
-    /// One capture per window, while a stream shows it. Taken before a capture's own state and
-    /// before the serving helper.
-    captures: Mutex<HashMap<u32, Arc<Capture>>>,
+    /// Keep one helper for the lifetime of its assignments and streams. A helper
+    /// exit interrupts every other stream of the same executable on the Mac.
+    serving: Mutex<Server>,
+    pub(crate) tickets: Tickets<ScreenTicket>,
+    /// Sessions first, then the windows, then any one capture and its helper.
+    windows: Mutex<Windows>,
+}
+
+#[derive(Default)]
+struct Server {
+    process: Option<Arc<Serving>>,
+    stopping: bool,
+}
+
+#[derive(Default)]
+struct Windows {
+    captures: HashMap<u32, Arc<Capture>>,
+    apps: HashMap<u32, app_windows::Registration>,
+    /// Invalidate even an ordinary ticket already being opened across a keep and release.
+    tickets: HashMap<u32, Weak<()>>,
+}
+
+pub(crate) struct ScreenTicket {
+    window: Window,
+    helper: Weak<Serving>,
+    validity: Arc<()>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Permissions {
+    #[serde(flatten)]
+    status: ScreenPermissionsResponse,
+    #[serde(default)]
+    app_windows: bool,
 }
 
 /// Only a capture returning windows to their displays can be joined by retrying.
@@ -193,8 +234,7 @@ pub(crate) struct Joined {
 /// The helper's listing, or why there's none.
 #[derive(Deserialize)]
 struct Listing {
-    #[serde(default)]
-    windows: Vec<Listed>,
+    windows: Option<Vec<Listed>>,
     code: Option<i32>,
     error: Option<String>,
 }
@@ -204,6 +244,7 @@ struct Listing {
 #[serde(rename_all = "camelCase")]
 struct Listed {
     id: u32,
+    binding: Option<String>,
     #[serde(default)]
     title: String,
     #[serde(default)]
@@ -230,6 +271,7 @@ impl From<Listed> for Window {
     fn from(listed: Listed) -> Self {
         Self {
             id: listed.id,
+            binding: listed.binding,
             title: listed.title,
             app: listed.app,
             bundle_id: listed.bundle_id,
@@ -256,16 +298,19 @@ impl Screens {
     pub(crate) fn new(helper: ScreenHelper) -> Arc<Self> {
         Arc::new(Self {
             helper,
-            serving: Mutex::new(None),
+            serving: Mutex::new(Server::default()),
             tickets: Tickets::new(TICKET_LIFETIME_MS),
-            captures: Mutex::new(HashMap::new()),
+            windows: Mutex::new(Windows::default()),
         })
     }
 
     /// The serving helper, started if none runs; why not, if it can't be.
     fn serving(self: &Arc<Self>) -> Result<Arc<Serving>, String> {
         let mut slot = lock(&self.serving);
-        if let Some(serving) = slot.as_ref() {
+        if slot.stopping {
+            return Err("The Host is shutting down.".to_owned());
+        }
+        if let Some(serving) = slot.process.as_ref() {
             if serving.dead() {
                 // Its captures are being ended; another starts once it has been waited for.
                 return Err("weave-screen stopped; try again in a moment".to_owned());
@@ -276,7 +321,7 @@ impl Screens {
             Serving::start(&self.helper, Arc::downgrade(self))
                 .map_err(|error| format!("weave-screen couldn't be started: {error}"))?,
         );
-        *slot = Some(Arc::clone(&serving));
+        slot.process = Some(Arc::clone(&serving));
         Ok(serving)
     }
 
@@ -284,7 +329,11 @@ impl Screens {
     /// display of its own and takes those displays away, which a helper that is killed leaves
     /// to macOS and to the next one's repair.
     pub(crate) async fn shutdown(&self) {
-        let serving = lock(&self.serving).clone();
+        let serving = {
+            let mut slot = lock(&self.serving);
+            slot.stopping = true;
+            slot.process.clone()
+        };
         if let Some(serving) = serving
             && !serving.dead()
             && !serving.close(SHUTDOWN_WAIT).await
@@ -297,17 +346,26 @@ impl Screens {
     fn serving_ended(&self, inner: &Arc<Inner>) {
         let mut slot = lock(&self.serving);
         if slot
+            .process
             .as_ref()
             .is_some_and(|serving| Arc::ptr_eq(&serving.inner, inner))
         {
-            *slot = None;
+            // Detach the dead helper's captures before a new process can serve
+            // even the same pid and window number. Their streams still hear END.
+            *lock(&self.windows) = Windows::default();
+            slot.process = None;
         }
     }
 
     /// The windows on the Host's computer, front to back, as the helper lists them.
-    pub(crate) async fn list(self: &Arc<Self>) -> Result<Vec<Window>, Error> {
-        let serving = self.preflight().await?;
-        Self::windows(&serving).await
+    pub(crate) async fn list(
+        self: &Arc<Self>,
+        choices: &Mutex<Choices>,
+    ) -> Result<Vec<Window>, Error> {
+        let serving = self.preflight(false).await?;
+        let windows = self.listed(&serving).await?;
+        *lock(choices) = Choices::new(&serving, &windows);
+        Ok(windows)
     }
 
     /// Only ask the exact process that passed the non-prompting check.
@@ -334,7 +392,24 @@ impl Screens {
             errors::screens_unavailable(format!("weave-screen's listing doesn't parse: {error}"))
         })?;
         match listing.code {
-            None => Ok(listing.windows.into_iter().map(Window::from).collect()),
+            None => {
+                // A malformed response can't be read as an empty list and release
+                // every parked window, or offer two owners of the same window.
+                let invalid =
+                    || errors::screens_unavailable("weave-screen returned an invalid window list.");
+                let windows = listing.windows.ok_or_else(invalid)?;
+                let mut ids = HashSet::new();
+                if windows.iter().any(|w| {
+                    w.id == 0
+                        || !ids.insert(w.id)
+                        || w.binding.as_deref().is_some_and(|binding| {
+                            w.pid <= 0 || !app_windows::valid_binding(binding)
+                        })
+                }) {
+                    return Err(invalid());
+                }
+                Ok(windows.into_iter().map(Window::from).collect())
+            }
             Some(EXIT_PERMISSION) => Err(errors::screen_permission("screenRecording")),
             Some(code) => Err(errors::screens_unavailable(format!(
                 "weave-screen couldn't list the windows ({code}): {}",
@@ -351,29 +426,37 @@ impl Screens {
         let serving = self.serving().map_err(errors::screens_unavailable)?;
         let status = Self::read_permissions(&serving, false).await?;
         if allow_prompt {
-            Self::read_permissions(&serving, true).await
+            Ok(Self::read_permissions(&serving, true).await?.status)
         } else {
-            Ok(status)
+            Ok(status.status)
         }
     }
 
     /// Check the installed helper before listing, issuing a ticket or using one. A ticket
     /// may outlive either the helper process or its permission to record the screen.
-    async fn preflight(self: &Arc<Self>) -> Result<Arc<Serving>, Error> {
+    async fn preflight(self: &Arc<Self>, app: bool) -> Result<Arc<Serving>, Error> {
         let serving = self.serving().map_err(errors::screens_unavailable)?;
-        if !Self::read_permissions(&serving, false)
-            .await?
-            .screen_recording
-        {
-            return Err(errors::screen_permission("screenRecording"));
-        }
+        Self::check_permissions(&serving, app).await?;
         Ok(serving)
     }
 
-    async fn read_permissions(
-        serving: &Serving,
-        allow_prompt: bool,
-    ) -> Result<ScreenPermissionsResponse, Error> {
+    async fn check_permissions(serving: &Serving, app: bool) -> Result<(), Error> {
+        let permissions = Self::read_permissions(serving, false).await?;
+        if !permissions.status.screen_recording {
+            return Err(errors::screen_permission("screenRecording"));
+        }
+        if app && !permissions.app_windows {
+            return Err(errors::screens_unavailable(
+                "Update weave-screen on the Host's Mac and restart the Host to keep App windows.",
+            ));
+        }
+        if app && !permissions.status.accessibility {
+            return Err(errors::screen_permission("accessibility"));
+        }
+        Ok(())
+    }
+
+    async fn read_permissions(serving: &Serving, allow_prompt: bool) -> Result<Permissions, Error> {
         let timeout = if allow_prompt {
             LIST_TIMEOUT
         } else {
@@ -388,135 +471,208 @@ impl Screens {
         serde_json::from_slice(&response).map_err(|_| errors::screens_unavailable(UPGRADE_HELPER))
     }
 
-    /// A ticket for the window's stream, to `device`: a window being captured, or one the
-    /// helper lists.
+    /// A ticket for one window, or the desktop. An App window always needs a current
+    /// helper listing, even when another viewer already has a capture.
     pub(crate) async fn ticket(
         self: &Arc<Self>,
-        id: u32,
-        pid: Option<i32>,
+        sessions: &Sessions,
+        request: AttachScreenRequest,
         device: Option<String>,
     ) -> Result<(String, Timestamp), Error> {
-        let serving = self.preflight().await?;
-        if id == 0 {
+        let AttachScreenRequest {
+            window: id,
+            pid,
+            binding,
+        } = request;
+        if binding
+            .as_deref()
+            .is_some_and(|name| id == 0 || !app_windows::valid_binding(name))
+        {
+            return Err(Error::invalid_params().data("Use the binding of a kept App window."));
+        }
+        let serving = self.preflight(binding.is_some()).await?;
+        let window = if id == 0 {
             if pid.is_some_and(|pid| pid != 0) {
                 return Err(Error::invalid_params().data("A Virtual Desktop has no window owner"));
             }
-            let desktop = Window {
+            Window {
                 id: 0,
                 app: "Weave".to_owned(),
                 title: "Virtual Desktop".to_owned(),
                 bundle_id: None,
                 pid: 0,
+                binding: None,
                 width: 0,
                 height: 0,
                 scale: 1.0,
                 on_screen: false,
+            }
+        } else {
+            let pid = pid.filter(|pid| *pid > 0).ok_or_else(|| {
+                Error::invalid_params().data("Use the window owner from screens/list")
+            })?;
+            let running = lock(&self.windows)
+                .captures
+                .get(&id)
+                .and_then(|capture| capture.window());
+            let window = match running {
+                Some(window) if binding.is_none() && window.binding.is_none() => window,
+                _ => self
+                    .listed(&serving)
+                    .await?
+                    .into_iter()
+                    .find(|window| window.id == id)
+                    .ok_or_else(|| errors::unknown_window(id))?,
             };
-            return Ok(self.tickets.give(desktop, device));
-        }
-        let pid = pid.filter(|pid| *pid > 0).ok_or_else(|| {
-            Error::invalid_params().data("Use the window owner from screens/list")
-        })?;
-        let running = lock(&self.captures).get(&id).cloned();
-        let window = match running.and_then(|capture| capture.window()) {
-            Some(window) => window,
-            None => Self::windows(&serving)
-                .await?
-                .into_iter()
-                .find(|window| window.id == id)
-                .ok_or_else(|| errors::unknown_window(id))?,
+            if window.pid != pid || window.binding != binding {
+                return Err(errors::unknown_window(id));
+            }
+            window
         };
-        if window.pid != pid {
-            return Err(errors::unknown_window(id));
-        }
-        Ok(self.tickets.give(window, device))
+        self.authorized(sessions, &serving, &window, |windows| {
+            windows
+                .tickets
+                .retain(|_, validity| validity.strong_count() > 0);
+            let validity = windows
+                .tickets
+                .get(&id)
+                .and_then(Weak::upgrade)
+                .unwrap_or_else(|| Arc::new(()));
+            windows.tickets.insert(id, Arc::downgrade(&validity));
+            self.tickets.give(
+                ScreenTicket {
+                    window: window.clone(),
+                    helper: Arc::downgrade(&serving),
+                    validity,
+                },
+                device,
+            )
+        })
     }
 
-    /// Joins stream `stream` to `window`'s capture to `fit`, starting one if none runs, in the
-    /// codec `codecs` prefers and on a display of the window's own when `own_display`; why not,
-    /// for the client, when it can't. A running capture is joined as it is. With `surfaces` the
-    /// stream takes the capture's surfaces in place of frames, where the helper offers them.
+    /// A stream may have spent its ticket before a layout edit or a helper restart.
+    /// Check again at the point of joining or starting the capture.
     async fn join(
         self: &Arc<Self>,
-        window: &Window,
+        sessions: &Sessions,
+        ticket: &ScreenTicket,
         codecs: &[Codec],
         own_display: bool,
-        stream: u64,
-        fit: Fit,
-        surfaces: bool,
+        first: First,
     ) -> Result<Joined, JoinError> {
-        if window.id == 0 && !own_display {
+        let window = &ticket.window;
+        if (window.id == 0 || window.binding.is_some()) && !own_display {
             return Err(JoinError::Failed(
-                "A Virtual Desktop requires its own display".to_owned(),
+                if window.id == 0 {
+                    "A Virtual Desktop requires its own display"
+                } else {
+                    "An App window requires its own display"
+                }
+                .to_owned(),
             ));
         }
-        let serving = self
-            .preflight()
+        let stale = || {
+            JoinError::Failed(
+                "The original window is no longer available. Choose it again.".to_owned(),
+            )
+        };
+        let serving = ticket
+            .helper
+            .upgrade()
+            .filter(|helper| !helper.dead())
+            .ok_or_else(stale)?;
+        let failure = |error: Error| JoinError::Failed(error.message);
+        Self::check_permissions(&serving, window.binding.is_some())
             .await
-            .map_err(|error| JoinError::Failed(error.message))?;
-        let mut captures = lock(&self.captures);
-        if let Some(capture) = captures.get(&window.id).cloned() {
-            if capture
-                .window()
-                .is_some_and(|running| running.pid != window.pid)
-            {
-                return Err(JoinError::Failed(
-                    "The original window has closed. Choose it again.".to_owned(),
-                ));
-            }
-            if let Some(joined) = capture.join(stream, fit, codecs, surfaces, own_display)? {
-                return Ok(joined);
-            }
+            .map_err(failure)?;
+        if window.binding.is_some()
+            && !self
+                .listed(&serving)
+                .await
+                .map_err(failure)?
+                .iter()
+                .any(|listed| {
+                    listed.id == window.id
+                        && listed.pid == window.pid
+                        && listed.binding == window.binding
+                })
+        {
+            return Err(stale());
         }
-        let codec = choose(codecs);
-        let joined = Capture::start(
-            Arc::downgrade(self),
-            &serving,
-            window,
-            codec,
-            own_display,
-            capture::First {
-                stream,
-                fit,
-                surfaces,
-            },
-        )
-        .map_err(JoinError::Failed)?;
-        captures.insert(window.id, Arc::clone(&joined.capture));
-        Ok(joined)
+        self.authorized(sessions, &serving, window, |windows| {
+            if !windows
+                .tickets
+                .get(&window.id)
+                .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&ticket.validity)))
+            {
+                return Err(stale());
+            }
+            if let Some(capture) = windows.captures.get(&window.id) {
+                if capture.window().is_some_and(|running| {
+                    running.pid != window.pid || running.binding != window.binding
+                }) {
+                    return Err(stale());
+                }
+                if let Some(joined) =
+                    capture.join(first.stream, first.fit, codecs, first.surfaces, own_display)?
+                {
+                    return Ok(joined);
+                }
+            }
+            let joined = Capture::start(
+                Arc::downgrade(self),
+                &serving,
+                window,
+                choose(codecs),
+                own_display,
+                first,
+            )
+            .map_err(JoinError::Failed)?;
+            windows
+                .captures
+                .insert(window.id, Arc::clone(&joined.capture));
+            Ok(joined)
+        })
+        .map_err(failure)?
     }
 
     /// What `window`'s running capture encodes for, if one runs.
     pub(crate) fn running_fit(&self, window: u32) -> Option<Fit> {
-        lock(&self.captures)
+        lock(&self.windows)
+            .captures
             .get(&window)
             .map(|capture| capture.current_fit())
     }
 
     /// Stream `stream` left `capture`; the last to leave stops it.
     pub(crate) fn leave(&self, capture: &Arc<Capture>, stream: u64) {
-        let mut captures = lock(&self.captures);
+        let mut windows = lock(&self.windows);
         if capture.leave(stream) {
-            // Keep a closing desktop reserved until the helper returns its windows.
-            if capture.window_id != 0
-                && captures
+            // Reserve a closing desktop or App view until its helper reports END.
+            if !capture.reserved_display()
+                && windows
+                    .captures
                     .get(&capture.window_id)
                     .is_some_and(|running| Arc::ptr_eq(running, capture))
             {
-                captures.remove(&capture.window_id);
+                windows.captures.remove(&capture.window_id);
             }
             capture.stop();
         }
     }
 
     /// `capture` ended: a later stream of its window starts another.
-    fn ended(&self, capture: &Arc<Capture>) {
-        let mut captures = lock(&self.captures);
-        if captures
+    fn ended(self: &Arc<Self>, capture: &Arc<Capture>, closed: bool) {
+        let mut windows = lock(&self.windows);
+        if windows
+            .captures
             .get(&capture.window_id)
             .is_some_and(|running| Arc::ptr_eq(running, capture))
         {
-            captures.remove(&capture.window_id);
+            windows.captures.remove(&capture.window_id);
+            if closed {
+                self.window_closed(&mut windows, capture.window_id);
+            }
         }
     }
 

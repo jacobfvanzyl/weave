@@ -252,6 +252,10 @@ expression: schema()
       "params": "ScreenPermissionsRequest",
       "result": "ScreenPermissionsResponse"
     },
+    "screens/keepWindow": {
+      "params": "KeepWindowRequest",
+      "result": "KeepWindowResponse"
+    },
     "screens/attach": {
       "params": "AttachScreenRequest",
       "result": "AttachScreenResponse"
@@ -604,7 +608,8 @@ expression: schema()
       "closeFailed": 4012
     },
     "screens": {
-      "blockType": "weave.screen"
+      "blockType": "weave.screen",
+      "appBlockType": "weave.app"
     },
     "errors": {
       "unauthenticated": -32060,
@@ -660,6 +665,7 @@ expression: schema()
       "screens": "screens",
       "screensDisplay": "screens_display",
       "screensDesktop": "screens_desktop",
+      "screensAppWindows": "screens_app_windows",
       "screensSurfaces": "screens_surfaces",
       "screensInput": "screens_input",
       "turnIds": "turnIds",
@@ -8831,6 +8837,13 @@ expression: schema()
           "format": "int32",
           "description": "Its app's process."
         },
+        "binding": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The public id of its live App Block assignment, if any."
+        },
         "width": {
           "type": "integer",
           "format": "uint32",
@@ -8888,6 +8901,52 @@ expression: schema()
         "accessibility"
       ]
     },
+    "KeepWindowRequest": {
+      "type": "object",
+      "properties": {
+        "directory": {
+          "type": "string",
+          "description": "The Session that holds the App Block."
+        },
+        "window": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "The positive window id from `screens/list`."
+        },
+        "pid": {
+          "type": "integer",
+          "format": "int32",
+          "description": "Its positive owner PID.",
+          "minimum": 1
+        },
+        "binding": {
+          "type": "string",
+          "description": "A random public id shared with the Block, 32 lowercase hexadecimal digits.",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "directory",
+        "window",
+        "pid",
+        "binding"
+      ],
+      "description": "`screens/keepWindow`: on an explicit choice from this client's window list, keep the\nwindow for the saved App Block. This neither opens a stream nor grants control."
+    },
+    "KeepWindowResponse": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "True on success. Refusals are RPC errors.",
+          "const": true
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
     "AttachScreenRequest": {
       "type": "object",
       "properties": {
@@ -8904,6 +8963,13 @@ expression: schema()
           ],
           "format": "int32",
           "description": "Required for a window. The owner seen in `screens/list`, checked again on capture."
+        },
+        "binding": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Required only for a kept App window. Its stream must request `ownDisplay`."
         }
       },
       "required": [
@@ -8968,7 +9034,7 @@ expression: schema()
               "type": "null"
             }
           ],
-          "description": "Its layout, as the last client to set it wrote it; absent before any did, and in\n`sessions/list`. The Host never reads it: [`layout::Layout`] is the shape clients agree\non."
+          "description": "Its layout, as the last client to set it wrote it; absent before any did, and in\n`sessions/list`. [`layout::Layout`] is the shape clients agree on. The Host inspects\nmembership for blank threads and kept App windows only."
         },
         "git": {
           "anyOf": [
@@ -9159,7 +9225,7 @@ expression: schema()
         },
         "type": {
           "type": "string",
-          "description": "A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`\n(`props.terminalId`) or `weave.screen` (`props.window`, `title` and `app`,\n[`crate::screens::BLOCK_TYPE`]). A client without the type shows the type and props as\ntext."
+          "description": "A reverse-DNS name, such as `weave.thread` (`props.threadId`), `weave.terminal`\n(`props.terminalId`), `weave.screen` or `weave.app` (a kept window with a binding).\nA client without the type shows the type and props as text."
         },
         "props": {
           "type": "object",
@@ -9171,7 +9237,7 @@ expression: schema()
         "id",
         "type"
       ],
-      "description": "What one place in a tab shows. It points at something on the Session's Host, such as a thread or a\nterminal, which the Host doesn't read. A client that closes one closes what it shows: a\nthread, which can be shown again, or a terminal, which ends with its Block (ADR 0031)."
+      "description": "What one place in a tab shows. It points at something on the Session's Host.\nClosing a Block may close a thread, end a terminal or return a kept window."
     },
     "SessionFloating": {
       "type": "object",
@@ -9327,7 +9393,7 @@ expression: schema()
       "required": [
         "directory"
       ],
-      "description": "`sessions/end`: end the Session `directory` is in, for good. Its open threads close, as\n`thread/close` closes them, its terminals end, and its layout is forgotten: nothing brings it\nback. What else is in its directory, which was never the Session's, is left as it is. Its\ndirectory stays, a worktree too. Refused, with nothing closed, while a thread in it runs a\nturn or waits on a request, or a terminal in it runs a command (`session_busy`); `no_session`\nwhen it has none."
+      "description": "`sessions/end`: end the Session `directory` is in, for good. Its open threads close, as\n`thread/close` closes them, its terminals end, any kept windows are released and its layout\nis forgotten. What else is in its directory, which was never the Session's, is left as it is. Its\ndirectory stays, a worktree too. Refused, with nothing closed, while a thread in it runs a\nturn or waits on a request, or a terminal in it runs a command (`session_busy`); `no_session`\nwhen it has none."
     },
     "AddToSessionRequest": {
       "type": "object",
@@ -15307,7 +15373,7 @@ expression: schema()
         },
         "ownDisplay": {
           "type": "boolean",
-          "description": "Required for window 0. For an individual window this asks for a display of its own, where it keeps\ndrawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).\nLike the codec, it's the capture's, chosen by the stream that starts it: a stream that\njoins a running capture gets what runs, and learns which from [`Message::Display`].\n\n[`DISPLAY_FEATURE`]: super::DISPLAY_FEATURE"
+          "description": "Required for window 0 and every view of a kept App window. For any other\nindividual window this asks for a display of its own, where it keeps\ndrawing off the person's screen and takes the Block's shape ([`DISPLAY_FEATURE`]).\nLike the codec, it's the capture's, chosen by the stream that starts it: a stream that\njoins a running capture gets what runs, and learns which from [`Message::Display`].\n\n[`DISPLAY_FEATURE`]: super::DISPLAY_FEATURE"
         },
         "scale": {
           "type": [

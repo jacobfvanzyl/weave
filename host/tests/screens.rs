@@ -37,6 +37,9 @@ use weave_host_protocol::screens::stream::CLOSE_TICKET;
 use weave_host_protocol::screens::stream::FRAME;
 use weave_host_protocol::screens::stream::KEYFRAME;
 
+#[path = "screens/app_windows.rs"]
+mod app_windows;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 /// `weave-fake-screen`, built once for these tests.
@@ -77,18 +80,23 @@ impl World {
         Self::with(true)
     }
 
-    fn with(screens: bool) -> Self {
-        let dir = tempfile::tempdir().expect("tempdir");
+    fn daemon(dir: &Path, screens: bool) -> Daemon {
         let helper = screens.then(|| {
             ScreenHelper::new(fake_screen())
-                .with_env("WEAVE_FAKE_SCREEN_DIR", dir.path().display().to_string())
+                .with_env("WEAVE_FAKE_SCREEN_DIR", dir.display().to_string())
         });
-        let daemon = Daemon::new(DaemonConfig {
-            traces: dir.path().join("traces"),
+        Daemon::new(DaemonConfig {
+            traces: dir.join("traces"),
+            sessions: Some(dir.join("layouts")),
             screens: helper,
             ssh: Some(std::sync::Arc::new(weave_host::remotes::AsWritten)),
             ..DaemonConfig::in_process(None)
-        });
+        })
+    }
+
+    fn with(screens: bool) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let daemon = Self::daemon(dir.path(), screens);
         let socket = dir.path().join("terminals.sock");
         let serving = daemon.clone();
         let path = socket.clone();
@@ -105,8 +113,12 @@ impl World {
     }
 
     async fn client(&self) -> HostConnection {
+        Self::connect(&self.daemon).await
+    }
+
+    async fn connect(daemon: &Daemon) -> HostConnection {
         let (connection, _events) = HostConnection::connect(
-            self.daemon.connect_in_process(),
+            daemon.connect_in_process(),
             ClientInfo {
                 name: "test".to_owned(),
                 version: "0".to_owned(),
@@ -123,6 +135,7 @@ impl World {
             .send(AttachScreenRequest {
                 window,
                 pid: (window > 0).then_some(4000 + window as i32),
+                binding: None,
             })
             .await
             .expect("screens/attach")
@@ -391,6 +404,7 @@ async fn windows_are_listed_and_a_missing_permission_says_which() {
         .send(AttachScreenRequest {
             window: 1,
             pid: Some(4001),
+            binding: None,
         })
         .await
         .expect_err("refused");
@@ -428,6 +442,7 @@ async fn a_host_without_a_helper_has_no_screens() {
         .send(AttachScreenRequest {
             window: 0,
             pid: None,
+            binding: None,
         })
         .await
         .expect_err("no helper");
@@ -442,6 +457,7 @@ async fn a_ticket_opens_one_stream_of_a_window_there_is() {
         .send(AttachScreenRequest {
             window: 9,
             pid: Some(4009),
+            binding: None,
         })
         .await
         .expect_err("no window 9");
@@ -1441,7 +1457,11 @@ async fn a_window_ticket_names_its_current_owner_and_cannot_select_another_proce
     let client = world.client().await;
     for pid in [None, Some(0), Some(-1), Some(4002)] {
         client
-            .send(AttachScreenRequest { window: 1, pid })
+            .send(AttachScreenRequest {
+                window: 1,
+                pid,
+                binding: None,
+            })
             .await
             .expect_err("owner mismatch");
     }
@@ -1508,6 +1528,7 @@ async fn only_the_owner_socket_cli_can_request_a_permission_prompt() {
         .send(AttachScreenRequest {
             window: 0,
             pid: None,
+            binding: None,
         })
         .await
         .expect_err("no desktop");
@@ -1574,6 +1595,7 @@ async fn invalid_or_denied_permissions_block_lists_tickets_and_previously_issued
                 .send(AttachScreenRequest {
                     window,
                     pid: (window == 1).then_some(4001),
+                    binding: None,
                 })
                 .await
                 .expect_err("ticket blocked");
