@@ -183,7 +183,7 @@ final class Stage {
 
     func stillOwns(_ displayID: CGDirectDisplayID) -> Bool {
         !released && assignment?.allows() == true && Self.staged.contains(windowID)
-            && display?.displayID == displayID && display?.isAlive == true && display?.hasRequestedMode == true
+            && display?.displayID == displayID && display?.isAlive == true && display?.keepsRequestedMode == true
     }
 
     private func stage(pid: pid_t) async throws(StageFailure) -> Placed {
@@ -307,7 +307,7 @@ final class Stage {
         let changed = next.display != plan.display || next.scale != plan.scale
         plan = next
         guard changed else {
-            guard display.hasRequestedMode else { throw StageFailure("the virtual display changed size") }
+            guard display.keepsRequestedMode else { throw StageFailure("the virtual display changed size") }
             return
         }
         kept = nil
@@ -375,7 +375,7 @@ final class Stage {
     /// Cleanup must still restore a window that was moved before a stop.
     private var canMove: Bool {
         guard !released, !Task.isCancelled, assignment?.allows() != false, let record, let display,
-              display.isAlive, display.hasRequestedMode, display.identity.permitsDesktop,
+              display.isAlive, display.keepsRequestedMode, display.identity.permitsDesktop,
               CGPreflightScreenCaptureAccess(), AXIsProcessTrusted(),
               let live = Windows.live(windowID), live.pid == record.app,
               assignment == nil || (live.layer == 0 && live.onScreen),
@@ -570,7 +570,7 @@ final class Stage {
             guard let self else { return }
             self.replaceScheduled = false
             guard !self.released, !self.changingMode, let display = self.display else { return }
-            if !display.hasRequestedMode || !display.identity.permitsDesktop
+            if !display.keepsRequestedMode || !display.identity.permitsDesktop
                 || self.kept.map({ !display.bounds.contains($0) }) == true {
                 await self.fallback("The display arrangement changed. Sharing the original window instead.")
             }

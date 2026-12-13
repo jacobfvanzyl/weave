@@ -321,6 +321,11 @@ After a release, a lost target or a helper restart, the Host must require a fres
   `VirtualLayout` limits. Confirm the actual placement before success. A parked window keeps
   its display and original AX element, the frame observer, and a once-a-second validity check.
   No SCStream, video encoder, surface service or input poster exists for a parked window.
+- Adding a second display can make Core Graphics briefly return no mode for the first. For an
+  established window stage, check the same screen’s AppKit frame and backing size against the
+  requested mode and current Core Graphics bounds. A reported mismatch still fails. Creation
+  and mode changes require a positive Core Graphics match. Test releasing and then adding one
+  window again while a second window of the same app remains parked.
 - The Host shares one capture across viewers. Use `SCContentFilter(desktopIndependentWindow:)`
   and the ordinary native surface or hardware video path. Verify the original AX element, pid,
   window number, full containment, display identity, permissions and login before delivery,

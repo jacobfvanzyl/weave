@@ -6,6 +6,7 @@
 // be changed on a live display, the new display is placed in the arrangement, and the retained
 // display's identity is checked before selecting a mode, positioning it or passing on frames.
 
+import AppKit
 import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -162,13 +163,39 @@ final class VirtualDisplay {
         self.scale = scale
     }
 
-    /// The current mode is the one asked for.
-    var hasRequestedMode: Bool {
-        guard displayID != 0, let mode = CGDisplayCopyDisplayMode(displayID),
-              bounds.size == CGSize(width: points.width, height: points.height) else { return false }
-        return VirtualLayout.matchesMode(requested: .init(width: points.width, height: points.height), scale: scale,
-                                         points: .init(width: mode.width, height: mode.height),
-                                         pixels: .init(width: mode.pixelWidth, height: mode.pixelHeight))
+    /// Creation and mode changes require a positive Core Graphics report.
+    var hasRequestedMode: Bool { checkMode(established: false) }
+
+    /// Adding a sibling display can make CGDisplayCopyDisplayMode return nil
+    /// for an existing one. AppKit can still verify the same screen's actual
+    /// point and backing sizes. Never override a contradictory report.
+    var keepsRequestedMode: Bool { checkMode(established: true) }
+
+    private func checkMode(established: Bool) -> Bool {
+        guard displayID != 0 else { return false }
+        let mode = CGDisplayCopyDisplayMode(displayID).map {
+            (VirtualLayout.Size(width: $0.width, height: $0.height),
+             VirtualLayout.Size(width: $0.pixelWidth, height: $0.pixelHeight))
+        }
+        return Self.matchesMode(requested: .init(width: points.width, height: points.height),
+                                scale: scale, bounds: bounds.size, reported: mode) {
+            guard established, let screen = Stage.screen(displayID) else { return nil }
+            let size = screen.frame.size
+            return (size, screen.convertRectToBacking(CGRect(origin: .zero, size: size)).size)
+        }
+    }
+
+    nonisolated static func matchesMode(requested: VirtualLayout.Size, scale: Int, bounds: CGSize,
+                                        reported: (VirtualLayout.Size, VirtualLayout.Size)?,
+                                        backing: () -> (CGSize, CGSize)?) -> Bool {
+        guard bounds == CGSize(width: requested.width, height: requested.height) else { return false }
+        if let (points, pixels) = reported {
+            return VirtualLayout.matchesMode(requested: requested, scale: scale, points: points, pixels: pixels)
+        }
+        guard let (frame, backing) = backing(), frame == bounds,
+              let width = Int(exactly: backing.width), let height = Int(exactly: backing.height) else { return false }
+        return VirtualLayout.matchesMode(requested: requested, scale: scale, points: requested,
+                                         pixels: .init(width: width, height: height))
     }
 
     /// The current mode's size in points and pixels, for the log.
