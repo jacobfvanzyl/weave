@@ -532,10 +532,26 @@ mod tests {
             .filter(|line| line.contains("window new"))
             .collect();
         assert_eq!(made.len(), 1, "{lines:?}");
+        // Rex must find the same Host, including in an ordinary Linux login with
+        // XDG_RUNTIME_DIR set. Avoid changing the test process's environment.
+        let environment: Vec<_> = ["WEAVE_DAEMON_DIR", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]
+            .into_iter()
+            .filter_map(|key| {
+                let value = std::env::var(key).ok()?;
+                (!value.is_empty()).then(|| format!("{key}={value}"))
+            })
+            .collect();
+        let prefix = if environment.is_empty() {
+            String::new()
+        } else {
+            format!("/usr/bin/env {} ", environment.join(" "))
+        };
         assert_eq!(
             made[0],
-            "--autostart=false window new -s session:weave Fix the parser -c /code/weave.feature \
-             --focus=false --json -- /bin/weave --resume s-1"
+            &format!(
+                "--autostart=false window new -s session:weave Fix the parser -c /code/weave.feature \
+                 --focus=false --json -- {prefix}/bin/weave --resume s-1"
+            )
         );
         assert_eq!(
             follower.record.tab("s-1").map(|tab| tab.block.as_str()),

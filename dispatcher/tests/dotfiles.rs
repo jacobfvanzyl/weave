@@ -412,6 +412,13 @@ async fn polls_automatically_on_clock_and_serves_cached_snapshot_while_locked() 
         })
         .await
         .expect("set_dotfiles");
+    // The Host can report connected before the Dispatcher has its handle.
+    // In that case the initial sync runs as the connection finishes opening.
+    let host1_status = wait_for_host_dotfiles(&dispatcher, "host1", |h| {
+        h.commit.as_deref() == Some(commit1.as_str())
+    })
+    .await;
+    assert_eq!(host1_status.active_mode, Some(DotfilesActiveMode::Synced));
     assert_eq!(
         std::fs::read(host1.home().join(".zshrc")).expect("v1"),
         b"v1\n"
