@@ -170,7 +170,7 @@ final class DesktopWindows {
                 try? await Task.sleep(for: .milliseconds(20))
             }
         }
-        if returnHome(item) { forget(id) }
+        await returnHome([item])
         if prepared != nil { report() }
         return failure("The window didn't move onto the virtual desktop. Check the window on your Mac.")
     }
@@ -247,11 +247,31 @@ final class DesktopWindows {
         return false
     }
 
-    private func returnHome(_ window: Moved) -> Bool {
-        guard let live = Windows.live(window.id), live.pid == window.pid else { return true }
-        guard AXIsProcessTrusted(), window.matches else { return false }
-        let error = window.move(to: window.original)
-        return error == .success || error == .invalidUIElement
+    /// Failed Bring, failed launch, Return and disconnect share one rule.
+    /// A successful AX call doesn't prove the window left the display. Keep
+    /// the original geometry and the claim until WindowServer confirms it.
+    private func returnHome(_ previous: [Moved]) async {
+        let area = display.bounds
+        for window in previous where AXIsProcessTrusted() && window.matches {
+            _ = window.move(to: window.original)
+        }
+        let retained = await Self.waitForReturns(previous.map { ($0.id, $0.pid) }, from: area, live: Windows.live)
+        for window in previous where !retained.contains(window.id) { forget(window.id) }
+    }
+
+    static func waitForReturns(_ windows: [(id: CGWindowID, pid: pid_t)], from area: CGRect,
+                               live: (CGWindowID) -> Windows.Live?) async -> Set<CGWindowID> {
+        let deadline = ContinuousClock.now + .milliseconds(500)
+        while true {
+            let retained = Set(windows.compactMap { window -> CGWindowID? in
+                guard let now = live(window.id), now.pid == window.pid, now.bounds.intersects(area) else { return nil }
+                return window.id
+            })
+            if retained.isEmpty || ContinuousClock.now >= deadline { return retained }
+            // A stop cancels the capture task. Its cleanup still needs time
+            // for the move before macOS chooses where to put the window.
+            await Task { try? await Task.sleep(for: .milliseconds(20)) }.value
+        }
     }
 
     func restore(only: (id: CGWindowID, pid: pid_t)? = nil, ending: Bool = false) async {
@@ -268,24 +288,7 @@ final class DesktopWindows {
         adjusting = true
         defer { adjusting = false }
         blur()
-        let area = display.bounds
-        for window in previous { _ = returnHome(window) }
-        // Let the window server settle before releasing the display. macOS
-        // otherwise chooses a location for a window that is still on it.
-        let deadline = Date().addingTimeInterval(0.5)
-        while Date() < deadline, !Task.isCancelled,
-              previous.contains(where: { window in
-                  guard let now = Windows.live(window.id), now.pid == window.pid else { return false }
-                  return now.bounds.intersects(area)
-              }) {
-            try? await Task.sleep(for: .milliseconds(20))
-        }
-        // Only relinquish a live window once it has actually left the desktop.
-        // Some apps acknowledge the AX request but refuse the requested frame.
-        for window in previous {
-            if let now = Windows.live(window.id), now.pid == window.pid, now.bounds.intersects(area) { continue }
-            forget(window.id)
-        }
+        await returnHome(previous)
         if ending {
             for window in moved { Stage.unclaim(window.id) }
             moved.removeAll()

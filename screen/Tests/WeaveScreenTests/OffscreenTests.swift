@@ -12,6 +12,31 @@ import Testing
 /// privacy permission. Only enable the codec test on a Mac with hardware
 /// encoding for both formats.
 @Suite(.serialized) struct OffscreenTests {
+    @MainActor @Test func returningKeepsOnlyWindowsStillOnTheDesktop() async {
+        let display = CGRect(x: 1440, y: 900, width: 800, height: 600)
+        let home = CGRect(x: 30, y: 20, width: 500, height: 400)
+        let windows: [(id: UInt32, pid: Int32)] = [(1, 10), (2, 11), (3, 12), (4, 13)]
+        var observations = 0
+        let refused = await DesktopWindows.waitForReturns(windows, from: display) { id in
+            switch id {
+            case 1: // The app reported success but left part of the window on the desktop.
+                return .init(pid: 10, layer: 0, title: "", bounds: display.offsetBy(dx: 400, dy: 0), onScreen: true)
+            case 2: // WindowServer needed a moment to reflect the change.
+                observations += 1
+                return .init(pid: 11, layer: 0, title: "", bounds: observations == 1 ? display : home, onScreen: true)
+            case 3: // Another process reused the number.
+                return .init(pid: 500, layer: 0, title: "", bounds: display, onScreen: true)
+            default: return nil
+            }
+        }
+        #expect(observations >= 2)
+        #expect(refused == [1])
+        let retry = await DesktopWindows.waitForReturns([(1, 10)], from: display) { _ in
+            .init(pid: 10, layer: 0, title: "", bounds: home, onScreen: true)
+        }
+        #expect(retry.isEmpty)
+    }
+
     @Test func appExclusion() {
         #expect(Windows.isWeave(bundle: "com.veezee.weave"))
         #expect(Windows.isWeave(bundle: "com.veezee.weave.dev"))
