@@ -38,7 +38,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
     : parseSearch(query), [query, onlyCommands]);
   // A search from outside the app must never preselect a command, even before the
   // first Host has connected. Typing a new query returns to normal search.
-  const linked = !!linkedQuery && query === linkedQuery;
+  const linked = linkedQuery !== undefined && query === linkedQuery;
   const matching: Result[] = linked || selected.length ? [] : COMMAND_GROUPS
     .flatMap((group) => commands.filter((command) => command.group === group))
     .filter(({ title, group }) => words.every((word) => `${group} ${title}`.toLocaleLowerCase().includes(word)))

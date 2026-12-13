@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appearance, applyAppearance, saveAppearance } from '@/app/appearance';
 import { commandOn, runCommand, runShellCommand } from '@/app/commands';
+import { requestOpenThread } from '@/app/open-thread';
 import { platform } from '@/app/platform';
 import { type MockScenario, useMockController } from '@/app/use-mock-controller';
 import { composerDrafts } from '@/chat/composer-drafts';
@@ -265,6 +266,46 @@ describe('focused tools and keyboard navigation', () => {
   });
 });
 
+describe('Session lifetimes', () => {
+  it('removes a newly started Session from search when its last Block closes', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    act(() => runCommand('worktree.new'));
+    await user.click(await screen.findByRole('option', { name: /weave/ }));
+    await user.type(await screen.findByLabelText('New branch'), 'fresh-session');
+    await user.click(screen.getByRole('button', { name: 'Create and start' }));
+    const worktree = await screen.findByRole('region', { name: 'Session weave.fresh-session' });
+    await user.click(await within(worktree).findByRole('button', { name: 'Close New thread' }));
+    await waitFor(() => expect(worktree).not.toBeInTheDocument());
+    act(() => runCommand('palette.open'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search work and commands' }), { target: { value: 'type:session fresh-session' } });
+    expect(screen.queryByRole('option')).toBeNull();
+  });
+
+  it('forgets navigation and can select the same Session after pairing again', async () => {
+    const user = userEvent.setup();
+    let actions!: ReturnType<typeof useMockController>['actions'];
+    function Paired() {
+      const controller = useMockController('list');
+      actions = controller.actions;
+      return <AppShell controller={controller} />;
+    }
+    render(<Paired />);
+    act(() => requestOpenThread('host-server/upload-failures'));
+    await screen.findByRole('region', { name: 'Session odin' });
+    expect(commandOn('history.back')).toBe(true);
+    await act(async () => { await actions.forgetDispatcher(); });
+    expect(localStorage.getItem('weave.session')).toBeNull();
+    await user.type(screen.getByLabelText('URL'), 'wss://example.test:7342');
+    await user.type(screen.getByLabelText('Code'), 'ABCD-1234');
+    await user.click(screen.getByRole('button', { name: 'Pair' }));
+    await screen.findByRole('region', { name: 'Recent' });
+    expect(commandOn('history.back')).toBe(false);
+    act(() => requestOpenThread('host-server/upload-failures'));
+    expect(await screen.findByRole('region', { name: 'Session odin' })).toBeVisible();
+  });
+});
+
 describe('a search opened from a link', () => {
   function Launched({ starting = false, query, paired = true }: { starting?: boolean; query?: string; paired?: boolean }) {
     const controller = useMockController(paired ? 'list' : 'unpaired');
@@ -286,6 +327,43 @@ describe('a search opened from a link', () => {
     expect(screen.getByRole('region', { name: 'Recent' })).toBeInTheDocument();
     act(() => runCommand('palette.open'));
     expect(screen.getByRole('combobox', { name: 'Search work and commands' })).toHaveValue('');
+  });
+
+  it('keeps an empty linked search free of commands while work is still loading', async () => {
+    function Empty() {
+      const controller = useMockController('list');
+      return <AppShell controller={{ ...controller, model: { ...controller.model, known: [], threads: [], bots: [], projects: [] } }}
+        searchRequest={{ query: '' }} />;
+    }
+    const user = userEvent.setup();
+    render(<Empty />);
+    const input = await screen.findByRole('combobox', { name: 'Search work and commands' });
+    expect(screen.queryByRole('option')).toBeNull();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    expect(input).toHaveFocus();
+    await user.keyboard('{Escape}');
+    act(() => runCommand('palette.open'));
+    expect(screen.getByRole('option', { name: /New Worktree/ })).toBeVisible();
+  });
+
+  it('does not replace a schedule draft when a thread link or notification arrives', async () => {
+    const user = userEvent.setup();
+    render(<Workspace />);
+    act(() => runCommand('palette.open'));
+    const input = screen.getByRole('combobox', { name: 'Search work and commands' });
+    fireEvent.change(input, { target: { value: 'type:bot reader' } });
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
+    await user.click(screen.getByRole('option', { name: 'Manage Bot and schedules…' }));
+    await user.click(await screen.findByRole('tab', { name: 'Schedules' }));
+    await user.click(await screen.findByRole('button', { name: 'New schedule' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New schedule' }));
+    const message = dialog.getByLabelText('Message');
+    await user.type(message, 'Summarise this week’s reports');
+    act(() => requestOpenThread('host-mac/fix-reconnect'));
+    expect(message).toHaveValue('Summarise this week’s reports');
+    expect(message).toBeVisible();
+    await user.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(screen.getByRole('dialog', { name: /Reader/ })).toBeVisible();
   });
 
   it('never offers a command for incoming text, even if no work matches', async () => {

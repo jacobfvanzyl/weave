@@ -5,7 +5,7 @@ import { promptBlocks } from '@/chat/prompt-blocks';
 import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
 import { ScreenError } from '@/screen/screens';
 import { desktopBlock, screenBlock, terminalBlock, threadBlock } from '@/session/blocks';
-import { LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
+import { emptyLayout, LAYOUT_VERSION, layoutWith, tidy } from '@/session/layout';
 import { sessionOfThread } from '@/session/sessions';
 import type { StreamSocket } from '@/terminal/web/stream';
 import {
@@ -1095,13 +1095,18 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         const threadId = localId('thread');
         const git = gitOf(state.current.repositories, hostId, cwd);
         const created = summary(hostId, threadId, cwd, '', agentId, 0, Date.now(), git ? { git } : {});
+        const key = sessionOfThread(created);
         update((current) => ({
           ...current,
+          // A new Session gets its first Block through the same reveal and layout
+          // save as a real Host. Only existing fixtures start with a default Block.
+          ...(!current.layouts[key] && !current.model.known?.some(({ hostId, directory }) => sessionKey(hostId, directory) === key)
+            ? { layouts: { ...current.layouts, [key]: emptyLayout() } } : {}),
           transcripts: { ...current.transcripts, [created.key]: createTranscript(threadId) },
           shown: [...current.shown, created.key],
           model: { ...current.model, threads: [created, ...current.model.threads], selectedKey: created.key },
         }));
-        return { key: created.key, sessionKey: sessionOfThread(created) };
+        return { key: created.key, sessionKey: key };
       },
       async listDirectory({ hostId, path, hidden }) {
         const home = HOMES[hostId] ?? '/';

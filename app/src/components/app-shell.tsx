@@ -222,19 +222,35 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
  * the device, not the window's width. Until the app is paired with the Dispatcher, or once the
  * Dispatcher revoked it, it shows the pairing screen instead.
  */
-export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest, onSearchHandled }: {
+type AppShellProps = {
   controller: AppController;
   /** A `weave pair` link the app was opened with, for the person to confirm. */
   pairingOffer?: { url: string; code: string };
   onOfferShown?(): void;
   searchRequest?: SearchRequest;
   onSearchHandled?(): void;
-}) {
+};
+
+export function AppShell(props: AppShellProps) {
+  const { dispatcher, starting } = props.controller.model;
+  const id = dispatcher?.status === 'revoked' ? undefined : dispatcher?.id;
+  // Start-up may learn the Dispatcher after accepting a thread link. Retain that
+  // request on first connection, then reset the entire navigation stack and all
+  // open forms when an established pairing ends or is replaced.
+  const [pairing, setPairing] = useState({ id, generation: 0 });
+  if (pairing.id !== id) {
+    setPairing({ id, generation: pairing.generation + (pairing.id ? 1 : 0) });
+  }
+  return <WorkspaceShell key={pairing.generation} {...props}
+    restore={pairing.generation === 0 && Boolean(starting || id)} />;
+}
+
+function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest, onSearchHandled, restore }: AppShellProps & { restore: boolean }) {
   const phone = usePhoneLayout();
   const { model, actions } = controller;
   // The Session on screen: the controller's when it starts with one, as a fixture does, else the
   // one this device last showed.
-  const [selected, setSelected] = useState<string | undefined>(() => model.session?.key ?? loadLastSession());
+  const [selected, setSelected] = useState<string | undefined>(() => restore ? model.session?.key ?? loadLastSession() : undefined);
   // The Sessions the Hosts keep, and the one on screen before its Host has made it.
   // A Session being started here shows before its Host has it: its first Block makes it.
   const [starting, setStarting] = useState<string>();
@@ -243,7 +259,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
   // The tab in front in the Session on screen, as it says, for the list's Threads view.
   const [front, setFront] = useState<{ key: string; tab: string }>();
   // A thread asked for before its Host listed it, as by the link the app was opened with.
-  const [wanted, setWanted] = useState<string>();
+  const [wanted, setWanted] = useState<{ key: string; external?: boolean }>();
   const [hostsOpen, setHostsOpen] = useState(false);
   const [newSession, setNewSession] = useState<NewSessionTarget>();
   // Add Project, and whether New Session asked for it, so opens again with the Project it added.
@@ -276,7 +292,7 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
   // runs, and the Session this device last showed would wait on it for good.
   useEffect(() => {
     actions.selectSession?.(showing);
-  }, [showing, actions.selectSession]);
+  }, [showing, actions.selectSession, pairedWith]);
   useEffect(() => {
     if (!botId) setBotPage(false);
   }, [botId]);
@@ -291,23 +307,33 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
     setReveal(undefined);
     setSelected(key);
   };
-  const openThread = (key: string) => setWanted(key);
+  const openThread = (key: string) => setWanted({ key });
+  useOpenThreadRequests((key) => {
+    if (!unpaired && !pairingOffer && !modalOpen()) setWanted({ key, external: true });
+  });
   useEffect(() => {
     if (!wanted) return;
-    // A Bot's thread opens the Bot, its Session being listed as the Bot.
-    const owner = botOfThread(model.bots, wanted);
-    if (owner) {
-      setSelected(botSelection(owner.id));
-      setReveal(owner.thread ? wanted : undefined);
+    // A link or notification may have waited for its thread to be listed.
+    // Don't replace a form opened in the meantime, or queue it for later.
+    if (wanted.external && (unpaired || pairingOffer || modalOpen())) {
       setWanted(undefined);
       return;
     }
-    const session = sessionWith(sessions, wanted);
+    const { key } = wanted;
+    // A Bot's thread opens the Bot, its Session being listed as the Bot.
+    const owner = botOfThread(model.bots, key);
+    if (owner) {
+      setSelected(botSelection(owner.id));
+      setReveal(owner.thread ? key : undefined);
+      setWanted(undefined);
+      return;
+    }
+    const session = sessionWith(sessions, key);
     if (!session) return;
     setSelected(session.key);
-    setReveal(wanted);
+    setReveal(key);
     setWanted(undefined);
-  }, [wanted, sessions, model.bots]);
+  }, [wanted, sessions, model.bots, unpaired, pairingOffer]);
   const created = (thread: CreatedThread) => {
     setStarting(thread.sessionKey);
     select(thread.sessionKey);
@@ -352,7 +378,11 @@ export function AppShell({ controller, pairingOffer, onOfferShown, searchRequest
       setReveal((tab.blocks.find(({ id }) => id === focused) ?? tab.blocks[0])?.thread);
     }
   };
-  useOpenThreadRequests(openThread);
+  useEffect(() => {
+    if (starting && (selected !== starting || model.known?.some(({ hostId, directory }) => sessionKey(hostId, directory) === starting))) {
+      setStarting(undefined);
+    }
+  }, [starting, selected, model.known]);
 
   useEffect(() => {
     if (!pairingOffer || model.starting) return;
