@@ -1,7 +1,8 @@
-import type { ThreadSummary } from '@/app/app-controller';
+import type { AppModel, ThreadSummary } from '@/app/app-controller';
+import { requestKey } from '@/session/inbox';
 
 /** A notification the Mac shows for a thread. */
-export type Notice = { key: string; title: string; body: string };
+export type Notice = { key: string; title: string; body: string; item?: string };
 
 const named = (thread: ThreadSummary) => thread.title || `${thread.agentName} in ${thread.cwd.split('/').filter(Boolean).at(-1) ?? thread.cwd}`;
 
@@ -22,6 +23,30 @@ export function noticesFor(before: readonly ThreadSummary[], after: readonly Thr
     } else if (was.activity === 'running' && thread.activity === 'idle') {
       notices.push({ key: thread.key, title: named(thread), body: `${thread.agentName} finished its turn.` });
     }
+  }
+  return notices;
+}
+
+export type NoticeSource = Pick<AppModel, 'hosts' | 'inbox'> & { threads: readonly ThreadSummary[] };
+
+/** One source per Host. An initial snapshot (including after reconnect) is a baseline,
+ * not a backlog of alerts. The local path still handles older Hosts and finished turns. */
+export function macNotices(before: NoticeSource | undefined, after: NoticeSource): Notice[] {
+  if (!before) return [];
+  const local = noticesFor(before.threads, after.threads);
+  if (!after.inbox?.current) return local;
+  const shared = new Set(after.hosts.filter((host) => host.reportsRequests).map((host) => host.id));
+  const waiting = new Set(after.threads.filter((thread) => shared.has(thread.hostId) && thread.activity === 'waiting')
+    .map((thread) => thread.key));
+  const notices = local.filter((notice) => !waiting.has(notice.key));
+  if (!before.inbox?.current) return notices;
+  const known = new Set(before.inbox.items.map((item) => item.id));
+  for (const item of after.inbox.items) {
+    if (known.has(item.id) || !item.live || item.seenAt != null) continue;
+    notices.push({
+      key: requestKey(item), item: item.id, title: 'Weave',
+      body: item.request.kind === 'permission' ? 'A permission request is waiting.' : 'A question is waiting.',
+    });
   }
   return notices;
 }

@@ -43,7 +43,7 @@ import { ThreadReadState } from './thread-read-state';
  * and floating, and a Block of a type the app doesn't have; `screens`, a Session of windows'
  * Blocks (WVE-236), one in each way one can't be shown, on a Host that shows its windows.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'screens', 'desktop', 'apps'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -421,6 +421,7 @@ type MockState = {
   shown: string[];
   /** A thread shown to read only, beside them. */
   peeked?: string;
+  inspecting?: string;
   /** The Bots' schedules, by Bot. */
   schedules: Record<string, MockSchedule[]>;
 };
@@ -695,7 +696,46 @@ const desk = (now: number): MockState => {
   };
 };
 
+const inboxFixture = (now: number): MockState => {
+  const state = desk(now);
+  const focus = threadKey(MAC, 'focus');
+  const run = summary(MAC, 'nightly', WEAVE, 'Nightly report', 'codex', 3, now, { activity: 'waiting' });
+  const question: AcpTranscriptEvent = {
+    type: 'elicitation/requested', requestId: 'report-format',
+    request: { sessionId: 'nightly', mode: 'form', message: 'Which results should the report include?',
+      requestedSchema: { type: 'object', properties: { failures: { type: 'boolean', title: 'Include failed checks', default: true } } } },
+  };
+  state.transcripts[run.key] = reduceAcpEvent(createTranscript('nightly'), question);
+  state.transcripts[focus] = reduceAcpEvent(state.transcripts[focus], {
+    type: 'permission/requested', requestId: 'focus-permission',
+    request: {
+      sessionId: 'focus', toolCall: { toolCallId: 'tabs', title: 'bun test src/tabs.test.ts', kind: 'execute', status: 'in_progress' },
+      options: [{ optionId: 'once', name: 'Allow once', kind: 'allow_once' }, { optionId: 'reject', name: 'Reject', kind: 'reject_once' }],
+    },
+  });
+  const request = (id: string, threadId: string, pendingId: string, age: number, hostId = MAC) => ({
+    id, hostId, live: hostId === MAC,
+    request: { threadId, pendingId, kind: threadId === 'nightly' ? 'elicitation' as const : 'permission' as const, createdAt: now - age * MINUTE },
+  });
+  return {
+    ...state, shown: [], sessionKey: undefined,
+    model: { ...state.model, selectedKey: undefined, threads: [...state.model.threads, run],
+      known: state.model.known?.map((item) => item.directory === WEAVE
+        ? { ...item, keepsOwn: true, threads: [REVIEW, 'focus', 'notes'] } : item),
+      hosts: hosts(now, 'unreachable').map((host) => ({ ...host, reportsRequests: true })),
+      inbox: { current: true, items: [
+        request('first', 'focus', 'desk-permission', 6),
+        request('second', 'focus', 'focus-permission', 5),
+        { ...request('scout', 'b-scout-now', 'desk-permission', 4), seenAt: now - MINUTE },
+        request('report', 'nightly', 'report-format', 3),
+        request('build', 'upload-failures', 'upload', 2, SERVER),
+      ] },
+    },
+  };
+};
+
 const initialState = (scenario: MockScenario, now: number): MockState => {
+  if (scenario === 'inbox') return inboxFixture(now);
   if (scenario === 'desk') return desk(now);
   if (scenario === 'apps') {
     const base = desk(now);
@@ -929,7 +969,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     };
   };
   const open: Record<string, OpenThread> = {};
-  for (const key of new Set([...state.current.shown, ...(model.selectedKey ? [model.selectedKey] : []), ...(state.current.peeked ? [state.current.peeked] : [])])) {
+  for (const key of new Set([...state.current.shown, ...(model.selectedKey ? [model.selectedKey] : []), ...(state.current.peeked ? [state.current.peeked] : []), ...(state.current.inspecting ? [state.current.inspecting] : [])])) {
     const thread = openThread(key);
     if (thread) open[key] = thread;
   }
@@ -962,6 +1002,13 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       return { ...current, model: { ...current.model, threadErrors: message ? { ...rest, [key]: message } : rest } };
     });
     /** What's done in one thread: in the one `pick` gives when it's done. */
+    const resolve = (key: string, request: string) => {
+      const inbox = state.current.model.inbox;
+      if (!inbox) return;
+      const items = inbox.items.filter(({ hostId, request: { threadId, pendingId } }) =>
+        threadKey(hostId, threadId) !== key || request !== pendingId);
+      update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, items } } }));
+    };
     const threadActions = (pick: () => string | undefined): ThreadActions => ({
     canChooseQueue: true,
     send(text, attachments, intent) {
@@ -1024,6 +1071,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     respondToPermission(requestId, optionId) {
       const key = pick();
       if (!key) return;
+      resolve(key, requestId);
       reduce(key, { type: 'permission/resolved', requestId, optionId });
       if (requestId === 'desk-permission') {
         const allowed = optionId === 'once';
@@ -1039,6 +1087,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     respondToElicitation(requestId, response) {
       const key = pick();
       if (!key) return;
+      resolve(key, requestId);
       reduce(key, { type: 'elicitation/resolved', requestId, response });
       setThread(key, { activity: transcript(key).turn.status === 'running' ? 'running' : 'idle', waitingOn: undefined });
     },
@@ -1299,6 +1348,16 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         }));
       },
       ...threadActions(selectedKey),
+      async getInboxItem(id) { return state.current.model.inbox?.items.find((item) => item.id === id); },
+      markInboxSeen(id) {
+        const inbox = state.current.model.inbox;
+        if (!inbox) return;
+        const items = inbox.items.map((item) => item.id === id ? { ...item, seenAt: Date.now() } : item);
+        update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, items } } }));
+      },
+      inspectRequest(key) {
+        update((current) => ({ ...current, inspecting: key }));
+      },
       peekThread(key) {
         update((current) => ({ ...current, peeked: key }));
       },

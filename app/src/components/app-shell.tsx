@@ -9,6 +9,8 @@ import { useProjectLinks } from '@/app/project-links';
 import { ProjectLinksDialog } from '@/components/project-links-dialog';
 import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
 import { Home } from '@/components/home';
+import { InboxContext } from '@/app/inbox-context';
+import { useInboxNavigation } from './inbox';
 import { useOpenThreadRequests } from '@/app/open-thread';
 import { platform } from '@/app/platform';
 import { useQuickMenu } from '@/app/use-quick-menu';
@@ -302,14 +304,31 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
     if (model.session?.movedFrom && model.session.movedFrom === selected) setSelected(model.session.key);
   }, [model.session?.movedFrom, model.session?.key, selected]);
 
+  const inbox = useInboxNavigation(controller, (selection, block) => {
+    setWanted(undefined);
+    setBotPage(false);
+    setSelected(selection);
+    setReveal(block ? blockReveal(block) : undefined);
+  });
+  const openInbox = (id: string) => {
+    setWanted(undefined);
+    setReveal(undefined);
+    inbox.open(id);
+  };
   const select = (key?: string) => {
+    inbox.dismiss();
     setWanted(undefined);
     setReveal(undefined);
     setSelected(key);
   };
   const openThread = (key: string) => setWanted({ key });
   useOpenThreadRequests((key) => {
-    if (!unpaired && !pairingOffer && !modalOpen()) setWanted({ key, external: true });
+    if (!unpaired && !pairingOffer && !modalOpen()) {
+      inbox.dismiss();
+      setWanted({ key, external: true });
+    }
+  }, (id) => {
+    if (!unpaired && !pairingOffer && !modalOpen()) openInbox(id);
   });
   useEffect(() => {
     if (!wanted) return;
@@ -443,7 +462,7 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
     search: (query) => setPalette({ dispatcher: pairedWith, query }),
     manageBot: (key) => { select(key); setBotPage(true); },
-  }, projectLinks.links);
+  }, projectLinks.links, openInbox);
   useSessionHistory(selected, ordered, select);
   useCommand('palette.open', () => setPalette({ dispatcher: pairedWith }), !unpaired);
   useCommand('settings.open', () => setSettings(true), !unpaired);
@@ -490,9 +509,11 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
     onSessionEnded: (key) => setSelected((current) => current === key ? undefined : current),
   };
   return (
+    <InboxContext.Provider value={inbox.context}>
     <WorkspaceContext.Provider value={workspace}>
     <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
       {phone ? <PhoneShell {...shell} /> : <SplitShell {...shell} />}
+      {inbox.dialog}
       <WaitingBanner controller={controller} onOpen={openThread} />
       <HostsDialog controller={controller} open={hostsOpen} onOpenChange={setHostsOpen} offer={model.starting ? undefined : pairingOffer} />
       <NewSessionDialog controller={controller} sessions={sessions} target={newSession} onCreated={created} onStarted={started}
@@ -516,5 +537,6 @@ function WorkspaceShell({ controller, pairingOffer, onOfferShown, searchRequest,
       <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />
     </ResizableSidebarProvider>
     </WorkspaceContext.Provider>
+    </InboxContext.Provider>
   );
 }

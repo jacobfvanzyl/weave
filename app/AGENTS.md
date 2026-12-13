@@ -72,9 +72,11 @@ own (WVE-206).
   its Host keeps that (`sessions/add`, `OpenSession.own`), and the app has it count whatever a
   Block shows (`session-view.tsx`). A thread started from the TUI or a schedule is in no Session,
   whatever its directory. The app offers it in New Block, under From this directory, after the
-  Session's own, and says nothing else of it: banners, notifications, counts and `weave://thread`
-  links go by `ownThreads` and `threadSessions` (`src/session/sessions.ts`), which count a Bot's
-  current thread as the person's too. On a Host from before `sessions_add`, everything in a
+  Session's own. Thread alerts, counts and `weave://thread` links go by `ownThreads` and
+  `threadSessions` (`src/session/sessions.ts`), which count a Bot's current thread as the
+  person's too. The shared inbox (WVE-279) can also show a request outside a Session.
+  Inspect it with `thread/attach` using `observe` and show only the live card, leaving the
+  layout and membership alone. On a Host from before `sessions_add`, everything in a
   Session's directory still counts as its own.
 - A Bot is a Session of its own kind (WVE-178): the one at its home on its Host
   (`botDirectory`, `botSessionKey`), which the Host keeps as any other and knows nothing of. The
@@ -141,6 +143,12 @@ own (WVE-206).
   `>` search only. Keep exact titles ahead of group names and aliases out of external links.
 
 ## Finding and acting on work
+
+For WVE-279, `src/host/inbox.ts` watches the paired Dispatcher's inbox. Home and the
+palette use `src/session/inbox.ts` to list individual requests where supported and keep
+thread summaries as the fallback. A `weave://inbox/<id>` link and a Mac request alert both
+check the exact item and its Host request again. Mark seen only for the actual visible
+card in a focused window. Never infer it from Bot read state or thread attachment.
 
 Home, search and the next waiting request share `src/session/work-index.ts`. Index only the
 current Dispatcher's own summaries and explicit local Project links. A result's actions belong
@@ -241,7 +249,7 @@ Dispatcher no Host has joined, `unpaired`, the pairing screen, `markdown`, the f
 Markdown reply, `terminals`, a thread with its worktree's terminals to place, and `session`, a
 Session someone arranged: two tabs, Blocks docked side by side and one above another, a floating
 terminal, a minimized thread and a Block of a type the app doesn't have), `desk` (two threads side
-by side), `review` (transcript and changes), `screens` (window failure states), `apps` (App Blocks) and `desktop`
+by side), `inbox` (two permissions in one thread and a question outside a Session), `review` (transcript and changes), `screens` (window failure states), `apps` (App Blocks) and `desktop`
 (a dedicated display simulated with generated frames). `?idiom=phone` or `?idiom=pad`
 stands in for the device in a browser, since the layout follows the device, not the window's width.
 The Mac and iOS debug builds also accept a launch argument, e.g. `--mock=desk` or

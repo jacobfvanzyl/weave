@@ -58,6 +58,39 @@ const storeFor = (socket: SocketOpener) => new HostStore({
 
 const settle = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
 
+describe('the shared inbox', () => {
+  it('coalesces changes during watch, refreshes on resume and replaces the watch after disconnect', async () => {
+    const item = { id: 'inbox-1', hostId: 'h', request: { threadId: 't', pendingId: 'p', createdAt: 1, kind: 'permission' }, live: true };
+    const dispatcher = scriptedDispatcher([HOST_PROTOCOL.dispatcher.features.inbox], (method, _, notify) => {
+      if (method === 'inbox/watch') {
+        notify('inbox/changed', {});
+        notify('inbox/changed', {});
+        return { items: [] };
+      }
+      if (method === 'inbox/list') return { items: [item] };
+    });
+    const store = storeFor(dispatcher.socket);
+    const reads = () => dispatcher.asked.filter((method) => method.startsWith('inbox/'));
+    try {
+      await store.start();
+      await settle();
+      expect(reads()).toEqual(['inbox/watch', 'inbox/list']);
+      expect(store.snapshot().inbox).toEqual({ current: true, items: [item] });
+      await store.refresh();
+      await settle();
+      expect(reads()).toEqual(['inbox/watch', 'inbox/list', 'inbox/list']);
+      dispatcher.close();
+      expect(store.snapshot().inbox).toEqual({ current: false, items: [item] });
+      await expect(store.actions.getInboxItem!('inbox-1')).rejects.toThrow(/offline/);
+      await settle(60);
+      expect(reads().slice(3)).toEqual(['inbox/watch', 'inbox/list']);
+      expect(store.snapshot().inbox?.current).toBe(true);
+    } finally {
+      store.stop();
+    }
+  });
+});
+
 describe("a Bot's schedules", () => {
   const last: Occurrence = {
     id: 'o-1', scheduleId: 's-1', state: 'finished', outcome: 'failed', why: 'Sign in again.',

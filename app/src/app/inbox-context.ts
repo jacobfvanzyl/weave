@@ -1,0 +1,76 @@
+import { createContext, useContext, useEffect } from 'react';
+import type { InboxItem } from '@/host/protocol';
+import { requestKey } from '@/session/inbox';
+
+export type RequestTarget = {
+  key: string;
+  transcriptId: string;
+  entryId: string;
+  pendingId: string;
+  reached?(): void;
+};
+
+export const InboxContext = createContext<{
+  target?: RequestTarget;
+  items?: InboxItem[];
+  markSeen?(id: string): void;
+}>({});
+export const InboxThread = createContext<string | undefined>(undefined);
+
+/** A transcript may be mounted in a background tab or hidden by another Block.
+ * Count a visible part of the actual card, including the top of a tall form. */
+export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | null>, rows: ReadonlyMap<string, unknown> | string | undefined) {
+  const { items, markSeen } = useContext(InboxContext);
+  const key = useContext(InboxThread);
+  useEffect(() => {
+    const view = viewport.current;
+    if (!key || !view || !(typeof rows === 'string' ? rows : rows?.size) || !items?.length || !markSeen || !window.IntersectionObserver) return;
+    const waiting = new Map(items.filter((item) => requestKey(item) === key && item.live && item.seenAt == null)
+      .map((item) => [item.request.pendingId, item.id]));
+    if (!waiting.size) return;
+    const visible = new Set<Element>();
+    let focused = document.hasFocus();
+    const check = () => {
+      if (!focused || !document.hasFocus() || document.visibilityState !== 'visible') return;
+      for (const card of visible) {
+        const request = card.getAttribute('data-request-id');
+        const id = request && waiting.get(request);
+        if (!id || card.closest('[inert], [aria-hidden="true"], [hidden]')) continue;
+        const rect = card.getBoundingClientRect();
+        const bounds = view.getBoundingClientRect();
+        const top = Math.max(0, bounds.top, rect.top);
+        const bottom = Math.min(window.innerHeight, bounds.bottom, rect.bottom);
+        const left = Math.max(0, bounds.left, rect.left);
+        const right = Math.min(window.innerWidth, bounds.right, rect.right);
+        if (bottom - top < Math.min(rect.height, 32) || right <= left || bottom <= top) continue;
+        const at = document.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+        if (!at || !card.contains(at)) continue;
+        waiting.delete(request);
+        markSeen(id);
+      }
+    };
+    const observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      check();
+    });
+    for (const card of view.querySelectorAll('[data-request-id]')) observer.observe(card);
+    const blur = () => { focused = false; };
+    const focus = () => { focused = document.hasFocus(); check(); };
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
+    document.addEventListener('visibilitychange', focus);
+    document.addEventListener('focusin', check);
+    view.addEventListener('scroll', check, { passive: true });
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
+      document.removeEventListener('visibilitychange', focus);
+      document.removeEventListener('focusin', check);
+      view.removeEventListener('scroll', check);
+    };
+  }, [key, items, markSeen, rows, viewport]);
+}

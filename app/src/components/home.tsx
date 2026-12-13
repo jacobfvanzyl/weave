@@ -8,9 +8,11 @@ import { useWorkspace } from '@/app/workspace';
 import { SetupCommand } from '@/components/setup-command';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
+import { RequestRow } from './inbox-row';
+import type { WaitingRow } from '@/session/inbox';
 import { WorkRow } from '@/components/work-row';
 import { cn } from '@/lib/utils';
-import { recentWork, workSearchSummary, type Destination } from '@/session/work-index';
+import { recentWork, workSearchSummary } from '@/session/work-index';
 import icon from '../../assets/app-icon.svg';
 
 /** Home and the phone's workspace list both offer the command that adds the first Host. */
@@ -83,7 +85,8 @@ function PinnedSearches() {
   );
 }
 
-function WorkGroup({ title, items, action }: { title: string; items: Destination[]; action?: React.ReactNode }) {
+function WorkGroup({ title, items, action }: { title: string; items: WaitingRow[]; action?: React.ReactNode }) {
+  const { openInbox } = useWorkspace();
   if (!items.length) return null;
   return (
     <section aria-label={title}>
@@ -92,7 +95,9 @@ function WorkGroup({ title, items, action }: { title: string; items: Destination
         <span className='text-xs text-icon-muted tabular-nums'>{items.length}</span>
         {action}
       </div>
-      <ul>{items.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
+      <ul>{items.map((item) => item.kind === 'Request'
+        ? <RequestRow key={item.id} row={item} open={(id) => openInbox?.(id)} />
+        : <WorkRow key={item.id} item={item} />)}</ul>
     </section>
   );
 }
@@ -128,6 +133,11 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
           {!inline && <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>}
         </Button>}
         <PinnedSearches />
+        <WorkGroup title='Needs you' items={waiting} action={waiting.some((row) => row.kind !== 'Request' || !row.offline) &&
+          <Button variant='ghost' className='ml-auto text-xs text-muted-foreground pointer-coarse:min-h-11' onClick={() => runCommand('work.waiting')}>
+            Open next<HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.8} />
+          </Button>
+        } />
         {connecting ? (
           <div role='status' className='flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground'>
             <Spinner className='h-5 w-7' aria-hidden />Connecting…
@@ -143,11 +153,6 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
           </div>
         ) : (
           <>
-            <WorkGroup title='Needs you' items={waiting} action={
-              <Button variant='ghost' className='ml-auto text-xs text-muted-foreground pointer-coarse:min-h-11' onClick={() => runCommand('work.waiting')}>
-                Open next<HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.8} />
-              </Button>
-            } />
             <WorkGroup title='Pinned' items={favorites} />
             <WorkGroup title='Recent' items={all ? recent : recent.slice(0, 6)} action={recent.length > 6 &&
               <Button variant='ghost' className='ml-auto text-muted-foreground' onClick={() => setAll(!all)}>{all ? 'Show fewer' : `Show all ${recent.length}`}</Button>

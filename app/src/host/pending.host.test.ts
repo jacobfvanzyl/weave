@@ -132,6 +132,40 @@ describe.skipIf(!devHostAvailable())('pending requests in the app with a dev Hos
     expect(model().threadErrors).toBeUndefined();
   });
 
+  it('watches one request across devices, observes it without a Session and reconciles an answer elsewhere', async () => {
+    const { store: pad } = devStore({ deviceName: 'Test iPad' });
+    try {
+      await pad.start();
+      await pad.actions.pairDispatcher({ url: dispatcher.url, code: await dispatcher.offer() });
+      await waitFor(() => pad.snapshot().inbox?.current && pad.snapshot().hosts[0]?.reportsRequests, 'the inbox watch');
+      const { key } = thread();
+      await store.actions.send(`/write ${host.cwd}/inbox.txt hi`);
+      const tool = await waitFor(() => permissionTool(thread().transcript), 'the new permission');
+      const pendingId = tool.permission!.requestId;
+      const item = await waitFor(() => pad.snapshot().inbox?.items.find((entry) => entry.request.pendingId === pendingId), 'the shared item');
+      expect(item.hostId).toBe(hostId);
+      expect(item.request.threadId).toBe(threadId());
+      expect(item.live).toBe(true);
+      expect(await pad.actions.getInboxItem!(item.id)).toEqual(item);
+      pad.actions.inspectRequest!(key);
+      const observed = await waitFor(() => pad.snapshot().open?.[key]?.attached && pad.snapshot().open?.[key], 'an observer');
+      expect(permissionTool(observed.transcript)?.permission?.requestId).toBe(pendingId);
+      expect(pad.snapshot().session).toBeUndefined();
+      expect(pad.snapshot().selectedKey).toBeUndefined();
+      expect((await pad.actions.getInboxItem!(item.id))?.seenAt).toBeUndefined();
+      pad.actions.markInboxSeen!(item.id);
+      await waitFor(() => model().inbox?.items.find((other) => other.id === item.id)?.seenAt, 'seen on the phone');
+      await store.actions.respondToPermission(pendingId, 'allow');
+      await said(`Wrote ${host.cwd}/inbox.txt.`);
+      await waitFor(() => pad.snapshot().inbox?.items.length === 0, 'the other device to lose the item');
+      expect((await pad.actions.getInboxItem!(item.id))?.resolvedAt).toBeTypeOf('number');
+      pad.actions.inspectRequest!(undefined);
+      expect(pad.snapshot().open?.[key]).toBeUndefined();
+    } finally {
+      pad.stop();
+    }
+  }, 45_000);
+
   it("shows what the agent tells the person outside the conversation until it's dismissed, and keeps it out of the transcript (WVE-230)", async () => {
     await store.actions.send('/notice');
     await said('I told you about the limit.');
@@ -289,6 +323,12 @@ describe.skipIf(!devHostAvailable())('pending requests in the app with a dev Hos
 
     await tui.request('thread/close', { threadId });
     await waitFor(() => listed(key)?.state === 'closed', 'the thread to close');
+    // A tap racing a close must fail on the attach itself, even with a known agent and cwd.
+    store.actions.inspectRequest!(key);
+    await waitFor(() => model().threadErrors?.[key], 'the closed thread to refuse observation');
+    expect(model().threadErrors?.[key]).toMatch(/no longer pending/);
+    expect(listed(key)?.state).toBe('closed');
+    store.actions.inspectRequest!(undefined);
     await tui.request('thread/delete', { threadId });
     await waitFor(() => !listed(key), 'the thread to go');
   });

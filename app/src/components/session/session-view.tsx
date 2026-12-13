@@ -7,10 +7,11 @@
 // A Bot's Session (WVE-178) is skinned apart: no tabs, the Bot's name in their place, and its
 // Thread Block locked to the top left of the one tab, showing the Bot's current thread. Terminals
 // and other Blocks go beside it, never before it, and no second thread is offered.
-import { useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
+import { InboxContext } from '@/app/inbox-context';
 import { useAppWindowViews } from '@/app/app-window-views';
 import { BlockCommands } from '@/app/block-commands';
 import { useCommand } from '@/app/commands';
@@ -151,6 +152,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const focused = phone ? blockOnPhone(tab, view) : focusedBlock(tab, view);
   const update = (change: LayoutChange) => actions.updateLayout?.(session.key, change);
   const focus = (id: string) => changeView((current) => focusBlock(current, layout, id));
+  const { target: inboxTarget } = useContext(InboxContext);
   const sequence = useRef(0);
   const [request, setRequest] = useState<{ block: string; number: number }>();
   // Selecting a Block by pointer or Tab leaves the chosen control alone. A
@@ -165,7 +167,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
       else active.blur();
     }
     const target = findBlock(layout, id)?.block;
-    setRequest(target && threadOf(target) && !softKeyboard() ? { block: id, number: ++sequence.current } : undefined);
+    // An inbox jump gives focus to the request card itself, never the composer.
+    const thread = target && threadOf(target);
+    setRequest(thread && threadKey(session.hostId, thread) !== inboxTarget?.key && !softKeyboard()
+      ? { block: id, number: ++sequence.current } : undefined);
     focus(id);
   };
   useEffect(() => {

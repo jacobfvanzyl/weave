@@ -51,6 +51,41 @@ function controls(page: Page, id: string, idiom: string, mod: string) {
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
 const flows: Record<string, Flow> = {
+  inbox: {
+    mock: 'inbox',
+    async run({ page, phone, role, button, mod, capture }) {
+      if (phone) await role('tab', 'Home').click();
+      const needs = role('region', 'Needs you');
+      const row = (name: RegExp) => needs.getByRole('button', { name });
+      await row(/Permission 2.*New/).waitFor();
+      await row(/Scout.*Seen/).waitFor();
+      await capture('home');
+      await row(/Offline/).click();
+      await role('dialog', 'Request offline').waitFor();
+      await button('Close').click();
+      await row(/Nightly report/).click();
+      const report = role('dialog', 'Question');
+      await report.getByText('Which results should the report include?').waitFor();
+      await capture('question');
+      await report.getByRole('button', { name: 'Close', exact: true }).click();
+      await row(/Nightly report.*Seen/).click();
+      await report.getByRole('button', { name: 'Submit', exact: true }).click();
+      const ended = role('dialog', 'No longer waiting');
+      await ended.waitFor();
+      await capture('resolved');
+      await ended.getByRole('button', { name: 'Close', exact: true }).click();
+      await row(/Nightly report/).waitFor({ state: 'detached' });
+      await row(/Permission 2/).click();
+      const focused = (id: string) => page.waitForFunction((id) => document.activeElement?.getAttribute('data-request-id') === id, id);
+      await focused('focus-permission');
+      await capture('second');
+      await page.keyboard.press(mod + '+k');
+      await role('option', /Permission 2.*Seen/).waitFor();
+      await role('option', /Permission 1/).click();
+      await focused('desk-permission');
+      assert.equal(await page.locator('[data-request-id]').count(), 2);
+    },
+  },
   home: {
     mock: 'list',
     async run({ page, mod, phone, role, button, capture }) {

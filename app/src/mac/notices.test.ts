@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadSummary } from '@/app/app-controller';
-import { noticesFor, threadLink } from './notices';
+import { macNotices, type NoticeSource, noticesFor, threadLink } from './notices';
 
 const thread = (key: string, change: Partial<ThreadSummary> = {}): ThreadSummary => ({
   key,
@@ -31,6 +31,23 @@ describe('the notices the Mac shows', () => {
     expect(noticesFor([thread('h/1', { activity: 'waiting' })], [thread('h/1', { activity: 'running' })])).toEqual([]);
     expect(noticesFor([thread('h/1', { activity: 'idle' })], [thread('h/1', { activity: 'idle', title: 'Renamed' })])).toEqual([]);
   });
+});
+
+it('sends one Mac alert per new unseen request and retains local alerts through a Dispatcher outage', () => {
+  const item = { id: 'one', hostId: 'h', live: true, request: { threadId: '1', pendingId: 'p', kind: 'permission' as const, createdAt: 1 } };
+  const before: NoticeSource = { hosts: [{ id: 'h', name: 'Local', status: 'connected', reportsRequests: true }],
+    threads: [thread('h/1', { activity: 'running' })], inbox: { current: true, items: [] } };
+  const after: NoticeSource = { ...before, threads: [thread('h/1', { activity: 'waiting' })],
+    inbox: { current: true, items: [item, { ...item, id: 'read', seenAt: 5 }, { ...item, id: 'offline', live: false }] } };
+  expect(macNotices(undefined, after)).toEqual([]);
+  expect(macNotices(before, after)).toEqual([expect.objectContaining({ item: 'one' })]);
+  expect(macNotices(before, { ...after, inbox: before.inbox })).toEqual([]);
+  expect(macNotices(after, after)).toEqual([]);
+  expect(macNotices(after, { ...after, inbox: { current: true, items: [item, { ...item, id: 'two' }] } }))
+    .toEqual([expect.objectContaining({ item: 'two' })]);
+  const offline = { ...after, inbox: { items: [item], current: false } };
+  expect(macNotices(before, offline)).toEqual(noticesFor(before.threads, offline.threads));
+  expect(macNotices(offline, after)).toEqual([]);
 });
 
 describe('a link that opens a thread', () => {

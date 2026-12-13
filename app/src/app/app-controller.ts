@@ -1,4 +1,4 @@
-import type { BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
+import type { InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
@@ -42,6 +42,8 @@ export type HostSummary = {
   error?: string;
   /** Whether it lists entries (`files/list`), for choosing directories and completing paths. */
   canBrowse?: boolean;
+  /** The Host publishes individual human requests to the Dispatcher. */
+  reportsRequests?: boolean;
   /** Whether it renames threads (`thread/rename`). */
   canRename?: boolean;
   /** Whether it lists, makes and removes git worktrees (`worktrees`). */
@@ -514,6 +516,8 @@ export type AppModel = {
   starting?: boolean;
   /** None until this device pairs with the Dispatcher, which the app asks for first. */
   dispatcher?: DispatcherSummary;
+  /** Last known outstanding questions, scoped to this pairing. */
+  inbox?: import('@/host/inbox').InboxSnapshot;
   /** In the Dispatcher's order; the last it listed while it can't be reached. */
   hosts: HostSummary[];
   threads: ThreadSummary[];
@@ -725,6 +729,10 @@ export type AppActions = ThreadActions & {
    * wasn't open before is closed again once nothing else needs it, as a Bot's earlier thread.
    */
   peekThread?(key?: string): void;
+  getInboxItem?(id: string): Promise<InboxItem | undefined>;
+  markInboxSeen?(id: string): void;
+  /** Observe only an already open thread while locating the requested card. */
+  inspectRequest?(key?: string): void;
   /**
    * Adds a Bot (`bots/add`), its Dispatcher making its home on its Host with `job` in its
    * `AGENTS.md`. Rejects saying why not, as for a name taken or a Host away.

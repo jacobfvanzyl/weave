@@ -1,4 +1,6 @@
-import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { InboxContext, InboxThread, useVisibleRequests } from '@/app/inbox-context';
+import { pendingId } from '@/session/inbox';
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown02Icon, ArrowUp02Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@/components/ui/button';
@@ -11,6 +13,7 @@ import type { TimelineRow } from './timeline';
  * keyboard navigation, without putting the next Return on an answer or opening the keyboard. */
 export function useRequestTargets(model: AcpTranscript | undefined) {
   return useMemo(() => new Map((model ? pendingRequests(model) : []).map((entry) => [entry.id, {
+    'data-request-id': pendingId(entry),
     role: 'group',
     'aria-label': entry.kind === 'tool' ? 'Permission request' : 'Input request',
     tabIndex: -1,
@@ -84,6 +87,9 @@ export function RequestNavigation({ threadId, requests, rows, viewport, finding 
   finding: boolean;
 }) {
   const show = useMessageJump(viewport);
+  useVisibleRequests(viewport, requests);
+  const { target } = useContext(InboxContext);
+  const key = useContext(InboxThread);
   const opened = useRef<string>(undefined);
   const [chosen, setChosen] = useState<string>();
   const jump = (id: string, focus = true) => {
@@ -94,11 +100,20 @@ export function RequestNavigation({ threadId, requests, rows, viewport, finding 
   // This component mounts after history has loaded. Mark even a thread with no pending request
   // opened, so a new event, resolving another request or closing Find never steals the viewport.
   useLayoutEffect(() => {
+    if (target && target.key === key && target.transcriptId === threadId
+      && requests.get(target.entryId)?.['data-request-id'] === target.pendingId) {
+      opened.current = threadId;
+      const frame = requestAnimationFrame(() => {
+        jump(target.entryId);
+        target.reached?.();
+      });
+      return () => cancelAnimationFrame(frame);
+    }
     if (opened.current === threadId) return;
     opened.current = threadId;
     const first = requests.keys().next().value;
     if (!finding && first !== undefined) jump(first, false);
-  }, [threadId, requests, finding]);
+  }, [threadId, requests, finding, target, key]);
   if (!requests.size || finding) return null;
   return <JumpControls requests={requests} rows={rows} chosen={chosen} jump={jump} />;
 }

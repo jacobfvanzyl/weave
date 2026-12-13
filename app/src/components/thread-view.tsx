@@ -1,5 +1,5 @@
 import { Spinner } from '@/components/ui/spinner';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, Cancel01Icon, Delete02Icon, Edit02Icon, InformationCircleIcon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon, SparklesIcon, StopIcon, UserMultiple02Icon } from '@hugeicons/core-free-icons';
 import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, OpenThread, ThreadSummary } from '@/app/app-controller';
@@ -11,6 +11,7 @@ import { threadLink } from '@/app/work-actions';
 import { dragsWindow, platform } from '@/app/platform';
 import { usePhoneLayout } from '@/app/use-phone-layout';
 import { useUpdateNotice } from '@/app/use-update-notice';
+import { InboxContext, InboxThread } from '@/app/inbox-context';
 import { allSubagents, findSubagent, threadLabel, waitsForAnswer } from '@/chat/acp-transcript';
 import { ChatPane } from '@/chat/chat-pane';
 import { ActivityIndicator } from '@/components/activity-indicator';
@@ -297,7 +298,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   const phone = usePhoneLayout();
   // A subagent whose own transcript shows instead of the thread's.
   const [watching, setWatching] = useState<string>();
-  useEffect(() => setWatching(undefined), [thread.key]);
+  useLayoutEffect(() => setWatching(undefined), [thread.key]);
   const subagent = watching ? findSubagent(thread.transcript, watching) : undefined;
   const openSubagent = useCallback((threadId: string) => setWatching(threadId), []);
   const swipe = useEdgeSwipe(subagent ? () => setWatching(undefined) : onSwipeBack);
@@ -313,6 +314,13 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   const [outlining, setOutlining] = useState(false);
   const closeOutline = outlining ? () => setOutlining(false) : undefined;
   const [reviewing, setReviewing] = useState(false);
+  const { target } = useContext(InboxContext);
+  useLayoutEffect(() => {
+    if (!target || target.key !== thread.key) return;
+    setWatching(target.transcriptId === thread.transcript.threadId ? undefined : target.transcriptId);
+    setReviewing(false);
+    setOutlining(false);
+  }, [target, thread.key, thread.transcript.threadId]);
   const [linkResult, setLinkResult] = useState<string>();
   const entries = (subagent?.transcript ?? thread.transcript).entries;
   const canReview = useMemo(() => hasEdits(entries), [entries]);
@@ -371,6 +379,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
       .map(({ threadId }) => threadId),
   ];
   return (
+    <InboxThread.Provider value={thread.attached && host?.status === 'connected' ? thread.key : undefined}>
     <section aria-label={summary?.title || 'New thread'} data-slot='thread-view' className='relative flex min-h-0 min-w-0 flex-1' {...swipe}>
       <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
         {chrome === 'full'
@@ -526,5 +535,6 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
         </div>
       </div>
     </section>
+    </InboxThread.Provider>
   );
 }

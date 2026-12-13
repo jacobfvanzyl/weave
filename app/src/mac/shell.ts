@@ -7,13 +7,13 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { getCurrent, onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { isPermissionGranted, onAction, requestPermission, sendNotification } from '@tauri-apps/plugin-notification';
-import type { AppController, ThreadSummary } from '@/app/app-controller';
+import type { AppController } from '@/app/app-controller';
 import { COMMAND_GROUPS, COMMANDS, type CommandSpec, isCommand, runShellCommand, useCommandKeys } from '@/app/commands';
-import { requestOpenThread } from '@/app/open-thread';
+import { inboxLink, requestOpenInbox, requestOpenThread } from '@/app/open-thread';
 import { searchRequest, type SearchRequest } from '@/app/search-link';
 import { pairingLink } from '@/host/storage';
 import { ownThreads } from '@/session/sessions';
-import { noticesFor, threadLink } from './notices';
+import { macNotices, type NoticeSource, threadLink } from './notices';
 import { inShell, onMac } from './routes';
 
 /** Brings the window to the front, as a click on a notification or a link should. */
@@ -56,31 +56,35 @@ function useMenu() {
 
 /** Notifies of threads that need the person, or finished, while the window isn't in front; a click shows the thread. */
 function useNotifications(controller: AppController) {
-  const before = useRef<readonly ThreadSummary[]>([]);
+  const before = useRef<NoticeSource>(undefined);
   const allowed = useRef<boolean | undefined>(undefined);
-  // Only of threads in a Session, or a Bot's: the app says nothing of one started elsewhere.
-  const { threads: listed, known, bots } = controller.model;
+  // Thread-level alerts are limited to Sessions and Bots. The inbox can also name an occurrence.
+  const { threads: listed, known, bots, inbox, hosts } = controller.model;
   const threads = useMemo(() => ownThreads({ threads: listed, known, bots }), [listed, known, bots]);
   useEffect(() => {
     if (!onMac()) return;
     const listening = onAction(({ actionId, notification }) => {
       const key = notification?.extra?.thread;
-      if (actionId !== 'tap' || typeof key !== 'string') return;
-      requestOpenThread(key);
+      const item = notification?.extra?.item;
+      if (actionId !== 'tap') return;
+      if (typeof item === 'string') requestOpenInbox(item);
+      else if (typeof key === 'string') requestOpenThread(key);
+      else return;
       void front();
     });
     return () => { void listening.then((listener) => listener.unregister()).catch(() => {}); };
   }, []);
   useEffect(() => {
-    const notices = noticesFor(before.current, threads);
-    before.current = threads;
+    const source = { threads, hosts, inbox };
+    const notices = macNotices(before.current, source);
+    before.current = source;
     if (!onMac() || notices.length === 0 || document.hasFocus()) return;
     void (async () => {
       allowed.current ??= await isPermissionGranted() || await requestPermission() === 'granted';
-      if (!allowed.current) return;
-      for (const notice of notices) sendNotification({ title: notice.title, body: notice.body, extra: { thread: notice.key } });
+      if (!allowed.current || document.hasFocus()) return;
+      for (const notice of notices) sendNotification({ title: notice.title, body: notice.body, extra: notice.item ? { item: notice.item } : { thread: notice.key } });
     })().catch(() => {});
-  }, [threads]);
+  }, [threads, hosts, inbox]);
 }
 
 /** A search link only prefills the palette. Thread and pairing links have their own handlers. */
@@ -98,6 +102,12 @@ function useLinks() {
         const request = searchRequest(url);
         if (request) {
           setSearch(request);
+          void front();
+          continue;
+        }
+        const item = inboxLink(url);
+        if (item) {
+          requestOpenInbox(item);
           void front();
           continue;
         }

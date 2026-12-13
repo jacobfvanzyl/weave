@@ -1,8 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type AppModel, type SessionSummary, threadKey } from './app-controller';
 import { useCommand } from './commands';
 import { type AppWindowViews, useAppWindowViews } from './app-window-views';
-import { type Destination, indexWork, nextWaiting, waitingWork } from '@/session/work-index';
+import { type WaitingRow, waitingRows } from '@/session/inbox';
+import { type Destination, indexWork, nextWaiting } from '@/session/work-index';
 import { openExternal } from './external-links';
 import type { ProjectLink } from './project-links';
 import { type Navigate, type WorkAction, workActions } from './work-actions';
@@ -10,7 +11,8 @@ import { type Navigate, type WorkAction, workActions } from './work-actions';
 type Workspace = {
   apps?: AppWindowViews;
   work: Destination[];
-  waiting: Destination[];
+  waiting: WaitingRow[];
+  openInbox?(id: string): void;
   pinned: Destination[];
   pins: ReadonlySet<string>;
   togglePin(id: string): void;
@@ -37,7 +39,7 @@ function loadPins(dispatcher?: string): string[] {
 }
 
 /** Pins stay on this device, including while the Host which owns a destination is away. */
-export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[]): Workspace {
+export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[], openInbox?: (id: string) => void): Workspace {
   const dispatcher = model.dispatcher?.id;
   const apps = useAppWindowViews(model);
   const [saved, setSaved] = useState<{ dispatcher?: string; ids: string[] }>();
@@ -55,7 +57,7 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
   };
 
   const work = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.session?.key, model.session?.layout, model.session?.terminals, model.threads, model.unread, sessions]);
-  const waiting = useMemo(() => waitingWork(work), [work]);
+  const waiting = useMemo(() => waitingRows(model, work), [work, model.inbox, model.dispatcher?.status]);
   const pinned = useMemo(() => {
     const indexed = new Map(work.map((item) => [item.id, item]));
     return [...pins].flatMap((id) => indexed.get(id) ?? []);
@@ -76,10 +78,21 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
       case 'Host': navigate.connections(); break;
     }
   };
-  const next = nextWaiting(waiting, selected, model.selectedKey);
-  useCommand('work.waiting', () => next && open(next), !!next);
+  const last = useRef<string>(undefined);
+  const available = waiting.filter((item) => item.kind !== 'Request' || !item.offline);
+  useCommand('work.waiting', () => {
+    if (!available.length) return;
+    const previous = available.findIndex((row) => row.id === last.current);
+    const next = model.inbox
+      ? available[(previous + 1) % available.length]
+      : nextWaiting(available.filter((row) => row.kind !== 'Request'), selected, model.selectedKey);
+    if (!next) return;
+    last.current = next.id;
+    if (next.kind === 'Request') openInbox?.(next.id);
+    else open(next);
+  }, !!available.length);
   const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
-  return { apps, work, waiting, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
+  return { apps, work, waiting, openInbox: (id) => { last.current = id; openInbox?.(id); }, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 
 /** Session history is per window. A Session which has since ended is skipped on the way back. */

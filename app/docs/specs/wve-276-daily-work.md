@@ -13,6 +13,19 @@ Choose **Open next** under **Needs you** to go straight to a pending request. We
 the thread even when it sits in another tab, a minimized Block or a Bot. Jumping to a
 request leaves the answer to you.
 
+On a Dispatcher and Host with the shared inbox, **Needs you** lists each permission and
+question separately. Open one from Home or **⌘K**. Use **⌘⇧U** to move through the live
+requests, including two in the same thread. A request outside a Block opens on its own.
+Closing the question leaves the Session layout alone.
+
+**Seen** means the card was visible on a focused device. It still needs an answer. An
+**Offline** request stays listed until Weave can check with its Host. If another device
+answered first, the row disappears and its old link says **No longer waiting**. An old
+link never answers a request or follows a Bot into its next thread.
+
+The inbox works with notifications turned off. While the Dispatcher is unavailable,
+the Mac still shows work waiting on its own Host.
+
 On a phone, choose **Home**, **Sessions** or **Threads** on the bottom rail. On a Mac or
 iPad, open Home from the top of the sidebar. Pin a row with the pin at its right, or open
 the result's actions. Pins stay on this device for this Dispatcher. An urgent pinned item

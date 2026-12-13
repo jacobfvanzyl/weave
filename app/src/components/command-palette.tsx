@@ -14,11 +14,13 @@ import { PaletteCommand } from '@/components/palette-command';
 import { PaletteFilters } from '@/components/palette-filters';
 import { usePaletteRows } from '@/components/use-palette-rows';
 import { useResultCursor } from '@/components/use-result-cursor';
+import { RequestLabel } from './inbox-row';
+import type { WaitingRow } from '@/session/inbox';
 import { WorkIcon } from '@/components/work-row';
 import { filterWork, findWork, recentWork, searchTerms, parseSearch, type Destination, type WorkFilter } from '@/session/work-index';
 
-type Result = { id: string; group: string } & ({ command: CommandSpec } | { item: Destination });
-const rows = (items: Destination[], group: string): Result[] => items.map((item) => ({ item, group, id: item.id }));
+type Result = { id: string; group: string } & ({ command: CommandSpec } | { item: WaitingRow });
+const rows = (items: WaitingRow[], group: string): Result[] => items.map((item) => ({ item, group, id: item.id }));
 
 /** Search here only touches the summaries this device already has. Full message search lives in a thread. */
 export function CommandPalette({ open, onOpenChange, linkedQuery }: {
@@ -31,7 +33,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
   const input = useRef<HTMLInputElement>(null);
   const [acting, setActing] = useState<string>();
   useLayoutEffect(() => { input.current?.focus(); }, [acting]);
-  const { work, open: visit, waiting, pinned, pins, togglePin } = useWorkspace();
+  const { work, open: visit, openInbox, waiting, pinned, pins, togglePin } = useWorkspace();
   const commands = useCommandsOn().filter(({ id }) => id !== 'palette.open');
   const onlyCommands = query.trimStart().startsWith('>');
   const { words, selected } = useMemo(() => onlyCommands
@@ -57,6 +59,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
     // Let the dialog restore focus before the command asks for the keyboard.
     setTimeout(() => {
       if ('command' in result) runCommand(result.command.id as CommandId);
+      else if (result.item.kind === 'Request') openInbox?.(result.item.id);
       else visit(result.item);
     }, 0);
   };
@@ -64,7 +67,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
   const start = commands.find(({ id }) => id === 'session.new') ?? commands.find(({ id }) => id === 'project.add');
   const cursor = useResultCursor(results, run);
   const list = usePaletteRows(results.length, places[0]?.group === 'Results' ? places.length : 0, cursor.index, query, !!acting);
-  const active = cursor.active && 'item' in cursor.active ? cursor.active.item : undefined;
+  const active = cursor.active && 'item' in cursor.active && cursor.active.item.kind !== 'Request' ? cursor.active.item : undefined;
   const showActions = (item: Destination) => {
     cursor.select(item.id);
     setActing(item.id);
@@ -155,7 +158,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                     <div {...cursor.option(result, at)} style={list.optionStyle(at)}
                       aria-setsize={results.length} aria-posinset={at + 1}
                       onContextMenu={(event) => {
-                        if ('item' in result) {
+                        if ('item' in result && result.item.kind !== 'Request') {
                           event.preventDefault();
                           showActions(result.item);
                         }
@@ -163,6 +166,8 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                       className='group/option flex min-h-9 cursor-default items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm aria-selected:bg-muted pointer-coarse:min-h-11'>
                       {'command' in result ? (
                         <PaletteCommand command={result.command} grouped={grouped} aliases={onlyCommands} />
+                      ) : result.item.kind === 'Request' ? (
+                        <RequestLabel row={result.item} />
                       ) : (
                         <>
                           <WorkIcon item={result.item} />
@@ -175,7 +180,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                           <span className='shrink-0 text-xs text-muted-foreground [@media(hover:hover)]:group-aria-selected/option:hidden'>{result.item.kind}</span>
                           <span aria-hidden='true' title={`Actions for ${result.item.title}`}
                             className='-my-1 -mr-1 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background/60 hover:text-foreground active:bg-background [@media(hover:hover)]:hidden [@media(hover:hover)]:group-aria-selected/option:flex'
-                            onClick={(event) => { event.stopPropagation(); showActions(result.item); }}>
+                            onClick={(event) => { event.stopPropagation(); if (result.item.kind !== 'Request') showActions(result.item); }}>
                             <HugeiconsIcon icon={MoreHorizontalIcon} className='size-4' strokeWidth={2} />
                           </span>
                         </>
@@ -213,7 +218,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
               <span className='ml-auto hidden items-center gap-1.5 sm:flex' aria-live='polite'>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
               {cursor.active && (
                 <span className='hidden h-7 items-center gap-1 text-foreground sm:flex'>
-                  {active ? primaryAction(active) : 'Run command'}
+                  {active ? primaryAction(active) : 'command' in cursor.active ? 'Run command' : 'Open request'}
                   <HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5 text-muted-foreground' strokeWidth={2} />
                 </span>
               )}

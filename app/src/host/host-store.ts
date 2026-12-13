@@ -6,6 +6,7 @@ import {
   reduceAcpEvent,
   reduceJournalEvent,
 } from '@/chat/acp-transcript';
+import { Inbox } from './inbox';
 import { promptBlocks, queuedContent } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
 import type {
@@ -125,6 +126,7 @@ export type HostStoreOptions = {
 
 /** The Dispatcher this device is paired with (ADR 0030), and the connection to its API. */
 type DispatcherEntry = {
+  inbox: Inbox;
   record: DispatcherRecord;
   key: DeviceKey;
   status: DispatcherStatus;
@@ -475,6 +477,8 @@ export class HostStore {
   #canMarkBotRead = false;
   /** A thread shown to read only (`peekThread`), beside the threads on screen. */
   #peeked?: string;
+  #inspecting?: string;
+  #visible: string[] = [];
   /** Threads opened only to be read, which close again once nothing needs them. */
   readonly #closeWhenLeft = new Set<string>();
   readonly #perThread = new Map<string, ThreadActions>();
@@ -596,6 +600,7 @@ export class HostStore {
       return;
     }
     dispatcher.relists = 0;
+    dispatcher.inbox.refresh();
     void this.#listProjects(dispatcher);
     if (!dispatcher.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.botsWatch)) void this.#watchBots(dispatcher);
     await Promise.all([this.#wakeDispatcher(dispatcher), ...[...this.#hosts.values()].map((entry) => this.#wake(entry))]);
@@ -612,6 +617,7 @@ export class HostStore {
       }
       // Likely on a network that's gone: the Dispatcher will see it go, and this device needn't wait.
       if (dispatcher.connection === connection) {
+        dispatcher.inbox.disconnect();
         dispatcher.connection = undefined;
         connection.close();
       }
@@ -775,6 +781,13 @@ export class HostStore {
     attachScreen: (hostId, window, pid, binding) => this.#attachScreen(hostId, window, pid, binding),
     screenPermissions: (hostId) => this.#screensOf(hostId).request('screens/permissions', {}),
     peekThread: (key) => this.#peek(key),
+    getInboxItem: (id) => this.#dispatcher?.inbox.get(id) ?? Promise.reject(new Error('Inbox offline')),
+    markInboxSeen: (id) => { void this.#dispatcher?.inbox.markSeen(id); },
+    inspectRequest: (key) => {
+      if (key === this.#inspecting) return;
+      this.#inspecting = key;
+      this.#show(this.#visible, this.#selectedKey, false);
+    },
     addBot: async ({ name, hostId, agentId, job }) => {
       try {
         const { bot } = await this.#dispatcherApi().request('bots/add', { name, host: hostId, agentId, ...(job?.trim() ? { job: job.trim() } : {}) });
@@ -930,6 +943,7 @@ export class HostStore {
   /** What the Dispatcher told this connection. */
   #dispatcherNotified(dispatcher: DispatcherEntry, connection: DispatcherConnection, notification: DispatcherNotification) {
     if (dispatcher.connection !== connection || this.#dispatcher !== dispatcher) return;
+    if (notification.method === 'inbox/changed') return dispatcher.inbox.refresh();
     if (dispatcher.botsEarly) {
       dispatcher.botsEarly.push(notification);
       return;
@@ -972,14 +986,13 @@ export class HostStore {
    */
   #peek(key?: string) {
     if (this.#peeked === key) return;
-    const previous = this.#peeked;
     this.#peeked = key;
     if (key) {
       const [hostId, ...rest] = key.split('/');
       const listing = this.#hosts.get(hostId)?.threads.find(({ info }) => info.sessionId === rest.join('/'));
       if (!this.#shown.has(key) && listing?.state !== 'open') this.#closeWhenLeft.add(key);
     }
-    this.#show([...this.#shown].filter((shown) => shown !== previous), this.#selectedKey, false);
+    this.#show(this.#visible, this.#selectedKey, false);
   }
 
   /** What's done in one thread, in the one `pick` gives when it's done. */
@@ -1113,6 +1126,7 @@ export class HostStore {
   /** `record` is the pairing from now on, with the Hosts it last listed. */
   #adopt(record: DispatcherRecord): DispatcherEntry {
     const dispatcher: DispatcherEntry = {
+      inbox: new Inbox(() => this.#changed()),
       record,
       key: this.#options.keyFor(record.keyId),
       status: 'connecting',
@@ -1136,6 +1150,7 @@ export class HostStore {
     clearTimeout(dispatcher.retry);
     dispatcher.retry = undefined;
     const previous = dispatcher.connection;
+    dispatcher.inbox.disconnect();
     dispatcher.connection = undefined;
     previous?.close();
     dispatcher.connecting?.abort();
@@ -1179,6 +1194,7 @@ export class HostStore {
     dispatcher.error = undefined;
     dispatcher.attempt = 0;
     dispatcher.relists = 0;
+    dispatcher.inbox.connect(connection);
     this.#changed();
     void this.#listProjects(dispatcher);
     void this.#watchBots(dispatcher);
@@ -1236,6 +1252,7 @@ export class HostStore {
 
   #dispatcherClosed(dispatcher: DispatcherEntry, connection: DispatcherConnection, close: { code?: number; reason?: string }) {
     if (dispatcher.connection !== connection) return;
+    dispatcher.inbox.disconnect();
     dispatcher.connection = undefined;
     switch (close.code) {
       case HOST_PROTOCOL.websocket.closeRevoked:
@@ -1263,6 +1280,7 @@ export class HostStore {
 
   /** Lets go of the Dispatcher's connection and stops its timers. */
   #letGo(dispatcher: DispatcherEntry) {
+    dispatcher.inbox.disconnect();
     clearTimeout(dispatcher.retry);
     clearTimeout(dispatcher.relist);
     dispatcher.retry = undefined;
@@ -1557,6 +1575,8 @@ export class HostStore {
     }
     if (this.#selectedKey?.startsWith(`${hostId}/`)) this.#selectedKey = undefined;
     this.#shown = new Set([...this.#shown].filter((key) => !key.startsWith(`${hostId}/`)));
+    this.#visible = this.#visible.filter((key) => this.#shown.has(key));
+    if (this.#inspecting?.startsWith(`${hostId}/`)) this.#inspecting = undefined;
     this.#sessions.forget(hostId);
     if (this.#session?.hostId === hostId) this.#session = undefined;
   }
@@ -1838,7 +1858,9 @@ export class HostStore {
    * otherwise a thread this device just started stays until a layout has shown it once.
    */
   #show(keys: string[], front: string | undefined, exactly: boolean) {
+    this.#visible = keys;
     const wanted = new Set(keys);
+    if (this.#inspecting) wanted.add(this.#inspecting);
     if (front) wanted.add(front);
     if (this.#peeked) wanted.add(this.#peeked);
     for (const key of this.#fresh) {
@@ -1921,10 +1943,18 @@ export class HostStore {
     const connection = entry?.connection;
     if (!entry || !connection) return;
     const listing = entry.threads.find(({ info }) => info.sessionId === followed.threadId);
+    // A stale notification must never load a closed thread in its agent. The Host
+    // enforces this on the attach itself, including after a link replacement.
+    const inspecting = this.#inspecting === keyOf(followed);
+    if (inspecting && !connection.supports('thread/observe')) {
+      this.#fail(keyOf(followed), 'This Host cannot check the request safely.');
+      return;
+    }
     followed.tag = this.#nextTag++;
     connection.open({
       attach: {
         threadId: followed.threadId,
+        ...(inspecting ? { observe: true } : {}),
         ...(followed.follower.position ? { after: followed.follower.position } : {}),
         // A thread the Host has no record of is named by its agent and directory.
         ...(listing ? { agentId: listing.agentId, cwd: listing.info.cwd } : {}),
@@ -1951,6 +1981,11 @@ export class HostStore {
       if (failedWith(event.error, CONNECTION_CLOSED)) {
         // Reconnecting attaches again when this connection ends.
         entry.attachCut = true;
+        return;
+      }
+      if (this.#inspecting === keyOf(followed)) {
+        this.#fail(keyOf(followed), failedWith(event.error, HOST_PROTOCOL.errors.threadNotOpen)
+          ? 'This request is no longer pending.' : describe(event.error));
         return;
       }
       // A blank thread that expired while away (idle grace or Host restart) has no record on the
@@ -2004,7 +2039,7 @@ export class HostStore {
       if (pending.kind === 'clientTool') this.#runIfMine(followed, pending);
     }
     this.#changed();
-    if (!running) void this.#sendQueued(followed);
+    if (!running && this.#inspecting !== keyOf(followed)) void this.#sendQueued(followed);
   }
 
   /** Shows a Session: its directory's terminals are listed and kept up to date while it's on screen. */
@@ -2697,6 +2732,8 @@ export class HostStore {
     });
     if (followed) this.#followed.delete(key);
     this.#shown.delete(key);
+    this.#visible = this.#visible.filter((shown) => shown !== key);
+    if (this.#inspecting === key) this.#inspecting = undefined;
     this.#fresh.delete(key);
     if (this.#selectedKey === key) this.#selectedKey = undefined;
     await this.#list(entry);
@@ -2714,6 +2751,8 @@ export class HostStore {
     });
     this.#followed.delete(key);
     this.#shown.delete(key);
+    this.#visible = this.#visible.filter((shown) => shown !== key);
+    if (this.#inspecting === key) this.#inspecting = undefined;
     this.#fresh.delete(key);
     discardComposerDraft(key);
     this.#read.forget(key);
@@ -2811,6 +2850,8 @@ export class HostStore {
     this.#canSetBotAvatars = false;
     this.#canMarkBotRead = false;
     this.#peeked = undefined;
+    this.#visible = [];
+    this.#inspecting = undefined;
     this.#closeWhenLeft.clear();
   }
 
@@ -2836,7 +2877,7 @@ export class HostStore {
         : {}),
       ...(followed.updating ? { updating: true } : {}),
       ...(followed.reopening ? { reopening: true } : {}),
-      ...(followed.loading ? { loading: true } : {}),
+      ...(followed.loading || (this.#inspecting === key && !followed.pendingShown) ? { loading: true } : {}),
       ...(this.#hosts.get(followed.hostId)?.connection?.supports(HOST_PROTOCOL.features.mcpServers)
         ? { mcpServers: followed.state?.mcpServers ?? [] }
         : {}),
@@ -2880,6 +2921,7 @@ export class HostStore {
         name: entry.name,
         status: entry.status,
         ...(entry.error ? { error: entry.error } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.watchPending) ? { reportsRequests: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktrees) ? { canWorktree: true } : {}),
@@ -2946,6 +2988,7 @@ export class HostStore {
     }
     return {
       ...(this.#starting ? { starting: true } : {}),
+      ...(dispatcher?.status !== 'revoked' && dispatcher?.inbox.snapshot ? { inbox: dispatcher.inbox.snapshot } : {}),
       ...(dispatcher
         ? {
             dispatcher: {
