@@ -1,11 +1,29 @@
 # weave
 
-A terminal client for [ACP](https://agentclientprotocol.com) agents such as Claude,
-Codex and Gemini, built after Codex CLI's TUI. Like Codex it runs fullscreen: the
-composer stays at the bottom while the transcript scrolls above it. `--no-alt-screen`
-runs inline instead, with finished history in your terminal's own scrollback.
+Weave brings your [ACP](https://agentclientprotocol.com) agents, terminals and Mac
+windows together on Mac, iPad and iPhone. Each Host runs your work on its own computer.
+The Dispatcher connects your devices to those Hosts and keeps your Projects and Bots.
 
-## Run
+## The app
+
+- Open **Home** to see what needs a decision. Choose **Next Waiting Request** to reveal
+  the exact thread, including one in a minimized Block or a Bot.
+- Use **⌘K** to find work. Type `>wt` to start a worktree, `>ns` to start a Session
+  or `>vd` to open a Virtual Desktop on a supported Mac. Press Return to choose.
+- Put threads, terminals and live Mac windows side by side in a Session. The optional
+  Mac helper can also add a dedicated display in your current login. Each viewer
+  explicitly opens the view. Control starts off.
+
+See [Daily work in Weave](app/docs/specs/wve-276-daily-work.md) for the workflows,
+permissions and keyboard shortcuts. The [app guide](app/AGENTS.md#commands) covers
+building and pairing. To explore with sample data, run `bun install` and `bun run dev`
+in `app/`, then open [a split Session](http://localhost:5174/?mock=desk) or
+[the simulated desktop](http://localhost:5174/?mock=desktop).
+
+## Run the terminal client
+
+The terminal client runs fullscreen with the composer below the transcript.
+Use `--no-alt-screen` to keep finished history in your terminal's scrollback.
 
 ```bash
 cargo build                                        # from the repository root
@@ -268,12 +286,14 @@ in a split.
 
 `weave` is a Cargo workspace at the repository root, one crate per directory: the Host protocol
 (`protocol/`), the Host (`host/`), agents and their launch (`agents/`), ACP (`acp-core/`), a Rust
-client of the Host (`host-client/`), the `weave` binary (`cli/`), the TUI (`tui/`) and a scripted
-agent for tests (`fake-agent/`). [`AGENTS.md`](AGENTS.md) says what each owns, and
+client of the Host (`host-client/`), the Dispatcher (`dispatcher/`), remote access (`remote/`),
+the terminal holder (`holder/`), the `weave` binary (`cli/`), the TUI (`tui/`) and two scripted
+helpers for tests (`fake-agent/` and `fake-screen/`). [`AGENTS.md`](AGENTS.md) says what each owns, and
 [`CONTEXT.md`](CONTEXT.md) is the glossary.
 
 [The weave app](app/AGENTS.md), a client of the Host for the Mac, iPad and iPhone, lives in `app/`
-(WVE-91). The independent [mobile trackpad and Pencil tablet project](trackpad/README.md) lives in
+(WVE-91). The optional [Mac screen helper](screen/AGENTS.md) lives in `screen/`.
+The independent [mobile trackpad and Pencil tablet project](trackpad/README.md) lives in
 `trackpad/` (WVE-81), with its own native build.
 
 Decisions are in [`docs/adr/`](docs/adr/), the Host protocol's specs in

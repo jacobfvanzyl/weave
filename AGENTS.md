@@ -1,6 +1,6 @@
 # Weave
 
-This repository holds the weave Host, its clients (the `weave` CLI and TUI, and the app for iPad and iPhone), and an independent trackpad project. Earlier iterations (Portal, Alpha, the product protocol and their experiments) were retired in ADR 0014 and are recoverable from Git at commit `e30f6e93`; ADR 0015 brought Alpha back as the app.
+This repository holds the weave Host, its clients (the `weave` CLI and TUI, and the app for Mac, iPad and iPhone), and an independent trackpad project. Earlier iterations (Portal, Alpha, the product protocol and their experiments) were retired in ADR 0014 and are recoverable from Git at commit `e30f6e93`; ADR 0015 brought Alpha back as the app.
 
 | Path | Ownership |
 | --- | --- |
@@ -14,6 +14,8 @@ This repository holds the weave Host, its clients (the `weave` CLI and TUI, and 
 | `cli/` | The `weave` binary and its subcommands (`weave-cli`), Host autostart and its launchd and systemd services included. Read `cli/AGENTS.md`. |
 | `tui/` | The interactive terminal client (`weave-tui`): fullscreen transcript or inline viewport, chat state, composer, and in Rex a thread's transcript block over its composer block (WVE-258). Frozen again (ADR 0034, ADR 0039): new features go to the app, and the TUI takes only what keeps it building, passing its tests and working against the Host protocol. Read `tui/AGENTS.md`. |
 | `fake-agent/` | A scripted ACP agent (`weave-fake-agent`) for tests and live runs. Read `fake-agent/AGENTS.md`. |
+| `screen/` | The optional `weave-screen` helper on macOS 14 and later. The Host runs one process to share chosen windows or its dedicated Virtual Desktop. Read `screen/AGENTS.md` before working in it. |
+| `fake-screen/` | A scripted screen helper for isolated Host and Dispatcher tests. It needs no display access. |
 | `holder/` | The holder (`weave-holder`, ADR 0022): keeps one terminal's PTY, shell and screen alive for the Host, with libghostty-vt, which it builds with Zig at the commit `ghostty.toml` pins. Read `holder/AGENTS.md`. |
 | `app/` | The weave app: a React client of the weave Host for the Mac, iPad and iPhone, in one Tauri shell (ADR 0032, ADR 0033, ADR 0039; WVE-91, WVE-204, WVE-221): `app/src-tauri`, a crate outside the Cargo workspace whose core links `weave-host-client`. It lists the person's Sessions under their Projects, which it adds and changes too (WVE-220), and shows each as tabs of Blocks, laid out from the document its Host keeps (ADR 0031, WVE-203), and their Bots above them, each opening as the Session at its home with its thread locked to the top left (WVE-178). It draws terminals in the page, with libghostty-vt built to WebAssembly at the holder's pin (WVE-205). Read `app/AGENTS.md` before working in it. |
 | `trackpad/` | Independent native iPhone/iPad trackpad and Mac companion; WVE-81. Read `trackpad/AGENTS.md` before working in it. |
@@ -125,7 +127,14 @@ ones it updates, this computer too with `--here`; `--hosts-only` leaves this one
 installed `weave` is a copy, never a link into `target/release`, which the script replaces if it
 finds one: launchd won't start a program in `~/Documents`, where this checkout may be, so `weave
 daemon install` refuses one. A plain `cargo build --release` therefore leaves the installed weave
-as it was; `scripts/update-hosts --here` installs it.
+as it was. Use `scripts/update-hosts --here-only` for a local install with no remote updates.
+
+`scripts/update-hosts --here-only --screens` adds `weave-screen` to this Mac. Future updates
+include an already installed helper. Set `WEAVE_SIGNING_IDENTITY` to a named Apple Development
+identity for stable macOS permission grants. Without an explicit identity, the installer can
+reuse the installed helper's Apple Development identity. Installing does not ask for access.
+`weave screens permissions` checks the running Host. Only an explicit local
+`weave screens permissions --request` may prompt for Screen Recording and Accessibility.
 
 Keep only the latest debug build, which otherwise grows with every rebuild and can fill the
 disk: run `scripts/sweep-build` when done building. It brings the debug build up to date

@@ -14,6 +14,13 @@ Glossary: [`CONTEXT.md`](../../../CONTEXT.md). Host protocol:
 [`wve-85-host-protocol.md`](../../../docs/specs/wve-85-host-protocol.md); remote clients:
 [`wve-90-remote-clients.md`](../../../docs/specs/wve-90-remote-clients.md).
 
+## Current app
+
+This document records the original iPad and iPhone client. The shell and workflows changed
+after WVE-91. See [ADR 0039](../../../docs/adr/0039-weave-returns-to-its-own-apps-and-re-freezes-the-tui.md)
+and [Daily work in Weave](wve-276-daily-work.md) for the Mac, iPad and iPhone app, Home and
+Sessions, starting a worktree, Bots and Screen Blocks.
+
 ## Purpose
 
 The app is a remote client of the weave Host for the iPad and iPhone. It lists the threads on

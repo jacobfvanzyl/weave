@@ -709,9 +709,8 @@ The rules:
 
 #### Its schedules
 
-A Bot manages the schedules that name it when the person asks it to (WVE-178), so the app has no
-form to add one ([In the app](#in-the-app)). These are its own and the person's for it, but not
-its wake-ups, which the wake-up tools manage.
+A Bot manages the schedules that name it when the person asks it to (WVE-178). These include
+schedules the person adds in the app (WVE-276) or CLI. The wake-up tools manage wake-ups.
 
 - `add_schedule {name, cron, prompt, zone?}`: a schedule naming the calling Bot, checked as
   `schedules/add` checks one with `bot`: `name` unique among all the person's schedules, the
@@ -830,8 +829,10 @@ The app shows the Bots from a Dispatcher that keeps them (WVE-178, ADR 0031), wa
   and animation, as Grok Bot's avatars have, are left for later.
 - **Its page,** from its name: its settings, changed with `bots/update` (name, mode, a new thread
   daily and how long a request may wait), its policy, shown only; its schedules and wake-ups,
-  each paused or resumed, run now or removed, with no form to add one; its earlier threads,
-  read-only; the threads it started elsewhere, by Project or else by Host, each given a Block in
+  recent occurrences and actions to pause, resume, run now or remove a schedule. The person can
+  ask the Bot to schedule work in chat or add a schedule for it with `schedules/add` (WVE-276).
+  The page lists earlier threads for reading and the threads the Bot started elsewhere, by
+  Project or else by Host, each given a Block in
   its directory's Session when tapped, the Session made if there's none; New thread
   (`bots/newThread`) and Remove.
 - **Notifications** on the Mac are of a Bot's current thread too, as of a thread in a Session.
@@ -930,7 +931,10 @@ By id or name; invalid params when no such Host joined. It closes what's carried
 
 The `screen` option requires feature `carry_screens` and the Dispatcher WebSocket. The Host
 checks the single-use ticket against the paired device id for a window or Virtual Desktop
-stream. No service for local video surfaces is carried.
+stream. No service for local video surfaces is carried. A blocked write to a WebSocket
+ends the carried connection after five seconds for video. Host and terminal streams allow
+two ping intervals, with a five-second minimum. This also bounds how long a viewer that
+stops reading can keep a stream open. The local socket has no ping or write deadline.
 
 The last request on a connection a device asks the Dispatcher to carry to a Host
 ([Devices reaching Hosts](#devices-reaching-hosts)): on the WebSocket with

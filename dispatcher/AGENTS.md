@@ -176,9 +176,9 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
   (`dispatcher_auth_message`) or pairs with a code, and may ask everything but `devices/*` and
   `hosts/offer` with `here` (`local_first`, `forbidden`). A Host's own connection asks for
   `weave-dispatcher-host` and goes to `joins.rs` instead. Its hello's features are
-  `api::features`: `projects`, `bots`, `bots_home`, `bots_watch` and `bots_avatar`. `bots/watch` and
-  `bots/unwatch` are answered there, and a connection that ends stops watching; `client.rs` hears
-  the changes (`DispatcherConnection::bot_change`, `BotChange`).
+  `api::features` with `projects`, `bots`, `bots_home`, `bots_watch`, `bots_avatar` and `carry_screens`.
+  The API answers `bots/watch` and `bots/unwatch`. A connection that ends stops watching.
+  `client.rs` hears the changes (`DispatcherConnection::bot_change`, `BotChange`).
 - `carry.rs` (WVE-195, ADR 0030): the person's devices' connections carried to their Hosts. A
   device asks on the WebSocket with `weave-dispatcher-carry` (`device`: its challenge, hello and
   `hosts/open`, read with `weave_remote::preamble`), or on the socket after a hello there, which
@@ -190,10 +190,12 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
   `host_unavailable` with `hosts/list`'s status and why. `splice` passes frames between the two
   `Side`s unread: a writer per side with its own pings, a bounded channel each way so a side is
   read no faster than the other takes it, and either side's close passed on, after what it sent
-  before it. A terminal's or a window's stream (`stream: "terminal"` or `"screen"`, WVE-236) goes
-  through the same way, on the WebSocket only, and the hello says `carry_screens`. Each carried
-  connection is in `Carries::live` by Host, which `remove_host` and a
-  Host leaving close (`close_host`), and among its device's connections in `Devices`, so revoking
+  before it. A terminal's or a Screen Block's stream (`stream: "terminal"` or `"screen"`,
+  WVE-276) goes through the same way, on the WebSocket only. The hello says `carry_screens`.
+  A stalled WebSocket write ends the splice after five seconds for a screen or two ping
+  intervals (at least five seconds) otherwise. Join each writer once, even when one fails.
+  Each carried connection is in `Carries::live` by Host, which `remove_host` and a Host leaving
+  close (`close_host`), and among its device's connections in `Devices`, so revoking
   closes it with `CLOSE_REVOKED`.
 - `devices.rs`, `store/devices.rs` (WVE-176): the person's devices paired with it, the only
   program they pair with since Hosts stopped taking them (WVE-197), which `weave pair` and `weave
