@@ -128,6 +128,7 @@ struct Outbox {
     frames: VecDeque<Vec<u8>>,
     bytes: usize,
     closed: bool,
+    writer_done: bool,
 }
 
 struct Client {
@@ -389,10 +390,18 @@ fn run(holder: Arc<Holder>, listener: UnixListener) -> io::Result<i32> {
         }
         inner.clients.clone()
     };
-    // Give the writers a moment to send what's left.
+    // An empty queue can still have its last frame in write_all. Give all the
+    // writers one shared deadline to finish, even with a stalled reader.
     let deadline = Instant::now() + FAREWELL;
-    while Instant::now() < deadline && clients.iter().any(|client| lock(&client.outbox).bytes > 0) {
-        std::thread::sleep(Duration::from_millis(10));
+    for client in &clients {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let _ = client
+            .ready
+            .wait_timeout_while(lock(&client.outbox), remaining, |outbox| {
+                !outbox.writer_done
+            });
     }
     let record = lock(&holder.record).clone();
     let _ = std::fs::remove_file(&record.socket);
@@ -618,6 +627,7 @@ fn accept(holder: &Arc<Holder>, listener: &UnixListener) {
                 frames: VecDeque::new(),
                 bytes: 0,
                 closed: false,
+                writer_done: false,
             }),
             ready: Condvar::new(),
             attached: AtomicBool::new(false),
@@ -658,6 +668,8 @@ fn write_client(client: &Client, mut stream: UnixStream) {
         }
     }
     let _ = stream.shutdown(std::net::Shutdown::Both);
+    lock(&client.outbox).writer_done = true;
+    client.ready.notify_all();
 }
 
 fn read_client(holder: &Arc<Holder>, client: &Arc<Client>, mut stream: UnixStream) {
@@ -870,7 +882,10 @@ fn handle(holder: &Arc<Holder>, client: &Client, request: Request) {
         }),
         "close" => {
             hang_up(holder);
-            Ok(json!({}))
+            // An immediate exit takes this same lock to publish child_exited
+            // and close every outbox. Queue the reply before letting it through.
+            answer(client, id, Ok(json!({})));
+            return;
         }
         other => Err(Failure {
             code: protocol::Code::MethodNotFound,

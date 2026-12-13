@@ -458,12 +458,25 @@ fn close_hangs_the_program_up() {
     let mut holder = serve();
     let mut client = holder.connect();
     client.attach();
-    client.request("close", json!({}));
+    assert_eq!(client.request("close", json!({}))["result"], json!({}));
+    assert!(
+        client.event("child_exited").is_none(),
+        "exit overtook the close reply"
+    );
     client.until("the exit", |client| client.event("child_exited").is_some());
     let code = client.event("child_exited").unwrap()["payload"]["exit_code"]
         .as_i64()
         .unwrap();
     assert_ne!(code, 0);
+    assert!(holder.wait().success());
+}
+
+#[test]
+fn close_delivers_the_reply_even_when_it_is_the_last_frame() {
+    let mut holder = serve();
+    let mut client = holder.connect();
+    // A connection without a subscription gets no exit event.
+    assert_eq!(client.request("close", json!({}))["result"], json!({}));
     assert!(holder.wait().success());
 }
 
