@@ -8,7 +8,6 @@
 
 mod common;
 
-use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -1668,12 +1667,7 @@ async fn remote_operation_survives_a_lost_reply_without_a_second_thread_or_effec
             .await
             .contains("does not offer")
     );
-    let mut config = std::fs::OpenOptions::new()
-        .append(true)
-        .open(studio.dir.path().join("config.toml"))
-        .expect("config");
-    writeln!(
-        config,
+    studio.configure(&format!(
         r#"
 [host.operations.build]
 program = "/bin/sh"
@@ -1686,8 +1680,7 @@ cwd = "{}"
 "#,
         studio.dir.path().display(),
         studio.dir.path().display()
-    )
-    .expect("register operations");
+    ));
     let offered = call(&local_a, &mut events, &caller, list, target).await;
     assert_eq!(offered["hostId"], b);
     assert_eq!(offered["operations"], serde_json::json!(["build", "slow"]));
@@ -1730,8 +1723,8 @@ cwd = "{}"
             .await
             .contains("offline")
     );
-    studio.relay.resume();
     let running = running.restart().await;
+    studio.relay.resume();
     for id in [&a, &b] {
         host_until(&running.dispatcher, id, |host| host.connected).await;
     }
@@ -1758,6 +1751,10 @@ cwd = "{}"
             .contains("key")
     );
 
+    // Observe the old link going away so its connected state cannot pass the
+    // readiness check for the restarted Host.
+    studio.relay.cut();
+    host_until(&running.dispatcher, &b, |host| !host.connected).await;
     studio.restart().await;
     host_until(&running.dispatcher, &b, |host| host.connected).await;
     assert_eq!(
