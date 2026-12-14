@@ -90,6 +90,12 @@ it("exposes only explicit routes and stores nothing for malformed requests", asy
   expect((await exports.default.fetch(url + "?credentials")).status).toBe(400);
 });
 
+it("acknowledges a client closing the socket before authentication", async () => {
+  const client = await open();
+  client.ws.close(1000, "done");
+  expect(await client.next()).toEqual({ type: "closed", code: 1000 });
+});
+
 it("pins the keys, seals exact bytes, survives eviction and requires an acknowledgement", async () => {
   const stub = exports.Mailbox.getByName("dispatcher");
   const user = await identity();
@@ -127,6 +133,7 @@ it("pins the keys, seals exact bytes, survives eviction and requires an acknowle
   await expect(suite.open(options, decode(item.ciphertext), utf8("changed"))).rejects.toThrow();
 
   a.ws.close(1000);
+  expect(await a.next()).toEqual({ type: "closed", code: 1000 });
   await evictDurableObject(stub);
   const b = await open();
   b.send(await user.auth(b.nonce));

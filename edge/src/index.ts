@@ -305,6 +305,14 @@ export class Mailbox extends DurableObject<Env> {
     ws.send(JSON.stringify({ type: "batch", items, stats: this.stats() }));
   }
 
+  webSocketClose(ws: WebSocket, code: number) {
+    // Hibernatable sockets need a reply to a peer's close frame. A dropped
+    // transport (1006) has no frame, and 1005 means the peer omitted a code.
+    if (code === 1006 || ws.readyState === WebSocket.CLOSED) return;
+    if (code === 1005) ws.close();
+    else ws.close(code);
+  }
+
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
     try {
       const state = ws.deserializeAttachment() as Session;
