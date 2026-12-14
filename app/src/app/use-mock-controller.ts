@@ -1357,13 +1357,22 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       ...threadActions(selectedKey),
       async getInboxItem(id) { return state.current.model.inbox?.items.find((item) => item.id === id); },
       async listConnections() {
-        return [
+        const connections: import('@/host/protocol').ConnectionStatus[] = [
           { name: 'Site checks', source: { provider: 'github', repository: 'studio/site', repositoryId: 42 },
             health: 'rateLimited', branch: 'main', label: 'review', backlog: 2, retries: 1, expired: 0,
             failed: 0, uncertain: 0, rules: 1, paused: 0, retryAt: Date.now() + 120_000, lastPoll: Date.now() - 180_000 },
           { name: 'Nightly build', source: { provider: 'standard' }, health: 'ready', backlog: 0, retries: 0, expired: 0,
             failed: 0, uncertain: 0, rules: 1, paused: 0 },
         ];
+        return {
+          connections,
+          edge: {
+            origin: 'https://hooks.example.com', published: 1, state: 'online', synced: true,
+            lastSync: Date.now() - 15_000, stats: {
+              pending: 3, bytes: 12800, retries: 1, expired: 0, rejected: 0, overloaded: 0, oldest: Date.now() - 180_000,
+            },
+          },
+        };
       },
       async getInboxNotice(id) {
         const notice = state.current.model.inbox?.notices?.find((item) => item.id === id);

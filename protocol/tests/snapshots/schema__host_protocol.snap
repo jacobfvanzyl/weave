@@ -648,6 +648,7 @@ expression: schema()
         "waitForPerson": "wait_for_person",
         "inbox": "inbox",
         "webhooks": "webhooks",
+        "webhookEdge": "webhook_edge",
         "notifications": "notifications",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
@@ -14575,6 +14576,16 @@ expression: schema()
             "$ref": "#/$defs/RuleStatus"
           }
         },
+        "edge": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EdgeStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "receipts": {
           "type": "array",
           "items": {
@@ -14732,6 +14743,12 @@ expression: schema()
         "path": {
           "type": "string"
         },
+        "publicUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "paused": {
           "type": "boolean"
         }
@@ -14860,6 +14877,95 @@ expression: schema()
         }
       ]
     },
+    "EdgeStatus": {
+      "type": "object",
+      "properties": {
+        "origin": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "synced": {
+          "type": "boolean"
+        },
+        "published": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lastSync": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "stats": {
+          "$ref": "#/$defs/EdgeStats"
+        }
+      },
+      "required": [
+        "origin",
+        "state",
+        "synced",
+        "published",
+        "stats"
+      ]
+    },
+    "EdgeStats": {
+      "type": "object",
+      "properties": {
+        "pending": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "oldest": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "expired": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "rejected": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "retries": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "overloaded": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pending",
+        "bytes",
+        "expired",
+        "rejected",
+        "retries",
+        "overloaded"
+      ],
+      "description": "Last observed counts. A disconnected or locked Dispatcher cannot query the Edge."
+    },
     "Receipt": {
       "type": "object",
       "properties": {
@@ -14899,6 +15005,78 @@ expression: schema()
     },
     "ConfigureConnection": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "origin": {
+              "type": "string"
+            },
+            "token": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "enrollEdge"
+            }
+          },
+          "required": [
+            "operation",
+            "origin",
+            "token"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "localOnly": {
+              "type": "boolean"
+            },
+            "operation": {
+              "type": "string",
+              "const": "revokeEdge"
+            }
+          },
+          "required": [
+            "operation",
+            "localOnly"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "publish"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "unpublish"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        },
         {
           "type": "object",
           "additionalProperties": false,

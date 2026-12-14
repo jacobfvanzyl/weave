@@ -127,6 +127,8 @@ enum Command {
     /// one of your Bots, at the times a cron expression gives or once: list, add, remove,
     /// pause, resume or run one, or see what they did.
     Schedules(schedules::SchedulesArgs),
+    /// Connect the Dispatcher to an optional public webhook Edge.
+    Edge(commands::edge::Edge),
     /// Manage external event sources and inspect their health.
     Connections(commands::ingress::Connections),
     /// Route signed events to a Bot, a thread or your inbox.
@@ -226,6 +228,7 @@ async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Run(args) => logged(run::LOG, run::command(args)).await,
         Command::Threads(args) => logged(threads::LOG, threads::command(args)).await,
         Command::Agents(args) => logged(agents::LOG, agents::command(args)).await,
+        Command::Edge(args) => logged("warn", commands::edge::command(args)).await,
         Command::Connections(args) => logged("warn", commands::ingress::connections(args)).await,
         Command::Rules(args) => logged("warn", commands::ingress::rules(args)).await,
         Command::Schedules(args) => logged(schedules::LOG, schedules::command(args)).await,

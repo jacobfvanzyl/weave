@@ -1441,6 +1441,23 @@ export type Target =
  */
 export type ConfigureConnection =
   | {
+      origin: string;
+      token: string;
+      operation: "enrollEdge";
+    }
+  | {
+      localOnly: boolean;
+      operation: "revokeEdge";
+    }
+  | {
+      name: string;
+      operation: "publish";
+    }
+  | {
+      name: string;
+      operation: "unpublish";
+    }
+  | {
       name: string;
       source: Source;
       operation: "add";
@@ -9866,6 +9883,7 @@ export interface ListConnections {}
 export interface Report {
   connections: ConnectionStatus[];
   rules: RuleStatus[];
+  edge?: EdgeStatus | null;
   receipts: Receipt[];
   preview?: string | null;
 }
@@ -9896,6 +9914,7 @@ export interface ConnectionStatus {
 export interface RuleStatus {
   rule: Rule;
   path: string;
+  publicUrl?: string | null;
   paused: boolean;
 }
 /**
@@ -9910,6 +9929,33 @@ export interface Rule {
   prompt: string;
   maxAgeSeconds: number;
   coalesce: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "EdgeStatus".
+ */
+export interface EdgeStatus {
+  origin: string;
+  state: string;
+  synced: boolean;
+  published: number;
+  lastSync?: number | null;
+  stats: EdgeStats;
+}
+/**
+ * Last observed counts. A disconnected or locked Dispatcher cannot query the Edge.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "EdgeStats".
+ */
+export interface EdgeStats {
+  pending: number;
+  bytes: number;
+  oldest?: number | null;
+  expired: number;
+  rejected: number;
+  retries: number;
+  overloaded: number;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10927,6 +10973,7 @@ export const HOST_PROTOCOL = {
       "waitForPerson": "wait_for_person",
       "inbox": "inbox",
       "webhooks": "webhooks",
+      "webhookEdge": "webhook_edge",
       "notifications": "notifications",
       "credentials": "credentials",
       "dotfiles": "dotfiles",

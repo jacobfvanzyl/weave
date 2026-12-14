@@ -93,6 +93,16 @@ enum RuleCommand {
     List,
     /// Bind a private URL and a signing key to one saved destination.
     Add(AddRule),
+    /// Request a separate public URL on the enrolled Edge.
+    Publish {
+        /// The existing private rule to publish.
+        name: String,
+    },
+    /// Revoke a public URL. The private rule keeps working.
+    Unpublish {
+        /// The published rule to make private again.
+        name: String,
+    },
     /// Evaluate an unsigned JSON fixture without starting work.
     DryRun {
         /// The rule name.
@@ -265,7 +275,7 @@ pub async fn connections(args: Connections) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn timestamp(ms: u64) -> String {
+pub(super) fn timestamp(ms: u64) -> String {
     match i64::try_from(ms)
         .ok()
         .and_then(|n| jiff::Timestamp::from_millisecond(n).ok())
@@ -307,6 +317,8 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
                 secret: secret(a.secret_file)?,
             })
         }
+        RuleCommand::Publish { name } => Action::Local(ConfigureConnection::Publish { name }),
+        RuleCommand::Unpublish { name } => Action::Local(ConfigureConnection::Unpublish { name }),
         RuleCommand::Rotate { name, secret_file } => Action::Local(ConfigureConnection::Rotate {
             name,
             secret: secret(secret_file)?,
@@ -320,7 +332,16 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
             Action::Change(ChangeRule::Preview { name, payload })
         }
     };
+    let routing = matches!(
+        &action,
+        Action::Local(ConfigureConnection::Publish { .. } | ConfigureConnection::Unpublish { .. })
+    );
     let report = execute(action).await?;
+    if routing && report.edge.as_ref().is_some_and(|e| !e.synced) {
+        eprintln!(
+            "Route change saved locally. Check `weave edge status` for confirmation from the Edge."
+        );
+    }
     if args.json {
         if let Some(result) = report.preview {
             println!("{}", serde_json::json!({"preview":result}));
@@ -349,6 +370,9 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
                 "{}  {}  {}  {status}  {}",
                 r.rule.name, r.rule.connection, r.rule.event, r.path
             );
+            if let Some(public) = r.public_url {
+                println!("  Public URL  {public}");
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
@@ -362,6 +386,16 @@ async fn execute(action: Action) -> anyhow::Result<Report> {
         dispatcher::connect(&paths).await?
     };
     dispatcher::require(&client, FEATURE, "webhook rules")?;
+    if matches!(
+        &action,
+        Action::Local(ConfigureConnection::Publish { .. } | ConfigureConnection::Unpublish { .. })
+    ) {
+        dispatcher::require(
+            &client,
+            weave_host_protocol::ingress::EDGE_FEATURE,
+            "the public Edge",
+        )?;
+    }
     let answer = match action {
         Action::List => client.send(ListConnections {}).await,
         Action::Local(request) => client.send(request).await,

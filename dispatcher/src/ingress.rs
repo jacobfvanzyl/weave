@@ -50,6 +50,11 @@ pub(crate) use event::revision;
 #[derive(Clone, Copy)]
 pub(crate) enum Admission<'a> {
     Signed,
+    Edge {
+        route: &'a str,
+        version: &'a str,
+        received: u64,
+    },
     Poll(&'a str),
     Rerun,
 }
@@ -173,6 +178,17 @@ impl Shared {
         raw: &[u8],
         received: u64,
     ) -> Result<String, Reject> {
+        self.receive_via(route, headers, raw, received, Admission::Signed)
+    }
+
+    pub(crate) fn receive_via(
+        &self,
+        route: &str,
+        headers: &HeaderMap,
+        raw: &[u8],
+        received: u64,
+        via: Admission<'_>,
+    ) -> Result<String, Reject> {
         if raw.len() > MAX_BYTES {
             return Err(Reject::Large);
         }
@@ -198,7 +214,7 @@ impl Shared {
         let external = event::verify(&hook.source, &key, headers, raw, received)?;
         let body = serde_json::from_slice(raw).map_err(|_| Reject::Invalid)?;
         let event = Event::parse(&hook.source, &external, &body, received)?;
-        self.dispatch_event(&hook, &external, &event, Admission::Signed)
+        self.dispatch_event(&hook, &external, &event, via)
     }
 
     pub(crate) fn dispatch_event(
@@ -229,9 +245,15 @@ impl Shared {
             .published_url()
             .unwrap_or_default()
             .replacen("ws", "http", 1);
-        self.store
-            .hooks_report(url.trim_end_matches('/'), self.credentials.is_unlocked())
-            .map_err(internal)
+        let unlocked = self.credentials.is_unlocked();
+        let mut report = self
+            .store
+            .hooks_report(url.trim_end_matches('/'), unlocked)
+            .map_err(internal)?;
+        if let Some(e) = &mut report.edge {
+            self.edge.describe(e, unlocked);
+        }
+        Ok(report)
     }
 
     fn hook(&self, name: &str) -> Result<Hook, Error> {
@@ -247,6 +269,16 @@ impl Shared {
     ) -> Result<Report, Error> {
         let now = self.config.clock.now();
         match request {
+            ConfigureConnection::EnrollEdge { origin, token } => self.enroll_edge(origin, token)?,
+            ConfigureConnection::Publish { name } => {
+                self.store.publish_route(&name, true).map_err(invalid)?
+            }
+            ConfigureConnection::Unpublish { name } => {
+                self.store.publish_route(&name, false).map_err(invalid)?
+            }
+            ConfigureConnection::RevokeEdge { local_only } => {
+                self.store.revoke_edge(local_only).map_err(internal)?
+            }
             ConfigureConnection::Add { name, source } => {
                 if !valid_name(&name) {
                     return Err(invalid("Choose a short connection name."));
@@ -355,6 +387,7 @@ impl Shared {
                 self.connector_health(&name, true)
             }
         }
+        self.edge.changed.notify_one();
         self.connection_report()
     }
 
@@ -372,7 +405,10 @@ impl Shared {
                     self.wake(&host);
                 }
             }
-            ChangeRule::Remove { name } => self.store.change_hook(&name, None).map_err(invalid)?,
+            ChangeRule::Remove { name } => {
+                self.store.change_hook(&name, None).map_err(invalid)?;
+                self.edge.changed.notify_one();
+            }
             ChangeRule::Preview { name, payload } => {
                 let h = self.hook(&name)?;
                 if payload.to_string().len() > MAX_BYTES {

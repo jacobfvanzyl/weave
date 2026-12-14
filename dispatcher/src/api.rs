@@ -270,6 +270,7 @@ pub(crate) fn features() -> Vec<String> {
         NOTIFICATIONS_FEATURE.to_owned(),
         PUSH_FEATURE.to_owned(),
         weave_host_protocol::ingress::FEATURE.to_owned(),
+        weave_host_protocol::ingress::EDGE_FEATURE.to_owned(),
         weave_host_protocol::policy::WAIT_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),

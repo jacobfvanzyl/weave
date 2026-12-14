@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AppController } from '@/app/app-controller';
-import type { ConnectionStatus } from '@/host/protocol';
+import type { ConnectionStatus, EdgeStatus } from '@/host/protocol';
 import { Button } from '@/components/ui/button';
 
 const states: Record<string, string> = {
@@ -49,7 +49,56 @@ function Status({ connection: c }: { connection: ConnectionStatus }) {
 }
 
 type Load = AppController['actions']['listConnections'];
-type State = ConnectionStatus[] | 'loading' | 'offline' | 'unsupported';
+type State = NonNullable<Awaited<ReturnType<NonNullable<Load>>>> | 'loading' | 'offline' | 'unsupported';
+
+const edgeStates: Record<string, string> = {
+  online: 'Connected', connecting: 'Connecting', offline: 'Disconnected', locked: 'Store locked',
+  accessDenied: 'Check enrollment', revoking: 'Revoking access', revocationLocked: 'Revocation paused',
+  invalid: 'Check Edge version', storage: 'Storage error',
+};
+
+function age(since: number) {
+  const minutes = Math.max(0, Math.floor((Date.now() - since) / 60_000));
+  if (!minutes) return 'just now';
+  return minutes < 60 ? minutes + ' min ago' : Math.floor(minutes / 60) + ' hr ago';
+}
+
+function Edge({ edge }: { edge: EdgeStatus }) {
+  const { stats, lastSync, state } = edge;
+  const locked = state === 'locked' || state === 'revocationLocked';
+  return (
+    <section aria-label='Public Edge' className='space-y-2 border-b pt-1 pb-4'>
+      <div className='flex items-start justify-between gap-2'>
+        <div className='min-w-0 wrap-anywhere'>
+          <h3 className='text-sm font-medium'>Public Edge</h3>
+          <p className='text-muted-foreground'>{edge.origin.replace(/^https?:\/\//, '')}</p>
+        </div>
+        <span className='inline-flex shrink-0 items-center gap-1.5 pt-0.5 font-medium'>
+          <span aria-hidden className={edge.synced ? 'size-2 rounded-full bg-emerald-500' : 'size-2 rounded-full bg-amber-500'} />
+          {edgeStates[state] ?? 'Unknown'}
+        </span>
+      </div>
+      <p className='text-muted-foreground'>
+        {edge.published} {edge.published === 1 ? 'public rule' : 'public rules'}
+        {!edge.synced && ' · Awaiting confirmation'}
+        {lastSync && ' · Last sync ' + age(lastSync)}
+      </p>
+      {lastSync && (
+        <div className='space-y-1 tabular-nums'>
+          <p>{stats.pending} queued{stats.oldest && ' · Oldest received ' + age(stats.oldest)}</p>
+          <p className='flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground'>
+            <span>{stats.retries} {stats.retries === 1 ? 'retry' : 'retries'}</span>
+            <span>{stats.expired} expired</span>
+            <span>{stats.rejected} rejected</span>
+            <span>{stats.overloaded} refused for overload</span>
+          </p>
+        </div>
+      )}
+      {locked && <p>Unlock the Dispatcher’s credential store to reconnect.</p>}
+      {state === 'offline' && <p>Showing the last known queue while the Dispatcher reconnects.</p>}
+    </section>
+  );
+}
 
 export function ConnectionSettings({ load }: { load?: Load }) {
   const [state, setState] = useState<State>('loading');
@@ -74,8 +123,9 @@ export function ConnectionSettings({ load }: { load?: Load }) {
   }, [load, request]);
   return (
     <section aria-label='External services' className='space-y-3'>
-      {Array.isArray(state) && state.length > 0 ? (
-        <ul className='divide-y'>{state.map(c => <Status key={c.name} connection={c} />)}</ul>
+      {typeof state === 'object' && state.edge && <Edge edge={state.edge} />}
+      {typeof state === 'object' && state.connections.length > 0 ? (
+        <ul className='divide-y'>{state.connections.map(c => <Status key={c.name} connection={c} />)}</ul>
       ) : (
         <p role='status' className='text-sm'>
           {state === 'loading' ? 'Checking connections…' :

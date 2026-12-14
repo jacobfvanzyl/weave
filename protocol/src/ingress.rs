@@ -10,6 +10,7 @@ use crate::Timestamp;
 use crate::threads::ThreadId;
 
 pub const FEATURE: &str = "webhooks";
+pub const EDGE_FEATURE: &str = "webhook_edge";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -65,6 +66,20 @@ pub struct Rule {
 #[request(method="connections/configure",response=Report)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConfigureConnection {
+    EnrollEdge {
+        origin: String,
+        token: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    RevokeEdge {
+        local_only: bool,
+    },
+    Publish {
+        name: String,
+    },
+    Unpublish {
+        name: String,
+    },
     Add {
         name: String,
         source: Source,
@@ -163,6 +178,8 @@ pub struct ConnectionStatus {
 pub struct RuleStatus {
     pub rule: Rule,
     pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_url: Option<String>,
     pub paused: bool,
 }
 
@@ -178,12 +195,40 @@ pub struct Receipt {
     pub attempts: u32,
 }
 
+/// Last observed counts. A disconnected or locked Dispatcher cannot query the Edge.
+#[derive(Clone, Default, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeStats {
+    pub pending: u64,
+    pub bytes: u64,
+    pub oldest: Option<Timestamp>,
+    pub expired: u64,
+    pub rejected: u64,
+    pub retries: u64,
+    pub overloaded: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct EdgeStatus {
+    pub origin: String,
+    pub state: String,
+    pub synced: bool,
+    pub published: u32,
+    pub last_sync: Option<Timestamp>,
+    pub stats: EdgeStats,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
     pub connections: Vec<ConnectionStatus>,
     pub rules: Vec<RuleStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edge: Option<EdgeStatus>,
     pub receipts: Vec<Receipt>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,

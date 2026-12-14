@@ -793,7 +793,7 @@ export class HostStore {
       if (!connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.webhooks)) return undefined;
       const report = await connection.request('connections/list', {});
       if (this.#dispatcher?.connection !== connection || connection.closed) throw new Error('Dispatcher changed');
-      return report.connections;
+      return { connections: report.connections, edge: report.edge };
     },
     getInboxNotice: (id) => this.#dispatcher?.inbox.notice(id) ?? Promise.reject(new Error('Inbox offline')),
     dismissNoticeItem: (id) => this.#dispatcher?.inbox.change(id) ?? Promise.reject(new Error('Inbox offline')),

@@ -13,6 +13,7 @@ Commands:
   threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
   agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
   schedules    The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt one of your Bots, at the times a cron expression gives or once: list, add, remove, pause, resume or run one, or see what they did
+  edge         Connect the Dispatcher to an optional public webhook Edge
   connections  Manage external event sources and inspect their health
   rules        Route signed events to a Bot, a thread or your inbox
   hosts        Your Hosts the Dispatcher starts work on: list them, have one join it, or remove one
@@ -722,6 +723,70 @@ Options:
   -h, --help
           Print help
 
+$ weave edge --help
+Connect the Dispatcher to an optional public webhook Edge
+
+Usage: weave edge [OPTIONS] [COMMAND]
+
+Commands:
+  status  Show the connection, publication state and last known queue counts
+  enroll  Connect to an existing Worker. This never deploys anything or publishes rules
+  revoke  Disable public routes locally and ask the Edge to discard its queue and revoke the keys
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the Edge status as JSON
+
+  -h, --help
+          Print help
+
+$ weave edge status --help
+Show the connection, publication state and last known queue counts
+
+Usage: weave edge status [OPTIONS]
+
+Options:
+      --json
+          Print the Edge status as JSON
+
+  -h, --help
+          Print help
+
+$ weave edge enroll --help
+Connect to an existing Worker. This never deploys anything or publishes rules
+
+Usage: weave edge enroll [OPTIONS] <ORIGIN>
+
+Arguments:
+  <ORIGIN>
+          The Worker's HTTPS origin, without a path
+
+Options:
+      --token-file <TOKEN_FILE>
+          Read the one-time enrollment secret from this file instead of prompting
+
+      --json
+          Print the Edge status as JSON
+
+  -h, --help
+          Print help
+
+$ weave edge revoke --help
+Disable public routes locally and ask the Edge to discard its queue and revoke the keys
+
+Usage: weave edge revoke [OPTIONS]
+
+Options:
+      --local-only
+          Forget the keys immediately if the Worker is gone. Remote routes and data may remain
+
+      --json
+          Print the Edge status as JSON
+
+  -h, --help
+          Print help
+
 $ weave connections --help
 Manage external event sources and inspect their health
 
@@ -845,16 +910,18 @@ Route signed events to a Bot, a thread or your inbox
 Usage: weave rules [OPTIONS] [COMMAND]
 
 Commands:
-  list     Show webhook URLs, event filters and paused rules
-  add      Bind a private URL and a signing key to one saved destination
-  dry-run  Evaluate an unsigned JSON fixture without starting work
-  pause    Stop new attempts and skip incoming events
-  resume   Continue queued work and accept new events
-  rotate   Replace the secret and revoke the old URL immediately
-  history  Show the last hundred receipts, including skips and retries
-  rerun    Deliberately start fresh work for an earlier receipt
-  remove   Revoke this URL and cancel pending work
-  help     Print this message or the help of the given subcommand(s)
+  list       Show webhook URLs, event filters and paused rules
+  add        Bind a private URL and a signing key to one saved destination
+  publish    Request a separate public URL on the enrolled Edge
+  unpublish  Revoke a public URL. The private rule keeps working
+  dry-run    Evaluate an unsigned JSON fixture without starting work
+  pause      Stop new attempts and skip incoming events
+  resume     Continue queued work and accept new events
+  rotate     Replace the secret and revoke the old URL immediately
+  history    Show the last hundred receipts, including skips and retries
+  rerun      Deliberately start fresh work for an earlier receipt
+  remove     Revoke this URL and cancel pending work
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
       --json
@@ -912,9 +979,6 @@ Options:
       --prompt <PROMPT>
           Trusted instructions saved separately from incoming data
 
-      --json
-          Print the result as JSON
-
       --secret-file <SECRET_FILE>
           Read the per-rule secret here instead of the terminal or stdin
 
@@ -923,6 +987,41 @@ Options:
 
       --coalesce
           Supersede earlier unsent work for the same subject
+
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules publish --help
+Request a separate public URL on the enrolled Edge
+
+Usage: weave rules publish [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The existing private rule to publish
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules unpublish --help
+Revoke a public URL. The private rule keeps working
+
+Usage: weave rules unpublish [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The published rule to make private again
+
+Options:
+      --json
+          Print the result as JSON
 
   -h, --help
           Print help

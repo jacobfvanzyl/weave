@@ -13,6 +13,12 @@ receipts. `ingress/event.rs` authenticates bytes and normalizes events. Migratio
 `store/ingress.sql` binds each receipt to its delivery or inbox item. Check pause and
 expiry again before sending. Never sync the per-rule signing keys to Hosts (WVE-146).
 
+`edge.rs` (WVE-117) collects encrypted receipts over an outbound WebSocket. Migration
+25 in `store/edge.sql` holds encrypted enrollment keys, public route versions and
+last known queue health. Fence publication in the admission transaction. Run
+`cargo test -p weave-dispatcher --test edge --test webhooks` and see `edge/README.md`
+for the Worker and local round trip. Keep deployment separate from setup.
+
 `github.rs` (WVE-283) uses the same receipt path to reconcile failed checks on a
 configured branch. Migration 24 stores separately sealed grants, polling progress and
 label leases. Keep tool arguments empty, verify caller, repository, check and revision,

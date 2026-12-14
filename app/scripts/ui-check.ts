@@ -70,6 +70,7 @@ const flows: Record<string, Flow> = {
       await settings.getByRole('combobox', { name: 'Questions', exact: true }).selectOption('inbox');
       await capture('notifications');
       await settings.getByRole('tab', { name: 'Connections' }).click();
+      await settings.getByRole('region', { name: 'Public Edge' }).getByText(/3 queued/).waitFor();
       await settings.getByText('Rate limited', { exact: true }).waitFor();
       await settings.getByText('2 pending', { exact: true }).waitFor();
       await settings.getByText('Nightly build', { exact: true }).waitFor();

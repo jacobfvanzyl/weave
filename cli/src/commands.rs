@@ -9,6 +9,7 @@ pub mod daemon;
 pub mod devices;
 pub mod dispatcher;
 pub mod dotfiles;
+pub mod edge;
 pub mod hosts;
 pub mod inbox;
 pub mod ingress;

@@ -10,7 +10,7 @@ const fixture: ConnectionStatus = {
 };
 
 it('shows grants and waiting work, then clears stale health when the Dispatcher goes offline', async () => {
-  const load = vi.fn().mockResolvedValueOnce([fixture]).mockRejectedValueOnce(new Error('private error'));
+  const load = vi.fn().mockResolvedValueOnce({ connections: [fixture] }).mockRejectedValueOnce(new Error('private error'));
   render(<ConnectionSettings load={load} />);
   await screen.findByText('Rate limited');
   for (const text of ['2 pending', '1 retry', '3 expired', '1 failed', '1 unconfirmed']) {
@@ -26,6 +26,23 @@ it('shows grants and waiting work, then clears stale health when the Dispatcher 
 it('distinguishes an older Dispatcher from a new one with no connections', async () => {
   const view = render(<ConnectionSettings />);
   await screen.findByText(/updated Dispatcher/);
-  view.rerender(<ConnectionSettings load={async () => []} />);
+  view.rerender(<ConnectionSettings load={async () => ({ connections: [] })} />);
   await screen.findByText(/No external services/);
+});
+
+it('distinguishes a locked public queue from private delivery attempts', async () => {
+  render(<ConnectionSettings load={async () => ({
+    connections: [fixture],
+    edge: {
+      origin: 'https://hooks.example.com', state: 'locked', synced: false, published: 1,
+      lastSync: Date.now() - 60_000,
+      stats: { pending: 9, bytes: 1600, retries: 4, rejected: 3, expired: 2, overloaded: 5, oldest: Date.now() - 7200_000 },
+    },
+  })} />);
+  const queue = await screen.findByRole('region', { name: 'Public Edge' });
+  expect(queue).toHaveTextContent('Store locked');
+  expect(queue).toHaveTextContent('9 queued · Oldest received 2 hr ago');
+  expect(queue).toHaveTextContent('5 refused for overload');
+  expect(queue).toHaveTextContent('Awaiting confirmation');
+  expect(screen.getByText('2 pending')).toBeInTheDocument();
 });

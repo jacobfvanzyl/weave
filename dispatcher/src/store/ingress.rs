@@ -141,12 +141,25 @@ impl Store {
 
     pub(crate) fn hooks_report(&self, base: &str, unlocked: bool) -> Result<Report, String> {
         let db = self.lock();
+        let edge = super::edge::status(&db)?;
         let rules = db
             .prepare(&format!("{HOOK} ORDER BY r.name"))
             .map_err(failed)?
             .query_map([], |r| {
                 let h = hook(r)?;
                 Ok(RuleStatus {
+                    public_url: match &edge {
+                        Some(e) => db
+                            .query_row(
+                                "SELECT route FROM edge_routes WHERE rule=?1",
+                                [&h.rule.name],
+                                |row| {
+                                    Ok(format!("{}/hooks/{}", e.origin, row.get::<_, String>(0)?))
+                                },
+                            )
+                            .optional()?,
+                        None => None,
+                    },
                     rule: h.rule,
                     path: format!("{base}/hooks/{}", h.route),
                     paused: h.paused,
@@ -203,6 +216,7 @@ impl Store {
             .collect::<Result<Vec<_>, _>>()
             .map_err(failed)?;
         Ok(Report {
+            edge,
             connections,
             rules,
             receipts,
@@ -242,6 +256,18 @@ impl Store {
         let manual = matches!(via, Admission::Rerun);
         let generation = match via {
             Admission::Poll(generation) => Some(generation),
+            Admission::Edge { route, version, .. } => {
+                let published: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM edge_routes
+                     WHERE rule=?1 AND route=?2 AND version=?3)",
+                    params![h.rule.name, route, version],
+                    |r| r.get(0),
+                )?;
+                if !published {
+                    return Err(Reject::Unknown);
+                }
+                None
+            }
             Admission::Signed | Admission::Rerun => None,
         };
         let current=tx.query_row(
@@ -249,6 +275,10 @@ impl Store {
                SELECT 1 FROM github_access a WHERE a.connection=rules.connection AND a.generation=?2))",
             params![h.route,generation], |r|r.get::<_,bool>(0)
         ).optional()?.ok_or(Reject::Unknown)?;
+        let received = match via {
+            Admission::Edge { received, .. } => received,
+            _ => now,
+        };
         let rule = &h.rule;
         let id = format!("e-{}", random_id());
         let identity = if manual { id.as_str() } else { &event.id };
@@ -339,7 +369,7 @@ impl Store {
         };
         tx.execute("INSERT INTO receipts(id,rule,identity,external_id,event,subject,version,received_at,expires_at,state,delivery,item)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
-            params![id,rule.name,identity,external,saved,subject,to_sql(event.version),to_sql(now),to_sql(deadline),state,delivery,item])?;
+            params![id,rule.name,identity,external,saved,subject,to_sql(event.version),to_sql(received),to_sql(deadline),state,delivery,item])?;
         tx.commit()?;
         Ok(id)
     }

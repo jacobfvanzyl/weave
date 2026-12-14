@@ -86,6 +86,7 @@ journals.
 ./target/debug/weave schedules            # the Dispatcher's schedules; also add, pause, run, occurrences
 ./target/debug/weave schedules add later --bot odin --at "2026-11-12 09:00" -- "check the deploy"   # once, prompting a Bot
 ./target/debug/weave connections [--json] # connection health and queue counts
+./target/debug/weave edge status           # last public queue snapshot, with route confirmation
 ./target/debug/weave rules history         # webhook outcomes and attempts
 ./target/debug/weave inbox [--json]       # enabled requests and notices, newest first, without private reasons
 ./target/debug/weave bots                 # the Dispatcher's Bots; also add, show, update, remove, send, new-thread

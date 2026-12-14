@@ -1440,9 +1440,9 @@ refuses encoded bodies. Only after authentication does the Dispatcher parse JSON
   in seconds must be within five minutes of receipt. The body is
   `{"type":"build.finished","subject":"build-42","data":{"result":"failed"}}`.
   Optional `timestamp` is RFC 3339 event time. The subject defaults to the event type.
-- A future Edge can give `accept_receipt` the bytes, headers and original trusted receipt
-  time, at most seven days back. Public headers cannot set this time. Drop the envelope
-  only after the Dispatcher returns its committed ID. A lost acknowledgement is safe.
+- The optional [Edge](#public-webhooks-wve-117) supplies original bytes, verification
+  headers and trusted receipt time to the same verifier. Public headers cannot set
+  this time. A lost acknowledgement is safe.
 
 HTTP 202 covers both new and duplicate committed receipts, including paused, filtered,
 superseded and expired events. Malformed, invalidly signed and oversized messages consume
@@ -1528,6 +1528,63 @@ backlog, attempts beyond the first, failures, uncertain outcomes, expiry and ret
 A rate limit defers checks and tools until the provider deadline. Other poll errors
 back off from one to 32 minutes. Connector issue alerts follow the person's notification
 preferences and clear on recovery.
+
+### Public webhooks (WVE-117)
+
+A person can enroll one optional [Edge](../../edge/README.md) from the Dispatcher.
+Use `weave edge enroll https://hooks.example.org`, `weave rules publish checks`,
+`weave edge status` and `weave rules unpublish checks`. The `webhook_edge` feature
+adds local-only operations to `connections/configure`. A separate opaque public URL
+and publication version belong to each published rule. Its private URL, secret,
+deadline, destination and permissions stay the same. Rule deletion and key rotation
+retire the publication. A local revocation takes effect before the next route sync.
+An old route may still receive HTTP requests while disconnected. Its deliveries fail
+the Dispatcher's version check, repeated inside the admission transaction.
+
+Each deployment serves one Dispatcher. A Worker accepts only asynchronous HTTPS POSTs on
+published routes and a WebSocket upgrade for collection. The Dispatcher connects
+outbound to `/v1/collect` over WSS (plain WS only on IPv4 loopback for tests).
+A fresh challenge binds a P-256 signature to both public keys. A one-time HMAC
+also proves enrollment before the Worker pins them. Each successful handshake
+supersedes earlier sessions. No Host protocol, device pairing, thread data, webhook
+signing keys, provider tokens or APNs credentials travel over this connection.
+
+The Worker sees the incoming HTTPS request. It retains the unmodified body and only
+the verification headers, sealed for the Dispatcher's separate key with HPKE
+(P-256, HKDF-SHA256, AES-256-GCM). The receipt ID, opaque route and version and
+arrival time are authenticated alongside the ciphertext. The Edge supplies the
+receipt clock used to check timestamped signatures, so a compromised Worker can lie
+about arrival time. It cannot sign new payloads. A public sender cannot override
+this clock. A provider requiring an immediate challenge response needs its own
+adapter.
+
+The SQLite-backed Durable Object returns 202 only after durable storage.
+The Dispatcher verifies the signature later. The 200 KiB body limit applies
+before encryption. Each Worker permits 256 published routes, 120 POST attempts
+per minute per known route and 600 in total, 16 simultaneous uploads, 30 connection
+attempts per minute, 4,096 queued receipts and 64 MiB of serialized envelopes.
+A full queue returns 429. A storage failure returns 503. The sender must retry.
+Unclaimed deliveries expire after 72 hours and increment the expiry counter.
+The rule keeps its own deadline, which defaults to 24 hours. A matching check
+collected two days later is then recorded as expired.
+
+The Dispatcher syncs the desired route set on connection and when it changes.
+A wake-up after storage prompts collection. A periodic pull also covers missed
+wake-ups. Each batch holds at most eight receipts. The Dispatcher opens each,
+checks the original provider signature before parsing JSON and commits the
+usual receipt and any work before acknowledging it. Bad signatures and revoked
+routes produce a durable rejection without claiming a provider ID. Storage or
+capacity failures defer a receipt. A locked store interrupts collection until
+unlock. A dropped socket or acknowledgement can repeat a delivery. The same
+provider and signed-resource keys cover private intake, the Edge and polling.
+The Worker removes only acknowledged outcomes, expired deliveries or a queue
+explicitly revoked by its owner.
+
+`connections/list` includes the Edge's last observed counters, sync time and
+publication confirmation for paired clients. Disconnected counts can be stale.
+`weave edge revoke` requests removal of the entire remote queue and pins after
+disabling local admission. `--local-only` forgets the local keys without
+confirmation and leaves the Worker to be disabled separately.
 
 ## The CLI
 
@@ -1758,7 +1815,6 @@ another's it said what to run there. The Bot's Host makes it now, wherever the C
 
 ## Later
 
-- The Edge (WVE-117) will hold public webhook deliveries. Private senders can post directly.
 - More of the Dispatcher's own tools, declared with `service/declareTools` (WVE-171) beside a
   Bot's: schedules of other agents' own (WVE-173).
 - Choosing the Host a piece of work runs on, which a delivery's Host can become a rule for, and

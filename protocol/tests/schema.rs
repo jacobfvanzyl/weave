@@ -343,6 +343,7 @@ fn schema() -> Value {
                     "waitForPerson": policy::WAIT_FEATURE,
                     "inbox": dispatcher::INBOX_FEATURE,
                     "webhooks": ingress::FEATURE,
+                    "webhookEdge": ingress::EDGE_FEATURE,
                     "notifications": dispatcher::NOTIFICATIONS_FEATURE,
                     "credentials": dispatcher::CREDENTIALS_FEATURE,
                     "dotfiles": dispatcher::DOTFILES_FEATURE,

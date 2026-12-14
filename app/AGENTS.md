@@ -16,7 +16,7 @@ person's Bots are in the list above the Projects, each opening as the Session at
 (WVE-178, ADR 0028 and ADR 0031 as it settled them). Still to come: Block types of the person's
 own (WVE-206).
 
-Settings → Connections (WVE-283) reads `connections/list` only while the panel is open.
+Settings → Connections (WVE-283, WVE-117) reads `connections/list` only while the panel is open.
 Use the `webhooks` feature check. Keep keys and setup on the Dispatcher. The `inbox` UI
 check also captures connection health on all three layouts.
 
