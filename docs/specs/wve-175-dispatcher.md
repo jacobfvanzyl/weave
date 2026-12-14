@@ -316,6 +316,32 @@ answers it with `service/answerTool`. The calling Host keeps no record of it.
   <caller>, about: {threadId, host, hostName}, text}`, which the Host tells the thread as it
   tells its own reports. It lands however long the calling Host is away.
 
+## Remote operations
+
+The Dispatcher declares four service tools for agents (WVE-289). With a service named
+`dispatcher`, a thread can use them as follows.
+
+| Tool | Example arguments | Answer |
+| --- | --- | --- |
+| `dispatcher__list_operations` | `{"host":"studio"}` | Stable `hostId` and offered `operations` |
+| `dispatcher__start_operation` | `{"host":"h-7Rk2","name":"status","key":"check-1"}` | Current status |
+| `dispatcher__get_operation` | `{"host":"h-7Rk2","key":"check-1"}` | Status and bounded output |
+| `dispatcher__cancel_operation` | `{"host":"h-7Rk2","key":"check-1"}` | Status after requesting cancellation |
+
+Only discovery accepts a name. Use the Host ID for work so a rename cannot redirect a retry.
+The Dispatcher derives the origin from the authenticated Host link and the thread from
+`service/toolCall`. The Host must grant `mayReachHosts` after checking the
+current turn and its thread's ancestry. The Dispatcher also checks the caller's listing
+and requires the calling thread's policy to approve
+`execute` for a start. No interactive grant is inferred. The target controls the entire
+command. See [Remote operations](wve-85-host-protocol.md#remote-operations).
+
+An offline target or one without `hostOperations` returns a tool error. The Dispatcher
+queues nothing for later. An accepted operation outlives a dropped connection or cancelled
+tool call. After an uncertain reply, get or repeat the start with the same Host ID and key.
+The target's durable receipt answers both. A caller must explicitly cancel to stop an
+operation. There is no follow-up turn or report.
+
 ## Schedules
 
 A schedule (WVE-145, a trigger, ADR 0027) starts a headless turn on one of the person's Hosts

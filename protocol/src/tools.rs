@@ -597,6 +597,10 @@ pub struct ToolCaller {
 #[notification(method = "service/toolCall")]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCallNotification {
+    /// The calling Host checked the turn origin and delegation chain (WVE-289).
+    /// A missing grant, including from an older Host, never permits another hop.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub may_reach_hosts: bool,
     pub call_id: String,
     /// The tool as the service declared it, without its prefix.
     pub tool: String,

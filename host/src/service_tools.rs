@@ -87,9 +87,11 @@ impl ServiceTools {
         offered: &Offered,
         arguments: Map<String, Value>,
         caller: ToolCaller,
+        may_reach_hosts: bool,
         cancelled: impl Future<Output = ()>,
     ) -> Option<ClientToolResult> {
         let sent = Sent::Tool(ToolCallNotification {
+            may_reach_hosts,
             call_id: String::new(),
             tool: offered.own.clone(),
             arguments,

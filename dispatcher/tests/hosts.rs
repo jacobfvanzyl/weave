@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::io::Write;
 use std::path::Path;
 use std::time::Duration;
 
@@ -33,6 +34,7 @@ use weave_host_protocol::dispatcher::UpdateProjectRequest;
 use weave_host_protocol::errors;
 use weave_host_protocol::events::ThreadEvent;
 use weave_host_protocol::hello::ClientCapabilities;
+use weave_host_protocol::operations::ListOperationsRequest;
 use weave_host_protocol::pending::AnswerPendingRequest;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::Unapproved;
@@ -1014,6 +1016,29 @@ async fn a_hosts_agents_reach_other_hosts_one_hop_away() {
         "{message}"
     );
 
+    // The same limit applies to service tools, even when the caller's immediate
+    // parent is on its own Host. Only the caller can see the full ancestry.
+    b_local
+        .send(AttachThreadRequest {
+            thread_id: derived.info.session_id.clone(),
+            after: None,
+            agent_id: None,
+            cwd: None,
+            trace: false,
+            observe: false,
+        })
+        .await
+        .expect("attach to the nested thread");
+    let refused = call_fails(
+        &b_local,
+        &mut b_events,
+        &derived.info.session_id,
+        "dispatcher__list_operations",
+        serde_json::json!({"host": "laptop"}),
+    )
+    .await;
+    assert!(refused.contains("one hop"), "{refused}");
+
     // B's own threads reach the laptop.
     let own = new_thread(&b_local, studio.dir.path()).await;
     call(
@@ -1607,5 +1632,171 @@ async fn a_project_replaces_the_path_guess_on_another_host() {
     );
     a_local.shutdown().await;
     b_local.shutdown().await;
+    running.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_operation_survives_a_lost_reply_without_a_second_thread_or_effect() {
+    let mini = World::new().await;
+    let mut studio = World::new().await;
+    let running = Running::new();
+    let a = running.pair(&mini, "mini").await;
+    let b = running.pair(&studio, "studio").await;
+    let (local_a, mut events) = local(&mini).await;
+    let caller = new_thread_with(
+        &local_a,
+        mini.dir.path(),
+        Some(PermissionPolicy::headless(vec![ToolKind::Execute])),
+    )
+    .await;
+    let other = new_thread(&local_a, mini.dir.path()).await;
+    let list = "dispatcher__list_operations";
+    let start = "dispatcher__start_operation";
+    let get = "dispatcher__get_operation";
+    let cancel = "dispatcher__cancel_operation";
+    let target = serde_json::json!({"host":"studio"});
+    let request = serde_json::json!({"host":b, "name":"build","key":"build-7"});
+    let by_key = serde_json::json!({"host":b, "key":"build-7"});
+    assert_eq!(
+        call(&local_a, &mut events, &caller, list, target.clone()).await["operations"],
+        serde_json::json!([])
+    );
+
+    // An unconfigured target grants no operation, and a refusal consumes no key.
+    assert!(
+        call_fails(&local_a, &mut events, &caller, start, request.clone())
+            .await
+            .contains("does not offer")
+    );
+    let mut config = std::fs::OpenOptions::new()
+        .append(true)
+        .open(studio.dir.path().join("config.toml"))
+        .expect("config");
+    writeln!(
+        config,
+        r#"
+[host.operations.build]
+program = "/bin/sh"
+args = ["-c", "echo built >> count && echo done"]
+cwd = "{}"
+[host.operations.slow]
+program = "/bin/sleep"
+args = ["60"]
+cwd = "{}"
+"#,
+        studio.dir.path().display(),
+        studio.dir.path().display()
+    )
+    .expect("register operations");
+    let offered = call(&local_a, &mut events, &caller, list, target).await;
+    assert_eq!(offered["hostId"], b);
+    assert_eq!(offered["operations"], serde_json::json!(["build", "slow"]));
+    assert!(
+        call_fails(&local_a, &mut events, &other, start, request.clone())
+            .await
+            .contains("execute")
+    );
+    // An alias could point at a different machine on the next delivery.
+    let mut alias = request.clone();
+    alias["host"] = "studio".into();
+    assert!(
+        call_fails(&local_a, &mut events, &caller, start, alias)
+            .await
+            .contains("hostId")
+    );
+    let mut injected = request.clone();
+    injected["args"] = serde_json::json!(["untrusted"]);
+    call_fails(&local_a, &mut events, &caller, start, injected).await;
+    let count = studio.dir.path().join("count");
+    assert!(!count.exists());
+
+    // Drop the acknowledgement after a real delivery. Cut the link once we see the side effect.
+    studio.relay.deafen();
+    let lost = call_fails(&local_a, &mut events, &caller, start, request.clone());
+    let cut = async {
+        tokio::time::timeout(WAIT, async {
+            while !count.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the remote program ran");
+        studio.relay.cut();
+    };
+    tokio::join!(lost, cut);
+    host_until(&running.dispatcher, &b, |host| !host.connected).await;
+    assert!(
+        call_fails(&local_a, &mut events, &caller, get, by_key.clone())
+            .await
+            .contains("offline")
+    );
+    studio.relay.resume();
+    let running = running.restart().await;
+    for id in [&a, &b] {
+        host_until(&running.dispatcher, id, |host| host.connected).await;
+    }
+    let mut result = call(&local_a, &mut events, &caller, start, request.clone()).await;
+    tokio::time::timeout(WAIT, async {
+        while result["state"] == "running" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            result = call(&local_a, &mut events, &caller, get, by_key.clone()).await;
+        }
+    })
+    .await
+    .expect("finished after reconnect");
+    assert_eq!(result["state"], "succeeded");
+    assert_eq!(result["output"], "done\n");
+    assert_eq!(result["exitCode"], 0);
+    for tool in [get, cancel] {
+        call_fails(&local_a, &mut events, &other, tool, by_key.clone()).await;
+    }
+    let mut conflict = request.clone();
+    conflict["name"] = "slow".into();
+    assert!(
+        call_fails(&local_a, &mut events, &caller, start, conflict)
+            .await
+            .contains("key")
+    );
+
+    studio.restart().await;
+    host_until(&running.dispatcher, &b, |host| host.connected).await;
+    assert_eq!(
+        call(&local_a, &mut events, &caller, get, by_key).await,
+        result
+    );
+    assert_eq!(
+        call(&local_a, &mut events, &caller, start, request).await,
+        result
+    );
+    assert_eq!(std::fs::read_to_string(count).expect("count"), "built\n");
+    let (local_b, _events_b) = local(&studio).await;
+    assert!(listed(&local_b).await.is_empty());
+    let refused = local_b
+        .send(ListOperationsRequest {})
+        .await
+        .expect_err("only the Dispatcher");
+    assert!(errors::is(&refused, errors::FORBIDDEN));
+
+    let slow = serde_json::json!({"host":b,"key":"slow","name":"slow"});
+    let id = serde_json::json!({"host":b,"key":"slow"});
+    assert_eq!(
+        call(&local_a, &mut events, &caller, start, slow).await["state"],
+        "running"
+    );
+    call_fails(&local_a, &mut events, &other, cancel, id.clone()).await;
+    call(&local_a, &mut events, &caller, cancel, id.clone()).await;
+    tokio::time::timeout(WAIT, async {
+        loop {
+            let status = call(&local_a, &mut events, &caller, get, id.clone()).await;
+            if status["state"] == "cancelled" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("cancelled");
+    local_b.shutdown().await;
+    local_a.shutdown().await;
     running.stop().await;
 }

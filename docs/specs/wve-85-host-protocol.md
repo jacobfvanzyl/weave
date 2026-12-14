@@ -172,7 +172,8 @@ request with `unauthenticated`.
   `service/hostCall`, `thread/report`, the `caller` a service gives `thread/run`, `queue/add`
   and `turn/steer`, `thread/run`'s `cwd` under the home, `remote` and `policy`,
   `startedByHost`, the `thread` turn origin's `host` and `hostName`, and the Host tools' `host`
-  and `list_hosts` (see [Other Hosts](#other-hosts)), and `mcpServers` (WVE-160):
+  and `list_hosts` (see [Other Hosts](#other-hosts)), `hostOperations` (WVE-289) for
+  [remote operations](#remote-operations), and `mcpServers` (WVE-160):
   `ThreadState.mcpServers` and `thread/changed`'s `mcpServers` (see
   [MCP servers' status](#mcp-servers-status)), and `successors` (WVE-168):
   `thread/setSuccessor`, the `continuedIn` event, `continuedIn` in listings and
@@ -1201,9 +1202,13 @@ declared them last serves them. Only a service may declare tools (`forbidden`).
   tools, by the names agents see. The thread's permission policy applies to calls as to any
   `weave` tool.
 
-**`service/toolCall`** `{callId, tool, arguments, caller: {threadId, agentId, cwd, policy, labels?}}`,
+**`service/toolCall`** `{callId, tool, arguments, mayReachHosts?, caller: {threadId, agentId, cwd, policy, labels?}}`,
 to the service: a thread's agent called one of its tools, named as the service declared it.
 `caller` is the calling thread, whose policy what the call starts should approve no more than.
+The Host sends `mayReachHosts: true` only when neither the turn's origin nor the chain
+of threads that started the caller came from another Host. Without that grant, including
+on an older calling Host, the Dispatcher refuses remote operations.
+
 **`service/toolCallCancelled`** `{callId}`: the agent stopped waiting.
 
 **`service/answerTool`** `{callId, result}` → `{}`
@@ -1456,6 +1461,39 @@ Host A (mini)                     Dispatcher                         Host B (stu
 - **Peer Hosts retired.** A Host that paired with peers drops those pairings, with every other
   device that paired with it (WVE-197), and removes `peers.json` and `host-key.json` when it
   starts. It keeps one secret of its own since ADR 0030: its key for the Dispatcher it joins.
+
+## Remote operations
+
+A Host with `hostOperations` (WVE-289) takes these two requests only from the Dispatcher it
+joined over its own outbound link. A carried device, a local client or an unrelated service
+cannot supply a caller. [Dispatcher tools](wve-175-dispatcher.md#remote-operations) expose the
+requests to agents. The target creates no thread, terminal Block or agent.
+
+* `operations/list {}` returns `{operations: string[]}`, the configured names with valid
+  absolute program and working directory paths. It returns no command lines.
+* `operations/request {originHost, threadId, key, action}` accepts `{"start":{"name":"status"}}`,
+  `"get"` or `"cancel"` as its action. The result has `key`, `name`, `state`, `output`, `truncated`
+  and, when available, `exitCode`. Output is the first 16 KiB of combined stdout and stderr,
+  decoded with replacement for invalid UTF-8. Check again for progress.
+* States are `running`, `cancelling`, `cancelled`, `succeeded`, `failed` and `unknown`.
+  Requesting cancellation asks the target to stop the process group. A completed result
+  wins a race with a late cancellation. Cancellation cannot undo an effect.
+* The target looks up `[host.operations.<name>]` on first admission. It executes the fixed
+  absolute `program` with fixed `args` in absolute `cwd`, with no inherited environment or
+  input. Four operations may run at once. The limit for one is an hour. A busy or draining
+  Host refuses new work. A nonzero exit, launch failure or timeout fails the operation.
+
+The target scopes the key to the Dispatcher, origin Host and thread. Keys are nonblank,
+at most 200 bytes and free of control characters. Repeating a start returns the existing
+operation, even after its configuration changes. Reusing the key for a different name
+fails. A get or cancel for an absent key fails without creating a receipt.
+
+Private receipts live in `operations/` alongside `dispatcher.json`, named by a hash of
+the scope and key. The target writes and syncs an exclusive reservation before launch and
+atomically replaces it with the outcome. A reservation with no known live process or
+recorded result means `unknown`. The command may have acted. Neither a restart nor a
+retry runs it again. A corrupt receipt fails closed. Receipts are retained indefinitely
+in this version. Removing one loses duplicate protection for that key.
 
 ## Files
 

@@ -542,7 +542,7 @@ fn in_project_there(
 
 /// The other Host the thread `me` works for, if one: one whose agent began its running turn,
 /// or, up the threads that started it, one whose agent started one of them.
-fn from_other_host(shared: &Shared, me: &Summary) -> Option<String> {
+pub(crate) fn from_other_host(shared: &Shared, me: &Summary) -> Option<String> {
     if let Some(host) = &me.turn_from_host {
         return Some(host.clone());
     }

@@ -148,6 +148,22 @@ export type DispatcherAddress =
     };
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OperationAction".
+ */
+export type OperationAction =
+  | ("get" | "cancel")
+  | {
+      start: {
+        name: string;
+      };
+    };
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OperationState".
+ */
+export type OperationState = ("running" | "cancelling" | "cancelled" | "succeeded" | "failed") | "unknown";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "AgentSource".
  */
 export type AgentSource = "preset" | "config" | "registry";
@@ -2296,6 +2312,42 @@ export interface ShutdownRequest {}
  * via the `definition` "Empty".
  */
 export interface Empty {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListOperationsRequest".
+ */
+export interface ListOperationsRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListOperationsResponse".
+ */
+export interface ListOperationsResponse {
+  operations: string[];
+}
+/**
+ * The Dispatcher supplies the calling Host and Thread from the authenticated link.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OperationRequest".
+ */
+export interface OperationRequest {
+  originHost: string;
+  threadId: SessionId;
+  key: string;
+  action: OperationAction;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OperationStatus".
+ */
+export interface OperationStatus {
+  name: string;
+  key: string;
+  state: OperationState;
+  output: string;
+  truncated: boolean;
+  exitCode?: number | null;
+}
 /**
  * `agents/list`: presets and configured agents, and registry agents when asked.
  *
@@ -8310,6 +8362,11 @@ export interface SessionEndedNotification {
  * via the `definition` "ToolCallNotification".
  */
 export interface ToolCallNotification {
+  /**
+   * The calling Host checked the turn origin and delegation chain (WVE-289).
+   * A missing grant, including from an older Host, never permits another hop.
+   */
+  mayReachHosts?: boolean;
   callId: string;
   /**
    * The tool as the service declared it, without its prefix.
@@ -10988,6 +11045,8 @@ export interface HostRequests {
   "host/status": { params: StatusRequest; result: HostStatus };
   "host/drain": { params: DrainRequest; result: DrainResponse };
   "host/shutdown": { params: ShutdownRequest; result: Empty };
+  "operations/list": { params: ListOperationsRequest; result: ListOperationsResponse };
+  "operations/request": { params: OperationRequest; result: OperationStatus };
   "agents/list": { params: ListAgentsRequest; result: ListAgentsResponse };
   "agents/get": { params: GetAgentRequest; result: GetAgentResponse };
   "agents/authenticate": { params: AuthenticateAgentRequest; result: Empty };

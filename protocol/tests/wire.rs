@@ -2144,6 +2144,7 @@ fn service_tools() {
     insta::assert_json_snapshot!(
         "tool_call_notification",
         message(&ToolCallNotification {
+            may_reach_hosts: false,
             call_id: "c-1".to_owned(),
             tool: "add_schedule".to_owned(),
             arguments,

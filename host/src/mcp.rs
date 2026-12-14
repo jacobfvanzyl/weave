@@ -553,10 +553,12 @@ impl Mcp {
             let Some(shared) = self.shared.upgrade() else {
                 return tool_result(ClientToolResult::error("The Host is stopping."));
             };
-            let caller = crate::service_tools::caller(&thread.summary());
+            let summary = thread.summary();
+            let may_reach_hosts = crate::host_tools::from_other_host(&shared, &summary).is_none();
+            let caller = crate::service_tools::caller(&summary);
             return match shared
                 .service_tools
-                .call(offered, arguments, caller, cancelled)
+                .call(offered, arguments, caller, may_reach_hosts, cancelled)
                 .await
             {
                 Some(result) => tool_result(result),

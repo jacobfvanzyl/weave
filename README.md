@@ -260,6 +260,31 @@ as long as it stays) and `--log-file FILE` (diagnostics). Agents' stderr goes to
 daemon's log, `~/.local/state/weave/daemon/daemon.log`, or with `--no-daemon` to
 `--log-file`.
 
+### Run a configured operation on another Host
+
+A thread can ask another Host to run a fixed program without starting an agent there.
+Both Hosts must have joined the same Dispatcher. The target offers nothing by default.
+For example, to let agents on other Hosts check the working tree at `/srv/example`, put
+this in the **target's** Weave configuration.
+
+```toml
+[host.operations.status]
+program = "/usr/bin/git"
+args = ["status", "--short"]
+cwd = "/srv/example"
+```
+
+The program runs as the Host user. Choose trusted programs, arguments and directories.
+Consider what code a build can run from that directory, and what its output could reveal
+to the calling agent. Keep credentials out of arguments and output. The Host clears the
+inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
+
+A new thread sees the Dispatcher's [operation tools](docs/specs/wve-175-dispatcher.md#remote-operations).
+To start one, its permission policy must already approve `execute`. Discovery takes a Host
+name or ID. Start, check and cancel use the resulting Host ID and the same request key.
+If the connection drops, check that key. An unknown outcome needs investigation before
+any new attempt.
+
 ### Neovim beside a thread
 
 An agent can show you a file in the Neovim you run in a terminal of its Session, at the line it's

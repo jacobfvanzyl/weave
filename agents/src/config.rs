@@ -121,8 +121,21 @@ pub struct Config {
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct HostConfig {
+    /// Fixed commands a Thread on another Host may request through the Dispatcher.
+    #[serde(default)]
+    pub operations: BTreeMap<String, OperationConfig>,
     /// Default parent directory for cloning Projects on this Host (absolute or under `~`).
     pub projects_root: Option<PathBuf>,
+}
+
+/// `[host.operations.<name>]`. Both paths must be absolute. No shell expansion.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct OperationConfig {
+    pub program: PathBuf,
+    #[serde(default)]
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
 }
 
 /// `[delegation]`: limits on the threads agents start through the Host's tools.

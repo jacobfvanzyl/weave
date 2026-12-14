@@ -31,6 +31,7 @@ use weave_host_protocol::hello;
 use weave_host_protocol::host;
 use weave_host_protocol::ingress;
 use weave_host_protocol::mcp;
+use weave_host_protocol::operations;
 use weave_host_protocol::pending;
 use weave_host_protocol::policy;
 use weave_host_protocol::queue;
@@ -104,6 +105,8 @@ fn schema() -> Value {
         "host/status" => host::StatusRequest,
         "host/drain" => host::DrainRequest,
         "host/shutdown" => host::ShutdownRequest,
+        "operations/list" => operations::ListOperationsRequest,
+        "operations/request" => operations::OperationRequest,
         "agents/list" => agents::ListAgentsRequest,
         "agents/get" => agents::GetAgentRequest,
         "agents/authenticate" => agents::AuthenticateAgentRequest,

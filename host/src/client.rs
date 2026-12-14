@@ -99,6 +99,10 @@ use weave_host_protocol::host::HostStatus;
 use weave_host_protocol::host::ShutdownRequest;
 use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::mcp::FEATURE as MCP_SERVERS_FEATURE;
+use weave_host_protocol::operations::ListOperationsRequest;
+use weave_host_protocol::operations::ListOperationsResponse;
+use weave_host_protocol::operations::OperationRequest;
+use weave_host_protocol::operations::OperationStatus;
 use weave_host_protocol::pending::AnswerPendingRequest;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::queue::AddQueuedRequest;
@@ -495,6 +499,14 @@ async fn handlers(
         )
         .on_receive_request(
             answer!(connection, carry),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, list_operations),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, operation),
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
@@ -927,7 +939,9 @@ async fn handlers(
 /// Hosts for this Host's agents (ADR 0029) need; carrying the person's devices' connections,
 /// which only the Dispatcher the Host joined may ask (ADR 0030); and making a Bot's home, a
 /// repository of its own (`repos/init`, WVE-178).
-const FOR_SERVICES: [&str; 29] = [
+const FOR_SERVICES: [&str; 31] = [
+    "operations/list",
+    "operations/request",
     weave_host_protocol::pending::WATCH_PENDING_FEATURE,
     "host/hello",
     "host/challenge",
@@ -1268,6 +1282,7 @@ impl Connection {
                 DRAIN_FEATURE.to_owned(),
                 OBSERVE_FEATURE.to_owned(),
                 OTHER_HOSTS_FEATURE.to_owned(),
+                weave_host_protocol::operations::FEATURE.to_owned(),
                 MCP_SERVERS_FEATURE.to_owned(),
                 CARRY_FEATURE.to_owned(),
                 SESSIONS_FEATURE.to_owned(),
@@ -1393,6 +1408,37 @@ impl Connection {
             nonce,
             expires_at,
         })
+    }
+
+    fn operation_service(&self) -> Result<DeviceInfo, Error> {
+        self.hello_info()?;
+        if !matches!(self.peer, Peer::Joined(_)) {
+            return Err(Error::new(
+                errors::FORBIDDEN,
+                "only the joined Dispatcher may request operations",
+            ));
+        }
+        self.service()
+    }
+
+    async fn list_operations(
+        &self,
+        _: ListOperationsRequest,
+    ) -> Result<ListOperationsResponse, Error> {
+        self.operation_service()?;
+        Ok(ListOperationsResponse {
+            operations: crate::operations::names(&self.shared)?,
+        })
+    }
+
+    async fn operation(&self, request: OperationRequest) -> Result<OperationStatus, Error> {
+        let service = self.operation_service()?;
+        let shared = Arc::clone(&self.shared);
+        tokio::task::spawn_blocking(move || {
+            shared.operations.request(&shared, &service.id, request)
+        })
+        .await
+        .map_err(|_| Error::internal_error())?
     }
 
     async fn list_agents(&self, request: ListAgentsRequest) -> Result<ListAgentsResponse, Error> {

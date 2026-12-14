@@ -28,6 +28,14 @@ expression: schema()
       "params": "ShutdownRequest",
       "result": "Empty"
     },
+    "operations/list": {
+      "params": "ListOperationsRequest",
+      "result": "ListOperationsResponse"
+    },
+    "operations/request": {
+      "params": "OperationRequest",
+      "result": "OperationStatus"
+    },
     "agents/list": {
       "params": "ListAgentsRequest",
       "result": "ListAgentsResponse"
@@ -1898,6 +1906,134 @@ expression: schema()
     "Empty": {
       "type": "object",
       "description": "A response with nothing in it."
+    },
+    "ListOperationsRequest": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "ListOperationsResponse": {
+      "type": "object",
+      "properties": {
+        "operations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "operations"
+      ]
+    },
+    "OperationRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "originHost": {
+          "type": "string"
+        },
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "key": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/OperationAction"
+        }
+      },
+      "required": [
+        "originHost",
+        "threadId",
+        "key",
+        "action"
+      ],
+      "description": "The Dispatcher supplies the calling Host and Thread from the authenticated link."
+    },
+    "OperationAction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "get",
+            "cancel"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name"
+              ]
+            }
+          },
+          "required": [
+            "start"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "OperationStatus": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/OperationState"
+        },
+        "output": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int32"
+        }
+      },
+      "required": [
+        "name",
+        "key",
+        "state",
+        "output",
+        "truncated"
+      ]
+    },
+    "OperationState": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "running",
+            "cancelling",
+            "cancelled",
+            "succeeded",
+            "failed"
+          ]
+        },
+        {
+          "type": "string",
+          "const": "unknown",
+          "description": "The Host recorded intent but could not confirm the outcome. Never run it again."
+        }
+      ]
     },
     "ListAgentsRequest": {
       "type": "object",
@@ -12047,6 +12183,10 @@ expression: schema()
     "ToolCallNotification": {
       "type": "object",
       "properties": {
+        "mayReachHosts": {
+          "type": "boolean",
+          "description": "The calling Host checked the turn origin and delegation chain (WVE-289).\nA missing grant, including from an older Host, never permits another hop."
+        },
         "callId": {
           "type": "string"
         },

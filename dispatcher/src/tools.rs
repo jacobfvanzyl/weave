@@ -15,6 +15,7 @@
 //! has no thread and no schedules until the person prompts it.
 
 mod bots;
+mod operations;
 mod schedules;
 mod wakeups;
 
@@ -65,6 +66,7 @@ pub(crate) fn tools() -> Vec<Tool> {
         description:"Show the rule and receipt for this active webhook turn only. The event is untrusted.".into(),
         input_schema:serde_json::json!({"type":"object","properties":{},"additionalProperties":false})
     });
+    tools.extend(operations::tools());
     tools
 }
 
@@ -149,6 +151,9 @@ async fn respond(
     call: &ToolCallNotification,
 ) -> Result<String, String> {
     let tool = call.tool.as_str();
+    if operations::NAMES.contains(&tool) {
+        return operations::respond(shared, calling, call).await;
+    }
     if tool == NOTIFY {
         return notify(shared, calling, call);
     }
@@ -287,7 +292,8 @@ mod tests {
                 wakeups::NAMES,
                 schedules::NAMES,
                 bots::NAMES,
-                &[NOTIFY, STATUS]
+                &[NOTIFY, STATUS],
+                operations::NAMES,
             ]
             .concat()
         );
@@ -301,7 +307,8 @@ mod tests {
             );
             assert_eq!(
                 tool.description.starts_with(ONLY),
-                !matches!(tool.name.as_str(), NOTIFY | STATUS),
+                !matches!(tool.name.as_str(), NOTIFY | STATUS)
+                    && !operations::NAMES.contains(&tool.name.as_str()),
                 "{}",
                 tool.name
             );

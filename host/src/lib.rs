@@ -48,6 +48,7 @@ mod journal;
 pub mod mcp;
 mod modes;
 pub mod nvim;
+mod operations;
 pub mod paths;
 mod pending;
 mod queue;
@@ -353,6 +354,7 @@ impl Agent {
 }
 
 pub(crate) struct Shared {
+    operations: Arc<operations::Operations>,
     pub(crate) config: DaemonConfig,
     /// Request keys, admitted before their requests act.
     pub(crate) admissions: Arc<admissions::Admissions>,
@@ -1414,6 +1416,7 @@ impl Daemon {
         Self {
             shared: Arc::new_cyclic(|shared| Shared {
                 admissions,
+                operations: Arc::new(operations::Operations::new()),
                 mcp: Arc::new(mcp::Mcp::new(shared.clone())),
                 git: git::Git::live(
                     config.environment.clone(),
@@ -1767,6 +1770,7 @@ impl Daemon {
     /// Host can take them up again.
     pub async fn shutdown(&self) {
         dispatcher::stop(&self.shared);
+        self.shared.operations.shutdown().await;
         if let Some(screens) = &self.shared.screens {
             screens.shutdown().await;
         }
