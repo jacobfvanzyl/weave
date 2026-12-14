@@ -65,10 +65,32 @@ pub struct Rule {
 #[request(method="connections/configure",response=Report)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConfigureConnection {
-    Add { name: String, source: Source },
-    Subscribe { rule: Rule, secret: String },
-    Rotate { name: String, secret: String },
-    Remove { name: String },
+    Add {
+        name: String,
+        source: Source,
+    },
+    Subscribe {
+        rule: Rule,
+        secret: String,
+    },
+    Rotate {
+        name: String,
+        secret: String,
+    },
+    #[serde(rename_all = "camelCase")]
+    Authorize {
+        name: String,
+        branch: String,
+        read_token: String,
+        write_token: Option<String>,
+        label: Option<String>,
+    },
+    Revoke {
+        name: String,
+    },
+    Remove {
+        name: String,
+    },
 }
 
 impl std::fmt::Debug for ConfigureConnection {
@@ -117,6 +139,22 @@ pub struct ConnectionStatus {
     pub backlog: u32,
     pub retries: u32,
     pub expired: u32,
+    #[serde(default)]
+    pub failed: u32,
+    #[serde(default)]
+    pub uncertain: u32,
+    #[serde(default)]
+    pub rules: u32,
+    #[serde(default)]
+    pub paused: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_poll: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

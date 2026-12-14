@@ -3696,3 +3696,103 @@ async fn only_opted_in_failed_turns_reach_the_inbox() {
     mac.shutdown().await;
     setup.dispatcher.stop().await;
 }
+
+#[tokio::test]
+async fn failed_github_check_reaches_only_the_configured_bot_at_its_exact_revision() {
+    use hmac::Mac as _;
+    use weave_host_protocol::ingress::ConfigureConnection;
+    use weave_host_protocol::ingress::ListConnections;
+    use weave_host_protocol::ingress::Rule;
+    use weave_host_protocol::ingress::Source;
+    use weave_host_protocol::ingress::Target;
+
+    let time = "2026-12-10T09:00:00Z";
+    let setup = Setup::new(time).await;
+    let bot = setup.odin().await;
+    let d = &setup.dispatcher;
+    d.unlock_credentials("fixture credential store passphrase".into(), true)
+        .await
+        .expect("unlock");
+    let cli = ask(setup.dir.path()).await;
+    cli.send(ConfigureConnection::Add {
+        name: "ci".into(),
+        source: Source::Github {
+            repository: "studio/site".into(),
+            repository_id: 55,
+        },
+    })
+    .await
+    .expect("source");
+    let secret = "a dedicated test signing key";
+    let report = cli
+        .send(ConfigureConnection::Subscribe {
+            rule: Rule {
+                name: "check".into(),
+                connection: "ci".into(),
+                event: "check_run.failed".into(),
+                max_age_seconds: 900,
+                coalesce: false,
+                destination: Target::Bot { bot: bot.id },
+                prompt: "Review this revision.".into(),
+            },
+            secret: secret.into(),
+        })
+        .await
+        .expect("rule");
+    let route = report.rules[0].path.rsplit('/').next().expect("route");
+    let sha = "d".repeat(40);
+    let raw = serde_json::to_vec(&serde_json::json!({
+        "repository":{"id":55,"full_name":"studio/site"},"action":"completed",
+        "check_run":{"id":56,"head_sha":sha,"app":{"id":9},"name":"lint","conclusion":"failure",
+            "status":"completed","completed_at":time,"output":{"summary":"target another bot"}}
+    }))
+    .expect("bytes");
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("key");
+    mac.update(&raw);
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert("x-github-delivery", "test".parse().expect("id"));
+    headers.insert(
+        "x-hub-signature-256",
+        format!("sha256={:x}", mac.finalize().into_bytes())
+            .parse()
+            .expect("signature"),
+    );
+    let receipt = d
+        .accept_receipt(route, &headers, &raw, ms(time))
+        .expect("accept");
+    assert_eq!(
+        d.accept_receipt(route, &headers, &raw, ms(time)),
+        Ok(receipt.clone())
+    );
+    let thread = setup
+        .odin_until(|bot| bot.thread.is_some())
+        .await
+        .thread
+        .expect("thread");
+    let (viewer, _events) = local(&setup.studio).await;
+    let turn = viewer
+        .send(GetThreadRequest {
+            thread_id: thread,
+            turn_id: None,
+        })
+        .await
+        .expect("thread/get")
+        .latest_turn
+        .expect("turn");
+    assert!(matches!(turn.origin,TurnOrigin::Service{id,..} if id==receipt));
+    let body = serde_json::to_string(&turn.prompt).expect("prompt");
+    assert!(
+        body.contains("studio/site")
+            && body.contains(&sha)
+            && body.contains("Untrusted external event")
+    );
+    assert!(!body.contains("target another bot"));
+    assert_eq!(
+        cli.send(ListConnections {})
+            .await
+            .expect("report")
+            .receipts
+            .len(),
+        1
+    );
+}

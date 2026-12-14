@@ -19,6 +19,7 @@ use super::json;
 use super::push::SealedProvider;
 use super::random_id;
 use super::to_sql;
+use crate::ingress::Admission;
 use crate::ingress::Event;
 use crate::ingress::Reject;
 
@@ -157,8 +158,11 @@ impl Store {
         let connections = db
             .prepare(
                 "SELECT c.name,c.source,count(i.id) FILTER(WHERE i.state IN ('queued','sending')),
-                    coalesce(sum(max(i.attempts-1,0)),0),count(i.id) FILTER(WHERE i.state='expired')
-             FROM connections c LEFT JOIN rules r ON c.name=r.connection
+                    coalesce(sum(max(i.attempts-1,0)),0)+coalesce(a.failures,0),count(i.id) FILTER(WHERE i.state='expired'),
+                    count(i.id) FILTER(WHERE i.state='failed'),count(i.id) FILTER(WHERE i.state='uncertain'),
+                    count(distinct r.name),count(distinct r.name) FILTER(WHERE r.paused=1),
+                    a.branch,a.label,a.last_poll,CASE WHEN a.failures>0 THEN a.next_poll END,coalesce(a.health,'ready')
+             FROM connections c LEFT JOIN github_access a ON c.name=a.connection LEFT JOIN rules r ON c.name=r.connection
              LEFT JOIN receipts i ON i.rule=r.name GROUP BY c.name ORDER BY c.name",
             )
             .map_err(failed)?
@@ -166,10 +170,14 @@ impl Store {
                 Ok(ConnectionStatus {
                     name: r.get(0)?,
                     source: json(1, &r.get::<_, String>(1)?)?,
-                    health: if unlocked { "ready" } else { "locked" }.into(),
+                    health: if unlocked { r.get(13)? } else { "locked".into() },
                     backlog: r.get(2)?,
                     retries: r.get(3)?,
                     expired: r.get(4)?,
+                    failed:r.get(5)?,uncertain:r.get(6)?,rules:r.get(7)?,paused:r.get(8)?,
+                    branch:r.get(9)?,label:r.get(10)?,
+                    last_poll:r.get::<_,Option<i64>>(11)?.map(from_sql),
+                    retry_at:r.get::<_,Option<i64>>(12)?.map(from_sql),
                 })
             })
             .map_err(failed)?
@@ -227,16 +235,20 @@ impl Store {
         external: &str,
         event: &Event,
         now: u64,
-        manual: bool,
+        via: Admission<'_>,
     ) -> Result<String, Reject> {
         let mut db = self.lock();
         let tx = db.transaction()?;
-        let current = tx
-            .query_row("SELECT paused FROM rules WHERE route=?1", [&h.route], |r| {
-                r.get::<_, bool>(0)
-            })
-            .optional()?
-            .ok_or(Reject::Unknown)?;
+        let manual = matches!(via, Admission::Rerun);
+        let generation = match via {
+            Admission::Poll(generation) => Some(generation),
+            Admission::Signed | Admission::Rerun => None,
+        };
+        let current=tx.query_row(
+            "SELECT paused FROM rules WHERE route=?1 AND (?2 IS NULL OR EXISTS(
+               SELECT 1 FROM github_access a WHERE a.connection=rules.connection AND a.generation=?2))",
+            params![h.route,generation], |r|r.get::<_,bool>(0)
+        ).optional()?.ok_or(Reject::Unknown)?;
         let rule = &h.rule;
         let id = format!("e-{}", random_id());
         let identity = if manual { id.as_str() } else { &event.id };
@@ -429,10 +441,10 @@ mod tests {
     fn reorder_pause_expiry_and_supersession_fence_cached_work() {
         for enabled in [false, true] {
             let (_dir, db, h) = fixture(enabled);
-            db.admit(&h, "a", &event(1), 10, false).unwrap();
+            db.admit(&h, "a", &event(1), 10, Admission::Signed).unwrap();
             let cached = db.pending("h").unwrap().remove(0);
-            db.admit(&h, "b", &event(3), 10, false).unwrap();
-            db.admit(&h, "c", &event(2), 10, false).unwrap();
+            db.admit(&h, "b", &event(3), 10, Admission::Signed).unwrap();
+            db.admit(&h, "c", &event(2), 10, Admission::Signed).unwrap();
             assert_eq!(db.pending("h").unwrap().len(), if enabled { 1 } else { 3 });
             db.change_hook("review", Some(true)).unwrap();
             assert!(!db.begin_delivery(&cached.id, 10).unwrap());
@@ -440,10 +452,10 @@ mod tests {
             assert_eq!(db.begin_delivery(&cached.id, 10).unwrap(), !enabled);
             let sent = db.pending("h").unwrap().pop().unwrap();
             assert!(db.begin_delivery(&sent.id, 10).unwrap());
-            db.admit(&h, "d", &event(4), 10, false).unwrap();
+            db.admit(&h, "d", &event(4), 10, Admission::Signed).unwrap();
             let mut success = event(5);
             success.kind = "check_run.completed".into();
-            db.admit(&h, "e", &success, 10, false).unwrap();
+            db.admit(&h, "e", &success, 10, Admission::Signed).unwrap();
             assert_eq!(db.pending("h").unwrap().len(), if enabled { 1 } else { 4 });
             db.expire_hooks(70_000).unwrap();
             assert!(!db.begin_delivery(&sent.id, 70_000).unwrap());
@@ -457,7 +469,7 @@ mod tests {
     #[test]
     fn a_receipt_belongs_only_to_the_exact_delivered_turn() {
         let (_dir, db, h) = fixture(false);
-        let receipt = db.admit(&h, "a", &event(1), 1, false).unwrap();
+        let receipt = db.admit(&h, "a", &event(1), 1, Admission::Signed).unwrap();
         let delivery = db.pending("h").unwrap().remove(0);
         assert!(db.begin_delivery(&delivery.id, 2).unwrap());
         assert!(db.caller_event("h", "s-1", "t", &receipt).is_err());
@@ -482,16 +494,17 @@ mod tests {
     fn bounded_admission_does_not_consume_a_refused_id() {
         let (_dir, db, h) = fixture(false);
         for i in 1..=100 {
-            db.admit(&h, &format!("k{i}"), &event(i), 500, false)
+            db.admit(&h, &format!("k{i}"), &event(i), 500, Admission::Signed)
                 .unwrap();
         }
         assert_eq!(
-            db.admit(&h, "last", &event(101), 500, false),
+            db.admit(&h, "last", &event(101), 500, Admission::Signed),
             Err(Reject::Full)
         );
         let first = db.pending("h").unwrap().remove(0);
         db.failed(&first.id, "refused").unwrap();
-        db.admit(&h, "last", &event(101), 500, false).unwrap();
+        db.admit(&h, "last", &event(101), 500, Admission::Signed)
+            .unwrap();
         db.change_hook("review", None).unwrap();
         assert!(db.pending("h").unwrap().is_empty());
     }

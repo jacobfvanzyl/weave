@@ -13,6 +13,12 @@ receipts. `ingress/event.rs` authenticates bytes and normalizes events. Migratio
 `store/ingress.sql` binds each receipt to its delivery or inbox item. Check pause and
 expiry again before sending. Never sync the per-rule signing keys to Hosts (WVE-146).
 
+`github.rs` (WVE-283) uses the same receipt path to reconcile failed checks on a
+configured branch. Migration 24 stores separately sealed grants, polling progress and
+label leases. Keep tool arguments empty, verify caller, repository, check and revision,
+and read provider state before retrying an uncertain label write. Use only a loopback
+provider in tests.
+
 It is a client of each Host over the Host protocol, as a **service**, so a Host lets it do only
 what starting and following threads needs (`FOR_SERVICES` in `host/src/client.rs`). Hosts join
 it and keep a connection open to it (ADR 0030, WVE-194), over which it says `host/hello`; it

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AppController } from '@/app/app-controller';
+import { ConnectionSettings } from './connection-settings';
 import { NotificationSettings } from './notification-settings';
 import { type Appearance, type Theme, appearance, saveAppearance, themes } from '@/app/appearance';
 import { COMMANDS, COMMAND_GROUPS, keysLabel } from '@/app/commands';
@@ -174,13 +175,17 @@ export function SettingsDialog({ open, onOpenChange, quickMenu, push, controller
           <DialogDescription>Notification rules sync across devices. Other settings apply here.</DialogDescription>
         </DialogHeader>
         <Tabs defaultValue='appearance' className='min-h-0 gap-5'>
-          <TabsList aria-label='Settings' className='w-full max-sm:grid max-sm:grid-cols-2 max-sm:group-data-horizontal/tabs:h-20 sm:pointer-coarse:group-data-horizontal/tabs:h-11'>
-            <TabsTrigger value='appearance' className='min-w-0 px-1'>Appearance</TabsTrigger>
-            <TabsTrigger value='notifications' className='min-w-0 px-1'>Notifications</TabsTrigger>
-            <TabsTrigger value='worktrees' className='min-w-0 px-1'>Worktrees</TabsTrigger>
-            <TabsTrigger value='shortcuts' className='min-w-0 px-1' aria-label='Keyboard shortcuts'><span><span className='hidden sm:inline'>Keyboard </span>Shortcuts</span></TabsTrigger>
+          <TabsList aria-label='Settings' className='w-full max-sm:grid max-sm:grid-cols-6 max-sm:group-data-horizontal/tabs:h-20 sm:pointer-coarse:group-data-horizontal/tabs:h-11'>
+            <TabsTrigger value='appearance' className='col-span-2 min-w-0 px-1'>Appearance</TabsTrigger>
+            <TabsTrigger value='worktrees' className='col-span-2 min-w-0 px-1'>Worktrees</TabsTrigger>
+            <TabsTrigger value='shortcuts' className='col-span-2 min-w-0 px-1' aria-label='Keyboard shortcuts'>Shortcuts</TabsTrigger>
+            <TabsTrigger value='notifications' className='col-span-3 min-w-0 px-1'>Notifications</TabsTrigger>
+            <TabsTrigger value='connections' className='col-span-3 min-w-0 px-1'>Connections</TabsTrigger>
           </TabsList>
           <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences quickMenu={quickMenu} /></TabsContent>
+          <TabsContent value='connections' className='-m-1 min-h-0 overflow-y-auto p-1'>
+            <ConnectionSettings load={controller?.actions.listConnections} />
+          </TabsContent>
           <TabsContent value='notifications' className='-m-1 min-h-0 overflow-y-auto p-1'>
             {push && <RequestAlerts push={push} />}
             <NotificationSettings controller={controller} />

@@ -43,6 +43,16 @@ use crate::store::Work;
 use crate::store::ingress::Hook;
 use crate::store::random_id;
 pub(crate) use event::Event;
+pub(crate) use event::revision;
+
+/// Polling has to present the same grant again at commit. Reruns have
+/// their own identity and never participate in supersession.
+#[derive(Clone, Copy)]
+pub(crate) enum Admission<'a> {
+    Signed,
+    Poll(&'a str),
+    Rerun,
+}
 
 const MAX_BYTES: usize = 200 * 1024;
 
@@ -188,7 +198,7 @@ impl Shared {
         let external = event::verify(&hook.source, &key, headers, raw, received)?;
         let body = serde_json::from_slice(raw).map_err(|_| Reject::Invalid)?;
         let event = Event::parse(&hook.source, &external, &body, received)?;
-        self.dispatch_event(&hook, &external, &event, false)
+        self.dispatch_event(&hook, &external, &event, Admission::Signed)
     }
 
     pub(crate) fn dispatch_event(
@@ -196,7 +206,7 @@ impl Shared {
         hook: &Hook,
         external: &str,
         event: &Event,
-        manual: bool,
+        via: Admission<'_>,
     ) -> Result<String, Reject> {
         let now = self.config.clock.now();
         if event.occurred > now.saturating_add(300_000)
@@ -204,7 +214,7 @@ impl Shared {
         {
             return Err(Reject::Invalid);
         }
-        let id = self.store.admit(hook, external, event, now, manual)?;
+        let id = self.store.admit(hook, external, event, now, via)?;
         if let Some(host) = &hook.host {
             self.wake(host);
         } else {
@@ -327,8 +337,22 @@ impl Shared {
                     .save_hook(&h, &Sha256::digest(&key), Some(&previous))
                     .map_err(invalid)?;
             }
+            ConfigureConnection::Authorize {
+                name,
+                branch,
+                read_token,
+                write_token,
+                label,
+            } => {
+                self.authorize_github(name, branch, read_token, write_token, label)?;
+            }
+            ConfigureConnection::Revoke { name } => {
+                self.store.revoke_github(&name).map_err(invalid)?;
+                self.connector_health(&name, true);
+            }
             ConfigureConnection::Remove { name } => {
-                self.store.remove_connection(&name).map_err(invalid)?
+                self.store.remove_connection(&name).map_err(invalid)?;
+                self.connector_health(&name, true)
             }
         }
         self.connection_report()
@@ -379,8 +403,13 @@ impl Shared {
                 if h.paused {
                     return Err(invalid("Resume the rule before rerunning."));
                 }
-                self.dispatch_event(&h, &format!("rerun:{}", random_id()), &event, true)
-                    .map_err(|_| invalid("Could not enqueue this rerun."))?;
+                self.dispatch_event(
+                    &h,
+                    &format!("rerun:{}", random_id()),
+                    &event,
+                    Admission::Rerun,
+                )
+                .map_err(|_| invalid("Could not enqueue this rerun."))?;
             }
         }
         let mut report = self.connection_report()?;

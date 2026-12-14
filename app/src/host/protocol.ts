@@ -1457,6 +1457,18 @@ export type ConfigureConnection =
     }
   | {
       name: string;
+      branch: string;
+      readToken: string;
+      writeToken?: string | null;
+      label?: string | null;
+      operation: "authorize";
+    }
+  | {
+      name: string;
+      operation: "revoke";
+    }
+  | {
+      name: string;
       operation: "remove";
     };
 /**
@@ -9868,6 +9880,14 @@ export interface ConnectionStatus {
   backlog: number;
   retries: number;
   expired: number;
+  failed?: number;
+  uncertain?: number;
+  rules?: number;
+  paused?: number;
+  branch?: string | null;
+  label?: string | null;
+  lastPoll?: number | null;
+  retryAt?: number | null;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema

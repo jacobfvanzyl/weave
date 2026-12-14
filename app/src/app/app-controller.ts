@@ -733,6 +733,7 @@ export type AppActions = ThreadActions & {
   getInboxItem?(id: string): Promise<InboxItem | undefined>;
   updatePush?(request: import('@/host/protocol').RegisterPushRequest): void;
   markInboxSeen?(id: string): void;
+  listConnections?(): Promise<import('@/host/protocol').ConnectionStatus[] | undefined>;
   getInboxNotice?(id: string): Promise<import('@/host/protocol').InboxNotice | undefined>;
   dismissNoticeItem?(id: string): Promise<void>;
   setNotificationPreference?(preference: import('@/host/protocol').NotificationPreference): Promise<void>;

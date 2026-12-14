@@ -69,6 +69,11 @@ const flows: Record<string, Flow> = {
       await settings.getByText(/Notifications allowed/).waitFor();
       await settings.getByRole('combobox', { name: 'Questions', exact: true }).selectOption('inbox');
       await capture('notifications');
+      await settings.getByRole('tab', { name: 'Connections' }).click();
+      await settings.getByText('Rate limited', { exact: true }).waitFor();
+      await settings.getByText('2 pending', { exact: true }).waitFor();
+      await settings.getByText('Nightly build', { exact: true }).waitFor();
+      await capture('connections');
       await page.keyboard.press('Escape');
       await row(/Review requested/).click();
       const review = role('dialog', 'Review requested');

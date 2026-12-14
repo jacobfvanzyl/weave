@@ -787,6 +787,14 @@ export class HostStore {
     getInboxItem: (id) => this.#dispatcher?.inbox.get(id) ?? Promise.reject(new Error('Inbox offline')),
     updatePush: (request) => this.#push.update(request),
     markInboxSeen: (id) => { void this.#dispatcher?.inbox.markSeen(id); },
+    listConnections: async () => {
+      const connection = this.#dispatcher?.connection;
+      if (!connection || connection.closed) throw new Error('Dispatcher offline');
+      if (!connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.webhooks)) return undefined;
+      const report = await connection.request('connections/list', {});
+      if (this.#dispatcher?.connection !== connection || connection.closed) throw new Error('Dispatcher changed');
+      return report.connections;
+    },
     getInboxNotice: (id) => this.#dispatcher?.inbox.notice(id) ?? Promise.reject(new Error('Inbox offline')),
     dismissNoticeItem: (id) => this.#dispatcher?.inbox.change(id) ?? Promise.reject(new Error('Inbox offline')),
     setNotificationPreference: (rule) => this.#dispatcher?.inbox.change(rule) ?? Promise.reject(new Error('Inbox offline')),

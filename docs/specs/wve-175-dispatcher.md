@@ -1465,6 +1465,70 @@ Host's 14-day key lifetime. At expiry an attempted delivery with no answer is ma
 uncertain and cannot be rerun automatically or manually. Check the Host before starting
 replacement work. An explicit rerun of a known outcome uses a new key and age window.
 
+### GitHub connections and actions (WVE-283)
+
+`weave connections add` and `weave rules add` above grant receipt only. For a script
+this is all the access there is. For GitHub, the person can replace API grants on the
+Dispatcher. Keep tokens in private files. Use credentials limited to the configured
+repository, with only the operations needed. To enable polling and check details, use
+a GitHub App installation or user access token with metadata, [contents
+read access](https://docs.github.com/en/rest/commits/commits#compare-two-commits)
+and [checks read access](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference).
+Reading a pull request also needs pull requests read access. Give the separate write
+token pull requests write access. Weave uses it only to add the selected label.
+
+```sh
+weave connections authorize ci --branch main --read-token-file /private/checks
+weave connections authorize ci --branch main --read-token-file /private/checks \
+  --write-token-file /private/labels --label needs-review
+weave connections list --json
+weave rules history
+weave connections revoke ci
+```
+
+Omitting both write options revokes the write grant. `revoke` removes both API keys
+and the polling cursor but leaves the signed URLs working. The keys are separately
+encrypted and bound to the connection, grant version and purpose. The Dispatcher
+opens them only for fixed operations at `https://api.github.com`, with redirects
+disabled. No OAuth callback, arbitrary proxy, account-wide stream or public listener
+is involved. Rotate or renew provider tokens by authorizing again. A replacement
+grant for the same branch keeps the cursor.
+
+Select GitHub's completed check run events. A receipt matches `check_run.failed` for
+`conclusion=failure`. It names the exact repository ID, owner/name, check ID, app,
+commit SHA and any unambiguous PR. A check's signed identity includes its completion
+time and conclusion. A webhook and a poll share this identity. The optional replacement
+rule compares start times within the same repository, check app, check name and PR
+(or branch, falling back to SHA). A later completed check can clear queued work even if
+it succeeded. In-flight, attempted and deliberate reruns are left alone.
+
+The polling branch limits reconciliation. Signed deliveries can cover other branches of
+the same repository. The first pass starts at the current branch head. Further passes
+compare pinned revisions, page through new commits and [list check runs for each
+SHA](https://docs.github.com/en/rest/checks/runs#list-check-runs-for-a-git-reference).
+Only completions since the rule was created are reconciled. Check the head about once
+a minute. Revisit old revisions for ten minutes and those with pending checks for up to
+seven days. Drain larger windows in bounded batches. Save the comparison, pinned SHAs
+and page positions in SQLite after admission. A crash before saving repeats the page
+safely. A commit removed from the branch between polls may never be observed.
+
+An agent can call `github_check` during its own delivered review turn to fetch that
+exact check and a bounded extract of untrusted output. `github_label` takes no arguments
+either. It requires the same failed check, one associated PR in both observations, an
+open PR whose head and base repositories are the configured one, the same head SHA, and
+the optional write grant. No writes on forks, ambiguous results, moved heads or
+synthetic merge SHAs. A durable operation key covers repository, PR, revision and
+label. Inspect the current labels before [adding the selected
+label](https://docs.github.com/en/rest/issues/labels#add-labels-to-an-issue) and after
+an ambiguous response. A retry inspects again, including after a lost lease. GitHub
+does not make that read and write atomic. Label events cannot start another review.
+
+Settings → Connections and `weave connections` show access, last sync, paused rules,
+backlog, attempts beyond the first, failures, uncertain outcomes, expiry and retry time.
+A rate limit defers checks and tools until the provider deadline. Other poll errors
+back off from one to 32 minutes. Connector issue alerts follow the person's notification
+preferences and clear on recovery.
+
 ## The CLI
 
 | Command | What it does |

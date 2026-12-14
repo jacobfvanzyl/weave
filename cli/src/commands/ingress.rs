@@ -21,6 +21,7 @@ use crate::dispatcher;
 pub struct Connections {
     #[command(subcommand)]
     command: Option<ConnectionCommand>,
+    /// Print the result as JSON.
     #[arg(long, global = true)]
     json: bool,
 }
@@ -31,6 +32,7 @@ enum ConnectionCommand {
     List,
     /// Define an account on this Dispatcher.
     Add {
+        /// A short local name for this connection.
         name: String,
         /// GitHub repository as owner/name.
         #[arg(
@@ -40,44 +42,80 @@ enum ConnectionCommand {
             conflicts_with = "standard"
         )]
         github: Option<String>,
+        /// The numeric repository ID from GitHub.
         #[arg(long, requires = "github")]
         repository_id: Option<u64>,
         /// Accept signed events from a Standard Webhooks sender.
         #[arg(long)]
         standard: bool,
     },
+    /// Replace GitHub API permissions. Omit both write options for read-only access.
+    Authorize {
+        /// The GitHub connection to update.
+        name: String,
+        /// Branch whose check runs to reconcile.
+        #[arg(long)]
+        branch: String,
+        /// File containing a GitHub App token with read access.
+        #[arg(long)]
+        read_token_file: PathBuf,
+        /// File containing a separate token for the chosen label.
+        #[arg(long, requires = "label")]
+        write_token_file: Option<PathBuf>,
+        /// The only label a verified failed check may add to its open PR.
+        #[arg(long, requires = "write_token_file")]
+        label: Option<String>,
+    },
+    /// Stop reconciliation and remove both API grants. Webhooks keep working.
+    Revoke {
+        /// The connection name.
+        name: String,
+    },
     /// Remove an account once all its rules have been removed.
-    Remove { name: String },
+    Remove {
+        /// The connection name.
+        name: String,
+    },
 }
 
 #[derive(Args)]
 pub struct Rules {
     #[command(subcommand)]
     command: Option<RuleCommand>,
+    /// Print the result as JSON.
     #[arg(long, global = true)]
     json: bool,
 }
 
 #[derive(Subcommand)]
 enum RuleCommand {
+    /// Show webhook URLs, event filters and paused rules.
     List,
     /// Bind a private URL and a signing key to one saved destination.
     Add(AddRule),
     /// Evaluate an unsigned JSON fixture without starting work.
     DryRun {
+        /// The rule name.
         name: String,
+        /// The local JSON file to evaluate.
         #[arg(long)]
         file: PathBuf,
     },
+    /// Stop new attempts and skip incoming events.
     Pause {
+        /// The rule name.
         name: String,
     },
+    /// Continue queued work and accept new events.
     Resume {
+        /// The rule name.
         name: String,
     },
     /// Replace the secret and revoke the old URL immediately.
     Rotate {
+        /// The rule name.
         name: String,
+        /// File containing the replacement signing key.
         #[arg(long)]
         secret_file: Option<PathBuf>,
     },
@@ -85,9 +123,12 @@ enum RuleCommand {
     History,
     /// Deliberately start fresh work for an earlier receipt.
     Rerun {
+        /// A receipt ID from weave rules history.
         receipt: String,
     },
+    /// Revoke this URL and cancel pending work.
     Remove {
+        /// The rule name.
         name: String,
     },
 }
@@ -95,22 +136,30 @@ enum RuleCommand {
 #[derive(Args)]
 #[command(group(clap::ArgGroup::new("destination").required(true).args(["bot","inbox","thread","agent"])))]
 struct AddRule {
+    /// A unique name for this rule.
     name: String,
+    /// The connection that receives these events.
     #[arg(long)]
     connection: String,
     /// check_run.failed, push, or the signed script event type.
     #[arg(long)]
     event: String,
+    /// Prompt this Bot in its current thread.
     #[arg(long)]
     bot: Option<String>,
+    /// Create a private review in the inbox.
     #[arg(long)]
     inbox: bool,
+    /// Queue a prompt on this exact open thread.
     #[arg(long, requires = "host")]
     thread: Option<String>,
+    /// Start a new headless thread with this agent.
     #[arg(long,requires_all=["host","cwd"])]
     agent: Option<String>,
+    /// The Host for a thread or agent.
     #[arg(long,conflicts_with_all=["inbox","bot"])]
     host: Option<String>,
+    /// Absolute working directory on the chosen Host.
     #[arg(long, requires = "agent")]
     cwd: Option<PathBuf>,
     /// Trusted instructions saved separately from incoming data.
@@ -119,8 +168,8 @@ struct AddRule {
     /// Read the per-rule secret here instead of the terminal or stdin.
     #[arg(long)]
     secret_file: Option<PathBuf>,
-    /// How long a delivery can wait for a Host.
-    #[arg(long, default_value_t = 86400)]
+    /// Maximum event age in seconds, from 1 to 604800. Defaults to 86400 (one day).
+    #[arg(long, default_value_t = 86400, hide_default_value = true)]
     max_age_seconds: u32,
     /// Supersede earlier unsent work for the same subject.
     #[arg(long)]
@@ -163,6 +212,22 @@ pub async fn connections(args: Connections) -> anyhow::Result<ExitCode> {
             };
             Action::Local(ConfigureConnection::Add { name, source })
         }
+        ConnectionCommand::Authorize {
+            name,
+            branch,
+            read_token_file,
+            write_token_file,
+            label,
+        } => Action::Local(ConfigureConnection::Authorize {
+            name,
+            branch,
+            read_token: secret(Some(read_token_file))?,
+            write_token: write_token_file
+                .map(|file| secret(Some(file)))
+                .transpose()?,
+            label,
+        }),
+        ConnectionCommand::Revoke { name } => Action::Local(ConfigureConnection::Revoke { name }),
         ConnectionCommand::Remove { name } => Action::Local(ConfigureConnection::Remove { name }),
     };
     let report = execute(action).await?;
@@ -174,13 +239,40 @@ pub async fn connections(args: Connections) -> anyhow::Result<ExitCode> {
                 Source::Standard => "Standard Webhooks".to_owned(),
                 Source::Github { repository, .. } => format!("GitHub {repository}"),
             };
+            let mut grants = match c.branch {
+                Some(branch) => format!("read checks on {branch}"),
+                None => "receive only".into(),
+            };
+            if let Some(label) = c.label {
+                grants.push_str(&format!(", add label {label:?}"));
+            }
             println!(
-                "{}  {source}  {}  {} pending  {} retries  {} expired",
-                c.name, c.health, c.backlog, c.retries, c.expired
+                "{}  {source}  {}  {grants}  {} rules ({} paused)",
+                c.name, c.health, c.rules, c.paused
             );
+            println!(
+                "  {} pending  {} retries  {} expired  {} failed  {} unconfirmed",
+                c.backlog, c.retries, c.expired, c.failed, c.uncertain
+            );
+            if let Some(at) = c.last_poll {
+                println!("  Last sync {}", timestamp(at));
+            }
+            if let Some(at) = c.retry_at {
+                println!("  Retry after {}", timestamp(at));
+            }
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn timestamp(ms: u64) -> String {
+    match i64::try_from(ms)
+        .ok()
+        .and_then(|n| jiff::Timestamp::from_millisecond(n).ok())
+    {
+        Some(t) => t.to_string(),
+        None => ms.to_string(),
+    }
 }
 
 pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
@@ -243,7 +335,11 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
         for r in report.receipts {
             println!(
                 "{}  {}  {}  {} attempts  expires {}",
-                r.id, r.rule, r.state, r.attempts, r.expires_at
+                r.id,
+                r.rule,
+                r.state,
+                r.attempts,
+                timestamp(r.expires_at)
             );
         }
     } else {

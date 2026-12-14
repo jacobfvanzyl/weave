@@ -13,6 +13,8 @@ Commands:
   threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
   agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
   schedules    The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt one of your Bots, at the times a cron expression gives or once: list, add, remove, pause, resume or run one, or see what they did
+  connections  Manage external event sources and inspect their health
+  rules        Route signed events to a Bot, a thread or your inbox
   hosts        Your Hosts the Dispatcher starts work on: list them, have one join it, or remove one
   projects     Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
   credentials  Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove one
@@ -716,6 +718,325 @@ Options:
 
       --json
           Print them as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections --help
+Manage external event sources and inspect their health
+
+Usage: weave connections [OPTIONS] [COMMAND]
+
+Commands:
+  list       Show permissions, health and queue counts
+  add        Define an account on this Dispatcher
+  authorize  Replace GitHub API permissions. Omit both write options for read-only access
+  revoke     Stop reconciliation and remove both API grants. Webhooks keep working
+  remove     Remove an account once all its rules have been removed
+  help       Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections list --help
+Show permissions, health and queue counts
+
+Usage: weave connections list [OPTIONS]
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections add --help
+Define an account on this Dispatcher
+
+Usage: weave connections add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          A short local name for this connection
+
+Options:
+      --github <GITHUB>
+          GitHub repository as owner/name
+
+      --repository-id <REPOSITORY_ID>
+          The numeric repository ID from GitHub
+
+      --standard
+          Accept signed events from a Standard Webhooks sender
+
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections authorize --help
+Replace GitHub API permissions. Omit both write options for read-only access
+
+Usage: weave connections authorize [OPTIONS] --branch <BRANCH> --read-token-file <READ_TOKEN_FILE> <NAME>
+
+Arguments:
+  <NAME>
+          The GitHub connection to update
+
+Options:
+      --branch <BRANCH>
+          Branch whose check runs to reconcile
+
+      --read-token-file <READ_TOKEN_FILE>
+          File containing a GitHub App token with read access
+
+      --write-token-file <WRITE_TOKEN_FILE>
+          File containing a separate token for the chosen label
+
+      --label <LABEL>
+          The only label a verified failed check may add to its open PR
+
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections revoke --help
+Stop reconciliation and remove both API grants. Webhooks keep working
+
+Usage: weave connections revoke [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The connection name
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave connections remove --help
+Remove an account once all its rules have been removed
+
+Usage: weave connections remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The connection name
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules --help
+Route signed events to a Bot, a thread or your inbox
+
+Usage: weave rules [OPTIONS] [COMMAND]
+
+Commands:
+  list     Show webhook URLs, event filters and paused rules
+  add      Bind a private URL and a signing key to one saved destination
+  dry-run  Evaluate an unsigned JSON fixture without starting work
+  pause    Stop new attempts and skip incoming events
+  resume   Continue queued work and accept new events
+  rotate   Replace the secret and revoke the old URL immediately
+  history  Show the last hundred receipts, including skips and retries
+  rerun    Deliberately start fresh work for an earlier receipt
+  remove   Revoke this URL and cancel pending work
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules list --help
+Show webhook URLs, event filters and paused rules
+
+Usage: weave rules list [OPTIONS]
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules add --help
+Bind a private URL and a signing key to one saved destination
+
+Usage: weave rules add [OPTIONS] --connection <CONNECTION> --event <EVENT> --prompt <PROMPT> <--bot <BOT>|--inbox|--thread <THREAD>|--agent <AGENT>> <NAME>
+
+Arguments:
+  <NAME>
+          A unique name for this rule
+
+Options:
+      --connection <CONNECTION>
+          The connection that receives these events
+
+      --event <EVENT>
+          check_run.failed, push, or the signed script event type
+
+      --bot <BOT>
+          Prompt this Bot in its current thread
+
+      --inbox
+          Create a private review in the inbox
+
+      --thread <THREAD>
+          Queue a prompt on this exact open thread
+
+      --agent <AGENT>
+          Start a new headless thread with this agent
+
+      --host <HOST>
+          The Host for a thread or agent
+
+      --cwd <CWD>
+          Absolute working directory on the chosen Host
+
+      --prompt <PROMPT>
+          Trusted instructions saved separately from incoming data
+
+      --json
+          Print the result as JSON
+
+      --secret-file <SECRET_FILE>
+          Read the per-rule secret here instead of the terminal or stdin
+
+      --max-age-seconds <MAX_AGE_SECONDS>
+          Maximum event age in seconds, from 1 to 604800. Defaults to 86400 (one day)
+
+      --coalesce
+          Supersede earlier unsent work for the same subject
+
+  -h, --help
+          Print help
+
+$ weave rules dry-run --help
+Evaluate an unsigned JSON fixture without starting work
+
+Usage: weave rules dry-run [OPTIONS] --file <FILE> <NAME>
+
+Arguments:
+  <NAME>
+          The rule name
+
+Options:
+      --file <FILE>
+          The local JSON file to evaluate
+
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules pause --help
+Stop new attempts and skip incoming events
+
+Usage: weave rules pause [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The rule name
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules resume --help
+Continue queued work and accept new events
+
+Usage: weave rules resume [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The rule name
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules rotate --help
+Replace the secret and revoke the old URL immediately
+
+Usage: weave rules rotate [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The rule name
+
+Options:
+      --secret-file <SECRET_FILE>
+          File containing the replacement signing key
+
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules history --help
+Show the last hundred receipts, including skips and retries
+
+Usage: weave rules history [OPTIONS]
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules rerun --help
+Deliberately start fresh work for an earlier receipt
+
+Usage: weave rules rerun [OPTIONS] <RECEIPT>
+
+Arguments:
+  <RECEIPT>
+          A receipt ID from weave rules history
+
+Options:
+      --json
+          Print the result as JSON
+
+  -h, --help
+          Print help
+
+$ weave rules remove --help
+Revoke this URL and cancel pending work
+
+Usage: weave rules remove [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The rule name
+
+Options:
+      --json
+          Print the result as JSON
 
   -h, --help
           Print help

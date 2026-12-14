@@ -314,6 +314,10 @@ environment; they live in `weave credentials` (`fly` and `tailscale` by default)
 `scripts/host-image/build` builds and pushes the Host container image.
 
 
+`weave connections` and `weave rules` (WVE-146, WVE-283) use `commands/ingress.rs`.
+Read signing keys from a file or `ask::secret` and API tokens from files. Send them
+only over the local Dispatcher socket. Diagnostic reports contain no key or event body.
+
 `weave credentials apns --team-id TEAM --key-id KEY --file PATH` and
 `weave credentials remove-apns` (WVE-280) use only the local Dispatcher's socket.
 Never take an Apple private key as an argument or print it.

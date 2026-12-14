@@ -9,6 +9,7 @@ mod calls;
 pub(crate) mod credentials;
 mod devices;
 pub(crate) mod dotfiles;
+pub(crate) mod github;
 mod inbox;
 pub(crate) mod ingress;
 pub(crate) use inbox::directory;
@@ -60,7 +61,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 23] = [
+const MIGRATIONS: [&str; 24] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -399,6 +400,7 @@ const MIGRATIONS: [&str; 23] = [
     include_str!("store/push.sql"),
     include_str!("store/notifications.sql"),
     include_str!("store/ingress.sql"),
+    include_str!("store/github.sql"),
 ];
 
 /// A Host that joined the Dispatcher, or was paired with it before Hosts joined it.

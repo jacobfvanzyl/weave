@@ -38,6 +38,7 @@ mod devices;
 mod dotfiles;
 mod failures;
 mod follows;
+mod github;
 mod inbox;
 pub mod ingress;
 mod joins;
@@ -238,6 +239,7 @@ pub(crate) struct Shared {
     scheduler: Mutex<Option<JoinHandle<()>>>,
     renewer_task: Mutex<Option<JoinHandle<()>>>,
     dotfiles_task: Mutex<Option<JoinHandle<()>>>,
+    github_task: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Dispatcher {
@@ -282,6 +284,7 @@ impl Dispatcher {
             scheduler: Mutex::new(None),
             renewer_task: Mutex::new(None),
             dotfiles_task: Mutex::new(None),
+            github_task: Mutex::new(None),
         });
         *lock(&shared.push_task) = Some(tokio::spawn(push::run(Arc::clone(&shared))));
         let scheduler = tokio::spawn(scheduler::run(Arc::clone(&shared)));
@@ -290,6 +293,7 @@ impl Dispatcher {
         *lock(&shared.renewer_task) = Some(renewer_task);
         let dotfiles_task = tokio::spawn(dotfiles::run(Arc::clone(&shared)));
         *lock(&shared.dotfiles_task) = Some(dotfiles_task);
+        *lock(&shared.github_task) = Some(tokio::spawn(github::run(Arc::clone(&shared))));
         Ok(Self { shared })
     }
 
@@ -323,6 +327,10 @@ impl Dispatcher {
         let renewer_task = lock(&self.shared.renewer_task).take();
         if let Some(renewer_task) = renewer_task {
             let _ = renewer_task.await;
+        }
+        let github_task = lock(&self.shared.github_task).take();
+        if let Some(task) = github_task {
+            let _ = task.await;
         }
         let dotfiles_task = lock(&self.shared.dotfiles_task).take();
         if let Some(dotfiles_task) = dotfiles_task {
