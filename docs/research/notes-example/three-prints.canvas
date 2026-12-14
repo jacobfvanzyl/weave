@@ -1,0 +1,12 @@
+{
+  "nodes": [
+    { "id": "sketch", "type": "file", "file": "three-prints.md", "subpath": "#Sketch", "x": 0, "y": 0, "width": 480, "height": 320 },
+    { "id": "wall", "type": "file", "file": "studio.md", "subpath": "#Wall", "x": 0, "y": 390, "width": 360, "height": 180 },
+    { "id": "spacing", "type": "file", "file": "three-prints.md", "subpath": "#Spacing", "x": 620, "y": 140, "width": 360, "height": 280 },
+    { "id": "thought", "type": "text", "text": "What if the boat goes in the middle instead?", "x": 620, "y": -40, "width": 300, "height": 100, "color": "3" }
+  ],
+  "edges": [
+    { "id": "question", "fromNode": "sketch", "fromSide": "right", "toNode": "spacing", "toSide": "left" },
+    { "id": "sizes", "fromNode": "wall", "fromSide": "right", "toNode": "spacing", "toSide": "bottom", "label": "dimensions" }
+  ]
+}
