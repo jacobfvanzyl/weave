@@ -388,10 +388,27 @@ unused.
 
 ### Identity and states
 
-A thread keeps its first ACP session id (ADR 0041). A replacement session on a blank
-reopen is private to the Host. Subagent threads are reached through
-their parent: the Host routes requests for them to the parent's process, and their events
-go into the parent's journal.
+A new root Thread has an opaque Weave id, `wt-` followed by 128 random bits in unpadded
+base64url (ADR 0044, WVE-290). Every public reference, including the root in an ACP payload,
+uses that same string. Old journals and imported conversations keep their ids, scoped to the
+original Host. Subagents keep their ids and reach their process through the parent. Their
+events go into the parent’s journal.
+
+The Host keeps the initial and replacement ACP session ids privately in the journal. Only
+the current one can resume. Retention saves this mapping and the agent, directory, parent
+and successor in a private `.binding` file before removing the transcript. Deleting the
+Thread removes that binding too. A blank reopen may start a fresh ACP session. Failure to
+resume or load a prompted conversation fails the request. An unknown Weave id never falls
+back to a provider session.
+
+The `threadRuntimeV1` feature in `host/hello` advertises this identity scheme and runtime.
+The owner serializes recovery of the same Thread, answers `thread/attach` with replay from
+each client’s own journal position, and handles `turn/start`, `turn/steer`, `turn/cancel`,
+queue operations and pending answers. Observe with `observe: true` to avoid waking it.
+Local connections can still use these methods directly. Only the joined Dispatcher may
+ask `threads/owns {threadId}` → `{owns}`. This checks the Host's records, including blank
+Threads and retained bindings, without starting an agent. For a remote view, see
+[authority resolution](wve-175-dispatcher.md#thread-authority).
 
 | State | Meaning | Becomes |
 | --- | --- | --- |
@@ -1846,6 +1863,12 @@ place again a thread or terminal that no Block shows. A thread added before its 
 among them, though no listing has it yet. `sessions/updated` is sent when one joins;
 `threads/watch` and `terminals/watch` follow what each is doing, and one that's deleted or ends
 leaves without a notification.
+
+The app’s `weave.thread` Block owns a local Thread as before. A `weave.remote-thread`
+Block stores `{hostId, threadId}` in its props. It contributes no Session membership and
+clients that do not know the type can preserve it as an unknown Block. Closing that Block
+or tab, or ending the viewing Session, only detaches the view (`close: "never"`). An
+explicit **Close thread** on the view targets the owning Host after confirmation.
 
 **`sessions/list`** `{}` → `{sessions: HostSession[]}`
 

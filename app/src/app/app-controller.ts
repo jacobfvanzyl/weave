@@ -46,6 +46,8 @@ export type HostSummary = {
   reportsRequests?: boolean;
   /** Whether it renames threads (`thread/rename`). */
   canRename?: boolean;
+  /** The Dispatcher and this Host both support remote Thread views. */
+  canViewThreads?: boolean;
   /** Whether it lists, makes and removes git worktrees (`worktrees`). */
   canWorktree?: boolean;
   /** Searchable Git refs and explicit fresh origin bases (`worktree_bases`). */
@@ -626,7 +628,7 @@ export type AppActions = ThreadActions & {
   /** Shows a Session: its layout, and its directory's terminals. With no key, none. */
   selectSession?(key?: string): void;
   /** The threads on screen now, and the one in front; the others stop being followed. */
-  showThreads?(keys: string[], front?: string): void;
+  showThreads?(keys: string[], front?: string, remoteViews?: string[]): void;
   /** What's done in the thread `key`, which needn't be in front. */
   forThread?(key: string): ThreadActions;
   /** Changes a Session's layout, for every device. */
@@ -662,7 +664,7 @@ export type AppActions = ThreadActions & {
    * merged. Rejects saying why not, as when a thread in it runs a turn or waits on the person.
    */
   removeWorktree(input: { hostId: string; path: string; force?: boolean }): Promise<WorktreeRemoval>;
-  closeThread(key: string): Promise<void> | void;
+  closeThread(key: string, options?: { fromView: true }): Promise<void> | void;
   /** Gives an open thread a title of the Host's, for every client; rejects saying why not. */
   renameThread(key: string, title: string): Promise<void> | void;
   deleteThread(key: string): Promise<void> | void;

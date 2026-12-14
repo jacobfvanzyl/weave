@@ -6,6 +6,9 @@
 // its socket after a restart without it. Against a real dev Dispatcher and two dev Hosts that
 // joined it (`testing/dev-dispatcher.ts`); skipped unless the debug `weave` and fake agent are
 // built.
+import { realpathSync } from 'node:fs';
+import { sessionKey } from '@/app/app-controller';
+import { place, remoteThreadBlock } from '@/session/blocks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AppModel } from '@/app/app-controller';
 import { websocketConnector } from './connection';
@@ -82,6 +85,32 @@ describe.skipIf(!devHostAvailable())("this computer's own Host, over its socket"
     expect(carried).not.toContain(macId);
     expect(socketOpened.count).toBe(1);
   });
+
+  it('leaves a turn on the other Host running after its viewing Session ends, until Close thread', async () => {
+    const created = await store.actions.createThread({ hostId: homelabId, cwd: homelab.cwd, agentId: 'fake' });
+    if (!created) throw new Error('no remote thread');
+    const { key } = created;
+    const threadId = key.slice(key.indexOf('/') + 1);
+    expect(threadId).toMatch(/^wt-/);
+    await store.actions.send('/slow 500');
+    await waitFor(() => model().open?.[key]?.transcript.turn.status === 'running', 'the remote turn');
+    const session = sessionKey(macId, realpathSync(mac.cwd));
+    store.actions.selectSession?.(session);
+    store.actions.updateLayout?.(session, (layout) => place(layout, remoteThreadBlock(homelabId, threadId)));
+    await waitFor(() => model().session?.saved && model().session?.key === session, 'the Mac to keep the view');
+    expect(model().session?.own?.threads).toEqual([]);
+    const show = async () => {
+      store.actions.showThreads?.([key], key, [key]);
+      await waitFor(() => model().open?.[key]?.attached, 'the remote view to attach');
+      expect(model().open?.[key]?.transcript.turn.status).toBe('running');
+    };
+    await show();
+    store.actions.showThreads?.([], undefined);
+    await store.actions.endSession?.(session);
+    await show();
+    await store.actions.closeThread(key, { fromView: true });
+    await waitFor(() => model().threads.find((thread) => thread.key === key)?.state === 'closed', 'explicit close');
+  }, 60_000);
 
   it.skipIf(!devHostHasTerminals())("opens a terminal's stream where the core offers it: on this Mac's socket, or carried", async () => {
     for (const [hostId, cwd, local] of [[macId, mac.cwd, true], [homelabId, homelab.cwd, false]] as const) {

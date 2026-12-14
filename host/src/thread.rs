@@ -2502,9 +2502,15 @@ impl Actor {
         );
         let response = instance.connection.new_session(&setup).await?;
         let id = response.session_id;
-        if self.shared.registry().known.iter().any(|(other, record)| {
-            other != &self.root && (*other == id || record.agent_sessions.contains(&id))
-        }) {
+        let taken = {
+            let registry = self.shared.registry();
+            registry.known.iter().any(|(other, record)| {
+                other != &self.root && (*other == id || record.agent_sessions.contains(&id))
+            }) || registry.archived.iter().any(|(other, binding)| {
+                other != &self.root && (*other == id || binding.sessions.contains(&id))
+            })
+        };
+        if taken {
             return Err(
                 Error::invalid_request().data("the agent returned another thread's session")
             );

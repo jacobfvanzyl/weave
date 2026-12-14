@@ -158,6 +158,20 @@ Dispatcher is the Host's client, so only the Dispatcher needs an address.
 - **Renaming the Dispatcher's computer** leaves every Host with a URL that no longer resolves,
   as it does a device's pairing; joining again is the fix.
 
+## Thread authority
+
+When both the Dispatcher and the owning Host advertise `threadRuntimeV1`, a client can ask
+`threads/resolve {threadId, hostId?}` → `{threadId, hostId, runtimeVersion: 1}` (WVE-290).
+The Dispatcher checks ownership with compatible joined Hosts in parallel. The original
+Host id is required for legacy references. For a Weave id, a supplied Host id constrains
+the result and a second claim is an error. Display names never establish identity.
+
+The client checks the version and the returned ids, opens a connection to that Host and
+attaches with its own journal position. It resolves again after reconnecting. An unavailable,
+ambiguous or incompatible owner leaves a view unavailable. The Dispatcher neither writes
+Thread history nor launches a replacement. Existing local connections, commands and
+Host-scoped links work without this extension.
+
 ## Devices reaching Hosts
 
 A paired device reaches any of the person's Hosts through the Dispatcher (ADR 0030, WVE-195),

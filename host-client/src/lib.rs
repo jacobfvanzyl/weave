@@ -16,6 +16,7 @@ mod enclave;
 mod key_file;
 pub mod paired;
 pub mod remote;
+pub mod runtime;
 
 use agent_client_protocol::Builder;
 use agent_client_protocol::ConnectTo;

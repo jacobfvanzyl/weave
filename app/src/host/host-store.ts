@@ -178,6 +178,8 @@ type HostEntry = {
 
 /** A thread this client follows: where its journal is up to, what it shows, and what waits to be sent. */
 type Followed = {
+  /** A view in a Session on a different Host. Detaching it can never close the Thread. */
+  remoteView?: boolean;
   hostId: string;
   threadId: string;
   follower: JournalFollower;
@@ -665,7 +667,7 @@ export class HostStore {
   readonly actions: AppActions = {
     selectThread: (key) => this.#select(key),
     selectSession: (key) => this.#selectSession(key),
-    showThreads: (keys, front) => this.#show(keys, front, false),
+    showThreads: (keys, front, views = []) => this.#show(keys, front, false, views),
     forThread: (key) => {
       let actions = this.#perThread.get(key);
       if (!actions) {
@@ -700,7 +702,12 @@ export class HostStore {
     listWorktreeBases: (input) => this.#listWorktreeBases(input),
     createWorktree: (input) => this.#createWorktree(input),
     removeWorktree: (input) => this.#removeWorktree(input),
-    closeThread: (key) => this.#reportGone(() => this.#close(key)),
+    closeThread: (key, options) => {
+      if (!options?.fromView) return this.#reportGone(() => this.#close(key));
+      const followed = this.#followed.get(key);
+      if (!followed?.remoteView || !followed.attached) return Promise.reject(new Error('Wait for the owning Host to connect.'));
+      return this.#close(key);
+    },
     renameThread: (key, title) => this.#rename(key, title),
     deleteThread: (key) => this.#reportGone(() => this.#delete(key)),
     ...this.#threadActions(() => this.#selected()),
@@ -1212,6 +1219,11 @@ export class HostStore {
     dispatcher.relists = 0;
     this.#push.connect(connection);
     dispatcher.inbox.connect(connection);
+    // A Mac's direct Host link may have survived a Dispatcher reconnect.
+    for (const key of this.#shown) {
+      const followed = this.#followed.get(key);
+      if (followed?.remoteView && !followed.attached) this.#attach(followed);
+    }
     this.#changed();
     void this.#listProjects(dispatcher);
     void this.#watchBots(dispatcher);
@@ -1876,7 +1888,7 @@ export class HostStore {
    * and the new ones attached. `exactly`: these and no other, the one in front attached again;
    * otherwise a thread this device just started stays until a layout has shown it once.
    */
-  #show(keys: string[], front: string | undefined, exactly: boolean) {
+  #show(keys: string[], front: string | undefined, exactly: boolean, remoteViews?: string[]) {
     this.#visible = keys;
     const wanted = new Set(keys);
     if (this.#inspecting) wanted.add(this.#inspecting);
@@ -1887,7 +1899,9 @@ export class HostStore {
       else wanted.add(key);
     }
     const before = this.#shown;
-    const same = wanted.size === before.size && [...wanted].every((key) => before.has(key));
+    const changedViews = new Set(keys.filter((key) => (remoteViews || exactly)
+      && Boolean(this.#followed.get(key)?.remoteView) !== Boolean(remoteViews?.includes(key))));
+    const same = !changedViews.size && wanted.size === before.size && [...wanted].every((key) => before.has(key));
     if (same && front === this.#selectedKey && !exactly) return;
     this.#shown = wanted;
     for (const key of before) {
@@ -1905,7 +1919,7 @@ export class HostStore {
       if (!wanted.has(key)) this.#threadNotices.delete(key);
     }
     for (const key of wanted) {
-      const again = exactly && key === front;
+      const again = changedViews.has(key) || (exactly && key === front);
       if (before.has(key) && !again) continue;
       this.#threadErrors.delete(key);
       const [hostId, ...rest] = key.split('/');
@@ -1914,6 +1928,7 @@ export class HostStore {
         followed = this.#follow(hostId, rest.join('/'));
         this.#followed.set(key, followed);
       }
+      if (remoteViews || exactly) followed.remoteView = remoteViews?.includes(key) ?? false;
       this.#attach(followed);
     }
     this.#changed();
@@ -1952,12 +1967,46 @@ export class HostStore {
     const held = blank && this.#sessions.hasThread(followed.hostId, followed.threadId);
     // One opened only to be read closes again, unless another client needs it.
     const peeked = this.#closeWhenLeft.delete(key);
-    const close = (blank && !held) || peeked;
+    const close = !followed.remoteView && ((blank && !held) || peeked);
     void connection?.request('thread/detach', { threadId: followed.threadId, close: close ? 'ifUnused' : 'never' }).catch(() => {});
     if (close) this.#followed.delete(key);
   }
 
   #attach(followed: Followed) {
+    if (followed.remoteView) void this.#resolveView(followed);
+    else this.#openFollowed(followed);
+  }
+
+  async #resolveView(followed: Followed) {
+    const { hostId, threadId } = followed;
+    const key = keyOf(followed);
+    const connection = this.#hosts.get(hostId)?.connection;
+    if (!connection) return;
+    followed.attached = false;
+    const tag = followed.tag = this.#nextTag++;
+    const current = () => this.#shown.has(key) && this.#followed.get(key) === followed
+      && followed.tag === tag && this.#hosts.get(hostId)?.connection === connection;
+    try {
+      const dispatcher = this.#dispatcherApi();
+      if (!dispatcher.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.threadRuntimeV1)
+        || !connection.supports(HOST_PROTOCOL.features.threadRuntimeV1)) {
+        throw new Error('Update the Dispatcher and the owning Host to open this view.');
+      }
+      const owner = await dispatcher.request('threads/resolve', { hostId, threadId });
+      if (!current() || this.#dispatcher?.connection !== dispatcher) return;
+      if (owner.hostId !== hostId || owner.threadId !== threadId || owner.runtimeVersion !== 1) {
+        throw new Error('The owning Host could not be verified.');
+      }
+      this.#threadErrors.delete(key);
+      this.#openFollowed(followed);
+    } catch (error) {
+      if (!current()) return;
+      followed.tag = undefined;
+      this.#fail(key, describe(error));
+    }
+  }
+
+  #openFollowed(followed: Followed) {
     const entry = this.#hosts.get(followed.hostId);
     const connection = entry?.connection;
     if (!entry || !connection) return;
@@ -1976,7 +2025,7 @@ export class HostStore {
         ...(inspecting ? { observe: true } : {}),
         ...(followed.follower.position ? { after: followed.follower.position } : {}),
         // A thread the Host has no record of is named by its agent and directory.
-        ...(listing ? { agentId: listing.agentId, cwd: listing.info.cwd } : {}),
+        ...(listing && !followed.remoteView ? { agentId: listing.agentId, cwd: listing.info.cwd } : {}),
       },
     }, followed.tag);
   }
@@ -2011,7 +2060,7 @@ export class HostStore {
       // Host: prune its stale Block from any Session layout instead of stranding an error pane.
       const unknown = failedWith(event.error, HOST_PROTOCOL.errors.unknownThread);
       const listed = entry.threads.some(({ info }) => info.sessionId === followed.threadId);
-      if (unknown && !listed && (!followed.state || followed.state.blank) && this.#sessions.hasThread(entry.hostId, followed.threadId)) {
+      if (!followed.remoteView && unknown && !listed && (!followed.state || followed.state.blank) && this.#sessions.hasThread(entry.hostId, followed.threadId)) {
         this.#followed.delete(keyOf(followed));
         this.#sessions.pruneThread(entry.hostId, followed.threadId);
         this.#changed();
@@ -2944,6 +2993,9 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.watchPending) ? { reportsRequests: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.threadRuntimeV1)
+          && this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.threadRuntimeV1)
+          ? { canViewThreads: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktrees) ? { canWorktree: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktreeBases) ? { canListBases: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.terminals) ? { canTerminals: true } : {}),

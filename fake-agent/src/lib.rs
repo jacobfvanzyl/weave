@@ -138,6 +138,8 @@ pub const MARKDOWN: &str = include_str!("markdown.md");
 pub struct FakeAgentConfig {
     /// Persist sessions and sign-in here, so later processes see them.
     pub state_path: Option<PathBuf>,
+    /// A repeatable provider ID for testing separate Hosts with overlapping histories.
+    pub first_session_id: Option<String>,
     /// Refuse session work with `auth_required` until a sign-in method succeeds.
     pub require_auth: bool,
     /// Sessions per `session/list` page.
@@ -166,6 +168,7 @@ impl Default for FakeAgentConfig {
             state_path: None,
             require_auth: false,
             page_size: 20,
+            first_session_id: None,
             list_every_directory: false,
             minimal: false,
             mcp_over_acp: false,
@@ -188,6 +191,7 @@ impl FakeAgentConfig {
                 .ok()
                 .and_then(|size| size.parse().ok())
                 .unwrap_or(defaults.page_size),
+            first_session_id: None,
             list_every_directory: false,
             minimal: std::env::var("WEAVE_FAKE_AGENT_MINIMAL").is_ok_and(|value| value == "1"),
             mcp_over_acp: std::env::var("WEAVE_FAKE_AGENT_MCP_ACP").is_ok_and(|value| value == "1"),
@@ -379,7 +383,12 @@ pub async fn serve_with(
                         mcp::send_call(&cx, &request.mcp_servers, &tool)
                             .map(|answer| (tool, answer))
                     });
-                    let session_id = new_session_id();
+                    let session_id = state
+                        .config
+                        .first_session_id
+                        .take()
+                        .map(SessionId::new)
+                        .unwrap_or_else(new_session_id);
                     state.sessions.push(StoredSession {
                         id: session_id.to_string(),
                         cwd: request.cwd,

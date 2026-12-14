@@ -80,6 +80,10 @@ expression: schema()
       "params": "ListThreadsRequest",
       "result": "ListThreadsResponse"
     },
+    "threads/owns": {
+      "params": "OwnsThreadRequest",
+      "result": "OwnsThreadResponse"
+    },
     "threads/get": {
       "params": "GetThreadRequest",
       "result": "GetThreadResponse"
@@ -422,6 +426,10 @@ expression: schema()
       "params": "ListOccurrencesRequest",
       "result": "ListOccurrencesResponse"
     },
+    "threads/resolve": {
+      "params": "ResolveThreadRequest",
+      "result": "ThreadAuthority"
+    },
     "projects/list": {
       "params": "ListProjectsRequest",
       "result": "ListProjectsResponse"
@@ -638,6 +646,7 @@ expression: schema()
       "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
       "features": {
         "projects": "projects",
+        "threadRuntimeV1": "threadRuntimeV1",
         "projectsClone": "projects_clone",
         "bots": "bots",
         "botsHome": "bots_home",
@@ -739,6 +748,7 @@ expression: schema()
       "screensSurfaces": "screens_surfaces",
       "screensInput": "screens_input",
       "turnIds": "turnIds",
+      "threadRuntimeV1": "threadRuntimeV1",
       "otherHosts": "otherHosts",
       "mcpServers": "mcpServers",
       "sessionsEnd": "sessions_end",
@@ -3082,6 +3092,29 @@ expression: schema()
       },
       "required": [
         "threads"
+      ]
+    },
+    "OwnsThreadRequest": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "description": "`threads/owns`: a joined Dispatcher's read-only check, including blank and\narchived roots. Does not open a process or query an agent's history."
+    },
+    "OwnsThreadResponse": {
+      "type": "object",
+      "properties": {
+        "owns": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "owns"
       ]
     },
     "GetThreadRequest": {
@@ -13599,6 +13632,45 @@ expression: schema()
       },
       "required": [
         "occurrences"
+      ]
+    },
+    "ResolveThreadRequest": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "hostId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "description": "`threads/resolve`: locate the single authority for a Thread. Old IDs are\nmeaningful only on the original Host. A supplied Host is always checked."
+    },
+    "ThreadAuthority": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "hostId": {
+          "type": "string"
+        },
+        "runtimeVersion": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "threadId",
+        "hostId",
+        "runtimeVersion"
       ]
     },
     "ListProjectsRequest": {

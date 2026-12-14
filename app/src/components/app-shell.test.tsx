@@ -667,6 +667,31 @@ describe('a Session someone arranged', () => {
     expect(within(tabs).getByRole('tab', { name: 'Nightly dependency check' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('can remove a remote Block and view the same running Thread again until explicitly closed on its Host', async () => {
+    const user = userEvent.setup();
+    const session = open();
+    const add = async () => {
+      await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
+      await pick(user, 'Thread on another Host', /Diagnose upload failures.*build/);
+      return within(session).findByRole('group', { name: 'Block, build · Diagnose upload failures' });
+    };
+    const block = await add();
+    expect(within(block).getByRole('region', { name: 'Diagnose upload failures' })).toBeInTheDocument();
+    await user.click(within(block).getByRole('button', { name: 'Close build · Diagnose upload failures' }));
+    await waitFor(() => expect(block).not.toBeInTheDocument());
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+
+    const again = await add();
+    await user.click(within(again).getByRole('button', { name: 'build · Diagnose upload failures actions' }));
+    expect(screen.queryByRole('menuitem', { name: 'Delete thread…' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('menuitem', { name: 'Close thread…' }));
+    const question = await screen.findByRole('alertdialog', { name: 'Close thread on build?' });
+    await user.click(within(question).getByRole('button', { name: 'Close thread' }));
+    await waitFor(() => expect(again).not.toBeInTheDocument());
+    await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
+    expect(within(await submenu(user, 'Thread on another Host')).queryByRole('menuitem', { name: /Diagnose upload failures/ })).not.toBeInTheDocument();
+  });
+
   it('closes the thread with its Block, asking first when a turn runs, and ends a terminal with its', async () => {
     const user = userEvent.setup();
     const session = open();
@@ -1237,7 +1262,7 @@ describe('New Block (WVE-220)', () => {
     // No search, nothing said of what's not there: what's new, then what there is.
     const menu = await newBlock();
     expect(within(menu).queryByRole('combobox')).not.toBeInTheDocument();
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New thread', 'New terminal', 'Reopen thread', 'From this directory']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New thread', 'New terminal', 'Reopen thread', 'From this directory', 'Thread on another Host']);
     const agents = await submenu(user, 'New thread');
     expect(within(agents).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Claude', 'Codex', 'Gemini']);
     await user.click(within(agents).getByRole('menuitem', { name: 'Codex' }));

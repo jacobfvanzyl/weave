@@ -102,7 +102,7 @@ pub(crate) enum Entry {
         version: u32,
         #[serde(alias = "sessionId")]
         thread_id: ThreadId,
-        /// ACP sessions created by blank reopens, in order. Only the last is still in use.
+        /// Initial ACP session and any blank replacements, in order. Only the last is still in use.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         agent_sessions: Vec<ThreadId>,
         agent: AgentSpec,
@@ -782,7 +782,7 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<Record>> {
 /// whether it was closed or left open by a Host that stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Recorded {
-    /// ACP session ids created when moving this thread before its first prompt.
+    /// Private ACP sessions in order. Legacy journals can omit the first one.
     pub(crate) agent_sessions: Vec<ThreadId>,
     pub agent: AgentSpec,
     pub choice: Option<RecordedChoice>,
@@ -1575,7 +1575,16 @@ pub(crate) fn prune(dir: &Path, age: Duration, kept: &[ThreadId]) {
                 .metadata()
                 .and_then(|metadata| metadata.modified())
                 .is_ok_and(|modified| modified < cutoff);
-        if stale && let Err(error) = std::fs::remove_file(&path) {
+        if !stale {
+            continue;
+        }
+        if let Some((id, record)) = record_of(&path)
+            && let Err(error) = crate::identity::Binding::preserve(dir, &id, &record)
+        {
+            tracing::warn!(%error, path=%path.display(), "keeping a journal whose binding could not be saved");
+            continue;
+        }
+        if let Err(error) = std::fs::remove_file(&path) {
             tracing::warn!(%error, path = %path.display(), "couldn't prune a journal");
         }
     }

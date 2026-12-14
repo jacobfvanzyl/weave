@@ -2222,3 +2222,24 @@ pub struct UnwatchInboxRequest {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[notification(method = "inbox/changed")]
 pub struct InboxChangedNotification {}
+
+/// `threads/resolve`: locate the single authority for a Thread. Old IDs are
+/// meaningful only on the original Host. A supplied Host is always checked.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "threads/resolve", response = ThreadAuthority)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveThreadRequest {
+    pub thread_id: ThreadId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadAuthority {
+    pub thread_id: ThreadId,
+    pub host_id: String,
+    pub runtime_version: u32,
+}

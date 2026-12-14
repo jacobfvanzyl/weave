@@ -198,6 +198,10 @@ impl Link {
         lock(&self.seen).connected
     }
 
+    pub(crate) fn handle(&self) -> Option<HostHandle> {
+        lock(&self.seen).handle.clone()
+    }
+
     pub(crate) fn watching_pending(&self) -> bool {
         lock(&self.seen).watching_pending
     }

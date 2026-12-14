@@ -1797,3 +1797,47 @@ cwd = "{}"
     local_a.shutdown().await;
     running.stop().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn resolve_checks_the_owner_even_before_a_first_prompt_and_never_redirects() {
+    use weave_host_protocol::dispatcher::ResolveThreadRequest;
+    use weave_host_protocol::threads::RUNTIME_V1;
+    let mini = World::new().await;
+    let studio = World::new().await;
+    let running = Running::new();
+    let a = running.pair(&mini, "mini").await;
+    let b = running.pair(&studio, "studio").await;
+    let client = common::ask(running.dir.path()).await;
+    assert!(client.hello().offers(RUNTIME_V1));
+    let (connection, mut events) = local(&studio).await;
+    let id = new_thread(&connection, studio.dir.path()).await;
+    let resolve = |host_id| ResolveThreadRequest {
+        thread_id: id.clone(),
+        host_id,
+    };
+    let owner = client.send(resolve(None)).await.expect("blank owner");
+    assert_eq!(owner.host_id, b);
+    assert_eq!(owner.runtime_version, 1);
+    assert!(client.send(resolve(Some(a))).await.is_err());
+    assert!(
+        client
+            .send(ResolveThreadRequest {
+                thread_id: ThreadId::new("legacy"),
+                host_id: None
+            })
+            .await
+            .is_err()
+    );
+    said(&connection.handle(), &mut events, &id, "hello".into()).await;
+    assert_eq!(
+        client.send(resolve(Some(b.clone()))).await.expect("owner"),
+        owner
+    );
+    studio.relay.cut();
+    host_until(&running.dispatcher, &b, |host| !host.connected).await;
+    assert!(client.send(resolve(None)).await.is_err());
+    assert!(client.send(resolve(Some(b))).await.is_err());
+    client.shutdown().await;
+    connection.shutdown().await;
+    running.stop().await;
+}

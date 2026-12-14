@@ -17,7 +17,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { BlockAction } from '@/components/session/tab-blocks';
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { APP_BLOCK, SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadOf } from '@/session/blocks';
+import { APP_BLOCK, REMOTE_THREAD_BLOCK, SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadReference } from '@/session/blocks';
 import { FONT_SIZE, loadFontSize, onFontSize, setFontSize, type SurfaceState, type TerminalNotice, terminalName, terminalState } from '@/terminal/terminals';
 import { useWebTerminal } from '@/terminal/web/use-web-terminal';
 import { useTerminalFind } from '@/terminal/web/terminal-find';
@@ -36,6 +36,7 @@ export type BlockContext = {
   onOpenThread(key: string): void;
   /** Takes the Block out of the layout, as for one whose thread or terminal is gone. */
   onRemove(): void;
+  onCloseRemote?(key: string, name: string): void;
   onCheckTerminals(): void;
   /** An App Block keeps its assignment while its view and control can stop independently. */
   appView?: AppView;
@@ -73,25 +74,34 @@ const Notice = ({ children, action }: { children: ReactNode; action?: ReactNode 
 );
 
 const summaryOf = (block: SessionBlock, { controller, session }: Pick<BlockContext, 'controller' | 'session'>): ThreadSummary | undefined => {
-  const threadId = threadOf(block);
-  return threadId ? controller.model.threads.find(({ key }) => key === threadKey(session.hostId, threadId)) : undefined;
+  const ref = threadReference(block, session.hostId);
+  return ref ? controller.model.threads.find(({ key }) => key === threadKey(ref.hostId, ref.threadId)) : undefined;
 };
 
 const thread: BlockType = {
   icon: BubbleChatIcon,
-  title: (block, context) => summaryOf(block, context)?.title || 'New thread',
+  title: (block, context) => {
+    const summary = summaryOf(block, context);
+    if (block.type !== REMOTE_THREAD_BLOCK) return summary?.title || 'New thread';
+    const ref = threadReference(block, context.session.hostId);
+    const host = context.controller.model.hosts.find(({ id }) => id === ref?.hostId);
+    return (host?.name || 'Remote') + ' · ' + (summary?.title || 'Thread');
+  },
   mark: (block, context) => {
     const summary = summaryOf(block, context);
     return <ActivityIndicator activity={summary?.activity} unread={summary ? context.controller.model.unread.has(summary.key) : false} />;
   },
-  // Closing the thread is the rail's close; what else is a thread's own is here.
+  // Only a local Block owns its Thread. Stopping remote work takes an explicit action.
   actions: (block, context) => {
     const summary = summaryOf(block, context);
     if (!summary || !context.controller.model.open?.[summary.key]) return [];
     return [
       { title: 'Copy thread link', run: () => askThread(summary.key, 'copyLink') },
       { title: 'Thread status', run: () => askThread(summary.key, 'status') },
-      { title: 'Delete thread…', destructive: true, run: () => askThread(summary.key, 'delete') },
+      block.type === REMOTE_THREAD_BLOCK
+        ? { title: 'Close thread…', destructive: true, run: () => context.onCloseRemote?.(summary.key,
+          context.controller.model.hosts.find(({ id }) => id === summary.hostId)?.name ?? 'the other Host') }
+        : { title: 'Delete thread…', destructive: true, run: () => askThread(summary.key, 'delete') },
     ];
   },
   // An open thread's title, for every client, where its Host renames them. Nothing typed keeps the one it has.
@@ -103,11 +113,12 @@ const thread: BlockType = {
   },
   Body({ block, context }) {
     const { controller, session } = context;
-    const threadId = threadOf(block);
-    const key = threadId ? threadKey(session.hostId, threadId) : undefined;
-    const open = key ? controller.model.open?.[key] : undefined;
-    const host = controller.model.hosts.find(({ id }) => id === session.hostId);
-    if (!key) return <Notice>This Block names no thread.</Notice>;
+    const ref = threadReference(block, session.hostId);
+    if (!ref) return <Notice>This Block names no thread.</Notice>;
+    const key = threadKey(ref.hostId, ref.threadId);
+    const open = controller.model.open?.[key];
+    const host = controller.model.hosts.find(({ id }) => id === ref.hostId);
+    if (!host && block.type === REMOTE_THREAD_BLOCK) return <Notice>The owning Host is unavailable.</Notice>;
     if (open) {
       return (
         <ThreadView controller={threadController(controller, key)} thread={open} focused={context.focused} focusRequest={context.focusRequest} chrome='block'
@@ -341,7 +352,7 @@ const unknown: BlockType = {
   },
 };
 
-const types = new Map<string, BlockType>([[THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
+const types = new Map<string, BlockType>([[THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
 
 /** Adds a Block type, or replaces one: its reverse-DNS name, and how it's drawn. */
 export const registerBlockType = (type: string, definition: BlockType) => { types.set(type, definition); };

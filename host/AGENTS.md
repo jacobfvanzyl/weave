@@ -130,8 +130,10 @@ current version once no turn runs or request waits, taking the thread up through
 or load, journaling `agentReopened`, and going back to the old version when the new one
 can't (`tests/updates.rs`). A blank thread may have no history. It takes a fresh ACP session
 in the new process before the old one stops, keeping the thread id. `thread/session.rs`
-translates the root's id at the agent boundary. The journal and `Recorded` keep the replacement
-ids through suspension and close (ADR 0041). An ACP `initialize` from a client of the old protocol is answered with
+translates the root's id at the agent boundary. `identity.rs` gives new Threads a Weave id.
+The journal and `Recorded` keep the initial and replacement ACP ids through suspension and
+close. Pruning saves a private binding so a bookmark can still reach the provider's history
+(ADR 0044). An ACP `initialize` from a client of the old protocol is answered with
 the protocol version, so it reloads into the current weave. Before it stops, the Host drains
 (WVE-143, `Shared::begin_drain`): `Actor::prompt` refuses new turns with `host_stopping`,
 `enqueue` queues and `advance` holds the queue, while `wait_for_turns` waits, up to

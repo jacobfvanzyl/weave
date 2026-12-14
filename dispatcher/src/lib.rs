@@ -29,6 +29,7 @@
 //! is `docs/specs/wve-175-dispatcher.md`.
 
 mod api;
+mod authority;
 mod bots;
 mod calls;
 mod carry;

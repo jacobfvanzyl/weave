@@ -43,7 +43,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ScreenWindow, SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { APP_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf } from '@/session/blocks';
+import { APP_BLOCK, REMOTE_THREAD_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, remoteBlockOfThread, remoteThreadBlock, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf, threadReference } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -168,8 +168,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
     }
     const target = findBlock(layout, id)?.block;
     // An inbox jump gives focus to the request card itself, never the composer.
-    const thread = target && threadOf(target);
-    setRequest(thread && threadKey(session.hostId, thread) !== inboxTarget?.key && !softKeyboard()
+    const thread = target && threadReference(target, session.hostId);
+    setRequest(thread && threadKey(thread.hostId, thread.threadId) !== inboxTarget?.key && !softKeyboard()
       ? { block: id, number: ++sequence.current } : undefined);
     focus(id);
   };
@@ -206,18 +206,20 @@ export function SessionView({ controller, session, members, leading, phone = fal
   // Block.
   const shown = phone ? (focused ? [focused] : []) : blocksShown(tab, view);
   const keyOf = (block: SessionBlock | undefined) => {
-    const threadId = block ? threadOf(block) : undefined;
-    return threadId ? threadKey(session.hostId, threadId) : undefined;
+    const ref = block && threadReference(block, session.hostId);
+    return ref ? threadKey(ref.hostId, ref.threadId) : undefined;
   };
   const shownKeys = shown.flatMap((block) => keyOf(block) ?? []);
   const frontKey = keyOf(focused);
+  const remoteViews = shown.filter((block) => block.type === REMOTE_THREAD_BLOCK).flatMap((block) => keyOf(block) ?? []);
   const { pins, togglePin } = workspace;
   const threadPin = frontKey ? `thread:${frontKey}` : undefined;
   useCommand('thread.pin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && !pins.has(threadPin));
   useCommand('thread.unpin', () => threadPin && togglePin(threadPin), !bot && !!threadPin && pins.has(threadPin));
   useEffect(() => {
-    actions.showThreads?.(shownKeys, frontKey);
-  }, [shownKeys.join('\n'), frontKey]);
+    if (remoteViews.length) actions.showThreads?.(shownKeys, frontKey, remoteViews);
+    else actions.showThreads?.(shownKeys, frontKey);
+  }, [shownKeys.join('\n'), frontKey, remoteViews.join('\n')]);
   useEffect(() => () => actions.showThreads?.([], undefined), []);
 
   // What the layout no longer has leaves this device's view of it.
@@ -246,7 +248,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     };
   }, [model.threads, model.known, members, own, layout, session.terminals]);
 
-  // What a Block shows is the Session's: its Host is told of any it doesn't list yet, as one
+  // A local Block belongs to this Session. Its Host is told of any it doesn't list yet, as one
   // just started here, or one brought in from elsewhere in the directory.
   const strangers = useMemo(() => {
     if (!own) return { threads: [], terminals: [] };
@@ -326,6 +328,14 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
+    onCloseRemote: (key, name) => setConfirm({
+      title: 'Close thread on ' + name + '?',
+      description: 'This ends its turn for everyone viewing the thread. To keep it running, close only the Block.',
+      action: 'Close thread',
+      run: () => {
+        void Promise.resolve(actions.closeThread(key, { fromView: true })).then(() => remove(block)).catch((cause: unknown) => setError(describe(cause)));
+      },
+    }),
     onCheckTerminals: () => checkTerminals((value) => value + 1),
     appView: block.type === APP_BLOCK ? apps.get(session, block) : undefined,
     onChooseApp: canKeep ? () => setAppTarget({ replace: block }) : undefined,
@@ -392,6 +402,18 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
+  // Only build this list while the menu is open. A remote view is never a Session member.
+  const remote = useMemo(() => {
+    if (!adding || bot) return [];
+    const visible = new Set(layoutBlocks(layout).flatMap((block) => keyOf(block) ?? []));
+    const owners = new Map(model.hosts.filter((host) => host.status === 'connected' && host.canViewThreads)
+      .map((host) => [host.id, host.name]));
+    return model.threads.flatMap((thread) => {
+      if (thread.hostId === session.hostId || thread.state === 'closed' || visible.has(thread.key)) return [];
+      const name = owners.get(thread.hostId);
+      return name ? [{ thread, host: name }] : [];
+    });
+  }, [adding, bot, layout, model.hosts, model.threads, session.hostId]);
   // The tab being renamed in place, by id.
   const [renaming, setRenaming] = useState<string>();
   const [confirm, setConfirm] = useState<{ title: string; description: string; action: string; run(): void }>();
@@ -929,6 +951,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
         anchor={adding?.anchor}
         onOpenChange={(open) => { if (!open) setAdding(undefined); }}
         threads={bot ? [] : hidden.filter(({ state }) => state !== 'closed')}
+        remote={remote}
         closed={bot ? [] : hidden.filter(({ state }) => state === 'closed')}
         terminals={hiddenTerminals}
         elsewhere={bot ? { threads: [], terminals: elsewhere.terminals } : elsewhere}
@@ -946,7 +969,13 @@ export function SessionView({ controller, session, members, leading, phone = fal
           void startTerminal(target);
         }}
         onThread={(thread) => {
-          showThread(thread.threadId, adding?.target);
+          if (thread.hostId === session.hostId) showThread(thread.threadId, adding?.target);
+          else {
+            const block = remoteThreadBlock(thread.hostId, thread.threadId);
+            const target = adding?.target ?? here();
+            update((current) => remoteBlockOfThread(current, thread.hostId, thread.threadId) ? current : place(current, block, target));
+            setPending({ block: block.id });
+          }
           setAdding(undefined);
         }}
         onTerminal={(terminal) => {

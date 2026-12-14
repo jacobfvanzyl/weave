@@ -259,6 +259,7 @@ fn local_hello(shared: &Shared, request: DispatcherHelloRequest) -> Result<Dispa
 /// The optional parts of the API this Dispatcher answers, which its hello names.
 pub(crate) fn features() -> Vec<String> {
     vec![
+        weave_host_protocol::threads::RUNTIME_V1.to_owned(),
         PROJECTS_FEATURE.to_owned(),
         PROJECTS_CLONE_FEATURE.to_owned(),
         BOTS_FEATURE.to_owned(),
@@ -922,6 +923,8 @@ async fn handlers(
         shared
             .occurrences(request.schedule.as_deref(), request.limit)
             .map(|occurrences| ListOccurrencesResponse { occurrences }));
+    handle!(builder, connection, shared, request: weave_host_protocol::dispatcher::ResolveThreadRequest =>
+        shared.resolve_thread(request).await);
     handle!(builder, connection, shared, _request: ListProjectsRequest =>
         shared.projects().map(|projects| ListProjectsResponse { projects }));
     handle!(builder, connection, shared, request: GetProjectRequest =>

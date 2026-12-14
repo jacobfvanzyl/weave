@@ -3252,6 +3252,23 @@ export interface ListThreadsResponse {
   nextCursor?: string | null;
 }
 /**
+ * `threads/owns`: a joined Dispatcher's read-only check, including blank and
+ * archived roots. Does not open a process or query an agent's history.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OwnsThreadRequest".
+ */
+export interface OwnsThreadRequest {
+  threadId: SessionId;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "OwnsThreadResponse".
+ */
+export interface OwnsThreadResponse {
+  owns: boolean;
+}
+/**
  * `threads/get`: one thread the Host has a journal for, open or not, as `threads/list` lists
  * it, with its latest turn, or the turn asked for, read without opening it or attaching.
  *
@@ -9178,6 +9195,26 @@ export interface ListOccurrencesResponse {
   occurrences: Occurrence[];
 }
 /**
+ * `threads/resolve`: locate the single authority for a Thread. Old IDs are
+ * meaningful only on the original Host. A supplied Host is always checked.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ResolveThreadRequest".
+ */
+export interface ResolveThreadRequest {
+  threadId: SessionId;
+  hostId?: string | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ThreadAuthority".
+ */
+export interface ThreadAuthority {
+  threadId: SessionId;
+  hostId: string;
+  runtimeVersion: number;
+}
+/**
  * `projects/list`: the Projects, by name.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10963,6 +11000,7 @@ export const HOST_PROTOCOL = {
     "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
     "features": {
       "projects": "projects",
+      "threadRuntimeV1": "threadRuntimeV1",
       "projectsClone": "projects_clone",
       "bots": "bots",
       "botsHome": "bots_home",
@@ -11064,6 +11102,7 @@ export const HOST_PROTOCOL = {
     "screensSurfaces": "screens_surfaces",
     "screensInput": "screens_input",
     "turnIds": "turnIds",
+    "threadRuntimeV1": "threadRuntimeV1",
     "otherHosts": "otherHosts",
     "mcpServers": "mcpServers",
     "sessionsEnd": "sessions_end",
@@ -11125,6 +11164,7 @@ export interface HostRequests {
   "dispatcher/carry": { params: CarryRequest; result: Empty };
   "files/list": { params: ListFilesRequest; result: ListFilesResponse };
   "threads/list": { params: ListThreadsRequest; result: ListThreadsResponse };
+  "threads/owns": { params: OwnsThreadRequest; result: OwnsThreadResponse };
   "threads/get": { params: GetThreadRequest; result: GetThreadResponse };
   "threads/watch": { params: WatchThreadsRequest; result: WatchThreadsResponse };
   "threads/unwatch": { params: UnwatchThreadsRequest; result: Empty };
@@ -11231,6 +11271,7 @@ export interface DispatcherRequests {
   "schedules/resume": { params: ResumeScheduleRequest; result: ScheduleResponse };
   "schedules/run": { params: RunScheduleRequest; result: OccurrenceResponse };
   "occurrences/list": { params: ListOccurrencesRequest; result: ListOccurrencesResponse };
+  "threads/resolve": { params: ResolveThreadRequest; result: ThreadAuthority };
   "projects/list": { params: ListProjectsRequest; result: ListProjectsResponse };
   "projects/get": { params: GetProjectRequest; result: ProjectResponse };
   "projects/add": { params: AddProjectRequest; result: ProjectResponse };

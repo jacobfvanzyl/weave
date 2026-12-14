@@ -95,6 +95,7 @@ const hosts = (now: number, scenario: MockScenario): HostSummary[] => {
     {
       id: SERVER,
       name: 'build',
+      ...(scenario === 'session' ? { canViewThreads: true } : {}),
       status: offline ? 'reconnecting' : unreachable ? 'unreachable' : 'connected',
       canBrowse: true,
       canRename: true,

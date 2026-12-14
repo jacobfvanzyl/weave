@@ -1080,11 +1080,8 @@ fn started_by(shared: &Shared, thread_id: &ThreadId) -> Option<(ThreadId, Option
             Some((summary.started_by?, summary.started_by_host))
         }
         None => {
-            let recorded = registry.known.get(&root)?;
-            Some((
-                recorded.started_by.clone()?,
-                recorded.started_by_host.clone(),
-            ))
+            let binding = registry.binding(&root)?;
+            Some((binding.started_by?, binding.started_by_host))
         }
     }
 }
@@ -1220,31 +1217,26 @@ async fn open(shared: &Arc<Shared>, thread_id: &ThreadId) -> Result<(), String> 
     if shared.registry().live(thread_id).is_some() {
         return Ok(());
     }
-    // Another report may be taking it up already; this one waits, and finds it open.
-    let _one = shared.taking_up_for_reports.lock().await;
-    if shared.registry().live(thread_id).is_some() {
-        return Ok(());
-    }
-    let recorded = shared
-        .registry()
-        .known
-        .get(thread_id)
-        .cloned()
-        .ok_or_else(|| "the Host has no record of it".to_owned())?;
-    let agent_id = recorded
-        .agent_id()
-        .ok_or_else(|| "its journal names no agent".to_owned())?
-        .to_owned();
-    client::take_up(
-        shared,
-        &agent_id,
-        recorded.cwd.clone(),
-        thread_id.clone(),
-        recorded.policy.clone(),
-    )
-    .await
-    .map(drop)
-    .map_err(|error| why(&error))
+    // Reports, resumed runs and device attaches share the same recovery gate.
+    // A retained binding carries no grants from an expired journal.
+    let (binding, policy) = {
+        let registry = shared.registry();
+        let binding = registry
+            .binding(thread_id)
+            .ok_or_else(|| "the Host has no record of it".to_owned())?;
+        let policy = registry
+            .known
+            .get(thread_id)
+            .map_or_else(PermissionPolicy::ask, |record| record.policy.clone());
+        (binding, policy)
+    };
+    let agent_id = binding
+        .agent
+        .ok_or_else(|| "its journal names no agent".to_owned())?;
+    client::take_up(shared, &agent_id, binding.cwd, thread_id.clone(), policy)
+        .await
+        .map(drop)
+        .map_err(|error| why(&error))
 }
 
 /// A tool's arguments as the method's params.

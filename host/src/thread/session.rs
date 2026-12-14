@@ -1,7 +1,8 @@
-//! A thread keeps the id of its first ACP session. Only reopening before the
+//! The root thread and its ACP session have separate identities. Only reopening before the
 //! first prompt can replace that session. Translate its root at the boundary
 //! with the agent, leaving every subagent's id and the protocol trace alone.
 
+use agent_client_protocol::schema::MaybeUndefined;
 use weave_acp_core::AgentEvent;
 use weave_acp_core::AgentHandle;
 use weave_acp_core::schema::ElicitationMode;
@@ -9,6 +10,7 @@ use weave_acp_core::schema::ElicitationScope;
 use weave_acp_core::schema::SessionConfigKind;
 use weave_acp_core::schema::SessionConfigOptionValue;
 use weave_acp_core::schema::SessionConfigSelectOptions;
+use weave_acp_core::schema::SessionUpdate;
 use weave_host_protocol::threads::ThreadId;
 
 use super::Snapshot;
@@ -40,7 +42,23 @@ impl AcpSession {
             return;
         }
         let session = match event {
-            AgentEvent::SessionUpdate(update) => &mut update.session_id,
+            AgentEvent::SessionUpdate(update) => {
+                // A parent-child message also names its endpoints inside the payload,
+                // including when it arrives in the child's own transcript.
+                if let SessionUpdate::SessionMessage(message) = &mut update.update {
+                    for endpoint in [
+                        &mut message.sender_session_id,
+                        &mut message.recipient_session_id,
+                    ] {
+                        if let MaybeUndefined::Value(id) = endpoint
+                            && *id == self.id
+                        {
+                            id.clone_from(&self.thread);
+                        }
+                    }
+                }
+                &mut update.session_id
+            }
             AgentEvent::PermissionRequested(permission) => &mut permission.request.session_id,
             AgentEvent::ElicitationRequested(elicitation) => {
                 let scope = match &mut elicitation.request.mode {

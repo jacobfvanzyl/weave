@@ -272,6 +272,28 @@ const flows: Record<string, Flow> = {
       assert.equal(await composer.inputValue(), draft);
     },
   },
+  remoteThread: {
+    mock: 'session',
+    async run({ phone, role, button, capture }) {
+      if (phone) return;
+      await button('New tab').click();
+      await role('menuitem', 'Thread on another Host').hover();
+      await role('menuitem', /Diagnose upload failures.*build/).click();
+      const remote = 'build · Diagnose upload failures';
+      await role('group', 'Block, ' + remote).waitFor();
+      await button(remote + ' actions').click();
+      await role('menuitem', 'Close thread…').click();
+      const confirm = role('alertdialog', 'Close thread on build?');
+      await confirm.waitFor();
+      await capture('close');
+      await confirm.getByRole('button', { name: 'Keep it open' }).click();
+      await button('Close ' + remote).click();
+      await role('group', 'Block, ' + remote).waitFor({ state: 'hidden' });
+      await button('New tab').click();
+      await role('menuitem', 'Thread on another Host').hover();
+      await role('menuitem', /Diagnose upload failures.*build/).waitFor();
+    },
+  },
   split: {
     mock: 'desktop',
     async run({ page, phone, mod, role }) {

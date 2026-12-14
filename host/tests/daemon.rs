@@ -42,6 +42,7 @@ use weave_host::Withheld;
 use weave_host::mcp;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
+use weave_host_client::runtime::ThreadRuntime;
 use weave_host_protocol::Host;
 use weave_host_protocol::HostClient;
 use weave_host_protocol::VersionRange;
@@ -70,7 +71,6 @@ use weave_host_protocol::pending::PendingRequest;
 use weave_host_protocol::pending::Resolution;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::Unapproved;
-use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::queue::AddQueuedResponse;
 use weave_host_protocol::queue::FEATURE as QUEUE_FEATURE;
 use weave_host_protocol::queue::QueuePause;
@@ -110,7 +110,6 @@ use weave_host_protocol::turns::REQUEST_KEYS_FEATURE;
 use weave_host_protocol::turns::STEER_FEATURE;
 use weave_host_protocol::turns::StartTurnRequest;
 use weave_host_protocol::turns::SteerOutcome;
-use weave_host_protocol::turns::SteerTurnRequest;
 use weave_host_protocol::turns::SteerTurnResponse;
 use weave_host_protocol::turns::TURN_IDS_FEATURE;
 use weave_host_protocol::worktrees::CreateWorktreeRequest;
@@ -611,11 +610,8 @@ impl TestClient {
 
     async fn prompt(&self, thread_id: &ThreadId, text: &str) -> u64 {
         self.connection
-            .send(StartTurnRequest {
-                thread_id: thread_id.clone(),
-                prompt: vec![ContentBlock::from(text.to_owned())],
-                key: None,
-            })
+            .thread(thread_id.clone())
+            .prompt(vec![ContentBlock::from(text.to_owned())], None)
             .await
             .expect("turn/start")
             .seq
@@ -634,24 +630,18 @@ impl TestClient {
         key: Option<&str>,
     ) -> Result<AddQueuedResponse, Error> {
         self.connection
-            .send(AddQueuedRequest {
-                thread_id: thread_id.clone(),
-                prompt: vec![ContentBlock::from(text.to_owned())],
-                key: key.map(str::to_owned),
-                caller: None,
-                origin: None,
-            })
+            .thread(thread_id.clone())
+            .enqueue(
+                vec![ContentBlock::from(text.to_owned())],
+                key.map(str::to_owned),
+            )
             .await
     }
 
     async fn steer(&self, thread_id: &ThreadId, text: &str) -> SteerTurnResponse {
         self.connection
-            .send(SteerTurnRequest {
-                thread_id: thread_id.clone(),
-                prompt: vec![ContentBlock::from(text.to_owned())],
-                caller: None,
-                origin: None,
-            })
+            .thread(thread_id.clone())
+            .steer(vec![ContentBlock::from(text.to_owned())])
             .await
             .expect("turn/steer")
     }
@@ -709,7 +699,8 @@ impl TestClient {
         option: &str,
     ) -> Result<(), Error> {
         self.connection
-            .send(AnswerPendingRequest {
+            .thread(thread_id.clone())
+            .answer(AnswerPendingRequest {
                 thread_id: thread_id.clone(),
                 pending_id: pending.id.clone(),
                 permission: Some(RequestPermissionResponse::new(
@@ -748,7 +739,8 @@ impl TestClient {
         result: ClientToolResult,
     ) -> Result<(), Error> {
         self.connection
-            .send(AnswerPendingRequest {
+            .thread(thread_id.clone())
+            .answer(AnswerPendingRequest {
                 thread_id: thread_id.clone(),
                 pending_id: call.id.clone(),
                 permission: None,
@@ -1813,12 +1805,24 @@ async fn a_version_2_journal_opens_in_a_version_3_host() {
         daemon.shutdown().await;
         thread_id
     };
+    // Version 2 used the provider id for everything and had no binding.
+    let original = world.journals().join(format!("{thread_id}.jsonl"));
+    let journal = std::fs::read_to_string(&original).expect("the journal");
+    let header: serde_json::Value =
+        serde_json::from_str(journal.lines().next().expect("header")).expect("json");
+    let provider = header["agentSessions"][0].as_str().expect("provider");
+    let journal = journal.replace(thread_id.0.as_ref(), provider);
+    let thread_id = ThreadId::new(provider.to_owned());
     let file = format!("{thread_id}.jsonl");
-    let mut lines: Vec<String> = std::fs::read_to_string(world.journals().join(&file))
-        .expect("the journal")
+    std::fs::remove_file(original).expect("replace with old journal");
+    let mut lines: Vec<String> = journal
         .lines()
         .map(|line| {
             let mut record: serde_json::Value = serde_json::from_str(line).expect("a record");
+            record
+                .as_object_mut()
+                .expect("object")
+                .remove("agentSessions");
             if let Some(id) = record
                 .as_object_mut()
                 .and_then(|record| record.remove("threadId"))
@@ -2235,9 +2239,21 @@ async fn deleting_a_thread_whose_directory_is_gone_forgets_it_in_the_host() {
         .await
         .expect("threads/list")
         .threads;
-    assert!(agents_own.iter().any(
-        |listing| listing.info.session_id == thread_id && listing.state == ThreadStatus::Closed
-    ));
+    // Deleting the Weave identity leaves only the provider's own saved id.
+    let saved: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(world.dir.path().join("agent-state.json")).expect("provider history"),
+    )
+    .expect("sessions");
+    let provider = ThreadId::new(
+        saved["sessions"][0]["id"]
+            .as_str()
+            .expect("session id")
+            .to_owned(),
+    );
+    assert_ne!(provider, thread_id);
+    assert_eq!(agents_own.len(), 1);
+    assert_eq!(agents_own[0].info.session_id, provider);
+    assert_eq!(agents_own[0].state, ThreadStatus::Closed);
 }
 
 #[tokio::test]
@@ -6430,12 +6446,20 @@ async fn a_labelled_threads_journal_outlasts_pruning() {
     let gone = client
         .connection
         .send(GetThreadRequest {
-            thread_id: plain,
+            thread_id: plain.clone(),
             turn_id: None,
         })
         .await
         .expect_err("pruned");
     assert!(errors::is(&gone, errors::UNKNOWN_THREAD), "{gone:?}");
+    assert!(!world.has_journal(&plain));
+    assert!(client.list(&world).await.contains(&plain));
+    daemon.shutdown().await;
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut again = world.client(&daemon).await;
+    assert_eq!(again.attach(&plain).await.state.thread_id, plain);
+    again.prompt(&plain, "after pruning").await;
+    daemon.shutdown().await;
 }
 
 #[tokio::test]
@@ -7846,6 +7870,21 @@ mod sessions {
             vec![thread_id.clone()]
         );
 
+        // An embedded remote view does not enroll even a colliding local id.
+        let mut view = layout("remote");
+        let block = &mut view["tabs"][0]["root"];
+        block["type"] = json!("weave.remote-thread");
+        block["props"] = json!({"hostId": "another", "threadId": elsewhere});
+        client
+            .connection
+            .send(set(&dir, view, None))
+            .await
+            .expect("save view");
+        assert_eq!(
+            client.session(&dir).await.expect("view").threads,
+            std::slice::from_ref(&thread_id)
+        );
+
         // Not while its thread waits on a person.
         let target = dir.join("out.txt");
         client
@@ -8141,4 +8180,89 @@ async fn repos_clone_clones_with_progress_and_refuses_bad_destinations() {
         .await
         .expect_err("missing origin fails");
     assert!(!missing.exists(), "partial clone dir cleaned up");
+}
+
+#[tokio::test]
+async fn the_same_provider_id_on_two_hosts_names_two_distinct_weave_threads() {
+    let mut roots = Vec::new();
+    for _ in 0..2 {
+        let world = World::new();
+        let grace = Duration::from_secs(60);
+        let mut config = world.config(true, grace, grace, false);
+        config.launcher = fake_agents_tuned(world.dir.path().join("agent-state.json"), |fake| {
+            fake.first_session_id = Some("shared-acp-id".into());
+        });
+        let daemon = Daemon::new(config);
+        let mut client = world.client(&daemon).await;
+        let id = client.create(&world).await;
+        assert!(weave_host_protocol::threads::is_weave_id(&id));
+        client.prompt(&id, "test").await;
+        client.until_turn_ends(&mut Seen::default(), None).await;
+        let private = ThreadId::new("shared-acp-id");
+        assert!(!world.has_journal(&private));
+        assert!(client.attach_after(&private, None).await.is_err());
+        assert_eq!(client.list(&world).await, std::slice::from_ref(&id));
+        roots.push(id);
+        daemon.shutdown().await;
+    }
+    assert_ne!(roots[0], roots[1]);
+}
+
+#[tokio::test]
+async fn rejected_recovery_never_replaces_a_prompted_conversation() {
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let id = client.create(&world).await;
+    client.prompt(&id, "remember this").await;
+    client.until_turn_ends(&mut Seen::default(), None).await;
+    daemon.shutdown().await;
+    let history = world.dir.path().join("agent-state.json");
+    let saved = std::fs::read(&history).expect("history");
+    std::fs::remove_file(&history).expect("provider lost the conversation");
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    assert!(client.attach_after(&id, None).await.is_err());
+    assert!(daemon.status().threads.is_empty());
+    std::fs::write(history, saved).expect("restore provider history");
+    client.attach(&id).await;
+    let mut seen = Seen::default();
+    client.until_turn_ends(&mut seen, None).await;
+    assert_eq!(seen.agent, "You said: remember this");
+    daemon.shutdown().await;
+}
+
+#[tokio::test]
+async fn two_devices_recover_once_and_resume_at_their_own_positions() {
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let id = client.create(&world).await;
+    client.prompt(&id, "before").await;
+    client.until_turn_ends(&mut Seen::default(), None).await;
+    let after = client.position.clone().expect("journal position");
+    daemon.shutdown().await;
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let first = world.client(&daemon).await;
+    let mut second = world.client(&daemon).await;
+    let a = first.connection.thread(id.clone());
+    let b = second.connection.thread(id.clone());
+    assert!(a.observe(None).await.is_err());
+    let (one, two) = tokio::join!(a.recover(Some(after.clone())), b.recover(None));
+    let one = one.expect("first");
+    let two = two.expect("second");
+    assert_eq!(one.state.thread_id, id);
+    assert_eq!(one.state.journal, two.state.journal);
+    assert_eq!(one.replay.from, after.seq + 1);
+    assert!(!one.replay.reset);
+    assert_eq!(two.replay.from, 1);
+    let mut seen = Seen::default();
+    second.until_turn_ends(&mut seen, None).await;
+    a.prompt(vec![ContentBlock::from("after")], None)
+        .await
+        .expect("prompt");
+    second.until_turn_ends(&mut seen, None).await;
+    assert_eq!(seen.agent, "You said: beforeYou said: after");
+    assert_eq!(daemon.status().threads.len(), 1);
+    daemon.shutdown().await;
 }

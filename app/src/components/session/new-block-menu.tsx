@@ -42,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -50,6 +50,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   agents: readonly AgentChoice[];
   /** The Session's open threads no Block shows, and its closed ones, which open again here. */
   threads: ThreadSummary[];
+  remote?: { thread: ThreadSummary; host: string }[];
   closed: ThreadSummary[];
   terminals: TerminalSummary[];
   /** What's in its directory and not the Session's, which a Block brings into it: started from a terminal, a schedule or another client. */
@@ -79,7 +80,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
   const fresh = ordered.length > 0 || canTerminals || onApp || onWindow || onDesktop || screenIssue;
-  const more = reopen.length > 0 || directory.length > 0;
+  const more = reopen.length > 0 || directory.length > 0 || remote.length > 0;
 
   const item = (row: Row) => (
     <DropdownMenuItem key={row.id} onClick={row.run}>
@@ -150,6 +151,8 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
         {fresh && more && <DropdownMenuSeparator />}
         {reopen.length > 0 && sub('Reopen thread', ArrowTurnBackwardIcon, reopen.map(item))}
         {directory.length > 0 && sub('From this directory', Folder01Icon, directory.map(item))}
+        {remote.length > 0 && sub('Thread on another Host', BubbleChatIcon,
+          remote.map(({ thread, host }) => item(threadRow(thread, host))))}
         {!fresh && !more && <DropdownMenuItem disabled>Nothing to show here</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>

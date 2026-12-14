@@ -1,5 +1,5 @@
 // The Block types the app has (ADR 0031): a reverse-DNS name each, and what its props point at.
-// A thread exists apart from its Block: closing the Block closes it, and it can be shown again in
+// An owned thread closes with its Block. A remote thread stays on its Host and can be shown in
 // another. A terminal is one to one with its Block: closing the Block ends it (WVE-203). A screen
 // shows a window or Virtual Desktop (ADR 0040). An App Block keeps one window on its own
 // display between views and returns it when the Block closes (ADR 0042).
@@ -8,6 +8,11 @@ import type { ScreenProps } from '@/screen/screens';
 import { type Target, findBlock, layoutBlocks, newId, placeBlock } from './layout';
 
 export const THREAD_BLOCK = 'weave.thread';
+// An older app renders an unknown Block as text. It must never interpret a
+// remote id as a thread owned by this Session, even if the two ids coincide.
+export const REMOTE_THREAD_BLOCK = 'weave.remote-thread';
+export const remoteThreadBlock = (hostId: string, threadId: string, id = newId()): SessionBlock =>
+  ({ id, type: REMOTE_THREAD_BLOCK, props: { hostId, threadId } });
 export const TERMINAL_BLOCK = 'weave.terminal';
 export const SCREEN_BLOCK = HOST_PROTOCOL.screens.blockType;
 export const APP_BLOCK = HOST_PROTOCOL.screens.appBlockType;
@@ -43,8 +48,22 @@ const prop = (block: SessionBlock, type: string, name: string) => {
   return typeof value === 'string' && value ? value : undefined;
 };
 
-/** The thread a Block shows, if it shows one. */
+/** The local thread a Session owns. Remote views never enter sessions/add. */
 export const threadOf = (block: SessionBlock) => prop(block, THREAD_BLOCK, 'threadId');
+/** Both kinds of Thread Block address a single authority. No malformed remote
+ * reference ever falls back to a local thread. */
+export function threadReference(block: SessionBlock, localHost: string) {
+  const local = threadOf(block);
+  if (local) return { hostId: localHost, threadId: local };
+  const hostId = prop(block, REMOTE_THREAD_BLOCK, 'hostId');
+  const threadId = prop(block, REMOTE_THREAD_BLOCK, 'threadId');
+  if (hostId && threadId && hostId !== localHost && !hostId.includes('/')) return { hostId, threadId };
+}
+
+export const remoteBlockOfThread = (layout: SessionLayout, hostId: string, threadId: string) =>
+  layoutBlocks(layout).find((block) => prop(block, REMOTE_THREAD_BLOCK, 'hostId') === hostId
+    && prop(block, REMOTE_THREAD_BLOCK, 'threadId') === threadId);
+
 /** The terminal a Block shows, if it shows one. */
 export const terminalOf = (block: SessionBlock) => prop(block, TERMINAL_BLOCK, 'terminalId');
 

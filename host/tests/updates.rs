@@ -893,7 +893,11 @@ async fn the_acp_ids_of_a_moved_blank_thread_never_open_or_delete_a_second_threa
         .map(|entry| ThreadId::new(entry["id"].as_str().expect("id").to_owned()))
         .filter(|other| *other != id)
         .collect();
-    assert_eq!(private.len(), 2);
+    assert_eq!(
+        private.len(),
+        3,
+        "the initial session and both replacements are private"
+    );
     let other = Client::new(&daemon).await;
     for thread_id in &private {
         let attach = AttachThreadRequest {

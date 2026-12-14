@@ -288,13 +288,18 @@ describe.skipIf(!devHostAvailable())('pending requests in the app with a dev Hos
 
   it('answers a subagent\'s permission request in its own transcript', async () => {
     await store.actions.send('/delegate');
-    const robie = `${threadId()}:robie`;
+    // The child id is opaque. Only the parent has a public Weave id.
+    const robie = await waitFor(() => thread().transcript.subagents.find((child) => child.title === 'Robie')?.threadId,
+      'the subagent announcement');
     const tool = await waitFor(() => {
       const subagent = findSubagent(thread().transcript, robie);
       return subagent && permissionTool(subagent.transcript);
     }, 'Robie\'s permission request');
     expect(tool.title).toBe('Write count.txt');
     expect(permissionTool(thread().transcript)).toBeUndefined();
+    const endpoints = { kind: 'session-message', senderSessionId: threadId(), recipientSessionId: robie };
+    expect(thread().transcript.entries).toContainEqual(expect.objectContaining(endpoints));
+    expect(findSubagent(thread().transcript, robie)!.transcript.entries).toContainEqual(expect.objectContaining(endpoints));
 
     await store.actions.respondToPermission(tool.permission!.requestId, 'allow');
     await said('Robie counted 12 files; Ada found nothing to fix.');

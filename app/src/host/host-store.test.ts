@@ -1619,6 +1619,83 @@ describe('HostStore Sessions', () => {
     store.stop();
   });
 
+  const remoteHost = (resolve: Answers[string]) => scriptedHost(() => [], {
+    'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID,
+      device: { id: 'd-1', name: 'iPad' }, features: [HOST_PROTOCOL.dispatcher.features.threadRuntimeV1] } }),
+    'host/hello': () => ({ result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
+      features: [HOST_PROTOCOL.features.threadRuntimeV1], acp: { protocolVersion: 1 } } }),
+    'threads/resolve': resolve,
+  });
+
+  it('resolves a remote view before attaching, detaches even a blank without closing, and resumes at its position', async () => {
+    const resolutions: unknown[] = [];
+    const host = remoteHost((params) => {
+      resolutions.push(params);
+      return { result: { threadId: THREAD, hostId: HOST, runtimeVersion: 1 } };
+    });
+    host.state.blank = true;
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = threadKey(HOST, THREAD);
+    expect(store.snapshot().hosts[0].canViewThreads).toBe(true);
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    expect(resolutions).toEqual([{ threadId: THREAD, hostId: HOST }]);
+    expect(host.params['thread/attach']).toEqual([{ threadId: THREAD }]);
+    host.notify('thread/event', chunk(1, 'first'));
+    await settle();
+    store.actions.showThreads?.([], undefined);
+    await settle();
+    expect(host.params['thread/detach']).toEqual([{ threadId: THREAD, close: 'never' }]);
+    expect(host.asked).not.toContain('thread/close');
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    expect(resolutions).toHaveLength(2);
+    expect(host.params['thread/attach'][1]).toEqual({ threadId: THREAD, after: { journal: 'j-1', seq: 1 } });
+    await store.actions.closeThread(key, { fromView: true });
+    expect(host.params['thread/close']).toEqual([{ threadId: THREAD }]);
+    store.stop();
+  });
+
+  it('does not attach a saved view through an older Dispatcher or fall back to the provider', async () => {
+    const host = scriptedHost(() => []);
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = threadKey(HOST, THREAD);
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    expect(store.snapshot().threadErrors?.[key]).toContain('Update the Dispatcher');
+    expect(host.askedDispatcher).not.toContain('threads/resolve');
+    expect(host.asked).not.toContain('thread/attach');
+    store.stop();
+  });
+
+  it('rejects a different authority and ignores a resolution that arrives after leaving', async () => {
+    const late = delayedReply();
+    let first = true;
+    const host = remoteHost(() => {
+      if (!first) return late.result;
+      first = false;
+      return { result: { threadId: THREAD, hostId: 'another', runtimeVersion: 1 } };
+    });
+    const store = storeFor(host.socket);
+    await store.start();
+    const key = threadKey(HOST, THREAD);
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    expect(store.snapshot().threadErrors?.[key]).toContain('owning Host');
+    await expect(store.actions.closeThread(key, { fromView: true })).rejects.toThrow('owning Host');
+    store.actions.showThreads?.([], undefined);
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    store.actions.showThreads?.([], undefined);
+    late.finish({ result: { threadId: THREAD, hostId: HOST, runtimeVersion: 1 } });
+    await settle();
+    expect(host.asked).not.toContain('thread/attach');
+    expect(host.asked).not.toContain('thread/close');
+    store.stop();
+  });
+
   it('follows every thread on screen, acts in the one named, and leaves those no longer there', async () => {
     const other = 's-2';
     const host = scriptedHost(() => [], {

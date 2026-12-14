@@ -43,6 +43,7 @@ mod files;
 mod git;
 pub mod git_credentials;
 mod host_tools;
+mod identity;
 mod instance;
 mod journal;
 pub mod mcp;
@@ -354,6 +355,7 @@ impl Agent {
 }
 
 pub(crate) struct Shared {
+    recoveries: identity::Recoveries,
     operations: Arc<operations::Operations>,
     pub(crate) config: DaemonConfig,
     /// Request keys, admitted before their requests act.
@@ -392,9 +394,6 @@ pub(crate) struct Shared {
     pub(crate) sessions: sessions::Sessions,
     /// In-flight `repos/clone` operations on this Host (WVE-217).
     pub(crate) clones: repos::Clones,
-    /// Held while a report takes up the thread it's for, so that two reports at once don't
-    /// take it up twice (`host_tools::tell`).
-    pub(crate) taking_up_for_reports: tokio::sync::Mutex<()>,
 }
 
 /// A thread in a Session, as [`Shared::session_contents`] lists it.
@@ -1270,6 +1269,7 @@ struct Watcher {
 
 #[derive(Default)]
 pub(crate) struct Registry {
+    pub(crate) archived: HashMap<ThreadId, identity::Binding>,
     /// Open threads, by id.
     pub(crate) threads: HashMap<ThreadId, ThreadHandle>,
     /// Subagent threads, and the open thread they belong to.
@@ -1295,10 +1295,18 @@ impl Registry {
     /// two journals. Deleting it would leave the real thread unable to resume.
     pub(crate) fn check_thread_id(&self, id: &ThreadId) -> Result<(), Error> {
         if !self.known.contains_key(id)
-            && let Some((owner, _)) = self
+            && !self.archived.contains_key(id)
+            && let Some(owner) = self
                 .known
                 .iter()
-                .find(|(_, record)| record.agent_sessions.contains(id))
+                .find(|(_, r)| r.agent_sessions.contains(id))
+                .map(|(id, _)| id)
+                .or_else(|| {
+                    self.archived
+                        .iter()
+                        .find(|(_, b)| b.sessions.contains(id))
+                        .map(|(id, _)| id)
+                })
         {
             return Err(Error::invalid_params().data(format!(
                 "That agent session belongs to Weave thread {owner}. Use that thread id."
@@ -1323,11 +1331,7 @@ impl Registry {
     pub(crate) fn latest_successor(&self, thread_id: &ThreadId) -> ThreadId {
         let mut latest = thread_id.clone();
         for _ in 0..MAX_SUCCESSORS {
-            match self
-                .known
-                .get(&latest)
-                .and_then(|recorded| recorded.successor.clone())
-            {
+            match self.binding(&latest).and_then(|binding| binding.successor) {
                 Some(next) => latest = next,
                 None => break,
             }
@@ -1377,6 +1381,11 @@ impl Daemon {
             }
             None => HashMap::new(),
         };
+        let archived = config
+            .journals
+            .as_deref()
+            .map(identity::Binding::load)
+            .unwrap_or_default();
         let (stop, _) = watch::channel(false);
         let devices = devices::Devices::load(config.devices.clone());
         let joined = dispatcher::Joined::load(config.dispatcher.clone());
@@ -1415,6 +1424,7 @@ impl Daemon {
         }
         Self {
             shared: Arc::new_cyclic(|shared| Shared {
+                recoveries: identity::Recoveries::default(),
                 admissions,
                 operations: Arc::new(operations::Operations::new()),
                 mcp: Arc::new(mcp::Mcp::new(shared.clone())),
@@ -1434,6 +1444,7 @@ impl Daemon {
                 config,
                 registry: Mutex::new(Registry {
                     known,
+                    archived,
                     ..Registry::default()
                 }),
                 started_ms: now_ms(),
@@ -1446,7 +1457,6 @@ impl Daemon {
                 sessions: sessions::Sessions::load(config_sessions).with_screens(screens.clone()),
                 screens,
                 clones: repos::Clones::default(),
-                taking_up_for_reports: tokio::sync::Mutex::new(()),
             }),
         }
     }
@@ -1639,18 +1649,23 @@ impl Daemon {
             let registry = self.shared.registry();
             let mut kept = labelled(&registry.known);
             kept.extend(registry.threads.keys().cloned());
+            kept.extend(registry.taking_up.iter().cloned());
             kept
         };
         journal::prune(journals, JOURNAL_RETENTION, &kept);
         self.shared.admissions.prune(JOURNAL_RETENTION);
         let mut pruned = Vec::new();
-        self.shared.registry().known.retain(|thread_id, _| {
+        let archived = identity::Binding::load(journals);
+        let mut registry = self.shared.registry();
+        registry.archived = archived;
+        registry.known.retain(|thread_id, _| {
             let kept = journal::path_for(journals, thread_id).exists();
             if !kept {
                 pruned.push(thread_id.clone());
             }
             kept
         });
+        drop(registry);
         for thread_id in pruned {
             self.shared.tell_removed(thread_id);
         }

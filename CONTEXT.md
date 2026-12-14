@@ -53,8 +53,11 @@ _Avoid_: remote tool, plugin
 ### Threads
 
 **Thread**:
-A conversation with one agent in one directory on one Host, which it never leaves, identified by the id of the agent's first ACP session.
+A conversation with its own identity and history. One Host at a time is responsible for its work, wherever the person views it.
 _Avoid_: session (a Session is something else, and ACP's session is the agent's side of a thread), chat, conversation
+
+**Thread authority**:
+The one runtime responsible for accepting work, keeping a Thread’s journal and answering attached clients. Today the Thread’s Host is its authority.
 
 **Open thread**:
 A thread the Host holds with its agent running, which clients can attach to and prompt.
@@ -153,7 +156,7 @@ A named piece of the person's work, kept by the Dispatcher, with at most one loc
 _Avoid_: workspace, space, repo
 
 **Session**:
-One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds the threads and terminals given a Block in it, those they started, and the individual Mac windows the person assigned to its App Blocks. A Project's Sessions are those in its locations. A Bot's Session is listed as the Bot and has one tab at its home with its thread's Block locked to the top left.
+One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds the local threads and terminals given a Block in it, those they started, and the individual Mac windows the person assigned to its App Blocks. A Project's Sessions are those in its locations. A Bot's Session is listed as the Bot and has one tab at its home with its thread's Block locked to the top left.
 _Avoid_: workspace, space, window
 
 **Tab**:
@@ -161,7 +164,7 @@ One arrangement of Blocks in a Session: docked side by side and one above anothe
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows on the Session's Host. It is docked among the tab's others or floats over them, where it can be minimized. Closing it closes the thread, ends the terminal, stops viewing the Screen or returns the App Block's window to the Mac. The person can show a closed thread in another Block.
+What one place in a tab shows, docked or floating. Closing it closes a local thread, ends a terminal, stops viewing a Screen, returns an App Block’s window to the Mac or removes a view of a thread on another Host.
 _Avoid_: pane, panel, widget
 
 **App Block**:

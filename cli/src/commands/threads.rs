@@ -16,13 +16,12 @@ use weave_acp_core::schema::ContentBlock;
 use weave_acp_core::schema::StopReason;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
+use weave_host_client::runtime::ThreadRuntime;
 use weave_host_protocol::dispatcher::Project;
 use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::projects::containing;
-use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::queue::AddQueuedResponse;
 use weave_host_protocol::threads::Activity;
-use weave_host_protocol::threads::AttachThreadRequest;
 use weave_host_protocol::threads::AttachThreadResponse;
 use weave_host_protocol::threads::CloseThreadRequest;
 use weave_host_protocol::threads::CloseWhen;
@@ -41,9 +40,7 @@ use weave_host_protocol::threads::TurnOrigin;
 use weave_host_protocol::threads::TurnState;
 use weave_host_protocol::threads::WATCH_FEATURE;
 use weave_host_protocol::threads::WatchThreadsRequest;
-use weave_host_protocol::turns::CancelTurnRequest;
 use weave_host_protocol::turns::SteerOutcome;
-use weave_host_protocol::turns::SteerTurnRequest;
 use weave_host_protocol::turns::TURN_IDS_FEATURE;
 
 use crate::args::prompt_text;
@@ -410,12 +407,8 @@ async fn run(
             let prompt = prompt_text(&prompt)?;
             find(&open(connection).await?, &thread_id)?;
             let steered = connection
-                .send(SteerTurnRequest {
-                    thread_id: ThreadId::new(thread_id.clone()),
-                    prompt: vec![ContentBlock::from(prompt)],
-                    caller: None,
-                    origin: None,
-                })
+                .thread(ThreadId::new(thread_id.clone()))
+                .steer(vec![ContentBlock::from(prompt)])
                 .await
                 .context("steering the thread")?;
             if json {
@@ -438,9 +431,8 @@ async fn run(
                 return Ok(());
             }
             connection
-                .send(CancelTurnRequest {
-                    thread_id: ThreadId::new(thread_id.clone()),
-                })
+                .thread(ThreadId::new(thread_id.clone()))
+                .cancel()
                 .await?;
             eprintln!("Asked the agent to stop the turn in {thread_id}.");
         }
@@ -609,13 +601,8 @@ async fn add_prompt(
     let thread_id = args.message.thread_id;
     find(&open(connection).await?, &thread_id)?;
     connection
-        .send(AddQueuedRequest {
-            thread_id: ThreadId::new(thread_id),
-            prompt: vec![ContentBlock::from(prompt)],
-            key: args.key,
-            caller: None,
-            origin: None,
-        })
+        .thread(ThreadId::new(thread_id))
+        .enqueue(vec![ContentBlock::from(prompt)], args.key)
         .await
         .context("prompting the thread")
 }
@@ -628,14 +615,8 @@ async fn observe(
 ) -> anyhow::Result<AttachThreadResponse> {
     offers(connection, OBSERVE_FEATURE)?;
     connection
-        .send(AttachThreadRequest {
-            thread_id: thread_id.clone(),
-            after: None,
-            agent_id: None,
-            cwd: None,
-            trace: false,
-            observe: true,
-        })
+        .thread(thread_id.clone())
+        .observe(None)
         .await
         .context("following the thread")
 }

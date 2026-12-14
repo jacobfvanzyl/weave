@@ -502,6 +502,10 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            answer!(connection, owns_thread),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             answer!(connection, list_operations),
             agent_client_protocol::on_receive_request!(),
         )
@@ -939,7 +943,8 @@ async fn handlers(
 /// Hosts for this Host's agents (ADR 0029) need; carrying the person's devices' connections,
 /// which only the Dispatcher the Host joined may ask (ADR 0030); and making a Bot's home, a
 /// repository of its own (`repos/init`, WVE-178).
-const FOR_SERVICES: [&str; 31] = [
+const FOR_SERVICES: [&str; 32] = [
+    "threads/owns",
     "operations/list",
     "operations/request",
     weave_host_protocol::pending::WATCH_PENDING_FEATURE,
@@ -1283,6 +1288,7 @@ impl Connection {
                 OBSERVE_FEATURE.to_owned(),
                 OTHER_HOSTS_FEATURE.to_owned(),
                 weave_host_protocol::operations::FEATURE.to_owned(),
+                weave_host_protocol::threads::RUNTIME_V1.to_owned(),
                 MCP_SERVERS_FEATURE.to_owned(),
                 CARRY_FEATURE.to_owned(),
                 SESSIONS_FEATURE.to_owned(),
@@ -1410,29 +1416,41 @@ impl Connection {
         })
     }
 
-    fn operation_service(&self) -> Result<DeviceInfo, Error> {
+    fn joined_service(&self) -> Result<DeviceInfo, Error> {
         self.hello_info()?;
         if !matches!(self.peer, Peer::Joined(_)) {
             return Err(Error::new(
                 errors::FORBIDDEN,
-                "only the joined Dispatcher may request operations",
+                "only the joined Dispatcher may ask",
             ));
         }
         self.service()
+    }
+
+    async fn owns_thread(
+        &self,
+        request: weave_host_protocol::threads::OwnsThreadRequest,
+    ) -> Result<weave_host_protocol::threads::OwnsThreadResponse, Error> {
+        self.joined_service()?;
+        let registry = self.shared.registry();
+        Ok(weave_host_protocol::threads::OwnsThreadResponse {
+            owns: registry.known.contains_key(&request.thread_id)
+                || registry.archived.contains_key(&request.thread_id),
+        })
     }
 
     async fn list_operations(
         &self,
         _: ListOperationsRequest,
     ) -> Result<ListOperationsResponse, Error> {
-        self.operation_service()?;
+        self.joined_service()?;
         Ok(ListOperationsResponse {
             operations: crate::operations::names(&self.shared)?,
         })
     }
 
     async fn operation(&self, request: OperationRequest) -> Result<OperationStatus, Error> {
-        let service = self.operation_service()?;
+        let service = self.joined_service()?;
         let shared = Arc::clone(&self.shared);
         tokio::task::spawn_blocking(move || {
             shared.operations.request(&shared, &service.id, request)
@@ -2177,25 +2195,21 @@ impl Connection {
     async fn open_existing(&self, request: &AttachThreadRequest) -> Result<Ready, Error> {
         self.hello_info()?;
         let thread_id = &request.thread_id;
+        let _recovery = self.shared.recovering(thread_id).await;
         let (live, known) = {
             let registry = self.shared.registry();
             let live = registry.live(thread_id);
             let root = live
                 .as_ref()
                 .map_or_else(|| thread_id.clone(), |thread| thread.summary().thread_id);
-            registry.check_thread_id(&root)?;
-            (live, registry.known.get(&root).cloned())
+            registry.check_reference(&root)?;
+            (live, registry.binding(&root))
         };
         // A thread belongs to the agent it was started with.
         let recorded_agent = live
             .as_ref()
             .map(|thread| thread.agent_id.clone())
-            .or_else(|| {
-                known
-                    .as_ref()
-                    .and_then(Recorded::agent_id)
-                    .map(str::to_owned)
-            });
+            .or_else(|| known.as_ref().and_then(|b| b.agent.clone()));
         if let (Some(recorded), Some(asked)) = (&recorded_agent, &request.agent_id)
             && recorded != asked
         {
@@ -2359,23 +2373,16 @@ impl Connection {
     async fn delete(&self, request: DeleteThreadRequest) -> Result<Empty, Error> {
         let hello = self.hello_info()?;
         let thread_id = request.thread_id;
+        let _recovery = self.shared.recovering(&thread_id).await;
         let (live, known) = {
             let registry = self.shared.registry();
-            registry.check_thread_id(&thread_id)?;
-            (
-                registry.live(&thread_id),
-                registry.known.get(&thread_id).cloned(),
-            )
+            registry.check_reference(&thread_id)?;
+            (registry.live(&thread_id), registry.binding(&thread_id))
         };
         let agent_id = live
             .as_ref()
             .map(|thread| thread.agent_id.clone())
-            .or_else(|| {
-                known
-                    .as_ref()
-                    .and_then(Recorded::agent_id)
-                    .map(str::to_owned)
-            })
+            .or_else(|| known.as_ref().and_then(|b| b.agent.clone()))
             .or(request.agent_id)
             .ok_or_else(|| errors::unknown_thread(&thread_id.to_string()))?;
         if let Some(thread) = live {
@@ -2398,18 +2405,28 @@ impl Connection {
             let current = self
                 .shared
                 .registry()
-                .known
-                .get(&thread_id)
-                .or(known.as_ref())
-                .and_then(|record| record.agent_sessions.last().cloned());
+                .binding(&thread_id)
+                .or(known)
+                .and_then(|binding| binding.sessions.last().cloned());
             self.delete_in_agent(&agent_id, &cwd, current.as_ref().unwrap_or(&thread_id))
                 .await?;
         } else {
             tracing::info!(%thread_id, cwd = %cwd.display(), "deleting a thread whose directory is gone; its agent keeps its history");
         }
-        self.shared.registry().known.remove(&thread_id);
         if let Some(dir) = &self.shared.config.journals {
-            let _ = std::fs::remove_file(journal::path_for(dir, &thread_id));
+            let path = journal::path_for(dir, &thread_id);
+            for file in [path.with_extension("binding"), path] {
+                if let Err(error) = std::fs::remove_file(file)
+                    && error.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(journal_error(&error));
+                }
+            }
+        }
+        {
+            let mut registry = self.shared.registry();
+            registry.archived.remove(&thread_id);
+            registry.known.remove(&thread_id);
         }
         self.shared.tell_removed(thread_id);
         Ok(Empty {})
@@ -3092,7 +3109,7 @@ async fn agent_threads(
         .await?;
     let in_scope = |dir: &Path| request.cwd.as_deref().is_none_or(|cwd| cwd == dir);
     let grace_ms = u64::try_from(shared.config.idle_grace.as_millis()).unwrap_or(u64::MAX);
-    let (open, blank, known) = {
+    let (open, blank, known, archived) = {
         let registry = shared.registry();
         let (blank, open): (Vec<&ThreadHandle>, Vec<&ThreadHandle>) = registry
             .threads
@@ -3103,7 +3120,12 @@ async fn agent_threads(
             .map(|thread| thread.summary().thread_id)
             .collect();
         let open: Vec<thread::Summary> = open.into_iter().map(ThreadHandle::summary).collect();
-        (open, blank, registry.known.clone())
+        (
+            open,
+            blank,
+            registry.known.clone(),
+            registry.archived.clone(),
+        )
     };
     let mut leading: Vec<ThreadListing> = open
         .iter()
@@ -3131,11 +3153,16 @@ async fn agent_threads(
     // Agents differ about whether they list sessions that never had a prompt.
     // Suppress the retired ids. Only the current one represents the thread.
     let mut moved = HashMap::new();
-    for (id, record) in &known {
-        if record.agent_id() != Some(agent.id.as_str()) {
-            continue;
-        }
-        if let Some((current, retired)) = record.agent_sessions.split_last() {
+    let active = known
+        .iter()
+        .filter(|(_, r)| r.agent_id() == Some(agent.id.as_str()))
+        .map(|(id, r)| (id, &r.agent_sessions));
+    let past = archived
+        .iter()
+        .filter(|(id, b)| !known.contains_key(*id) && b.agent.as_deref() == Some(agent.id.as_str()))
+        .map(|(id, b)| (id, &b.sessions));
+    for (id, sessions) in active.chain(past) {
+        if let Some((current, retired)) = sessions.split_last() {
             moved.insert(id, None);
             for unused in retired {
                 moved.insert(unused, None);
@@ -3489,7 +3516,19 @@ async fn take_up_with(
     additional_directories: Vec<PathBuf>,
     policy: PermissionPolicy,
 ) -> Result<(ThreadHandle, Vec<String>), Error> {
-    shared.registry().check_thread_id(&thread_id)?;
+    let _recovery = shared.recovering(&thread_id).await;
+    {
+        let registry = shared.registry();
+        registry.check_reference(&thread_id)?;
+        if let Some(recorded) = registry.binding(&thread_id).and_then(|b| b.agent)
+            && recorded != agent.id
+        {
+            return Err(errors::wrong_agent(&thread_id.to_string(), &recorded));
+        }
+        if let Some(thread) = registry.live(&thread_id) {
+            return Ok((thread, Vec::new()));
+        }
+    }
     let (instance, git) = tokio::join!(
         shared.instance(agent, &cwd, headless(agent.options)),
         shared.git.locate(&cwd),
@@ -3805,11 +3844,10 @@ async fn reopen(
     // Nothing closes the journal while it's taken up (`Daemon::close_unclaimed`).
     let _taking_up = TakingUp::new(shared, &thread_id);
     let recovered = recoverable(shared, &thread_id);
-    let agent_sessions = shared
-        .registry()
-        .known
-        .get(&thread_id)
-        .map(|record| record.agent_sessions.clone())
+    let binding = shared.registry().binding(&thread_id);
+    let agent_sessions = binding
+        .as_ref()
+        .map(|b| b.sessions.clone())
         .unwrap_or_default();
     let agent_session = agent_sessions.last().unwrap_or(&thread_id);
     let capabilities = instance
@@ -3873,8 +3911,17 @@ async fn reopen(
     let agent_title = earlier.and_then(journal::agent_title);
     let last_activity_ms = earlier.and_then(journal::last_activity);
     let mut queue = earlier.map(Queue::from_records).unwrap_or_default();
-    let (started_by, started_by_host) = earlier.map(journal::started_by).unwrap_or_default();
-    let successor = earlier.and_then(journal::successor);
+    let (started_by, started_by_host) = earlier
+        .map(journal::started_by)
+        .or_else(|| {
+            binding
+                .as_ref()
+                .map(|b| (b.started_by.clone(), b.started_by_host.clone()))
+        })
+        .unwrap_or_default();
+    let successor = earlier
+        .and_then(journal::successor)
+        .or_else(|| binding.and_then(|b| b.successor));
     let labels = earlier.map(journal::labels).unwrap_or_default();
     let usage = earlier.map(journal::usage).unwrap_or_default();
     let last_message = earlier.and_then(journal::last_message);
@@ -4060,8 +4107,20 @@ fn open(
     servers: Servers,
     git: Option<GitLocation>,
 ) -> Result<ThreadHandle, Error> {
-    // Check again after the asynchronous ACP setup, including ids returned by session/new.
-    shared.registry().check_thread_id(&thread_id)?;
+    // Only session/new returns a provider id. Imports and old journals keep their public id.
+    let (thread_id, initial) = if matches!(origin, Origin::New { .. }) {
+        let registry = shared.registry();
+        registry.check_thread_id(&thread_id)?;
+        if registry.known.contains_key(&thread_id) || registry.archived.contains_key(&thread_id) {
+            return Err(
+                Error::invalid_request().data("the agent returned another thread's session")
+            );
+        }
+        (crate::identity::new_thread(), vec![thread_id])
+    } else {
+        shared.registry().check_thread_id(&thread_id)?;
+        (thread_id, Vec::new())
+    };
     let (journal, blank, agent_sessions, title, agent_title, last_activity_ms, queue, starter) =
         match origin {
             Origin::New {
@@ -4071,7 +4130,7 @@ fn open(
             } => (
                 None,
                 true,
-                Vec::new(),
+                initial,
                 None,
                 None,
                 None,

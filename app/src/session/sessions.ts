@@ -17,7 +17,7 @@ import {
   sessionOfKey,
   threadKey,
 } from '@/app/app-controller';
-import { threadOf } from './blocks';
+import { threadReference } from './blocks';
 import { tabBlocks } from './layout';
 
 /** A directory as a Session is keyed by it: without a slash at its end, which a thread's may have. */
@@ -336,8 +336,8 @@ export function threadTabs(
     const project = containing(model.projects ?? [], session.hostId, session.directory, session.git?.repo);
     for (const tab of layouts.get(session.key)?.tabs ?? []) {
       const blocks = tabBlocks(tab).flatMap((block) => {
-        const threadId = threadOf(block);
-        return threadId ? [{ id: block.id, thread: threadKey(session.hostId, threadId) }] : [];
+        const ref = threadReference(block, session.hostId);
+        return ref ? [{ id: block.id, thread: threadKey(ref.hostId, ref.threadId) }] : [];
       });
       if (blocks.length === 0) continue;
       const members = blocks.flatMap(({ thread }) => listed.get(thread) ?? []);

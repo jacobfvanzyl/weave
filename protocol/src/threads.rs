@@ -1,6 +1,6 @@
 //! Threads: listing them, creating them, attaching to them and letting them go.
 //!
-//! A thread keeps its first ACP session id ([`ThreadId`]). Subagent threads are reached
+//! A new thread has its own opaque [`ThreadId`]. Subagent threads are reached
 //! through their parent: requests for them go to the parent's agent, and their events into the
 //! parent's journal.
 
@@ -38,8 +38,21 @@ use crate::queue::QueuedPrompt;
 use crate::turns::TurnId;
 use crate::worktrees::GitLocation;
 
-/// A thread keeps its first ACP session id across agent updates (ADRs 0021, 0041).
+/// Public Weave id. The ACP string type is retained for v3 payload compatibility.
+/// Only legacy histories take their id from the provider (ADR 0044).
 pub type ThreadId = SessionId;
+
+/// New roots use 128 random bits in unpadded base64url. Unknown Weave ids must
+/// never be treated as provider sessions, even when a client supplies a cwd.
+pub fn is_weave_id(id: &ThreadId) -> bool {
+    id.to_string().strip_prefix("wt-").is_some_and(|s| {
+        s.len() == 22
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    })
+}
+
+pub const RUNTIME_V1: &str = "threadRuntimeV1";
 
 /// A thread's journal, by an id that changes only when the Host starts a new journal for
 /// the thread, as when a closed thread is opened again.
@@ -853,4 +866,20 @@ pub struct RunResponse {
     /// thread's own. Absent from a repeat under a request key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<PermissionPolicy>,
+}
+
+/// `threads/owns`: a joined Dispatcher's read-only check, including blank and
+/// archived roots. Does not open a process or query an agent's history.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "threads/owns", response = OwnsThreadResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnsThreadRequest {
+    pub thread_id: ThreadId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct OwnsThreadResponse {
+    pub owns: bool,
 }

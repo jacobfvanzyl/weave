@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { appBlock, desktopBlock, screenBlock, screenOf, screenSource } from './blocks';
+import { appBlock, desktopBlock, remoteThreadBlock, screenBlock, screenOf, screenSource, threadBlock, threadOf, threadReference } from './blocks';
+
+it('keeps equal legacy ids on separate Hosts and never treats a remote view as a member', () => {
+  const local = threadBlock('same');
+  const remote = remoteThreadBlock('build', 'same');
+  expect(threadReference(local, 'mac')).toEqual({ hostId: 'mac', threadId: 'same' });
+  expect(threadReference(remote, 'mac')).toEqual({ hostId: 'build', threadId: 'same' });
+  expect(threadOf(remote)).toBeUndefined();
+  for (const hostId of ['mac', '', 'mac/other']) {
+    expect(threadReference(remoteThreadBlock(hostId, 'same'), 'mac')).toBeUndefined();
+  }
+});
 
 describe('an App Block points at exactly one assigned window', () => {
   const window = { id: 71, pid: 32, title: 'Draft', app: 'Notes', width: 980, height: 700, scale: 2, onScreen: true };
