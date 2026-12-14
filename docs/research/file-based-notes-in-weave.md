@@ -48,7 +48,7 @@ On the Mac, use the keyboard and split the note beside its sources. On iPad, let
 
 ## One note, two views
 
-A [Cell](../../CONTEXT.md#notes) is what I can pick up, link to and edit. The note owns each cell once. **Page** is a sequence of cell IDs. **Canvas** holds placements, each with its own position, size and a cell ID. An ordinary note opens on Page with a caret or a place to draw. I only need to see cell boundaries when I want to work with them.
+A [Cell](../../CONTEXT.md#notes) is what I can pick up, link to and edit. The note owns each cell once. **Page** lists the top-level cells in reading order. A **Section** is a cell with its own ordered list of cells. **Canvas** holds placements, each with its own position, size and a cell ID. An ordinary note opens on Page with a caret or a place to draw. I only need to see cell boundaries when I want to work with them.
 
 A notebook is a Page with code cells. Adding the first calculation leaves my cursor in the same document. It needs no conversion, new tab or choice of notebook type. The first time I ask to run code is the first time Weave needs to ask where to run it.
 
@@ -65,6 +65,21 @@ A notebook is a Page with code cells. Adding the first calculation leaves my cur
 
 The title belongs to the note, coordinates belong to placements and strokes belong to ink cells. A Session Block can show the note and close without losing a cell.
 
+### Sections and callouts
+
+Select the drawing, the three-paragraph passage and the calculation on Page. Choose **Turn into callout**. Weave wraps the selection in a Section, gives it the callout appearance and offers a title. I name it *Print layout*. I can move all three cells together, link straight to the calculation or put just the drawing on Canvas.
+
+**A callout is an appearance of a Section.** Select an existing Section and choose **Callout** to change just its appearance. **Plain** removes the emphasis and keeps the Section. **Ungroup** removes the Section itself and puts its children back in its place, in order. Each child keeps its identity. If a link or card points to the Section itself, show what would lose its target before ungrouping and allow cancellation.
+
+The proposed rules for nesting are deliberately small.
+
+- Only Sections contain other cells. A Section may contain another Section. Headings and lists stay inside text, strokes stay inside ink and saved output stays with its code. Typing a heading or indenting a list never creates a Section.
+- On Page, wrap consecutive cells with the same parent. For a partial passage, offer to split it first. A nested cell has one structural parent. A Canvas-only cell may have none. Reject missing children, duplicate ownership and cycles, including moving a Section inside one of its descendants.
+- **Show separately** on Canvas adds a placement. **Move out of Section** on Page puts the cell immediately after its former Section, at the same level as that Section. Grouping cards on Canvas only affects their arrangement. Links, embeds and placements never add parents.
+- Folding hides the contents in that view. Search can reveal a match inside a folded Section. **Run all** and Page export walk each Section in order at its position on Page, even when folded. Preview the count of code cells, including hidden ones, before running. Never follow references or Canvas placements to find more code.
+
+I would try columns and other layouts as Section appearances only if changing back to **Plain** keeps the same contents and reading order. Tables and embedded canvases need their own design before assuming that rule fits.
+
 ### Try a split
 
 In the sample, `question` is a single text cell. Drag it on Canvas and all three paragraphs come along. On Page, put the caret before “How much space…” and choose **Split cell**.
@@ -76,7 +91,7 @@ In the sample, `question` is a single text cell. Drag it on Canvas and all three
 
 **Proposed link rule.** The first part keeps the original ID and incoming whole-cell links. The second gets a fresh ID immediately after it on Page. Links written in the passage travel with their text. Show the effect on backlinks before confirming a split of a linked cell. If the intent is to preserve a citation verbatim, keep a snapshot. Undo restores the original text, ID, order and placements as one edit.
 
-For each existing placement, add the second card in the nearest free space below it. Leave unrelated cards alone. Splitting a cell that appears only on Page creates no placements. Splitting a Canvas-only cell leaves it off Page. Reject an empty split or one inside a fenced block. Test moves, splitting and undo against a note with two placements and an incoming link before settling these defaults.
+Inside a Section, both halves stay together as consecutive children. A card showing the whole Section updates in place. For each direct placement of the original text cell, add the second card in the nearest free space below it. Leave unrelated cards alone. Splitting a cell that appears only on Page creates no placements. Splitting a Canvas-only cell leaves it off Page. Reject an empty split or one inside a fenced block. Test moves, splitting and undo against a note with two placements and an incoming link before settling these defaults.
 
 ## One Coppermind file per note
 
@@ -100,18 +115,30 @@ open "$sample_dir/read.html"
 
 | Inside this one file | Role |
 | --- | --- |
-| `document.json` | Document ID, metadata, cells keyed by ID, Page order, Markdown source, asset references, Canvas bindings and SHA-256 digests of the other entries |
+| `document.json` | Document ID, metadata, cells keyed by ID, Page order, Section children and appearance, Markdown source, asset references, Canvas bindings and SHA-256 digests of the other entries |
 | `assets/prints.drawing` and `assets/prints.png` | Editable [PKDrawing](https://developer.apple.com/documentation/pencilkit/pkdrawing-swift.struct) and the same revision rendered to a portable image |
 | `three-prints.canvas` | [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) nodes, geometry and edges. File nodes point into Markdown for other readers. The loose text node also contains a readable copy of its cell. |
 | `spacing.ipynb` | The source and saved output of the Page’s `margin` cell in [Jupyter format](https://nbformat.readthedocs.io/en/latest/format_description.html). Extract it to run in Jupyter or [Colab](https://research.google.com/colaboratory/faq.html). |
 | `studio.md` | An explicitly included snapshot of the source note. The example uses synthetic IDs for the source and target. The measurements remain readable on their own. |
 | `three-prints.md` and `read.html` | Generated reading copies. Markdown uses relative links to packaged files. HTML includes the drawing, measurements and result in one script-free page. |
 
-**Trace one edit.** The sample manifest has seven cells. Five appear on Page, in this order.
+**Trace one edit.** The sample manifest contains eight cells. This excerpt shows the top level and the Section that holds the first three pieces of content.
 
 ```json
-["prints", "question", "margin", "choice", "todo"]
+{
+  "page": ["layout", "choice", "todo"],
+  "cells": {
+    "layout": {
+      "type": "section",
+      "title": "Print layout",
+      "appearance": "callout",
+      "children": ["prints", "question", "margin"]
+    }
+  }
+}
 ```
+
+Changing `cells.layout.appearance` to `plain` keeps the same child IDs, links, Canvas cards and execution order. Follow the link from *Decision* to the calculation inside *Print layout* to check. The HTML reading copy shows the callout. The Markdown copy uses nested headings so the hierarchy stays readable even where the emphasis is lost. An unfamiliar appearance can fall back to plain while preserving the original value.
 
 The `arrangement` card points at `question`. Edit its third paragraph and the app changes `cells.question.source`. Drag the card and only its geometry in `three-prints.canvas` changes. The measurement reference `wall` and loose thought `thought` live on Canvas alone. A title or heading can change without breaking these bindings.
 
@@ -157,7 +184,7 @@ This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions
 
 ### Arrange the same cells
 
-Select and reorder cells by handle or keyboard. Start with Markdown, ink and attachments. Add tables, equations, diagrams, collapsible sections and an outline without hiding their source. Use the app's [inert rendering rules](../../app/AGENTS.md) for external material. Later, support scanned pages, PDF annotations and audio with time-linked text. Retain originals.
+Select and reorder cells by handle or keyboard. Start with Markdown, ink and attachments. Add folding and an outline for Sections, then tables, equations and diagrams without hiding their source. Use the app's [inert rendering rules](../../app/AGENTS.md) for external material. Later, support scanned pages, PDF annotations and audio with time-linked text. Retain originals.
 
 Borrow [AFFiNE's page and edgeless interaction](https://blocksuite.io/components/editors/edgeless-data-structure). **Show on Canvas** places a cell. **Remove from Canvas** removes that placement. If it is the last place the cell appears, offer to move it to Page or explicitly delete it. **Delete cell** warns about existing references. A missing link stays visible and can offer to recover a saved snapshot. Reordering Page leaves card positions intact. Show unplaced cells in a tray. Opening Canvas for the first time can show a temporary arrangement without writing a file.
 
@@ -199,7 +226,7 @@ Each row is a candidate increment. Only planning is tracked here.
 | 1 | **Daily capture** | Cold launch in airplane mode. Write or type in one action, lock, reopen, force-quit after local save and recover exactly. Find yesterday's untitled sketch among 100 by date, thumbnail or caption. Export the complete note without a Host or Dispatcher. |
 | 2 | **First release completes here** with finding, linking and handoff | With every Host offline, sync through the Dispatcher alone. Lose the acknowledgement, restart the Dispatcher and retry. Find one copy on Mac and phone, link it to an existing note and follow the backlink. Exercise concurrent edits, delete versus edit, revoked pairing and catalogue recovery. |
 | 3 | Work beside a thread | Add a Note Block, bring in a selected thread excerpt, send a crop and accept one proposed change. Closing the last Block, losing a Session or declining the change preserves the files. |
-| 4 | Spatial work | Round-trip an external canvas and the sample. Move three paragraphs together, split off one, follow an existing link and undo. Reorder Page and verify identities, reading order and card positions survive one-file export and reimport. |
+| 4 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child and undo, then ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
 | 5 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
 
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.
