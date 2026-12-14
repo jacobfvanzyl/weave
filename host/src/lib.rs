@@ -1689,6 +1689,7 @@ impl Daemon {
                     !recorded.closed
                         && !registry.threads.contains_key(*thread_id)
                         && !registry.taking_up.contains(*thread_id)
+                        && !thread::checkpoint::path(journals, thread_id).exists()
                 })
                 .map(|(thread_id, _)| thread_id.clone())
                 .collect();
@@ -1713,7 +1714,8 @@ impl Daemon {
 
     /// At startup, take up the suspended headless threads whose queue holds prompts and isn't
     /// paused, so their queue runs with nobody attached (WVE-107), and those a stopped Host was
-    /// running a turn in, which they continue (WVE-144). Interactive threads wait for a client.
+    /// running a turn in, which they continue (WVE-144). Also resume checkpointed
+    /// turns, even interactive ones whose deadlines can expire with no client.
     pub async fn resume_queues(&self) {
         let Some(journals) = &self.shared.config.journals else {
             return;
@@ -1723,7 +1725,11 @@ impl Daemon {
             .registry()
             .known
             .iter()
-            .filter(|(_, recorded)| !recorded.closed && recorded.policy.is_headless())
+            .filter(|(id, recorded)| {
+                !recorded.closed
+                    && (recorded.policy.is_headless()
+                        || thread::checkpoint::path(journals, id).exists())
+            })
             .map(|(thread_id, recorded)| (thread_id.clone(), recorded.clone()))
             .collect();
         for (thread_id, recorded) in waiting {

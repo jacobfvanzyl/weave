@@ -7,6 +7,7 @@
 //! get, once no turn runs and no request waits, taking the thread up again through ACP; the
 //! journal goes on, marked where the version changed.
 
+pub(crate) mod checkpoint;
 mod session;
 
 use std::cmp::Ordering as Order;
@@ -42,6 +43,7 @@ use weave_acp_core::Traces;
 use weave_acp_core::schema::CompleteElicitationNotification;
 use weave_acp_core::schema::ContentBlock;
 use weave_acp_core::schema::CreateElicitationResponse;
+use weave_acp_core::schema::ElicitationAction;
 use weave_acp_core::schema::ElicitationMode;
 use weave_acp_core::schema::ElicitationScope;
 use weave_acp_core::schema::InitializeResponse;
@@ -109,6 +111,7 @@ use weave_host_protocol::turns::SteerTurnResponse;
 use weave_host_protocol::turns::TurnId;
 use weave_host_protocol::worktrees::GitLocation;
 
+use self::checkpoint::Checkpoint;
 use self::session::AcpSession;
 use crate::Agent;
 use crate::Shared;
@@ -237,6 +240,7 @@ impl AttachReply {
 }
 
 /// A client's answer to a pending request.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Answer {
     Permission(RequestPermissionResponse),
     Elicitation(CreateElicitationResponse),
@@ -568,6 +572,8 @@ pub(crate) struct Opened {
 /// before the agent is prompted, so whoever reads the journal finds the one with the other
 /// (WVE-168).
 pub(crate) struct Continuation {
+    /// A checkpoint keeps the same turn, without a synthetic continuation.
+    pub(crate) resume: Option<(Checkpoint, Vec<ContentBlock>)>,
     pub(crate) origin: TurnOrigin,
     /// The continuation's own id.
     pub(crate) turn_id: TurnId,
@@ -697,6 +703,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         pending: Vec::new(),
         steers: HashMap::new(),
         next_steer: 1,
+        checkpoint: None,
         policy,
         tool_kinds: ToolKinds::default(),
         snapshot,
@@ -779,6 +786,31 @@ impl Expiry {
         match self {
             Self::Deadline(after) => format!("after {}", span(after)),
             Self::Unattended => "when the last client left".to_owned(),
+        }
+    }
+}
+
+fn fallback(rejection: Option<&(RequestPermissionResponse, ToolKind)>) -> Answer {
+    match rejection {
+        Some((response, _)) => Answer::Permission(response.clone()),
+        None => Answer::Elicitation(CreateElicitationResponse::new(ElicitationAction::Cancel)),
+    }
+}
+
+impl PendingRequest {
+    fn respond(self, answer: Answer) -> Result<(), Error> {
+        match (self, answer) {
+            (PendingRequest::Permission(request), Answer::Permission(response)) => {
+                request.respond_with(response)
+            }
+            (PendingRequest::Elicitation(request), Answer::Elicitation(response)) => {
+                request.respond_with(response)
+            }
+            (PendingRequest::ClientTool { call, .. }, Answer::ClientTool(result)) => {
+                let _ = call.reply.send(result);
+                Ok(())
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -923,6 +955,7 @@ struct Actor {
     /// Messages steered into turns, by tag, until the agent answers.
     steers: HashMap<u64, Steer>,
     next_steer: u64,
+    checkpoint: Option<Checkpoint>,
     policy: PermissionPolicy,
     /// Each tool call's kind, as reported, for the policy.
     tool_kinds: ToolKinds,
@@ -1438,13 +1471,23 @@ impl Actor {
         if thread_id == self.root {
             self.turn_from(&origin);
         }
-        self.handle
-            .prompt(self.session.for_agent(&thread_id), prompt.clone())?;
+        let checkpointed = thread_id == self.root && self.handle.checkpoints();
+        if checkpointed {
+            self.checkpoint = Some(Checkpoint::start(
+                self.shared.config.journals.as_deref(),
+                &self.root,
+                turn_id.clone(),
+            )?);
+        } else {
+            self.handle
+                .prompt(self.session.for_agent(&thread_id), prompt.clone())?;
+        }
         self.blank.store(false, Ordering::Relaxed);
         let (seq, at) = self.record(Entry::TurnStarted {
             thread_id: thread_id.clone(),
             at_ms: now_ms(),
-            prompt,
+            prompt: prompt.clone(),
+            checkpointed,
             origin: Some(origin.clone()),
             queued_id,
             turn_id: Some(turn_id.clone()),
@@ -1454,12 +1497,30 @@ impl Actor {
         self.turns.insert(
             thread_id,
             Turn {
-                id: turn_id,
+                id: turn_id.clone(),
                 started_ms: at,
                 latest: origin.clone(),
                 origin,
             },
         );
+        if checkpointed {
+            let sent = self
+                .journal
+                .sync()
+                .map_err(|e| Error::internal_error().data(e.to_string()))
+                .and_then(|()| {
+                    self.handle.checkpointed_prompt(
+                        self.session.id.clone(),
+                        prompt,
+                        &turn_id,
+                        false,
+                    )
+                });
+            if let Err(error) = sent {
+                self.turn_ended(self.root.clone(), Err(error.clone()));
+                return Err(error);
+            }
+        }
         Ok(seq)
     }
 
@@ -1597,17 +1658,42 @@ impl Actor {
     fn continue_interrupted(&mut self, continuation: Continuation) {
         let root = self.root.clone();
         self.turn_from(&continuation.origin);
+        let mut latest = continuation.origin.clone();
+        let sent = match continuation.resume {
+            Some((state, prompt)) => {
+                self.next_steer = state.steers.keys().next_back().copied().unwrap_or(0) + 1;
+                if let Some(input) = state
+                    .acknowledged
+                    .iter()
+                    .max()
+                    .and_then(|tag| state.steers.get(tag))
+                {
+                    latest = input.origin.clone();
+                }
+                let cancelled = state.cancelled;
+                self.checkpoint = Some(state);
+                self.handle.checkpointed_prompt(
+                    self.session.id.clone(),
+                    prompt,
+                    &continuation.turn_id,
+                    cancelled,
+                )
+            }
+            None => self.handle.prompt(
+                self.session.id.clone(),
+                vec![ContentBlock::from(CONTINUE.to_owned())],
+            ),
+        };
         self.turns.insert(
             root.clone(),
             Turn {
                 id: continuation.turn_id,
                 started_ms: continuation.started_ms,
-                latest: continuation.origin.clone(),
+                latest,
                 origin: continuation.origin,
             },
         );
-        let prompt = vec![ContentBlock::from(CONTINUE.to_owned())];
-        match self.handle.prompt(self.session.id.clone(), prompt) {
+        match sent {
             Ok(()) => self.blank.store(false, Ordering::Relaxed),
             Err(error) => {
                 tracing::warn!(thread = %self.root, %error, "couldn't continue an interrupted turn");
@@ -1651,6 +1737,12 @@ impl Actor {
         }
         let tag = self.next_steer;
         self.next_steer += 1;
+        if let Some(state) = &mut self.checkpoint
+            && let Err(error) = state.steering(tag, &steer)
+        {
+            let _ = steer.reply.send(Err(error));
+            return;
+        }
         match self.handle.steer(
             self.session.for_agent(&steer.thread_id),
             steer.prompt.clone(),
@@ -1684,7 +1776,12 @@ impl Actor {
                     turn.latest = steer.origin.clone();
                     turn.id.clone()
                 });
+                let receipt = self.checkpoint.as_mut().map(|state| {
+                    state.acknowledged.insert(tag);
+                    tag
+                });
                 let (seq, _) = self.record(Entry::TurnSteered {
+                    receipt,
                     thread_id: steer.thread_id,
                     prompt: steer.prompt,
                     origin: steer.origin,
@@ -1707,6 +1804,14 @@ impl Actor {
     /// `turn/cancel`. The protocol has the client answer every pending permission request
     /// as cancelled; the Host is that client.
     fn cancel(&mut self, thread_id: &ThreadId) {
+        if thread_id == &self.root
+            && let Some(state) = &mut self.checkpoint
+        {
+            state.cancelled = true;
+            if let Err(error) = state.save() {
+                tracing::error!(%error, "could not persist cancellation");
+            }
+        }
         self.resolve_where(
             |pending| pending.thread_id.as_ref() == Some(thread_id),
             Resolution::Cancelled,
@@ -1733,6 +1838,36 @@ impl Actor {
                 });
             }
             AgentEvent::SessionUpdate(mut notification) => {
+                if let Some(state) = &mut self.checkpoint
+                    && let Some(id) = notification
+                        .meta
+                        .as_ref()
+                        .and_then(|m| m.get(weave_acp_core::CHECKPOINT))
+                {
+                    if let Some(tag) = id["steer"].as_u64() {
+                        // Pi admitted a steer but its reply may have been lost before journaling.
+                        if let Some(input) = state.steers.get(&tag).cloned()
+                            && !self.steers.contains_key(&tag)
+                            && state.acknowledged.insert(tag)
+                        {
+                            if let Some(turn) = self.turns.get_mut(&self.root) {
+                                turn.latest = input.origin.clone();
+                            }
+                            self.record(Entry::TurnSteered {
+                                thread_id: self.root.clone(),
+                                prompt: input.prompt,
+                                origin: input.origin,
+                                receipt: Some(tag),
+                            });
+                        }
+                        return;
+                    }
+                    if let Some(event) = id["event"].as_str()
+                        && !state.seen.insert(event.to_owned())
+                    {
+                        return;
+                    }
+                }
                 // Output in `_meta` already came through as terminal events.
                 strip_terminal_events(&mut notification.update);
                 self.tool_kinds.observe(&notification.update);
@@ -1764,7 +1899,10 @@ impl Actor {
                 match self.policy.answer(&request.request, kind) {
                     // Keep the policy's rejection until the offer expires. Wait can make
                     // the offer before anyone attaches (WVE-147, WVE-281).
-                    Some(response) if refuses(&request.request, &response) && self.can_offer() => {
+                    Some(response)
+                        if refuses(&request.request, &response)
+                            && (self.can_offer() || self.checkpoint.is_some()) =>
+                    {
                         tracing::info!(
                             thread = %self.root,
                             tool = %request.request.tool_call.tool_call_id,
@@ -1795,7 +1933,7 @@ impl Actor {
             }
             AgentEvent::ElicitationRequested(request) => {
                 let dismisses = self.policy.dismisses_elicitations();
-                if dismisses && !self.can_offer() {
+                if dismisses && !self.can_offer() && self.checkpoint.is_none() {
                     let _ = request.cancel();
                 } else {
                     // One the policy would dismiss is offered as one it would reject is.
@@ -1892,6 +2030,12 @@ impl Actor {
         for pending in expired {
             self.resolved(&pending.id, Resolution::Cancelled, None);
             let rejection = pending.offered.and_then(|offered| offered.rejection);
+            if let Some(state) = &mut self.checkpoint {
+                let answer = fallback(rejection.as_ref());
+                if let Err(error) = state.answer(&pending.id, &answer) {
+                    tracing::error!(%error, "couldn't retain the expired question's answer");
+                }
+            }
             let answered = match (pending.request, rejection) {
                 (PendingRequest::Permission(request), Some((response, kind))) => {
                     let text = expired_text(&request.request, kind, expiry);
@@ -1927,8 +2071,55 @@ impl Actor {
         &mut self,
         thread_id: Option<ThreadId>,
         request: PendingRequest,
-        offered: Option<Offered>,
+        mut offered: Option<Offered>,
     ) {
+        let mut created_ms = now_ms();
+        let mut id = format!("p-{}", crate::devices::random_id(16));
+        if let Some(state) = &mut self.checkpoint {
+            match state.question(&request) {
+                Ok(Some(q)) => {
+                    if let Some(answer) = &q.answer {
+                        let _ = request.respond(answer.clone());
+                        return;
+                    }
+                    id.clone_from(&q.id);
+                    created_ms = q.created_ms;
+                    if let Some(offer) = &mut offered {
+                        let elapsed = Duration::from_millis(now_ms().saturating_sub(created_ms));
+                        offer.deadline = Instant::now()
+                            + self.shared.config.answer_deadline.saturating_sub(elapsed);
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.record(Entry::Notice {
+                        text: error.to_string(),
+                    });
+                    return;
+                }
+            }
+        }
+        // A previously accepted answer takes precedence even when the Host
+        // is restarting unattended under a headless reject policy.
+        if let Some(offer) = &offered
+            && !self.can_offer()
+        {
+            let answer = fallback(offer.rejection.as_ref());
+            if let Some(state) = &mut self.checkpoint
+                && let Err(error) = state.answer(&id, &answer)
+            {
+                tracing::error!(%error, "couldn't retain the policy answer");
+            }
+            if let PendingRequest::Permission(r) = &request
+                && let Some((_, kind)) = &offer.rejection
+            {
+                self.record(Entry::Notice {
+                    text: rejected_text(&r.request, *kind),
+                });
+            }
+            let _ = request.respond(answer);
+            return;
+        }
         // A person has to answer: the thread whose agent began the turn is told, to tell them.
         let asks = match &request {
             PendingRequest::Permission(request) => Some(Asks::Permission(
@@ -1951,9 +2142,9 @@ impl Actor {
             ));
         }
         let pending = Pending {
-            id: format!("p-{}", crate::devices::random_id(16)),
+            id,
             thread_id,
-            created_ms: now_ms(),
+            created_ms,
             request,
             offered,
         };
@@ -2011,21 +2202,12 @@ impl Actor {
         {
             return Err(errors::not_target());
         }
+        if let Some(state) = &mut self.checkpoint {
+            state.answer(pending_id, &answer)?;
+        }
         let pending = self.pending.remove(index);
         self.resolved(&pending.id, Resolution::Answered, Some(by));
-        let passed = match (pending.request, answer) {
-            (PendingRequest::Permission(request), Answer::Permission(response)) => {
-                request.respond_with(response)
-            }
-            (PendingRequest::Elicitation(request), Answer::Elicitation(response)) => {
-                request.respond_with(response)
-            }
-            (PendingRequest::ClientTool { call, .. }, Answer::ClientTool(result)) => {
-                let _ = call.reply.send(result);
-                Ok(())
-            }
-            _ => Ok(()),
-        };
+        let passed = pending.request.respond(answer);
         if let Err(error) = passed {
             tracing::debug!(%error, "couldn't pass an answer on to the agent");
         }
@@ -2072,6 +2254,16 @@ impl Actor {
     }
 
     fn turn_ended(&mut self, thread_id: ThreadId, result: Result<PromptResponse, Error>) {
+        if self.checkpoint.is_some()
+            && thread_id == self.root
+            && result.as_ref().is_err_and(|error| {
+                agent_client_protocol::is_connection_terminated(error)
+                    || agent_client_protocol::is_incoming_transport_closed(error)
+            })
+        {
+            self.stop(Ending::Suspended);
+            return;
+        }
         let caller = (thread_id == self.root).then(|| self.caller()).flatten();
         // Whoever stopped the thread's own turn decides what follows it.
         let pause = (thread_id == self.root)
@@ -2092,7 +2284,14 @@ impl Actor {
             |pending| pending.thread_id.as_ref() == Some(&thread_id),
             Resolution::Cancelled,
         );
+        let root = thread_id == self.root;
         self.record(Entry::turn_ended(thread_id, &result));
+        if root
+            && let Some(state) = self.checkpoint.take()
+            && self.journal.sync().is_ok()
+        {
+            state.finish();
+        }
         if let Some(reason) = pause {
             self.pause(reason);
         }
@@ -2281,6 +2480,7 @@ impl Actor {
         // A blank thread isn't worth leaving for a later Host, or keeping a journal of.
         let blank = self.blank.load(Ordering::Relaxed);
         let ending = match ending {
+            Ending::AgentGone(_) if self.checkpoint.is_some() => Ending::Suspended,
             Ending::Suspended if blank => Ending::Closed("the Host stopped".to_owned()),
             ending => ending,
         };
@@ -2334,6 +2534,13 @@ impl Actor {
         }
         let pending_all = |_: &Pending| true;
         if suspended {
+            // Shut the link first. A transport shutdown must never look like
+            // somebody answered a checkpointed question with "cancel".
+            if self.checkpoint.is_some()
+                && let Some(connection) = self.connection.take()
+            {
+                connection.shutdown().await;
+            }
             // The journal stays as it was, for a later Host to carry on from.
             for pending in std::mem::take(&mut self.pending) {
                 self.shared
@@ -2357,6 +2564,9 @@ impl Actor {
         }
         if matches!(ending, Ending::Closed(_)) {
             self.close_in_agent().await;
+            if let Some(state) = self.checkpoint.take() {
+                state.finish();
+            }
         }
         if blank {
             self.journal.discard();

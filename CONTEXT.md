@@ -64,7 +64,7 @@ A thread the Host holds with its agent running, which clients can attach to and 
 _Avoid_: live thread, active thread
 
 **Suspended thread**:
-A thread that was open when its Host stopped; the next Host opens it again from its journal when a client asks for it.
+A thread whose Host or agent stopped while it was open. Its Host can take it up again, including while nobody is attached.
 _Avoid_: dormant thread, orphaned thread
 
 **Closed thread**:
@@ -245,8 +245,11 @@ _Avoid_: run, request, exchange
 What a person sends an agent while its turn runs, which joins that turn instead of starting another.
 _Avoid_: interjection, injection, interrupt
 
+**Checkpointed turn**:
+A turn whose agent can recover its work and outstanding questions after a restart. It keeps its identity until it ends.
+
 **Interrupted turn**:
-A turn the Host stopped or crashed under, cut off with its agent's process. A headless thread continues it once, in a turn of its own; an interactive one leaves it to the person.
+A turn cut off with its agent that cannot resume from a checkpoint. A headless thread continues it once, in a turn of its own; an interactive one leaves it to the person.
 _Avoid_: uncertain, cancelled, aborted
 
 **Queued prompt**:

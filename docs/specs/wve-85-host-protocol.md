@@ -582,7 +582,8 @@ Attaches the client to a thread, opening it first if needed:
 - open: attach.
 - suspended: resume it in its agent (ACP `session/resume`, or `session/load` with the
   agent's replay discarded when it can't resume), continuing its journal. Turns that were
-  running when the Host stopped are journaled as ended, cancelled.
+  running when the Host stopped end as interrupted unless they support
+  [checkpoint recovery](#checkpointed-turns).
 - closed: open it in its agent with ACP `session/load`, whose replay fills a new journal,
   or with `session/resume` and an empty new journal when the agent can't load.
 - unknown to the Host (from an agent's listing): as closed. `agentId` and `cwd` are then
@@ -836,6 +837,34 @@ the request fails saying what's there, as a call from another Host's agent asks 
 directory it works in. A `remote` whose host is an SSH alias here, as a Host without
 `resolved_remotes` or a record from before gives it, is the repository its alias resolves to
 (see [A repository's remote](#a-repositorys-remote)).
+
+### Checkpointed turns
+
+WVE-291 extends the local ACP link. Clients use the same Thread runtime,
+turn IDs, journal positions, pending requests and queue operations.
+The Host advertises `clientCapabilities._meta["weave/turnCheckpointV1"]`
+and an agent that implements it answers with the same boolean in
+`initialize` response `_meta`. The extension uses that key throughout.
+
+- The Host syncs a checkpointed root turn's start before `session/prompt`.
+  The request metadata carries `{turnId, cancelled}`. A repeated ID resumes
+  that same input or returns its settled result. A stopped Host takes up
+  unfinished checkpointed turns at startup, including interactive ones.
+  Recovery never sends a continuation prompt or advances the queue early.
+- Committed `session/update` entries carry `{event}`, a string stable within
+  a turn. The Host filters duplicates against its journal. Its own event
+  sequence remains authoritative for attach and replay.
+- A steering request carries `{steer}`, a numeric tag the Host saved with
+  the input. The reply confirms admission. A replayed user update with
+  that tag restores a lost acknowledgement once. An idle agent refuses
+  the steer. Follow-ups stay in the Host queue.
+- A checkpointed elicitation carries `{question}`, a stable key. Reissuing
+  the same request restores the pending ID and creation time or delivers
+  the first committed answer. A transport loss leaves the request parked.
+  Explicit cancellation or closing the Thread ends that work.
+
+See [ADR 0045](../adr/0045-checkpoint-a-turn-in-a-local-acp-agent.md) for
+the storage boundary and rollback constraints.
 
 ### Turn ids
 

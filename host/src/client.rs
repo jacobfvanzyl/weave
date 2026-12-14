@@ -3936,12 +3936,43 @@ async fn reopen(
                 })
                 .unwrap_or(policy);
             let open_turns = journal::open_turns(&records);
+            for open in &open_turns {
+                if let Some((started_ms, prompt)) = &open.checkpoint {
+                    if open.thread_id != thread_id || !instance.connection.handle().checkpoints() {
+                        return Err((
+                            Error::invalid_params()
+                                .data("agent cannot recover the checkpointed turn"),
+                            Some(instance),
+                        ));
+                    }
+                    let Some(turn_id) = open.turn_id.clone() else {
+                        return Err((
+                            Error::internal_error().data("missing checkpoint turn ID"),
+                            Some(instance),
+                        ));
+                    };
+                    let checkpoint =
+                        match thread::checkpoint::Checkpoint::read(&path, &turn_id, &records) {
+                            Ok(checkpoint) => checkpoint,
+                            Err(error) => return Err((journal_error(&error), Some(instance))),
+                        };
+                    continuation = Some(Box::new(Continuation {
+                        origin: open.origin.clone(),
+                        turn_id,
+                        started_ms: *started_ms,
+                        resume: Some((checkpoint, prompt.clone())),
+                    }));
+                }
+            }
             let recovered = Journal::recover(&path, records, |journal| {
                 let mut interrupted = None;
                 // A turn the stopped Host was running was cut off with it (WVE-144). A headless
                 // thread continues its own once, unless that turn was a continuation already, so a
                 // turn that brings the Host down can't do it again and again.
                 for open in open_turns {
+                    if open.checkpoint.is_some() {
+                        continue;
+                    }
                     journal.append(Entry::turn_ended(
                         open.thread_id.clone(),
                         &Err(errors::interrupted()),
@@ -3956,6 +3987,9 @@ async fn reopen(
                 }
                 // The continuation starts with the interrupted turn's end, in the journal, before
                 // the agent is prompted (WVE-168): nobody reading it finds one without the other.
+                if continuation.is_some() {
+                    return;
+                }
                 continuation = interrupted.map(|(origin, continues)| {
                     let turn_id = crate::queue::new_id();
                     let (_, started_ms) = journal.append(Entry::TurnStarted {
@@ -3966,9 +4000,11 @@ async fn reopen(
                         queued_id: None,
                         turn_id: Some(turn_id.clone()),
                         key: None,
+                        checkpointed: false,
                         continues: Some(continues),
                     });
                     Box::new(Continuation {
+                        resume: None,
                         origin,
                         turn_id,
                         started_ms,

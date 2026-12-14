@@ -146,6 +146,12 @@ signal's, which skips a drain a client already waited out. Host tests
 (`tests/daemon.rs`) run in-process with fake agents sharing one state file,
 named in a test config.
 
+A checkpoint-capable agent (WVE-291, ADR 0045) gets its root turn ID through
+ACP. Its turn survives a disconnect. `thread/checkpoint.rs` keeps the Host
+side of an unfinished turn beside its journal. Record an input before sending
+it and filter replay by stable entry IDs. Never turn a suspension into a
+cancelled answer. See `../durable/README.md` for the isolated integration test.
+
 A service follows human requests without attaching (`service/watchPending`, WVE-277).
 `pending.rs` serializes the snapshot with changes. `thread::Actor` gives a request one random
 ID across attached clients and the service. Publish additions only for permissions and

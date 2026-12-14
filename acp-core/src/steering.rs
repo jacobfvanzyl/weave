@@ -52,6 +52,12 @@ pub(crate) struct SteerRequest {
 }
 
 impl SteerRequest {
+    pub(crate) fn checkpoint(&mut self, tag: u64) {
+        self.meta
+            .get_or_insert_with(Meta::new)
+            .insert(crate::CHECKPOINT.to_owned(), json!({"steer": tag}));
+    }
+
     /// A request that leaves starting a turn to the client.
     pub(crate) fn new(session_id: SessionId, prompt: Vec<ContentBlock>) -> Self {
         let mut meta = Meta::new();

@@ -195,7 +195,11 @@ Shift-drag (Option-drag in iTerm2).
 
 ## Configure
 
-`~/.config/weave/tui.toml` (or `--config`) defines agents, which client services each may
+For an agent that can recover the same turn after a restart, see the
+[local durable agent](durable/README.md). It requires separate API billing
+and explicit usage limits. Existing agents keep their own sign-ins.
+
+`~/.config/weave/config.toml` (or the older `tui.toml`, or `--config`) defines agents, which client services each may
 use, and MCP servers passed to every thread:
 
 ```toml

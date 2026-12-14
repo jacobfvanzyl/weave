@@ -194,6 +194,8 @@ pub(crate) enum Entry {
         /// The interrupted turn it continues (WVE-144).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         continues: Option<TurnId>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        checkpointed: bool,
     },
     /// A message joined the running turn (`turn/steer`).
     #[serde(rename_all = "camelCase")]
@@ -203,6 +205,8 @@ pub(crate) enum Entry {
         prompt: Vec<ContentBlock>,
         #[serde(deserialize_with = "version_2::origin")]
         origin: TurnOrigin,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        receipt: Option<u64>,
     },
     /// A turn ended: the agent's answer, or why it failed. Journals from before answers were
     /// kept recorded only the stop reason.
@@ -494,6 +498,7 @@ impl Entry {
                 thread_id,
                 prompt,
                 origin,
+                ..
             } => ThreadEvent::TurnSteered {
                 thread_id: thread_id.clone(),
                 prompt: prompt.clone(),
@@ -600,6 +605,15 @@ impl Journal {
         let mut journal = Self::new(Vec::new(), Some(file), Some(path));
         journal.append(header);
         Ok(journal)
+    }
+
+    /// A checkpointed turn cannot start external work before its ID is on disk.
+    pub(crate) fn sync(&mut self) -> io::Result<()> {
+        self.flush();
+        self.file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("checkpointed turns need a writable journal"))?
+            .sync_all()
     }
 
     /// Continue the journal at `path`, already read as `records`.
@@ -1528,8 +1542,11 @@ pub(crate) fn open_turns(records: &[Record]) -> Vec<OpenTurn> {
                 queued_id,
                 turn_id,
                 continues,
+                checkpointed,
+                prompt,
                 ..
             } => open.push(OpenTurn {
+                checkpoint: checkpointed.then(|| (record.at, prompt.clone())),
                 thread_id: thread_id.clone(),
                 turn_id: turn_id.clone().or_else(|| queued_id.clone()),
                 origin: origin.clone().unwrap_or(TurnOrigin::Run {}),
@@ -1546,6 +1563,7 @@ pub(crate) fn open_turns(records: &[Record]) -> Vec<OpenTurn> {
 
 /// A turn a stopped Host left running: journaled as started, and never as ended.
 pub(crate) struct OpenTurn {
+    pub(crate) checkpoint: Option<(u64, Vec<ContentBlock>)>,
     pub(crate) thread_id: ThreadId,
     pub(crate) turn_id: Option<TurnId>,
     pub(crate) origin: TurnOrigin,
@@ -1571,6 +1589,7 @@ pub(crate) fn prune(dir: &Path, age: Duration, kept: &[ThreadId]) {
             .extension()
             .is_some_and(|extension| extension == "jsonl")
             && !kept.contains(&path)
+            && !path.with_extension("turn").exists()
             && entry
                 .metadata()
                 .and_then(|metadata| metadata.modified())
@@ -1805,6 +1824,7 @@ mod tests {
             queued_id: None,
             turn_id: Some(turn.to_owned()),
             key: None,
+            checkpointed: false,
             continues: continues.map(str::to_owned),
         };
         let mut before = Journal::create(dir.path(), &id, header("s1")).expect("create");
@@ -1866,6 +1886,7 @@ mod tests {
             queued_id: None,
             turn_id: Some("t1".to_owned()),
             key: Some("k1".to_owned()),
+            checkpointed: false,
             continues: None,
         });
         assert_eq!(seq, 1);
@@ -1941,6 +1962,7 @@ mod tests {
                 queued_id: queued_id.map(str::to_owned),
                 turn_id: turn_id.map(str::to_owned),
                 key: None,
+                checkpointed: false,
                 continues: None,
             };
         let tool = Entry::Update {

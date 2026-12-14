@@ -3,6 +3,9 @@
 //! [`AgentConnection`] launches one agent process, speaks ACP v1 to it, and
 //! reports everything the agent sends as an ordered stream of [`AgentEvent`]s.
 
+/// Opt-in, versioned turn checkpoint extension negotiated with a local agent.
+pub const CHECKPOINT: &str = "weave/turnCheckpointV1";
+
 mod agent;
 mod connection;
 mod exit;

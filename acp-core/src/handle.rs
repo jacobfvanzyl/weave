@@ -268,9 +268,39 @@ impl AgentHandle {
 
     /// Start a prompt turn. Its updates and final [`AgentEvent::TurnEnded`] arrive as events.
     pub fn prompt(&self, session_id: SessionId, prompt: Vec<ContentBlock>) -> Result<(), Error> {
+        self.send_prompt(PromptRequest::new(session_id, prompt))
+    }
+
+    pub fn checkpoints(&self) -> bool {
+        self.agent()
+            .and_then(|agent| agent.meta.as_ref())
+            .and_then(|meta| meta.get(crate::CHECKPOINT))
+            .is_some_and(|enabled| enabled == true)
+    }
+
+    /// Redelivering the same ID resumes the admitted input, including a settled
+    /// result whose prompt response the Host never received.
+    pub fn checkpointed_prompt(
+        &self,
+        session_id: SessionId,
+        prompt: Vec<ContentBlock>,
+        turn: &str,
+        cancelled: bool,
+    ) -> Result<(), Error> {
+        require(self.checkpoints(), crate::CHECKPOINT)?;
+        let mut meta = Meta::new();
+        meta.insert(
+            crate::CHECKPOINT.to_owned(),
+            serde_json::json!({"turnId":turn, "cancelled":cancelled}),
+        );
+        self.send_prompt(PromptRequest::new(session_id, prompt).meta(meta))
+    }
+
+    fn send_prompt(&self, request: PromptRequest) -> Result<(), Error> {
+        let session_id = request.session_id.clone();
         let events = self.shared.events.clone();
         self.cx()
-            .send_request(PromptRequest::new(session_id.clone(), prompt))
+            .send_request(request)
             // Delivered under the dispatch loop's ordering barrier, so every update
             // received before the response is already queued ahead of it.
             .on_receiving_result(async move |result| {
@@ -294,8 +324,12 @@ impl AgentHandle {
             "_meta.steering",
         )?;
         let events = self.shared.events.clone();
+        let mut request = SteerRequest::new(session_id.clone(), prompt);
+        if self.checkpoints() {
+            request.checkpoint(tag);
+        }
         self.cx()
-            .send_request(SteerRequest::new(session_id.clone(), prompt))
+            .send_request(request)
             .on_receiving_result(async move |result| {
                 let result = result.map(|response| response.outcome);
                 let _ = events.send(AgentEvent::Steered {

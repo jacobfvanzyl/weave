@@ -185,6 +185,7 @@ impl ClientOptions {
 /// `_meta` asking agents for their own commands' output as appended chunks.
 fn terminal_output_meta() -> Meta {
     let mut meta = Meta::new();
+    meta.insert(crate::CHECKPOINT.to_owned(), true.into());
     meta.insert(terminal_meta::CAPABILITY.to_owned(), true.into());
     meta
 }

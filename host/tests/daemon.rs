@@ -8266,3 +8266,86 @@ async fn two_devices_recover_once_and_resume_at_their_own_positions() {
     assert_eq!(daemon.status().threads.len(), 1);
     daemon.shutdown().await;
 }
+
+// Run after npm ci --prefix durable. Uses only the Pi faux provider.
+#[tokio::test]
+#[ignore = "needs Node and the pinned durable adapter dependencies"]
+async fn checkpointed_turn_keeps_its_question_steer_and_queue_across_host_restart() {
+    let world = World::new();
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../durable/test/agent.mjs");
+    std::fs::write(world.cwd().join("config.toml"), format!(
+        "[agents.durable]\ncommand = 'node'\nargs = ['{}']\nenv = {{ WEAVE_DURABLE_DIR = '{}' }}\n",
+        adapter.display(), world.cwd().display()
+    )).expect("agent");
+    let host = || {
+        let mut config = world.config(
+            true,
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+            false,
+        );
+        config.launcher = weave_host::process_launcher();
+        Daemon::new(config)
+    };
+    let first = host();
+    let mut client = world.client(&first).await;
+    let id = client.create_with(&world, "durable").await.thread_id;
+    let running = client
+        .connection
+        .thread(id.clone())
+        .prompt(vec![ContentBlock::from("ask".to_owned())], None)
+        .await
+        .expect("start");
+    let mut seen = Seen::default();
+    let (_, pending) = client.asked(&mut seen).await;
+    assert!(matches!(pending.request, PendingKind::Elicitation { .. }));
+    let steer = client.steer(&id, "change course").await;
+    assert_eq!(steer.turn_id, running.turn_id);
+    let queued = client.queue(&id, "list").await;
+    assert!(!queued.started);
+    first.shutdown().await;
+
+    let second = host();
+    second.resume_queues().await;
+    let mut follower = world.client(&second).await;
+    let state = follower.attach(&id).await.state;
+    assert_eq!(state.turns.len(), 1);
+    assert_eq!(state.turns[0].turn_id, running.turn_id);
+    let mut replay = Seen::default();
+    let question = if let Some(q) = state.pending.first() {
+        q.clone()
+    } else {
+        follower.asked(&mut replay).await.1
+    };
+    assert_eq!(pending, question);
+    let answer = AnswerPendingRequest {
+        thread_id: id.clone(),
+        pending_id: question.id,
+        permission: None,
+        elicitation: Some(
+            serde_json::from_value(serde_json::json!({
+                "action":"accept", "content":{"answer":"yes"}
+            }))
+            .expect("answer"),
+        ),
+        client_tool: None,
+    };
+    let runtime = follower.connection.thread(id.clone());
+    runtime.answer(answer.clone()).await.expect("first answer");
+    assert!(
+        runtime
+            .answer(answer)
+            .await
+            .is_err_and(|error| errors::is(&error, errors::ALREADY_RESOLVED))
+    );
+    follower.until_turn_ends(&mut replay, None).await;
+    assert_eq!(replay.turn_ids, vec![running.turn_id]);
+    assert_eq!(replay.steered.len(), 1);
+    assert_eq!(replay.steered[0].0, "change course");
+    assert!(replay.agent.contains("change course"), "{replay:?}");
+    let mut next = Seen::default();
+    follower.until_turn_ends(&mut next, None).await;
+    assert_eq!(next.turn_ids, vec![Some(queued.queued_id)]);
+    assert!(next.agent.contains(&id.to_string()), "{next:?}");
+    second.shutdown().await;
+}
