@@ -191,6 +191,9 @@ _Avoid_: Block
 **Text cell**:
 A passage that stays together across paragraph breaks until the person splits it.
 
+**Ink cell**:
+A drawing or handwritten passage the person can edit stroke by stroke and move, place or link to as a whole. Its strokes belong to that cell alone.
+
 **Section**:
 A cell that holds other cells in order, including other Sections. The person can move, fold or link to the whole Section and still work with each cell inside it.
 
