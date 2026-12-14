@@ -1,12 +1,12 @@
 # Notes in Weave
 
-[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026 · Revised after the first review of `bf7a15a5`
+[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026
 
 **Capture an idea anywhere in Pencil or text, then find it and connect it later.** That is the first release. A useful test is whether I reach for Weave when I have ten seconds, no keyboard, no network and no idea which Project this belongs to.
 
-**One note, one Coppermind file.** Write locally, sync through the Dispatcher, and use a Host when there is something to run. Keep the drawing editable in PencilKit and readable elsewhere. The same `.cpr` can grow from a quick sketch into a page, a canvas and a notebook. Apple Files access is out of scope.
+**One note, one Coppermind file.** Write locally, sync through the Dispatcher, and use a Host when there is something to run. Keep the drawing editable in PencilKit and readable elsewhere. Use **Page** to read, write, draw and run code. Use **Canvas** to arrange those same cells in space. Apple Files access is out of scope.
 
-The review settled the single file, portable handwriting and Dispatcher path. The ZIP encoding and the Dispatcher's role as the shared store are recommendations in this proposal.
+The review settled the single file, portable handwriting, Dispatcher path and two views. A text cell can hold as many paragraphs as I write until I choose to split it. The ZIP encoding, split behaviour for existing links and the Dispatcher's role as the shared store are proposals.
 
 **First build.** Put one sheet behind **New note** on a physical iPad. Let me write, type a caption, swipe it away, then retrieve it from Recent after a restart in airplane mode. Export one `.cpr` and check its reading copy without Weave. This tests the two things a polished mockup cannot tell us, whether the pen feels right and whether I trust the save.
 
@@ -14,10 +14,10 @@ The review settled the single file, portable handwriting and Dispatcher path. Th
 
 Follow [Three prints above the desk](notes-example/three-prints.cpr), a self-contained example. [See how to read it](#inspect-a-real-example) without a Weave build.
 
-1. **At the desk, offline.** I tap **New note** on the iPad and draw three prints. I type “How much space either side on the wall above the desk?” under the drawing. I lock the iPad. Weave has already saved the strokes and words locally. I gave it no title or folder.
+1. **At the desk, offline.** I tap **New note** on the iPad and draw three prints. Below it I write three short paragraphs about the mountain print, the sunset and how much space to leave. I lock the iPad. Weave has already saved the strokes and words locally. I gave it no title or folder.
 2. **On my phone.** After the iPad syncs, I find the sketch in **Recent** by its thumbnail. I name it *Three prints above the desk*. Weave suggests my earlier *Studio* note alongside a matching sentence about the wall. I tap **Link** and choose to include a copy of the measurements. From *Studio* I can now find the sketch through its backlinks.
 3. **On the Mac.** I open the sketch beside a thread. I select the sketch and the measurements and ask “What if I leave 6 cm between frames?” The agent shows which values came from the note and which it assumed. I can keep the explanation, ask for code, or leave the note untouched.
-4. **At the desk again.** I arrange the sketch and measurements on a canvas. I try 6 cm and 8 cm gaps in a notebook, choose 6 cm, and keep “39 cm on each side” with a link to the calculation. The page still reads in the order I wrote it.
+4. **At the desk again.** I put the sketch, my three paragraphs and the measurements side by side on Canvas. On Page I insert a Python cell under the question, try 6 cm and 8 cm gaps and read the answer under the code. I go back to 6 cm and write down the decision. Moving the sketch on Canvas leaves the calculation where I put it on Page.
 
 Steps 1 and 2 must work without a model. Steps 3 and 4 are where Weave can earn the extra complexity.
 
@@ -25,10 +25,10 @@ Steps 1 and 2 must work without a model. Steps 3 and 4 are where Weave can earn 
 
 | Where | Action | What happens |
 | --- | --- | --- |
-| Home, sidebar or phone rail | **New note** | One action opens an empty sheet. The first stroke makes an ink region. The first keystroke makes text. No picker, keyboard in the way, network spinner or empty file on cancel. |
+| Home, sidebar or phone rail | **New note** | One action opens an empty sheet. The first stroke creates an ink cell. The first keystroke creates a text cell. No picker, keyboard in the way, network spinner or empty file on cancel. |
 | Anywhere in the app | **⌘K → New note** or **Find notes** | Quick capture returns to the work underneath when dismissed. On iPad a Pencil target stays within reach while a thread is open. |
 | Notes | **Recent**, **Unfiled**, **Pinned**, search | Show a title or first line, ink thumbnail, date and any outstanding save state. A blank title is fine. Date and previews always work, even when handwriting recognition fails. |
-| A note | Type `[[`, select text or lasso ink | Find another note or heading, link to it, or create the missing note. Show the sentence around each backlink. Opening a link has a way back to the same place. |
+| A note | Type `[[`, select text or lasso ink | Find another note, heading or cell, link to it, or create the missing note. Show the sentence around each backlink. Opening a link has a way back to the same place. |
 | A Session | **New Block → Note** or **Open beside** | Open an existing file next to a thread or terminal. Closing the Block or ending the Session leaves the file and any pending save intact. |
 | A thread | **Save to note** | Send a selection, image or result into a new or existing note. Keep a readable excerpt and an optional source link. Losing the thread leaves the excerpt useful. |
 
@@ -40,11 +40,43 @@ On the Mac, use the keyboard and split the note beside its sources. On iPad, let
 
 ## Make the Pencil part of the editor
 
-- Start a stroke immediately on empty paper or an existing ink region. Inside text, respect Scribble. Between paragraphs, offer **Insert drawing**. Grow the region as writing approaches its edge, without shifting the page under the tip. Move it with its paragraph. Avoid floating ink over reflowing text.
+- Start a stroke immediately on empty paper or an existing ink cell. Inside text, respect Scribble. At a paragraph break, **Insert drawing** shows where it will split the text and put a new ink cell between the two halves. Undo restores the passage in one step. Grow the drawing as writing approaches its edge, without shifting the page under the tip. Avoid floating ink over reflowing text.
 - Pencil writes, fingers navigate and pinch, a resting palm does nothing. Honour the system drawing preference and provide explicit finger drawing. Include pen, highlighter, eraser, lasso, undo and redo, plain, ruled and grid paper. Respect double-tap and squeeze preferences where available. Every gesture needs a visible alternative. See [Apple's Pencil and Scribble guidance](https://developer.apple.com/design/human-interface-guidelines/apple-pencil-and-scribble).
 - Keep ink editable. A lasso can move a thought, link it, copy it as text or send a crop to a thread. A transcription is searchable alongside the original. Only **Insert as text** adds it to the page. Show the matching region on search when recognition provides its location. Provide a caption field for accessibility and search on every device.
-- Prototype [PencilKit](https://developer.apple.com/documentation/pencilkit) inside the real Tauri shell first. Use one native `PKCanvasView` for the active region, inert previews elsewhere, and local native checkpoints. Avoid streaming touch samples through React or the Host. Test scroll, clipping, keyboard, floating Blocks, rotation, split view and undo ownership. A [Swift plugin](https://v2.tauri.app/develop/plugins/develop-mobile/) is a way in. It does not prove an inline view will stay aligned. Compare a native full-page editor if it drifts. A modal sketch attachment alone falls short.
+- Prototype [PencilKit](https://developer.apple.com/documentation/pencilkit) inside the real Tauri shell first. Use one native `PKCanvasView` for the active ink cell, inert previews elsewhere, and local native checkpoints. Avoid streaming touch samples through React or the Host. Test scroll, clipping, keyboard, floating Blocks, rotation, split view and undo ownership. A [Swift plugin](https://v2.tauri.app/develop/plugins/develop-mobile/) is a way in. It does not prove an inline view will stay aligned. Compare a native full-page editor if it drifts. A modal sketch attachment alone falls short.
 - [PKStrokeRecognizer](https://developer.apple.com/documentation/pencilkit/pkstrokerecognizer) provides on-device handwriting recognition from iPadOS 27. Check OS, language and availability. Weave [targets iOS 15](../../app/src-tauri/tauri.conf.json). Always offer recents, captions and typed search. Evaluate [PaperKit](https://developer.apple.com/documentation/paperkit) for later shapes and PDF markup on supported systems.
+
+## One note, two views
+
+A [Cell](../../CONTEXT.md#notes) is what I can pick up, link to and edit. The note owns each cell once. **Page** is a sequence of cell IDs. **Canvas** holds placements, each with its own position, size and a cell ID. An ordinary note opens on Page with a caret or a place to draw. I only need to see cell boundaries when I want to work with them.
+
+A notebook is a Page with code cells. Adding the first calculation leaves my cursor in the same document. It needs no conversion, new tab or choice of notebook type. The first time I ask to run code is the first time Weave needs to ask where to run it.
+
+### What moves together
+
+| If I… | What happens |
+| --- | --- |
+| Type three paragraphs, paste a list and press Return | I still have one text cell. Paragraphs, headings, links, lists and code fences are Markdown inside it. The handle moves the whole passage. |
+| Draw a picture | The whole drawing is one ink cell. Strokes and lasso selections belong to it. A cropped view can show a detail without cutting up the drawing. |
+| Insert a code cell and run it | The code and its last saved output travel together. The output sits directly under the code on Page. **Keep result** makes an independent snapshot if I want to keep a finding across later runs. |
+| Place a cell on Canvas twice | Both cards show the same edits. Each can move or resize independently. **Make a copy** creates a new cell with its own content. |
+| Write directly on Canvas | The new cell has a placement. **Add to Page** puts that same ID at the point I choose in the reading order. |
+| Link to another note or include an excerpt | A link can sit inside a sentence. A freestanding reference cell can carry a snapshot and the source it came from. |
+
+The title belongs to the note, coordinates belong to placements and strokes belong to ink cells. A Session Block can show the note and close without losing a cell.
+
+### Try a split
+
+In the sample, `question` is a single text cell. Drag it on Canvas and all three paragraphs come along. On Page, put the caret before “How much space…” and choose **Split cell**.
+
+| | Page order around the edit | Canvas |
+| --- | --- | --- |
+| Before | sketch → **question** (three paragraphs) → calculation | One card for all three paragraphs |
+| After | sketch → **question** (two paragraphs) → **new cell** (one paragraph) → calculation | The first two paragraphs stay put. The question gets its own movable card below them. |
+
+**Proposed link rule.** The first part keeps the original ID and incoming whole-cell links. The second gets a fresh ID immediately after it on Page. Links written in the passage travel with their text. Show the effect on backlinks before confirming a split of a linked cell. If the intent is to preserve a citation verbatim, keep a snapshot. Undo restores the original text, ID, order and placements as one edit.
+
+For each existing placement, add the second card in the nearest free space below it. Leave unrelated cards alone. Splitting a cell that appears only on Page creates no placements. Splitting a Canvas-only cell leaves it off Page. Reject an empty split or one inside a fenced block. Test moves, splitting and undo against a note with two placements and an incoming link before settling these defaults.
 
 ## One Coppermind file per note
 
@@ -68,18 +100,26 @@ open "$sample_dir/read.html"
 
 | Inside this one file | Role |
 | --- | --- |
-| `document.json` | Document ID, metadata, ordered sections and cells, Markdown source, asset references, bindings from canvas cards to sections, and SHA-256 digests of the other entries |
+| `document.json` | Document ID, metadata, cells keyed by ID, Page order, Markdown source, asset references, Canvas bindings and SHA-256 digests of the other entries |
 | `assets/prints.drawing` and `assets/prints.png` | Editable [PKDrawing](https://developer.apple.com/documentation/pencilkit/pkdrawing-swift.struct) and the same revision rendered to a portable image |
-| `three-prints.canvas` | [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) nodes, geometry, edges and loose thoughts. Its file nodes point into the portable Markdown views. |
-| `spacing.ipynb` | A [Jupyter notebook](https://nbformat.readthedocs.io/en/latest/format_description.html) with code, cell IDs, metadata and saved output. Extract it to run in Jupyter or [Colab](https://research.google.com/colaboratory/faq.html). |
+| `three-prints.canvas` | [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) nodes, geometry and edges. File nodes point into Markdown for other readers. The loose text node also contains a readable copy of its cell. |
+| `spacing.ipynb` | The source and saved output of the Page’s `margin` cell in [Jupyter format](https://nbformat.readthedocs.io/en/latest/format_description.html). Extract it to run in Jupyter or [Colab](https://research.google.com/colaboratory/faq.html). |
 | `studio.md` | An explicitly included snapshot of the source note. The example uses synthetic IDs for the source and target. The measurements remain readable on their own. |
 | `three-prints.md` and `read.html` | Generated reading copies. Markdown uses relative links to packaged files. HTML includes the drawing, measurements and result in one script-free page. |
 
-**One owner for each edit.** The manifest owns the page. Its `sketch` section contains the drawing and question. The canvas owns the card position and refers to that same section by ID. Rename the heading and the ID stays put. Editing the card's text edits that section. A notebook cell lives in the notebook. The page can show it inline or quote a result. Rebuild previews from the same revision on save. Editing an extracted preview changes only the copy. A later import must show its changes before replacing anything.
+**Trace one edit.** The sample manifest has seven cells. Five appear on Page, in this order.
+
+```json
+["prints", "question", "margin", "choice", "todo"]
+```
+
+The `arrangement` card points at `question`. Edit its third paragraph and the app changes `cells.question.source`. Drag the card and only its geometry in `three-prints.canvas` changes. The measurement reference `wall` and loose thought `thought` live on Canvas alone. A title or heading can change without breaking these bindings.
+
+The Page's `margin` cell points at `spacing.ipynb`. Look up the code by that same ID inside the file. This keeps one editable source and output for the calculation. Markdown, HTML and the text displayed by external Canvas readers are regenerated from the same revision on save. Editing an extracted copy leaves the note alone. A later import must show changes before replacing anything.
 
 **A portable promise for ink.** Commit the [PencilKit](https://developer.apple.com/documentation/pencilkit) bytes, bounds, scale, paper colour or ruling, caption and a legible PNG together. The Apple device that edits the ink renders the image. A Linux Dispatcher can store and serve it without interpreting the strokes. If rendering fails, keep the original locally and retry. Never publish fresh ink with a stale preview. An older reader can show the image and preserve unsupported strokes verbatim. Recognition is optional and the handwritten original always survives. Offer a PDF for printing later.
 
-**Links and exports.** Give each note, section and cell a stable ID. Store a link's target and human label independently of titles and filenames. A simple link can show an unavailable target. An embed also carries an explicitly chosen snapshot with source attribution. Refreshing that snapshot is deliberate. Show exactly what a share includes. Leave private source material, old revisions and hidden metadata out of readable exports. A note may link to a Project or thread without belonging to its lifecycle.
+**Links and exports.** Give each note and cell a stable ID. A heading link can additionally identify a heading within a cell. Store a link's target and human label independently of titles and filenames. A simple link can show an unavailable target. An embed also carries an explicitly chosen snapshot with source attribution. Refreshing that snapshot is deliberate. Show exactly what a share includes. Leave private source material, old revisions and hidden metadata out of readable exports. A note may link to a Project or thread without belonging to its lifecycle.
 
 Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://github.github.com/gfm/) inside text cells. Offer Markdown with relative links and image assets for export. Preserve front matter, tags, aliases, [Obsidian links and block references](https://help.obsidian.md/links), [embeds](https://obsidian.md/help/Linking%2Bnotes%2Band%2Bfiles/Embed%2Bfiles), math and unknown syntax on import where possible. Report lossy conversions. Opening an Obsidian vault in place is outside the first release.
 
@@ -94,7 +134,7 @@ Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://git
 | Device | Immediate edits, durable unsent changes, recent and pinned documents, local search, Pencil input, undo and its own viewport. Show **On this iPad**, **Syncing**, **Synced** or **Review both**. |
 | Dispatcher | The person's library, durable `.cpr` revisions, change history, retry receipts, deletions and a searchable catalogue of titles, headings, tags, handwriting text, links and backlinks. It runs no agents or kernels. |
 | Host | The thread, agent or notebook kernel for a selected task. It gets the inputs chosen for that task. Joining a Dispatcher grants no general note access. |
-| Session | A proposed `weave.note` [Block](../../app/src/session/blocks.ts) points to a Dispatcher and note ID, optionally a section. Its Host keeps the layout. The app resolves the reference through its own pairing. No note body or file path goes into the layout. |
+| Session | A proposed `weave.note` [Block](../../app/src/session/blocks.ts) points to a Dispatcher and note ID, optionally a cell. Its Host keeps the layout. The app resolves the reference through its own pairing. No note body or file path goes into the layout. |
 
 The [Dispatcher already pairs devices](../adr/0030-the-dispatcher-is-the-hub-hosts-dial-out-to-it-and-devices-reach-every-host-through-it.md) and [keeps shared state for the inbox](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md). Add a proposed `notes` feature to [its existing API](../specs/wve-175-dispatcher.md#its-api) with explicit device access checks. An authenticated Host alone does not qualify. Library traffic ends at the Dispatcher. Agent and kernel work still travels over the connections it carries to Hosts. No change to the [Host directory listing API](../../protocol/src/files.rs) is needed.
 
@@ -106,7 +146,7 @@ This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions
 2. **Publish.** In the background, freeze a local revision and build a complete package. Send bounded chunks with a digest over the existing paired connection. Commit against the last known revision, or create only if absent. Bind the retry key to the Dispatcher, device, note and exact payload. A repeated request returns the stored outcome. Only acknowledge the bytes actually submitted. Later pen strokes stay pending.
 3. **Make the save durable.** Stage and verify the package, persist it under an immutable revision, then atomically advance the SQLite pointer, change sequence and receipt. A crash before publication leaves an unreferenced file and the previous revision intact. Retain previous revisions for recovery. Back up the referenced packages and the catalogue consistently. Search and backlinks can be rebuilt. Retry and deletion history must survive restore too.
 4. **Catch up.** Return a library snapshot with a cursor. Send small invalidations like [the inbox watch](../specs/wve-175-dispatcher.md#its-api). Fetch changes after the saved cursor on reconnect, including deletions. Refresh from a snapshot when the cursor expires. Keep unsent work during refresh. Start with full packages in chunks. Measure the cost of one-word edits in image-heavy notes before borrowing [incremental transfer](../adr/0037-the-dispatcher-pulls-the-persons-dotfiles-from-git-and-syncs-hosts.md).
-5. **Resolve competing changes.** If a Mac saved first, keep both revisions. For the first release offer comparison, keep both or save a separate copy. Later combine edits to independent sections by stable ID. Never silently overwrite concurrent handwriting, restore a deleted note or retry a code execution. If storage fills, report the failure and keep the last durable copy.
+5. **Resolve competing changes.** If a Mac saved first, keep both revisions. For the first release offer comparison, keep both or save a separate copy. Later combine edits to independent cells by stable ID. Never silently overwrite concurrent handwriting, restore a deleted note or retry a code execution. If storage fills, report the failure and keep the last durable copy.
 6. **Find it.** Combine local drafts with Dispatcher search, letting local changes supersede older hits by note ID. Search [⌘K](../../app/src/session/work-index.ts) by title and provide **Search notes** for bodies and handwriting. Start with words, recency, backlinks and a context line. Keep handwriting text associated with the ink revision that produced it. Mark incomplete results offline.
 
 **Trust boundary.** The proposal assumes the person's Dispatcher may read note content to index it. Keep search results, note bodies and strokes out of logs, push payloads and automatic Host syncs. Scope local data to the pairing. After revocation stop syncing, isolate earlier material and preserve recovery for unsent work. A new Dispatcher never inherits it silently. If the Dispatcher should hold only encrypted bytes, devices need to take over indexing and key recovery needs a separate design.
@@ -115,17 +155,19 @@ This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions
 
 ## How it grows
 
-### A page you can rearrange
+### Arrange the same cells
 
-Start with paragraphs, lists, tasks, headings, links, images, ink and fenced code. Select and reorder sections by handle or keyboard. Add tables, equations, diagrams, collapsible sections and an outline without hiding their source. Use the app's [inert rendering rules](../../app/AGENTS.md) for external material. Later, support scanned pages, PDF annotations and audio with time-linked text. Retain originals.
+Select and reorder cells by handle or keyboard. Start with Markdown, ink and attachments. Add tables, equations, diagrams, collapsible sections and an outline without hiding their source. Use the app's [inert rendering rules](../../app/AGENTS.md) for external material. Later, support scanned pages, PDF annotations and audio with time-linked text. Retain originals.
 
-Borrow [AFFiNE's page and edgeless interaction](https://blocksuite.io/components/editors/edgeless-data-structure). **Show on canvas** places a reference to the section. Move the card and only the canvas changes. Edit its text and the page changes. **Remove from canvas** removes the reference. **Delete section** warns about existing references. Reordering the page leaves card positions intact. Show unplaced sections in a tray. Opening Canvas for the first time can show a temporary arrangement without writing a file.
+Borrow [AFFiNE's page and edgeless interaction](https://blocksuite.io/components/editors/edgeless-data-structure). **Show on Canvas** places a cell. **Remove from Canvas** removes that placement. If it is the last place the cell appears, offer to move it to Page or explicitly delete it. **Delete cell** warns about existing references. A missing link stays visible and can offer to recover a saved snapshot. Reordering Page leaves card positions intact. Show unplaced cells in a tray. Opening Canvas for the first time can show a temporary arrangement without writing a file.
 
-A loose canvas thought starts as a text node. **Add to page** inserts it at the chosen point and turns the node into a reference in the same document revision. A canvas may also reference sections of other notes. JSON Canvas has no standard freehand stroke node. Use positioned image files with editable ink companions. Preserve unknown fields and unsupported nodes on round trips. If a section is deleted, show the missing reference and offer to recover a saved snapshot.
+JSON Canvas has no standard freehand stroke node. Export ink as a positioned image with the editable drawing in the package. Preserve unknown fields and unsupported nodes on round trips.
 
-### A calculation in context
+### Run code on Page
 
-**Insert calculation** adds a notebook cell to the page. Embed the underlying `.ipynb` in the `.cpr`. Show it in place, initially as a whole notebook and later by nbformat 4.5 cell ID. Preserve Markdown, code and raw cells, attachments, metadata and unknown output types when importing or exporting. Ordinary code fences stay inert.
+**Insert code** adds a runnable cell after the current cell. Inside a passage, offer **Split and insert here**. I can keep writing below the output, insert ink above it or place the calculation on Canvas. For a full notebook workflow, interleave prose and code on the same Page, share a kernel across its code cells and offer **Run all** in Page order. Each code cell runs once regardless of how many Canvas cards show it. Canvas-only cells are outside that order. Moving cells, switching views and opening the note never start a run. Ordinary Markdown code fences stay inert.
+
+Import a Jupyter notebook as a Page. Map each Markdown cell to a single text cell even if it contains several paragraphs. Keep code cells and their saved outputs together. Preserve nbformat 4.5 IDs where possible, raw cells, attachments, metadata and unfamiliar output types. For **Export Page as .ipynb**, walk Page order, include portable ink previews in Markdown cells and flag anything that cannot round-trip, including Canvas positions. The sample's `spacing.ipynb` holds just the calculation. A full Page export would also include the sketch, text and decision.
 
 **Run** names the Host, directory and kernel. Start with one explicitly chosen Python environment and [Jupyter messaging](https://jupyter-client.readthedocs.io/en/stable/messaging.html). The Host manages the kernel and environment locally. Send the chosen code and inputs over the existing connection through the Dispatcher. Bind results to the submitted document revision, cell ID and execution ID. Return them to the app to save in the next package. If the cell has changed, show its earlier output separately. Connect, interrupt, restart, shut down and reconnect by execution ID. Borrow the retry discipline of [remote operations](../specs/wve-85-host-protocol.md#remote-operations). Those fixed programs cannot substitute for a stateful kernel.
 
@@ -157,11 +199,11 @@ Each row is a candidate increment. Only planning is tracked here.
 | 1 | **Daily capture** | Cold launch in airplane mode. Write or type in one action, lock, reopen, force-quit after local save and recover exactly. Find yesterday's untitled sketch among 100 by date, thumbnail or caption. Export the complete note without a Host or Dispatcher. |
 | 2 | **First release completes here** with finding, linking and handoff | With every Host offline, sync through the Dispatcher alone. Lose the acknowledgement, restart the Dispatcher and retry. Find one copy on Mac and phone, link it to an existing note and follow the backlink. Exercise concurrent edits, delete versus edit, revoked pairing and catalogue recovery. |
 | 3 | Work beside a thread | Add a Note Block, bring in a selected thread excerpt, send a crop and accept one proposed change. Closing the last Block, losing a Session or declining the change preserves the files. |
-| 4 | Spatial work | Round-trip an external canvas and the sample. Reorder the page, move a card, rename a section and remove a reference. Verify section identity, page order and independent card positions survive one-file export and reimport. |
-| 5 | Executable work | Round-trip a foreign notebook, interrupt and reconnect during execution, rerun from a clean kernel and inspect the stale snapshot. Open hostile output offline and verify no script or fetch. |
+| 4 | Spatial work | Round-trip an external canvas and the sample. Move three paragraphs together, split off one, follow an existing link and undo. Reorder Page and verify identities, reading order and card positions survive one-file export and reimport. |
+| 5 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
 
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.
 
-**What the sample establishes.** On macOS, 46 synthetic PencilKit strokes were saved, reopened and rendered. The sample packages the six original example files byte for byte. The reading copy embeds the PNG and works by itself. Try changing the gap in an extracted copy of `spacing.ipynb` from 6 to 8 cm. Fresh Python kernels returned 39 and 37 cm respectively. The saved choice in the note stays at 39 cm. These checks exercise the example only. Physical Pencil feel, crash recovery, sync and interoperability with other apps still require trials.
+**What the sample establishes.** On macOS, 46 synthetic PencilKit strokes were saved, reopened and rendered. The sample carries one three-paragraph text cell and one code cell with output directly below it in both reading copies. The reading copy embeds the PNG and works by itself. Try changing the gap in an extracted copy of `spacing.ipynb` from 6 to 8 cm. Fresh Python kernels returned 39 and 37 cm respectively. The saved choice in the note stays at 39 cm. These checks exercise the example only. Physical Pencil feel, crash recovery, sync and interoperability with other apps still require trials.
 
 **What would change the recommendation?** If updating one caption in a large note is slow, keep the one-file contract and transfer changed members only. If a shared library must remain unreadable to its Dispatcher, move search to devices and revisit recovery before designing sync. Neither question needs to delay a local capture experiment.

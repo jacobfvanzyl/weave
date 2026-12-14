@@ -176,6 +176,25 @@ _Avoid_: Surface, mirror
 The person's separate display on a Host's Mac, sized for a Screen Block. Windows the person brings there return when the last view ends.
 _Avoid_: Space, physical display, Surface
 
+### Notes
+
+**Note**:
+One document the person can write in, draw on and link to, whether or not they have a Session open.
+
+**Cell**:
+A piece of a note the person can move or link to as a whole, such as a passage of text, a drawing or a calculation with its result.
+_Avoid_: Block
+
+**Text cell**:
+A passage that stays together across paragraph breaks until the person splits it.
+
+**Page**:
+The view of a note that shows its cells in reading order. The person can run a code cell here and see the result underneath it.
+_Avoid_: notebook mode
+
+**Canvas**:
+The view of a note where the person can place cells freely. Moving a cell here leaves the Page's reading order alone.
+
 ### Repositories
 
 **Repository**:
