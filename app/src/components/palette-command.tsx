@@ -2,9 +2,9 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AddSquareIcon, AlertCircleIcon, AppWindowMacIcon, ArrowDown01Icon, ArrowExpand01Icon, ArrowLeft01Icon, ArrowRight01Icon,
   ArrowUp01Icon, BotIcon, BubbleChatIcon, Cancel01Icon, CommandIcon, ComputerTerminal01Icon, Edit02Icon, FileEditIcon,
-  FolderAddIcon, GitBranchPlusIcon, GridViewIcon, Home01Icon, LayoutTwoColumnIcon, LayoutTwoRowIcon, LeftToRightListNumberIcon,
+  FolderAddIcon, GitBranchPlusIcon, GridViewIcon, Home01Icon, ImageActualSizeIcon, LayoutTwoColumnIcon, LayoutTwoRowIcon, LeftToRightListNumberIcon,
   Link01Icon, MinusSignIcon, MonitorDotIcon, PictureInPictureOnIcon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon,
-  Settings02Icon, SidebarLeftIcon, StopIcon,
+  Settings02Icon, SidebarLeftIcon, StopIcon, ZoomInIcon, ZoomOutIcon,
 } from '@hugeicons/core-free-icons';
 import { type CommandSpec, keysLabel } from '@/app/commands';
 
@@ -22,6 +22,7 @@ const icons: Record<string, Parameters<typeof HugeiconsIcon>[0]['icon']> = {
   'thread.pin': PinIcon, 'thread.unpin': PinOffIcon, 'thread.copyLink': Link01Icon,
   'home.open': Home01Icon, 'history.back': ArrowLeft01Icon, 'history.forward': ArrowRight01Icon,
   'work.waiting': AlertCircleIcon, 'sidebar.toggle': SidebarLeftIcon, 'composer.focus': Edit02Icon,
+  'view.actualSize': ImageActualSizeIcon, 'view.zoomIn': ZoomInIcon, 'view.zoomOut': ZoomOutIcon,
 };
 
 export function PaletteCommand({ command, grouped, aliases }: { command: CommandSpec; grouped: boolean; aliases: boolean }) {

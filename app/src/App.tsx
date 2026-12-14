@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 import { LinkFailure } from '@/components/external-link';
 import { AppShell } from '@/components/app-shell';
 import { usePush } from '@/mac/push';
-import { useMacShell } from '@/mac/shell';
+import { useMacMenu, useMacShell } from '@/mac/shell';
 import { TerminalCheck } from '@/mac/terminal-check';
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 function HostApp() {
   const controller = useHostController();
-  // In the app's shell, its `weave://` links, and on the Mac its menu bar and notifications (ADR 0032).
+  // The app's `weave://` links and, on the Mac, its notifications (ADR 0032).
   const links = useMacShell(controller);
   return <AppShell controller={controller} push={usePush(controller)} {...links} />;
 }
@@ -36,6 +36,7 @@ export function App() {
 }
 
 function DeviceApp({ mock }: { mock: boolean }) {
+  useMacMenu();
   // The page follows a software keyboard, where there is one (WVE-221).
   useEffect(watchSoftKeyboard, []);
   useEffect(() => {

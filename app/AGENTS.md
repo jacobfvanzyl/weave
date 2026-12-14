@@ -333,8 +333,9 @@ Zig, as the holder's build does), and a build of the page without it says a term
 to draw with. Tests of the module and the stream skip without it. The page opens a WebSocket per
 terminal at an address the core offers once (`terminal_stream`), and the core passes it through
 to the Host's stream, on this Mac's `terminals.sock` or through the Dispatcher; the page never
-reaches the Dispatcher's WebSocket itself. ⌘ keys are the app's; Option types the layout's
-characters; ⌘-click opens a link; ⌘= ⌘- ⌘0 size the text. `bun run mac:terminal-check` runs the
+reaches the Dispatcher's WebSocket itself. ⌘ keys are the app's. Option types the layout's
+characters. ⌘-click opens a link. With a terminal focused on the Mac, ⌘⌥=, ⌘⌥− and ⌘⌥0
+size terminal text independently of View zoom. `bun run mac:terminal-check` runs the
 built app (`bun run tauri build --bundles app`) on a dev Host's terminal, with the debug `weave`
 and holder built, and puts pictures of the canvas and its measurements in
 `/Volumes/External/Build/weave-mac-terminal-check`. Its window comes to the front while it runs.
@@ -343,12 +344,18 @@ directory. This checks in-place updates with generated output and skips the syst
 The original check runs `top` or `htop` and replaces the system clipboard, restoring only its
 text. Use that check only when those effects are intended.
 The module and fonts are in every build of the page that has them, the iPad's too, about 10 MB.
-A browser alone draws no terminals. The menu bar's Session, Tab, Block and Go menus are
+A browser alone draws no terminals. The menu bar's Session, Tab, Block, Go and View menus are
 the app's commands, which the page tells the core when it starts (`set_menu`), with their keys
 (`src/app/commands.ts`): ⌘D and ⌘⇧D split, ⌘W closes the Block with the keyboard, ⌘T a new tab's first Block, ⌘⇧[
-and ⌘⇧] the tabs, ⌘⌥ and an arrow the Block that way, ⌘⇧↩ zoom, ⌘N a thread with the agent used last, ⌘⇧N a terminal, ⌘K
-the palette, ⌘= ⌘- ⌘0 the text size of terminals. On the Mac only the menu bar hears those keys; on the iPad and in a browser the
-page does. Closing the window (its red button) hides it. Enabled alerts keep coming.
+and ⌘⇧] the tabs, ⌘⌥ and an arrow the Block that way, ⌘⇧↩ zooms a Block, ⌘N a thread with the agent used last, ⌘⇧N a terminal, ⌘K
+the palette. On the iPad and in a browser the page handles shortcuts and keeps ⌘=, ⌘− and ⌘0 for terminal text.
+
+On Mac, View → Zoom In (⌘= or ⌘+), Zoom Out (⌘−) and Actual Size (⌘0) scale the main webview,
+including dialogs and pairing (WVE-296). The menu handles these keys except +, which WebKit hears.
+`src/mac/zoom.ts` keeps the step on the device. The title row leaves room for the fixed native
+buttons at every scale. Window → Zoom still resizes the window. To verify the menu, keyboard,
+relaunch and rendering, run the [Mac check](scripts/thread-parity/README.md#check-weave-on-mac).
+Closing the window (its red button) hides it. Enabled alerts keep coming.
 A click reopens the corresponding item or thread.
 `weave://thread/<host>/<thread>` does the same and `weave://pair-dispatcher?…` offers a pairing,
 once the app is installed. A `weave://search?q=…` URL opens a work search only. Keep outside

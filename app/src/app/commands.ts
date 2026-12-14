@@ -1,4 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { platform } from './platform';
 
 /**
  * The app's commands (WVE-203): everything the person does to a Session's layout, and what opens
@@ -9,7 +10,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
  * A command does something only while a component handles it (`useCommand`): the Session on
  * screen handles the layout's, and so on. One nothing handles is off, and the palette leaves it out.
  */
-export type CommandGroup = 'Session' | 'Tab' | 'Block' | 'Go';
+export type CommandGroup = 'Session' | 'Tab' | 'Block' | 'Go' | 'View';
 
 export type CommandSpec = {
   id: string;
@@ -28,6 +29,15 @@ const spec = (id: string, title: string, group: CommandGroup, keys?: string, ali
   ({ id, title, group, ...(keys ? { keys } : {}), ...(alias ? { alias } : {}) });
 
 export const tabDigits = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
+
+// Only the Mac shell owns page zoom. Keep the terminal's existing keys on iPad and web.
+const menuZoom = platform().keys === 'menu';
+const terminalMod = menuZoom ? 'Mod+Alt' : 'Mod';
+const appZoom = [
+  spec('view.actualSize', 'Actual Size', 'View', 'Mod+0'),
+  spec('view.zoomIn', 'Zoom In', 'View', 'Mod+='),
+  spec('view.zoomOut', 'Zoom Out', 'View', 'Mod+-'),
+] as const;
 
 export const COMMANDS = [
   spec('thread.new', 'New Thread', 'Session', 'Mod+N'),
@@ -57,9 +67,9 @@ export const COMMANDS = [
   spec('block.minimize', 'Minimize', 'Block'),
   spec('block.toNewTab', 'Move to a New Tab', 'Block'),
   spec('block.close', 'Close', 'Block', 'Mod+W'),
-  spec('terminal.larger', 'Larger Terminal Text', 'Block', 'Mod+='),
-  spec('terminal.smaller', 'Smaller Terminal Text', 'Block', 'Mod+-'),
-  spec('terminal.actualSize', 'Actual Terminal Text Size', 'Block', 'Mod+0'),
+  spec('terminal.larger', 'Larger Terminal Text', 'Block', `${terminalMod}+=`),
+  spec('terminal.smaller', 'Smaller Terminal Text', 'Block', `${terminalMod}+-`),
+  spec('terminal.actualSize', 'Actual Terminal Text Size', 'Block', `${terminalMod}+0`),
   spec('thread.find', 'Find in Block…', 'Block', 'Mod+F'),
   spec('thread.outline', 'Thread Outline…', 'Block', 'Mod+Shift+O'),
   spec('thread.changes', 'Review Thread Changes…', 'Block'),
@@ -83,11 +93,12 @@ export const COMMANDS = [
   spec('session.next', 'Next Session', 'Go', 'Mod+Shift+Down'),
   spec('session.previous', 'Previous Session', 'Go', 'Mod+Shift+Up'),
   spec('composer.focus', 'Focus the Composer', 'Go', 'Mod+L'),
+  ...(menuZoom ? appZoom : []),
 ] as const satisfies readonly CommandSpec[];
 
 export type CommandId = (typeof COMMANDS)[number]['id'];
 
-export const COMMAND_GROUPS: readonly CommandGroup[] = ['Session', 'Tab', 'Block', 'Go'];
+export const COMMAND_GROUPS: readonly CommandGroup[] = ['Session', 'Tab', 'Block', 'Go', 'View'];
 
 /** A title match comes before a group match. Otherwise "new session" can start a thread. */
 export function findCommands(enabled: readonly CommandSpec[], words: readonly string[], onlyCommands: boolean) {
@@ -133,10 +144,9 @@ export function runCommand(id: CommandId): boolean {
 
 export const modalOpen = () => Boolean(document.querySelector('[role="dialog"], [role="alertdialog"]'));
 
-/** A global accelerator must never close or change the workspace behind a modal.
- * Menus and buttons inside a dialog can still explicitly invoke a command. */
+/** Zoom scales the dialog itself. No global accelerator may change the workspace behind it. */
 export function runShellCommand(id: CommandId): boolean {
-  if (modalOpen()) return false;
+  if (modalOpen() && !appZoom.some((command) => command.id === id)) return false;
   return runCommand(id);
 }
 

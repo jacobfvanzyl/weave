@@ -25,7 +25,14 @@ describe('the table of commands', () => {
     expect(findCommands(COMMANDS, ['session', 'new'], false)[0].id).toBe('session.new');
   });
 
-  it('has the keys of a Mac’s terminals', () => {
+  it('keeps page shortcuts for terminal text when the Mac menu is absent', () => {
+    expect(COMMANDS.some((command) => command.group === 'View')).toBe(false);
+    expect(commandForKeys('Mod+=')).toBe('terminal.larger');
+    expect(commandForKeys('Mod+-')).toBe('terminal.smaller');
+    expect(commandForKeys('Mod+0')).toBe('terminal.actualSize');
+  });
+
+  it('maps the workspace shortcuts', () => {
     expect(commandForKeys('Mod+D')).toBe('block.splitRight');
     expect(commandForKeys('Mod+Shift+D')).toBe('block.splitDown');
     expect(commandForKeys('Mod+W')).toBe('block.close');

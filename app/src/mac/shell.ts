@@ -15,6 +15,7 @@ import { pairingLink } from '@/host/storage';
 import { ownThreads } from '@/session/sessions';
 import { macNotices, type NoticeSource, threadLink } from './notices';
 import { inShell, onMac } from './routes';
+import { useAppZoom } from './zoom';
 
 /** Brings the window to the front, as a click on a notification or a link should. */
 const front = async () => {
@@ -38,7 +39,8 @@ export const menuGroups = (commands: readonly CommandSpec[] = COMMANDS) => COMMA
 }));
 
 /** The menu bar's commands: it lists the app's, and choosing one, or pressing its key, runs it in the page. */
-function useMenu() {
+export function useMacMenu() {
+  useAppZoom();
   const [fallback, setFallback] = useState(false);
   useCommandKeys(fallback);
   useEffect(() => {
@@ -160,9 +162,8 @@ function useLinks() {
   };
 }
 
-/** The shell around the app: the Mac's menu bar and notifications, and on every device in it the links that open it; nothing in a browser. A pairing link it was opened with, for the person to confirm. */
+/** The Mac's notifications and, on every device in the app's shell, the links that open it. */
 export function useMacShell(controller: AppController) {
-  useMenu();
   useNotifications(controller);
   return useLinks();
 }

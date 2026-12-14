@@ -510,6 +510,31 @@ In [an isolated calibration](../../app/scripts/thread-parity/desktop-scale.cjs) 
 
 Use the same factor and compare the real rendered dimensions on Mac. A different engine can expose page zoom differently through `devicePixelRatio`. Check a screenshot or native content scale as well as a CSS readout.
 
+#### Weave Mac check after the baseline
+
+S34 and S35 record the starting point. The [Mac check](../../app/scripts/thread-parity/README.md#check-weave-on-mac)
+exercises the WVE-296 change separately. On this Mac all 50 observations passed across four
+launches. In a 1,000-point window the first step gave WebKit 912 CSS px and 2.19089 device
+pixels per CSS px. Electron rounded the width to 913. The native scale was 1.09545 in
+both engines. In a 1,280-point window a line grew from 22.75 to 24.91 points, and the
+Settings panel from 512 to 561 points.
+
+- **View** provides Zoom In (⌘= or ⌘+), Zoom Out (⌘−) and Actual Size (⌘0). Try the keypad
+  and command palette too. Four steps down through six up give a range of about 69–173%.
+  The scale is local to the Mac. Check a second launch in a Session and one before pairing.
+  Return to Actual Size and relaunch. A new device starts at 100%.
+- **Terminal text** keeps a separate size. Use ⌘⌥=, ⌘⌥− and ⌘⌥0 while a terminal has focus.
+  In an additional isolated run, the Session fixture's terminal was wired to a real dev Host.
+  A 103 × 30 grid became 92 × 28 with one app step, then 86 × 26 at terminal size 17.
+  Both resets restored the previous grids. ⌘⇧Return restored the split and its 45 × 14 grid.
+- **Window controls** remain native. Check the sidebar button clears them throughout the range.
+  Verify a 720 × 480 window with a dialog open. Zoom may scale the dialog, while ⌘W must
+  leave the Block behind it alone. Window → Zoom still resizes the window.
+
+The additional run used a test adapter for the shell. The committed check needs no Host.
+The app has one window. Independent browser previews, popouts, Ctrl-wheel behavior,
+moving between displays and live Screen layer alignment remain outside this Mac result.
+
 ## Changes after the reference build
 
 The reference for the rows stays fixed. A second, read-only sample of [upstream main at d199c146](https://github.com/pingdotgg/t3code/tree/d199c1462746bb29d7782f05965a74395d5400a9) adds these useful checks. Do not silently grant these results to the nightly.

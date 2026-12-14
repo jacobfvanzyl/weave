@@ -19,7 +19,6 @@ use tauri::menu::Menu;
 use tauri::menu::MenuEvent;
 use tauri::menu::MenuItemBuilder;
 use tauri::menu::PredefinedMenuItem;
-use tauri::menu::Submenu;
 use tauri::menu::SubmenuBuilder;
 
 /// A menu of the page's commands.
@@ -78,15 +77,13 @@ pub fn with_groups<R: Runtime>(app: &AppHandle<R>, groups: &[Group]) -> tauri::R
         .paste()
         .select_all()
         .build()?;
-    let view = SubmenuBuilder::new(app, "View")
-        .item(&PredefinedMenuItem::fullscreen(app, None)?)
-        .build()?;
+    let mut view = SubmenuBuilder::new(app, "View");
     // No Close Window: ⌘W closes the Block with the keyboard, as the page's command says.
     let window = SubmenuBuilder::new(app, "Window")
         .item(&PredefinedMenuItem::minimize(app, None)?)
         .item(&PredefinedMenuItem::maximize(app, Some("Zoom"))?)
         .build()?;
-    let mut commands: Vec<Submenu<R>> = Vec::new();
+    let bar = Menu::with_items(app, &[&weave, &edit])?;
     for group in groups.iter().filter(|group| !group.items.is_empty()) {
         let mut menu = SubmenuBuilder::new(app, &group.title);
         for item in &group.items {
@@ -96,15 +93,18 @@ pub fn with_groups<R: Runtime>(app: &AppHandle<R>, groups: &[Group]) -> tauri::R
             }
             menu = menu.item(&entry.build(app)?);
         }
-        commands.push(menu.build()?);
+        if group.title == "View" {
+            view = menu.separator();
+        } else {
+            bar.append(&menu.build()?)?;
+        }
     }
-    let menu = Menu::with_items(app, &[&weave, &edit])?;
-    for submenu in &commands {
-        menu.append(submenu)?;
-    }
-    menu.append(&view)?;
-    menu.append(&window)?;
-    Ok(menu)
+    let view = view
+        .item(&PredefinedMenuItem::fullscreen(app, None)?)
+        .build()?;
+    bar.append(&view)?;
+    bar.append(&window)?;
+    Ok(bar)
 }
 
 /// Lists the page's commands in the menu bar, in place of those it listed before.

@@ -93,6 +93,38 @@ env -u ELECTRON_RUN_AS_NODE "$ELECTRON" --user-data-dir="$(mktemp -d "$OUT/elect
   "$PWD/scripts/thread-parity/desktop-scale.cjs" > "$OUT/desktop-scale.json"
 ```
 
+### Check Weave on Mac
+
+Run from `app/` with Xcode's command line tools, the repository's Rust toolchain and
+a logged-in Mac desktop. Use a writable output directory outside the checkout.
+
+```sh
+bun --no-install scripts/thread-parity/mac-zoom.ts --out "$OUT"
+```
+
+The [runner](mac-zoom.ts) builds Ghostty, the web client and the debug Tauri library with
+embedded assets. It links the same entry point with a [test observer](mac-zoom.m)
+in a temporary, ad hoc signed bundle. Four fixture windows appear in succession.
+AppKit receives the menu selections and key events inside that process. It needs no
+Accessibility or Screen Recording permission, installed Weave, paired device or T3 checkout.
+The four launches share a fresh bundle identifier so WebKit can restore the scale.
+The runner removes the test bundle and its WebKit store. The normal app contains no observer.
+
+Keep the resulting `mac-zoom-*/` folder. For each launch the JSON input lists the
+actions and expected steps. Each JSONL log starts with the actual menu bindings
+and continues with window points, WebKit scale, CSS and backing pixel measurements.
+Compare the `markdown-normal` and `markdown-up` PNGs, then `markdown-settings` and
+`markdown-dialog`. The pictures show the webview. The positions of the native
+window buttons come from AppKit and are checked separately.
+
+The Session fixture tests Block focus, the actual terminal canvas and text preferences.
+It has no running terminal program. For a live check, use a disposable terminal in
+a Session, run `stty size`, press ⌘= and run it again. Press ⌘⌥=, ⌘⌥0 and ⌘0, checking
+the size each time. Expect a smaller grid after each enlargement and both previous sizes
+in reverse order. Keep the same Block and window size. Also run
+`bun run mac:terminal-check -- --isolated` against a built app and matching debug
+Host and holder for snapshot, resize and live output regressions.
+
 ## Make a review
 
 ```sh

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "mac-zoom",
+  "description": "The View menu adjusts the scale of the Mac app's main webview.",
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["core:webview:allow-set-webview-zoom"]
+}

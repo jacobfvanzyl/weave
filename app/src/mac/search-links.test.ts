@@ -9,7 +9,9 @@ const shell = vi.hoisted(() => ({
   show: vi.fn(async () => {}),
   dispose: vi.fn(),
 }));
-vi.mock('./routes', () => ({ inShell: () => true, onMac: () => false }));
+vi.mock('./routes', async (original) => ({
+  ...await original<typeof import('./routes')>(), inShell: () => true, onMac: () => false,
+}));
 vi.mock('@tauri-apps/plugin-deep-link', () => ({ getCurrent: shell.current, onOpenUrl: shell.listen }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({ show: shell.show, unminimize: async () => {}, setFocus: async () => {} }),

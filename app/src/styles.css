@@ -152,11 +152,11 @@
   --unread: #89b4fa;
   --title-bar: var(--app-background);
   /* The bars atop the thread list and the thread, below the safe area: one height, so they line up. */
-  --title-bar-height: 3.125rem;
+  --title-bar-height: max(2.75rem, calc(3.125rem / var(--app-zoom, 1)));
   /* On the Mac the window's traffic lights sit over the left of that row (`src-tauri/src/lib.rs`,
-     TRAFFIC_LIGHTS), from 16px to about 74px, 9px apart: the leftmost rail starts after them, so
-     that the list's toggle, whose icon is 6px into its button, comes 9px after the last. */
-  --traffic-lights-width: 4.8125rem;
+     TRAFFIC_LIGHTS), from 16 to 76 points. Keep their space when the person zooms the page.
+     The rails stay centred on them until their 44px controls need more height. */
+  --traffic-lights-width: calc(4.8125rem / var(--app-zoom, 1));
   --status-bar: var(--app-background);
   --chart-1: #cba6f7;
   --chart-2: #b4befe;
