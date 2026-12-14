@@ -1,11 +1,11 @@
 //! `weave run`: one prompt in a headless thread, in the weave Host.
 //!
 //! The thread's permission requests are answered by its policy: the tool kinds given with
-//! `--approve` are allowed once, everything else is rejected, and elicitations are dismissed,
-//! since nobody is there to answer. The reply streams to stdout until the turn ends, or with
-//! `--json` the thread's journal events (`thread/event`) as JSON lines; with `--detach` the
-//! turn is left running in the Host, to attach to later with `weave --resume`, and the thread's
-//! id, or with `--json` the Host's answer (`thread/run`), is printed.
+//! `--approve` are allowed once. For the rest and for questions, `--otherwise wait` gives
+//! the person 30 minutes to answer even when detached. The reply streams to stdout until the
+//! turn ends, or with `--json` the thread's journal events (`thread/event`) as JSON lines.
+//! With `--detach` the Host keeps running the turn. The command prints the thread ID for
+//! `weave --resume` or, with `--json`, the Host's answer (`thread/run`).
 
 use std::process::ExitCode;
 
@@ -15,6 +15,8 @@ use clap::Args;
 use weave_acp_core::schema::ContentBlock;
 use weave_host_client::HostConnection;
 use weave_host_protocol::policy::PermissionPolicy;
+use weave_host_protocol::policy::Unapproved;
+use weave_host_protocol::policy::WAIT_FEATURE;
 use weave_host_protocol::threads::AttachThreadRequest;
 use weave_host_protocol::threads::CloseWhen;
 use weave_host_protocol::threads::DetachThreadRequest;
@@ -70,6 +72,17 @@ pub struct RunArgs {
     #[command(flatten)]
     approve: ApproveArgs,
 
+    /// Unapproved tools and questions on a new thread: reject when unattended (default),
+    /// or wait up to 30 minutes for you, even after detaching. Expiry never approves.
+    #[arg(
+        long,
+        value_name = "reject|wait",
+        hide_possible_values = true,
+        value_parser = crate::args::otherwise(false),
+        conflicts_with_all = ["resume", "continue_last"]
+    )]
+    otherwise: Option<Unapproved>,
+
     /// The mode a new thread starts in, by the agent's id or name for it, such as Claude's
     /// `default`; the agent's configured `mode` when omitted, which approves for itself what
     /// `--approve` doesn't.
@@ -116,7 +129,10 @@ pub struct RunArgs {
 
 pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
     let prompt = prompt_text(&args.prompt)?;
-    let policy = PermissionPolicy::headless(args.approve.kinds()?);
+    let policy = PermissionPolicy {
+        approve: args.approve.kinds()?,
+        otherwise: args.otherwise.unwrap_or(Unapproved::Reject),
+    };
     let mode = args.thread.mode();
     if matches!(mode, StartMode::Pick) {
         bail!("--resume needs a thread id here; choosing from a list is the TUI's");
@@ -150,11 +166,25 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
     if let Some(notice) = &launch.config.notice {
         eprintln!("weave: {notice}");
     }
+    if policy.otherwise == Unapproved::Wait && matches!(target, Target::InProcess) {
+        bail!("--otherwise wait needs a running Host that other clients can reach");
+    }
     if args.detach && matches!(target, Target::InProcess) {
         bail!("--detach needs the weave Host, which the config turns off");
     }
     let host = target.host(&launch, &args.workspace, args.agent.config_file())?;
     let (connection, events) = host.connect("weave-cli").await?;
+    if policy.otherwise == Unapproved::Wait
+        && !connection
+            .hello()
+            .features
+            .iter()
+            .any(|f| f == WAIT_FEATURE)
+    {
+        connection.shutdown().await;
+        host.finish().await;
+        bail!("update the Host to use --otherwise wait");
+    }
     let thread_id = match mode {
         StartMode::Resume(thread_id) => Some(thread_id),
         // The open thread here first, as the Host lists them.

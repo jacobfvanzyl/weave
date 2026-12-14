@@ -1252,6 +1252,7 @@ impl Connection {
                 LABELS_FEATURE.to_owned(),
                 CONTEXT_FEATURE.to_owned(),
                 weave_host_protocol::pending::WATCH_PENDING_FEATURE.to_owned(),
+                weave_host_protocol::policy::WAIT_FEATURE.to_owned(),
                 SERVICE_TOOLS_FEATURE.to_owned(),
                 WORKTREES_FEATURE.to_owned(),
                 WORKTREE_BASES_FEATURE.to_owned(),

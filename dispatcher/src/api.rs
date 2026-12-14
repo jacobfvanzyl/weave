@@ -265,6 +265,7 @@ pub(crate) fn features() -> Vec<String> {
         BOTS_READ_FEATURE.to_owned(),
         INBOX_FEATURE.to_owned(),
         PUSH_FEATURE.to_owned(),
+        weave_host_protocol::policy::WAIT_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),

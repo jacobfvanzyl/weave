@@ -26,6 +26,7 @@ use agent_client_protocol::JsonRpcNotification;
 use agent_client_protocol::JsonRpcRequest;
 use agent_client_protocol::JsonRpcResponse;
 use agent_client_protocol::v1::schema::ContentBlock;
+use agent_client_protocol::v1::schema::ToolKind;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -42,6 +43,7 @@ use crate::hello::ClientInfo;
 use crate::pending::PendingSummary;
 use crate::pending::Resolution;
 use crate::policy::PermissionPolicy;
+use crate::policy::Unapproved;
 use crate::threads::ThreadId;
 use crate::threads::TurnState;
 use crate::turns::TurnId;
@@ -1479,6 +1481,12 @@ pub struct UpdateBotRequest {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<PermissionPolicy>,
+    /// Change only the given policy fields atomically (wait_for_person). Mutually exclusive
+    /// with a full policy replacement. An empty list removes automatic approvals.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approve: Option<Vec<ToolKind>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub otherwise: Option<Unapproved>,
     #[serde(
         default,
         deserialize_with = "nullable",

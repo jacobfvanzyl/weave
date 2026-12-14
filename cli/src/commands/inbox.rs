@@ -71,8 +71,15 @@ fn describe(item: &InboxItem, host: &str, now: u64) -> String {
     };
     let status = if item.live { "" } else { " (last known)" };
     let age = ago(now, item.request.created_at);
+    let deadline = item.request.expires_at.map_or_else(String::new, |end| {
+        let zone = crate::clock::local_zone();
+        format!(
+            "  expires {}",
+            crate::clock::describe(end, zone.as_deref().unwrap_or("UTC"))
+        )
+    });
     format!(
-        "{}  {kind}  {seen}  {age} ago  {host}{status}  {}",
+        "{}  {kind}  {seen}  {age} ago{deadline}  {host}{status}  {}",
         item.id, item.request.thread_id
     )
 }

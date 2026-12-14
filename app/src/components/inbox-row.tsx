@@ -3,6 +3,7 @@ import { BubbleChatIcon, Shield01Icon } from '@hugeicons/core-free-icons';
 import { cn } from '@/lib/utils';
 import { sinceLabel } from '@/lib/since-label';
 import type { InboxRow } from '@/session/inbox';
+import { Deadline } from './request-deadline';
 
 export function RequestRow({ row, open }: { row: InboxRow; open(id: string): void }) {
   return (
@@ -35,7 +36,9 @@ export function RequestLabel({ row }: { row: InboxRow }) {
       </span>
       <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground">
         <span className={cn(row.offline && 'text-peach')}>{row.offline ? 'Offline' : seen ? 'Seen' : 'New'}</span>
-        <time className="tabular-nums" dateTime={new Date(row.at).toISOString()}>{sinceLabel(row.at)}</time>
+        {row.item.request.expiresAt != null
+          ? <Deadline at={row.item.request.expiresAt} />
+          : <time className="tabular-nums" dateTime={new Date(row.at).toISOString()}>{sinceLabel(row.at)}</time>}
       </span>
     </>
   );

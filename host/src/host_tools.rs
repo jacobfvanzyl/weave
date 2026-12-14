@@ -596,7 +596,7 @@ fn start_elsewhere(
     } else {
         None
     };
-    let policy = asked(&arguments.approve, arguments.otherwise, &me.policy);
+    let policy = asked(&arguments.approve, arguments.otherwise, &me.policy)?;
     let request = RunRequest {
         agent_id: arguments.agent_id,
         cwd,
@@ -692,7 +692,7 @@ async fn start(
             room(shared, &me.thread_id, limits.running())?;
         }
     }
-    let policy = asked(&arguments.approve, arguments.otherwise, &me.policy);
+    let policy = asked(&arguments.approve, arguments.otherwise, &me.policy)?;
     let request = RunRequest {
         agent_id: arguments.agent_id,
         cwd,
@@ -738,12 +738,15 @@ fn asked(
     approve: &Option<Vec<ToolKind>>,
     otherwise: Option<Unapproved>,
     caller: &PermissionPolicy,
-) -> PermissionPolicy {
-    PermissionPolicy {
+) -> Result<PermissionPolicy, String> {
+    if otherwise == Some(Unapproved::Wait) {
+        return Err("Only the person can opt a thread into waiting through detachment.".to_owned());
+    }
+    Ok(PermissionPolicy {
         approve: approve.clone().unwrap_or_else(|| caller.approve.clone()),
         otherwise: otherwise.unwrap_or(caller.otherwise),
     }
-    .within(caller)
+    .within(caller))
 }
 
 fn too_deep(depth: u32, allowed: u32) -> String {

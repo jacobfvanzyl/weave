@@ -144,6 +144,66 @@ fn a_prompts_id_is_its_turns_which_follow_waits_for_or_prints_once_ended() {
 }
 
 #[test]
+fn otherwise_wait_keeps_the_question_alive_after_the_command_exits() {
+    let host = TestHost::start();
+    let output = host.weave(&[
+        "run",
+        "--agent",
+        "fake",
+        "--otherwise",
+        "wait",
+        "--timeout",
+        "5s",
+        "ask",
+    ]);
+    assert_eq!(status(&output), Some(7), "{}", stderr(&output));
+    let waiting = host.weave(&["threads", "list", "--activity", "waiting", "--json"]);
+    let listed: Vec<ThreadListing> = serde_json::from_slice(&waiting.stdout).expect("waiting");
+    assert_eq!(listed.len(), 1);
+    let id = listed[0].info.session_id.to_string();
+    let resumed = host.weave(&[
+        "run",
+        "--agent",
+        "fake",
+        "--resume",
+        &id,
+        "--otherwise",
+        "wait",
+        "again",
+    ]);
+    assert_eq!(status(&resumed), Some(2));
+    let cancelled = host.weave(&["threads", "cancel", &id]);
+    assert!(cancelled.status.success(), "{}", stderr(&cancelled));
+    let detached = host.weave(&[
+        "run",
+        "--agent",
+        "fake",
+        "--detach",
+        "--json",
+        "--otherwise",
+        "wait",
+        "ask",
+    ]);
+    let run: RunResponse = serde_json::from_slice(&detached.stdout).expect("thread/run");
+    assert_eq!(
+        run.policy.expect("policy").otherwise,
+        weave_host_protocol::policy::Unapproved::Wait
+    );
+    let id = run.thread_id.to_string();
+    let follow = host.weave(&[
+        "threads",
+        "follow",
+        &id,
+        "--turn",
+        &run.turn_id.expect("turn"),
+        "--timeout",
+        "5s",
+    ]);
+    assert_eq!(status(&follow), Some(7), "{}", stderr(&follow));
+    assert!(host.weave(&["threads", "cancel", &id]).status.success());
+}
+
+#[test]
 fn prompting_and_waiting_prints_the_reply_and_exits_as_the_turn_went() {
     let host = TestHost::start();
     let id = idle_thread(&host);

@@ -617,6 +617,7 @@ expression: schema()
         "botsAvatar": "bots_avatar",
         "botsRead": "bots_read",
         "push": "push",
+        "waitForPerson": "wait_for_person",
         "inbox": "inbox",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
@@ -685,6 +686,7 @@ expression: schema()
       "agentUpdates": "agents/updates",
       "clientTools": "clientTools",
       "watchPending": "service/watchPending",
+      "waitForPerson": "wait_for_person",
       "watch": "threads/watch",
       "listFiles": "files/list",
       "rename": "thread/rename",
@@ -3844,6 +3846,11 @@ expression: schema()
           "type": "string",
           "const": "reject",
           "description": "Reject them, and dismiss elicitations: nobody is there to answer. The Host offers them\nto a person attached to the thread first, and rejects or dismisses them when nobody\nanswers in time or nobody is attached."
+        },
+        {
+          "type": "string",
+          "const": "wait",
+          "description": "Offer the request even unattended. At the deadline reject it or dismiss the question."
         }
       ],
       "description": "What happens to permission requests a policy doesn't approve."
@@ -14179,6 +14186,26 @@ expression: schema()
           "anyOf": [
             {
               "$ref": "#/$defs/PermissionPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approve": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ToolKind"
+          },
+          "description": "Change only the given policy fields atomically (wait_for_person). Mutually exclusive\nwith a full policy replacement. An empty list removes automatic approvals."
+        },
+        "otherwise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Unapproved"
             },
             {
               "type": "null"

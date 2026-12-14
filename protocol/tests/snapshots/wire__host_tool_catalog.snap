@@ -180,7 +180,7 @@ expression: round_trip(&host_catalog())
             "ask",
             "reject"
           ],
-          "description": "What happens to tool calls it doesn't approve: ask the people attached, or reject them. Yours when absent; it rejects if you do."
+          "description": "What happens to tool calls it doesn't approve: ask the person, or reject them. A new thread can ask only if yours uses ask. Otherwise it rejects, even when yours waits through detachment."
         },
         "key": {
           "type": "string",

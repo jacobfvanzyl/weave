@@ -9,6 +9,13 @@ import { useMockController } from '@/app/use-mock-controller';
 import { composerDrafts, writeComposerDraft } from '@/chat/composer-drafts';
 import { AppShell } from '@/components/app-shell';
 import { BotList } from './bot-list';
+import { policyLabel } from './bot-page';
+
+it('distinguishes all three policies with no automatic approvals', () => {
+  expect(policyLabel({ otherwise: 'wait' })).toMatch(/Waits up to 30 minutes/);
+  expect(policyLabel({})).toBe('Asks you to approve each request.');
+  expect(policyLabel({ otherwise: 'reject' })).toBe('Rejects all permission requests.');
+});
 
 function MockApp({ turnMs, change }: { turnMs?: number; change?(controller: AppController): AppController }) {
   const controller = useMockController('list', { turnMs });
@@ -274,7 +281,7 @@ describe("a Bot's page", () => {
     expect(within(page).getByText('Scout')).toBeInTheDocument();
     expect(within(page).getByText('/Users/jaco/bots/gardener')).toBeInTheDocument();
     expect(within(page).getByLabelText('New thread daily at')).toHaveValue('07:00');
-    expect(within(page).getByText(/Asks you to approve each request/)).toBeInTheDocument();
+    expect(within(page).getByText(/Approves read without asking.*Waits up to 30 minutes/)).toBeInTheDocument();
     await user.click(within(page).getByRole('tab', { name: 'Schedules' }));
     const schedules = within(page).getByRole('list', { name: 'Schedules and wake-ups' });
     expect(await within(schedules).findByText('weekly-prune')).toBeInTheDocument();

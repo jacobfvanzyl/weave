@@ -543,9 +543,10 @@ name through the Host tools (WVE-208), as any thread's does.
   one did (`createdBy`, WVE-178; `Bot`, [Its API](#its-api)). Names are unique ignoring case and
   one line; ids are `b-` and 20 hex digits. Host names aren't kept, as for Projects, nor the
   maker's name, which is read from its record while it's there and its id kept after. The
-  policy approves nothing unless told to, and asks the person about the rest (`otherwise:
-  ask`), so what it doesn't approve waits for them and the Bot shows as needing them. A change to
-  the policy or mode applies to threads started after it: an open thread keeps its own.
+  policy defaults to approving nothing and asking indefinitely (`otherwise: "ask"`).
+  Only the person can opt into `wait`, which gives each permission or question up to
+  30 minutes even unattended, or choose `reject` to refuse immediately when unattended.
+  A policy or mode change applies to future threads. An existing thread keeps its own.
 - **Who adds one.** The person, from the app's New Bot or `weave bots add`, both `bots/add`; or
   one of their Bots, with `create_bot`, when the person asks it to ([Making Bots](#making-bots)).
   Either way its Host makes its home first, so it has to be connected to the Dispatcher.
@@ -794,7 +795,10 @@ The rules:
   again is refused, the name being taken, though the Bot was made.
 - **Schedule names are unique across all schedules,** the person's and every Bot's, so a Bot's
   `add_schedule` may be refused for a name another has.
-- **The app shows a Bot's policy without changing it:** `weave bots update --approve` changes it.
+- **The app shows a Bot's policy.** Use `weave bots update <bot> --otherwise wait` to
+  give the person 30 minutes to answer each new request on future threads (WVE-281).
+  `--approve` changes automatic approvals independently. The Bot's `--pause-after` timer
+  controls the Bot's pause and never extends an individual request's deadline.
 - **Reading an earlier thread opens it in its agent,** the only way a Host gives its transcript,
   and the app closes it again once nothing needs it.
 - **The app keeps a Bot's Session right only on a device that has the Bot open:** its Thread
@@ -882,6 +886,11 @@ of them (WVE-118); `bots_home` for `bots/add` having the Bot's Host make its hom
 `createdByName`, and `schedules/list`'s `bot` (WVE-178); `bots_watch` for `bots/watch` and
 `bots/unwatch` (WVE-178); and `bots_avatar` for a Bot's `emoji` and `color`, which `bots/add` and
 `bots/update` take (WVE-223). The `inbox` feature covers `inbox/*` (WVE-278).
+`wait_for_person` (WVE-281) covers `otherwise: "wait"` and partial Bot policy updates.
+A delivery with this policy requires a Host advertising the same feature. The Host owns
+[the deadline and fallback](wve-85-host-protocol.md#waiting-through-detachment-wve-281).
+The app shows the Host's `expiresAt` in the inbox and on the request, and `weave inbox`
+prints it in local time. Neither marking it seen nor opening an alert answers it.
 One from before them says none, and the API's version stays 2; the CLI
 says such a Dispatcher is older than what it asks for, and to update it.
 
@@ -1185,8 +1194,12 @@ make a home (no `repos_init`) or it refuses, as for a directory inside another r
 saying why in its words. No Bot is added then, and for any of the first, nothing is made. Before
 `bots_home`, `home` was needed and `{bot}` the answer, and the CLI made the home itself.
 
-**`bots/update`** `{bot, name?, policy?, mode?, newThreadAt?, zone?, pauseAfter?, emoji?,
-color?}` → `{bot}`
+**`bots/update`** `{bot, name?, policy?, approve?, otherwise?, mode?, newThreadAt?, zone?,
+pauseAfter?, emoji?, color?}` → `{bot}`
+
+`policy` replaces the whole policy. With `wait_for_person` a client may instead send
+`approve`, `otherwise` or both. The Dispatcher merges these fields in one transaction,
+preserving any omitted field. Combining a replacement with individual fields is invalid.
 
 All or none, checked as `bots/add` checks them. Absent leaves a field as it is; `null` clears
 `mode`, `newThreadAt`, `emoji` and `color`. An `emoji` (feature `bots_avatar`, WVE-223) is
@@ -1326,7 +1339,7 @@ lock-screen actions to answer the request.
 | `weave hosts remove <host>` | removes one, which forgets the Dispatcher, and its Projects' locations |
 | `weave daemon status` | names the Dispatcher the Host joined and whether it's connected |
 | `weave schedules [list] [--json]` | the schedules, when each runs next and how it last went |
-| `weave schedules add <name> --cron <expr> --host <host> --agent <id> [--cwd] [--zone] [--thread \| --mode] [--approve <kinds>] [--missed latest\|skip] [--allow-overlap] -- <prompt>` | adds one; `--cwd` is this directory when omitted, `--approve` is `weave run`'s, and the prompt is read from stdin when omitted |
+| `weave schedules add <name> --cron <expr> --host <host> --agent <id> [--cwd] [--zone] [--thread \| --mode] [--approve <kinds>] [--otherwise reject\|wait] [--missed latest\|skip] [--allow-overlap] -- <prompt>` | adds one; `--cwd` is this directory when omitted, `--approve` is `weave run`'s and the prompt is read from stdin when omitted. `--otherwise wait` applies only to new threads. A fixed thread or Bot supplies its own policy |
 | `weave schedules add <name> --at <time> …`, `weave schedules add <name> --bot <bot> (--cron <expr> \| --at <time>) [--zone] [--missed latest\|skip] -- <prompt>` | `--at` in place of `--cron` adds a one-off: `2026-11-12 09:00` in `--zone`, or this computer's zone without one, which it's then given, or `2026-11-12T09:00:00+02:00`; a time that has passed is refused. `--bot` prompts a Bot in place of `--host`, `--agent`, `--cwd`, `--project`, `--thread`, `--mode`, `--approve` and `--allow-overlap`, which it can't be given with. A Dispatcher without the `bots` feature is said to be older than one-offs or Bots |
 | `weave schedules remove \| pause \| resume \| run <schedule>` | as the API's methods |
 | `weave schedules occurrences [<schedule>] [--limit] [--json]` | what they did, newest first |
@@ -1349,9 +1362,9 @@ lock-screen actions to answer the request.
 | `weave --project <p>`, `weave run --project <p>`, `weave schedules add --project <p>` | work in the Project's location on the Host in question: `--host`'s, or this computer's without it (`schedules add` always names one), a git Project's primary worktree. Never another Host's: a Project with no location there is refused, saying where it is and `weave projects add --to <p> [--host <h>] <dir>`. Refused with `--cwd`. While the Dispatcher doesn't answer, it goes by the last list |
 | `weave threads [list] --project <p> [--host <h>]` | only the threads `containing` places in that Project on that Host, the thread's Host id from its hello |
 | `weave bots [list] [--json]` | the Bots, a line each: its state, agent, Host, and thread or none yet, and "made by" the Bot that made it, if one did |
-| `weave bots add <name> --agent <id> [--host <host>] [--home <dir>] [--job <text>] [--approve <kinds>] [--mode] [--new-thread-at HH:MM] [--zone] [--pause-after <duration>] [--emoji] [--color] [--json]` | adds a Bot on this computer's Host, or `--host`'s, whose Host makes its home first ([Its home](#its-home)), here or on another computer alike, and says what that did (on stderr with `--json`). `--home` is `~/bots/<name>` when omitted; a directory there, whole or `~/…`, and on this computer's Host one relative to this directory too. `--job` is what it's for, which its first `AGENTS.md` says. `--approve` names what its threads approve without asking, as `weave run`'s does, and it asks about the rest; `--pause-after` takes `90s`, `30m`, `12h`. A Dispatcher without `bots_home` is said to need updating (WVE-178) |
+| `weave bots add <name> --agent <id> [--host <host>] [--home <dir>] [--job <text>] [--approve <kinds>] [--otherwise ask\|reject\|wait] [--mode] [--new-thread-at HH:MM] [--zone] [--pause-after <duration>] [--emoji] [--color] [--json]` | adds a Bot on this computer's Host, or `--host`'s, whose Host makes its home first ([Its home](#its-home)), here or on another computer alike, and says what that did (on stderr with `--json`). `--home` is `~/bots/<name>` when omitted; a directory there, whole or `~/…`, and on this computer's Host one relative to this directory too. `--job` is what it's for, which its first `AGENTS.md` says. `--approve` names what its threads approve without asking, as `weave run`'s does. By default it asks about the rest. `--pause-after` takes `90s`, `30m`, `12h`. A Dispatcher without `bots_home` is said to need updating (WVE-178) |
 | `weave bots show <bot> [--json]` | one, by the flags that set it: its threads, its schedules (`schedules/list` with `bot`), wake-ups said to be its own, and the Bot that made it |
-| `weave bots update <bot> [--name] [--approve <kinds> \| --no-approve] [--mode \| --no-mode] [--new-thread-at HH:MM \| --no-new-thread-at] [--zone] [--pause-after] [--emoji] [--color] [--no-avatar] [--json]` | `bots/update`, refused with nothing to change; `--color` is one of the eleven names, and `--no-avatar` clears both; it says when the thread it has open keeps the approvals and mode it started with |
+| `weave bots update <bot> [--name] [--approve <kinds> \| --no-approve] [--otherwise ask\|reject\|wait] [--mode \| --no-mode] [--new-thread-at HH:MM \| --no-new-thread-at] [--zone] [--pause-after] [--emoji] [--color] [--no-avatar] [--json]` | `bots/update`, refused with nothing to change; `--color` is one of the eleven names, and `--no-avatar` clears both; its current thread keeps its policy and mode |
 | `weave bots remove <bot> [--json]` | forgets it and its schedules, saying its threads and home stay where they are; `--json` prints `{}` |
 | `weave bots send <bot> [<prompt>…] [--key <key>] [--json]` | `bots/send`, the prompt read from stdin when omitted or `-`; it says where the prompt goes: into the thread, after the turn running there, starting the first, or waiting for a new thread or for the Bot's Host |
 | `weave bots new-thread <bot> [--json]` | `bots/newThread`, saying what happens next |

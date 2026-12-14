@@ -6,6 +6,7 @@ import { ElicitationView } from '@/chat/elicitation-view';
 import { ToolCallView } from '@/chat/tool-call-view';
 import type { InboxItem } from '@/host/protocol';
 import { findRequest, pendingId, requestKey, requestOffline, requestPlace } from '@/session/inbox';
+import { RequestDeadline } from './request-deadline';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
 import { Spinner } from './ui/spinner';
@@ -18,6 +19,7 @@ function SingleRequest({ controller, entry }: { controller: AppController; entry
   return (
     <div ref={viewport} className="mt-2 min-h-0 overflow-y-auto overscroll-contain">
       <div data-request-id={id}>
+        <RequestDeadline pendingId={id} />
         {entry.kind === 'tool' && <ToolCallView tool={entry} onPermission={controller.actions.respondToPermission} />}
         {entry.kind === 'elicitation' && <ElicitationView entry={entry} onRespond={controller.actions.respondToElicitation} />}
       </div>

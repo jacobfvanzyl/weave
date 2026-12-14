@@ -401,9 +401,8 @@ go into the parent's journal.
 A thread is needed while a client is attached to it, a turn runs in it, or a pending
 request waits in it. A blank thread stops being blank at its first prompt; until then
 it isn't listed, and it is closed rather than suspended, with its journal removed, when
-the Host stops. A headless thread is one whose permission policy answers without asking; what
-it would reject it offers first to a person attached (see
-[Pending requests](#pending-requests)).
+the Host stops. A thread is headless when its policy allows any tool automatically
+or sets `otherwise` to `reject` or `wait` (see [Pending requests](#pending-requests)).
 
 ### `ThreadState`
 
@@ -424,7 +423,7 @@ type ThreadState = {
   activity: "idle" | "running" | "waiting";   // waiting: a pending request is unanswered
   clients: number;                             // attached now, this client included
   blank: boolean;
-  policy: PermissionPolicy;                    // { approve: ToolKind[], otherwise: "ask" | "reject" }
+  policy: PermissionPolicy;                    // { approve: ToolKind[], otherwise: "ask" | "reject" | "wait" }
   modes?: SessionModeState;
   configOptions: SessionConfigOption[];
   turns: { threadId: string; startedAt: number; origin: TurnOrigin; turnId?: string }[];
@@ -1019,9 +1018,10 @@ type PendingRequest = {
 );
 ```
 
-A thread's permission policy answers the permission requests it can, and a policy that
-rejects what it doesn't approve dismisses elicitations, unless a person attached answers first
-(see [below](#a-person-attached-to-a-headless-thread-wve-147)). When a policy rejects a permission
+The thread's policy approves allowed tools immediately. For other permission requests and
+elicitations, `ask` waits for a person even when nobody is attached, `reject` offers them
+[while attended](#a-person-attached-to-a-headless-thread-wve-147), and `wait` offers them
+[through detachment](#waiting-through-detachment-wve-281). When a policy rejects a permission
 request, the thread journals a `notice` naming the tool, its kind and how `weave run` approves
 that kind, since the agent's reply may not say why it couldn't go on (WVE-166). Every other
 permission request or elicitation becomes a pending request: in `ThreadState.pending` for clients that attach
@@ -1034,7 +1034,7 @@ pending ID is unique across threads and reopenings. A summary gives the owning r
 `threadId`, `pendingId` (the ID an attached client sees), `kind` (`permission` or
 `elicitation`), `createdAt` and, for an offer with a deadline, `expiresAt` in Unix
 milliseconds. No prompt, arguments or client tool calls. The deadline is an upper bound.
-The offered request can go away earlier, including when the last client leaves.
+The request can go away earlier. Only `reject` ends an offer when the last attending client leaves.
 
 The response is a snapshot followed in order by `service/pendingChanged`
 `{request: PendingSummary, resolution?: "answered" | "cancelled" | "withdrawn"}`.
@@ -1054,12 +1054,12 @@ the agent withdraws it (`withdrawn`, from ACP `$/cancel_request`). A client deta
 doesn't resolve anything: the request waits for another client, or for one to attach. A
 client tool call is the exception on both counts: only its `target` answers it (anyone
 else gets `not_target`), and it resolves `cancelled` when its target detaches. What a
-headless thread offered is the other exception, below.
+`reject` policy offered is the other exception, below.
 
 ### A person attached to a headless thread (WVE-147)
 
-A headless thread's policy answers what it approves whether or not anyone is attached. What it
-would reject, and an elicitation it would dismiss, goes to the person instead when a client is
+With `otherwise: "reject"`, the default for `weave run` and new-thread schedules, what the
+policy would reject, and an elicitation it would dismiss, goes to the person instead when a client is
 attached to the thread as the request comes: it's a pending request like an interactive
 thread's, and the person's answer stands. Observers aren't clients, and neither is the client
 `thread/run` attached with `attach`, as `weave run` is: a script following its run, which
@@ -1084,6 +1084,26 @@ stops waiting when the turn waits on a person, so its rejections would go to nob
   whose policy rejects goes `needsYou`.
 
 The deadline is the Host's (`DaemonConfig.answer_deadline`), not a client's to set.
+
+### Waiting through detachment (WVE-281)
+
+Only the person can select `otherwise: "wait"`. For example,
+`weave run --agent claude --otherwise wait --detach "Review the changes"` starts a new
+thread on a persistent Host advertising `wait_for_person`. The [Dispatcher](wve-175-dispatcher.md)
+also accepts this policy for new threads of a Bot or schedule. An existing thread keeps its policy.
+
+Each permission request the policy would reject and each elicitation gets its own 30 minutes
+from creation. The Host makes the offer even with no clients and publishes `expiresAt` through
+`service/watchPending`. A person can open the request later and answer through `pending/answer`.
+Following the turn, observing it, seeing a push, attaching and detaching all leave the deadline
+alone. `weave run` can exit with status 7 while the offer is still live. Its `--timeout` and
+`--keep-waiting` only control the command's wait.
+
+At or after the deadline the Host applies the same denial or dismissal and records the same
+`cancelled` resolution and journal notice as for an expired attended offer. A late answer loses
+even if the Host receives it as the timer fires. Cancellation, withdrawal or losing the agent
+ends the offer. Restarting the Host cannot restore a pending decision or reuse its ID.
+Automatic approvals, explicit tool restrictions and client tool routing are unchanged.
 
 ## The Host MCP server
 
@@ -1322,10 +1342,10 @@ It isn't a subagent thread.
   reads, prompts, steers and cancels any of them (ADR 0023, which replaced ADR 0020's rule that
   it act only on the threads it started).
 - **The policy ceiling.** A delegated thread approves only tool kinds the starting thread's
-  policy approves too, and rejects what isn't approved if either policy rejects it. The Host
-  narrows a request for more, and the tool's answer says what policy the thread got. A thread
-  started without `approve` or `otherwise` gets the starting thread's policy. An open delegated
-  thread keeps its policy when prompted again, as `thread/run` keeps an open thread's.
+  policy approves too. It can ask indefinitely only when both policies say `ask`. Agents
+  cannot select `wait`, locally or on another Host. Omitting the policy inherits the starting
+  thread's approvals and its `ask` or `reject` choice, with `wait` narrowed to `reject`.
+  The tool reports the resulting policy. An existing thread keeps its own on a new prompt.
 - **Pending requests stay with people.** A thread's permission requests and elicitations are
   pending requests like any other, which its attached clients answer, or its policy. When one
   appears during a turn another thread's agent began, the Host reports it to that thread,

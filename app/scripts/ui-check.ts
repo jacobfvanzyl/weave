@@ -57,7 +57,7 @@ const flows: Record<string, Flow> = {
       if (phone) await role('tab', 'Home').click();
       const needs = role('region', 'Needs you');
       const row = (name: RegExp) => needs.getByRole('button', { name });
-      await row(/Permission 2.*New/).waitFor();
+      await row(/Permission 2.*New.*Expires/).waitFor();
       await row(/Scout.*Seen/).waitFor();
       await capture('home');
       await page.keyboard.press(mod + '+,');
@@ -73,6 +73,7 @@ const flows: Record<string, Flow> = {
       await row(/Nightly report/).click();
       const report = role('dialog', 'Question');
       await report.getByText('Which results should the report include?').waitFor();
+      await report.getByText(/^Expires /).waitFor();
       await capture('question');
       await report.getByRole('button', { name: 'Close', exact: true }).click();
       await row(/Nightly report.*Seen/).click();
@@ -367,11 +368,13 @@ const flows: Record<string, Flow> = {
   },
   bot: {
     mock: 'list',
-    async run({ role, button, capture }) {
+    async run({ page, role, button, capture }) {
       const bots = role('group', 'Bots');
       if (!await bots.isVisible()) await button(/Show Sessions|Show sidebar/).first().click();
       await bots.getByRole('button', { name: /Gardener/ }).click();
       await button(/^Gardener, .*: about this Bot/).click();
+      await page.getByText(/Waits up to 30 minutes/).scrollIntoViewIfNeeded();
+      await capture('policy');
       await role('tab', 'Schedules').click();
       await button('History for weekly-prune').click();
       const runs = role('list', 'Recent runs of weekly-prune');

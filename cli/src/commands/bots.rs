@@ -37,6 +37,7 @@ use weave_host_protocol::dispatcher::SendToBotRequest;
 use weave_host_protocol::dispatcher::UpdateBotRequest;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::Unapproved;
+use weave_host_protocol::policy::WAIT_FEATURE;
 
 use crate::args::approve_words;
 use crate::args::directory_on;
@@ -68,7 +69,7 @@ enum BotsCommand {
     Add(Box<AddArgs>),
     /// A Bot: how it's set up, its threads and its schedules.
     Show(BotArgs),
-    /// Change a Bot. A thread it has open keeps the approvals and mode it started with.
+    /// Change a Bot. Its current thread keeps its policy and mode.
     Update(Box<UpdateArgs>),
     /// Forget a Bot and its schedules. Its threads and its home stay.
     Remove(BotArgs),
@@ -122,9 +123,19 @@ struct AddArgs {
 
     /// Tool kinds its threads approve without asking you, comma-separated: read, edit, delete,
     /// move, search, execute, think, fetch, switch_mode, other; or all. It asks you about the
-    /// rest.
+    /// rest unless --otherwise says differently.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     approve: Vec<String>,
+
+    /// For other tools and questions, ask indefinitely (default), reject when unattended,
+    /// or wait up to 30 minutes for you, even after detaching. Expiry never approves.
+    #[arg(
+        long,
+        value_name = "ask|reject|wait",
+        hide_possible_values = true,
+        value_parser = crate::args::otherwise(true)
+    )]
+    otherwise: Option<Unapproved>,
 
     /// The mode its threads start in; the agent's configured one when omitted.
     #[arg(long)]
@@ -169,11 +180,21 @@ struct UpdateArgs {
 
     /// Tool kinds its threads approve without asking you, in place of those they do now,
     /// comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode,
-    /// other; or all. It asks you about the rest.
+    /// other; or all. This leaves --otherwise unchanged.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     approve: Option<Vec<String>>,
 
-    /// Approve nothing: ask you about every tool.
+    /// Change how new threads handle other tools and questions: ask indefinitely, reject
+    /// when unattended, or wait up to 30 minutes even after detaching. Keeps --approve.
+    #[arg(
+        long,
+        value_name = "ask|reject|wait",
+        hide_possible_values = true,
+        value_parser = crate::args::otherwise(true)
+    )]
+    otherwise: Option<Unapproved>,
+
+    /// Remove all automatic approvals without changing --otherwise.
     #[arg(long, conflicts_with = "approve")]
     no_approve: bool,
 
@@ -301,9 +322,12 @@ async fn add(dispatcher: &DispatcherConnection, args: AddArgs) -> anyhow::Result
     if name.is_empty() || name.chars().any(char::is_control) {
         bail!("a Bot's name is one line of text");
     }
+    if args.otherwise == Some(Unapproved::Wait) {
+        dispatcher::require(dispatcher, WAIT_FEATURE, "waiting through detachment")?;
+    }
     let policy = PermissionPolicy {
         approve: tool_kinds(&args.approve)?,
-        otherwise: Unapproved::Ask,
+        otherwise: args.otherwise.unwrap_or(Unapproved::Ask),
     };
     if let Some(zone) = &args.zone {
         clock::zone(zone)?;
@@ -395,13 +419,24 @@ fn home_here(home: &Path) -> anyhow::Result<PathBuf> {
 }
 
 async fn update(dispatcher: &DispatcherConnection, args: UpdateArgs) -> anyhow::Result<()> {
-    let policy = match (&args.approve, args.no_approve) {
-        (Some(kinds), _) => Some(PermissionPolicy {
-            approve: tool_kinds(kinds)?,
-            otherwise: Unapproved::Ask,
-        }),
-        (None, true) => Some(PermissionPolicy::ask()),
-        (None, false) => None,
+    let approve = match &args.approve {
+        Some(kinds) => Some(tool_kinds(kinds)?),
+        None => args.no_approve.then(Vec::new),
+    };
+    if args.otherwise.is_some() {
+        dispatcher::require(dispatcher, WAIT_FEATURE, "changing how a Bot waits")?;
+    }
+    // Older Dispatchers only accept a complete replacement and have no Wait policy.
+    let (policy, approve) = if dispatcher.hello().offers(WAIT_FEATURE) {
+        (None, approve)
+    } else {
+        (
+            approve.map(|approve| PermissionPolicy {
+                approve,
+                otherwise: Unapproved::Ask,
+            }),
+            None,
+        )
     };
     let mode = match (args.mode, args.no_mode) {
         (Some(mode), _) => Some(Some(mode)),
@@ -416,11 +451,14 @@ async fn update(dispatcher: &DispatcherConnection, args: UpdateArgs) -> anyhow::
     if let Some(zone) = &args.zone {
         clock::zone(zone)?;
     }
-    let starts_otherwise = policy.is_some() || mode.is_some();
+    let starts_otherwise =
+        policy.is_some() || approve.is_some() || args.otherwise.is_some() || mode.is_some();
     let request = UpdateBotRequest {
         bot: args.bot.clone(),
         name: args.name,
         policy,
+        approve,
+        otherwise: args.otherwise,
         mode,
         new_thread_at,
         zone: args.zone,
@@ -441,7 +479,7 @@ async fn update(dispatcher: &DispatcherConnection, args: UpdateArgs) -> anyhow::
         })
     {
         bail!(
-            "nothing to change: give --name, --approve, --mode, --new-thread-at, --zone or \
+            "nothing to change: give --name, --approve, --otherwise, --mode, --new-thread-at, --zone or \
              --pause-after, or --no-approve, --no-mode or --no-new-thread-at"
         );
     }
@@ -457,8 +495,7 @@ async fn update(dispatcher: &DispatcherConnection, args: UpdateArgs) -> anyhow::
     };
     if starts_otherwise && bot.thread.is_some() {
         said.push_str(
-            " Its thread keeps the approvals and mode it started with; its next thread takes \
-             these.",
+            " Its current thread keeps its policy and mode. Changes apply to new threads.",
         );
     }
     println!("{said}");
@@ -658,6 +695,12 @@ fn describe_one(bot: &Bot, schedules: &[Schedule], now: u64) -> String {
         head.push_str(&format!(" (for {})", ago(now, since)));
     }
     let approve = match (approve_words(&bot.policy.approve), bot.policy.otherwise) {
+        (words, Unapproved::Wait) => {
+            let kinds = if words.is_empty() { "nothing" } else { &words };
+            format!(
+                "{kinds}, waits up to 30 minutes for you on other tools and questions even when detached"
+            )
+        }
         (words, _) if words == "all" => words,
         (words, Unapproved::Ask) if words.is_empty() => {
             "nothing: it asks you about every tool".to_owned()

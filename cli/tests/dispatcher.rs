@@ -1087,6 +1087,8 @@ fn projects_name_directories_on_your_hosts() {
         "studio",
         "--agent",
         "fake",
+        "--otherwise",
+        "wait",
         "--project",
         "odin",
         "--",
@@ -1099,6 +1101,29 @@ fn projects_name_directories_on_your_hosts() {
         same_place(&schedules[0].run.cwd, &elsewhere.join("odin")),
         "{schedules:?}"
     );
+
+    assert_eq!(
+        schedules[0].run.policy.otherwise,
+        weave_host_protocol::policy::Unapproved::Wait
+    );
+    let invalid = world.weave(&[
+        "schedules",
+        "add",
+        "other",
+        "--cron",
+        "0 9 * * *",
+        "--host",
+        "studio",
+        "--agent",
+        "fake",
+        "--thread",
+        "existing",
+        "--otherwise",
+        "wait",
+        "--",
+        "hi",
+    ]);
+    assert_eq!(invalid.status.code(), Some(2));
 
     // Renaming, removing a location, and removing a Project.
     let renamed: Project =
@@ -1244,7 +1269,16 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
     world.start_host_elsewhere("studio");
     let weave = |args: &[&str]| world.weave_there(args);
     let bot: Bot = parsed(&weave(&[
-        "bots", "add", "odin", "--agent", "fake", "--host", "studio", "--json",
+        "bots",
+        "add",
+        "odin",
+        "--agent",
+        "fake",
+        "--host",
+        "studio",
+        "--otherwise",
+        "wait",
+        "--json",
     ]));
     let target = bot.home.join("private.txt");
     let prompt = format!("write {} private-data", target.display());
@@ -1263,13 +1297,37 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
     };
     assert_eq!(item.request.kind, QuestionKind::Permission);
     assert!(item.live && item.seen_at.is_none());
+    assert_eq!(
+        item.request.expires_at,
+        Some(item.request.created_at + 30 * 60 * 1000)
+    );
     let listed = weave(&["inbox"]);
     assert!(listed.status.success(), "{}", said(&listed));
     let line = said(&listed);
-    for part in [item.id.as_str(), "permission", "unseen", "studio"] {
+    for part in [
+        item.id.as_str(),
+        "permission",
+        "unseen",
+        "studio",
+        "expires",
+    ] {
         assert!(line.contains(part), "{line}");
     }
     assert!(!line.contains("private"), "{line}");
+
+    // A change to future threads must leave this unattended offer and its deadline alone.
+    let changed: Bot = parsed(&weave(&[
+        "bots",
+        "update",
+        "odin",
+        "--otherwise",
+        "reject",
+        "--json",
+    ]));
+    assert_eq!(
+        changed.policy.otherwise,
+        weave_host_protocol::policy::Unapproved::Reject
+    );
     let again: Vec<InboxItem> = parsed(&weave(&["inbox", "list", "--json"]));
     assert_eq!(again, [item]);
 }
@@ -1442,6 +1500,38 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     let one: Bot = parsed(&weave(&["bots", "show", "ODIN", "--json"]));
     assert_eq!(one, odin);
 
+    // The CLI changes one half of the policy without losing the other.
+    let wait: Bot = parsed(&weave(&[
+        "bots",
+        "update",
+        "odin",
+        "--otherwise",
+        "wait",
+        "--json",
+    ]));
+    assert_eq!(wait.policy.approve, odin.policy.approve);
+    assert_eq!(wait.policy.otherwise, Unapproved::Wait);
+    let kinds: Bot = parsed(&weave(&[
+        "bots",
+        "update",
+        "odin",
+        "--approve",
+        "read",
+        "--json",
+    ]));
+    assert_eq!(kinds.policy.approve, [ToolKind::Read]);
+    assert_eq!(kinds.policy.otherwise, Unapproved::Wait);
+    assert!(said(&weave(&["bots", "show", "odin"])).contains("30 minutes"));
+    let cleared: Bot = parsed(&weave(&[
+        "bots",
+        "update",
+        "odin",
+        "--no-approve",
+        "--json",
+    ]));
+    assert!(cleared.policy.approve.is_empty());
+    assert_eq!(cleared.policy.otherwise, Unapproved::Wait);
+
     // Changed, and changed back.
     let changed: Bot = parsed(&weave(&[
         "bots",
@@ -1449,6 +1539,8 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         "odin",
         "--name",
         "Odin",
+        "--otherwise",
+        "ask",
         "--no-approve",
         "--mode",
         "plan",
@@ -1640,6 +1732,14 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     for refused in [
         &["--bot", "odin", "--host", "studio", "--cron", "0 9 * * *"][..],
         &["--bot", "odin", "--approve", "read", "--cron", "0 9 * * *"],
+        &[
+            "--bot",
+            "odin",
+            "--otherwise",
+            "wait",
+            "--cron",
+            "0 9 * * *",
+        ],
         &["--bot", "odin"],
         &[
             "--bot",

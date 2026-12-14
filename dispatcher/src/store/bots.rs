@@ -7,12 +7,14 @@
 
 use std::path::PathBuf;
 
+use agent_client_protocol::v1::schema::ToolKind;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension as _;
 use rusqlite::Transaction;
 use rusqlite::params;
 use weave_host_protocol::dispatcher::BotColor;
 use weave_host_protocol::policy::PermissionPolicy;
+use weave_host_protocol::policy::Unapproved;
 
 use super::Delivery;
 use super::Store;
@@ -180,6 +182,8 @@ pub(crate) struct NewBot {
 pub(crate) struct BotChange {
     pub(crate) name: Option<String>,
     pub(crate) policy: Option<PermissionPolicy>,
+    pub(crate) approve: Option<Vec<ToolKind>>,
+    pub(crate) otherwise: Option<Unapproved>,
     pub(crate) mode: Option<Option<String>>,
     pub(crate) new_thread_at: Option<Option<String>>,
     pub(crate) zone: Option<String>,
@@ -263,7 +267,15 @@ impl Store {
             Some(name) => free_name(&transaction, name, Some(&bot.id))?,
             None => bot.name.clone(),
         };
-        let policy = change.policy.as_ref().unwrap_or(&bot.policy);
+        // Merge under the store lock so changing the wait never reverts a concurrent edit
+        // to the tool kinds (and changing the kinds never resets the wait).
+        let mut policy = change.policy.as_ref().unwrap_or(&bot.policy).clone();
+        if let Some(approve) = &change.approve {
+            policy.approve.clone_from(approve);
+        }
+        if let Some(otherwise) = change.otherwise {
+            policy.otherwise = otherwise;
+        }
         let mode = change.mode.as_ref().unwrap_or(&bot.mode);
         let new_thread_at = change.new_thread_at.as_ref().unwrap_or(&bot.new_thread_at);
         let zone = change.zone.as_ref().unwrap_or(&bot.zone);
@@ -273,7 +285,7 @@ impl Store {
         let changed = name != bot.name
             || *emoji != bot.emoji
             || color != bot.color
-            || *policy != bot.policy
+            || policy != bot.policy
             || *mode != bot.mode
             || *new_thread_at != bot.new_thread_at
             || *zone != bot.zone
@@ -290,7 +302,7 @@ impl Store {
                 params![
                     bot.id,
                     name,
-                    to_json(policy)?,
+                    to_json(&policy)?,
                     mode,
                     new_thread_at,
                     zone,

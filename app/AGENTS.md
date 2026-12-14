@@ -149,6 +149,9 @@ palette use `src/session/inbox.ts` to list individual requests where supported a
 thread summaries as the fallback. A `weave://inbox/<id>` link and a Mac request alert both
 check the exact item and its Host request again. Mark seen only for the actual visible
 card in a focused window. Never infer it from Bot read state or thread attachment.
+For WVE-281 show `expiresAt` on the inbox row and match the live Host, thread and
+pending ID for the card. The Host decides expiry. The Bot page describes the policy
+for new threads, which the person sets with `weave bots add/update --otherwise`.
 
 For WVE-280, a tap on an iOS push follows the same path. `Push.h` and `src-tauri/src/push.rs`
 keep the last tap until the page is ready. `src/mac/push.ts` asks permission only on Enable,

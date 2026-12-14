@@ -37,10 +37,14 @@ const HOUR = 3_600_000;
 /** What a permission policy does, as the person reads it. */
 export function policyLabel(policy: PermissionPolicy): string {
   const approved = policy.approve ?? [];
-  const rest = policy.otherwise === 'reject' ? 'rejects the rest' : 'asks you about the rest';
-  if (approved.length === 0) return policy.otherwise === 'reject' ? 'Rejects all permission requests.' : 'Asks you to approve each request.';
   const kinds = approved.map((kind) => kind.replace('_', ' '));
-  const listed = kinds.length === 1 ? kinds[0] : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  const listed = kinds.length <= 1 ? kinds.join('') : `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}`;
+  if (policy.otherwise === 'wait') {
+    const automatic = listed ? `Approves ${listed} without asking. ` : '';
+    return `${automatic}Waits up to 30 minutes for you, even if you disconnect. Unanswered requests are denied or dismissed.`;
+  }
+  if (!listed) return policy.otherwise === 'reject' ? 'Rejects all permission requests.' : 'Asks you to approve each request.';
+  const rest = policy.otherwise === 'reject' ? 'rejects the rest' : 'asks you about the rest';
   return `Approves ${listed} without asking, and ${rest}.`;
 }
 

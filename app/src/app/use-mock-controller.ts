@@ -253,6 +253,7 @@ const bots = (now: number): BotSummary[] => {
     bot('b-builder', 'Builder', { state: 'working', agentId: 'codex', emoji: '🔧', color: 'orange', lastMessage: 'Nightly build passed on main.', lastMessageAt: now - 30 * MINUTE, lastReadAt: now - 30 * MINUTE }),
     bot('b-reader', 'Reader', { lastMessage: 'Morning brief: three papers worth skimming.', lastMessageAt: now - 12 * MINUTE, lastReadAt: now - 60 * MINUTE }),
     bot('b-gardener', 'Gardener', {
+      policy: { otherwise: 'wait', approve: ['read'] },
       color: 'green',
       newThreadAt: '07:00',
       createdBy: 'b-scout',
@@ -715,7 +716,11 @@ const inboxFixture = (now: number): MockState => {
   });
   const request = (id: string, threadId: string, pendingId: string, age: number, hostId = MAC) => ({
     id, hostId, live: hostId === MAC,
-    request: { threadId, pendingId, kind: threadId === 'nightly' ? 'elicitation' as const : 'permission' as const, createdAt: now - age * MINUTE },
+    request: {
+      threadId, pendingId, kind: threadId === 'nightly' ? 'elicitation' as const : 'permission' as const,
+      createdAt: now - age * MINUTE,
+      expiresAt: id === 'second' || id === 'report' ? now + (30 - age) * MINUTE : undefined,
+    },
   });
   return {
     ...state, shown: [], sessionKey: undefined,

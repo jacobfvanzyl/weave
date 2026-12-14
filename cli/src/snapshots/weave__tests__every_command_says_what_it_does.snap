@@ -122,7 +122,10 @@ Options:
           Reopen the thread last used in this directory (one open in the daemon first), with the agent last used here unless --agent or `--` names one
 
       --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Everything else is rejected
+          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
+
+      --otherwise <reject|wait>
+          Unapproved tools and questions on a new thread: reject when unattended (default), or wait up to 30 minutes for you, even after detaching. Expiry never approves
 
       --mode <MODE>
           The mode a new thread starts in, by the agent's id or name for it, such as Claude's `default`; the agent's configured `mode` when omitted, which approves for itself what `--approve` doesn't
@@ -547,7 +550,7 @@ Options:
           Don't offer the agent terminals for running commands
 
       --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Everything else is rejected
+          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
 
   -h, --help
           Print help
@@ -627,7 +630,10 @@ Options:
           The mode a new thread starts in; the agent's configured one when omitted
 
       --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Everything else is rejected
+          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
+
+      --otherwise <reject|wait>
+          For each new thread, reject unapproved tools and dismiss questions when unattended (default), or wait up to 30 minutes for you. Expiry never approves
 
       --missed <MISSED>
           What to do about a time it missed, as while the Dispatcher's computer slept: run the latest once, late, within a week (the default), or skip it
@@ -1344,7 +1350,7 @@ Commands:
   list        The Bots, what each is doing, and its thread (the default)
   add         Add a Bot on one of your Hosts, which makes its home first. It has no thread until the first prompt you send it
   show        A Bot: how it's set up, its threads and its schedules
-  update      Change a Bot. A thread it has open keeps the approvals and mode it started with
+  update      Change a Bot. Its current thread keeps its policy and mode
   remove      Forget a Bot and its schedules. Its threads and its home stay
   send        Send a Bot a prompt: into its thread, or starting its first
   new-thread  Start a Bot's new thread: its thread saves what it knows to its home first
@@ -1389,7 +1395,10 @@ Options:
           What it's for, in your words, which its first AGENTS.md says
 
       --approve <KINDS>
-          Tool kinds its threads approve without asking you, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. It asks you about the rest
+          Tool kinds its threads approve without asking you, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. It asks you about the rest unless --otherwise says differently
+
+      --otherwise <ask|reject|wait>
+          For other tools and questions, ask indefinitely (default), reject when unattended, or wait up to 30 minutes for you, even after detaching. Expiry never approves
 
       --mode <MODE>
           The mode its threads start in; the agent's configured one when omitted
@@ -1432,7 +1441,7 @@ Options:
           Print help
 
 $ weave bots update --help
-Change a Bot. A thread it has open keeps the approvals and mode it started with
+Change a Bot. Its current thread keeps its policy and mode
 
 Usage: weave bots update [OPTIONS] <BOT>
 
@@ -1445,10 +1454,13 @@ Options:
           Its new name
 
       --approve <KINDS>
-          Tool kinds its threads approve without asking you, in place of those they do now, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. It asks you about the rest
+          Tool kinds its threads approve without asking you, in place of those they do now, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. This leaves --otherwise unchanged
+
+      --otherwise <ask|reject|wait>
+          Change how new threads handle other tools and questions: ask indefinitely, reject when unattended, or wait up to 30 minutes even after detaching. Keeps --approve
 
       --no-approve
-          Approve nothing: ask you about every tool
+          Remove all automatic approvals without changing --otherwise
 
       --mode <MODE>
           The mode its threads start in

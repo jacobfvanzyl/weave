@@ -1,7 +1,8 @@
 //! Answering permission requests without asking anyone, by a [`PermissionPolicy`]: as the
 //! Host does for headless threads, and `weave agents smoke` for its one turn. The Host offers
 //! what a headless thread's policy would reject to a person attached to the thread first, and
-//! the policy's answer applies when nobody answers in time (WVE-147).
+//! the policy's answer applies when nobody answers in time (WVE-147). A person can also opt
+//! selected work into waiting through detachment (WVE-281).
 
 use std::collections::HashMap;
 
@@ -15,6 +16,9 @@ use agent_client_protocol::v1::schema::ToolCallId;
 use agent_client_protocol::v1::schema::ToolKind;
 use serde::Deserialize;
 use serde::Serialize;
+
+/// Host and Dispatcher support for the person's bounded wait policy.
+pub const WAIT_FEATURE: &str = "wait_for_person";
 
 /// How a thread's permission requests are answered.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +45,8 @@ pub enum Unapproved {
     /// to a person attached to the thread first, and rejects or dismisses them when nobody
     /// answers in time or nobody is attached.
     Reject,
+    /// Offer the request even unattended. At the deadline reject it or dismiss the question.
+    Wait,
 }
 
 impl PermissionPolicy {
@@ -59,7 +65,7 @@ impl PermissionPolicy {
 
     /// Whether anything is answered without a client.
     pub fn is_headless(&self) -> bool {
-        !self.approve.is_empty() || self.otherwise == Unapproved::Reject
+        !self.approve.is_empty() || self.otherwise != Unapproved::Ask
     }
 
     /// The answer to `request` for a tool of `kind`: allowed once if the kind is approved,
@@ -82,7 +88,7 @@ impl PermissionPolicy {
         }
         match self.otherwise {
             Unapproved::Ask => None,
-            Unapproved::Reject => Some(
+            Unapproved::Reject | Unapproved::Wait => Some(
                 choose(
                     request,
                     &[
@@ -101,12 +107,12 @@ impl PermissionPolicy {
     /// Whether elicitations are dismissed, as nobody is there to answer them, unless a person
     /// attached to the thread answers first.
     pub fn dismisses_elicitations(&self) -> bool {
-        self.otherwise == Unapproved::Reject
+        self.otherwise != Unapproved::Ask
     }
 
-    /// This policy, approving nothing `ceiling` doesn't, and rejecting the rest if either
-    /// rejects it: what a delegated thread gets from the policy asked for and the policy of the
-    /// thread that starts it (ADR 0020).
+    /// A delegated thread approves only what both policies allow (ADR 0020). Only the
+    /// person may opt a thread into Wait. A delegate can't inherit it, request it or
+    /// turn a bounded wait into an unlimited Ask (WVE-281).
     pub fn within(&self, ceiling: &PermissionPolicy) -> PermissionPolicy {
         PermissionPolicy {
             approve: self
@@ -115,12 +121,9 @@ impl PermissionPolicy {
                 .filter(|kind| ceiling.approve.contains(kind))
                 .copied()
                 .collect(),
-            otherwise: if self.otherwise == Unapproved::Reject
-                || ceiling.otherwise == Unapproved::Reject
-            {
-                Unapproved::Reject
-            } else {
-                Unapproved::Ask
+            otherwise: match (self.otherwise, ceiling.otherwise) {
+                (Unapproved::Ask, Unapproved::Ask) => Unapproved::Ask,
+                _ => Unapproved::Reject,
             },
         }
     }
@@ -183,6 +186,21 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     use super::*;
+
+    #[test]
+    fn only_a_person_can_select_a_bounded_wait() {
+        let wait = PermissionPolicy {
+            otherwise: Unapproved::Wait,
+            ..Default::default()
+        };
+        assert!(wait.is_headless());
+        assert!(wait.dismisses_elicitations());
+        let reject = PermissionPolicy::headless(Vec::new());
+        for other in [&wait, &reject, &PermissionPolicy::ask()] {
+            assert_eq!(wait.within(other), reject);
+            assert_eq!(other.within(&wait), reject);
+        }
+    }
 
     #[test]
     fn a_policy_within_another_approves_and_asks_no_more_than_it() {

@@ -9,6 +9,7 @@ import { deriveTimelineRows, type TimelineRow, type WorkLogStep } from './timeli
 import { ThoughtStepView, WorkLogView } from './work-log-view';
 import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptAttachment, QueuedPrompt } from '@/app/app-controller';
+import { RequestDeadline } from '@/components/request-deadline';
 import type { CreateElicitationResponse } from '@/host/protocol';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
@@ -420,6 +421,7 @@ export function ChatPane({
                     } : {})}
                     scrollAnchor={row.kind === 'message' && isScrollAnchor(row.entry)}
                   >
+                    {requests.has(row.id) && <RequestDeadline pendingId={requests.get(row.id)?.['data-request-id']} />}
                     {renderRow(row)}
                   </MessageScrollerItem>
                 ))}

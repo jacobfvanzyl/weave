@@ -26,6 +26,8 @@ use weave_host_protocol::dispatcher::ResumeScheduleRequest;
 use weave_host_protocol::dispatcher::RunScheduleRequest;
 use weave_host_protocol::dispatcher::Schedule;
 use weave_host_protocol::policy::PermissionPolicy;
+use weave_host_protocol::policy::Unapproved;
+use weave_host_protocol::policy::WAIT_FEATURE;
 use weave_host_protocol::threads::TurnState;
 
 use crate::args::ApproveArgs;
@@ -105,7 +107,7 @@ struct AddArgs {
         long,
         value_name = "BOT",
         conflicts_with_all = [
-            "host", "agent", "cwd", "project", "thread", "mode", "approve", "allow_overlap"
+            "host", "agent", "cwd", "project", "thread", "mode", "approve", "otherwise", "allow_overlap"
         ]
     )]
     bot: Option<String>,
@@ -138,6 +140,17 @@ struct AddArgs {
 
     #[command(flatten)]
     approve: ApproveArgs,
+
+    /// For each new thread, reject unapproved tools and dismiss questions when unattended
+    /// (default), or wait up to 30 minutes for you. Expiry never approves.
+    #[arg(
+        long,
+        value_name = "reject|wait",
+        hide_possible_values = true,
+        value_parser = crate::args::otherwise(false),
+        conflicts_with = "thread"
+    )]
+    otherwise: Option<Unapproved>,
 
     /// What to do about a time it missed, as while the Dispatcher's computer slept: run the
     /// latest once, late, within a week (the default), or skip it.
@@ -291,6 +304,9 @@ async fn add_request(
     if add.bot.is_some() {
         dispatcher::require(dispatcher, BOTS_FEATURE, "Bots")?;
     }
+    if add.otherwise == Some(Unapproved::Wait) {
+        dispatcher::require(dispatcher, WAIT_FEATURE, "waiting through detachment")?;
+    }
     let (cron, at, zone) = match &add.at {
         Some(text) => {
             let at = clock::parse_time(text, add.zone.as_deref())?;
@@ -341,7 +357,10 @@ async fn add_request(
         agent_id: Some(agent),
         cwd: Some(cwd),
         prompt: vec![prompt.into()],
-        policy: Some(PermissionPolicy::headless(add.approve.kinds()?)),
+        policy: Some(PermissionPolicy {
+            approve: add.approve.kinds()?,
+            otherwise: add.otherwise.unwrap_or(Unapproved::Reject),
+        }),
         mode: add.mode,
         thread: add.thread.map(Into::into),
         missed,
@@ -396,6 +415,9 @@ fn describe(schedules: &[Schedule], now: u64) -> String {
                 (None, None) => {
                     let target = match &schedule.run.thread {
                         Some(thread) => format!("prompts thread {thread}"),
+                        None if schedule.run.policy.otherwise == Unapproved::Wait => {
+                            "starts a thread, waits up to 30 minutes for you".to_owned()
+                        }
                         None => "starts a thread".to_owned(),
                     };
                     format!(

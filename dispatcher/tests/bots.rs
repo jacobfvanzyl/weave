@@ -679,6 +679,8 @@ async fn a_bot_goes_through_its_life(cli: &DispatcherConnection, studio: &World,
             bot: "ODIN".to_owned(),
             name: Some("odin-bot".to_owned()),
             policy: Some(policy.clone()),
+            approve: None,
+            otherwise: None,
             mode: Some(Some("plan".to_owned())),
             new_thread_at: Some(None),
             zone: None,
@@ -708,6 +710,14 @@ async fn a_bot_goes_through_its_life(cli: &DispatcherConnection, studio: &World,
         )
     );
     assert!(changed.updated_at >= added.updated_at);
+    cli.send(UpdateBotRequest {
+        bot: changed.id.clone(),
+        policy: Some(PermissionPolicy::ask()),
+        otherwise: Some(Unapproved::Wait),
+        ..UpdateBotRequest::default()
+    })
+    .await
+    .expect_err("cannot combine a policy replacement with a partial change");
     let cleared = cli
         .send(UpdateBotRequest {
             bot: "odin-bot".to_owned(),

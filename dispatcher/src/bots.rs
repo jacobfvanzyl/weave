@@ -243,9 +243,14 @@ impl Shared {
             Some(Some(emoji)) => Some(Some(emoji_given(&emoji).map_err(invalid)?)),
             other => other,
         };
+        if request.policy.is_some() && (request.approve.is_some() || request.otherwise.is_some()) {
+            return Err(invalid("give either policy or its individual fields"));
+        }
         let change = BotChange {
             name: request.name,
             policy: request.policy,
+            approve: request.approve,
+            otherwise: request.otherwise,
             mode: request.mode,
             new_thread_at,
             zone: request.zone,

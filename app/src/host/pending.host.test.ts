@@ -332,4 +332,29 @@ describe.skipIf(!devHostAvailable())('pending requests in the app with a dev Hos
     await tui.request('thread/delete', { threadId });
     await waitFor(() => !listed(key), 'the thread to go');
   });
+
+  it('answers unattended work from the inbox after the last attending client leaves (WVE-281)', async () => {
+    const { threadId } = await tui.request('thread/run', {
+      agentId: 'fake', cwd: host.cwd, policy: { otherwise: 'wait' },
+      prompt: [{ type: 'text', text: `/write ${host.cwd}/bounded.txt test` }],
+    });
+    const key = threadKey(hostId, threadId);
+    const item = await waitFor(() => model().inbox?.items.find((entry) => entry.request.threadId === threadId), 'the unattended request');
+    expect(item.request.expiresAt).toBe(item.request.createdAt + 30 * 60_000);
+    await tui.request('thread/attach', { threadId });
+    await tui.request('thread/detach', { threadId });
+    expect(await store.actions.getInboxItem!(item.id)).toEqual(item);
+
+    store.actions.inspectRequest!(key);
+    try {
+      const observed = await waitFor(() => model().open?.[key]?.attached && model().open?.[key], 'the inbox observer');
+      expect(permissionTool(observed.transcript)?.permission?.requestId).toBe(item.request.pendingId);
+      await store.actions.forThread!(key).respondToPermission(item.request.pendingId, 'reject');
+      await waitFor(() => model().inbox?.items.every((entry) => entry.id !== item.id), 'the request to leave the inbox');
+      expect((await store.actions.getInboxItem!(item.id))?.resolution).toBe('answered');
+    } finally {
+      store.actions.inspectRequest!(undefined);
+      await tui.request('thread/close', { threadId });
+    }
+  });
 });

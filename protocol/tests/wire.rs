@@ -2633,6 +2633,8 @@ fn bots() {
             bot: "odin".to_owned(),
             name: Some("odin-bot".to_owned()),
             policy: Some(PermissionPolicy::headless(vec![ToolKind::Read])),
+            approve: None,
+            otherwise: None,
             mode: Some(None),
             new_thread_at: Some(Some("05:30".to_owned())),
             zone: None,

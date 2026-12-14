@@ -31,6 +31,7 @@ use weave_host_protocol::hello;
 use weave_host_protocol::host;
 use weave_host_protocol::mcp;
 use weave_host_protocol::pending;
+use weave_host_protocol::policy;
 use weave_host_protocol::queue;
 use weave_host_protocol::screens;
 use weave_host_protocol::sessions;
@@ -330,6 +331,7 @@ fn schema() -> Value {
                     "botsAvatar": dispatcher::BOTS_AVATAR_FEATURE,
                     "botsRead": dispatcher::BOTS_READ_FEATURE,
                     "push": dispatcher::PUSH_FEATURE,
+                    "waitForPerson": policy::WAIT_FEATURE,
                     "inbox": dispatcher::INBOX_FEATURE,
                     "credentials": dispatcher::CREDENTIALS_FEATURE,
                     "dotfiles": dispatcher::DOTFILES_FEATURE,
@@ -395,6 +397,7 @@ fn schema() -> Value {
                 "agentUpdates": agents::UPDATES_FEATURE,
                 "clientTools": tools::CLIENT_TOOLS_FEATURE,
                 "watchPending": pending::WATCH_PENDING_FEATURE,
+                "waitForPerson": policy::WAIT_FEATURE,
                 "watch": threads::WATCH_FEATURE,
                 "listFiles": files::LIST_FEATURE,
                 "rename": threads::RENAME_FEATURE,

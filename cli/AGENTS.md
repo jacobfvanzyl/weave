@@ -123,11 +123,12 @@ at all for the Dispatcher's `~/bots/<name>`; `--job` goes in the home's first `A
 Bot, on stderr with `--json`. The Host refuses a home inside another repository, and leaves what
 was there as it was. `list` and `show` say which Bot made one that a Bot made (`made_by`), and
 `show` asks `schedules/list` for the Bot's alone, filtering again for a Dispatcher that ignores
-`bot`. Its policy asks about what `--approve` leaves out (`Unapproved::Ask`), the kinds read by
-`args::tool_kinds` and said back by `args::approve_words` in `show`. `send` reads its prompt
+`bot`. Its policy defaults to `Unapproved::Ask` for what `--approve` leaves out.
+`bots add/update --otherwise ask|reject|wait` sets that choice for future threads. On a
+Dispatcher with `wait_for_person` a change to either field keeps the other (WVE-281). `send` reads its prompt
 before it asks the Dispatcher, and says where the prompt went (`sent_to`).
 `weave schedules add --bot` names a Bot in place of `--host`, `--agent`, `--cwd`, `--project`,
-`--thread`, `--mode`, `--approve` and `--allow-overlap`, which clap refuses beside it, and `--at`
+`--thread`, `--mode`, `--approve`, `--otherwise` and `--allow-overlap`, which clap refuses beside it, and `--at`
 a one-off in place of `--cron` (an `ArgGroup` wants one), read by `clock::parse_time` in
 `--zone` or this computer's zone, which it sends as the schedule's; both need `bots` too.
 `tests/dispatcher.rs` runs both against a Dispatcher in the test, with a Bot here and one on
@@ -224,8 +225,9 @@ adopts.
 Commands share their argument groups (`cli/src/args.rs`): `AgentArgs` (which agent, its
 config and trace) everywhere an agent is involved, `WorkspaceArgs` where a thread is,
 `ThreadArgs` (`--resume`, `--continue`) where one is reopened, and `ApproveArgs`
-(`--approve <kinds>|all`, the rest rejected, through `acp-core`'s `PermissionPolicy`) where a
-turn runs headless. `weave run --mode` starts its new thread in a mode other than the agent's
+(`--approve <kinds>|all`) where a turn runs headless. For new threads `run` and `schedules add`
+default to `--otherwise reject`. `--otherwise wait` lets the Host hold each remaining request
+for up to 30 minutes through detachment (WVE-281), independently of the CLI's own wait. `weave run --mode` starts its new thread in a mode other than the agent's
 configured one, which otherwise applies and may approve for itself what `--approve` doesn't
 (ADR 0026); the Host's notices, such as a tool the policy rejected and the `--approve` for it,
 go to stderr as they come. Prompts are positional, before the `--` agent command.

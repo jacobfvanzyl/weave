@@ -323,8 +323,8 @@ pub fn host_catalog() -> Vec<Tool> {
                         "type": "string",
                         "enum": ["ask", "reject"],
                         "description": "What happens to tool calls it doesn't approve: ask the \
-                            people attached, or reject them. Yours when absent; it rejects if \
-                            you do."
+                            person, or reject them. A new thread can ask only if yours uses ask. \
+                            Otherwise it rejects, even when yours waits through detachment."
                     },
                     "key": key
                 },

@@ -333,7 +333,7 @@ export type ToolKind =
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
  * via the `definition` "Unapproved".
  */
-export type Unapproved = "ask" | "reject";
+export type Unapproved = "ask" | "reject" | "wait";
 /**
  * A session configuration option selector and its current state.
  *
@@ -3577,7 +3577,7 @@ export interface PermissionPolicy {
   /**
    * What happens to the rest.
    */
-  otherwise?: "ask" | "reject";
+  otherwise?: "ask" | "reject" | "wait";
 }
 /**
  * An open thread as a client attached to it sees it; notifications keep it up to date.
@@ -5327,7 +5327,7 @@ export interface PermissionPolicy1 {
   /**
    * What happens to the rest.
    */
-  otherwise?: "ask" | "reject";
+  otherwise?: "ask" | "reject" | "wait";
 }
 /**
  * A thread on another of the person's Hosts (feature `otherHosts`), as a service names it.
@@ -8243,7 +8243,7 @@ export interface PermissionPolicy2 {
   /**
    * What happens to the rest.
    */
-  otherwise?: "ask" | "reject";
+  otherwise?: "ask" | "reject" | "wait";
 }
 /**
  * `service/hostCall` (feature `otherHosts`), to the service that said it reaches the person's
@@ -9355,7 +9355,7 @@ export interface PermissionPolicy3 {
   /**
    * What happens to the rest.
    */
-  otherwise?: "ask" | "reject";
+  otherwise?: "ask" | "reject" | "wait";
 }
 /**
  * One of a Bot's threads.
@@ -9474,6 +9474,12 @@ export interface UpdateBotRequest {
   bot: string;
   name?: string | null;
   policy?: PermissionPolicy | null;
+  /**
+   * Change only the given policy fields atomically (wait_for_person). Mutually exclusive
+   * with a full policy replacement. An empty list removes automatic approvals.
+   */
+  approve?: ToolKind[] | null;
+  otherwise?: Unapproved | null;
   mode?: string | null;
   newThreadAt?: string | null;
   zone?: string | null;
@@ -10625,6 +10631,7 @@ export const HOST_PROTOCOL = {
       "botsAvatar": "bots_avatar",
       "botsRead": "bots_read",
       "push": "push",
+      "waitForPerson": "wait_for_person",
       "inbox": "inbox",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
@@ -10693,6 +10700,7 @@ export const HOST_PROTOCOL = {
     "agentUpdates": "agents/updates",
     "clientTools": "clientTools",
     "watchPending": "service/watchPending",
+    "waitForPerson": "wait_for_person",
     "watch": "threads/watch",
     "listFiles": "files/list",
     "rename": "thread/rename",

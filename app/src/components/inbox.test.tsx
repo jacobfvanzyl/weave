@@ -42,7 +42,10 @@ it('keeps a cold tap through startup and reconnect, checking only its item', asy
   expect(screen.queryByRole('group', { name: 'Permission request' })).toBeNull();
   rerender(<App />);
   await waitFor(() => expect(document.activeElement?.getAttribute('data-request-id')).toBe('focus-permission'));
-  expect(screen.getAllByRole('group', { name: 'Permission request' })).toHaveLength(2);
+  const cards = screen.getAllByRole('group', { name: 'Permission request' });
+  expect(cards).toHaveLength(2);
+  expect(within(cards[0]).queryByText(/^Expires /)).toBeNull();
+  expect(within(cards[1]).getByText(/^Expires /)).toHaveAttribute('datetime');
 });
 
 it('displays the exact Bot request, without substituting its successor for a stale link', async () => {
@@ -69,8 +72,10 @@ it('limits an unplaced occurrence to its card and removes the form after an answ
   const { rerender } = render(<App />);
   const home = screen.getByRole('region', { name: 'Needs you' });
   const report = within(home).getByRole('button', { name: /Nightly report/ });
+  const deadline = within(report).getByText(/^Expires /).getAttribute('datetime');
   fireEvent.click(report);
   const view = await screen.findByRole('dialog', { name: 'Question' });
+  expect(within(view).getByText(/^Expires /)).toHaveAttribute('datetime', deadline);
   expect(within(view).getByRole('button', { name: 'Submit' })).toBeInTheDocument();
   expect(within(view).queryByRole('textbox')).toBeNull();
   rerender(<App resolved="report" />);

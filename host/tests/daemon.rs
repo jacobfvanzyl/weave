@@ -1567,6 +1567,211 @@ async fn what_a_headless_thread_offered_gets_its_policys_answer_when_the_last_cl
     );
 }
 
+fn waiting_run(world: &World, path: &Path) -> RunRequest {
+    let mut run = run_request(world, path, vec![ToolKind::Read]);
+    run.policy.otherwise = Unapproved::Wait;
+    run
+}
+
+async fn wait_for_question(daemon: &Daemon, id: &ThreadId) {
+    wait_for(|| {
+        daemon.status().threads.iter().any(|thread| {
+            &thread.info.session_id == id
+                && thread.headless
+                && thread.activity == Some(Activity::Waiting)
+        })
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn bounded_wait_survives_an_observer_and_detachment_until_a_late_answer() {
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let path = world.cwd().join("offered.txt");
+    let id = daemon.run(waiting_run(&world, &path)).await.expect("run");
+    wait_for_question(&daemon, &id).await;
+
+    let mut follower = world.client(&daemon).await;
+    let observed = follower
+        .connection
+        .send(AttachThreadRequest {
+            thread_id: id.clone(),
+            after: None,
+            agent_id: None,
+            cwd: None,
+            trace: false,
+            observe: true,
+        })
+        .await
+        .expect("observe");
+    let asked = &observed.state.pending[0];
+    let mut first = world.client(&daemon).await;
+    assert_eq!(
+        first.attach(&id).await.state.pending,
+        observed.state.pending
+    );
+    first
+        .connection
+        .send(DetachThreadRequest {
+            thread_id: id.clone(),
+            close: CloseWhen::Never,
+        })
+        .await
+        .expect("leave");
+    assert!(!path.exists());
+    let mut late = world.client(&daemon).await;
+    assert_eq!(late.attach(&id).await.state.pending, observed.state.pending);
+    late.allow(&id, asked, "allow")
+        .await
+        .expect("still waiting");
+    follower.until_turn_ends(&mut Seen::default(), None).await;
+    assert!(path.exists());
+    assert!(
+        late.allow(&id, asked, "allow")
+            .await
+            .is_err_and(|e| errors::is(&e, errors::ALREADY_RESOLVED))
+    );
+
+    // An automatic approval needs no person, even when there is no client.
+    let mut approved = waiting_run(&world, &world.cwd().join("approved"));
+    approved.policy.approve.push(ToolKind::Edit);
+    daemon.run(approved).await.expect("run approved");
+    wait_for(|| world.cwd().join("approved").exists()).await;
+}
+
+#[tokio::test]
+async fn bounded_wait_denies_or_dismisses_at_the_deadline_even_unattended() {
+    let world = World::new();
+    let daemon = world.daemon_answering_within(Duration::from_millis(500));
+    let path = world.cwd().join("expired.txt");
+    let id = daemon.run(waiting_run(&world, &path)).await.expect("run");
+    wait_for_question(&daemon, &id).await;
+    let mut observer = world.client(&daemon).await;
+    let attached = observer
+        .connection
+        .send(AttachThreadRequest {
+            thread_id: id.clone(),
+            after: None,
+            agent_id: None,
+            cwd: None,
+            trace: false,
+            observe: true,
+        })
+        .await
+        .expect("observe");
+    let mut seen = Seen::default();
+    observer.until_turn_ends(&mut seen, None).await;
+    assert_eq!(
+        seen.notices,
+        [expired_write(&path, "after 500 milliseconds")]
+    );
+    let mut late = world.client(&daemon).await;
+    assert!(late.attach(&id).await.state.pending.is_empty());
+    assert!(
+        late.allow(&id, &attached.state.pending[0], "allow")
+            .await
+            .is_err_and(|e| errors::is(&e, errors::ALREADY_RESOLVED))
+    );
+    assert!(!path.exists());
+    let mut question = waiting_run(&world, &path);
+    question.prompt = vec![ContentBlock::from("ask")];
+    let question_id = daemon.run(question).await.expect("ask");
+    wait_for_question(&daemon, &question_id).await;
+    let mut person = world.client(&daemon).await;
+    let offered = person.attach(&question_id).await;
+    assert!(matches!(
+        offered.state.pending[0].request,
+        PendingKind::Elicitation { .. }
+    ));
+    person.connection.shutdown().await;
+    wait_for(|| {
+        daemon
+            .status()
+            .threads
+            .iter()
+            .any(|t| t.info.session_id == question_id && t.activity == Some(Activity::Idle))
+    })
+    .await;
+    let mut history = world.client(&daemon).await;
+    assert!(history.attach(&question_id).await.state.pending.is_empty());
+    let mut seen = Seen::default();
+    history.until_turn_ends(&mut seen, None).await;
+    assert!(seen.agent.contains("You dismissed the question."));
+    assert!(
+        seen.notices
+            .iter()
+            .any(|s| s.contains("expired unanswered after 500 milliseconds"))
+    );
+}
+
+#[tokio::test]
+async fn a_withdrawn_offer_cannot_be_answered_during_the_bounded_wait() {
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut run = waiting_run(&world, &world.cwd().join("unused"));
+    run.prompt = vec![ContentBlock::from("withdraw")];
+    let id = daemon.run(run).await.expect("run");
+    wait_for_question(&daemon, &id).await;
+    let mut client = world.client(&daemon).await;
+    let offered = client.attach(&id).await.state.pending.remove(0);
+    let mut seen = Seen::default();
+    client.until_turn_ends(&mut seen, None).await;
+    assert!(seen.agent.contains("I withdrew that permission request."));
+    assert!(seen.notices.is_empty());
+    assert!(
+        client
+            .allow(&id, &offered, "allow")
+            .await
+            .is_err_and(|e| errors::is(&e, errors::ALREADY_RESOLVED))
+    );
+}
+
+#[tokio::test]
+async fn bounded_wait_never_revives_a_decision_after_cancellation_or_restart() {
+    let world = World::new();
+    let path = world.cwd().join("stale.txt");
+    let (id, old) = {
+        let daemon = world.daemon(true, Duration::from_secs(60));
+        let id = daemon.run(waiting_run(&world, &path)).await.expect("run");
+        wait_for_question(&daemon, &id).await;
+        let mut client = world.client(&daemon).await;
+        let first = client.attach(&id).await.state.pending.remove(0);
+        client
+            .connection
+            .send(CancelTurnRequest {
+                thread_id: id.clone(),
+            })
+            .await
+            .expect("cancel");
+        client.until_turn_ends(&mut Seen::default(), None).await;
+        client
+            .prompt(&id, &format!("write {} again", path.display()))
+            .await;
+        let (_, second) = client.asked(&mut Seen::default()).await;
+        assert_ne!(first.id, second.id);
+        assert!(
+            client
+                .allow(&id, &first, "allow")
+                .await
+                .is_err_and(|e| errors::is(&e, errors::ALREADY_RESOLVED))
+        );
+        daemon.shutdown().await;
+        (id, second)
+    };
+    let restarted = world.daemon(true, Duration::from_secs(60));
+    let mut late = world.client(&restarted).await;
+    let state = late.attach(&id).await.state;
+    assert_eq!(state.policy.otherwise, Unapproved::Wait);
+    assert!(state.pending.iter().all(|p| p.id != old.id));
+    assert!(
+        late.allow(&id, &old, "allow")
+            .await
+            .is_err_and(|e| errors::is(&e, errors::ALREADY_RESOLVED))
+    );
+    assert!(!path.exists());
+}
+
 #[tokio::test]
 async fn a_restarted_host_takes_threads_up_from_their_journals() {
     let world = World::new();
@@ -5594,6 +5799,44 @@ async fn a_delegated_thread_approves_no_more_than_the_thread_that_started_it() {
     let attached = world.client(&daemon).await.attach(&delegated).await;
     assert_eq!(attached.state.policy, narrowed);
     assert_eq!(attached.state.started_by.as_ref(), Some(&caller));
+}
+
+#[tokio::test]
+async fn a_delegating_agent_cannot_select_or_pass_on_a_bounded_wait() {
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let caller = client
+        .connection
+        .send(CreateThreadRequest {
+            policy: Some(PermissionPolicy {
+                approve: vec![ToolKind::Read],
+                otherwise: Unapproved::Wait,
+            }),
+            ..TestClient::create_request(&world, "fake")
+        })
+        .await
+        .expect("create")
+        .thread_id;
+    let denied = client
+        .call_tool(
+            &caller,
+            "start_thread",
+            r#"{"agentId":"other","prompt":"hello","otherwise":"wait"}"#,
+        )
+        .await;
+    assert!(denied.agent.contains("Only the person"), "{denied:?}");
+    let said = client
+        .call_tool(
+            &caller,
+            "start_thread",
+            r#"{"agentId":"other","prompt":"hello"}"#,
+        )
+        .await;
+    assert_eq!(
+        tool_answer(&said.agent, "start_thread")["policy"],
+        serde_json::to_value(PermissionPolicy::headless(vec![ToolKind::Read])).expect("policy")
+    );
 }
 
 #[tokio::test]

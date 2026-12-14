@@ -959,6 +959,13 @@ impl Shared {
                         "a schedule names a Bot, or a Host with agentId, cwd and policy",
                     ));
                 };
+                if request.thread.is_some()
+                    && policy.otherwise == weave_host_protocol::policy::Unapproved::Wait
+                {
+                    return Err(invalid(
+                        "choose waiting on a schedule that starts a new thread",
+                    ));
+                }
                 let host = self.resolve_host(&host)?;
                 let run = ScheduledRun {
                     agent_id,

@@ -96,7 +96,11 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
   SSH alias as written heals as Hosts are updated, in any order, and two that disagree don't take
   turns.
 - `bots.rs`, `store/bots.rs` (WVE-118, ADR 0028 as WVE-118 and WVE-178 settled it): the
-  person's Bots, behind the `bots` feature. A Bot names one Host, a foreign key, so
+  person's Bots, behind the `bots` feature. `wait_for_person` (WVE-281) lets the person
+  select a bounded `wait` for new Bot and schedule threads. `bots/update` accepts either
+  a full policy or individual `approve` and `otherwise` fields merged in the transaction.
+  `link::send` checks support before dispatch. The Host owns expiry.
+  A Bot names one Host, a foreign key, so
   `remove_host` takes it, and a home there. `add_bot` (WVE-178, feature `bots_home`) checks the
   name (`Store::free_bot_name`) and the rest of the request first, then has the Host's link ask
   `repos/init` (`make_home`, with `bots/home.rs`: `default_home`, `~/bots/<name>`, and

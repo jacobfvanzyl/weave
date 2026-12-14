@@ -9,12 +9,15 @@ use std::path::PathBuf;
 use anyhow::Context;
 use anyhow::bail;
 use clap::Args;
+use clap::builder::PossibleValuesParser;
+use clap::builder::TypedValueParser;
 use serde::Deserialize;
 use serde::Serialize;
 use weave_acp_core::AgentSpec;
 use weave_acp_core::ClientOptions;
 use weave_acp_core::schema::ToolKind;
 use weave_host::Withheld;
+use weave_host_protocol::policy::Unapproved;
 
 use crate::config::Config;
 use crate::start::StartMode;
@@ -122,11 +125,25 @@ impl ThreadArgs {
     }
 }
 
-/// What a headless turn may do without asking: nobody is there to.
+/// Bots can also ask indefinitely. Runs and schedules have a bounded wait only.
+pub(crate) fn otherwise(for_bot: bool) -> impl TypedValueParser<Value = Unapproved> {
+    let modes = if for_bot {
+        vec!["ask", "reject", "wait"]
+    } else {
+        vec!["reject", "wait"]
+    };
+    PossibleValuesParser::new(modes).map(|value| match value.as_str() {
+        "ask" => Unapproved::Ask,
+        "wait" => Unapproved::Wait,
+        _ => Unapproved::Reject,
+    })
+}
+
+/// What a headless turn may do without asking.
 #[derive(Args)]
 pub struct ApproveArgs {
     /// Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute,
-    /// think, fetch, switch_mode, other; or all. Everything else is rejected.
+    /// think, fetch, switch_mode, other; or all. Other kinds are rejected by default.
     #[arg(long, value_delimiter = ',', value_name = "KINDS")]
     approve: Vec<String>,
 }

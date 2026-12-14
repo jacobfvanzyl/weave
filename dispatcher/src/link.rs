@@ -604,6 +604,16 @@ async fn send_pending(
 pub(crate) async fn send(connection: &HostHandle, work: &Work) -> Result<serde_json::Value, Error> {
     let answer = match work {
         Work::Run(request) | Work::Prompt(request) => {
+            if request.policy.otherwise == weave_host_protocol::policy::Unapproved::Wait
+                && !connection
+                    .hello()
+                    .features
+                    .iter()
+                    .any(|f| f == weave_host_protocol::policy::WAIT_FEATURE)
+            {
+                return Err(Error::invalid_params()
+                    .data("Update this Host to let requests wait through detachment."));
+            }
             serde_json::to_value(connection.send(request.clone()).await?)
         }
         Work::Queue(request) => serde_json::to_value(connection.send(request.clone()).await?),

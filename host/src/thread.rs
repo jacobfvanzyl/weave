@@ -77,6 +77,7 @@ use weave_host_protocol::pending::QuestionKind;
 use weave_host_protocol::pending::Resolution;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::ToolKinds;
+use weave_host_protocol::policy::Unapproved;
 use weave_host_protocol::queue::AddQueuedResponse;
 use weave_host_protocol::queue::QueuePause;
 use weave_host_protocol::queue::QueuedPrompt;
@@ -749,13 +750,13 @@ struct Pending {
     thread_id: Option<ThreadId>,
     created_ms: u64,
     request: PendingRequest,
-    /// Offered to the people attached to a headless thread in place of its policy's answer.
+    /// The deadline and fallback for an offer to a person.
     offered: Option<Offered>,
 }
 
 /// A request a headless thread's policy would have rejected, or an elicitation it would have
-/// dismissed, offered instead to the people attached when it came (WVE-147). The policy's own
-/// answer applies when nobody has answered by `deadline`, or once nobody is attached.
+/// dismissed. Reject offers it while attended (WVE-147). Wait offers it through detachment
+/// (WVE-281). Both keep the original policy answer and the same fixed deadline.
 struct Offered {
     /// When the answer deadline, counted from the offer, passes.
     deadline: Instant,
@@ -990,14 +991,15 @@ impl Actor {
                     self.stop(Ending::Closed("idle".to_owned()));
                 }
                 () = sleep_until(expires), if expires.is_some() => {
-                    let now = Instant::now();
-                    let after = Expiry::Deadline(self.shared.config.answer_deadline);
-                    self.expire(|offered| offered.deadline <= now, after);
+                    self.expire_due();
                 }
             }
-            // However the last client went (detaching, closing, its connection failing), nobody
-            // is left to answer what was offered to it.
-            if self.stopping.is_none() && !self.attended() {
+            // Only Reject shortens the offer when the last attending client goes away,
+            // whether it detached, closed or lost its connection.
+            if self.stopping.is_none()
+                && self.policy.otherwise == Unapproved::Reject
+                && !self.attended()
+            {
                 self.expire(|_| true, Expiry::Unattended);
             }
             if self.stopping.is_none()
@@ -1040,6 +1042,11 @@ impl Actor {
     /// a client attached other than a run following itself. Observers aren't clients.
     fn attended(&self) -> bool {
         self.clients.values().any(|link| !link.run)
+    }
+
+    /// Wait keeps the same offer alive even when the last person leaves.
+    fn can_offer(&self) -> bool {
+        self.policy.otherwise == Unapproved::Wait || self.attended()
     }
 
     fn command(&mut self, command: Command) {
@@ -1755,9 +1762,9 @@ impl Actor {
             AgentEvent::PermissionRequested(request) => {
                 let kind = self.tool_kinds.of(&request.request);
                 match self.policy.answer(&request.request, kind) {
-                    // What the policy would reject goes to a person attached now, if there is
-                    // one, and the rejection waits for nobody answering (WVE-147).
-                    Some(response) if refuses(&request.request, &response) && self.attended() => {
+                    // Keep the policy's rejection until the offer expires. Wait can make
+                    // the offer before anyone attaches (WVE-147, WVE-281).
+                    Some(response) if refuses(&request.request, &response) && self.can_offer() => {
                         tracing::info!(
                             thread = %self.root,
                             tool = %request.request.tool_call.tool_call_id,
@@ -1788,7 +1795,7 @@ impl Actor {
             }
             AgentEvent::ElicitationRequested(request) => {
                 let dismisses = self.policy.dismisses_elicitations();
-                if dismisses && !self.attended() {
+                if dismisses && !self.can_offer() {
                     let _ = request.cancel();
                 } else {
                     // One the policy would dismiss is offered as one it would reject is.
@@ -1866,6 +1873,12 @@ impl Actor {
             deadline: Instant::now() + self.shared.config.answer_deadline,
             rejection,
         }
+    }
+
+    fn expire_due(&mut self) {
+        let now = Instant::now();
+        let after = Expiry::Deadline(self.shared.config.answer_deadline);
+        self.expire(|offered| offered.deadline <= now, after);
     }
 
     /// The offered requests `which` picks get their policy's answer after all, having
@@ -1977,6 +1990,13 @@ impl Actor {
             .iter()
             .position(|pending| pending.id == pending_id)
             .ok_or_else(errors::already_resolved)?;
+        // The timer and the client's answer can both be ready in the same select.
+        if let Some(offer) = &self.pending[index].offered
+            && offer.deadline <= Instant::now()
+        {
+            self.expire_due();
+            return Err(errors::already_resolved());
+        }
         let matches = matches!(
             (&self.pending[index].request, &answer),
             (PendingRequest::Permission(_), Answer::Permission(_))
