@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import type { AppController } from '@/app/app-controller';
+import { NotificationSettings } from './notification-settings';
 import { type Appearance, type Theme, appearance, saveAppearance, themes } from '@/app/appearance';
 import { COMMANDS, COMMAND_GROUPS, keysLabel } from '@/app/commands';
 import type { QuickMenuPreference } from '@/app/use-quick-menu';
@@ -21,7 +23,7 @@ const settings = [
 
 function RequestAlerts({ push }: { push: PushPreference }) {
   const hints = {
-    available: 'Get an alert if a request is still unseen after 30 seconds. Request details stay in Weave.',
+    available: 'Enable alerts on this device. Request details stay in Weave.',
     registered: 'Notifications allowed. Change this in Settings → Notifications → Weave.',
     denied: 'To get alerts, allow notifications in Settings → Notifications → Weave.',
     failed: 'Weave couldn’t register for notifications. Check your connection and try again.',
@@ -39,7 +41,7 @@ function RequestAlerts({ push }: { push: PushPreference }) {
   );
 }
 
-function Preferences({ quickMenu, push }: { quickMenu?: QuickMenuPreference; push?: PushPreference }) {
+function Preferences({ quickMenu }: { quickMenu?: QuickMenuPreference }) {
   const [current, setCurrent] = useState(appearance);
   const change = (update: Partial<Appearance>) => {
     const next = { ...current, ...update };
@@ -75,7 +77,6 @@ function Preferences({ quickMenu, push }: { quickMenu?: QuickMenuPreference; pus
             <Checkbox checked={current[key]} onCheckedChange={(checked) => change({ [key]: checked })} />
           </Label>
         ))}
-        {push && <RequestAlerts push={push} />}
         {quickMenu && (
           <Label className='flex cursor-pointer items-center justify-between gap-4 py-3 font-normal'>
             <span className='flex flex-col gap-1'>
@@ -158,7 +159,8 @@ function Shortcuts() {
   );
 }
 
-export function SettingsDialog({ open, onOpenChange, quickMenu, push }: {
+export function SettingsDialog({ open, onOpenChange, quickMenu, push, controller }: {
+  controller?: AppController;
   push?: PushPreference;
   open: boolean;
   onOpenChange(open: boolean): void;
@@ -169,15 +171,20 @@ export function SettingsDialog({ open, onOpenChange, quickMenu, push }: {
       <DialogContent className='flex max-h-[min(37rem,calc(var(--app-height)-2rem))] flex-col gap-4 overflow-hidden rounded-2xl p-5 sm:max-w-lg'>
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>These preferences apply to this device.</DialogDescription>
+          <DialogDescription>Notification rules sync across devices. Other settings apply here.</DialogDescription>
         </DialogHeader>
         <Tabs defaultValue='appearance' className='min-h-0 gap-5'>
-          <TabsList aria-label='Settings' className='w-full pointer-coarse:group-data-horizontal/tabs:h-11'>
+          <TabsList aria-label='Settings' className='w-full max-sm:grid max-sm:grid-cols-2 max-sm:group-data-horizontal/tabs:h-20 sm:pointer-coarse:group-data-horizontal/tabs:h-11'>
             <TabsTrigger value='appearance' className='min-w-0 px-1'>Appearance</TabsTrigger>
+            <TabsTrigger value='notifications' className='min-w-0 px-1'>Notifications</TabsTrigger>
             <TabsTrigger value='worktrees' className='min-w-0 px-1'>Worktrees</TabsTrigger>
             <TabsTrigger value='shortcuts' className='min-w-0 px-1' aria-label='Keyboard shortcuts'><span><span className='hidden sm:inline'>Keyboard </span>Shortcuts</span></TabsTrigger>
           </TabsList>
-          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences push={push} quickMenu={quickMenu} /></TabsContent>
+          <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences quickMenu={quickMenu} /></TabsContent>
+          <TabsContent value='notifications' className='-m-1 min-h-0 overflow-y-auto p-1'>
+            {push && <RequestAlerts push={push} />}
+            <NotificationSettings controller={controller} />
+          </TabsContent>
           <TabsContent value='worktrees' className='-m-1 min-h-0 overflow-y-auto p-1'><WorktreePreferences /></TabsContent>
           <TabsContent value='shortcuts' className='flex min-h-0 flex-col'><Shortcuts /></TabsContent>
         </Tabs>

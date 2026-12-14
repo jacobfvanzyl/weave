@@ -2611,14 +2611,16 @@ async fn a_bots_schedules_are_listed_alone() {
     setup.dispatcher.stop().await;
 }
 
-/// Have a thread on studio that no Bot has call each of the Dispatcher's `tools` in turn: why
-/// each was refused.
-async fn a_strangers_calls(setup: &Setup, tools: &[(&str, serde_json::Value)]) -> Vec<String> {
+/// Call Dispatcher tools from an ordinary thread on studio, outside every Bot.
+async fn a_strangers_calls(
+    setup: &Setup,
+    tools: &[(&str, serde_json::Value)],
+) -> Vec<Result<serde_json::Value, String>> {
     let local = setup.studio.local().await;
     let ask_tool = |tool: &str, arguments: &serde_json::Value| {
         prompt(&format!("tool {} {arguments}", dispatcher_tool(tool)))
     };
-    let mut refused = Vec::new();
+    let mut answers = Vec::new();
     let mut stranger: Option<ThreadId> = None;
     for (tool, arguments) in tools {
         let (thread, turn) = match &stranger {
@@ -2659,13 +2661,11 @@ async fn a_strangers_calls(setup: &Setup, tools: &[(&str, serde_json::Value)]) -
                 (thread.clone(), queued)
             }
         };
-        let why = answered(&said(&setup.studio, &thread, &turn).await, tool)
-            .expect_err("a stranger refused");
-        refused.push(why);
+        answers.push(answered(&said(&setup.studio, &thread, &turn).await, tool));
         stranger = Some(thread);
     }
     local.shutdown().await;
-    refused
+    answers
 }
 
 /// A Bot's thread makes another Bot with `create_bot` (WVE-178): recorded with its maker, a home
@@ -2874,7 +2874,8 @@ async fn a_thread_that_isnt_a_bots_cant_manage_schedules_or_make_bots() {
         ("set_avatar", json!({"emoji": "🦉"})),
     ];
     let refused = a_strangers_calls(&setup, &tools).await;
-    for ((tool, _), why) in tools.iter().zip(&refused) {
+    for ((tool, _), result) in tools.iter().zip(&refused) {
+        let why = result.as_ref().expect_err("a stranger refused");
         let can = match *tool {
             "create_bot" | "list_bots" | "set_avatar" => {
                 "make another Bot, list the person's Bots or change its own avatar"
@@ -3522,4 +3523,176 @@ async fn inbox_follows_each_request_across_devices_and_restarts() {
     assert!(mac.send(get).await.expect("forgot").item.is_none());
     mac.shutdown().await;
     setup.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn reviews_belong_to_the_calling_thread_and_dismiss_across_devices() {
+    use weave_host_protocol::dispatcher::DismissNoticeRequest;
+    use weave_host_protocol::dispatcher::NOTIFICATIONS_FEATURE;
+    use weave_host_protocol::dispatcher::NotificationKind;
+
+    let setup = Setup::new("2026-11-04T08:00:00Z").await;
+    setup.odin().await;
+    let mut mac = ask(setup.dir.path()).await;
+    let phone = ask(setup.dir.path()).await;
+    assert!(mac.hello().offers(NOTIFICATIONS_FEATURE));
+    mac.send(WatchInboxRequest {}).await.expect("watch");
+    let tool = "notify_person";
+    let ordinary = a_strangers_calls(&setup, &[(tool, serde_json::json!({"key":"review-1"}))])
+        .await
+        .remove(0)
+        .expect("ordinary threads can also ask for review");
+    let ordinary_id = ordinary["itemId"].as_str().expect("ordinary item");
+    phone
+        .send(DismissNoticeRequest {
+            id: ordinary_id.to_owned(),
+        })
+        .await
+        .expect("dismiss ordinary");
+
+    for field in ["threadId", "device", "body", "policy"] {
+        setup
+            .calls(
+                "odin",
+                tool,
+                serde_json::json!({"key":"r", (field): "other"}),
+            )
+            .await
+            .expect_err("no targeting or authority");
+    }
+    let request = serde_json::json!({"key":"review-1","reason":"private change"});
+    let response = setup
+        .calls("odin", tool, request.clone())
+        .await
+        .expect("review");
+    assert_eq!(
+        response,
+        setup
+            .calls("odin", tool, request.clone())
+            .await
+            .expect("retry")
+    );
+    let id = response["itemId"].as_str().expect("item id").to_string();
+    assert_ne!(id, ordinary_id);
+    assert_eq!(response, serde_json::json!({"itemId":id}));
+    tokio::time::timeout(WAIT, mac.inbox_changed())
+        .await
+        .expect("change")
+        .expect("watch");
+    let list = mac.send(ListInboxRequest {}).await.expect("list");
+    assert_eq!(list.notices.len(), 1);
+    let review = &list.notices[0];
+    assert_eq!(review.kind, NotificationKind::Review);
+    assert_eq!(review.id, id);
+    assert_eq!(review.host_id.as_ref(), Some(&setup.host_id));
+    assert!(review.thread_id.is_some());
+    assert_eq!(review.alert_at, Some(setup.clock.now() + 30_000));
+    assert_eq!(review.reason, None);
+    let get = GetInboxItemRequest { id: id.clone() };
+    let details = phone
+        .send(get.clone())
+        .await
+        .expect("detail")
+        .notice
+        .expect("review");
+    assert_eq!(details.reason.as_deref(), Some("private change"));
+    phone
+        .send(MarkInboxSeenRequest { id: id.clone() })
+        .await
+        .expect("seen");
+    assert!(
+        mac.send(ListInboxRequest {}).await.expect("listed").notices[0]
+            .seen_at
+            .is_some()
+    );
+    let dismiss = DismissNoticeRequest { id };
+    phone.send(dismiss.clone()).await.expect("dismiss");
+    mac.send(dismiss).await.expect("repeat");
+    assert!(
+        mac.send(ListInboxRequest {})
+            .await
+            .expect("dismissed")
+            .notices
+            .is_empty()
+    );
+    let closed = mac.send(get).await.expect("detail").notice.expect("closed");
+    assert_eq!(closed.reason, None);
+    assert!(closed.resolved_at.is_some());
+    assert_eq!(
+        response,
+        setup
+            .calls("odin", tool, request)
+            .await
+            .expect("late retry")
+    );
+    assert!(
+        phone
+            .send(ListInboxRequest {})
+            .await
+            .expect("still dismissed")
+            .notices
+            .is_empty()
+    );
+    mac.shutdown().await;
+    phone.shutdown().await;
+    setup.dispatcher.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_opted_in_failed_turns_reach_the_inbox() {
+    use weave_host_protocol::dispatcher::NotificationKind;
+    use weave_host_protocol::dispatcher::NotificationMode;
+    use weave_host_protocol::dispatcher::NotificationPreference;
+    use weave_host_protocol::dispatcher::SetNotificationPreferenceRequest;
+
+    let setup = Setup::new("2026-11-04T08:00:00Z").await;
+    setup.odin().await;
+    let mut mac = ask(setup.dir.path()).await;
+    mac.send(WatchInboxRequest {}).await.expect("watch");
+    setup.turn("fail").await;
+    setup.odin_until(|bot| bot.state == BotState::Idle).await;
+    assert!(
+        mac.send(ListInboxRequest {})
+            .await
+            .expect("quiet")
+            .notices
+            .is_empty()
+    );
+    mac.send(SetNotificationPreferenceRequest {
+        preference: NotificationPreference {
+            scope: "global".into(),
+            kind: NotificationKind::Failure,
+            mode: Some(NotificationMode::Inbox),
+            grace_seconds: None,
+        },
+    })
+    .await
+    .expect("opt in");
+    setup.turn("hello").await;
+    setup.odin_until(|bot| bot.state == BotState::Idle).await;
+    assert!(
+        mac.send(ListInboxRequest {})
+            .await
+            .expect("success")
+            .notices
+            .is_empty()
+    );
+    let thread = setup.turn("fail").await;
+    let notices = tokio::time::timeout(WAIT, async {
+        loop {
+            let notices = mac.send(ListInboxRequest {}).await.expect("list").notices;
+            if !notices.is_empty() {
+                break notices;
+            }
+            mac.inbox_changed().await.expect("watch");
+        }
+    })
+    .await
+    .expect("failure");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, NotificationKind::Failure);
+    assert_eq!(notices[0].thread_id.as_ref(), Some(&thread));
+    assert_eq!(notices[0].alert_at, None);
+    mac.shutdown().await;
+    setup.dispatcher.stop().await;
 }

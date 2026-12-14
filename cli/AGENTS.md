@@ -85,7 +85,7 @@ journals.
 ./target/debug/weave hosts add studio     # have studio's Host join the Dispatcher, over SSH
 ./target/debug/weave schedules            # the Dispatcher's schedules; also add, pause, run, occurrences
 ./target/debug/weave schedules add later --bot odin --at "2026-11-12 09:00" -- "check the deploy"   # once, prompting a Bot
-./target/debug/weave inbox [--json]       # outstanding permissions and elicitations across Hosts
+./target/debug/weave inbox [--json]       # enabled requests and notices, newest first, without private reasons
 ./target/debug/weave bots                 # the Dispatcher's Bots; also add, show, update, remove, send, new-thread
 ./target/debug/weave bots add odin --agent claude --approve read --job "keep my week in order"   # a Bot on this computer's Host, which makes its home in ~/bots/odin
 ./target/debug/weave bots send odin "what's on today?"   # into its thread, or starting its first

@@ -16,12 +16,11 @@ const thread = (key: string, change: Partial<ThreadSummary> = {}): ThreadSummary
 });
 
 describe('the notices the Mac shows', () => {
-  it('tells of a thread that starts waiting on the person, and a turn that ends', () => {
+  it('alerts privately for waiting and stays quiet on completion', () => {
     const before = [thread('h/1', { activity: 'running', title: 'Fix the build' }), thread('h/2', { activity: 'running' })];
     const after = [thread('h/1', { activity: 'waiting', title: 'Fix the build', waitingOn: 'permission' }), thread('h/2', { activity: 'idle' })];
     expect(noticesFor(before, after)).toEqual([
-      { key: 'h/1', title: 'Fix the build', body: 'Waiting on you: permission' },
-      { key: 'h/2', title: 'Claude in weave', body: 'Claude finished its turn.' },
+      { key: 'h/1', title: 'Weave', body: 'A request is waiting.' },
     ]);
   });
 
@@ -48,6 +47,27 @@ it('sends one Mac alert per new unseen request and retains local alerts through 
   const offline = { ...after, inbox: { items: [item], current: false } };
   expect(macNotices(before, offline)).toEqual(noticesFor(before.threads, offline.threads));
   expect(macNotices(offline, after)).toEqual([]);
+});
+
+it('uses only the shared schedule and drops a queued review when read, muted or dismissed', () => {
+  const before = { hosts: [], threads: [], inbox: { current: true, items: [], preferences: [] } };
+  const review = { id: 'r', kind: 'review' as const, alertAt: 30001, createdAt: 1, reason: 'private' };
+  const after = { ...before, inbox: { ...before.inbox, notices: [review, { ...review, id: 'quiet', alertAt: null }] } };
+  const queued = new Set(['r']);
+  const createdAt = Date.now();
+  const future = { ...review, createdAt, alertAt: createdAt + 30_000 };
+  expect(macNotices(undefined, { ...after, inbox: { ...after.inbox, notices: [future] } })[0].due).toBe(future.alertAt);
+  expect(macNotices(undefined, after)).toEqual([]);
+  expect(macNotices(before, after)).toEqual([
+    { title: 'Weave', body: 'A request is waiting.', key: 'r', item: 'r', due: 30001, expires: 3600001 },
+  ]);
+  const changed = (update: Partial<typeof review> & { seenAt?: number }) =>
+    macNotices(after, { ...after, inbox: { ...after.inbox, notices: [{ ...review, ...update }] } }, queued);
+  expect(changed({ alertAt: 60001 })[0].due).toBe(60001);
+  expect(changed({ alertAt: undefined })).toEqual([]);
+  expect(changed({ seenAt: 400 })).toEqual([]);
+  expect(macNotices(after, before, queued)).toEqual([]);
+  expect(macNotices(after, after)).toEqual([]);
 });
 
 describe('a link that opens a thread', () => {

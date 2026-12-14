@@ -490,6 +490,14 @@ expression: schema()
       "params": "MarkInboxSeenRequest",
       "result": "InboxItemResponse"
     },
+    "inbox/setPreference": {
+      "params": "SetNotificationPreferenceRequest",
+      "result": "Empty"
+    },
+    "inbox/dismiss": {
+      "params": "DismissNoticeRequest",
+      "result": "Empty"
+    },
     "inbox/watch": {
       "params": "WatchInboxRequest",
       "result": "ListInboxResponse"
@@ -619,6 +627,7 @@ expression: schema()
         "push": "push",
         "waitForPerson": "wait_for_person",
         "inbox": "inbox",
+        "notifications": "notifications",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
         "carryScreens": "carry_screens"
@@ -14407,6 +14416,20 @@ expression: schema()
           "items": {
             "$ref": "#/$defs/InboxItem"
           }
+        },
+        "notices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxNotice"
+          },
+          "default": []
+        },
+        "preferences": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NotificationPreference"
+          },
+          "default": []
         }
       },
       "required": [
@@ -14424,6 +14447,15 @@ expression: schema()
         },
         "request": {
           "$ref": "#/$defs/PendingSummary"
+        },
+        "alertAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Earliest alert time, absent for inbox-only delivery."
         },
         "live": {
           "type": "boolean",
@@ -14465,6 +14497,137 @@ expression: schema()
       ],
       "description": "A request that needs the person. Check the same pending ID on the Host before answering."
     },
+    "InboxNotice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NotificationKind"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "hostId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "threadId": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alertAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "seenAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "resolvedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "createdAt"
+      ],
+      "description": "Dispatcher-owned notice. Only `inbox/get` includes the private reason."
+    },
+    "NotificationKind": {
+      "type": "string",
+      "enum": [
+        "permission",
+        "question",
+        "review",
+        "failure",
+        "authentication",
+        "outage",
+        "connector"
+      ],
+      "description": "Categories a person can configure independently."
+    },
+    "NotificationPreference": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "description": "`global`, a Project ID or a Bot ID."
+        },
+        "kind": {
+          "$ref": "#/$defs/NotificationKind"
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NotificationMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "graceSeconds": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "scope",
+        "kind"
+      ],
+      "description": "Replace one category's override. Omitted fields inherit independently."
+    },
+    "NotificationMode": {
+      "type": "string",
+      "enum": [
+        "off",
+        "inbox",
+        "alerts"
+      ]
+    },
     "GetInboxItemRequest": {
       "type": "object",
       "properties": {
@@ -14490,6 +14653,16 @@ expression: schema()
             }
           ],
           "description": "Absent for an unknown or forgotten ID."
+        },
+        "notice": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxNotice"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },
@@ -14504,6 +14677,28 @@ expression: schema()
         "id"
       ],
       "description": "`inbox/markSeen`: the person saw this particular request in the foreground."
+    },
+    "SetNotificationPreferenceRequest": {
+      "type": "object",
+      "properties": {
+        "preference": {
+          "$ref": "#/$defs/NotificationPreference"
+        }
+      },
+      "required": [
+        "preference"
+      ]
+    },
+    "DismissNoticeRequest": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
     },
     "WatchInboxRequest": {
       "type": "object",

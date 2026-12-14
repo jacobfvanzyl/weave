@@ -2,16 +2,11 @@ import type { AppModel, ThreadSummary } from '@/app/app-controller';
 import { requestKey } from '@/session/inbox';
 
 /** A notification the Mac shows for a thread. */
-export type Notice = { key: string; title: string; body: string; item?: string };
+export type Notice = { key: string; title: string; body: string; item?: string; due?: number; expires?: number };
 
-const named = (thread: ThreadSummary) => thread.title || `${thread.agentName} in ${thread.cwd.split('/').filter(Boolean).at(-1) ?? thread.cwd}`;
+const generic = { title: 'Weave', body: 'A request is waiting.' };
 
-/**
- * What changed in the threads that the person should hear while the app isn't in front: a thread
- * that started waiting on them, as for a permission or a question, and a turn that ended. A thread
- * seen for the first time says nothing, so neither does the app's first listing, nor a Host that
- * connects again.
- */
+/** Older and standalone Hosts can still signal a transition to waiting. */
 export function noticesFor(before: readonly ThreadSummary[], after: readonly ThreadSummary[]): Notice[] {
   const previous = new Map(before.map((thread) => [thread.key, thread]));
   const notices: Notice[] = [];
@@ -19,9 +14,7 @@ export function noticesFor(before: readonly ThreadSummary[], after: readonly Thr
     const was = previous.get(thread.key);
     if (!was || was.activity === thread.activity) continue;
     if (thread.activity === 'waiting') {
-      notices.push({ key: thread.key, title: named(thread), body: thread.waitingOn ? `Waiting on you: ${thread.waitingOn}` : 'Waiting on you.' });
-    } else if (was.activity === 'running' && thread.activity === 'idle') {
-      notices.push({ key: thread.key, title: named(thread), body: `${thread.agentName} finished its turn.` });
+      notices.push({ key: thread.key, ...generic });
     }
   }
   return notices;
@@ -29,23 +22,31 @@ export function noticesFor(before: readonly ThreadSummary[], after: readonly Thr
 
 export type NoticeSource = Pick<AppModel, 'hosts' | 'inbox'> & { threads: readonly ThreadSummary[] };
 
-/** One source per Host. An initial snapshot (including after reconnect) is a baseline,
- * not a backlog of alerts. The local path still handles older Hosts and finished turns. */
-export function macNotices(before: NoticeSource | undefined, after: NoticeSource): Notice[] {
-  if (!before) return [];
-  const local = noticesFor(before.threads, after.threads);
-  if (!after.inbox?.current) return local;
+const entries = (source: NoticeSource) => [...(source.inbox?.items ?? []), ...(source.inbox?.notices ?? [])];
+
+/** A first snapshot never replays old alerts. Keep a future alert on the
+ * schedule only while its latest shared state still allows it. */
+export function macNotices(before: NoticeSource | undefined, after: NoticeSource, queued = new Set<string>()): Notice[] {
+  const local = before ? noticesFor(before.threads, after.threads) : [];
+  const rules = !!after.inbox?.preferences;
+  if (!after.inbox?.current && !rules) return local;
   const shared = new Set(after.hosts.filter((host) => host.reportsRequests).map((host) => host.id));
   const waiting = new Set(after.threads.filter((thread) => shared.has(thread.hostId) && thread.activity === 'waiting')
     .map((thread) => thread.key));
   const notices = local.filter((notice) => !waiting.has(notice.key));
-  if (!before.inbox?.current) return notices;
-  const known = new Set(before.inbox.items.map((item) => item.id));
-  for (const item of after.inbox.items) {
-    if (known.has(item.id) || !item.live || item.seenAt != null) continue;
+  if (!after.inbox?.current) return notices;
+  const known = new Set(before ? entries(before).map((item) => item.id) : []);
+  for (const item of entries(after)) {
+    const request = 'request' in item ? item.request : undefined;
+    if (item.seenAt != null || item.resolvedAt != null || ('live' in item && !item.live)) continue;
+    if (rules && item.alertAt == null) continue;
+    // A restart can still be within the grace period. Restore only future timers.
+    const restoring = !before?.inbox?.current && rules && item.alertAt != null && item.alertAt > Date.now();
+    if (!restoring && !queued.has(item.id) && (!before?.inbox?.current || known.has(item.id))) continue;
+    const created = 'request' in item ? item.request.createdAt : item.createdAt;
     notices.push({
-      key: requestKey(item), item: item.id, title: 'Weave',
-      body: item.request.kind === 'permission' ? 'A permission request is waiting.' : 'A question is waiting.',
+      ...generic, item: item.id, key: 'request' in item ? requestKey(item) : item.id,
+      ...(rules && { due: item.alertAt!, expires: Math.min(created + 3_600_000, request?.expiresAt ?? Infinity) }),
     });
   }
   return notices;

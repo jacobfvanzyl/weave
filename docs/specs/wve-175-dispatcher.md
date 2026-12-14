@@ -1248,8 +1248,8 @@ tool arguments and answer stay on the Host.
 
 **`inbox/list`** `{}` → `{items: InboxItem[]}`
 
-All requests still outstanding, newest first, including ones the person has seen.
-An `InboxItem` is `{id, hostId, request, live, seenAt?, resolvedAt?, resolution?}`.
+All enabled requests still outstanding, newest first, including ones the person has seen.
+An `InboxItem` is `{id, hostId, request, live, alertAt?, seenAt?, resolvedAt?, resolution?}`.
 `request` is the Host's `{threadId, pendingId, kind, createdAt, expiresAt?}`, naming the root
 thread and a particular permission or elicitation. The opaque item ID and the first seen time
 survive repeat observations, reconnects and a Dispatcher restart. A Host and pending ID
@@ -1261,7 +1261,7 @@ Watch returns the list, then sends `inbox/changed` `{}` on that connection until
 disconnect. List again on a change. A single refresh can cover several changes. After a
 disconnect watch again for a fresh snapshot. A lost Host connection leaves the last known
 items open with `live: false` until the current link has reconciled its snapshot. An empty
-snapshot closes all outstanding items on that Host alone.
+snapshot closes outstanding Host requests on that Host alone. Dispatcher notices are independent.
 
 **`inbox/get`** `{id}` → `{item?}`, **`inbox/markSeen`** `{id}` → `{item?}`
 
@@ -1274,6 +1274,65 @@ Only mark a request seen when the person sees that specific question in the fore
 The first mark on an outstanding item sets `seenAt` for all devices. Listing, watching or
 looking up an item leaves it unchanged. To answer, attach to the indicated thread, check the
 exact pending ID is still there and use the Host's `pending/answer` after a fresh choice.
+
+### Notification rules and review requests (WVE-282)
+
+In **Settings → Notifications**, choose **Off**, **Inbox only** or **Inbox + alerts**
+for each category. Off removes the category from the shared inbox. A permission request
+or question still waits on its Host, with the same policy, deadline and card in its
+thread. The person can change the delay before an unseen item alerts. These rules sync
+across devices. Each device still needs permission to show notifications.
+
+| Category | Default | Scope |
+| --- | --- | --- |
+| Questions, permissions, agent reviews | Inbox + alerts after 30 seconds unseen | Global, Project, Bot |
+| Final failures | Off | Global, Project, Bot |
+| Expired sign-ins, Host offline for five minutes, connector issues | Off | Global |
+
+A Dispatcher advertising `notifications` extends `inbox/list` and `inbox/watch` with
+`notices` and `preferences`. Missing arrays mean empty. A notice has `id`, `kind`,
+`createdAt` and, where applicable, `hostId`, `threadId`, `subject`, `seenAt`, `alertAt`
+and `resolvedAt`. Times are Unix milliseconds. Both `inbox/get` and `inbox/markSeen`
+can return `{notice}` in place of `{item}`. Only `inbox/get` returns the private
+`reason` of an open review. `weave inbox [--json]` lists both kinds of entry together,
+newest first. Inspection leaves them unseen.
+
+**`inbox/setPreference`** `{preference: {scope, kind, mode?, graceSeconds?}}` → `{}`
+
+Replace a rule. The scope is `global`, a Project ID or a Bot ID. The kinds are
+`question`, `permission`, `review`, `failure`, `authentication`, `outage` and `connector`.
+Modes are `off`, `inbox` and `alerts`. The delay is 0–1800 seconds, default 30.
+Look up each field separately, starting with the thread's Bot, then its Project
+(the most specific location on that Host, using the primary repository for a worktree),
+then global defaults. Omit both fields to reset the rule. Re-evaluate outstanding
+deliveries on a change. `alertAt` is present for alerts due before expiry.
+The Mac uses the same schedule and rechecks the current inbox before sending.
+Ordinary completions stay quiet.
+
+**`notify_person`** `{key, reason?}` → `{itemId}`
+
+Any agent on a joined Host can ask the person to review its own thread. The Host
+supplies the caller. A stable key (1–128 characters) identifies one request within
+that thread. Retry with the same key to get the same ID, including after dismissal
+while the closed record is retained. Each Bot across its threads, or each other
+thread, can create three reviews per rolling ten minutes. A retry costs nothing.
+The optional reason (up to 512 characters) stays out of lists and notifications.
+No target, alert text, policy change or answer is accepted. The ID acknowledges the
+request even when muted and confers no permission.
+
+**`inbox/dismiss`** `{id}` → `{}`
+
+Only the person can dismiss a notice. Opening a review marks it seen when its detail
+is visible in a focused window. Dismissal removes it across devices, discards its
+reason and cancels outstanding alerts. This method rejects Host requests.
+
+For opted-in failures, track active turns across reconnects, follow `continuedIn`
+and report only a terminal `failed` turn. For sign-ins use the stored expiry time
+without opening credentials. Each sustained outage, expiry or connector problem
+has one notice until recovery, even through restarts. Dismissal silences that
+episode. Recovery clears it and a later incident gets a fresh ID. A trusted adapter
+calls `Dispatcher::report_connector_health(name, healthy)` with a connection name,
+never provider payloads or credentials. Provider integrations follow in WVE-283.
 
 ### Request alerts (WVE-280, ADR 0043)
 
@@ -1297,11 +1356,12 @@ drops the cached bearer and pauses delivery. The Dispatcher renews its
 [provider token](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
 after 45 minutes of use.
 
-Each unseen, outstanding item and registration generation gets a delivery in the transaction
-that brought the pair together. It becomes due 30 seconds after request creation and expires
+Each unseen, outstanding item eligible for alerts and registration generation gets a delivery
+in the transaction that brought the pair together. It becomes due after the configured delay
+from creation (30 seconds by default) and expires
 at the earlier of the Host deadline and one hour after creation. The worker leases up to four
 deliveries for 60 seconds. It rechecks the lease, device, item, expiry and Host watch before
-sending. A disconnected Host delays the attempt until a fresh snapshot. A seen or resolved
+sending. For Host requests, a disconnected Host delays the attempt until a fresh snapshot. A seen or resolved
 item cancels unsent work. An alert already in transit can still arrive.
 
 The [alert](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns)
@@ -1313,7 +1373,7 @@ ambiguous send with exponential backoff, at most five sends in all. Respect a nu
 only retires the matching generation if no newer registration superseded it. A 410 timestamp
 also fences out earlier invalidations. Other permanent errors finish that delivery.
 
-An iOS build with Push Notifications enabled offers **Settings → Request alerts → Enable**.
+An iOS build with Push Notifications enabled offers **Settings → Notifications → Request alerts → Enable**.
 It [registers](https://developer.apple.com/documentation/usernotifications/registering-your-app-with-apns)
 on launch and resume with authorization. A tap follows the inbox lookup above. There are no
 lock-screen actions to answer the request.
@@ -1334,7 +1394,7 @@ lock-screen actions to answer the request.
 | `weave --host <host>`, `weave threads --host <host>`, `weave run --host <host>` | the TUI, `threads` and `run` on another of the person's Hosts, by id or name, through the Dispatcher running here or the one this computer is paired with ([Devices reaching Hosts](#devices-reaching-hosts)); this computer's own Host, by either, over its socket. A new thread works in this directory's counterpart under the home there, `~/…`, unless `--cwd` names one there; the Host says so when there's none. With neither Dispatcher, it says to run `weave dispatcher connect` |
 | `weave hosts add [computer \| url code] [--name] [--json]` | has a Host join it: this computer's, given neither, over the Dispatcher's socket when it runs here; another's over SSH, which runs `weave hosts add <url> <code>` there; or, on the Host's computer, with a URL and code; `--json` prints what the Host joined |
 | `weave hosts add --code [--json]` | a URL and code for `weave hosts add <url> <code>` on a computer SSH doesn't reach |
-| `weave inbox [list] [--json]` | outstanding requests across Hosts, without marking them seen. The JSON is the array of inbox items |
+| `weave inbox [list] [--json]` | outstanding requests and notices, without marking them seen. JSON combines both in one array and omits private reasons |
 | `weave hosts [list] [--json]` | the Hosts that joined it, and how each stands |
 | `weave hosts remove <host>` | removes one, which forgets the Dispatcher, and its Projects' locations |
 | `weave daemon status` | names the Dispatcher the Host joined and whether it's connected |

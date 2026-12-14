@@ -1,5 +1,5 @@
 //! The Dispatcher's own service tools (WVE-171), which it declares on every Host's link and a
-//! Bot's thread calls through the Host MCP server. Each is answered only for a Bot's own thread:
+//! thread calls through the Host MCP server. `notify_person` is for any thread. The other tools are only for a Bot's own thread:
 //! on the Bot's Host, its current thread, one it had, or the new one it's starting. Any other
 //! thread gets a tool error in words for its agent, as does a call the tool refuses.
 //!
@@ -20,12 +20,15 @@ mod wakeups;
 
 use std::sync::Arc;
 
+use crate::store::notifications::Origin;
 use agent_client_protocol::v1::schema::ContentBlock;
+use serde::Deserialize;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Map;
 use serde_json::Value;
 use weave_host_client::HostHandle;
+use weave_host_protocol::dispatcher::NotificationKind;
 use weave_host_protocol::tools::AnswerToolRequest;
 use weave_host_protocol::tools::ClientToolResult;
 use weave_host_protocol::tools::Tool;
@@ -43,7 +46,21 @@ const ONLY: &str = "Only for a Bot's own thread: a Bot is a named assistant the 
 
 /// The tools the Dispatcher declares on every Host, in the order agents see them.
 pub(crate) fn tools() -> Vec<Tool> {
-    [wakeups::tools(), schedules::tools(), bots::tools()].concat()
+    let mut tools = [wakeups::tools(), schedules::tools(), bots::tools()].concat();
+    tools.push(Tool{
+        name: NOTIFY.to_owned(),
+        title:"Request a review".to_owned(),
+        description:"Ask the person to review this thread when a decision would help. Reuse the same key on retries. Returns an item ID, never approval or a promise of delivery. The person's settings apply. At most three new reviews per ten minutes per Bot or thread.".into(),
+        input_schema:serde_json::json!({
+            "type":"object",
+            "properties":{
+                "key":{"type":"string","minLength":1,"maxLength":128,"description":"Stable identifier for this review within this thread."},
+                "reason":{"type":"string","maxLength":512,"description":"Private explanation for the person. Do not include credentials."}
+            },
+            "required":["key"],"additionalProperties":false
+        }),
+    });
+    tools
 }
 
 /// Answer `call`, which came from `calling` over `from`.
@@ -68,6 +85,56 @@ pub(crate) async fn answer(
     }
 }
 
+const NOTIFY: &str = "notify_person";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    key: String,
+    reason: Option<String>,
+}
+
+fn notify(
+    shared: &Shared,
+    host: &StoredHost,
+    call: &ToolCallNotification,
+) -> Result<String, String> {
+    let Review { key, reason } = arguments(NOTIFY, &call.arguments)?;
+    if key.trim().is_empty()
+        || key.chars().count() > 128
+        || key.chars().any(char::is_control)
+        || reason
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > 512)
+    {
+        return Err(
+            "Give a stable key of 1–128 characters and a reason of at most 512 characters.".into(),
+        );
+    }
+    let caller = &call.caller;
+    let listing = crate::lock(&shared.links)
+        .get(&host.host_id)
+        .and_then(|link| link.listing(&caller.thread_id));
+    let origin = Origin {
+        host: &host.host_id,
+        thread: &caller.thread_id.0,
+        directory: listing
+            .as_ref()
+            .map_or(&caller.cwd, crate::store::directory),
+    };
+    let (id, changed) = shared.store.thread_notice(
+        origin,
+        NotificationKind::Review,
+        &key,
+        reason.as_deref(),
+        shared.config.clock.now(),
+    )?;
+    if changed {
+        shared.inbox_changed();
+    }
+    to_text(&serde_json::json!({"itemId":id}))
+}
+
 /// The text the agent gets for `call`, or why it failed.
 async fn respond(
     shared: &Shared,
@@ -75,6 +142,9 @@ async fn respond(
     call: &ToolCallNotification,
 ) -> Result<String, String> {
     let tool = call.tool.as_str();
+    if tool == NOTIFY {
+        return notify(shared, calling, call);
+    }
     let can = [
         (wakeups::NAMES, wakeups::CAN),
         (schedules::NAMES, schedules::CAN),
@@ -175,12 +245,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tools_are_the_bots_own_and_within_the_hosts_limits() {
+    fn only_reviews_are_for_non_bots_and_all_tools_fit_the_hosts_limits() {
         let tools = tools();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(
             names,
-            [wakeups::NAMES, schedules::NAMES, bots::NAMES,].concat()
+            [wakeups::NAMES, schedules::NAMES, bots::NAMES, &[NOTIFY]].concat()
         );
         assert!(tools.len() <= MAX_SERVICE_TOOLS);
         // As agents see them, after the name the Host knows the Dispatcher by, which may be long.
@@ -190,7 +260,12 @@ mod tests {
                 "{}",
                 tool.name
             );
-            assert!(tool.description.starts_with(ONLY), "{}", tool.name);
+            assert_eq!(
+                tool.description.starts_with(ONLY),
+                tool.name != NOTIFY,
+                "{}",
+                tool.name
+            );
             assert_eq!(
                 tool.input_schema["additionalProperties"], false,
                 "{}",

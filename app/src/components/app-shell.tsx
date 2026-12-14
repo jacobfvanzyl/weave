@@ -528,7 +528,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
         onCloned={({ project, location }) => { if (cloneProject?.forSession) setNewSession({ projectId: project.id, hostId: location.hostId }); }} />
       <EndSessionDialog controller={controller} session={ending} onClose={() => setEnding(undefined)}
         onEnded={(key) => { if (key === selected) setSelected(undefined); }} />
-      <SettingsDialog push={push} open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
+      <SettingsDialog controller={controller} push={push} open={settings} onOpenChange={setSettings} quickMenu={quickMenu} />
       {linkProject && <ProjectLinksDialog key={linkProject.id} project={linkProject} store={projectLinks} onClose={() => setLinksFor(undefined)} />}
       {palette && palette.dispatcher === pairedWith && (
         <CommandPalette open linkedQuery={palette.query} onOpenChange={(next) => { if (!next) setPalette(undefined); }} />

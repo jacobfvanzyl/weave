@@ -140,6 +140,8 @@ pub const BOTS_READ_FEATURE: &str = "bots_read";
 
 /// The person's outstanding requests across Hosts (WVE-278).
 pub const INBOX_FEATURE: &str = "inbox";
+/// Per-source preferences and dismissible notices alongside Host requests (WVE-282).
+pub const NOTIFICATIONS_FEATURE: &str = "notifications";
 /// Paired iOS registrations and local-only provider configuration (WVE-280).
 pub const PUSH_FEATURE: &str = "push";
 /// The [`DispatcherHello::features`] entry of a Dispatcher that carries a screen's stream
@@ -2009,6 +2011,81 @@ pub struct SetDotfilesHostRequest {
     pub mode: DotfilesMode,
 }
 
+/// Categories a person can configure independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationKind {
+    Permission,
+    Question,
+    Review,
+    Failure,
+    Authentication,
+    Outage,
+    Connector,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationMode {
+    Off,
+    Inbox,
+    Alerts,
+}
+
+/// Replace one category's override. Omitted fields inherit independently.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NotificationPreference {
+    /// `global`, a Project ID or a Bot ID.
+    pub scope: String,
+    pub kind: NotificationKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<NotificationMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grace_seconds: Option<u32>,
+}
+
+/// Dispatcher-owned notice. Only `inbox/get` includes the private reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct InboxNotice {
+    pub id: String,
+    pub kind: NotificationKind,
+    pub created_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread_id: Option<ThreadId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at: Option<Timestamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_at: Option<Timestamp>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/setPreference", response = Empty)]
+pub struct SetNotificationPreferenceRequest {
+    pub preference: NotificationPreference,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "inbox/dismiss", response = Empty)]
+pub struct DismissNoticeRequest {
+    pub id: String,
+}
+
 /// A request that needs the person. Check the same pending ID on the Host before answering.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -2017,6 +2094,9 @@ pub struct InboxItem {
     pub id: String,
     pub host_id: String,
     pub request: PendingSummary,
+    /// Earliest alert time, absent for inbox-only delivery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alert_at: Option<Timestamp>,
     /// The Dispatcher has a current watch on this Host. A disconnected Host can still have work.
     pub live: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2094,6 +2174,10 @@ pub struct ListInboxRequest {}
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListInboxResponse {
     pub items: Vec<InboxItem>,
+    #[serde(default)]
+    pub notices: Vec<InboxNotice>,
+    #[serde(default)]
+    pub preferences: Vec<NotificationPreference>,
 }
 
 /// `inbox/get`: resolve an opaque reference, including a recently closed item.
@@ -2118,6 +2202,8 @@ pub struct InboxItemResponse {
     /// Absent for an unknown or forgotten ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<InboxItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<InboxNotice>,
 }
 
 /// `inbox/watch`: list now and invalidate on changes until unwatch or disconnect.

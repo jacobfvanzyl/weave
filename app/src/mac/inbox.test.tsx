@@ -26,7 +26,7 @@ vi.mock('@tauri-apps/api/window', () => ({
 function Mac({ arrived }: { arrived: boolean }) {
   const { model, actions } = useMockController('inbox');
   const items = model.inbox!.items.filter((item) => arrived || item.id !== 'second');
-  const controller = { model: { ...model, inbox: { current: true, items } }, actions };
+  const controller = { model: { ...model, inbox: { ...model.inbox!, items } }, actions };
   useMacShell(controller);
   return <AppShell controller={controller} />;
 }
@@ -56,7 +56,7 @@ it('alerts once with only an opaque item reference and handles the tap without a
   rerender(<Mac arrived />);
   await waitFor(() => expect(native.notify).toHaveBeenCalledOnce());
   expect(native.notify.mock.calls[0][0]).toEqual({
-    title: 'Weave', body: 'A permission request is waiting.', extra: { item: 'second' },
+    title: 'Weave', body: 'A request is waiting.', extra: { item: 'second' },
   });
   act(() => native.action.mock.calls[0][0]({ actionId: 'tap', notification: native.notify.mock.calls[0][0] }));
   await waitFor(() => expect(document.activeElement?.getAttribute('data-request-id')).toBe('focus-permission'));

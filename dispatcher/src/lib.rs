@@ -36,6 +36,7 @@ pub mod client;
 pub mod credentials;
 mod devices;
 mod dotfiles;
+mod failures;
 mod follows;
 mod inbox;
 mod joins;

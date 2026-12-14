@@ -104,7 +104,9 @@ describe.skipIf(!devHostAvailable())('the Host store with a dev Dispatcher and H
     await prompt('second words');
     const live = await waitFor(() => {
       const lines = store.snapshot().thread?.transcript.entries.map(text).filter(Boolean) ?? [];
-      return lines.some((line) => line?.startsWith('assistant:') && line.includes('second words')) ? lines : undefined;
+      // The last chunk can arrive before the separate turn completion.
+      return store.snapshot().thread?.transcript.turn.status === 'stopped'
+        && lines.some((line) => line?.startsWith('assistant:') && line.includes('second words')) ? lines : undefined;
     }, 'the live turn');
     expect(live.filter((line) => line?.startsWith('user:'))).toEqual(['user: first words', 'user: second words']);
     expect(store.snapshot().thread?.transcript.turn.status).toBe('stopped');

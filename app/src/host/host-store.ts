@@ -787,6 +787,9 @@ export class HostStore {
     getInboxItem: (id) => this.#dispatcher?.inbox.get(id) ?? Promise.reject(new Error('Inbox offline')),
     updatePush: (request) => this.#push.update(request),
     markInboxSeen: (id) => { void this.#dispatcher?.inbox.markSeen(id); },
+    getInboxNotice: (id) => this.#dispatcher?.inbox.notice(id) ?? Promise.reject(new Error('Inbox offline')),
+    dismissNoticeItem: (id) => this.#dispatcher?.inbox.change(id) ?? Promise.reject(new Error('Inbox offline')),
+    setNotificationPreference: (rule) => this.#dispatcher?.inbox.change(rule) ?? Promise.reject(new Error('Inbox offline')),
     inspectRequest: (key) => {
       if (key === this.#inspecting) return;
       this.#inspecting = key;

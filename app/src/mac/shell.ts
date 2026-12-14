@@ -57,7 +57,8 @@ function useMenu() {
 /** Notifies of threads that need the person, or finished, while the window isn't in front; a click shows the thread. */
 function useNotifications(controller: AppController) {
   const before = useRef<NoticeSource>(undefined);
-  const allowed = useRef<boolean | undefined>(undefined);
+  const allowed = useRef<Promise<boolean> | undefined>(undefined);
+  const queued = useRef(new Set<string>());
   // Thread-level alerts are limited to Sessions and Bots. The inbox can also name an occurrence.
   const { threads: listed, known, bots, inbox, hosts } = controller.model;
   const threads = useMemo(() => ownThreads({ threads: listed, known, bots }), [listed, known, bots]);
@@ -76,14 +77,31 @@ function useNotifications(controller: AppController) {
   }, []);
   useEffect(() => {
     const source = { threads, hosts, inbox };
-    const notices = macNotices(before.current, source);
+    const notices = macNotices(before.current, source, queued.current);
     before.current = source;
-    if (!onMac() || notices.length === 0 || document.hasFocus()) return;
-    void (async () => {
-      allowed.current ??= await isPermissionGranted() || await requestPermission() === 'granted';
-      if (!allowed.current || document.hasFocus()) return;
-      for (const notice of notices) sendNotification({ title: notice.title, body: notice.body, extra: notice.item ? { item: notice.item } : { thread: notice.key } });
-    })().catch(() => {});
+    if (!onMac()) return;
+    queued.current = new Set(notices.flatMap((notice) => notice.item ? [notice.item] : []));
+    let cancelled = false;
+    const deliver = async (notice: typeof notices[number]) => {
+      if (!document.hasFocus()) {
+        allowed.current ??= isPermissionGranted().then(async (yes) => yes || await requestPermission() === 'granted').catch(() => false);
+        const granted = await allowed.current;
+        if (cancelled) return;
+        if (granted && !document.hasFocus() && Date.now() < (notice.expires ?? Infinity)) {
+          sendNotification({ title: notice.title, body: notice.body, extra: notice.item ? { item: notice.item } : { thread: notice.key } });
+        }
+      }
+      if (notice.item) queued.current.delete(notice.item);
+    };
+    const timers = notices.map((notice) => {
+      const wait = (notice.due ?? 0) - Date.now();
+      if (wait > 0) return setTimeout(() => void deliver(notice), wait);
+      void deliver(notice);
+    });
+    return () => {
+      cancelled = true;
+      for (const timer of timers) clearTimeout(timer);
+    };
   }, [threads, hosts, inbox]);
 }
 

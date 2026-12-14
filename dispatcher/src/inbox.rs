@@ -14,8 +14,10 @@ use weave_host_protocol::dispatcher::ListInboxResponse;
 
 use crate::Shared;
 use crate::internal;
+use crate::invalid;
 use crate::link::Link;
 use crate::lock;
+use weave_host_protocol::dispatcher::NotificationPreference;
 
 #[derive(Default)]
 pub(crate) struct Watchers(Mutex<HashMap<u64, ConnectionTo<DispatcherClient>>>);
@@ -55,7 +57,13 @@ impl Shared {
         for item in &mut items {
             item.live = links.get(&item.host_id).is_some_and(Link::watching_pending);
         }
-        Ok(ListInboxResponse { items })
+        let notices = self.store.notices().map_err(internal)?;
+        let preferences = self.store.preferences().map_err(internal)?;
+        Ok(ListInboxResponse {
+            items,
+            notices,
+            preferences,
+        })
     }
 
     pub(crate) fn inbox_item(&self, id: &str) -> Result<InboxItemResponse, Error> {
@@ -64,7 +72,40 @@ impl Shared {
         if let Some(item) = &mut item {
             item.live = links.get(&item.host_id).is_some_and(Link::watching_pending);
         }
-        Ok(InboxItemResponse { item })
+        let notice = if item.is_none() {
+            self.store.notice(id).map_err(internal)?
+        } else {
+            None
+        };
+        Ok(InboxItemResponse { item, notice })
+    }
+
+    pub(crate) fn inbox_changed(&self) {
+        self.push.wake.notify_one();
+        self.inbox_watchers.changed();
+    }
+
+    pub(crate) fn set_preference(&self, rule: NotificationPreference) -> Result<(), Error> {
+        self.store
+            .set_preference(&rule, self.config.clock.now())
+            .map_err(invalid)?;
+        self.inbox_changed();
+        Ok(())
+    }
+
+    pub(crate) fn dismiss_notice(&self, id: &str) -> Result<(), Error> {
+        if self
+            .store
+            .dismiss(id, self.config.clock.now())
+            .map_err(internal)?
+        {
+            self.inbox_changed();
+        } else if self.store.notice(id).map_err(internal)?.is_none() {
+            return Err(invalid(
+                "Only a notice can be dismissed. Answer a pending request on its Host.",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn mark_inbox_seen(&self, id: &str) -> Result<InboxItemResponse, Error> {
@@ -75,6 +116,50 @@ impl Shared {
         {
             self.inbox_watchers.changed();
         }
-        self.inbox_item(id)
+        let mut result = self.inbox_item(id)?;
+        if let Some(notice) = &mut result.notice {
+            notice.reason = None;
+        }
+        Ok(result)
+    }
+}
+
+impl crate::Dispatcher {
+    /// For trusted integration adapters. Only the configured connection name
+    /// crosses this boundary. Repeated reports describe the same incident.
+    pub fn report_connector_health(&self, name: &str, healthy: bool) -> Result<(), Error> {
+        if name.trim().is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Err(invalid(
+                "Give a single-line connection name up to 128 bytes.",
+            ));
+        }
+        if self
+            .shared
+            .store
+            .connector_health(name, healthy, self.shared.config.clock.now())
+            .map_err(internal)?
+        {
+            self.shared.inbox_changed();
+        }
+        Ok(())
+    }
+}
+
+impl Shared {
+    pub(crate) fn check_health(&self, now: u64) {
+        let changed = {
+            let links = lock(&self.links);
+            let connected = links
+                .iter()
+                .filter(|(_, link)| link.connected())
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>();
+            self.store.health(&connected, now)
+        };
+        match changed {
+            Ok(true) => self.inbox_changed(),
+            Ok(false) => {}
+            Err(why) => tracing::warn!(%why,"checking notification sources failed"),
+        }
     }
 }

@@ -733,6 +733,9 @@ export type AppActions = ThreadActions & {
   getInboxItem?(id: string): Promise<InboxItem | undefined>;
   updatePush?(request: import('@/host/protocol').RegisterPushRequest): void;
   markInboxSeen?(id: string): void;
+  getInboxNotice?(id: string): Promise<import('@/host/protocol').InboxNotice | undefined>;
+  dismissNoticeItem?(id: string): Promise<void>;
+  setNotificationPreference?(preference: import('@/host/protocol').NotificationPreference): Promise<void>;
   /** Observe only an already open thread while locating the requested card. */
   inspectRequest?(key?: string): void;
   /**

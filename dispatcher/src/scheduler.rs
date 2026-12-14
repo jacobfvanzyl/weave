@@ -189,13 +189,14 @@ pub(crate) async fn run(shared: Arc<Shared>) {
     loop {
         let now = shared.config.clock.now();
         // The Bots first, so an occurrence due as one pauses is skipped.
+        shared.check_health(now);
         let bots_next = bots::consider(&shared, now);
         shared.bots_changed();
         let next = [consider_all(&shared, now), bots_next]
             .into_iter()
             .flatten()
             .min();
-        let wake = next.unwrap_or(now + 60 * 1000);
+        let wake = next.unwrap_or(u64::MAX).min(now.saturating_add(30_000));
         tokio::select! {
             () = shared.config.clock.wait_until(wake) => {}
             () = shared.schedules_changed.notified() => {}

@@ -1,7 +1,7 @@
 import type { DispatcherConnection } from './dispatcher';
-import { HOST_PROTOCOL, type InboxItem } from './protocol';
+import { HOST_PROTOCOL, type InboxItem, type InboxNotice, type NotificationPreference } from './protocol';
 
-export type InboxSnapshot = { items: InboxItem[]; current: boolean; loading?: boolean };
+export type InboxSnapshot = { items: InboxItem[]; notices?: InboxNotice[]; preferences?: NotificationPreference[]; current: boolean; loading?: boolean };
 
 /** One watch per pairing. Invalidation while reading requires one more read, even if
  * it arrived before the response to watch. A replacement connection starts afresh. */
@@ -28,7 +28,11 @@ export class Inbox {
       return;
     }
     this.#connection = connection;
-    this.#snapshot = { items: this.#snapshot?.items ?? [], current: false, loading: true };
+    const supported = connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.notifications);
+    this.#snapshot = {
+      items: this.#snapshot?.items ?? [], current: false, loading: true,
+      ...(supported && { notices: this.#snapshot?.notices ?? [], preferences: this.#snapshot?.preferences ?? [] }),
+    };
     this.refresh();
   }
 
@@ -37,7 +41,10 @@ export class Inbox {
     this.#connection = undefined;
     this.#watching = this.#reading = this.#dirty = false;
     this.#marking.clear();
-    if (this.#snapshot) this.#snapshot = { items: this.#snapshot.items, current: false };
+    if (this.#snapshot) {
+      const { loading: _, ...snapshot } = this.#snapshot;
+      this.#snapshot = { ...snapshot, current: false };
+    }
   }
 
   refresh() {
@@ -54,16 +61,17 @@ export class Inbox {
 
   async #read(connection: DispatcherConnection) {
     try {
-      const { items } = await connection.request(this.#watching ? 'inbox/list' : 'inbox/watch', {});
+      const { items, notices, preferences } = await connection.request(this.#watching ? 'inbox/list' : 'inbox/watch', {});
       if (connection !== this.#connection) return;
       this.#watching = true;
       if (!this.#dirty) {
-        this.#snapshot = { items, current: true };
+        const supported = connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.notifications);
+        this.#snapshot = { items, current: true, ...(supported && { notices: notices ?? [], preferences: preferences ?? [] }) };
         this.#changed();
       }
     } catch {
       if (connection !== this.#connection) return;
-      this.#snapshot = { items: this.#snapshot?.items ?? [], current: false };
+      this.#snapshot = { ...this.#snapshot, items: this.#snapshot?.items ?? [], current: false };
       this.#retry = setTimeout(() => this.refresh(), 3000);
       this.#changed();
     } finally {
@@ -85,11 +93,37 @@ export class Inbox {
     return item ?? undefined;
   }
 
+  async notice(id: string) {
+    const connection = this.#connection;
+    if (!connection) throw new Error('Inbox offline');
+    const { notice } = await connection.request('inbox/get', { id });
+    if (connection !== this.#connection) throw new Error('Inbox disconnected');
+    return notice ?? undefined;
+  }
+
+  async change(change: NotificationPreference | string) {
+    const connection = this.#connection;
+    if (!connection || !this.#snapshot?.current || !this.#snapshot.preferences) throw new Error('Reconnect to update notifications.');
+    if (typeof change === 'string') await connection.request('inbox/dismiss', { id: change });
+    else await connection.request('inbox/setPreference', { preference: change });
+    if (connection !== this.#connection || !this.#snapshot?.preferences) return;
+    // The next edit can arrive before the watch invalidation returns. Preserve
+    // the other field of the acknowledged rule while the new list is on its way.
+    if (typeof change !== 'string') {
+      const preferences = this.#snapshot.preferences.filter((p) => p.kind !== change.kind || p.scope !== change.scope);
+      if (change.mode != null || change.graceSeconds != null) preferences.push(change);
+      this.#snapshot = { ...this.#snapshot, preferences };
+      this.#changed();
+    }
+    this.refresh();
+  }
+
   async markSeen(id: string) {
     const connection = this.#connection;
     if (!connection || !this.#snapshot?.current || this.#marking.has(id)) return;
     const item = this.#snapshot.items.find((entry) => entry.id === id);
-    if (!item?.live || item.seenAt != null) return;
+    const notice = this.#snapshot.notices?.find((entry) => entry.id === id);
+    if (notice ? notice.seenAt != null : !item?.live || item.seenAt != null) return;
     this.#marking.add(id);
     try {
       await connection.request('inbox/markSeen', { id });

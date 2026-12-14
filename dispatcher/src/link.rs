@@ -354,6 +354,7 @@ async fn follow(
         seen.handle = Some(handle.clone());
     }
     // The repositories' remotes the Host reported over this connection, if it resolves them.
+    shared.schedules_changed.notify_one();
     let mut reported = handle
         .hello()
         .features
@@ -387,10 +388,11 @@ async fn follow(
     {
         let watching = match connection.send(WatchPendingRequest {}).await {
             Ok(snapshot) => update_inbox(shared, host, seen, || {
-                shared.store.inbox_snapshot(
+                shared.store.sync_pending(
                     &host.host_id,
                     &snapshot.requests,
                     shared.config.clock.now(),
+                    &lock(seen).threads,
                 )?;
                 lock(seen).watching_pending = true;
                 // An empty snapshot can retire items answered while disconnected.
@@ -417,6 +419,7 @@ async fn follow(
     }
     send_pending(shared, host, &handle, seen).await;
     settle(shared, host, &connection, None).await;
+    crate::failures::resume(shared, &host.host_id, &handle, seen).await;
     look(shared, host, &handle, seen, None).await;
     if bots::advance(shared, host, &handle, seen, None).await {
         wake.notify_one();
@@ -433,7 +436,10 @@ async fn follow(
                     if let Some(reported) = reported.as_mut() {
                         remotes(shared, host, reported, &listing);
                     }
-                    lock(seen).threads.insert(thread_id.clone(), listing);
+                    let previous = lock(seen).threads.insert(thread_id.clone(), listing.clone());
+                    if previous.as_ref().is_some_and(crate::failures::active) != crate::failures::active(&listing) {
+                        crate::failures::observe(shared, &host.host_id, &handle, &listing, idle).await;
+                    }
                     if idle {
                         settle(shared, host, &connection, Some(&thread_id)).await;
                         follows::check(shared, host, &handle, Some(&thread_id)).await;
@@ -447,7 +453,10 @@ async fn follow(
                 }
                 Some(HostEvent::PendingChanged(change)) if lock(seen).watching_pending => {
                     if !update_inbox(shared, host, seen, || {
-                        shared.store.inbox_change(&host.host_id, &change, shared.config.clock.now())
+                        shared.store.change_pending(
+                            &host.host_id, &change, shared.config.clock.now(),
+                            lock(seen).threads.get(&change.request.thread_id),
+                        )
                     }) {
                         break None;
                     }
@@ -501,6 +510,7 @@ async fn disconnect(
         seen.threads.clear();
     }
     shared.inbox_watchers.changed();
+    shared.schedules_changed.notify_one();
     shared.bots_changed();
     connection.shutdown().await;
     match ended {

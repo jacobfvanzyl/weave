@@ -27,7 +27,10 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
 - `store.rs`: its state in SQLite (`rusqlite`, bundled): `hosts` and `deliveries`, and in
   `store/calls.rs` the `calls` from Hosts' agents and the turns they began (`follows`). Migrations are
   numbered SQL in `MIGRATIONS`, applied in order and recorded in `PRAGMA user_version`; never
-  edit one once released, add the next. The twenty-first (WVE-280) adds the separate
+  edit one once released, add the next. The twenty-second (WVE-282) keeps preferences, Dispatcher notices and
+  delivery timing in `store/notifications.sql`. Use the same effective rule for the app and
+  APNs. Only `inbox/get` returns a review reason. `failures.rs` follows opted-in turns to
+  their final outcomes. The twenty-first (WVE-280) adds the separate
   encrypted provider key, paired registrations and inbox outbox (`store/push.sql`).
   `push.rs` leases work and rechecks the Host watch before sending it to APNs through
   `push/apns.rs`. Never log the URL, provider body or headers. Keep the signing key out
@@ -136,7 +139,9 @@ on a computer of its own; `weave-host` is only a dev-dependency, for the tests' 
   those that differ from what was last told and `bots/removed` for those gone; one record of what
   was told serves every watcher, and a new watcher is answered under the same lock, so none misses
   a change or hears one twice. Take no lock of the links' before calling it, as it reads them.
-- `tools.rs` (WVE-171): the Dispatcher's own service tools, a Bot's, declared on every link
+- `tools.rs` (WVE-171): the Dispatcher's service tools. Any thread can ask for review with
+  `notify_person` (WVE-282). Use only the Host's caller, keep the reason private and count
+  new requests across the Bot's threads. The remaining tools are declared on every link
   (`tools`, in the order agents see them) and answered (`answer`, `respond`) only for a Bot's own
   thread on its Host (`own_bot`: its current thread, one it had, or the new one starting), with a
   tool error in words for the agent otherwise; each tool's description begins with `ONLY`, and

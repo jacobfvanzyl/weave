@@ -10,7 +10,9 @@ pub(crate) mod credentials;
 mod devices;
 pub(crate) mod dotfiles;
 mod inbox;
+pub(crate) use inbox::directory;
 mod machines;
+pub(crate) mod notifications;
 mod projects;
 pub(crate) mod push;
 mod schedules;
@@ -57,7 +59,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 21] = [
+const MIGRATIONS: [&str; 22] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -394,6 +396,7 @@ const MIGRATIONS: [&str; 21] = [
 ",
     // Write notification work in the same transaction as either insertion (WVE-280).
     include_str!("store/push.sql"),
+    include_str!("store/notifications.sql"),
 ];
 
 /// A Host that joined the Dispatcher, or was paired with it before Hosts joined it.

@@ -16,7 +16,7 @@ const MAX_ATTEMPTS: u32 = 5;
 
 pub(crate) struct Lease {
     pub item: String,
-    pub host: String,
+    pub host: Option<String>,
     generation: String,
     fence: String,
 }
@@ -146,7 +146,7 @@ impl Store {
         .map_err(failed)?;
         let leases = tx
             .prepare(
-                "SELECT d.item, i.host_id, d.generation FROM push_deliveries d
+                "SELECT d.item, CASE WHEN i.pending_id IS NOT NULL THEN i.host_id END, d.generation FROM push_deliveries d
              JOIN inbox_items i ON i.id = d.item
              WHERE d.finished = 0 AND d.due <= ?1 AND i.seen_at IS NULL AND i.resolved_at IS NULL
              ORDER BY d.due, d.item LIMIT ?2",
@@ -207,17 +207,24 @@ impl Store {
             "UPDATE push_deliveries SET attempts = attempts + 1
              WHERE lease = ?1 AND generation = ?2 AND item = ?3 AND finished = 0
                AND expires > ?4 AND due > ?4
-               AND EXISTS(SELECT 1 FROM inbox_items WHERE id = ?3 AND seen_at IS NULL AND resolved_at IS NULL)
+               AND EXISTS(SELECT 1 FROM push_pending WHERE item = ?3 AND due<=?4)
              RETURNING expires, attempts,
                (SELECT token FROM push_registrations WHERE generation = ?2),
                (SELECT environment FROM push_registrations WHERE generation = ?2),
                (SELECT registered_at FROM push_registrations WHERE generation = ?2)",
             params![job.fence, job.generation, job.item, to_sql(now)],
-            |r| Ok(Target {
-                expires: from_sql(r.get(0)?), attempt: r.get(1)?, token: r.get(2)?,
-                sandbox: r.get::<_, String>(3)? == "sandbox", registered: from_sql(r.get(4)?),
-            }),
-        ).optional().map_err(failed)
+            |r| {
+                Ok(Target {
+                    expires: from_sql(r.get(0)?),
+                    attempt: r.get(1)?,
+                    token: r.get(2)?,
+                    sandbox: r.get::<_, String>(3)? == "sandbox",
+                    registered: from_sql(r.get(4)?),
+                })
+            },
+        )
+        .optional()
+        .map_err(failed)
     }
 
     pub(crate) fn finish_push(

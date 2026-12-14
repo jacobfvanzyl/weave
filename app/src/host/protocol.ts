@@ -1382,6 +1382,19 @@ export type BotState = "working" | "needsYou" | "idle";
  */
 export type PushEnvironment = "sandbox" | "production";
 /**
+ * Categories a person can configure independently.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "NotificationKind".
+ */
+export type NotificationKind =
+  "permission" | "question" | "review" | "failure" | "authentication" | "outage" | "connector";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "NotificationMode".
+ */
+export type NotificationMode = "off" | "inbox" | "alerts";
+/**
  * Whether the Dispatcher can read the credentials it keeps.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9697,6 +9710,8 @@ export interface ListInboxRequest {}
  */
 export interface ListInboxResponse {
   items: InboxItem[];
+  notices?: InboxNotice[];
+  preferences?: NotificationPreference[];
 }
 /**
  * A request that needs the person. Check the same pending ID on the Host before answering.
@@ -9709,6 +9724,10 @@ export interface InboxItem {
   hostId: string;
   request: PendingSummary;
   /**
+   * Earliest alert time, absent for inbox-only delivery.
+   */
+  alertAt?: number | null;
+  /**
    * The Dispatcher has a current watch on this Host. A disconnected Host can still have work.
    */
   live: boolean;
@@ -9718,6 +9737,39 @@ export interface InboxItem {
    * Absent when the request went away while disconnected and the outcome is unknown.
    */
   resolution?: Resolution | null;
+}
+/**
+ * Dispatcher-owned notice. Only `inbox/get` includes the private reason.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "InboxNotice".
+ */
+export interface InboxNotice {
+  id: string;
+  kind: NotificationKind;
+  createdAt: number;
+  hostId?: string | null;
+  threadId?: SessionId | null;
+  subject?: string | null;
+  reason?: string | null;
+  alertAt?: number | null;
+  seenAt?: number | null;
+  resolvedAt?: number | null;
+}
+/**
+ * Replace one category's override. Omitted fields inherit independently.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "NotificationPreference".
+ */
+export interface NotificationPreference {
+  /**
+   * `global`, a Project ID or a Bot ID.
+   */
+  scope: string;
+  kind: NotificationKind;
+  mode?: NotificationMode | null;
+  graceSeconds?: number | null;
 }
 /**
  * `inbox/get`: resolve an opaque reference, including a recently closed item.
@@ -9737,6 +9789,7 @@ export interface InboxItemResponse {
    * Absent for an unknown or forgotten ID.
    */
   item?: InboxItem | null;
+  notice?: InboxNotice | null;
 }
 /**
  * `inbox/markSeen`: the person saw this particular request in the foreground.
@@ -9745,6 +9798,20 @@ export interface InboxItemResponse {
  * via the `definition` "MarkInboxSeenRequest".
  */
 export interface MarkInboxSeenRequest {
+  id: string;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "SetNotificationPreferenceRequest".
+ */
+export interface SetNotificationPreferenceRequest {
+  preference: NotificationPreference;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "DismissNoticeRequest".
+ */
+export interface DismissNoticeRequest {
   id: string;
 }
 /**
@@ -10633,6 +10700,7 @@ export const HOST_PROTOCOL = {
       "push": "push",
       "waitForPerson": "wait_for_person",
       "inbox": "inbox",
+      "notifications": "notifications",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
       "carryScreens": "carry_screens"
@@ -10906,6 +10974,8 @@ export interface DispatcherRequests {
   "inbox/list": { params: ListInboxRequest; result: ListInboxResponse };
   "inbox/get": { params: GetInboxItemRequest; result: InboxItemResponse };
   "inbox/markSeen": { params: MarkInboxSeenRequest; result: InboxItemResponse };
+  "inbox/setPreference": { params: SetNotificationPreferenceRequest; result: Empty };
+  "inbox/dismiss": { params: DismissNoticeRequest; result: Empty };
   "inbox/watch": { params: WatchInboxRequest; result: ListInboxResponse };
   "inbox/unwatch": { params: UnwatchInboxRequest; result: Empty };
   "bots/watch": { params: WatchBotsRequest; result: ListBotsResponse };

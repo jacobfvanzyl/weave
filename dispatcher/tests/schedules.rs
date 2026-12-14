@@ -432,6 +432,23 @@ async fn an_occurrence_its_host_stops_under_ends_as_the_continuation_does() {
     let clock = TestClock::at("2026-11-04T08:59:00Z");
     let (dispatcher, serving) = start_with(dir.path(), clock.clone());
     pair(&dispatcher, dir.path(), &studio).await;
+    use weave_host_protocol::dispatcher::ListInboxRequest;
+    use weave_host_protocol::dispatcher::NotificationKind;
+    use weave_host_protocol::dispatcher::NotificationMode;
+    use weave_host_protocol::dispatcher::NotificationPreference;
+    use weave_host_protocol::dispatcher::SetNotificationPreferenceRequest;
+    let inbox = ask(dir.path()).await;
+    inbox
+        .send(SetNotificationPreferenceRequest {
+            preference: NotificationPreference {
+                scope: "global".into(),
+                kind: NotificationKind::Failure,
+                mode: Some(NotificationMode::Alerts),
+                grace_seconds: Some(0),
+            },
+        })
+        .await
+        .expect("enable failure alerts");
     let mut headless = schedule(&studio, "long-job", "0 9 * * *", "slow 20");
     headless.policy = Some(PermissionPolicy::headless(Vec::new()));
     dispatcher.add_schedule(headless).expect("added");
@@ -455,6 +472,15 @@ async fn an_occurrence_its_host_stops_under_ends_as_the_continuation_does() {
     assert_ne!(ended.turn_id.as_ref(), Some(&cut));
     let continuation = turn(&studio, ended).await;
     assert_eq!(continuation.continues.as_ref(), Some(&cut));
+    assert!(
+        inbox
+            .send(ListInboxRequest {})
+            .await
+            .expect("inbox")
+            .notices
+            .is_empty()
+    );
+    inbox.shutdown().await;
 
     dispatcher.stop().await;
     serving.abort();

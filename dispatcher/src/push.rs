@@ -33,7 +33,10 @@ trait Sender: Sync {
     fn ready(&self, shared: &Shared, job: &Lease) -> Result<Option<Target>, String> {
         // Same order as link::update_inbox. No guard crosses the network await.
         let links = lock(&shared.links);
-        let live = links.get(&job.host).is_some_and(Link::watching_pending);
+        let live = job
+            .host
+            .as_ref()
+            .is_none_or(|host| links.get(host).is_some_and(Link::watching_pending));
         shared
             .store
             .begin_push(job, live, shared.config.clock.now())

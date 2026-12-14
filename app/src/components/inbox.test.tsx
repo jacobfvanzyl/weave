@@ -14,7 +14,7 @@ function App({ starting, offline, resolved, successor }: {
 }) {
   const { model, actions } = useMockController('inbox');
   if (starting) return <AppShell controller={{ model: { starting, hosts: [], threads: [], agents: {}, unread: new Set() }, actions }} />;
-  const inbox = { current: !offline, items: model.inbox!.items.filter((item) => item.id !== resolved) };
+  const inbox = { ...model.inbox!, current: !offline, items: model.inbox!.items.filter((item) => item.id !== resolved) };
   const dispatcher = offline ? { ...model.dispatcher!, status: 'reconnecting' as const } : model.dispatcher;
   const bots = successor ? model.bots?.map((bot) => bot.id === 'b-scout' ? { ...bot, thread: 'new-thread' } : bot) : model.bots;
   const scout = model.bots!.find((bot) => bot.id === 'b-scout')!;
@@ -186,4 +186,24 @@ it('uses the active iOS scene on a cold tap and ignores late native replies', as
   } finally {
     restore();
   }
+});
+
+it('fetches review details only on open, then dismisses without answering a request', async () => {
+  render(<App />);
+  const reason = /Please review the new tab order/;
+  const review = () => screen.queryByRole('button', { name: /Review requested/ });
+  expect(screen.queryByText(reason)).toBeNull();
+  act(() => requestOpenInbox('review'));
+  const dialog = await screen.findByRole('dialog', { name: 'Review requested' });
+  expect(await within(dialog).findByText(reason)).toBeInTheDocument();
+  expect(within(dialog).queryByRole('button', { name: 'Allow once' })).toBeNull();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  fireEvent.click(review()!);
+  await screen.findByText(reason);
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  await waitFor(() => expect(review()).toBeNull());
+  expect(screen.getByRole('button', { name: /Permission 2/ })).toBeInTheDocument();
+  act(() => requestOpenInbox('review'));
+  await screen.findByRole('dialog', { name: 'No longer waiting' });
 });

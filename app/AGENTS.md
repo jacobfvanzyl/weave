@@ -153,6 +153,11 @@ For WVE-281 show `expiresAt` on the inbox row and match the live Host, thread an
 pending ID for the card. The Host decides expiry. The Bot page describes the policy
 for new threads, which the person sets with `weave bots add/update --otherwise`.
 
+For WVE-282, Settings → Notifications changes shared per-category rules. Keep the
+device opt-in separate. Use the Dispatcher's `alertAt` for Mac alerts. Fetch a private
+review reason only in its dialog. Seeing a notice and dismissing it are separate actions.
+Leave muted decisions visible in their threads. Ordinary completions stay quiet.
+
 For WVE-280, a tap on an iOS push follows the same path. `Push.h` and `src-tauri/src/push.rs`
 keep the last tap until the page is ready. `src/mac/push.ts` asks permission only on Enable,
 and `src/host/push.ts` forwards registration changes over the pairing. Never persist a token
@@ -334,9 +339,8 @@ the app's commands, which the page tells the core when it starts (`set_menu`), w
 (`src/app/commands.ts`): ⌘D and ⌘⇧D split, ⌘W closes the Block with the keyboard, ⌘T a new tab's first Block, ⌘⇧[
 and ⌘⇧] the tabs, ⌘⌥ and an arrow the Block that way, ⌘⇧↩ zoom, ⌘N a thread with the agent used last, ⌘⇧N a terminal, ⌘K
 the palette, ⌘= ⌘- ⌘0 the text size of terminals. On the Mac only the menu bar hears those keys; on the iPad and in a browser the
-page does. Closing the window (its red button) hides it, so notifications of threads waiting on
-the person or finishing keep coming, a Bot's current thread's among them, and a click shows the
-thread in its Session, or a Bot's thread in the Bot.
+page does. Closing the window (its red button) hides it. Enabled alerts keep coming.
+A click reopens the corresponding item or thread.
 `weave://thread/<host>/<thread>` does the same and `weave://pair-dispatcher?…` offers a pairing,
 once the app is installed. A `weave://search?q=…` URL opens a work search only. Keep outside
 text out of command matching and drop the request during pairing or an existing dialog.

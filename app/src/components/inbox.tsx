@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { threadController, type AppController } from '@/app/app-controller';
+import { requestOpenThread } from '@/app/open-thread';
+import { threadKey, threadController, type AppController } from '@/app/app-controller';
 import { InboxThread, type RequestTarget, useVisibleRequests } from '@/app/inbox-context';
 import type { TranscriptEntry } from '@/chat/acp-transcript';
 import { ElicitationView } from '@/chat/elicitation-view';
 import { ToolCallView } from '@/chat/tool-call-view';
-import type { InboxItem } from '@/host/protocol';
-import { findRequest, pendingId, requestKey, requestOffline, requestPlace } from '@/session/inbox';
+import type { InboxItem, InboxNotice } from '@/host/protocol';
+import { noticeLabels, findRequest, pendingId, requestKey, requestOffline, requestPlace } from '@/session/inbox';
 import { RequestDeadline } from './request-deadline';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from './ui/dialog';
@@ -27,6 +28,73 @@ function SingleRequest({ controller, entry }: { controller: AppController; entry
   );
 }
 
+function NoticeDialog({ controller, notice, close }: {
+  controller: AppController; notice: InboxNotice; close(): void;
+}) {
+  const { getInboxNotice, dismissNoticeItem } = controller.actions;
+  const [detail, setDetail] = useState<InboxNotice>();
+  const [failed, setFailed] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState(false);
+  const viewport = useRef<HTMLDivElement>(null);
+  const { id, hostId, threadId, kind } = notice;
+  const key = hostId && threadId && threadKey(hostId, threadId);
+  const thread = key && controller.model.threads.find((row) => row.key === key);
+  useVisibleRequests(viewport, undefined, detail && notice.seenAt == null ? id : undefined);
+  useEffect(() => {
+    let live = true;
+    void getInboxNotice?.(id).then(
+      (value) => {
+        if (!live) return;
+        if (value?.id === id && value.resolvedAt == null) setDetail(value);
+        else setFailed(true);
+      },
+      () => { if (live) setFailed(true); },
+    );
+    return () => { live = false; };
+  }, [id, getInboxNotice]);
+  const dismiss = async () => {
+    if (!dismissNoticeItem || saving) return;
+    setSaving(true);
+    try {
+      await dismissNoticeItem(id);
+      close();
+    } catch {
+      setSaving(false);
+      setError(true);
+    }
+  };
+  const summary = {
+    review: 'The agent asked you to review this thread.',
+    outage: 'This Host has been offline for at least five minutes.',
+    authentication: 'Sign in again to restore access.',
+    connector: 'Check this connection to resume updates.',
+    failure: 'The turn ended in failure.',
+  };
+  return (
+    <Dialog open onOpenChange={(shown) => { if (!shown) close(); }}>
+      <DialogContent className="flex max-h-[80dvh] flex-col sm:max-w-md">
+        <DialogTitle className="pr-8">{noticeLabels[kind]}</DialogTitle>
+        <DialogDescription className="truncate">
+          {(thread && thread.title) || notice.subject || controller.model.hosts.find((host) => host.id === hostId)?.name || 'Weave'}
+        </DialogDescription>
+        <div ref={viewport} className="min-h-0 overflow-y-auto overscroll-contain">
+          {detail ? (
+            <div data-request-id={id} className="text-sm/relaxed whitespace-pre-wrap wrap-anywhere">
+              {detail.reason || (kind !== 'permission' && kind !== 'question' && summary[kind])}
+            </div>
+          ) : failed ? 'This item is unavailable. Reopen it to check again.' : <Spinner />}
+        </div>
+        {error && <p className="text-sm text-destructive" role="alert">Couldn’t dismiss this item. Try again.</p>}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" disabled={!detail || saving} onClick={dismiss}>Dismiss</Button>
+          {thread && <Button onClick={() => { close(); requestOpenThread(thread.key); }}>Open thread</Button>}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 type Intent = { id: string };
 type Lookup = { intent: Intent; item?: InboxItem; failed?: boolean };
 
@@ -45,9 +113,10 @@ export function useInboxNavigation(controller: AppController, reveal: (selection
   }, [model.starting, dispatcher, dismiss]);
   const current = !model.starting && dispatcher?.status === 'connected' && inbox?.current;
   const candidate = intent && inbox?.items.find((entry) => entry.id === intent.id);
+  const notice = current && intent && inbox?.notices?.find((entry) => entry.id === intent.id);
   const get = actions.getInboxItem;
   useEffect(() => {
-    if (!intent || !current || !get) {
+    if (!intent || !current || notice || !get) {
       setLookup(undefined);
       return;
     }
@@ -57,7 +126,7 @@ export function useInboxNavigation(controller: AppController, reveal: (selection
       () => { if (live) setLookup({ intent, failed: true }); },
     );
     return () => { live = false; };
-  }, [intent, current, get, candidate?.live]);
+  }, [intent, current, get, candidate?.live, !!notice]);
 
   const result = lookup?.intent === intent ? lookup : undefined;
   const item = result?.item;
@@ -96,7 +165,9 @@ export function useInboxNavigation(controller: AppController, reveal: (selection
   const context = { target, items: current ? inbox?.items : undefined, markSeen: actions.markInboxSeen };
 
   let dialog;
-  if (intent && !place) {
+  if (notice) {
+    dialog = <NoticeDialog key={notice.id} controller={controller} notice={notice} close={dismiss} />;
+  } else if (intent && !place) {
     const resolved = gone || (ready && !match);
     const preview = key && match && !failure;
     const title = resolved ? 'No longer waiting' : offline ? 'Request offline' : failure ? 'Request unavailable'

@@ -68,6 +68,7 @@ use weave_host_protocol::dispatcher::DISPATCHER_PROTOCOL;
 use weave_host_protocol::dispatcher::DISPATCHER_SUBPROTOCOL;
 use weave_host_protocol::dispatcher::DOTFILES_FEATURE;
 use weave_host_protocol::dispatcher::DestroyMachineRequest;
+use weave_host_protocol::dispatcher::DismissNoticeRequest;
 use weave_host_protocol::dispatcher::DispatcherAddress;
 use weave_host_protocol::dispatcher::DispatcherChallenge;
 use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
@@ -101,6 +102,7 @@ use weave_host_protocol::dispatcher::MACHINES_FEATURE;
 use weave_host_protocol::dispatcher::MachineSettingsResponse;
 use weave_host_protocol::dispatcher::MarkBotReadRequest;
 use weave_host_protocol::dispatcher::MarkInboxSeenRequest;
+use weave_host_protocol::dispatcher::NOTIFICATIONS_FEATURE;
 use weave_host_protocol::dispatcher::NewBotThreadRequest;
 use weave_host_protocol::dispatcher::OccurrenceResponse;
 use weave_host_protocol::dispatcher::OfferHostRequest;
@@ -125,6 +127,7 @@ use weave_host_protocol::dispatcher::SendToBotRequest;
 use weave_host_protocol::dispatcher::SetCredentialRequest;
 use weave_host_protocol::dispatcher::SetDotfilesHostRequest;
 use weave_host_protocol::dispatcher::SetDotfilesRequest;
+use weave_host_protocol::dispatcher::SetNotificationPreferenceRequest;
 use weave_host_protocol::dispatcher::SyncDotfilesRequest;
 use weave_host_protocol::dispatcher::UnlockCredentialsRequest;
 use weave_host_protocol::dispatcher::UnwatchBotsRequest;
@@ -264,6 +267,7 @@ pub(crate) fn features() -> Vec<String> {
         BOTS_AVATAR_FEATURE.to_owned(),
         BOTS_READ_FEATURE.to_owned(),
         INBOX_FEATURE.to_owned(),
+        NOTIFICATIONS_FEATURE.to_owned(),
         PUSH_FEATURE.to_owned(),
         weave_host_protocol::policy::WAIT_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
@@ -989,6 +993,10 @@ async fn handlers(
     handle!(builder, connection, shared, request: NewBotThreadRequest =>
         shared.new_bot_thread(&request.bot).map(|bot| BotResponse { bot }));
     handle!(builder, connection, shared, _request: ListInboxRequest => shared.inbox());
+    handle!(builder, connection, shared, request: SetNotificationPreferenceRequest =>
+        shared.set_preference(request.preference).map(|()| Empty {}));
+    handle!(builder, connection, shared, request: DismissNoticeRequest =>
+        shared.dismiss_notice(&request.id).map(|()| Empty {}));
     handle!(builder, connection, shared, request: GetInboxItemRequest => shared.inbox_item(&request.id));
     handle!(builder, connection, shared, request: MarkInboxSeenRequest => shared.mark_inbox_seen(&request.id));
     handle!(builder, connection, shared, request: MarkBotReadRequest =>

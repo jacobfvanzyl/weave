@@ -20,13 +20,15 @@ export const InboxThread = createContext<string | undefined>(undefined);
 
 /** A transcript may be mounted in a background tab or hidden by another Block.
  * Count a visible part of the actual card, including the top of a tall form. */
-export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | null>, rows: ReadonlyMap<string, unknown> | string | undefined) {
+export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | null>, rows: ReadonlyMap<string, unknown> | string | undefined, noticeId?: string) {
   const { items, markSeen } = useContext(InboxContext);
   const key = useContext(InboxThread);
   useEffect(() => {
     const view = viewport.current;
-    if (!key || !view || !(typeof rows === 'string' ? rows : rows?.size) || !items?.length || !markSeen || !window.IntersectionObserver) return;
-    const waiting = new Map(items.filter((item) => requestKey(item) === key && item.live && item.seenAt == null)
+    if (!view || !markSeen || !window.IntersectionObserver) return;
+    if (!noticeId && (!key || !(typeof rows === 'string' ? rows : rows?.size))) return;
+    const waiting = noticeId ? new Map([[noticeId, noticeId]]) : new Map((items ?? [])
+      .filter((item) => requestKey(item) === key && item.live && item.seenAt == null)
       .map((item) => [item.request.pendingId, item.id]));
     if (!waiting.size) return;
     const visible = new Set<Element>();
@@ -97,5 +99,5 @@ export function useVisibleRequests(viewport: React.RefObject<HTMLDivElement | nu
       document.removeEventListener('focusin', focus);
       view.removeEventListener('scroll', check);
     };
-  }, [key, items, markSeen, rows, viewport]);
+  }, [key, items, markSeen, rows, viewport, noticeId]);
 }

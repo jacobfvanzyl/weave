@@ -1,6 +1,6 @@
 import { sessionKey, threadKey, type AppModel } from '@/app/app-controller';
 import { allSubagents, pendingRequests, type AcpTranscript, type TranscriptEntry } from '@/chat/acp-transcript';
-import type { InboxItem } from '@/host/protocol';
+import type { InboxItem, InboxNotice, NotificationKind } from '@/host/protocol';
 import { blockOfThread } from './blocks';
 import { botSelection } from './bots';
 import { botSessionKey, botSessionKeys, threadSessions } from './sessions';
@@ -33,8 +33,13 @@ export function requestPlace(model: AppModel, item: InboxItem) {
   if (block) return { selection, block: block.id };
 }
 
+export const noticeLabels: Record<NotificationKind, string> = {
+  permission: 'Permission', question: 'Question', review: 'Review requested', outage: 'Host offline',
+  failure: 'Turn failed', authentication: 'Sign-in expired', connector: 'Connection problem',
+};
+
 export type InboxRow = {
-  kind: 'Request'; item: InboxItem; key: string; id: string; title: string; detail: string;
+  kind: 'Request'; item: InboxItem | InboxNotice; key: string; id: string; title: string; detail: string;
   at: number; offline: boolean; label: string;
 };
 export type WaitingRow = Destination | InboxRow;
@@ -62,7 +67,7 @@ export function waitingRows(model: AppModel, work: Destination[]): WaitingRow[] 
   const fallback = legacy.filter((entry) => {
     const hostId = entry.kind === 'Bot' ? entry.bot.hostId : threads.get(entry.key)?.hostId;
     const host = hostId && names.get(hostId);
-    if (host && host.reportsRequests && inbox.current) return false;
+    if (host && host.reportsRequests && (inbox.current || inbox.preferences)) return false;
     if (entry.kind === 'Bot' && entry.bot.thread) local.add(threadKey(entry.bot.hostId, entry.bot.thread));
     if (entry.kind === 'Thread') local.add(entry.key);
     return true;
@@ -91,5 +96,15 @@ export function waitingRows(model: AppModel, work: Destination[]): WaitingRow[] 
       label: (groups.get(group) ?? 0) > 1 ? label + ' ' + index : label,
     };
   });
-  return [...rows, ...fallback].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const notices = (inbox.notices ?? []).map((item): InboxRow => {
+    const key = item.hostId && item.threadId ? threadKey(item.hostId, item.threadId) : item.id;
+    const label = noticeLabels[item.kind];
+    const name = item.hostId && names.get(item.hostId)?.name;
+    return {
+      kind: 'Request', key, item, id: item.id, at: item.createdAt, label,
+      title: destinations.get(key)?.title || threads.get(key)?.title || item.subject || name || label,
+      detail: item.threadId && name ? name : 'Weave', offline: !inbox.current,
+    };
+  });
+  return [...rows, ...notices, ...fallback].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
 }

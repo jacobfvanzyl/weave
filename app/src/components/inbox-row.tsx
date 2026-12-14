@@ -18,11 +18,12 @@ export function RequestRow({ row, open }: { row: InboxRow; open(id: string): voi
 
 export function RequestLabel({ row }: { row: InboxRow }) {
   const seen = row.item.seenAt != null;
+  const request = 'request' in row.item ? row.item.request : undefined;
   return (
     <>
       <span className={cn('grid size-8 shrink-0 place-items-center rounded-lg', row.offline || seen
         ? 'bg-muted text-muted-foreground' : 'bg-warning/10 text-warning')}>
-        <HugeiconsIcon icon={row.item.request.kind === 'permission' ? Shield01Icon : BubbleChatIcon}
+        <HugeiconsIcon icon={request?.kind === 'permission' ? Shield01Icon : BubbleChatIcon}
           aria-hidden strokeWidth={1.7} className="size-[18px]" />
       </span>
       <span className="min-w-0 flex-1">
@@ -36,8 +37,8 @@ export function RequestLabel({ row }: { row: InboxRow }) {
       </span>
       <span className="flex shrink-0 flex-col items-end gap-0.5 text-xs text-muted-foreground">
         <span className={cn(row.offline && 'text-peach')}>{row.offline ? 'Offline' : seen ? 'Seen' : 'New'}</span>
-        {row.item.request.expiresAt != null
-          ? <Deadline at={row.item.request.expiresAt} />
+        {request?.expiresAt != null
+          ? <Deadline at={request.expiresAt} />
           : <time className="tabular-nums" dateTime={new Date(row.at).toISOString()}>{sinceLabel(row.at)}</time>}
       </span>
     </>

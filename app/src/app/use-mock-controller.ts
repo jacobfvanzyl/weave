@@ -728,9 +728,11 @@ const inboxFixture = (now: number): MockState => {
       known: state.model.known?.map((item) => item.directory === WEAVE
         ? { ...item, keepsOwn: true, threads: [REVIEW, 'focus', 'notes'] } : item),
       hosts: hosts(now, 'unreachable').map((host) => ({ ...host, reportsRequests: true })),
-      inbox: { current: true, items: [
+      inbox: { current: true, preferences: [], notices: [
+        { id: 'review', kind: 'review', hostId: MAC, threadId: 'focus', createdAt: now - MINUTE, alertAt: now - 30_000 },
+      ], items: [
         request('first', 'focus', 'desk-permission', 6),
-        request('second', 'focus', 'focus-permission', 5),
+        { ...request('second', 'focus', 'focus-permission', 5), alertAt: now - MINUTE },
         { ...request('scout', 'b-scout-now', 'desk-permission', 4), seenAt: now - MINUTE },
         request('report', 'nightly', 'report-format', 3),
         request('build', 'upload-failures', 'upload', 2, SERVER),
@@ -1354,11 +1356,30 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
       },
       ...threadActions(selectedKey),
       async getInboxItem(id) { return state.current.model.inbox?.items.find((item) => item.id === id); },
+      async getInboxNotice(id) {
+        const notice = state.current.model.inbox?.notices?.find((item) => item.id === id);
+        return notice && { ...notice, reason: 'Please review the new tab order before I update the shortcuts.' };
+      },
+      async dismissNoticeItem(id) {
+        const inbox = state.current.model.inbox;
+        if (!inbox) return;
+        const notices = inbox.notices?.filter((notice) => notice.id !== id);
+        update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, notices } } }));
+      },
+      async setNotificationPreference(rule) {
+        const inbox = state.current.model.inbox;
+        if (!inbox?.preferences) return;
+        const preferences = inbox.preferences.filter((p) => p.scope !== rule.scope || p.kind !== rule.kind);
+        if (rule.mode != null || rule.graceSeconds != null) preferences.push(rule);
+        update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, preferences } } }));
+      },
       markInboxSeen(id) {
         const inbox = state.current.model.inbox;
         if (!inbox) return;
-        const items = inbox.items.map((item) => item.id === id ? { ...item, seenAt: Date.now() } : item);
-        update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, items } } }));
+        const seen = { seenAt: Date.now() };
+        const items = inbox.items.map((item) => item.id === id ? { ...item, ...seen } : item);
+        const notices = inbox.notices?.map((item) => item.id === id ? { ...item, ...seen } : item);
+        update((current) => ({ ...current, model: { ...current.model, inbox: { ...inbox, items, notices } } }));
       },
       inspectRequest(key) {
         update((current) => ({ ...current, inspecting: key }));
