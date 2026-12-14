@@ -764,3 +764,85 @@ async fn a_client_that_stops_answering_pings_is_closed() {
     cli.shutdown().await;
     dispatcher.stop().await;
 }
+
+#[tokio::test]
+async fn private_post_and_paired_socket_share_one_listener() {
+    use hmac::Mac as _;
+    use weave_host_protocol::ingress::ConfigureConnection;
+    use weave_host_protocol::ingress::ListConnections;
+    use weave_host_protocol::ingress::Rule;
+    use weave_host_protocol::ingress::Source;
+    use weave_host_protocol::ingress::Target;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (d, _task) = start(dir.path(), Arc::new(FakeServe::default()));
+    d.unlock_credentials("a passphrase for the test".into(), true)
+        .await
+        .expect("unlock");
+    let cli = ask(dir.path()).await;
+    let (url, code) = offer(&cli).await;
+    let (phone, _, _) = pair(&url, &code).await;
+    let add = ConfigureConnection::Add {
+        name: "origin".into(),
+        source: Source::Github {
+            repository: "test/demo".into(),
+            repository_id: 44,
+        },
+    };
+    assert!(phone.send(add.clone()).await.is_err());
+    cli.send(add).await.expect("connection");
+    let secret = "local test secret only";
+    let report = cli
+        .send(ConfigureConnection::Subscribe {
+            rule: Rule {
+                name: "build".into(),
+                connection: "origin".into(),
+                event: "push".into(),
+                prompt: "Review this push".into(),
+                max_age_seconds: 900,
+                coalesce: false,
+                destination: Target::Inbox,
+            },
+            secret: secret.into(),
+        })
+        .await
+        .expect("rule");
+    let path = &report.rules[0].path;
+    assert!(path.starts_with("http://127.0.0.1:"));
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+    let body=serde_json::json!({"repository":{"id":44,"full_name":"test/demo"},"ref":"refs/heads/main","before":"a".repeat(40),"after":"b".repeat(40)}).to_string();
+    let mut mac = hmac::Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).expect("hmac");
+    mac.update(body.as_bytes());
+    let signature = format!("sha256={:x}", mac.finalize().into_bytes());
+    for (id, bytes, status) in [
+        ("d1", format!("{body} "), 403),
+        ("d1", "0".repeat(205_000), 413),
+        ("d1", body.clone(), 202),
+        ("d2", body, 202),
+    ] {
+        let response = client
+            .post(path)
+            .header("X-GitHub-Delivery", id)
+            .header("X-Hub-Signature-256", &signature)
+            .body(bytes)
+            .send()
+            .await
+            .expect("post");
+        assert_eq!(response.status().as_u16(), status);
+    }
+    let report = phone
+        .send(ListConnections {})
+        .await
+        .expect("paired diagnostics");
+    assert_eq!(report.receipts.len(), 1);
+    assert_eq!(report.receipts[0].state, "inbox");
+    assert!(
+        !serde_json::to_string(&report)
+            .expect("json")
+            .contains(secret)
+    );
+    d.stop().await;
+}

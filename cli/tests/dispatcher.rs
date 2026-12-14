@@ -2194,3 +2194,58 @@ fn dotfiles_cli_sets_syncs_overrides_and_clears() {
     let cleared_status: DotfilesStatus = serde_json::from_slice(&cleared.stdout).expect("json");
     assert_eq!(cleared_status.settings.repo, None);
 }
+
+#[test]
+fn a_webhook_rule_has_a_private_key_and_a_side_effect_free_preview() {
+    let world = World::new();
+    world
+        .runtime
+        .block_on(
+            world
+                .dispatcher
+                .unlock_credentials("fixture passphrase for an isolated Dispatcher".into(), true),
+        )
+        .expect("unlock");
+    let key = world.dir.path().join("key");
+    let body = world.dir.path().join("body");
+    std::fs::write(&key, "whsec_AAECAwQFBgcICQoLDA0ODw==\n").expect("key");
+    std::fs::write(&body, r#"{"type":"example","data":{}}"#).expect("body");
+    let cmd = |args: &[&str]| json(&world.weave_there(args));
+    assert_eq!(
+        cmd(&["connections", "add", "ci", "--standard", "--json"])[0]["name"],
+        "ci"
+    );
+    let rules = cmd(&[
+        "rules",
+        "add",
+        "alert",
+        "--connection",
+        "ci",
+        "--inbox",
+        "--event",
+        "example",
+        "--prompt",
+        "Check",
+        "--secret-file",
+        key.to_str().expect("path"),
+        "--json",
+    ]);
+    assert!(rules[0]["path"].as_str().expect("url").contains("/hooks/"));
+    assert!(!rules.to_string().contains("whsec_"));
+    assert_eq!(
+        cmd(&[
+            "rules",
+            "dry-run",
+            "alert",
+            "--file",
+            body.to_str().expect("path"),
+            "--json"
+        ])["preview"],
+        "matched"
+    );
+    assert_eq!(cmd(&["rules", "history", "--json"]), serde_json::json!([]));
+    assert_eq!(
+        cmd(&["rules", "pause", "alert", "--json"])[0]["paused"],
+        true
+    );
+}

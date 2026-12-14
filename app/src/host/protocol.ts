@@ -1382,6 +1382,94 @@ export type BotState = "working" | "needsYou" | "idle";
  */
 export type PushEnvironment = "sandbox" | "production";
 /**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Source".
+ */
+export type Source =
+  | {
+      repository: string;
+      repositoryId: number;
+      provider: "github";
+    }
+  | {
+      provider: "standard";
+    };
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Target".
+ */
+export type Target =
+  | {
+      bot: string;
+      target: "bot";
+    }
+  | {
+      host: string;
+      thread: SessionId;
+      target: "thread";
+    }
+  | {
+      host: string;
+      agent: string;
+      cwd: string;
+      target: "run";
+    }
+  | {
+      target: "inbox";
+    };
+/**
+ * Only accepted over the Dispatcher's local socket. Secret fields are write-only.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ConfigureConnection".
+ */
+export type ConfigureConnection =
+  | {
+      name: string;
+      source: Source;
+      operation: "add";
+    }
+  | {
+      rule: Rule;
+      secret: string;
+      operation: "subscribe";
+    }
+  | {
+      name: string;
+      secret: string;
+      operation: "rotate";
+    }
+  | {
+      name: string;
+      operation: "remove";
+    };
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ChangeRule".
+ */
+export type ChangeRule =
+  | {
+      name: string;
+      operation: "pause";
+    }
+  | {
+      name: string;
+      operation: "resume";
+    }
+  | {
+      name: string;
+      operation: "remove";
+    }
+  | {
+      name: string;
+      payload: unknown;
+      operation: "preview";
+    }
+  | {
+      receipt: string;
+      operation: "rerun";
+    };
+/**
  * Categories a person can configure independently.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9698,6 +9786,67 @@ export interface PushKey {
   privateKey: string;
 }
 /**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ListConnections".
+ */
+export interface ListConnections {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Report".
+ */
+export interface Report {
+  connections: ConnectionStatus[];
+  rules: RuleStatus[];
+  receipts: Receipt[];
+  preview?: string | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ConnectionStatus".
+ */
+export interface ConnectionStatus {
+  name: string;
+  source: Source;
+  health: string;
+  backlog: number;
+  retries: number;
+  expired: number;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "RuleStatus".
+ */
+export interface RuleStatus {
+  rule: Rule;
+  path: string;
+  paused: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Rule".
+ */
+export interface Rule {
+  name: string;
+  connection: string;
+  event: string;
+  destination: Target;
+  prompt: string;
+  maxAgeSeconds: number;
+  coalesce: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Receipt".
+ */
+export interface Receipt {
+  id: string;
+  rule: string;
+  state: string;
+  receivedAt: number;
+  expiresAt: number;
+  attempts: number;
+}
+/**
  * `inbox/list`: all outstanding requests, unseen and seen.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -10700,6 +10849,7 @@ export const HOST_PROTOCOL = {
       "push": "push",
       "waitForPerson": "wait_for_person",
       "inbox": "inbox",
+      "webhooks": "webhooks",
       "notifications": "notifications",
       "credentials": "credentials",
       "dotfiles": "dotfiles",
@@ -10971,6 +11121,9 @@ export interface DispatcherRequests {
   "bots/newThread": { params: NewBotThreadRequest; result: BotResponse };
   "push/register": { params: RegisterPushRequest; result: Empty };
   "push/configure": { params: ConfigurePushRequest; result: Empty };
+  "connections/list": { params: ListConnections; result: Report };
+  "connections/configure": { params: ConfigureConnection; result: Report };
+  "rules/change": { params: ChangeRule; result: Report };
   "inbox/list": { params: ListInboxRequest; result: ListInboxResponse };
   "inbox/get": { params: GetInboxItemRequest; result: InboxItemResponse };
   "inbox/markSeen": { params: MarkInboxSeenRequest; result: InboxItemResponse };

@@ -190,6 +190,9 @@ pub(crate) async fn run(shared: Arc<Shared>) {
         let now = shared.config.clock.now();
         // The Bots first, so an occurrence due as one pauses is skipped.
         shared.check_health(now);
+        if let Err(why) = shared.store.expire_hooks(now) {
+            tracing::warn!(%why,"expiring webhook receipts");
+        }
         let bots_next = bots::consider(&shared, now);
         shared.bots_changed();
         let next = [consider_all(&shared, now), bots_next]

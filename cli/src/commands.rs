@@ -11,6 +11,7 @@ pub mod dispatcher;
 pub mod dotfiles;
 pub mod hosts;
 pub mod inbox;
+pub mod ingress;
 pub mod projects;
 pub mod run;
 pub mod schedules;

@@ -10,6 +10,7 @@ pub(crate) mod credentials;
 mod devices;
 pub(crate) mod dotfiles;
 mod inbox;
+pub(crate) mod ingress;
 pub(crate) use inbox::directory;
 mod machines;
 pub(crate) mod notifications;
@@ -59,7 +60,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 22] = [
+const MIGRATIONS: [&str; 23] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -397,6 +398,7 @@ const MIGRATIONS: [&str; 22] = [
     // Write notification work in the same transaction as either insertion (WVE-280).
     include_str!("store/push.sql"),
     include_str!("store/notifications.sql"),
+    include_str!("store/ingress.sql"),
 ];
 
 /// A Host that joined the Dispatcher, or was paired with it before Hosts joined it.
@@ -769,6 +771,12 @@ impl Store {
         let started = work.as_ref().and_then(|work| work.started(answer));
         if let Some((thread_id, turn_id)) = &started {
             calls::begun(&transaction, id, thread_id, turn_id).map_err(failed)?;
+            transaction
+                .execute(
+                    "UPDATE receipts SET thread_id=?2,turn_id=?3 WHERE delivery=?1",
+                    params![id, thread_id, turn_id],
+                )
+                .map_err(failed)?;
         }
         if let Some(work) = &work {
             bots::answered(&transaction, id, work, answer).map_err(failed)?;
@@ -954,7 +962,7 @@ mod tests {
 
     use super::*;
 
-    fn host(id: &str) -> StoredHost {
+    pub(super) fn host(id: &str) -> StoredHost {
         StoredHost {
             host_id: id.to_owned(),
             name: format!("host {id}"),

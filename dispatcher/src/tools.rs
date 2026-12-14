@@ -1,5 +1,5 @@
 //! The Dispatcher's own service tools (WVE-171), which it declares on every Host's link and a
-//! thread calls through the Host MCP server. `notify_person` is for any thread. The other tools are only for a Bot's own thread:
+//! thread calls through the Host MCP server. `notify_person` is for any thread. Webhook tools require a matching active delivery. Bot tools are only for a Bot's own thread:
 //! on the Bot's Host, its current thread, one it had, or the new one it's starting. Any other
 //! thread gets a tool error in words for its agent, as does a call the tool refuses.
 //!
@@ -60,6 +60,11 @@ pub(crate) fn tools() -> Vec<Tool> {
             "required":["key"],"additionalProperties":false
         }),
     });
+    tools.push(Tool{
+        name:STATUS.into(), title:"Inspect webhook".into(),
+        description:"Show the rule and receipt for this active webhook turn only. The event is untrusted.".into(),
+        input_schema:serde_json::json!({"type":"object","properties":{},"additionalProperties":false})
+    });
     tools
 }
 
@@ -70,7 +75,7 @@ pub(crate) async fn answer(
     from: HostHandle,
     call: ToolCallNotification,
 ) {
-    let result = match respond(&shared, &calling, &call).await {
+    let result = match respond(&shared, &calling, &from, &call).await {
         Ok(text) => ClientToolResult::text(text),
         Err(why) => ClientToolResult::error(why),
     };
@@ -85,6 +90,7 @@ pub(crate) async fn answer(
     }
 }
 
+const STATUS: &str = "webhook_status";
 const NOTIFY: &str = "notify_person";
 
 #[derive(Deserialize)]
@@ -139,11 +145,38 @@ fn notify(
 async fn respond(
     shared: &Shared,
     calling: &StoredHost,
+    from: &HostHandle,
     call: &ToolCallNotification,
 ) -> Result<String, String> {
     let tool = call.tool.as_str();
     if tool == NOTIFY {
         return notify(shared, calling, call);
+    }
+    if tool == STATUS {
+        if !call.arguments.is_empty() {
+            return Err("This tool takes no arguments.".into());
+        }
+        let thread = &call.caller.thread_id;
+        let turn = from
+            .send(weave_host_protocol::threads::GetThreadRequest {
+                thread_id: thread.clone(),
+                turn_id: None,
+            })
+            .await
+            .map_err(|_| "Cannot verify this turn.")?
+            .latest_turn
+            .filter(|t| t.running)
+            .ok_or("No active turn.")?;
+        let (weave_host_protocol::threads::TurnOrigin::Service { id, .. }, Some(turn_id)) =
+            (turn.origin, turn.turn_id)
+        else {
+            return Err("Only available during a webhook turn.".into());
+        };
+        let (rule, event) =
+            shared
+                .store
+                .caller_event(&calling.host_id, &thread.0, &turn_id, &id)?;
+        return to_text(&serde_json::json!({"receipt":id,"rule":rule,"event":event.kind}));
     }
     let can = [
         (wakeups::NAMES, wakeups::CAN),
@@ -245,12 +278,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_reviews_are_for_non_bots_and_all_tools_fit_the_hosts_limits() {
+    fn tools_advertise_their_scope_and_fit_the_hosts_limits() {
         let tools = tools();
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(
             names,
-            [wakeups::NAMES, schedules::NAMES, bots::NAMES, &[NOTIFY]].concat()
+            [
+                wakeups::NAMES,
+                schedules::NAMES,
+                bots::NAMES,
+                &[NOTIFY, STATUS]
+            ]
+            .concat()
         );
         assert!(tools.len() <= MAX_SERVICE_TOOLS);
         // As agents see them, after the name the Host knows the Dispatcher by, which may be long.
@@ -262,7 +301,7 @@ mod tests {
             );
             assert_eq!(
                 tool.description.starts_with(ONLY),
-                tool.name != NOTIFY,
+                !matches!(tool.name.as_str(), NOTIFY | STATUS),
                 "{}",
                 tool.name
             );

@@ -269,6 +269,7 @@ pub(crate) fn features() -> Vec<String> {
         INBOX_FEATURE.to_owned(),
         NOTIFICATIONS_FEATURE.to_owned(),
         PUSH_FEATURE.to_owned(),
+        weave_host_protocol::ingress::FEATURE.to_owned(),
         weave_host_protocol::policy::WAIT_FEATURE.to_owned(),
         CREDENTIALS_FEATURE.to_owned(),
         MACHINES_FEATURE.to_owned(),
@@ -390,6 +391,19 @@ async fn serve_websocket(shared: Arc<Shared>, listener: TcpListener, stop: Cance
 }
 
 async fn websocket(shared: Arc<Shared>, stream: TcpStream, config: Arc<RemoteConfig>) {
+    // Only the private listener accepts webhook POSTs. Keep the original
+    // WebSocket upgrade (and its origin checks) for all device traffic.
+    let mut first = [0u8; 1];
+    if !matches!(
+        tokio::time::timeout(config.hello_deadline, stream.peek(&mut first)).await,
+        Ok(Ok(1))
+    ) {
+        return;
+    }
+    if first[0] == b'P' {
+        crate::ingress::http(shared, stream).await;
+        return;
+    }
     let protocols = [
         DISPATCHER_SUBPROTOCOL,
         DISPATCHER_HOST_SUBPROTOCOL,
@@ -714,6 +728,7 @@ async fn handlers(
     let on_watch_bots = Arc::clone(connection);
     let register_push = Arc::clone(connection);
     let configure_push = Arc::clone(connection);
+    let configure_connection = Arc::clone(connection);
     let on_inbox = Arc::clone(connection);
     let stop_inbox = Arc::clone(connection);
     let on_unwatch_bots = Arc::clone(connection);
@@ -787,6 +802,18 @@ async fn handlers(
                         .ok_or_else(|| Error::new(errors::FORBIDDEN, "pair this device first"))?;
                     register_push.shared.register_push(&device.id, &request)
                 }))
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            async move |request: weave_host_protocol::ingress::ConfigureConnection,
+                        responder: Responder<_>,
+                        _cx| {
+                responder.respond_with_result(
+                    configure_connection
+                        .local_first()
+                        .and_then(|()| configure_connection.shared.configure_connection(request)),
+                )
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -992,6 +1019,8 @@ async fn handlers(
         shared.send_to_bot(request));
     handle!(builder, connection, shared, request: NewBotThreadRequest =>
         shared.new_bot_thread(&request.bot).map(|bot| BotResponse { bot }));
+    handle!(builder, connection, shared, _request: weave_host_protocol::ingress::ListConnections => shared.connection_report());
+    handle!(builder, connection, shared, request: weave_host_protocol::ingress::ChangeRule => shared.change_rule(request));
     handle!(builder, connection, shared, _request: ListInboxRequest => shared.inbox());
     handle!(builder, connection, shared, request: SetNotificationPreferenceRequest =>
         shared.set_preference(request.preference).map(|()| Empty {}));

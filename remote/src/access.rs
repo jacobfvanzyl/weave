@@ -114,6 +114,12 @@ impl Remote {
         lock(&self.address).clone()
     }
 
+    /// The URL clients can reach through Serve. During startup or a Serve
+    /// retry this may be unavailable even though the local socket is bound.
+    pub fn published_url(&self) -> Option<String> {
+        self.state.try_lock().ok()?.as_ref()?.url.clone()
+    }
+
     /// Whether remote access is on.
     pub fn is_on(&self) -> bool {
         lock(&self.address).is_some()

@@ -29,6 +29,7 @@ use weave_host_protocol::events;
 use weave_host_protocol::files;
 use weave_host_protocol::hello;
 use weave_host_protocol::host;
+use weave_host_protocol::ingress;
 use weave_host_protocol::mcp;
 use weave_host_protocol::pending;
 use weave_host_protocol::policy;
@@ -233,6 +234,9 @@ fn schema() -> Value {
         "bots/newThread" => dispatcher::NewBotThreadRequest,
         "push/register" => dispatcher::RegisterPushRequest,
         "push/configure" => dispatcher::ConfigurePushRequest,
+        "connections/list" => ingress::ListConnections,
+        "connections/configure" => ingress::ConfigureConnection,
+        "rules/change" => ingress::ChangeRule,
         "inbox/list" => dispatcher::ListInboxRequest,
         "inbox/get" => dispatcher::GetInboxItemRequest,
         "inbox/markSeen" => dispatcher::MarkInboxSeenRequest,
@@ -335,6 +339,7 @@ fn schema() -> Value {
                     "push": dispatcher::PUSH_FEATURE,
                     "waitForPerson": policy::WAIT_FEATURE,
                     "inbox": dispatcher::INBOX_FEATURE,
+                    "webhooks": ingress::FEATURE,
                     "notifications": dispatcher::NOTIFICATIONS_FEATURE,
                     "credentials": dispatcher::CREDENTIALS_FEATURE,
                     "dotfiles": dispatcher::DOTFILES_FEATURE,

@@ -8,6 +8,11 @@ triggers and Bots and starts their work on the Hosts. The `weave dispatcher` sub
 computer paired with it over its WebSocket (`cli/src/dispatcher.rs`, `cli/src/paired.rs`;
 WVE-176).
 
+`ingress.rs` handles private POSTs on the existing Serve listener and trusted Edge
+receipts. `ingress/event.rs` authenticates bytes and normalizes events. Migration 23 in
+`store/ingress.sql` binds each receipt to its delivery or inbox item. Check pause and
+expiry again before sending. Never sync the per-rule signing keys to Hosts (WVE-146).
+
 It is a client of each Host over the Host protocol, as a **service**, so a Host lets it do only
 what starting and following threads needs (`FOR_SERVICES` in `host/src/client.rs`). Hosts join
 it and keep a connection open to it (ADR 0030, WVE-194), over which it says `host/hello`; it

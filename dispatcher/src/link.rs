@@ -582,6 +582,17 @@ async fn send_pending(
             }
             delivery.work = work;
         }
+        match shared
+            .store
+            .begin_delivery(&delivery.id, shared.config.clock.now())
+        {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(why) => {
+                tracing::warn!(%why,"checking pending work");
+                return;
+            }
+        }
         match send(connection, &delivery.work).await {
             Ok(answer) => {
                 if let Err(why) = shared.store.delivered(&delivery.id, &answer) {

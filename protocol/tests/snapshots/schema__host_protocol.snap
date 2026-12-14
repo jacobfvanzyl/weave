@@ -478,6 +478,18 @@ expression: schema()
       "params": "ConfigurePushRequest",
       "result": "Empty"
     },
+    "connections/list": {
+      "params": "ListConnections",
+      "result": "Report"
+    },
+    "connections/configure": {
+      "params": "ConfigureConnection",
+      "result": "Report"
+    },
+    "rules/change": {
+      "params": "ChangeRule",
+      "result": "Report"
+    },
     "inbox/list": {
       "params": "ListInboxRequest",
       "result": "ListInboxResponse"
@@ -627,6 +639,7 @@ expression: schema()
         "push": "push",
         "waitForPerson": "wait_for_person",
         "inbox": "inbox",
+        "webhooks": "webhooks",
         "notifications": "notifications",
         "credentials": "credentials",
         "dotfiles": "dotfiles",
@@ -14402,6 +14415,471 @@ expression: schema()
         "teamId",
         "keyId",
         "privateKey"
+      ]
+    },
+    "ListConnections": {
+      "type": "object"
+    },
+    "Report": {
+      "type": "object",
+      "properties": {
+        "connections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConnectionStatus"
+          }
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RuleStatus"
+          }
+        },
+        "receipts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Receipt"
+          }
+        },
+        "preview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "connections",
+        "rules",
+        "receipts"
+      ]
+    },
+    "ConnectionStatus": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/Source"
+        },
+        "health": {
+          "type": "string"
+        },
+        "backlog": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "retries": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "expired": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "health",
+        "backlog",
+        "retries",
+        "expired"
+      ]
+    },
+    "Source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string"
+            },
+            "repositoryId": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "provider": {
+              "type": "string",
+              "const": "github"
+            }
+          },
+          "required": [
+            "provider",
+            "repository",
+            "repositoryId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "provider": {
+              "type": "string",
+              "const": "standard"
+            }
+          },
+          "required": [
+            "provider"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "RuleStatus": {
+      "type": "object",
+      "properties": {
+        "rule": {
+          "$ref": "#/$defs/Rule"
+        },
+        "path": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "rule",
+        "path",
+        "paused"
+      ]
+    },
+    "Rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "destination": {
+          "$ref": "#/$defs/Target"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "maxAgeSeconds": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "coalesce": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "connection",
+        "event",
+        "destination",
+        "prompt",
+        "maxAgeSeconds",
+        "coalesce"
+      ]
+    },
+    "Target": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bot": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string",
+              "const": "bot"
+            }
+          },
+          "required": [
+            "target",
+            "bot"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "thread": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "target": {
+              "type": "string",
+              "const": "thread"
+            }
+          },
+          "required": [
+            "target",
+            "host",
+            "thread"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "string"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string",
+              "const": "run"
+            }
+          },
+          "required": [
+            "target",
+            "host",
+            "agent",
+            "cwd"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string",
+              "const": "inbox"
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "Receipt": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "rule": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "receivedAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "expiresAt": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "attempts": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "id",
+        "rule",
+        "state",
+        "receivedAt",
+        "expiresAt",
+        "attempts"
+      ]
+    },
+    "ConfigureConnection": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "source": {
+              "$ref": "#/$defs/Source"
+            },
+            "operation": {
+              "type": "string",
+              "const": "add"
+            }
+          },
+          "required": [
+            "operation",
+            "name",
+            "source"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {
+              "$ref": "#/$defs/Rule"
+            },
+            "secret": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "subscribe"
+            }
+          },
+          "required": [
+            "operation",
+            "rule",
+            "secret"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "secret": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "rotate"
+            }
+          },
+          "required": [
+            "operation",
+            "name",
+            "secret"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        }
+      ],
+      "description": "Only accepted over the Dispatcher's local socket. Secret fields are write-only."
+    },
+    "ChangeRule": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "pause"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "resume"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "remove"
+            }
+          },
+          "required": [
+            "operation",
+            "name"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "payload": true,
+            "operation": {
+              "type": "string",
+              "const": "preview"
+            }
+          },
+          "required": [
+            "operation",
+            "name",
+            "payload"
+          ],
+          "description": "Evaluate only a local fixture. Cannot enqueue a delivery."
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "receipt": {
+              "type": "string"
+            },
+            "operation": {
+              "type": "string",
+              "const": "rerun"
+            }
+          },
+          "required": [
+            "operation",
+            "receipt"
+          ]
+        }
       ]
     },
     "ListInboxRequest": {

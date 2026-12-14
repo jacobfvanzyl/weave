@@ -45,6 +45,7 @@ pub mod events;
 pub mod files;
 pub mod hello;
 pub mod host;
+pub mod ingress;
 pub mod mcp;
 pub mod pending;
 pub mod policy;

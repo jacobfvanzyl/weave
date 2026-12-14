@@ -39,6 +39,7 @@ mod dotfiles;
 mod failures;
 mod follows;
 mod inbox;
+pub mod ingress;
 mod joins;
 mod link;
 pub mod machines;
@@ -217,6 +218,7 @@ pub(crate) struct Shared {
     /// The API's connections watching the Bots (`bots/watch`).
     pub(crate) bot_watchers: bots::Watchers,
     pub(crate) inbox_watchers: inbox::Watchers,
+    pub(crate) webhook_slots: tokio::sync::Semaphore,
     /// The key to the person's credentials, while it is unlocked (ADR 0036).
     pub(crate) credentials: credentials::Credentials,
     /// Rung when credentials are unlocked, locked, set, renewed or removed.
@@ -267,6 +269,7 @@ impl Dispatcher {
             schedules_changed: Notify::new(),
             bot_watchers: bots::Watchers::default(),
             inbox_watchers: inbox::Watchers::default(),
+            webhook_slots: tokio::sync::Semaphore::new(16),
             credentials: credentials::Credentials::default(),
             credentials_changed: Notify::new(),
             renewing: tokio::sync::Mutex::new(()),

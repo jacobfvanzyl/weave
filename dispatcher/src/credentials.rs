@@ -168,8 +168,16 @@ fn locked() -> Error {
 impl Credentials {
     // This unaddressable slot can never be selected for a Host, git remote or machine.
     pub(crate) fn seal_provider(&self, plain: &[u8]) -> Result<SealedProvider, Error> {
+        self.seal_private(plain, PUSH_BINDING)
+    }
+
+    pub(crate) fn seal_private(
+        &self,
+        plain: &[u8],
+        binding: &[u8],
+    ) -> Result<SealedProvider, Error> {
         let nonce = random::<NONCE_LENGTH>()?;
-        let sealed = seal(&self.key()?, &nonce, plain, PUSH_BINDING)?;
+        let sealed = seal(&self.key()?, &nonce, plain, binding)?;
         Ok(SealedProvider {
             nonce: nonce.to_vec(),
             sealed,
@@ -177,8 +185,16 @@ impl Credentials {
     }
 
     pub(crate) fn open_provider(&self, key: &SealedProvider) -> Result<Zeroizing<Vec<u8>>, Error> {
-        opened(&self.key()?, &key.nonce, &key.sealed, PUSH_BINDING)
-            .ok_or_else(|| internal("could not open APNs credentials".to_owned()))
+        self.open_private(key, PUSH_BINDING)
+    }
+
+    pub(crate) fn open_private(
+        &self,
+        key: &SealedProvider,
+        binding: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        opened(&self.key()?, &key.nonce, &key.sealed, binding)
+            .ok_or_else(|| internal("could not open private credentials".to_owned()))
     }
 
     pub(crate) fn is_unlocked(&self) -> bool {
