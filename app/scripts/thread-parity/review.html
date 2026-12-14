@@ -1,0 +1,564 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Thread parity · Weave</title>
+  <style>
+    :root {
+      color-scheme:light dark;
+      --ink:#20212b; --sub:#5f606f; --line:#dcdce4; --paper:#f8f8fb; --surface:#fff;
+      --tint:#eeedf7; --accent:#6442ae; --good:#08795e; --warn:#aa490a;
+      --shared:#29977c; --partial:#8681d8; --gap:#dc8351; --keep:#7199be; --probe:#999aa6;
+      font:15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background:var(--paper); color:var(--ink);
+    }
+    @media(prefers-color-scheme:dark) {
+      :root {
+        --ink:#ebebf3; --sub:#b0b0c1; --line:#383841; --paper:#17171c; --surface:#202027;
+        --tint:#302940; --accent:#c1a7ff; --good:#64d9b7; --warn:#ffa969;
+        --shared:#52b89f; --partial:#9e90e3; --gap:#e99b6c; --keep:#7fa9d0; --probe:#999aa6;
+      }
+    }
+    *{box-sizing:border-box}
+    body{max-width:1552px;margin:auto;padding:0 clamp(14px,3.2vw,54px) 40px;overflow-wrap:anywhere}
+    h1,h2,h3,h4,p{margin:0}
+    h1{font-size:18px;letter-spacing:-.45px}h2{font-size:clamp(22px,2vw,31px);letter-spacing:-.8px;line-height:1.25}
+    h3{font-size:17px;letter-spacing:-.3px}h4{font-size:14px}
+    small,.quiet,figcaption{color:var(--sub);font-size:13px}
+    a{color:var(--accent);text-underline-offset:3px}
+    code,pre,.mono{font:13px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace}
+    code{background:var(--paper);border-radius:4px;padding:2px 4px}
+    pre{white-space:pre-wrap;padding:15px;max-height:400px;overflow:auto;background:var(--paper);border-radius:8px}
+    button,input,select,textarea{font:inherit;color:inherit;max-width:100%;min-width:0}
+    button,select,input,textarea{background:var(--surface);border:1px solid var(--line);padding:7px 11px;font-size:14px;border-radius:8px}
+    button,select,summary{cursor:pointer}
+    button{font-weight:520}
+    button:hover:not(:disabled),summary:hover{color:var(--accent);background:var(--tint)}
+    button:disabled{opacity:.48;cursor:default}
+    button[aria-pressed=true],.pill{color:var(--accent);background:var(--tint);border-color:transparent}
+    button.flat{background:none;border:0;color:var(--accent);padding:3px 5px}
+    :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+    .row,header,nav,.between{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+    .between,header{justify-content:space-between}
+    .row>*{min-width:0}.column{display:grid;gap:13px;min-width:0;align-content:start}
+    header{padding:22px 0 18px;border-bottom:1px solid var(--line);margin-bottom:25px;gap:16px}
+    nav{gap:2px}nav button{border:none;background:none;padding:8px 14px}
+    .lead{max-width:73ch;color:var(--sub);margin-top:7px}
+    .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+    .box,details{border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:17px;min-width:0}
+    .box>p+p,.box>h3+p{margin-top:6px}
+    .label{font-size:12px;font-weight:600;letter-spacing:.06em;color:var(--sub);text-transform:uppercase}
+    main{display:grid;gap:20px}main>*{min-width:0}
+    .pill{padding:3px 8px;border-radius:6px;font-size:13px}
+    .dot{border-radius:3px;display:inline-block;width:10px;height:10px;flex-shrink:0}
+    .rule{height:1px;background:var(--line);margin:2px 0}
+    .legend{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+    .legend>button{background:transparent;display:flex;align-items:center;gap:6px;padding:2px;border:none}
+    .strip{height:13px;display:flex;gap:2px;border-radius:4px;overflow:hidden;min-width:0}
+    .chart{display:grid;gap:5px}
+    .bar{display:grid;grid-template-columns:148px 1fr 28px;align-items:center;border:none;
+      text-align:left;background:transparent;font-size:14px;gap:12px;padding:4px 0;width:100%}
+    .end{text-align:right;font-variant-numeric:tabular-nums}
+    .note{padding:0 0 0 14px;border-left:3px solid var(--partial)}
+    .note p{margin:4px 0 7px}
+    .filters{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+    label{display:grid;gap:4px;font-size:13px;color:var(--sub)}
+    label :is(input,textarea,select){color:var(--ink)}
+    .grow{flex:1 1 230px}.filters>label{max-width:100%}
+    .scope{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+    .scope label{flex:1 1 auto}
+    figure{margin:0;display:grid;gap:9px;min-width:0}
+    .shot{display:block;padding:0;border:1px solid var(--line);width:100%;overflow:hidden;border-radius:10px;background:transparent;cursor:zoom-in}
+    .shot:hover:not(:disabled){background:transparent;border-color:var(--accent)}
+    .shot img{display:block;width:100%;height:auto}
+    .narrow figure{width:min(100%,364px);justify-self:center}
+    .narrow{max-width:764px;margin:auto;width:100%}
+    .matrix{width:100%;border-collapse:collapse;table-layout:fixed}
+    td,th{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
+    th{font-size:13px;color:var(--sub)}
+    tr:last-child td{border-bottom:none}
+    tr.delta td:nth-child(n+2){background:var(--tint)}
+    .case .columns{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+    .case .columns p{margin-top:4px}
+    .case{scroll-margin:14px}
+    details{padding:11px 15px}
+    details[open]>summary{margin-bottom:12px}
+    summary{font-weight:560;font-size:14px}
+    .refs{display:grid;gap:8px;font-size:14px}
+    .good{color:var(--good)}.warn{color:var(--warn)}
+    textarea{width:100%;resize:vertical;min-height:76px}
+    dialog{color:var(--ink);max-width:96%;border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:14px}
+    dialog::backdrop{background:#12121acc}
+    dialog img{display:block;max-width:100%;margin:12px auto 0}
+    .fail{font-size:14px;padding:6px 0;color:var(--warn)}
+    footer{margin-top:24px;color:var(--sub);font-size:13px;border-top:1px solid var(--line);padding-top:16px}
+    .mark{display:flex;align-items:center;gap:2px;width:30px;height:25px}
+    .mark i{flex:1;background:var(--accent);border-radius:4px}
+    [hidden]{display:none!important}
+    @media(max-width:800px){
+      .pair:not(.narrow),.case .columns{grid-template-columns:1fr;gap:15px}
+      header{margin-bottom:16px;padding:16px 0}
+      nav button{padding:7px 11px}
+      .box{padding:13px}
+    }
+    @media(max-width:570px){
+      :root{font-size:14px}
+      .pair.narrow,.scope{grid-template-columns:1fr}
+      .bar{grid-template-columns:110px 1fr 22px;font-size:12px;gap:6px}
+      nav{width:100%;justify-content:space-between}
+      nav button{font-size:13px;padding:6px 7px}
+      .filters>label{flex:1 1 124px}
+      .filters>.grow{flex-basis:100%}
+      td,th{font-size:12px;padding:7px 5px}
+      .legend{gap:8px}
+      .legend>button{font-size:13px}
+    }
+  </style>
+</head>
+<body>
+<header>
+  <div class="row"><div class="mark" aria-hidden="true"></div><h1>Weave <span class="quiet"> / </span> Thread parity</h1></div>
+  <nav aria-label="Report"></nav>
+  <div id="builds" class="quiet"></div>
+</header>
+<main id="content"></main>
+<footer class="between">
+  <span>WVE-296 · 14 December 2026 · Synthetic inputs and pinned source</span>
+  <span id="notice" aria-live="polite"></span>
+</footer>
+<dialog aria-label="Capture at original size">
+  <div class="between"><strong></strong><button onclick="this.closest('dialog').close()">Close</button></div>
+  <img alt="">
+</dialog>
+<script>
+'use strict';
+const book = /*DATA*/;
+const { fixtures, rows, layouts, runs, pictures, states, nextSteps, data, refs } = book;
+const $ = (selector) => document.querySelector(selector);
+const main = $('#content');
+const el = (tag, cls, ...children) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  node.append(...children);
+  return node;
+};
+const div = (cls, ...children) => el('div', cls, ...children);
+const row = (...children) => div('row', ...children);
+const quiet = (text) => el('span', 'quiet', text);
+function button(label, run, cls, pressed) {
+  const node = el('button', cls, label);
+  if (pressed !== undefined) node.setAttribute('aria-pressed', String(pressed));
+  node.onclick = run;
+  return node;
+}
+function link(label, url) {
+  const node = el('a', '', label);
+  node.href = url;
+  node.target = '_blank';
+  node.rel = 'noopener noreferrer';
+  return node;
+}
+function select(title, values, current, run) {
+  const node = el('select');
+  node.setAttribute('aria-label', title);
+  for (const [value, label] of values) node.add(new Option(label, value));
+  node.value = current;
+  node.onchange = () => run(node.value);
+  return el('label', '', title, node);
+}
+function input(title, value, run, multiline = false) {
+  const node = el(multiline ? 'textarea' : 'input');
+  node.setAttribute('aria-label', title);
+  node.value = value;
+  node.oninput = () => run(node.value);
+  return el('label', 'grow', title, node);
+}
+function prose(text) {
+  const p = el('p');
+  text.split('`').forEach((part, index) => p.append(index % 2 ? el('code', '', part) : part));
+  return p;
+}
+function dot(state) {
+  const d = el('i', 'dot');
+  d.style.background = 'var(--' + state.toLowerCase() + ')';
+  return d;
+}
+function labelState(state, count = '') {
+  return row(dot(state), state + (count === '' ? '' : ' ' + count));
+}
+function heading(title, detail) {
+  return div('', el('h2', '', title), el('p', 'lead', detail));
+}
+const types = Object.fromEntries(states.map((state) => [state, rows.filter((r) => r.state === state).length]));
+const topics = [...new Set(rows.map((r) => r.topic))];
+const pages = ['Overview', 'Compare', 'Cases', 'Agent trials', 'Test runs'];
+const filters = { q: '', state: '', next: '', topic: '', review: '', release: '' };
+let page = 0, index = 0, example = 'paths', layout = innerWidth < 760 ? 'narrow' : 'wide', engine = 1, step = -1;
+const storageKey = 'thread-review-' + book.reviewId;
+let saved = { environment: '', entries: {} };
+const verdicts = ['Unchecked', 'Pass', 'Fail', 'Blocked', 'Intentional'];
+const identity = { schema:book.reviewId, candidate:data[1].revision, modified:data[1].modified,
+  reference:book.nightly, baseline:book.baseline, corpus:book.corpus };
+const reviewable = new Set([...rows, ...book.probes].map((r) => r.id));
+function validate(value) {
+  if (Object.keys(identity).some((key) => value[key] !== identity[key]) ||
+    typeof value.environment !== 'string' || !value.entries || typeof value.entries !== 'object' || Array.isArray(value.entries) ||
+    Object.entries(value.entries).some(([id, result]) =>
+      !reviewable.has(id) || !verdicts.includes(result?.verdict) || typeof result.note !== 'string')) {
+    throw Error('This review uses a different baseline, build or casebook, or has invalid entries.');
+  }
+  return { environment: value.environment, entries: value.entries };
+}
+try {
+  const stored = localStorage.getItem(storageKey);
+  if (stored) saved = validate(JSON.parse(stored));
+} catch { $('#notice').textContent = 'Local storage unavailable. Export reviews before closing.'; }
+function save() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ ...identity, ...saved }));
+    $('#notice').textContent = 'Saved on this device. Export to keep a copy.';
+  } catch { $('#notice').textContent = 'Export this review before closing.'; }
+}
+let pendingRoute;
+function remember(hash, browsing = false) {
+  // WebKit rate-limits history writes. When scanning the examples with arrow
+  // keys, paint every choice but keep only the last selection in the URL.
+  clearTimeout(pendingRoute);
+  if (location.hash === '#' + hash) return;
+  const replace = () => history.replaceState(null, '', '#' + hash);
+  if (browsing) pendingRoute = setTimeout(replace, 180);
+  else replace();
+}
+function go(target, hash = '') {
+  page = target;
+  remember(hash || ['overview','compare','cases','trials','runs'][page], page === 1);
+  render();
+  window.scrollTo(0, 0);
+}
+function cases(values) {
+  Object.keys(filters).forEach((key) => filters[key] = values[key] || '');
+  index = 0;
+  go(2, /^[A-Z]\d\d$/.test(filters.q) ? filters.q : 'cases');
+}
+function compare(id) {
+  example = id;
+  step = -1;
+  go(1, id);
+}
+function overview() {
+  const legend = div('legend');
+  for (const s of states) legend.append(button(labelState(s, types[s]), () => cases({ state:s })));
+  const chart = div('chart');
+  for (const topic of topics) {
+    const list = rows.filter((r) => r.topic === topic);
+    const bar = button(topic, () => cases({ topic }), 'bar');
+    const strip = div('strip');
+    const counts = [];
+    for (const s of states) {
+      const n = list.filter((r) => r.state === s).length;
+      counts.push(s + ' ' + n);
+      if (!n) continue;
+      const mark = div();
+      mark.style.cssText = 'background:var(--' + s.toLowerCase() + ');flex:' + n;
+      mark.title = s + ' ' + n;
+      strip.append(mark);
+    }
+    bar.setAttribute('aria-label', topic + ', ' + counts.join(', '));
+    bar.append(strip, div('end mono', String(list.length)));
+    chart.append(bar);
+  }
+  const examples = [
+    ['paths','Which file?','Compare two identical basenames, the directory and line labels, and the inline path.'],
+    ['turn','What survived folding?','Walk the same four actions through running, folded, expanded and reopened states.'],
+    ['visual','Where did the chart go?','Follow a structured HTML result through the work fold. Check the text that survives without a viewer.'],
+    ['bidi','How does the sentence read?','Check Arabic and Hebrew direction, embedded code and a bold Chinese sentence ending in punctuation.'],
+    ['notes','Where does that link land?','Check duplicate heading targets separately from footnote references.'],
+  ];
+  const notes = div('column', el('h3','','Start with a side-by-side check'));
+  for (const [id, title, text] of examples) {
+    notes.append(div('note', el('h4','',title), el('p','quiet',text),
+      button('Compare →', () => compare(id), 'flat')));
+  }
+  const roadmap = el('details','box',el('summary','','Recommended delivery order'));
+  roadmap.append(div('column',...book.releases.map((release) =>
+    div('note',el('h4','',release.title),prose(release.work),el('p','quiet',release.acceptance),
+      button('Review ' + release.ids.length + ' cases', () => cases({ release:release.title }), 'flat')))));
+  main.append(heading(rows.length + ' checks across a thread',
+    'Each bar shows how the cases in one area are classified. The counts describe the scope of this review. Features vary in size and importance.'),
+    div('pair', div('box column',legend,chart,quiet('Choose a label or a row to review its cases.')),
+      div('box',notes)),
+    roadmap,
+    div('pair', div('box column',el('h3','','How to read the cases'),
+      ...['Shared · The listed behavior exists in both at the stated scope.',
+        'Partial · The behavior differs in an observable way.',
+        'Gap · The inspected Weave path has no equivalent.',
+        'Keep · Preserve this Weave choice.',
+        'Probe · A device, provider or other observation is still needed.'].map((x) => el('p','',x))),
+      div('box column',el('h3','','How to verify a change'),
+        el('p','','Choose a case, inspect its pinned references, then record the build, surface, settings, observation and proof. A source link or passing suite alone cannot settle the case.'),
+        el('p','','The suggested work ranges from app changes to Host records and agent capabilities. Guard existing wins. Review product choices and measure unresolved cases.'),
+        row(button('Review app opportunities', () => cases({ next:'1 App' })), button('Inspect runs', () => go(4))))));
+}
+
+function zoom(image, title) {
+  const modal = $('dialog');
+  modal.querySelector('img').src = image;
+  modal.querySelector('img').alt = title;
+  modal.querySelector('strong').textContent = title;
+  modal.showModal();
+}
+function comparison() {
+  const fixture = fixtures.find((f) => f.id === example);
+  const selected = step === -1 ? (example === 'turn' ? 1 : example === 'visual' ? 0 : fixture.stages.length - 1) : step;
+  const stage = fixture.stages[selected];
+  const key = layout + '-' + example + stage.suffix;
+  const values = [data[0], data[engine]].map((d) => d.captures[key]);
+  const names = ['T3 Code · Chromium', 'Weave · ' + (engine === 1 ? 'Chromium' : 'WebKit')];
+  function figure(record, i) {
+    const title = names[i] + ' · ' + fixture.title + ' · ' + stage.label;
+    const img = el('img');
+    img.src = pictures[record.image];
+    img.alt = title;
+    const open = button(img, () => zoom(img.src, title), 'shot');
+    open.setAttribute('aria-label','Inspect ' + title);
+    return el('figure','',div('between',el('h3','',names[i]), quiet(record.state.height + ' px tall')),
+      open, el('figcaption','',record.state.font.join('  /  ')));
+  }
+  const table = el('table', 'matrix', el('thead','',
+    el('tr','',...['Measured', ...names].map((title) => el('th','',title)))));
+  const fmt = (x) => typeof x === 'boolean' ? (x ? 'Yes' : 'No') : String(x);
+  const body = el('tbody');
+  fixture.labels.forEach((label, i) => {
+    const [a,b] = values.map((v) => v.values[i]);
+    body.append(el('tr',a === b ? '' : 'delta',el('th','',label),el('td','',fmt(a)),el('td','',fmt(b))));
+  });
+  table.append(body);
+  const choice = select('Example', fixtures.map((f, i) => [f.id, (i+1) + '  ·  ' + f.title]), example, compare);
+  choice.className = 'grow';
+  const controls = div('filters',choice,
+    select('Width and theme',layouts.map((l) => [l.name,l.width + ' px · ' + (l.dark ? 'Dark' : 'Light')]),
+      layout,(value) => { layout = value; render(); }),
+    select('Weave engine',[['1','Chromium'],['2','WebKit']],String(engine),(value) => { engine = Number(value); render(); }));
+  const position = fixtures.indexOf(fixture);
+  controls.append(row(button('← Previous', () => compare(fixtures[(position + fixtures.length - 1) % fixtures.length].id)),
+    button('Next →', () => compare(fixtures[(position + 1) % fixtures.length].id))));
+  const picker = row(el('span','pill',fixture.role), ...fixture.stages.map((item, i) =>
+    button(item.label, () => { step = i; render(); }, '', selected === i)));
+  const casesForExample = row(quiet('Cases'), ...fixture.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')));
+  const boundary = example === 'visual'
+    ? 'T3 promotes a completed tool result and loads the real sandboxed frame from a local Blob. Weave receives the reference as ordinary ACP tool output. No real attachment, model or network is involved.'
+    : example === 'turn'
+      ? 'T3 uses synthetic timeline entries with generic tool labels. Weave follows its recorded fake-agent journal. Both use the same words and action order. Compare grouping and visibility. Timestamps and provider detail differ.'
+      : (fixture.role === 'Prompt' ? 'The sent-prompt Markdown options are active in T3. Both roles share the Weave renderer. ' : '') +
+        'Equal source in the real message renderers with 12 px outer padding. T3 math is ' + (fixture.math ? 'enabled' : 'off') +
+        '. Weave uses its defaults. The complete reply was checked against a fresh mount.';
+  const complete = fixture.stages.length === 1 || selected === fixture.stages.length - 1 || fixture.role === 'Timeline';
+  main.append(controls,div('between',picker,casesForExample),
+    div(layout === 'wide' ? 'pair' : 'pair narrow',...values.map(figure)),quiet(boundary),
+    complete ? div('column',table,quiet('Shaded cells differ. These measurements check rendered structure and visible labels. Try the linked cases to check behavior.'))
+      : quiet('Partial input. Switch to Complete to see the final measurements.'),
+    el('details','',el('summary','',fixture.role === 'Timeline' ? 'Scenario and values' : 'Exact Markdown through this step'),
+      el('pre','',stage.input)),
+    el('details','',el('summary','','Inspect the two observations'),
+      div('pair',...values.map((v,i) => div('',el('h4','',names[i]),el('pre','',JSON.stringify(v.state,null,2)))))));
+}
+function download() {
+  const file = new Blob([JSON.stringify({ ...identity, ...saved }, null, 2)], { type:'application/json' });
+  const a = el('a');
+  a.href = URL.createObjectURL(file);
+  a.download = 'thread-reviews.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function reviewTools() {
+  const picker = el('input');
+  picker.type = 'file';
+  picker.accept = 'application/json';
+  picker.hidden = true;
+  const message = quiet('Keep notes free of credentials. Export before changing builds or browsers.');
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    if (!file) return;
+    try {
+      if (file.size > 5_000_000) throw Error('Review too large.');
+      const imported = validate(JSON.parse(await file.text()));
+      if (Object.keys(saved.entries).length && !confirm('Replace the current review with this file?')) return;
+      saved = imported;
+      save();
+      render();
+    } catch (error) { message.textContent = error.message; }
+    finally { picker.value = ''; }
+  };
+  return el('details','',el('summary','','Review session · build, device, settings and export'),
+    div('column',input('Weave build, Host, device, adapter and settings', saved.environment,
+      (value) => { saved.environment = value; save(); }),
+      row(button('Export JSON',download),button('Import JSON',() => picker.click()),picker,message)));
+}
+function references(item) {
+  const list = div('refs');
+  for (const key of item.refs) {
+    const ref = refs[key];
+    const side = ref.revision === book.baseline ? 'Weave' : 'T3';
+    const title = /(\.test\.|\/tests\/)/.test(ref.path) ? side + ' test' : side;
+    const line = ref.url.split('#')[1] || '';
+    const run = runs.filter((r) => !r.name.includes('rerun')).flatMap((r) => r.files).find((f) => f.path === ref.path);
+    list.append(div('',quiet(title + ' · '),link(ref.path + (line ? ' · ' + line : ''),ref.url),
+      run ? quiet(' · file ' + run.status + ' in initial run') : ''));
+  }
+  return el('details','',el('summary','',item.refs.length + ' pinned references'),list);
+}
+function review(item) {
+  const record = () => saved.entries[item.id] ??= { verdict:'Unchecked', note:'' };
+  const state = saved.entries[item.id] || { verdict:'Unchecked', note:'' };
+  const title = el('summary','','Review · ' + state.verdict);
+  const where = input('Observed outcome and evidence path or URL for ' + item.id, state.note,
+    (value) => { record().note = value; save(); }, true);
+  const verdict = select('Result for ' + item.id, verdicts.map((v) => [v,v]),state.verdict,(value) => {
+    record().verdict = value;
+    title.textContent = 'Review · ' + value;
+    save();
+    updateCount();
+  });
+  return el('details','',title,div('column',verdict,where));
+}
+function caseCard(item) {
+  const examples = fixtures.filter((f) => f.cases.includes(item.id));
+  const card = el('article','box column case',div('between',row(button(item.id,() => cases({ q:item.id }),'flat mono'),
+      labelState(item.state),el('span','pill',item.next)),quiet(item.section)),
+    div('columns',div('',el('h4','','Reproduce in T3'),prose(item.trigger)),
+      div('',el('h4','','What to check in Weave'),prose(item.verify))));
+  if (examples.length) card.append(row(...examples.map((f) => button('Compare · ' + f.title, () => compare(f.id), 'flat'))));
+  card.append(div('scope',references(item),review(item)));
+  return card;
+}
+function updateCount() {
+  const done = rows.filter((r) => (saved.entries[r.id]?.verdict ?? 'Unchecked') !== 'Unchecked').length;
+  if ($('#review-count')) $('#review-count').textContent = done + ' of ' + rows.length + ' reviewed';
+}
+function ledger() {
+  const state = quiet('');
+  state.id = 'review-count';
+  const controls = div('filters');
+  const list = div('column');
+  const pageSize = 6;
+  function fill() {
+    const words = filters.q.trim().toLowerCase().split(/\s+/);
+    const release = book.releases.find((item) => item.title === filters.release);
+    const matches = rows.filter((r) => (!filters.topic || filters.topic === r.topic) &&
+      (!release || release.ids.includes(r.id)) &&
+      (!filters.state || filters.state === r.state) && (!filters.next || filters.next === r.next) &&
+      (!filters.review || filters.review === (saved.entries[r.id]?.verdict || 'Unchecked')) &&
+      words.every((word) => [r.id, r.topic, r.section, r.trigger, r.verify, ...r.refs.map((key) => refs[key].path)]
+        .join(' ').toLowerCase().includes(word)));
+    index = Math.max(0, Math.min(index, Math.ceil(matches.length / pageSize) - 1));
+    const start = index * pageSize;
+    function pageControls() {
+      const flip = (delta) => { index += delta; fill(); controls.scrollIntoView(); };
+      const prev = button('← Previous', () => flip(-1));
+      const next = button('Next →', () => flip(1));
+      prev.disabled = index === 0;
+      next.disabled = start + pageSize >= matches.length;
+      return div('between',
+        quiet(matches.length ? (start+1) + '–' + Math.min(start+pageSize,matches.length) + ' of ' + matches.length + ' cases' :
+          'No matching cases. Try fewer words or clear the filters.'),row(prev,next));
+    }
+    list.replaceChildren(pageControls(), ...matches.slice(start,start + pageSize).map(caseCard));
+    if (matches.length > pageSize) list.append(pageControls());
+  }
+  function filter(key) {
+    return (value) => {
+      filters[key] = value; index = 0; fill();
+      remember('cases');
+    };
+  }
+  const options = (values) => [['','All'],...values.map((s) => [s,s])];
+  controls.append(input('Search ID, behavior or file',filters.q,filter('q')),select('Area',options(topics),filters.topic,filter('topic')),
+    select('Delivery order',options(book.releases.map((r) => r.title)),filters.release,filter('release')),
+    select('Assessment',options(states),filters.state,filter('state')),select('Next',options(nextSteps),filters.next,filter('next')),
+    select('Review',options(verdicts),filters.review,filter('review')),button('Clear', () => cases({})));
+  main.append(div('between',el('h2','','Verification cases'),state),reviewTools(),controls,list);
+  fill();
+  updateCount();
+}
+
+function trials() {
+  main.append(heading('Check what reaches the person',
+    'These are manual trials. Record the exact agent, model, enabled tools, client, settings and run. Repeat through a different adapter and with rich output disabled.'),
+    reviewTools(),div('box column',el('h3','','Candidate instructions for Weave'),
+      quiet('General output guidance'),prose(book.instructions[0]),
+      quiet('Only when the corresponding Visual tools are offered'),prose(book.instructions[1]),
+      row(button('See instruction paths', () => cases({ topic:'Agent instructions' })),
+        button('Compare a synthetic result', () => compare('visual')))),
+    quiet('Record four observations separately in the note. Which operation did the agent choose? Did it succeed? What survived the fold? What survived a cold reopen?'));
+  for (const trial of book.probes) {
+    main.append(el('article','box column',div('row',el('span','pill',trial.id),el('strong','',trial.request)),
+      prose(trial.expected),review(trial)));
+  }
+}
+function results() {
+  const testFiles = new Set(runs.filter((run) => !run.name.includes('rerun'))
+    .flatMap((run) => run.files.map((file) => file.path)));
+  function coverage(label, revision) {
+    const cited = new Set(Object.values(refs).filter((ref) =>
+      ref.revision === revision && /\.test\.tsx?$/.test(ref.path)).map((ref) => ref.path));
+    const missing = Array.from(cited).filter((path) => !testFiles.has(path)).sort();
+    return el('details','',el('summary','',
+      (cited.size - missing.length) + ' of ' + cited.size + ' cited ' + label + ' test files in the initial runs'),
+      missing.length ? div('refs', ...missing.map((name) => quiet(name))) :
+        quiet('All cited Vitest file paths appear in the run. Check build revisions and failures below.'));
+  }
+  main.append(heading('What ran', 'The test lists below are file-level observations. A passing test file does not verify every case linked to it. Reruns overlap earlier runs.'),
+    div('box column',el('h3','','Paired examples'),
+      el('p','',book.renders + ' replies and ' + book.renders + ' fresh mounts. ' + Object.keys(pictures).length +
+      ' screenshots include partial streams and full-turn stages. All included examples passed their content and containment checks.'),
+      coverage('T3', book.nightly), coverage('Weave', book.baseline),
+      ...data.map((d) => el('p','quiet',d.name + ' · ' + d.revision + (d.modified ? ' · working tree changes' : ''))),
+      quiet('Input and fixture fingerprint · ' + book.corpus)));
+  if (!runs.length) main.append(quiet('No upstream or app test reports were supplied.'));
+  for (const run of runs) {
+    const files = div('refs');
+    for (const file of run.files) {
+      const mark = el('span',file.status === 'passed' ? 'good' : 'warn',file.status + ' · ' + file.tests + ' · ');
+      const target = run.name.startsWith('T3') ? 'pingdotgg/t3code/blob/' + book.nightly :
+        'jacobfvanzyl/weave/blob/' + data[1].revision;
+      files.append(div('',mark,link(file.path,'https://github.com/' + target + '/' + file.path),
+        ...file.failed.map((text) => div('fail',text))));
+    }
+    main.append(div('box column',div('between',el('h3','',run.name),
+      el('strong',run.success ? 'good' : 'warn',run.passed + ' passed · ' + run.failed + ' failed · ' + run.skipped + ' skipped')),
+      ...run.files.flatMap((file) => file.failed.map((text) => div('fail',text))),
+      el('details','',el('summary','',run.files.length + ' files'),files)));
+  }
+}
+function render() {
+  $('nav').replaceChildren(...pages.map((label,i) => button(label, () => go(i, i === 1 ? example : ''), '', i===page)));
+  main.replaceChildren();
+  [overview,comparison,ledger,trials,results][page]();
+}
+for (const height of [8,14,21,12,24,18,12,7]) {
+  const bar = el('i');
+  bar.style.height = height + 'px';
+  $('.mark').append(bar);
+}
+$('#builds').textContent = 'T3 ' + book.nightly.slice(0,8) + '  /  Weave ' + data[1].revision.slice(0,8);
+function route() {
+  clearTimeout(pendingRoute);
+  const key = location.hash.slice(1);
+  step = -1;
+  if (fixtures.some((f) => f.id === key)) { example = key; page = 1; }
+  else if (rows.some((r) => r.id === key)) {
+    Object.keys(filters).forEach((field) => filters[field] = field === 'q' ? key : '');
+    index = 0;
+    page = 2;
+  }
+  else page = ['overview','compare','cases','trials','runs'].indexOf(key);
+  if (page < 0) page = 0;
+  render();
+}
+window.addEventListener('hashchange', route);
+route();
+</script>
+</body>
+</html>

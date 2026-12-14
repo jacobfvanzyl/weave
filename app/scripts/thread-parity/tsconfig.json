@@ -1,0 +1,6 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": { "allowJs": true, "types": ["bun", "vite/client"] },
+  "include": ["*.ts", "fixture.tsx", "../../src/**/*.d.ts"],
+  "exclude": ["t3-*.tsx"]
+}

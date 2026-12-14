@@ -1,0 +1,146 @@
+/// <reference types="bun" />
+// Run from app/. Build the actual reply component under the app's production CSP and styles.
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { chromium, webkit } from 'playwright-core';
+import { build } from 'vite';
+import { checkReply, equalReplay, inspectReply } from './inspect.js';
+import { layouts, samples } from './samples';
+import { corpus } from './corpus';
+import type { draw, drawThread } from './fixture';
+import { checkScene, scenes } from './scenes';
+
+declare global { interface Window { draw: typeof draw; drawThread: typeof drawThread } }
+
+const { values } = parseArgs({
+  args: Bun.argv.slice(2),
+  options: {
+    browser: { type: 'string', default: 'chromium' },
+    out: { type: 'string' },
+    sample: { type: 'string' },
+  },
+});
+const engine = values.browser;
+assert(values.out, 'Pass --out <directory>');
+assert(engine === 'chromium' || engine === 'webkit', 'Choose chromium or webkit.');
+const selected = samples.filter((s) => !values.sample || s.id === values.sample);
+assert(selected.length > 0, 'Unknown sample.');
+const app = resolve(import.meta.dir, '../..');
+const revision = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: app }).stdout.toString().trim();
+const modified = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src', 'index.html', 'package.json',
+  'bun.lock', 'vite.config.ts'], { cwd: app }).stdout.length > 0;
+const out = resolve(values.out, 'weave-' + engine + (values.sample ? '-' + values.sample : ''));
+mkdirSync(out, { recursive: true });
+const dist = mkdtempSync(join(tmpdir(), 'weave-reply-'));
+const results = [];
+const timelines = [];
+const failures: string[] = [];
+const root = 'https://fixture.invalid/';
+try {
+  await build({
+    root: app,
+    logLevel: 'error',
+    build: { outDir: dist, minify: false, reportCompressedSize: false },
+    plugins: [{
+      name: 'synthetic-reply',
+      enforce: 'pre',
+      transformIndexHtml: {
+        order: 'pre',
+        handler: (html) => html.replace('/src/main.tsx', '/scripts/thread-parity/fixture.tsx'),
+      },
+    }],
+  });
+  const assets = new Set(new Bun.Glob('assets/**/*').scanSync({ cwd: dist, onlyFiles: true }));
+  const browser = await (engine === 'chromium' ? chromium : webkit).launch();
+  try {
+    for (const { name, width, dark } of layouts) {
+      const context = await browser.newContext({
+        viewport: { width: width + 24, height: 1100 }, colorScheme: dark ? 'dark' : 'light',
+        reducedMotion: 'reduce', serviceWorkers: 'block',
+      });
+      const page = await context.newPage();
+      page.setDefaultTimeout(12_000);
+      page.on('pageerror', (error) => failures.push(name + ' ' + error.message));
+      await context.route('**/*', (route) => {
+        const url = route.request().url();
+        const file = url === root ? 'index.html' : url.slice(root.length);
+        if (url.startsWith(root) && (url === root || assets.has(file))) {
+          return route.fulfill({ path: join(dist, file) });
+        }
+        failures.push('Unexpected request outside the fixture ' + url);
+        return route.abort();
+      });
+      await context.routeWebSocket('**/*', (ws) => {
+        failures.push('Unexpected WebSocket');
+        return ws.close();
+      });
+      await page.goto(root);
+      await page.waitForFunction(() => typeof window.draw === 'function');
+      assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
+      const main = page.locator('main');
+      for (const sample of selected) {
+        const key = name + '-' + sample.id;
+        const drawReply = async (id: string, chunks: string[], streaming: boolean) => {
+          await page.evaluate(({ id, chunks, streaming, dark }) => window.draw(id, chunks, streaming, dark),
+            { id, chunks, streaming, dark });
+          if (!streaming && sample.id === 'diagram') {
+            await main.locator('svg').filter({ hasText: 'Draft' }).first().waitFor({ state: 'attached' });
+          }
+          if (!streaming && sample.id === 'broken-diagram') {
+            await main.locator('[data-slot="mermaid-source"]').waitFor({ state: 'visible' });
+          }
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          });
+          return main.evaluate(inspectReply);
+        };
+        const stages = [];
+        for (let i = 1; i < sample.steps.length; i++) {
+          stages.push(await drawReply(key, sample.steps.slice(0, i), true));
+          await main.screenshot({ path: join(out, key + '-step' + i + '.png'), animations: 'disabled' });
+        }
+        const final = await drawReply(key, sample.steps, false);
+        await main.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+        const cold = await drawReply(key + '-cold', [sample.steps.join('')], false);
+        const replay = equalReplay(final, cold);
+        const result = { key, stages, final, replay, ...(!replay ? { cold } : {}) };
+        results.push(result);
+        failures.push(...checkReply(sample.id, result).map((message) => key + ' ' + message));
+        if (await page.title() !== 'Weave') failures.push(key + ' page title changed');
+      }
+      // Two seconds into the recorded turn. Its live timer must not count every day since capture.
+      await page.clock.setFixedTime(new Date('2026-11-12T11:40:23.867Z'));
+      if (!values.sample) for (const { id, stages } of scenes) {
+        for (const [index, stage] of stages.entries()) {
+          const key = name + '-' + id + '-' + index;
+          if (stage === 'Expanded') {
+            await main.getByRole('button', { name: /^Worked for/ }).first().click();
+          } else {
+            await page.evaluate(({ id, stage, dark }) => window.drawThread(id, stage, dark), { id, stage, dark });
+          }
+          await page.evaluate(async () => {
+            await document.fonts.ready;
+            await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+          });
+          const state = await main.evaluate(inspectReply);
+          await main.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+          checkScene(id, stage, state.text);
+          assert(!state.counts.iframe && !state.counts.script && state.overflow <= 1, key);
+          timelines.push({ key, state });
+        }
+      }
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+} finally {
+  rmSync(dist, { recursive: true, force: true });
+  await Bun.write(join(out, 'results.json'), JSON.stringify({ revision, modified, corpus, engine, results, timelines, failures }, null, 2));
+}
+console.log('Weave', engine, results.length, 'renders and replays in', out);
+assert.deepEqual(failures, []);

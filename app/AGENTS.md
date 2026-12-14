@@ -294,6 +294,11 @@ interaction. Pass `--video-dir <dir>` for an additional WebCodecs check with the
 encoder's synthetic frames. See [the helper guide](../screen/AGENTS.md) for the command
 to generate those files. Test the native shell, helper and permissions separately.
 
+For Thread rendering, see the [T3 Code parity map](../docs/research/2026-12-14-t3-thread-parity.md)
+and [comparison harness](scripts/thread-parity/README.md). Run its Weave examples in either
+browser without a Host. A separate pinned T3 checkout adds paired captures, test evidence
+and an offline review. Keep generated captures and review notes outside the repository.
+
 The Bun patch for `@base-ui/react` names WebKit's focus guards for VoiceOver. Their button
 role lets swiping reach the popup (see [Base UI #5237](https://github.com/mui/base-ui/issues/5237)).
 Keep their focus handlers and the hidden state on other engines. On a Base UI upgrade,
