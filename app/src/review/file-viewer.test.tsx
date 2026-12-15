@@ -24,10 +24,15 @@ it('renders supplied Markdown on request, leaves HTML inert and offers an explic
   block('/project/report.md', '# Hello\n\n![remote](https://invalid.test/picture.png)');
   await user.click(screen.getByText('Open note'));
   expect(await screen.findByRole('region', { name: 'File contents' })).toHaveTextContent('# Hello');
+  const wrap = screen.getByRole('button', { name: 'Wrap lines' });
+  expect(wrap).toHaveAttribute('aria-pressed', 'true');
+  await user.click(wrap);
+  expect(wrap).toHaveAttribute('aria-pressed', 'false');
   await user.click(screen.getByRole('button', { name: 'Rendered' }));
   expect(await screen.findByRole('heading', { name: 'Hello' })).toBeVisible();
   expect(document.querySelector('img')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Source' }));
+  expect(screen.getByRole('button', { name: 'Wrap lines' })).toHaveAttribute('aria-pressed', 'false');
   expect(screen.getByRole('searchbox', { name: 'Find in file' })).toBeVisible();
   await user.keyboard('{Escape}');
   block('/project/page.html', '<img src="https://invalid.test"><script>alert(1)</script>');

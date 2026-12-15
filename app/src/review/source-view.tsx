@@ -26,7 +26,7 @@ function matches(lines: string[], query: string) {
 }
 
 /** Source coordinates are one-based. A missing location never silently selects a different line. */
-export function SourceView({ text, location = '' }: { text: string; location?: string }) {
+export function SourceView({ text, location = '', wrap = true }: { text: string; location?: string; wrap?: boolean }) {
   const lines = useMemo(() => text.split(/\r\n?|\n/), [text]);
   const annotation = useContext(FileAnnotation);
   const selection = useLineSelection(annotation?.origin, { path: annotation?.origin.path ?? '', newText: text }, annotation?.add);
@@ -55,7 +55,7 @@ export function SourceView({ text, location = '' }: { text: string; location?: s
     const row = region.current?.querySelector<HTMLElement>('[data-line="' + line + '"]');
     (row?.querySelector('mark') ?? row)?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
     if (page !== undefined && region.current) region.current.scrollTop = 0;
-  }, [active, line, page]);
+  }, [active, line, page, wrap]);
   return (
     <div className="flex min-h-0 flex-1 flex-col" onKeyDown={(event) => {
       if ((event.metaKey || event.ctrlKey) && ['f', 'g'].includes(event.key.toLowerCase())) {
@@ -102,7 +102,7 @@ export function SourceView({ text, location = '' }: { text: string; location?: s
       {!valid && !target && <p className="px-3 pt-2" role="status">Location {location} is outside this file.</p>}
       <div ref={region} role="region" aria-label="File contents" tabIndex={0} dir="ltr"
         className="min-h-0 flex-1 overflow-auto overscroll-contain bg-background py-2 font-mono text-xs leading-5 select-text focus-visible:ring-1 focus-visible:ring-inset">
-        <div className="w-max min-w-full">
+        <div className={wrap ? 'min-w-0' : 'w-max min-w-full'}>
           {lines.slice(start - 1, start - 1 + PAGE).map((value, i) => {
             const number = start + i;
             const selected = selection.range ? containsLine(selection.range, 'file', number)
@@ -114,7 +114,7 @@ export function SourceView({ text, location = '' }: { text: string; location?: s
                 className={cn('flex pr-4', selected && 'bg-primary/10 ring-inset first:ring-0')}>
                 <span className="sticky left-0 mr-3 shrink-0 border-r bg-muted"
                   style={{ width: (String(lines.length).length + 4) + 'ch' }}>{selection.number('file', number, 'block w-full pr-2')}</span>
-                <span className="whitespace-pre">{mark ? <>{value.slice(0, mark.start)}<mark className="rounded-sm bg-primary text-primary-foreground">{value.slice(mark.start, mark.end) || ' '}</mark>{value.slice(mark.end)}</> : value || '\u200b'}</span>
+                <span className={wrap ? 'min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere' : 'whitespace-pre'}>{mark ? <>{value.slice(0, mark.start)}<mark className="rounded-sm bg-primary text-primary-foreground">{value.slice(mark.start, mark.end) || ' '}</mark>{value.slice(mark.end)}</> : value || '\u200b'}</span>
               </div>
             );
           })}

@@ -95,6 +95,7 @@ it('preserves authored positions on stream and replay and navigates only adjacen
   expect(order()).toEqual(['First', 'Show a.png']);
   rerender(<ContentBlocksView blocks={blocks} />);
   expect(order()).toEqual(['First', 'Show a.png', 'Next', 'Show c.png']);
+  expect(screen.getByRole('img', { name: 'a.png' })).toHaveClass('object-contain');
   const opener = screen.getByRole('button', { name: 'Show a.png' });
   await user.click(opener);
   const gallery = within(await screen.findByRole('dialog', { name: 'a.png' }));

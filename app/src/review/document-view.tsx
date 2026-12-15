@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { TextWrapIcon } from '@hugeicons/core-free-icons';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { Button } from '@/components/ui/button';
 import { useCopy } from '@/markdown/copy';
@@ -44,6 +46,7 @@ function tableRows(text: string, separator: string) {
 export function DocumentView({ name, text, location, literal = false }: {
   name: string; text: string; location?: string; literal?: boolean;
 }) {
+  const [wrap, setWrap] = useState(true);
   const [mode, setMode] = useState<'literal' | 'source' | 'rendered'>(literal ? 'literal' : 'source');
   const { copy, result } = useCopy();
   const markdown = text.length <= 256_000 && /\.(md|markdown|mdown)$/i.test(name);
@@ -61,6 +64,12 @@ export function DocumentView({ name, text, location, literal = false }: {
             onClick={() => setMode('rendered')}>{markdown ? 'Rendered' : 'Table'}</Button>
         )}
         <span className="ml-auto text-muted-foreground" role="status">{result?.label}</span>
+        {mode === 'source' && (
+          <Button variant="ghost" size="icon-sm" aria-label="Wrap lines" title="Wrap lines" aria-pressed={wrap}
+            className="aria-pressed:bg-accent pointer-coarse:size-8" onClick={() => setWrap(!wrap)}>
+            <HugeiconsIcon icon={TextWrapIcon} strokeWidth={1.75} />
+          </Button>
+        )}
         <Button variant="ghost" size="sm" onClick={() => void copy(text, 'Copied')}>Copy source</Button>
       </div>
       {mode === 'literal' ? (
@@ -76,7 +85,7 @@ export function DocumentView({ name, text, location, literal = false }: {
             </tr>)}</tbody>
           </table>}
         </div>
-      ) : <SourceView text={text} location={location} />}
+      ) : <SourceView text={text} location={location} wrap={wrap} />}
     </div>
   );
 }

@@ -14,7 +14,7 @@ function Thumbnail({ picture, small, open }: { picture: Picture; small: boolean;
   return (
     <button type="button" aria-label={'Show ' + picture.name} aria-haspopup="dialog" onClick={(event) => open(event.currentTarget)}
       className={cn('min-w-0 shrink-0 overflow-hidden rounded-lg border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring/50',
-        small ? 'size-20' : 'max-w-full')}>
+        small ? 'size-20' : 'flex max-w-full items-center justify-center')}>
       {failed
         ? <span className="flex flex-col items-center gap-1 p-2 text-xs text-muted-foreground">
             <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} className="size-4" />Unavailable
@@ -46,9 +46,13 @@ export function ImageGallery({ pictures, small = false }: { pictures: Picture[];
   };
   const scale = (delta: number) => setZoom((value) => Math.max(0.5, Math.min(4, value + delta)));
   return (
-    <div className="flex min-w-0 flex-wrap items-start gap-1.5" data-slot="image-thumbnails">
+    <div className={cn('min-w-0 items-start gap-2',
+      small || pictures.length === 1 ? 'flex flex-wrap'
+        : pictures.length === 2 ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))]'
+        : 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,10rem),1fr))]',
+    )} data-slot="image-thumbnails">
       {pictures.map((item, i) => (
-        <Thumbnail key={i} picture={item} small={small || pictures.length > 1}
+        <Thumbnail key={i} picture={item} small={small}
           open={(target) => { origin.current = target; select(i); }} />
       ))}
       <Dialog open={!!picture} onOpenChange={(value) => { if (!value) select(); }}>
