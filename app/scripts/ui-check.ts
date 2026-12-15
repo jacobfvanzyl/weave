@@ -299,6 +299,12 @@ const flows: Record<string, Flow> = {
       else await role('tab', 'Notes').waitFor({ state: 'hidden' });
       await capture('single');
       assert.deepEqual(await highlighted(), [false, false], 'A sole tab should have no inset fill or outline');
+      await button('New tab').click();
+      await role('menuitem', 'New terminal').click();
+      if (phone) await button(/^Tab .*2 of 2/).waitFor();
+      else await role('tablist', 'Tabs').getByRole('tab').nth(1).waitFor();
+      await capture('added');
+      assert.deepEqual(await highlighted(), [true, true], 'Adding a second tab should restore the selected fill and outline');
     },
   },
   durableThread: {
