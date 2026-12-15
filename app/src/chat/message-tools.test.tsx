@@ -91,6 +91,23 @@ describe('the source of message actions and Find', () => {
     expect(findMessages(rows, '**').count).toBe(4);
   });
 
+  it('finds repeated rendered phrases across styles, tabs, CRLF and footnotes while preserving source offsets', () => {
+    const text = 'Café **au**   lait\r\n\r\nCafé au lait[^1]\n\n[^1]: Café\t_au_\r\n    lait';
+    const rows = deriveTimelineRows([message('recipe', 'assistant', text)], false);
+    const offsets = [...text.matchAll(/Café/g)].map(({ index }) => index);
+    for (const [index, offset] of offsets.entries()) {
+      expect(findMessages(rows, 'CAFÉ au lait', index)).toMatchObject({
+        count: 3, position: index, current: { offset, occurrence: index, occurrences: 3 },
+      });
+    }
+    expect(findMessages(rows, 'cafe au lait').count).toBe(0);
+    expect(findMessages(rows, 'Footnotes').count).toBe(0);
+    expect(findMessages(rows, 'au**').count).toBe(1);
+    expect(findMessages(deriveTimelineRows([message('raw', 'user', text)], false), 'Café au lait').count).toBe(1);
+    const code = deriveTimelineRows([message('code', 'assistant', '~~~md\n**ca**fé\n~~~')], false);
+    expect(findMessages(code, 'café').count).toBe(0);
+  });
+
   it('retains the exact source position even for hidden link destinations, and clamps an obsolete index', () => {
     const text = '[case](https://case.test) Case';
     const rows = deriveTimelineRows([message('link', 'assistant', text)], false);
@@ -477,6 +494,33 @@ describe('Find in thread', () => {
     await user.keyboard('{Escape}');
     expect(match()).toBeUndefined();
     expect(composer()).toHaveFocus();
+  });
+
+  it('keeps the selected message as earlier hits arrive, announces only navigation, and reports a lost match', async () => {
+    const user = userEvent.setup();
+    const pane = (ids: string[]) => <ChatPane actions={actions()} model={{
+      ...history(), entries: ids.map((id) => message(id, 'user', 'Check ' + id + ' now')),
+    }} />;
+    const { container, rerender } = render(pane(['one', 'two', 'three']));
+    const active = () => container.querySelector<HTMLElement>('[data-find-current]')?.dataset.transcriptEntry;
+    find();
+    await user.type(field(), 'check{Enter}');
+    expect(active()).toBe('two');
+    const toolbar = within(screen.getByRole('search'));
+    const announcement = toolbar.getByRole('status').textContent;
+    expect(announcement).toContain('2 of 3');
+    rerender(pane(['zero', 'one', 'two', 'three', 'four']));
+    expect(active()).toBe('two');
+    expect(toolbar.getByText('3 of 5')).toBeInTheDocument();
+    expect(toolbar.getByRole('status')).toHaveTextContent(announcement!);
+    await user.keyboard('{Enter}');
+    expect(active()).toBe('three');
+    expect(toolbar.getByRole('status')).toHaveTextContent('4 of 5');
+    rerender(pane(['zero', 'one', 'two', 'four']));
+    expect(active()).toBeUndefined();
+    expect(toolbar.getByText(/selected match is no longer available/i)).toBeVisible();
+    await user.keyboard('{Shift>}{Enter}{/Shift}');
+    expect(active()).toBe('four');
   });
 
   it('leaves manually opened work logs open and clears stale matches when a query fails', async () => {

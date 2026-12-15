@@ -8,7 +8,7 @@ import { FIND_LIMIT } from '@/lib/find';
 
 /** The same keyboard and touch controls find a passage in a thread or a line in a terminal. */
 export function FindBar({
-  label, placeholder, description, className, input, query, onQueryChange, count, position, step, close, children, pending,
+  label, placeholder, description, className, input, query, onQueryChange, count, position, step, close, children, pending, announcement,
 }: {
   label: string;
   placeholder: string;
@@ -20,6 +20,7 @@ export function FindBar({
   count: number;
   position: number;
   pending?: boolean;
+  announcement?: string;
   step(direction: 1 | -1): void;
   close(): void;
   children?: ReactNode;
@@ -65,8 +66,9 @@ export function FindBar({
             }}
           />
           <span id={hint} className="sr-only">{description} Return for next, Shift Return for previous, Escape to close.</span>
-          <span role="status" className="shrink-0 px-1 text-xs text-muted-foreground tabular-nums">
-            {query.trim() && (pending ? <><Spinner aria-hidden className="mr-1 size-4" />Finding…</> : count ? `${position + 1} of ${count}` : 'No matches')}
+          {announcement !== undefined && <span role="status" className="sr-only">{announcement}</span>}
+          <span role={announcement === undefined ? 'status' : undefined} className="shrink-0 px-1 text-xs text-muted-foreground tabular-nums">
+            {query.trim() && (pending ? <><Spinner aria-hidden className="mr-1 size-4" />Finding…</> : count ? position < 0 ? `${count} found` : `${position + 1} of ${count}` : 'No matches')}
           </span>
           <Button type="button" size="icon" variant="ghost" aria-label="Previous match" title="Previous match (Shift Return)" className="pointer-coarse:size-9" disabled={!count} onClick={() => navigate(-1)}>
             <HugeiconsIcon icon={ArrowUp01Icon} strokeWidth={2} />
