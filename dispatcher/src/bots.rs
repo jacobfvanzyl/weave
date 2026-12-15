@@ -88,8 +88,18 @@ pub(crate) use self::watch::Watchers;
 const MOST_CONTINUATIONS: usize = 64;
 
 impl Shared {
+    fn require_host_bots(&self) -> Result<(), Error> {
+        if self.directory().is_some() {
+            return Err(invalid(
+                "This Dispatcher uses named Pi Threads. Use weave bots.",
+            ));
+        }
+        Ok(())
+    }
+
     /// The Bots, by name, as they stand now.
     pub(crate) fn bots(&self) -> Result<Vec<Bot>, Error> {
+        self.require_host_bots()?;
         let hosts = self.store.hosts().map_err(internal)?;
         Ok(self
             .store
@@ -108,6 +118,7 @@ impl Shared {
     }
 
     pub(crate) fn find_bot(&self, by: &str) -> Result<StoredBot, Error> {
+        self.require_host_bots()?;
         self.store
             .find_bot(by)
             .map_err(internal)?
@@ -123,6 +134,7 @@ impl Shared {
         request: AddBotRequest,
         created_by: Option<&str>,
     ) -> Result<AddBotResponse, Error> {
+        self.require_host_bots()?;
         let name = self.store.free_bot_name(&request.name).map_err(refused)?;
         let host = self.resolve_host(&request.host)?;
         let agent_id = request.agent_id.trim();
@@ -270,6 +282,7 @@ impl Shared {
 
     /// Forget the Bot `by` names, its schedules and the prompts waiting for it.
     pub(crate) fn remove_bot(&self, by: &str) -> Result<(), Error> {
+        self.require_host_bots()?;
         let bot = self.store.remove_bot(by).map_err(refused)?;
         tracing::info!(bot = %bot.name, "removed a Bot");
         self.schedules_changed.notify_one();

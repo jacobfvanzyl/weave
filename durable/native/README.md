@@ -3,8 +3,9 @@
 [Thread v2](../../docs/specs/wve-309-thread-v2.md) is the public
 contract. The Node and Durable Object placements both run `Thread.open`.
 The Dispatcher carries authenticated frames to the Worker. It owns no
-agent, queue or transcript. The [native CLI](../../protocol/api/README.md) speaks v2. The app and
-legacy Host commands still use Host v3 during WVE-310.
+agent, turn queue or transcript. The app, [native CLI](../../protocol/api/README.md)
+and Dispatcher triggers use v2. Host agent Blocks and legacy Host commands
+still use Host v3 during WVE-310.
 
 ## Changing the contract
 
@@ -42,6 +43,10 @@ export WEAVE_TEST_TRACE="$(mktemp -d)/events"
 node --test durable/test/native.test.ts durable/worker/native-restart.ts
 cargo test -p weave-thread-protocol --test native -- --ignored
 ```
+
+The native restart suite covers schedule overlap, queued cancellation,
+approval after a move, a lost acknowledgement and signed webhook retries.
+It uses temporary storage, loopback and a deterministic provider.
 
 The optional binary runs an isolated Dispatcher on a temporary Unix socket
 with a single loopback grant. Without it, the test client authenticates

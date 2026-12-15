@@ -119,7 +119,7 @@ pub(crate) enum Ending<'a> {
     },
 }
 
-const SELECT_SCHEDULE: &str = "SELECT id, name, cron, zone, host_id, run, missed, overlap, \
+const SELECT_SCHEDULE: &str = "SELECT id, name, cron, zone, coalesce(host_id,''), run, missed, overlap, \
      created_at, considered_until, paused, failures, at, bot_id, wake_call, made_call FROM schedules";
 
 const SELECT_OCCURRENCE: &str = "SELECT id, schedule_id, scheduled_at, late, manual, state, \
@@ -383,7 +383,7 @@ impl Store {
         if seen {
             return Ok(Fired::Already);
         }
-        let overlaps = schedule.overlap == Overlap::Skip || schedule.run.thread.is_some();
+        let overlaps = schedule.overlap == Overlap::Skip || schedule.run.thread().is_some();
         let going: bool = overlaps
             && transaction
                 .query_row(
@@ -632,7 +632,7 @@ fn insert_schedule(connection: &Connection, schedule: &StoredSchedule) -> Result
                 schedule.name,
                 schedule.cron,
                 schedule.zone,
-                schedule.host_id,
+                schedule.run.host().map(|_| &schedule.host_id),
                 run,
                 name_of(&schedule.missed),
                 name_of(&schedule.overlap),
@@ -804,14 +804,14 @@ mod tests {
             zone: "UTC".to_owned(),
             host_id: "h1".to_owned(),
             bot_id: None,
-            run: ScheduledRun {
+            run: ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                 agent_id: "fake".to_owned(),
                 cwd: "/repo".into(),
                 prompt: vec![ContentBlock::from("hello".to_owned())],
                 policy: PermissionPolicy::ask(),
                 mode: None,
                 thread: None,
-            },
+            }),
             missed: Missed::Latest,
             overlap: Overlap::Skip,
             created_at: 1,

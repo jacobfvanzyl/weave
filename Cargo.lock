@@ -4237,6 +4237,7 @@ dependencies = [
  "weave-host-client",
  "weave-host-protocol",
  "weave-remote",
+ "weave-thread-protocol",
  "zeroize",
 ]
 

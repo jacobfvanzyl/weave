@@ -17,6 +17,7 @@ use weave_host_protocol::dispatcher::BOTS_FEATURE;
 use weave_host_protocol::dispatcher::ListOccurrencesRequest;
 use weave_host_protocol::dispatcher::ListSchedulesRequest;
 use weave_host_protocol::dispatcher::Missed;
+use weave_host_protocol::dispatcher::NATIVE_TRIGGERS;
 use weave_host_protocol::dispatcher::Occurrence;
 use weave_host_protocol::dispatcher::OccurrenceState;
 use weave_host_protocol::dispatcher::Overlap;
@@ -25,6 +26,7 @@ use weave_host_protocol::dispatcher::RemoveScheduleRequest;
 use weave_host_protocol::dispatcher::ResumeScheduleRequest;
 use weave_host_protocol::dispatcher::RunScheduleRequest;
 use weave_host_protocol::dispatcher::Schedule;
+use weave_host_protocol::dispatcher::ScheduledRun;
 use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::Unapproved;
 use weave_host_protocol::policy::WAIT_FEATURE;
@@ -52,8 +54,7 @@ pub struct SchedulesArgs {
 enum SchedulesCommand {
     /// The schedules, when each runs next and how it last went (the default).
     List(JsonArgs),
-    /// Add a schedule: at the times `--cron` gives, or once `--at` a time, start a headless turn
-    /// on a Host, or prompt a Bot.
+    /// Prompt a Bot or Thread on a cron schedule or once at a given time.
     Add(Box<AddArgs>),
     /// Forget a schedule and what it did. A turn it started runs on.
     Remove(NameArgs),
@@ -101,8 +102,7 @@ struct AddArgs {
     #[arg(long)]
     zone: Option<String>,
 
-    /// Prompt this Bot, by its name or id, in place of --host, --agent, --cwd and the rest: each
-    /// time goes into its thread, or starts its first, as the Bot is set up then.
+    /// Prompt a named Bot. A native directory pins its Thread ID when you add the schedule.
     #[arg(
         long,
         value_name = "BOT",
@@ -113,24 +113,29 @@ struct AddArgs {
     bot: Option<String>,
 
     /// The Host it runs on, by name or id: one `weave hosts` lists.
-    #[arg(long, required_unless_present = "bot")]
+    #[arg(long, required_unless_present_any = ["bot","thread"],requires="agent")]
     host: Option<String>,
 
     /// The agent on that Host, as `weave agents` lists them there.
-    #[arg(long, required_unless_present = "bot")]
+    #[arg(long, requires = "host")]
     agent: Option<String>,
 
     /// The directory on that Host it runs in; `~/` starts at the home there. This directory
     /// when omitted.
-    #[arg(long)]
+    #[arg(long, requires = "host")]
     cwd: Option<PathBuf>,
 
     /// Run in a Project, by its name or id as `weave projects` lists them: in its location on
     /// that Host, a repository's primary worktree. A Project with no location there is refused.
-    #[arg(long, value_name = "PROJECT", conflicts_with = "cwd")]
+    #[arg(
+        long,
+        value_name = "PROJECT",
+        conflicts_with = "cwd",
+        requires = "host"
+    )]
     project: Option<String>,
 
-    /// Prompt this thread each time, by its id, instead of starting a new one.
+    /// Prompt a native Thread by ID. Only legacy Threads need --host and --agent.
     #[arg(long)]
     thread: Option<String>,
 
@@ -298,11 +303,13 @@ async fn add_request(
     add: AddArgs,
 ) -> anyhow::Result<AddScheduleRequest> {
     let prompt = prompt_text(&add.prompt)?;
-    if add.at.is_some() {
-        dispatcher::require(dispatcher, BOTS_FEATURE, "one-off schedules")?;
-    }
-    if add.bot.is_some() {
-        dispatcher::require(dispatcher, BOTS_FEATURE, "Bots")?;
+    let native = dispatcher
+        .hello()
+        .features
+        .iter()
+        .any(|f| f == weave_host_protocol::dispatcher::NATIVE_THREADS);
+    if !native && (add.at.is_some() || add.bot.is_some()) {
+        dispatcher::require(dispatcher, BOTS_FEATURE, "Bots and one-off schedules")?;
     }
     if add.otherwise == Some(Unapproved::Wait) {
         dispatcher::require(dispatcher, WAIT_FEATURE, "waiting through detachment")?;
@@ -321,20 +328,26 @@ async fn add_request(
         MissedArg::Latest => Missed::Latest,
         MissedArg::Skip => Missed::Skip,
     };
-    if let Some(bot) = add.bot {
+    if add.host.is_none() {
+        if add.thread.is_some() || native {
+            dispatcher::require(dispatcher, NATIVE_TRIGGERS, "native schedules")?;
+        }
+        if !add.approve.kinds()?.is_empty() {
+            bail!("Native Threads keep their own approval policy");
+        }
         return Ok(AddScheduleRequest {
             name: add.name,
             cron,
             at,
             zone,
             host: None,
-            bot: Some(bot),
+            bot: add.bot,
             agent_id: None,
             cwd: None,
             prompt: vec![prompt.into()],
             policy: None,
             mode: None,
-            thread: None,
+            thread: add.thread.map(Into::into),
             missed,
             overlap: Overlap::Skip,
         });
@@ -412,21 +425,24 @@ fn describe(schedules: &[Schedule], now: u64) -> String {
                     format!("bot {bot}, a wake-up it asked for")
                 }
                 (Some(bot), _) | (None, Some(bot)) => format!("bot {bot}"),
-                (None, None) => {
-                    let target = match &schedule.run.thread {
-                        Some(thread) => format!("prompts thread {thread}"),
-                        None if schedule.run.policy.otherwise == Unapproved::Wait => {
-                            "starts a thread, waits up to 30 minutes for you".to_owned()
-                        }
-                        None => "starts a thread".to_owned(),
-                    };
-                    format!(
-                        "{} on {} in {}, {target}",
-                        schedule.run.agent_id,
-                        schedule.host_name,
-                        schedule.run.cwd.display(),
-                    )
-                }
+                (None, None) => match &schedule.run {
+                    ScheduledRun::Native { thread, .. } => format!("prompts Thread {thread}"),
+                    ScheduledRun::Host(run) => {
+                        let target = match &run.thread {
+                            Some(thread) => format!("prompts thread {thread}"),
+                            None if run.policy.otherwise == Unapproved::Wait => {
+                                "starts a thread, waits up to 30 minutes for you".to_owned()
+                            }
+                            None => "starts a thread".to_owned(),
+                        };
+                        format!(
+                            "{} on {} in {}, {target}",
+                            run.agent_id,
+                            schedule.host_name,
+                            run.cwd.display(),
+                        )
+                    }
+                },
             };
             format!("{}\n  {what}{last}\n", summary(schedule, now))
         })
@@ -535,14 +551,16 @@ mod tests {
             bot_id: None,
             bot_name: None,
             wake_up: false,
-            run: weave_host_protocol::dispatcher::ScheduledRun {
-                agent_id: "claude".to_owned(),
-                cwd: "/srv/odin".into(),
-                prompt: Vec::new(),
-                policy: PermissionPolicy::headless(Vec::new()),
-                mode: None,
-                thread: None,
-            },
+            run: weave_host_protocol::dispatcher::ScheduledRun::Host(
+                weave_host_protocol::dispatcher::HostRun {
+                    agent_id: "claude".to_owned(),
+                    cwd: "/srv/odin".into(),
+                    prompt: Vec::new(),
+                    policy: PermissionPolicy::headless(Vec::new()),
+                    mode: None,
+                    thread: None,
+                },
+            ),
             missed: Missed::Latest,
             overlap: Overlap::Skip,
             created_at: 0,

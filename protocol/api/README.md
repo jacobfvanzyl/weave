@@ -107,10 +107,44 @@ an earlier turn in the queue), and 8 timed out. Waiting and timeout leave
 work intact. Inspect the Thread for the actual request and its target.
 Retry the original submission to retrieve its result after answering.
 
-Host schedules, webhook deliveries and their Bot tools still use the
-separate legacy Host path. The native Bot and run operations are available
-to authenticated device clients only. Pi's delegated operation set stays
-limited to its own context and direct children.
+## Schedules and webhooks
+
+On a Dispatcher with a native directory, `--bot` resolves a name once at
+setup. The Dispatcher saves the Thread ID. Use `--thread` directly for
+unnamed Threads or static native grants. The app's calendar lists both
+kinds of schedule on that Thread. For one prompt at a specific time use
+`--at` with an ISO timestamp in place of `--cron`.
+
+```sh
+id=$(weave bots show Scout | jq -r .threadId)
+weave schedules add review --thread "$id" --cron '@daily' -- "Review recent changes"
+weave schedules run review
+weave schedules occurrences review --json
+```
+
+For Standard Webhooks, unlock the Dispatcher vault and configure the
+connection locally. Use a private file containing the signing secret.
+
+```sh
+weave connections add build --standard
+weave rules add alert --connection build --event build.done --bot Scout \
+  --prompt "Review build" --secret-file "$HOME/.config/weave/build.key"
+weave rules history --json
+```
+
+The rule chooses the destination. Verified event content is labelled as
+untrusted input. Signing secrets stay outside the Thread. Webhook delivery
+means Pi accepted the prompt. For schedules the Dispatcher also follows
+the turn to its outcome. Reconnecting uses the original command key and
+journal cursor. An overlapping run of the same schedule is skipped. Other
+prompts can queue during an approval. Removing a schedule stops future
+submissions and leaves accepted work alone. Closing the Thread ends the
+Bot and subsequent occurrences fail.
+
+Dispatcher clients use `nativeTriggersV1` and the existing schedule and
+rule requests. These controls are for authenticated clients. They grant
+no extra tools to Pi. The legacy Host Bot commands and tools are available
+only without a native directory.
 
 ## Delegating from Pi
 
@@ -168,5 +202,5 @@ WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix dur
 ```
 
 The Worker uses fixture Sessions `a` and `b`, files and compute. It does not
-connect to live Host Sessions. The app, Bots, `weave run` and plural `weave threads` still use the
-legacy Host protocol during migration.
+connect to live Host Sessions. The plural `weave threads`, Host agent
+Blocks and `weave host-run` still use the legacy Host protocol during migration.

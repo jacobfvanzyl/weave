@@ -352,19 +352,19 @@ impl Shared {
 }
 
 pub(crate) fn start(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
-    if shared.durable.iter().all(|g| g.runtime_version == 2) {
+    if shared.durable.is_empty() {
         return None;
     }
     let shared = Arc::clone(shared);
     Some(tokio::spawn(async move {
-        futures::future::join_all(
+        let legacy = futures::future::join_all(
             shared
                 .durable
                 .iter()
                 .filter(|g| g.runtime_version == 1)
                 .map(|grant| run(&shared, grant)),
-        )
-        .await;
+        );
+        tokio::join!(legacy, crate::triggers::run(&shared));
     }))
 }
 
@@ -430,7 +430,7 @@ struct Args {
     key: String,
 }
 
-async fn send(socket: &mut Socket, value: Value) -> ResultOf<()> {
+pub(crate) async fn send(socket: &mut Socket, value: Value) -> ResultOf<()> {
     timeout(WAIT, socket.send(Message::text(value.to_string())))
         .await
         .map_err(|_| "timeout")?
@@ -440,6 +440,10 @@ async fn send(socket: &mut Socket, value: Value) -> ResultOf<()> {
 // Idle control frames detect dead links without polling the object's queue.
 // Requests and authentication have a separate overall deadline.
 async fn receive(socket: &mut Socket) -> ResultOf<Reply> {
+    read(socket).await
+}
+
+pub(crate) async fn read<T: serde::de::DeserializeOwned>(socket: &mut Socket) -> ResultOf<T> {
     loop {
         let frame = match timeout(Duration::from_secs(60), socket.next()).await {
             Ok(frame) => frame,

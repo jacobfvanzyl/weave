@@ -34,6 +34,7 @@ export class NativeThreads {
     readonly managed: boolean,
     private readonly route: (id: string) => Connector,
     private readonly placements: () => Promise<string[]>,
+    readonly triggers = false,
   ) {}
 
   // Labels are derived from conversations this device has already read.

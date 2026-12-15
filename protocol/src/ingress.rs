@@ -32,6 +32,10 @@ pub enum Source {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(tag = "target", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Target {
+    /// A native Thread. The Dispatcher resolves a named Bot to this ID at subscription.
+    Native {
+        thread: ThreadId,
+    },
     Bot {
         bot: String,
     },

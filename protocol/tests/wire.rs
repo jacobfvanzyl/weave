@@ -2845,7 +2845,7 @@ fn bots() {
             bot_id: Some(odin.id.clone()),
             bot_name: Some(odin.name.clone()),
             wake_up: true,
-            run: ScheduledRun {
+            run: ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                 agent_id: odin.agent_id.clone(),
                 cwd: odin.home.clone(),
                 prompt: vec![text(
@@ -2854,7 +2854,7 @@ fn bots() {
                 policy: odin.policy.clone(),
                 mode: None,
                 thread: odin.thread.clone(),
-            },
+            }),
             missed: Missed::Latest,
             overlap: Overlap::Skip,
             created_at: 1_760_270_400_000,
@@ -2879,14 +2879,14 @@ fn bots() {
             bot_id: Some(odin.id.clone()),
             bot_name: Some(odin.name.clone()),
             wake_up: false,
-            run: ScheduledRun {
+            run: ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                 agent_id: odin.agent_id.clone(),
                 cwd: odin.home.clone(),
                 prompt: vec![text("Check whether the deploy finished.")],
                 policy: odin.policy.clone(),
                 mode: None,
                 thread: odin.thread.clone(),
-            },
+            }),
             missed: Missed::Latest,
             overlap: Overlap::Skip,
             created_at: 1_760_266_000_000,

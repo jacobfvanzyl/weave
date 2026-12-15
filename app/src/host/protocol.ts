@@ -1369,6 +1369,75 @@ export type HostCall =
  */
 export type Reachability = "reachable" | "unchecked" | "refused" | "unjoined" | "down" | "unreachable" | "otherHost";
 /**
+ * A schedule: a trigger whose occurrences start a headless turn on one of the person's Hosts
+ * at the times its cron expression gives, in its time zone, or once at the time it names (a
+ * one-off). A Bot's schedule prompts the Bot (WVE-118): its Host, agent, directory, policy,
+ * mode and thread are the Bot's as it lists now.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Schedule".
+ */
+export type Schedule = {
+  id: string;
+  name: string;
+  /**
+   * Five fields, minute to weekday, or a name such as `@daily`; empty for a one-off.
+   */
+  cron: string;
+  /**
+   * A one-off's time, its one occurrence's (feature `bots`).
+   */
+  at?: number | null;
+  /**
+   * An IANA time zone, such as `Africa/Johannesburg`.
+   */
+  zone: string;
+  hostId?: string;
+  hostName?: string;
+  /**
+   * The Bot each occurrence prompts, for a Bot's schedule (feature `bots`): `run` gives its
+   * agent, home as `cwd`, policy, mode and current thread.
+   */
+  botId?: string | null;
+  botName?: string | null;
+  /**
+   * The Bot asked for it itself, from one of its threads, with the Dispatcher's `wake_me`
+   * tool (feature `bots`): a one-off, which the Dispatcher forgets a week after its time once
+   * its occurrence is over. Absent for the person's own schedules.
+   */
+  wakeUp?: boolean;
+  missed: Missed;
+  overlap: Overlap;
+  createdAt: number;
+  /**
+   * Why it's paused, when it is: by the person, or after failing.
+   */
+  paused?: string | null;
+  /**
+   * Its occurrences that failed or were interrupted in a row.
+   */
+  failures: number;
+  /**
+   * When it next runs, unless it's paused; absent for a one-off once its time has come.
+   */
+  nextAt?: number | null;
+  /**
+   * That, in its time zone: "Wed 4 Nov 09:00 SAST".
+   */
+  next?: string | null;
+  /**
+   * Its latest occurrence.
+   */
+  last?: Occurrence | null;
+} & (
+  | {
+      thread: SessionId;
+      prompt: string;
+      bot?: string | null;
+    }
+  | HostRun
+);
+/**
  * What a schedule does about an occurrence it missed, as while its computer slept.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -1445,6 +1514,10 @@ export type Source =
  * via the `definition` "Target".
  */
 export type Target =
+  | {
+      thread: SessionId;
+      target: "native";
+    }
   | {
       bot: string;
       target: "bot";
@@ -9135,80 +9208,6 @@ export interface ListSchedulesResponse {
   schedules: Schedule[];
 }
 /**
- * A schedule: a trigger whose occurrences start a headless turn on one of the person's Hosts
- * at the times its cron expression gives, in its time zone, or once at the time it names (a
- * one-off). A Bot's schedule prompts the Bot (WVE-118): its Host, agent, directory, policy,
- * mode and thread are the Bot's as it lists now.
- *
- * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
- * via the `definition` "Schedule".
- */
-export interface Schedule {
-  id: string;
-  name: string;
-  /**
-   * Five fields, minute to weekday, or a name such as `@daily`; empty for a one-off.
-   */
-  cron: string;
-  /**
-   * A one-off's time, its one occurrence's (feature `bots`).
-   */
-  at?: number | null;
-  /**
-   * An IANA time zone, such as `Africa/Johannesburg`.
-   */
-  zone: string;
-  hostId: string;
-  hostName: string;
-  /**
-   * The Bot each occurrence prompts, for a Bot's schedule (feature `bots`): `run` gives its
-   * agent, home as `cwd`, policy, mode and current thread.
-   */
-  botId?: string | null;
-  botName?: string | null;
-  /**
-   * The Bot asked for it itself, from one of its threads, with the Dispatcher's `wake_me`
-   * tool (feature `bots`): a one-off, which the Dispatcher forgets a week after its time once
-   * its occurrence is over. Absent for the person's own schedules.
-   */
-  wakeUp?: boolean;
-  agentId: string;
-  cwd: string;
-  prompt: ContentBlock[];
-  policy: PermissionPolicy;
-  /**
-   * The mode a new thread starts in; the agent's configured one when absent.
-   */
-  mode?: string | null;
-  /**
-   * The thread each occurrence prompts; each starts a new one when absent.
-   */
-  thread?: SessionId | null;
-  missed: Missed;
-  overlap: Overlap;
-  createdAt: number;
-  /**
-   * Why it's paused, when it is: by the person, or after failing.
-   */
-  paused?: string | null;
-  /**
-   * Its occurrences that failed or were interrupted in a row.
-   */
-  failures: number;
-  /**
-   * When it next runs, unless it's paused; absent for a one-off once its time has come.
-   */
-  nextAt?: number | null;
-  /**
-   * That, in its time zone: "Wed 4 Nov 09:00 SAST".
-   */
-  next?: string | null;
-  /**
-   * Its latest occurrence.
-   */
-  last?: Occurrence | null;
-}
-/**
  * One time a schedule came due, or was run by hand.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9244,6 +9243,26 @@ export interface Occurrence {
   endedAt?: number | null;
 }
 /**
+ * What each of a legacy schedule's occurrences starts on its Host.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "HostRun".
+ */
+export interface HostRun {
+  agentId: string;
+  cwd: string;
+  prompt: ContentBlock[];
+  policy: PermissionPolicy;
+  /**
+   * The mode a new thread starts in; the agent's configured one when absent.
+   */
+  mode?: string | null;
+  /**
+   * The thread each occurrence prompts; each starts a new one when absent.
+   */
+  thread?: SessionId | null;
+}
+/**
  * `schedules/add`: a schedule with `cron`, or a one-off with `at` (feature `bots`), that names
  * either a Host with `agentId`, `cwd` and `policy`, and maybe `mode` or `thread`, or a Bot
  * (feature `bots`) in place of all of those. Invalid params, saying why, for both or neither of
@@ -9271,7 +9290,7 @@ export interface AddScheduleRequest {
    */
   zone?: string | null;
   /**
-   * The Host, by id or name; absent for a Bot's schedule.
+   * Omit for a named Bot or a native Thread.
    */
   host?: string | null;
   /**

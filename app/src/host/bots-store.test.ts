@@ -138,6 +138,33 @@ describe("a Bot's schedules", () => {
     }
   });
 
+  it('lists and submits schedules by native Thread ID without requesting a Host Bot', async () => {
+    const thread = 'wt-0123456789012345678901';
+    const fields = { name: 'Builds', prompt: 'Review the builds.', cron: '@daily', zone: 'UTC', missed: 'skip' as const };
+    const native: Schedule = { ...fields, thread, id: 's-2', overlap: 'skip', createdAt: 1, failures: 0 };
+    const requests: unknown[] = [];
+    const dispatcher = scriptedDispatcher(['nativeThreadsV2', 'nativeDirectoryV1', 'nativeTriggersV1'], (method, params) => {
+      requests.push([method, params]);
+      if (method === 'schedules/list') return { schedules: [
+        { ...native, bot: 'Scout' }, { ...native, thread: 'wt-0123456789012345678902', id: 's-3' }, { ...schedule, thread },
+      ] };
+      if (method === 'schedules/add') return { schedule: native };
+    });
+    const store = storeFor(dispatcher.socket);
+    try {
+      await store.start();
+      await settle();
+      expect(await store.actions.botSchedules!(thread)).toMatchObject([{ id: native.id, prompt: fields.prompt }]);
+      expect(await store.actions.addBotSchedule!(thread, fields)).toMatchObject({ id: native.id, prompt: fields.prompt });
+      expect(requests).toEqual([
+        ['schedules/list', {}],
+        ['schedules/add', { ...fields, thread, prompt: [{ type: 'text', text: fields.prompt }], overlap: 'skip' }],
+      ]);
+    } finally {
+      store.stop();
+    }
+  });
+
   it('sends only the Bot and the schedule, choosing either an instant or a cron expression', async () => {
     const requests: unknown[] = [];
     const time = Date.now() + 86_400_000;

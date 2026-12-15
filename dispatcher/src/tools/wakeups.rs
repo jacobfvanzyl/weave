@@ -196,14 +196,14 @@ pub(super) fn wake_me(
         at: Some(at),
         zone: bot.zone.clone(),
         host_id: bot.host_id.clone(),
-        run: ScheduledRun {
+        run: ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
             agent_id: bot.agent_id.clone(),
             cwd: bot.home.clone(),
             prompt: vec![ContentBlock::from(asked.prompt)],
             policy: bot.policy.clone(),
             mode: bot.mode.clone(),
             thread: None,
-        },
+        }),
         bot_id: Some(bot.id.clone()),
         missed: Missed::Latest,
         overlap: Overlap::Skip,
@@ -321,7 +321,11 @@ fn listed(schedule: &StoredSchedule) -> Listed {
             .as_ref()
             .map(|plan| plan.describe(at))
             .unwrap_or_default(),
-        prompt: text_of(&schedule.run.prompt),
+        prompt: schedule
+            .run
+            .host()
+            .map(|run| text_of(&run.prompt))
+            .unwrap_or_default(),
     }
 }
 

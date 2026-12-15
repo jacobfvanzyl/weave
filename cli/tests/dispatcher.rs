@@ -1098,12 +1098,20 @@ fn projects_name_directories_on_your_hosts() {
     let schedules: Vec<weave_host_protocol::dispatcher::Schedule> =
         parsed(&world.weave(&["schedules", "list", "--json"]));
     assert!(
-        same_place(&schedules[0].run.cwd, &elsewhere.join("odin")),
+        same_place(
+            &schedules[0].run.host().expect("Host schedule").cwd,
+            &elsewhere.join("odin")
+        ),
         "{schedules:?}"
     );
 
     assert_eq!(
-        schedules[0].run.policy.otherwise,
+        schedules[0]
+            .run
+            .host()
+            .expect("Host schedule")
+            .policy
+            .otherwise,
         weave_host_protocol::policy::Unapproved::Wait
     );
     let invalid = world.weave(&[

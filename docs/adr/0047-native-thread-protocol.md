@@ -31,8 +31,16 @@ approvals follow ordinary Thread rules. A name grants no additional access.
 
 This supersedes ADR 0028 for native Bots. The trade-off is that closing the
 Thread ends the Bot. The directory retains its name for lookup. Creating a
-new Bot takes a new name. Legacy Host Bots and their schedules still use
-ADR 0028 during the migration.
+new Bot takes a new name.
+
+A schedule or webhook rule resolves a Bot name to that Thread ID when
+configured. The Dispatcher keeps the timers and verified receipts, then
+submits ordinary v2 commands to Pi. It pins a replay cursor before sending
+and reuses the same command key after a lost reply. Pi owns admission,
+queueing, approvals and history. The Dispatcher follows scheduled turns
+to their outcome so it can apply the existing overlap and failure rules.
+A native directory disables the ADR 0028 Bot commands and tools. Host-only
+installations keep the earlier behavior during the migration.
 
 ## Consequences
 

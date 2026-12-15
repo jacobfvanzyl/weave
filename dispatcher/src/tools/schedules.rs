@@ -430,7 +430,11 @@ fn listed(shared: &Shared, schedule: &StoredSchedule) -> Result<Listed, String> 
         name: current.name,
         cron: current.cron,
         zone: current.zone,
-        prompt: text_of(&schedule.run.prompt),
+        prompt: schedule
+            .run
+            .host()
+            .map(|run| text_of(&run.prompt))
+            .unwrap_or_default(),
         added_by_you: schedule.made_call.is_some(),
     })
 }

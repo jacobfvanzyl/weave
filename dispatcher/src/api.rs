@@ -262,11 +262,6 @@ pub(crate) fn features(shared: &Shared) -> Vec<String> {
         weave_host_protocol::threads::RUNTIME_V1.to_owned(),
         PROJECTS_FEATURE.to_owned(),
         PROJECTS_CLONE_FEATURE.to_owned(),
-        BOTS_FEATURE.to_owned(),
-        BOTS_HOME_FEATURE.to_owned(),
-        BOTS_WATCH_FEATURE.to_owned(),
-        BOTS_AVATAR_FEATURE.to_owned(),
-        BOTS_READ_FEATURE.to_owned(),
         INBOX_FEATURE.to_owned(),
         NOTIFICATIONS_FEATURE.to_owned(),
         PUSH_FEATURE.to_owned(),
@@ -280,9 +275,18 @@ pub(crate) fn features(shared: &Shared) -> Vec<String> {
     ];
     if shared.durable.iter().any(|g| g.runtime_version == 2) {
         features.push(weave_host_protocol::dispatcher::NATIVE_THREADS.to_owned());
+        features.push(weave_host_protocol::dispatcher::NATIVE_TRIGGERS.to_owned());
     }
     if shared.directory().is_some() {
         features.push(weave_host_protocol::dispatcher::NATIVE_DIRECTORY.to_owned());
+    } else {
+        features.extend([
+            BOTS_FEATURE.to_owned(),
+            BOTS_HOME_FEATURE.to_owned(),
+            BOTS_WATCH_FEATURE.to_owned(),
+            BOTS_AVATAR_FEATURE.to_owned(),
+            BOTS_READ_FEATURE.to_owned(),
+        ]);
     }
     if shared.has_placements() {
         features.push(weave_host_protocol::dispatcher::DURABLE_PLACEMENT.to_owned());
@@ -820,12 +824,15 @@ async fn handlers(
         .on_receive_request(
             async move |request: weave_host_protocol::ingress::ConfigureConnection,
                         responder: Responder<_>,
-                        _cx| {
-                responder.respond_with_result(
-                    configure_connection
-                        .local_first()
-                        .and_then(|()| configure_connection.shared.configure_connection(request)),
-                )
+                        cx: ConnectionTo<DispatcherClient>| {
+                let connection = Arc::clone(&configure_connection);
+                cx.spawn(async move {
+                    let result = match connection.local_first() {
+                        Ok(()) => connection.shared.configure_trigger(request).await,
+                        Err(e) => Err(e),
+                    };
+                    responder.respond_with_result(result)
+                })
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -917,10 +924,10 @@ async fn handlers(
     };
     handle!(builder, connection, shared, request: ListSchedulesRequest =>
         shared
-            .schedules(request.bot.as_deref())
+            .trigger_schedules(request.bot.as_deref()).await
             .map(|schedules| ListSchedulesResponse { schedules }));
     handle!(builder, connection, shared, request: AddScheduleRequest =>
-        shared.add_schedule(request).map(|schedule| ScheduleResponse { schedule }));
+        shared.schedule_trigger(request).await.map(|schedule| ScheduleResponse { schedule }));
     handle!(builder, connection, shared, request: RemoveScheduleRequest =>
         shared.remove_schedule(&request.schedule).map(|()| Empty {}));
     handle!(builder, connection, shared, request: PauseScheduleRequest =>

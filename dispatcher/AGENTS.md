@@ -2,11 +2,17 @@
 
 `weave-dispatcher` is the Dispatcher (ADR 0027, WVE-175; spec
 `docs/specs/wve-175-dispatcher.md`): the person's program, apart from their Hosts, that keeps
-triggers and Bots and starts their work on the Hosts. The `weave dispatcher` subcommands in
+triggers and routes submissions to their Threads. The `weave dispatcher` subcommands in
 `cli/src/commands/dispatcher.rs` run, start, stop and install it as a service, and `weave hosts`,
 `weave schedules`, `weave projects` and `weave bots` ask it over its socket, or from another
 computer paired with it over its WebSocket (`cli/src/dispatcher.rs`, `cli/src/paired.rs`;
 WVE-176).
+
+`triggers.rs` (WVE-310) resolves native Bot names when configuring rules
+and schedules. Migration 27 allows a delivery or schedule without a Host
+and pins the replay cursor before v2 submission. Wake the native worker
+after committing changes. Keep the key stable across retries. The Host
+Bot paths below apply only without a native directory.
 
 `ingress.rs` handles private POSTs on the existing Serve listener and trusted Edge
 receipts. `ingress/event.rs` authenticates bytes and normalizes events. Migration 23 in

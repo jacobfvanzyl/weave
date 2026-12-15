@@ -553,7 +553,9 @@ pub struct Schedule {
     pub at: Option<Timestamp>,
     /// An IANA time zone, such as `Africa/Johannesburg`.
     pub zone: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub host_name: String,
     /// The Bot each occurrence prompts, for a Bot's schedule (feature `bots`): `run` gives its
     /// agent, home as `cwd`, policy, mode and current thread.
@@ -587,11 +589,41 @@ pub struct Schedule {
     pub last: Option<Occurrence>,
 }
 
-/// What each of a schedule's occurrences starts on its Host.
+/// A native schedule pins a Thread when created. A Host run carries legacy launch settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(untagged)]
+pub enum ScheduledRun {
+    Native {
+        thread: ThreadId,
+        prompt: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot: Option<String>,
+    },
+    Host(HostRun),
+}
+
+impl ScheduledRun {
+    pub fn thread(&self) -> Option<&ThreadId> {
+        match self {
+            Self::Native { thread, .. } => Some(thread),
+            Self::Host(run) => run.thread.as_ref(),
+        }
+    }
+
+    pub fn host(&self) -> Option<&HostRun> {
+        match self {
+            Self::Native { .. } => None,
+            Self::Host(run) => Some(run),
+        }
+    }
+}
+
+/// What each of a legacy schedule's occurrences starts on its Host.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct ScheduledRun {
+pub struct HostRun {
     pub agent_id: AgentId,
     pub cwd: PathBuf,
     pub prompt: Vec<ContentBlock>,
@@ -690,7 +722,7 @@ pub struct AddScheduleRequest {
     /// The Dispatcher's own time zone when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub zone: Option<String>,
-    /// The Host, by id or name; absent for a Bot's schedule.
+    /// Omit for a named Bot or a native Thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
     /// The Bot each occurrence prompts, by id or name, in place of `host`, `agentId`, `cwd`,
@@ -2260,6 +2292,7 @@ pub struct ThreadAuthority {
 
 /// Advertised only with explicitly provisioned Durable Object placements.
 pub const NATIVE_THREADS: &str = "nativeThreadsV2";
+pub const NATIVE_TRIGGERS: &str = "nativeTriggersV1";
 pub const NATIVE_DIRECTORY: &str = "nativeDirectoryV1";
 pub const DIRECTORY_ROUTE: &str = "runtime:durable:directory";
 pub const DURABLE_PLACEMENT: &str = "durablePlacementV1";

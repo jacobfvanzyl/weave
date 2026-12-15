@@ -63,7 +63,7 @@ use crate::now_ms;
 
 /// Each migration takes the database from the version before it to its own number, its index
 /// plus one, which `PRAGMA user_version` records. They are never edited once released.
-const MIGRATIONS: [&str; 26] = [
+const MIGRATIONS: [&str; 27] = [
     "
     CREATE TABLE hosts (
         host_id TEXT PRIMARY KEY,
@@ -411,6 +411,15 @@ const MIGRATIONS: [&str; 26] = [
         request_key TEXT NOT NULL UNIQUE,
         closed INTEGER NOT NULL DEFAULT 0
     );",
+    // Native triggers have no Host. Keep one outbox, including its receipt and
+    // occurrence transactions, and pin the replay position before the first send.
+    "ALTER TABLE deliveries ALTER COLUMN host_id DROP NOT NULL;
+     ALTER TABLE schedules ALTER COLUMN host_id DROP NOT NULL;
+     ALTER TABLE deliveries ADD COLUMN native_cursor TEXT;
+     CREATE TRIGGER cancel_native_schedule BEFORE DELETE ON schedules WHEN OLD.host_id IS NULL BEGIN
+        UPDATE deliveries SET state='failed',error='schedule removed' WHERE state='pending'
+          AND id IN (SELECT delivery_id FROM occurrences WHERE schedule_id=OLD.id);
+     END;",
 ];
 
 /// A Host that joined the Dispatcher, or was paired with it before Hosts joined it.
@@ -438,6 +447,12 @@ pub(crate) struct StoredHost {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Work {
+    /// Submit to the Pi authority. The key is also the native turn ID.
+    Native {
+        thread: String,
+        key: String,
+        text: String,
+    },
     Run(RunRequest),
     Queue(AddQueuedRequest),
     /// A prompt for the thread `sessionId` names: added to its queue if it's open when first
@@ -467,6 +482,7 @@ pub struct BotPrompt {
 impl Work {
     pub(crate) fn key(&self) -> Option<&str> {
         match self {
+            Self::Native { key, .. } => Some(key),
             Self::Run(request) | Self::Prompt(request) => request.key.as_deref(),
             Self::Queue(request) => request.key.as_deref(),
             Self::Report(request) => request.key.as_deref(),
@@ -476,6 +492,7 @@ impl Work {
 
     fn keyed(mut self, key: String) -> Self {
         match &mut self {
+            Self::Native { key: k, .. } => *k = key,
             Self::Run(request) | Self::Prompt(request) => request.key = Some(key),
             Self::Queue(request) => request.key = Some(key),
             Self::Report(request) => request.key = Some(key),
@@ -492,6 +509,7 @@ impl Work {
                 Some((answered_thread(answer)?.to_owned(), text("turnId")?))
             }
             Self::Queue(request) => Some((request.thread_id.0.to_string(), text("queuedId")?)),
+            Self::Native { thread, key, .. } => Some((thread.clone(), key.clone())),
             Self::Report(_) | Self::Bot(_) => None,
         }
     }
@@ -741,6 +759,64 @@ impl Store {
         rows.collect::<Result<_, _>>().map_err(failed)
     }
 
+    /// Recover pending submissions and accepted occurrences still waiting for
+    /// their terminal entry. Paused webhooks resume on a rule change.
+    pub(crate) fn native_jobs(&self) -> Result<Vec<crate::triggers::Job>, String> {
+        let db = self.lock();
+        let mut query = db
+            .prepare(
+                "SELECT d.id,d.work,d.native_cursor,0,o.id,d.rowid
+             FROM deliveries d LEFT JOIN occurrences o ON o.delivery_id=d.id
+             LEFT JOIN receipts r ON r.delivery=d.id LEFT JOIN rules h ON h.name=r.rule
+             WHERE d.host_id IS NULL AND d.state='pending' AND
+                   (o.state='waiting' OR (r.state IN ('queued','sending') AND h.paused=0))
+             UNION ALL
+             SELECT d.id,d.work,d.native_cursor,1,o.id,d.rowid
+             FROM occurrences o JOIN deliveries d ON d.id=o.delivery_id
+             WHERE o.state='started' AND d.host_id IS NULL AND d.state='delivered'
+             ORDER BY 6",
+            )
+            .map_err(failed)?;
+        query
+            .query_map([], |row| {
+                let Work::Native { thread, key, text } = json(1, &row.get::<_, String>(1)?)? else {
+                    return Err(rusqlite::Error::InvalidQuery);
+                };
+                Ok(crate::triggers::Job {
+                    id: row.get(0)?,
+                    thread,
+                    key,
+                    text,
+                    after: row
+                        .get::<_, Option<String>>(2)?
+                        .map(|s| json(2, &s))
+                        .transpose()?,
+                    accepted: row.get(3)?,
+                    occurrence: row.get(4)?,
+                })
+            })
+            .map_err(failed)?
+            .collect::<Result<_, _>>()
+            .map_err(failed)
+    }
+
+    pub(crate) fn pin_native(
+        &self,
+        id: &str,
+        cursor: &weave_thread_protocol::v2::Cursor,
+    ) -> Result<(), String> {
+        self.lock()
+            .execute(
+                "UPDATE deliveries SET native_cursor=?2 WHERE id=?1 AND native_cursor IS NULL",
+                params![
+                    id,
+                    serde_json::to_string(cursor).map_err(|e| e.to_string())?
+                ],
+            )
+            .map_err(failed)?;
+        Ok(())
+    }
+
     /// How much work waits: for `host_id`, or for every Host.
     pub(crate) fn pending_count(&self, host_id: Option<&str>) -> Result<u32, String> {
         let connection = self.lock();
@@ -890,7 +966,7 @@ fn insert_delivery_as(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             delivery.id,
-            delivery.host_id,
+            (!matches!(delivery.work, Work::Native { .. })).then_some(&delivery.host_id),
             work,
             delivery.state.name(),
             to_sql(delivery.created_at),
@@ -900,7 +976,7 @@ fn insert_delivery_as(
     Ok(delivery)
 }
 
-const SELECT_DELIVERY: &str = "SELECT id, host_id, work, state, created_at, delivered_at, \
+const SELECT_DELIVERY: &str = "SELECT id, coalesce(host_id,''), work, state, created_at, delivered_at, \
      answer, error, bot_id FROM deliveries";
 
 fn delivery(row: &rusqlite::Row<'_>) -> rusqlite::Result<Delivery> {

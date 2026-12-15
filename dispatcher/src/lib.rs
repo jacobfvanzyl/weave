@@ -56,6 +56,7 @@ pub mod signins;
 pub mod socket;
 mod store;
 mod tools;
+mod triggers;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -222,6 +223,7 @@ pub(crate) struct Shared {
     pub(crate) links: Mutex<HashMap<String, Link>>,
     /// Rung when a schedule is added, changed or removed.
     schedules_changed: Notify,
+    native_changed: Notify,
     /// The API's connections watching the Bots (`bots/watch`).
     pub(crate) bot_watchers: bots::Watchers,
     pub(crate) inbox_watchers: inbox::Watchers,
@@ -283,6 +285,7 @@ impl Dispatcher {
             stop: CancellationToken::new(),
             links: Mutex::new(HashMap::new()),
             schedules_changed: Notify::new(),
+            native_changed: Notify::new(),
             bot_watchers: bots::Watchers::default(),
             inbox_watchers: inbox::Watchers::default(),
             webhook_slots: tokio::sync::Semaphore::new(16),
@@ -526,6 +529,9 @@ impl Dispatcher {
 
     /// Write `work` down for `host_id` and send it as soon as the Host is connected.
     pub fn deliver(&self, host_id: &str, work: Work) -> Result<Delivery, Error> {
+        if matches!(work, Work::Native { .. }) {
+            return Err(invalid("Native work must come from a trigger"));
+        }
         let delivery = self
             .shared
             .store
@@ -864,16 +870,18 @@ impl Shared {
             .bot_id
             .as_ref()
             .and_then(|bot_id| bots.iter().find(|bot| bot.id == *bot_id));
-        if let Some(bot) = bot {
+        if let Some(bot) = bot
+            && let ScheduledRun::Host(run) = &schedule.run
+        {
             schedule.host_id.clone_from(&bot.host_id);
-            schedule.run = ScheduledRun {
+            schedule.run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                 agent_id: bot.agent_id.clone(),
                 cwd: bot.home.clone(),
-                prompt: schedule.run.prompt,
+                prompt: run.prompt.clone(),
                 policy: bot.policy.clone(),
                 mode: bot.mode.clone(),
                 thread: bot.thread.clone().map(ThreadId::new),
-            };
+            });
         }
         let last = self
             .store
@@ -887,7 +895,10 @@ impl Shared {
                 .find(|host| host.host_id == schedule.host_id)
                 .map(|host| host.name.clone())
                 .unwrap_or_default(),
-            bot_name: bot.map(|bot| bot.name.clone()),
+            bot_name: match &schedule.run {
+                ScheduledRun::Native { bot, .. } => bot.clone(),
+                ScheduledRun::Host(_) => bot.map(|bot| bot.name.clone()),
+            },
             wake_up: schedule.wake_call.is_some(),
             id: schedule.id,
             name: schedule.name,
@@ -909,7 +920,15 @@ impl Shared {
     }
 
     fn add_schedule(&self, request: AddScheduleRequest) -> Result<Schedule, Error> {
+        // The synchronous embedding API cannot check a remote authority.
+        if self.directory().is_some() || request.host.is_none() && request.thread.is_some() {
+            return Err(invalid("Use schedules/add for native submissions"));
+        }
         let schedule = self.new_schedule(request)?;
+        self.save_schedule(schedule)
+    }
+
+    fn save_schedule(&self, schedule: StoredSchedule) -> Result<Schedule, Error> {
         self.store.add_schedule(&schedule).map_err(invalid)?;
         tracing::info!(schedule = %schedule.name, "added a schedule");
         self.schedules_changed.notify_one();
@@ -988,15 +1007,52 @@ impl Shared {
                     .find_bot(by)
                     .map_err(internal)?
                     .ok_or_else(|| invalid(format!("there's no Bot {by}")))?;
-                let run = ScheduledRun {
+                let run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                     agent_id: bot.agent_id,
                     cwd: bot.home,
                     prompt: request.prompt,
                     policy: bot.policy,
                     mode: bot.mode,
                     thread: None,
-                };
+                });
                 (bot.host_id, run, Some(bot.id))
+            }
+            None if request.host.is_none() && request.thread.is_some() => {
+                if request.agent_id.is_some()
+                    || request.cwd.is_some()
+                    || request.policy.is_some()
+                    || request.mode.is_some()
+                {
+                    return Err(invalid(
+                        "Native Threads own their tool policy and execution settings",
+                    ));
+                }
+                let thread = request
+                    .thread
+                    .ok_or_else(|| invalid("Choose a native Thread"))?;
+                let prompt = request
+                    .prompt
+                    .into_iter()
+                    .map(|block| match block {
+                        agent_client_protocol::v1::schema::ContentBlock::Text(text) => {
+                            Ok(text.text)
+                        }
+                        _ => Err(invalid("A native trigger needs a text prompt")),
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+                    .join("\n");
+                if prompt.trim().is_empty() || prompt.len() > 65536 {
+                    return Err(invalid("Choose a non-empty prompt up to 64 KiB"));
+                }
+                (
+                    String::new(),
+                    ScheduledRun::Native {
+                        thread,
+                        prompt,
+                        bot: None,
+                    },
+                    None,
+                )
             }
             None => {
                 let (Some(host), Some(agent_id), Some(cwd), Some(policy)) =
@@ -1014,14 +1070,14 @@ impl Shared {
                     ));
                 }
                 let host = self.resolve_host(&host)?;
-                let run = ScheduledRun {
+                let run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
                     agent_id,
                     cwd,
                     prompt: request.prompt,
                     policy,
                     mode: request.mode,
                     thread: request.thread,
-                };
+                });
                 (host.host_id, run, None)
             }
         };
@@ -1048,6 +1104,9 @@ impl Shared {
     fn remove_schedule(&self, by: &str) -> Result<(), Error> {
         let schedule = self.resolve_schedule(by)?;
         self.store.remove_schedule(&schedule.id).map_err(internal)?;
+        if matches!(schedule.run, ScheduledRun::Native { .. }) {
+            self.native_changed.notify_one();
+        }
         tracing::info!(schedule = %schedule.name, "removed a schedule");
         self.schedules_changed.notify_one();
         Ok(())

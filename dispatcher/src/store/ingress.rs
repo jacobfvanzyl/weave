@@ -342,7 +342,8 @@ impl Store {
             if queued >= 100 && (!rule.coalesce || backlog(&tx, &rule.name)? >= 100) {
                 return Err(Reject::Full);
             }
-            if let Some(host) = &h.host {
+            if !matches!(rule.destination, Target::Inbox) {
+                let host = h.host.as_deref().unwrap_or_default();
                 let work = crate::ingress::work(rule, event, &id)?;
                 delivery = Some(insert_delivery(&tx, host, work)?.id);
             } else {

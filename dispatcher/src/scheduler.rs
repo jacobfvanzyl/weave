@@ -193,7 +193,11 @@ pub(crate) async fn run(shared: Arc<Shared>) {
         if let Err(why) = shared.store.expire_hooks(now) {
             tracing::warn!(%why,"expiring webhook receipts");
         }
-        let bots_next = bots::consider(&shared, now);
+        let bots_next = if shared.directory().is_none() {
+            bots::consider(&shared, now)
+        } else {
+            None
+        };
         shared.bots_changed();
         let next = [consider_all(&shared, now), bots_next]
             .into_iter()
@@ -219,7 +223,9 @@ fn consider_all(shared: &Shared, now: u64) -> Option<u64> {
     };
     let next = schedules
         .iter()
-        .filter(|schedule| schedule.paused.is_none())
+        .filter(|schedule| {
+            schedule.paused.is_none() && (schedule.bot_id.is_none() || shared.directory().is_none())
+        })
         .filter_map(|schedule| match consider(shared, schedule, now) {
             Ok(next) => next,
             Err(why) => {
@@ -320,22 +326,32 @@ pub(crate) fn fire(
         }
     });
     let work = |occurrence: &str| {
-        let run = &schedule.run;
-        let mut prompt = run.prompt.clone();
-        if late {
+        let prefix = late.then(|| {
             let whose = match &wake_up {
                 Some(_) => "the wake-up you asked for".to_owned(),
                 None => format!("the schedule {}'s", schedule.name),
             };
-            prompt.insert(
-                0,
-                ContentBlock::from(format!(
-                    "This turn is {whose}, due at {} and started late, at {}, because the \
+            format!(
+                "This turn is {whose}, due at {} and started late, at {}, because the \
                      Dispatcher couldn't start it on time.",
-                    plan.describe(at),
-                    plan.describe(now)
-                )),
-            );
+                plan.describe(at),
+                plan.describe(now)
+            )
+        });
+        let run = match &schedule.run {
+            weave_host_protocol::dispatcher::ScheduledRun::Native { thread, prompt, .. } => {
+                return Work::Native {
+                    thread: thread.to_string(),
+                    key,
+                    text: prefix
+                        .map_or_else(|| prompt.clone(), |prefix| format!("{prefix}\n{prompt}")),
+                };
+            }
+            weave_host_protocol::dispatcher::ScheduledRun::Host(run) => run,
+        };
+        let mut prompt = run.prompt.clone();
+        if let Some(prefix) = prefix {
+            prompt.insert(0, ContentBlock::from(prefix));
         }
         let origin = ServiceOrigin {
             label: label.clone(),
@@ -380,7 +396,11 @@ pub(crate) fn fire(
     match &fired {
         Fired::Started(occurrence, delivery) => {
             tracing::info!(schedule = %schedule.name, occurrence = %occurrence.id, delivery = %delivery.id, late, "a schedule came due");
-            shared.wake(&schedule.host_id);
+            if matches!(delivery.work, Work::Native { .. }) {
+                shared.native_changed.notify_one();
+            } else {
+                shared.wake(&schedule.host_id);
+            }
         }
         Fired::Skipped(occurrence) => {
             tracing::info!(schedule = %schedule.name, occurrence = %occurrence.id, why = occurrence.why.as_deref().unwrap_or_default(), "skipped a schedule's occurrence");

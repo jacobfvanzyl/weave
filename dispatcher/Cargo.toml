@@ -12,6 +12,7 @@ name = "weave_dispatcher"
 workspace = true
 
 [dependencies]
+weave-thread-protocol = { workspace = true }
 weave-host-client = { workspace = true }
 weave-host-protocol = { workspace = true }
 weave-remote = { workspace = true }

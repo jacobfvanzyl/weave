@@ -233,6 +233,8 @@ impl Shared {
         let id = self.store.admit(hook, external, event, now, via)?;
         if let Some(host) = &hook.host {
             self.wake(host);
+        } else if matches!(hook.rule.destination, Target::Native { .. }) {
+            self.native_changed.notify_one();
         } else {
             self.inbox_changed();
         }
@@ -318,7 +320,7 @@ impl Shared {
                     return Err(invalid("Choose check_run.failed or push."));
                 }
                 let host = match &mut rule.destination {
-                    Target::Inbox => None,
+                    Target::Inbox | Target::Native { .. } => None,
                     Target::Bot { bot } => {
                         let stored = self.find_bot(bot)?;
                         *bot = stored.id;
@@ -401,12 +403,16 @@ impl Shared {
                 self.store
                     .change_hook(&name, Some(false))
                     .map_err(invalid)?;
-                if let Some(host) = self.hook(&name)?.host {
+                let hook = self.hook(&name)?;
+                if let Some(host) = hook.host {
                     self.wake(&host);
+                } else if matches!(hook.rule.destination, Target::Native { .. }) {
+                    self.native_changed.notify_one();
                 }
             }
             ChangeRule::Remove { name } => {
                 self.store.change_hook(&name, None).map_err(invalid)?;
+                self.native_changed.notify_one();
                 self.edge.changed.notify_one();
             }
             ChangeRule::Preview { name, payload } => {
@@ -474,6 +480,13 @@ fn untrusted(event: &Event) -> String {
 }
 
 pub(crate) fn work(rule: &Rule, event: &Event, id: &str) -> Result<Work, Reject> {
+    if let Target::Native { thread } = &rule.destination {
+        return Ok(Work::Native {
+            thread: thread.to_string(),
+            key: format!("webhook/{id}"),
+            text: format!("{}\n{}", rule.prompt, untrusted(event)),
+        });
+    }
     let key = Some(format!("webhook/{id}"));
     let origin = ServiceOrigin {
         label: format!("webhook {}", rule.name),
@@ -502,7 +515,7 @@ pub(crate) fn work(rule: &Rule, event: &Event, id: &str) -> Result<Work, Reject>
             }));
         }
         Target::Run { agent, cwd, .. } => (agent.clone(), cwd.clone()),
-        Target::Inbox => return Err(Reject::Invalid),
+        Target::Inbox | Target::Native { .. } => return Err(Reject::Invalid),
     };
     let request = RunRequest {
         thread_id: None,

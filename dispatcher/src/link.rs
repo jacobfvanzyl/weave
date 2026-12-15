@@ -342,7 +342,7 @@ async fn follow(
     // Dispatcher its agents' calls naming another Host, from now on.
     let declared = connection
         .send(DeclareToolsRequest {
-            tools: tools::tools(),
+            tools: tools::tools(shared.directory().is_none()),
             hosts: true,
         })
         .await;
@@ -640,6 +640,9 @@ pub(crate) async fn send(connection: &HostHandle, work: &Work) -> Result<serde_j
                     .data("Update this Host to let requests wait through detachment."));
             }
             serde_json::to_value(connection.send(request.clone()).await?)
+        }
+        Work::Native { .. } => {
+            return Err(Error::internal_error().data("native work cannot run on a Host"));
         }
         Work::Queue(request) => serde_json::to_value(connection.send(request.clone()).await?),
         Work::Report(request) => serde_json::to_value(connection.send(request.clone()).await?),

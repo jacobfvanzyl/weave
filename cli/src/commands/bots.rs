@@ -270,6 +270,14 @@ pub async fn command(args: BotsArgs) -> anyhow::Result<ExitCode> {
     };
     let dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
     let done = async {
+        if dispatcher
+            .hello()
+            .features
+            .iter()
+            .any(|f| f == weave_host_protocol::dispatcher::NATIVE_DIRECTORY)
+        {
+            anyhow::bail!("This Dispatcher uses named Pi Threads. Use weave bots.");
+        }
         dispatcher::require(&dispatcher, BOTS_FEATURE, "Bots")?;
         match command {
             BotsCommand::List(JsonArgs { json }) => list(&dispatcher, json).await,

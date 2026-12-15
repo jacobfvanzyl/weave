@@ -1,4 +1,4 @@
-import { NativeThreads, nativeDirectory } from './native-threads';
+import { NativeThreads, nativeDirectory, threadId as nativeId } from './native-threads';
 import {
   type AcpTranscript,
   type AcpTranscriptEvent,
@@ -428,7 +428,7 @@ const scheduleSummary = (schedule: Schedule): ScheduleSummary => ({
   missed: schedule.missed,
   // A manual run may include attachments added by another client. Name them in the preview
   // without fetching a resource or rendering untrusted content.
-  prompt: schedule.prompt.map((block) => block.type === 'text' ? block.text : `[${block.type.replace('_', ' ')}]`).join(' '),
+  prompt: typeof schedule.prompt === 'string' ? schedule.prompt : schedule.prompt.map((block) => block.type === 'text' ? block.text : `[${block.type.replace('_', ' ')}]`).join(' '),
   ...(schedule.paused ? { paused: schedule.paused } : {}),
   ...(schedule.next ? { next: schedule.next } : {}),
   ...(schedule.nextAt !== undefined && schedule.nextAt !== null ? { nextAt: schedule.nextAt } : {}),
@@ -871,6 +871,10 @@ export class HostStore {
     botSchedules: async (id) => {
       try {
         const connection = this.#dispatcherApi();
+        if (nativeId(id)) {
+          const { schedules } = await connection.request('schedules/list', {});
+          return schedules.filter((s) => typeof s.prompt === 'string' && s.thread === id).map(scheduleSummary);
+        }
         // Before bots_home the Dispatcher listed every schedule, even those unrelated to a Bot.
         const scoped = connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.botsHome);
         const { schedules } = await connection.request('schedules/list', scoped ? { bot: id } : {});
@@ -882,7 +886,7 @@ export class HostStore {
     addBotSchedule: async (bot, { name, prompt, zone, at, cron, missed }) => {
       try {
         const { schedule } = await this.#dispatcherApi().request('schedules/add', {
-          bot, name, prompt: promptBlocks(prompt), zone, missed, overlap: 'skip',
+          ...(nativeId(bot) ? { thread: bot } : { bot }), name, prompt: promptBlocks(prompt), zone, missed, overlap: 'skip',
           ...(at === undefined ? { cron } : { at }),
         });
         return scheduleSummary(schedule);
@@ -1271,8 +1275,9 @@ export class HostStore {
     dispatcher.connection = connection;
     const features = connection.hello.features ?? [];
     const managed = features.includes('nativeDirectoryV1');
+    const triggers = features.includes('nativeTriggersV1');
     if (!features.includes('nativeThreadsV2')) dispatcher.native = undefined;
-    else if (dispatcher.native?.managed !== managed) {
+    else if (dispatcher.native?.managed !== managed || dispatcher.native.triggers !== triggers) {
       const api = () => {
         if (this.#dispatcher !== dispatcher || dispatcher.stopped) throw new Error('Pairing changed.');
         return this.#dispatcherApi();
@@ -1294,7 +1299,7 @@ export class HostStore {
       }, async () => {
         const { threads } = await api().request('threads/placements', {});
         return threads.filter(({ authority }) => authority.runtimeVersion === 2).map(({ authority }) => authority.threadId);
-      });
+      }, triggers);
     }
     dispatcher.connected = true;
     dispatcher.status = 'connected';

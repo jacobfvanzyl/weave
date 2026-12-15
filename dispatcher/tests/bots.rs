@@ -1038,8 +1038,8 @@ async fn the_first_prompt_starts_the_bots_thread_and_the_rest_follow_it() {
             listed.bot_id.as_deref(),
             listed.bot_name.as_deref(),
             listed.host_name.as_str(),
-            listed.run.cwd.clone(),
-            listed.run.thread.as_ref(),
+            listed.run.host().expect("Host schedule").cwd.clone(),
+            listed.run.thread(),
         ),
         (
             Some(odin.id.as_str()),
@@ -1599,7 +1599,7 @@ async fn a_one_off_prompts_a_bot_once_across_restarts() {
             added.at,
             added.next_at,
             added.bot_name.as_deref(),
-            added.run.thread.as_ref(),
+            added.run.thread(),
         ),
         ("", at, at, Some("odin"), None)
     );
@@ -1631,10 +1631,7 @@ async fn a_one_off_prompts_a_bot_once_across_restarts() {
         Some(&thread)
     );
     let done = setup.dispatcher.schedules().expect("schedules").remove(0);
-    assert_eq!(
-        (done.next_at, done.run.thread.as_ref()),
-        (None, Some(&thread))
-    );
+    assert_eq!((done.next_at, done.run.thread()), (None, Some(&thread)));
 
     // Another restart prompts it no more.
     setup.restart().await;
@@ -1778,7 +1775,7 @@ async fn a_bots_thread_is_woken_once_at_the_time_it_asked_for() {
             listed.cron.as_str(),
             listed.at,
             listed.next.as_deref(),
-            listed.run.thread.as_ref(),
+            listed.run.thread(),
         ),
         (
             id.as_str(),
@@ -3037,7 +3034,7 @@ async fn a_bot_manages_its_own_schedules() {
             stored.wake_up,
             stored.overlap,
             stored.missed,
-            stored.run.cwd.clone()
+            stored.run.host().expect("Host schedule").cwd.clone()
         ),
         (
             Some("odin"),

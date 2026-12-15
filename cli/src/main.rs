@@ -77,9 +77,7 @@ enum Command {
     /// The agents weave launches: list them, move them to their newest releases, sign in to or
     /// out of one, or try one with a prompt.
     Agents(agents::AgentsArgs),
-    /// The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt
-    /// one of your Bots, at the times a cron expression gives or once: list, add, remove,
-    /// pause, resume or run one, or see what they did.
+    /// Schedule a prompt for a Bot or Thread, run it now, or inspect earlier occurrences.
     Schedules(schedules::SchedulesArgs),
     /// Connect the Dispatcher to an optional public webhook Edge.
     Edge(commands::edge::Edge),
@@ -99,7 +97,7 @@ enum Command {
     /// Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across
     /// your Hosts as file-level symlinks.
     Dotfiles(commands::dotfiles::DotfilesArgs),
-    /// Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots.
+    /// Named long-lived Pi Threads for messages, schedules and webhook rules.
     Bots(commands::api::jobs::Bots),
     /// Legacy ACP Bots and their Host schedules.
     HostBots(commands::bots::BotsArgs),
@@ -509,6 +507,10 @@ mod tests {
             "claude",
             "--at",
             "2026-11-12 09:00"
+        ]));
+        assert!(schedule(&["--thread", "wt-test", "--cron", "@daily"]));
+        assert!(!schedule(&[
+            "--thread", "wt-test", "--agent", "claude", "--cron", "@daily"
         ]));
         assert!(!schedule(&["--bot", "odin"]), "a time is needed");
         assert!(!schedule(&["--host", "studio", "--agent", "claude"]));

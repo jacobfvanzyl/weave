@@ -13609,39 +13609,6 @@ expression: schema()
           "type": "boolean",
           "description": "The Bot asked for it itself, from one of its threads, with the Dispatcher's `wake_me`\ntool (feature `bots`): a one-off, which the Dispatcher forgets a week after its time once\nits occurrence is over. Absent for the person's own schedules."
         },
-        "agentId": {
-          "type": "string"
-        },
-        "cwd": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/ContentBlock"
-          }
-        },
-        "policy": {
-          "$ref": "#/$defs/PermissionPolicy"
-        },
-        "mode": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "description": "The mode a new thread starts in; the agent's configured one when absent."
-        },
-        "thread": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/SessionId"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "The thread each occurrence prompts; each starts a new one when absent."
-        },
         "missed": {
           "$ref": "#/$defs/Missed"
         },
@@ -13699,18 +13666,83 @@ expression: schema()
         "name",
         "cron",
         "zone",
-        "hostId",
-        "hostName",
-        "agentId",
-        "cwd",
-        "prompt",
-        "policy",
         "missed",
         "overlap",
         "createdAt",
         "failures"
       ],
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "thread": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "prompt": {
+              "type": "string"
+            },
+            "bot": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "thread",
+            "prompt"
+          ]
+        },
+        {
+          "$ref": "#/$defs/HostRun"
+        }
+      ],
       "description": "A schedule: a trigger whose occurrences start a headless turn on one of the person's Hosts\nat the times its cron expression gives, in its time zone, or once at the time it names (a\none-off). A Bot's schedule prompts the Bot (WVE-118): its Host, agent, directory, policy,\nmode and thread are the Bot's as it lists now."
+    },
+    "HostRun": {
+      "type": "object",
+      "properties": {
+        "agentId": {
+          "type": "string"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ContentBlock"
+          }
+        },
+        "policy": {
+          "$ref": "#/$defs/PermissionPolicy"
+        },
+        "mode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The mode a new thread starts in; the agent's configured one when absent."
+        },
+        "thread": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The thread each occurrence prompts; each starts a new one when absent."
+        }
+      },
+      "required": [
+        "agentId",
+        "cwd",
+        "prompt",
+        "policy"
+      ],
+      "description": "What each of a legacy schedule's occurrences starts on its Host."
     },
     "Missed": {
       "oneOf": [
@@ -13890,7 +13922,7 @@ expression: schema()
             "string",
             "null"
           ],
-          "description": "The Host, by id or name; absent for a Bot's schedule."
+          "description": "Omit for a named Bot or a native Thread."
         },
         "bot": {
           "type": [
@@ -15385,6 +15417,24 @@ expression: schema()
     },
     "Target": {
       "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "thread": {
+              "$ref": "#/$defs/SessionId"
+            },
+            "target": {
+              "type": "string",
+              "const": "native"
+            }
+          },
+          "required": [
+            "target",
+            "thread"
+          ],
+          "description": "A native Thread. The Dispatcher resolves a named Bot to this ID at subscription."
+        },
         {
           "type": "object",
           "additionalProperties": false,

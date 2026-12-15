@@ -154,14 +154,14 @@ struct AddRule {
     /// check_run.failed, push, or the signed script event type.
     #[arg(long)]
     event: String,
-    /// Prompt this Bot in its current thread.
+    /// Prompt a named Bot. A native directory pins its Thread ID at subscription.
     #[arg(long)]
     bot: Option<String>,
     /// Create a private review in the inbox.
     #[arg(long)]
     inbox: bool,
-    /// Queue a prompt on this exact open thread.
-    #[arg(long, requires = "host")]
+    /// Queue a prompt on this native Thread ID. Only a legacy Thread needs --host.
+    #[arg(long)]
     thread: Option<String>,
     /// Start a new headless thread with this agent.
     #[arg(long,requires_all=["host","cwd"])]
@@ -295,6 +295,7 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
         RuleCommand::Add(a) => {
             let destination = match (a.bot, a.thread, a.agent, a.host, a.cwd) {
                 (Some(bot), ..) => Target::Bot { bot },
+                (_, Some(id), _, None, _) => Target::Native { thread: id.into() },
                 (_, Some(id), _, Some(host), _) => Target::Thread {
                     host,
                     thread: id.into(),
@@ -386,6 +387,21 @@ async fn execute(action: Action) -> anyhow::Result<Report> {
         dispatcher::connect(&paths).await?
     };
     dispatcher::require(&client, FEATURE, "webhook rules")?;
+    if let Action::Local(ConfigureConnection::Subscribe { rule, .. }) = &action
+        && (matches!(rule.destination, Target::Native { .. })
+            || matches!(rule.destination, Target::Bot { .. })
+                && client
+                    .hello()
+                    .features
+                    .iter()
+                    .any(|f| f == weave_host_protocol::dispatcher::NATIVE_THREADS))
+    {
+        dispatcher::require(
+            &client,
+            weave_host_protocol::dispatcher::NATIVE_TRIGGERS,
+            "native webhook rules",
+        )?;
+    }
     if matches!(
         &action,
         Action::Local(ConfigureConnection::Publish { .. } | ConfigureConnection::Unpublish { .. })

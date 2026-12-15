@@ -46,8 +46,12 @@ const ONLY: &str = "Only for a Bot's own thread: a Bot is a named assistant the 
                     other thread.";
 
 /// The tools the Dispatcher declares on every Host, in the order agents see them.
-pub(crate) fn tools() -> Vec<Tool> {
-    let mut tools = [wakeups::tools(), schedules::tools(), bots::tools()].concat();
+pub(crate) fn tools(host_bots: bool) -> Vec<Tool> {
+    let mut tools = if host_bots {
+        [wakeups::tools(), schedules::tools(), bots::tools()].concat()
+    } else {
+        Vec::new()
+    };
     tools.push(Tool{
         name: NOTIFY.to_owned(),
         title:"Request a review".to_owned(),
@@ -220,6 +224,9 @@ async fn respond(
                 .caller_event(&calling.host_id, &thread.0, &turn_id, &id)?;
         return to_text(&serde_json::json!({"receipt":id,"rule":rule,"event":event.kind}));
     }
+    if shared.directory().is_some() {
+        return Err("This Dispatcher uses native Bots.".to_owned());
+    }
     let can = [
         (wakeups::NAMES, wakeups::CAN),
         (schedules::NAMES, schedules::CAN),
@@ -321,7 +328,12 @@ mod tests {
 
     #[test]
     fn tools_advertise_their_scope_and_fit_the_hosts_limits() {
-        let tools = tools();
+        assert!(tools(false).iter().all(|tool| {
+            ![wakeups::NAMES, schedules::NAMES, bots::NAMES]
+                .concat()
+                .contains(&tool.name.as_str())
+        }));
+        let tools = tools(true);
         let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_str()).collect();
         assert_eq!(
             names,

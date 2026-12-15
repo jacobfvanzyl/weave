@@ -22,6 +22,10 @@ const random = () => randomBytes(32).toString("base64url");
 const binary = process.env.WEAVE_TEST_DISPATCHER;
 async function dispatcher(t: TestContext, dir: string, config: Config) {
   await writeFile(join(dir, "durable.json"), JSON.stringify(config), { mode: 0o600, flag: "wx" });
+  return (await launchDispatcher(t, dir)).path;
+}
+
+async function launchDispatcher(t: TestContext, dir: string) {
   const child = spawn(
     binary!,
     ["dispatcher", "run", "--listen", "127.0.0.1:0", "--url", "ws://127.0.0.1:1"],
@@ -41,7 +45,7 @@ async function dispatcher(t: TestContext, dir: string, config: Config) {
   while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
     try {
       await access(path);
-      return path;
+      return { path, child };
     } catch {
       await delay(10);
     }
@@ -49,7 +53,7 @@ async function dispatcher(t: TestContext, dir: string, config: Config) {
   throw Error("Test Dispatcher failed to start: " + (child.signalCode ?? child.exitCode ?? "socket timeout"));
 }
 
-async function carried(path: string, threadId: string, receive: Send) {
+async function localClient(path: string) {
   const socket = connect(path);
   await once(socket, "connect");
   const lines = createInterface({ input: socket });
@@ -60,8 +64,14 @@ async function carried(path: string, threadId: string, receive: Send) {
     const [line] = await response;
     const reply = JSON.parse(line);
     assert.ok(reply.result, line);
+    return reply.result;
   }
   await rpc(1, "dispatcher/hello", { protocol: 2, client: { name: "native-test", version: "1" } });
+  return { socket, rpc, lines, send };
+}
+
+async function carried(path: string, threadId: string, receive: Send) {
+  const { socket, rpc, lines, send } = await localClient(path);
   await rpc(2, "hosts/open", { host: "runtime:durable:" + threadId });
   lines.on("line", (line) => receive(JSON.parse(line)));
   return { send, close: () => socket.destroy() };
@@ -368,6 +378,16 @@ test(
     await cli("thread", "cancel", threadId, parked.turnId);
     assert.equal((await wait(false)).state.pending, null);
     await assert.rejects(run("thread", "cancel", threadId, parked.turnId), /StaleTurn/);
+
+    // A static grant can receive a schedule without a directory or a Bot name.
+    await run("schedules", "add", "direct", "--thread", threadId, "--cron", "@daily", "--", "ask check");
+    await run("schedules", "run", "direct");
+    const direct = await wait(true);
+    assert.equal(direct.request.question, "check");
+    const [occurrence] = await cli("schedules", "occurrences", "direct", "--json");
+    assert.equal(occurrence.turnId, direct.state.active);
+    await cli("thread", "cancel", threadId, occurrence.turnId);
+    await wait(false);
   },
 );
 
@@ -393,7 +413,8 @@ async function managed(t: TestContext) {
     directory: true,
     origin: "ws://127.0.0.1:" + port,
   };
-  await dispatcher(t, dir, config);
+  await writeFile(join(dir, "durable.json"), JSON.stringify(config), { mode: 0o600, flag: "wx" });
+  let service = await launchDispatcher(t, dir);
   const env = { PATH: process.env.PATH, HOME: dir, SHELL: "/bin/sh", WEAVE_DISPATCHER_DIR: dir };
   const run = async (...args: string[]) =>
     (await promisify(execFile)(binary!, args, { env, timeout: 8000 })).stdout.trim();
@@ -420,6 +441,14 @@ async function managed(t: TestContext) {
     wait,
     events,
     config,
+    dir,
+    restartDispatcher: async (whileStopped?: () => void) => {
+      service.child.kill();
+      await once(service.child, "exit");
+      await rm(service.path, { force: true });
+      whileStopped?.();
+      service = await launchDispatcher(t, dir);
+    },
     restart: async () => {
       await runtime.dispose();
       runtime = start(Number(port));
@@ -712,5 +741,229 @@ test(
     const plain = await thread("create", "--key", "one");
     assert.equal(new Set([id, runId, plain.threadId]).size, 3);
     await wait(runId);
+  },
+);
+
+test(
+  "native Bot schedules recover through approval, queue, cancellation and explicit close",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const {
+      cli,
+      run,
+      thread,
+      wait,
+      events,
+      restartDispatcher,
+      restart,
+      dir: dirForSchedules,
+    } = await managed(t);
+    const id = (await cli("bots", "add", "Scout")).threadId;
+    await assert.rejects(run("host-bots", "list"), /weave bots/);
+    const schedule = (...args: string[]) => run("schedules", ...args);
+    const last = async (name: string, state: string) => {
+      for (let n = 0; n < 150; n++) {
+        const rows = await cli("schedules", "occurrences", name, "--json");
+        if (rows[0]?.state === state) return rows[0];
+        await delay(25);
+      }
+      throw Error(JSON.stringify(await cli("schedules", "occurrences", name, "--json")));
+    };
+    await assert.rejects(
+      schedule("add", "bad", "--bot", "Unknown", "--cron", "@daily", "--", "hello"),
+      /Unknown Bot/,
+    );
+    await assert.rejects(
+      schedule("add", "legacy", "--host", "mac", "--agent", "claude", "--cron", "@daily", "--", "hello"),
+      /Choose a native Thread/,
+    );
+    await schedule("add", "review", "--bot", "Scout", "--cron", "@daily", "--", "run build");
+    await schedule("add", "next", "--thread", id, "--cron", "@daily", "--", "second");
+    const { socket, rpc } = await localClient(join(dirForSchedules, "dispatcher.sock"));
+    try {
+      assert.equal((await rpc(2, "schedules/list", { bot: "SCOUT" })).schedules.length, 2);
+    } finally {
+      socket.destroy();
+    }
+    const listing = await cli("schedules", "list", "--json");
+    assert.equal(listing.length, 2);
+    for (const row of listing) {
+      assert.equal(row.thread, id);
+      assert.equal(row.hostId, undefined);
+      assert.equal(row.agentId, undefined);
+    }
+    await thread("set-home", id, "a");
+    await schedule("run", "review");
+    const first = await last("review", "started");
+    assert.equal(first.threadId, id);
+    const pending = (await wait(id, true)).request;
+    await schedule("run", "review");
+    await last("review", "skipped");
+    await schedule("run", "next");
+    const queued = await last("next", "started");
+    assert.equal((await thread("inspect", id)).state.queued[0].turnId, queued.turnId);
+    await thread("cancel", id, queued.turnId);
+    assert.equal((await last("next", "finished")).outcome, "cancelled");
+    await thread("set-home", id, "b");
+    await restartDispatcher();
+    await restart();
+    await thread("decide", id, first.turnId, pending.approvalId, "allow");
+    await wait(id);
+    for (let n = 0; n < 125; n++) {
+      const history = await cli("schedules", "occurrences", "review", "--json");
+      if (history[1].outcome === "ended") break;
+      assert.ok(n < 124, JSON.stringify(history));
+      await delay(40);
+    }
+    const transcript = await events(id);
+    assert.equal(transcript.filter((e) => e.kind === "input").length, 1);
+    assert.ok(transcript.some((e) => e.kind === "assistant" && e.text === "Received a build"));
+    await schedule("run", "review");
+    const active = await last("review", "started");
+    const approval = (await wait(id, true)).request;
+    await schedule("remove", "review");
+    await thread("decide", id, active.turnId, approval.approvalId, "allow");
+    await wait(id);
+    assert.ok((await events(id)).some((e) => e.kind === "assistant" && e.text === "Received b build"));
+    await thread("close", id);
+    await schedule("run", "next");
+    await last("next", "failed");
+    assert.deepEqual((await thread("ls")).threadIds, [id]);
+  },
+);
+
+test(
+  "signed webhook retries submit once to a native Bot without a Host",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const { cli, run, wait, events, dir } = await managed(t);
+    const id = (await cli("bots", "add", "Scout")).threadId;
+    const { socket, rpc } = await localClient(join(dir, "dispatcher.sock"));
+    t.after(() => {
+      socket.destroy();
+    });
+    await rpc(2, "credentials/unlock", { passphrase: random(), create: true });
+    await rpc(3, "hosts/offer", {});
+    const { remote } = await rpc(4, "dispatcher/status", {});
+    assert.match(remote, /^127\.0\.0\.1:\d+$/);
+    const key = randomBytes(32);
+    const file = join(dir, "hook.key");
+    await writeFile(file, "whsec_" + key.toString("base64"), { mode: 0o600 });
+    await run("connections", "add", "build", "--standard");
+    const [hook] = await cli(
+      "rules",
+      "add",
+      "alert",
+      "--connection",
+      "build",
+      "--event",
+      "build.done",
+      "--bot",
+      "Scout",
+      "--prompt",
+      "Review build",
+      "--secret-file",
+      file,
+      "--json",
+    );
+    assert.deepEqual(hook.rule.destination, { target: "native", thread: id });
+    const url = "http://" + remote + new URL(hook.path).pathname;
+    const body = JSON.stringify({ type: "build.done", data: { thread: "other", host: "other" } });
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const post = (key: Buffer) =>
+      fetch(url, {
+        method: "POST",
+        body,
+        headers: {
+          "webhook-id": "build-1",
+          "webhook-timestamp": timestamp,
+          "webhook-signature":
+            "v1," +
+            createHmac("sha256", key)
+              .update("build-1." + timestamp + "." + body)
+              .digest("base64"),
+        },
+      });
+    assert.ok(!(await post(randomBytes(32))).ok);
+    assert.equal((await post(key)).status, 202);
+    assert.equal((await post(key)).status, 202);
+    const delivered = async (count: number) => {
+      for (let n = 0; n < 125; n++) {
+        const rows = await cli("rules", "history", "--json");
+        assert.equal(rows.length, count);
+        if (rows.every((r: { state: string }) => r.state === "delivered")) {
+          await wait(id);
+          return rows;
+        }
+        await delay(40);
+      }
+      throw Error("Expected delivered receipts");
+    };
+    const [receipt] = await delivered(1);
+    const inputs = (await events(id)).filter((e) => e.kind === "input");
+    assert.equal(inputs.length, 1);
+    assert.match(inputs[0].text, /Review build\n+Untrusted external event/);
+    await run("rules", "rerun", receipt.id);
+    await delivered(2);
+    const rerun = (await events(id)).filter((e) => e.kind === "input");
+    assert.equal(rerun.length, 2);
+    assert.notEqual(rerun[0].turnId, rerun[1].turnId);
+  },
+);
+
+test(
+  "native trigger recovers a lost acceptance for a one-off without starting a second turn",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const { DatabaseSync } = await import("node:sqlite");
+    const { cli, run, thread, events, dir, restartDispatcher } = await managed(t);
+    const { threadId: id } = await thread("create");
+    const when = new Date(Date.now() + 2500).toISOString();
+    await run("schedules", "add", "once", "--thread", id, "--at", when, "--", "one message");
+    const finished = async () => {
+      for (let attempt = 0; attempt < 200; attempt++) {
+        const [row] = await cli("schedules", "occurrences", "once", "--json");
+        if (row?.state === "finished") {
+          assert.equal(row.outcome, "ended");
+          return row;
+        }
+        await delay(60);
+      }
+      throw Error("Expected a completed occurrence");
+    };
+    const first = await finished();
+    assert.equal(first.threadId, id);
+    assert.ok(!first.manual);
+    await restartDispatcher(() => {
+      // Recreate the crash window after Pi persisted the command, before
+      // Dispatcher committed the acknowledgement. Keep the original cursor.
+      const db = new DatabaseSync(join(dir, "dispatcher.db"));
+      try {
+        const changed = db
+          .prepare(
+            "UPDATE deliveries SET state='pending', delivered_at=NULL, answer=NULL WHERE native_cursor IS NOT NULL",
+          )
+          .run();
+        assert.equal(changed.changes, 1);
+        db.exec(
+          "UPDATE occurrences SET state='waiting',outcome=NULL,ended_at=NULL,thread_id=NULL,turn_id=NULL",
+        );
+      } finally {
+        db.close();
+      }
+    });
+    const recovered = await finished();
+    assert.equal(recovered.turnId, first.turnId);
+    assert.equal(recovered.id, first.id);
+    assert.equal((await events(id)).filter((e) => e.kind === "input").length, 1);
   },
 );

@@ -6,6 +6,11 @@ Pi Thread. Keep turn selection, queueing, decisions and receipts on the
 Thread v2 path. The older Host-backed commands below are explicit during
 WVE-310. Never fall back to them from a native operation.
 
+`weave schedules add` and `weave rules add` take `--bot NAME` or
+`--thread ID` on a Dispatcher with a native directory (`nativeTriggersV1`).
+Send the target to the Dispatcher for resolution. Keep the Host-specific
+flags and `weave host-bots` below for installations without a directory.
+
 The `weave` binary and its subcommands (`weave-cli`), Host autostart and the launchd and systemd
 services included. Read the root `AGENTS.md` first; its Commands section builds and runs it.
 
@@ -129,7 +134,8 @@ before it asks the Dispatcher, and says where the prompt went (`sent_to`).
 `weave schedules add --bot` names a Bot in place of `--host`, `--agent`, `--cwd`, `--project`,
 `--thread`, `--mode`, `--approve`, `--otherwise` and `--allow-overlap`, which clap refuses beside it, and `--at`
 a one-off in place of `--cron` (an `ArgGroup` wants one), read by `clock::parse_time` in
-`--zone` or this computer's zone, which it sends as the schedule's; both need `bots` too.
+`--zone` or this computer's zone, which it sends as the schedule's. Only
+the legacy path needs the Host Bot feature.
 `tests/dispatcher.rs` runs both against a Dispatcher in the test, with a Bot here and one on
 another computer's Host, each Host making its home, and checks a home keeps what was there, takes
 a directory relative to this one, and is refused inside another repository.

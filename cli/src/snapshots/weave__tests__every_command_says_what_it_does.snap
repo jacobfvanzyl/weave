@@ -16,7 +16,7 @@ Commands:
   status       Show the Dispatcher and connected Hosts
   threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
   agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
-  schedules    The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt one of your Bots, at the times a cron expression gives or once: list, add, remove, pause, resume or run one, or see what they did
+  schedules    Schedule a prompt for a Bot or Thread, run it now, or inspect earlier occurrences
   edge         Connect the Dispatcher to an optional public webhook Edge
   connections  Manage external event sources and inspect their health
   rules        Route signed events to a Bot, a thread or your inbox
@@ -24,7 +24,7 @@ Commands:
   projects     Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
   credentials  Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove one
   dotfiles     Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across your Hosts as file-level symlinks
-  bots         Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots
+  bots         Named long-lived Pi Threads for messages, schedules and webhook rules
   host-bots    Legacy ACP Bots and their Host schedules
   inbox        List requests waiting for you across your Hosts, without marking them seen
   pair         Pair one of your devices, or another computer, with the Dispatcher, through which it reaches your Hosts. Run it where the Dispatcher runs
@@ -951,13 +951,13 @@ Options:
           Print help
 
 $ weave schedules --help
-The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt one of your Bots, at the times a cron expression gives or once: list, add, remove, pause, resume or run one, or see what they did
+Schedule a prompt for a Bot or Thread, run it now, or inspect earlier occurrences
 
 Usage: weave schedules [COMMAND]
 
 Commands:
   list         The schedules, when each runs next and how it last went (the default)
-  add          Add a schedule: at the times `--cron` gives, or once `--at` a time, start a headless turn on a Host, or prompt a Bot
+  add          Prompt a Bot or Thread on a cron schedule or once at a given time
   remove       Forget a schedule and what it did. A turn it started runs on
   pause        Run nothing on schedule until resumed
   resume       Run on schedule again from now, catching up nothing missed while paused
@@ -982,7 +982,7 @@ Options:
           Print help
 
 $ weave schedules add --help
-Add a schedule: at the times `--cron` gives, or once `--at` a time, start a headless turn on a Host, or prompt a Bot
+Prompt a Bot or Thread on a cron schedule or once at a given time
 
 Usage: weave schedules add [OPTIONS] <--cron <CRON>|--at <TIME>> <NAME> [-- <PROMPT>...]
 
@@ -1004,7 +1004,7 @@ Options:
           The IANA time zone its times are in, such as Africa/Johannesburg; the Dispatcher's computer's when omitted, or with --at, this computer's
 
       --bot <BOT>
-          Prompt this Bot, by its name or id, in place of --host, --agent, --cwd and the rest: each time goes into its thread, or starts its first, as the Bot is set up then
+          Prompt a named Bot. A native directory pins its Thread ID when you add the schedule
 
       --host <HOST>
           The Host it runs on, by name or id: one `weave hosts` lists
@@ -1019,7 +1019,7 @@ Options:
           Run in a Project, by its name or id as `weave projects` lists them: in its location on that Host, a repository's primary worktree. A Project with no location there is refused
 
       --thread <THREAD>
-          Prompt this thread each time, by its id, instead of starting a new one
+          Prompt a native Thread by ID. Only legacy Threads need --host and --agent
 
       --mode <MODE>
           The mode a new thread starts in; the agent's configured one when omitted
@@ -1351,13 +1351,13 @@ Options:
           check_run.failed, push, or the signed script event type
 
       --bot <BOT>
-          Prompt this Bot in its current thread
+          Prompt a named Bot. A native directory pins its Thread ID at subscription
 
       --inbox
           Create a private review in the inbox
 
       --thread <THREAD>
-          Queue a prompt on this exact open thread
+          Queue a prompt on this native Thread ID. Only a legacy Thread needs --host
 
       --agent <AGENT>
           Start a new headless thread with this agent
@@ -2157,7 +2157,7 @@ Options:
           Print help (see a summary with '-h')
 
 $ weave bots --help
-Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots
+Named long-lived Pi Threads for messages, schedules and webhook rules
 
 Usage: weave bots [COMMAND]
 
