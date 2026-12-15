@@ -342,6 +342,47 @@ describe('ThreadView', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it('lists both directions of Thread relationships, keeping equal IDs on separate Hosts distinct', async () => {
+    const user = userEvent.setup();
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, canSteer: true, queued: [] };
+    const app = controller(thread);
+    const open = vi.fn();
+    const refresh = vi.fn();
+    app.actions.refresh = refresh;
+    const here = app.model.threads[0];
+    app.model.hosts.push({ id: 'other', name: 'Studio', status: 'connected' });
+    app.model.threads = [
+      { ...here, startedBy: { key: 'other/parent', label: 'from another thread on Studio' } },
+      { ...here, key: 'h/parent', threadId: 'parent', title: 'Same ID, wrong machine' },
+      { ...here, key: 'h/child', threadId: 'child', title: 'Check fixtures', startedBy: { key: here.key, label: 'from Count the files' } },
+      { ...here, key: 'h/prev', threadId: 'prev', title: 'Prior work', continuedIn: { key: here.key, label: 'Count the files' } },
+    ];
+    const view = () => <ThreadView controller={{ ...app }} thread={thread} onOpenThread={open} />;
+    const { rerender } = render(view());
+    await user.click(screen.getByRole('button', { name: 'Thread actions' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Related threads…' }));
+    const sheet = within(screen.getByRole('dialog', { name: 'Related threads' }));
+    expect(sheet.getByText('Started by')).toBeVisible();
+    expect(sheet.queryByText('Same ID, wrong machine')).toBeNull();
+    expect(sheet.getByText('Check fixtures')).toBeVisible();
+    expect(sheet.getByText('Continues from')).toBeVisible();
+    expect(sheet.getByText('Prior work')).toBeVisible();
+    expect(sheet.getByText(/not listed on Studio/i)).toBeVisible();
+    await user.click(sheet.getByRole('button', { name: 'Refresh' }));
+    expect(refresh).toHaveBeenCalledTimes(1);
+    app.model.threads = [...app.model.threads, { ...here, key: 'other/parent', hostId: 'other', threadId: 'parent', title: 'Remote work' }];
+    app.model.hosts[1] = { ...app.model.hosts[1], status: 'disconnected' };
+    rerender(view());
+    expect(sheet.getByText('Remote work')).toBeVisible();
+    expect(sheet.getByText(/Studio is offline/)).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+    app.model.hosts[1] = { ...app.model.hosts[1], status: 'connected' };
+    rerender(view());
+    await user.click(sheet.getByRole('button', { name: /Remote work/ }));
+    expect(open).toHaveBeenCalledWith('other/parent');
+    expect(app.actions.closeThread).not.toHaveBeenCalled();
+  });
+
   it('opens the thread one continues in', async () => {
     const user = userEvent.setup();
     const handlers = actions();

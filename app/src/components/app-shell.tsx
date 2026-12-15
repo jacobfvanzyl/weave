@@ -39,7 +39,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/u
 import { Sidebar, SidebarInset, useSidebar } from '@/components/ui/sidebar';
 import { Spinner } from '@/components/ui/spinner';
 import { cn } from '@/lib/utils';
-import { botOfThread, botSelection, selectedBot, waitingBots } from '@/session/bots';
+import { threadDestination } from '@/session/thread-destination';
+import { botSelection, selectedBot, waitingBots } from '@/session/bots';
 import { type ThreadTab, botSessionKey, directoryName, sessionListView, sessionSummaries, sessionWith, threadDirectories, threadDirectory, waitingSessions } from '@/session/sessions';
 import { worktreeTarget } from '@/session/worktree';
 import { loadLastSession, loadView, saveLastSession } from '@/session/view';
@@ -262,7 +263,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   // The tab in front in the Session on screen, as it says, for the list's Threads view.
   const [front, setFront] = useState<{ key: string; tab: string }>();
   // A thread asked for before its Host listed it, as by the link the app was opened with.
-  const [wanted, setWanted] = useState<{ key: string; external?: boolean }>();
+  const [wanted, setWanted] = useState<{ key: string }>();
   const [hostsOpen, setHostsOpen] = useState(false);
   const [newSession, setNewSession] = useState<NewSessionTarget>();
   // Add Project, and whether New Session asked for it, so opens again with the Project it added.
@@ -322,11 +323,19 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     setReveal(undefined);
     setSelected(key);
   };
-  const openThread = (key: string) => setWanted({ key });
+  // A direct navigation that cannot resolve reports back to its caller. Never leave
+  // a delayed jump armed after the person has dismissed the relationship sheet.
+  const openThread = (key: string) => {
+    const place = threadDestination(model, sessions, key);
+    if (!place) return false;
+    select(place.selection);
+    setReveal(place.reveal);
+    return true;
+  };
   useOpenThreadRequests((key) => {
     if (!unpaired && !pairingOffer && !modalOpen()) {
       inbox.dismiss();
-      setWanted({ key, external: true });
+      setWanted({ key });
     }
   }, (id) => {
     if (!unpaired && !pairingOffer && !modalOpen()) openInbox(id);
@@ -335,25 +344,16 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     if (!wanted) return;
     // A link or notification may have waited for its thread to be listed.
     // Don't replace a form opened in the meantime, or queue it for later.
-    if (wanted.external && (unpaired || pairingOffer || modalOpen())) {
+    if (unpaired || pairingOffer || modalOpen()) {
       setWanted(undefined);
       return;
     }
-    const { key } = wanted;
-    // A Bot's thread opens the Bot, its Session being listed as the Bot.
-    const owner = botOfThread(model.bots, key);
-    if (owner) {
-      setSelected(botSelection(owner.id));
-      setReveal(owner.thread ? key : undefined);
-      setWanted(undefined);
-      return;
-    }
-    const session = sessionWith(sessions, key);
-    if (!session) return;
-    setSelected(session.key);
-    setReveal(key);
+    const place = threadDestination(model, sessions, wanted.key);
+    if (!place) return;
+    setSelected(place.selection);
+    setReveal(place.reveal);
     setWanted(undefined);
-  }, [wanted, sessions, model.bots, unpaired, pairingOffer]);
+  }, [wanted, sessions, model.bots, model.known, model.session, unpaired, pairingOffer]);
   const created = (thread: CreatedThread) => {
     setStarting(thread.sessionKey);
     select(thread.sessionKey);

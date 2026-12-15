@@ -6,6 +6,7 @@ import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, 
 import { useCommand } from '@/app/commands';
 import { useBlockCommand } from '@/app/block-commands';
 import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
+import { RelatedThreads, hasRelated } from './related-threads';
 import { ChangesSheet } from '@/review/changes-sheet';
 import { threadLink } from '@/app/work-actions';
 import { dragsWindow, platform } from '@/app/platform';
@@ -96,7 +97,7 @@ function RenameDialog({ thread, actions, open, onOpenChange }: {
 }
 
 /** What a thread's Block asks of its thread from the Block's own menu: the thread's view answers. */
-export type ThreadAsk = 'status' | 'delete' | 'find' | 'outline' | 'changes' | 'copyLink';
+export type ThreadAsk = 'status' | 'related' | 'delete' | 'find' | 'outline' | 'changes' | 'copyLink';
 
 const asks = new Map<string, Set<(what: ThreadAsk) => void>>();
 
@@ -121,8 +122,9 @@ function useThreadAsks(key: string, answer: (what: ThreadAsk) => void) {
   }, [key]);
 }
 
-function ThreadMenu({ thread, actions, canRename, canReview, onStatus }: {
+function ThreadMenu({ thread, actions, canRename, canReview, related, onStatus }: {
   canReview: boolean;
+  related: boolean;
   thread: ThreadSummary;
   actions: AppController['actions'];
   canRename?: boolean;
@@ -151,6 +153,12 @@ function ThreadMenu({ thread, actions, canRename, canReview, onStatus }: {
               <DropdownMenuItem onClick={() => askThread(thread.key, 'changes')}>
                 <HugeiconsIcon icon={FileEditIcon} strokeWidth={2} />
                 Review changes…
+              </DropdownMenuItem>
+            )}
+            {related && (
+              <DropdownMenuItem onClick={() => askThread(thread.key, 'related')}>
+                <HugeiconsIcon icon={UserMultiple02Icon} strokeWidth={2} />
+                Related threads…
               </DropdownMenuItem>
             )}
             <DropdownMenuItem onClick={() => askThread(thread.key, 'copyLink')}>
@@ -291,7 +299,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   onSwipeBack?: () => void;
   chrome?: 'full' | 'block';
   /** Shows another thread, as the one this one continues in; `selectThread` without it. */
-  onOpenThread?(key: string): void;
+  onOpenThread?(key: string): boolean | void;
   /** The person deleted the thread from its Block's menu. */
   onDeleted?(): void;
 }) {
@@ -313,6 +321,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   // What failed in this thread, and nothing else's: another Block's failure is its own to show.
   const failure = model.threadErrors?.[thread.key];
   const notices = model.threadNotices?.[thread.key] ?? [];
+  const [related, setRelated] = useState(false);
   const [statusShown, setStatusShown] = useState(false);
   useEffect(() => setStatusShown(false), [thread.key]);
   // In a Block, its rail has the thread's menu, which asks here for what needs the thread's view.
@@ -355,6 +364,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   useEffect(() => {
     setReviewing(false);
     setOutlining(false);
+    setRelated(false);
     setLinkResult(undefined);
   }, [thread.key]);
   useBlockCommand('thread.outline', () => setOutlining(true), focused, !thread.loading && entries.some((entry) => entry.kind === 'message'));
@@ -362,6 +372,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   useCommand('thread.copyLink', () => void copyLink(), focused && !!summary);
   useThreadAsks(thread.key, (what) => {
     if (what === 'status') setStatusShown(true);
+    else if (what === 'related') setRelated(true);
     else if (what === 'find') setFindRequest((count) => (count ?? 0) + 1);
     else if (what === 'outline') setOutlining(true);
     else if (what === 'changes') setReviewing(true);
@@ -378,7 +389,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
         </Badge>
       )}
       {summary && (
-        <ThreadMenu canReview={canReview} thread={summary} actions={actions} canRename={host?.canRename} onStatus={() => setStatusShown(true)} />
+        <ThreadMenu related={hasRelated(summary, model.threads)} canReview={canReview} thread={summary} actions={actions} canRename={host?.canRename} onStatus={() => setStatusShown(true)} />
       )}
     </>
   );
@@ -428,6 +439,8 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
             <span className='rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg'>{linkResult}</span>
           </div>
         )}
+        {related && summary && <RelatedThreads thread={summary} controller={controller} phone={phone}
+          open={onOpenThread ?? actions.selectThread} close={() => setRelated(false)} />}
         <ThreadStatusSheet
           open={statusShown}
           onOpenChange={setStatusShown}
@@ -472,7 +485,9 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
             <AlertAction>
               <Button size='sm' variant='outline' onClick={() => {
                 const key = summary.continuedIn?.key;
-                if (key) (onOpenThread ?? actions.selectThread)(key);
+                if (!key) return;
+                if (!onOpenThread) actions.selectThread(key);
+                else if (onOpenThread(key) === false) setRelated(true);
               }}>Open</Button>
             </AlertAction>
           </Alert>

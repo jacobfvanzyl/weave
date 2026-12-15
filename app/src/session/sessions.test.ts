@@ -6,11 +6,27 @@ import { containing, projectAt, projectLocation, projectsByUse, projectsOfReposi
   threadSessions,
   threadTabs,
   ownThreads, waitingSessions } from './sessions';
-import { threadBlock, terminalBlock } from './blocks';
+import { remoteThreadBlock, threadBlock, terminalBlock } from './blocks';
+import { threadDestination } from './thread-destination';
 import { LAYOUT_VERSION } from './layout';
 
 const MAC = 'h-mac';
 const HOMELAB = 'h-homelab';
+
+it('reveals a saved remote view on a cold client, never the same local ID or a Block since removed', () => {
+  const threads = [thread(MAC, 'legacy', '/code'), thread(HOMELAB, 'legacy', '/code')];
+  const known = [kept(MAC, '/code', {
+    keepsOwn: true, threads: ['legacy'],
+    layout: { version: LAYOUT_VERSION, tabs: [{ id: 'review', root: { kind: 'block', ...remoteThreadBlock(HOMELAB, 'legacy', 'saved') } }] },
+  })];
+  const model = { threads, known, unread: new Set<string>() };
+  const sessions = sessionSummaries(model);
+  expect(threadDestination(model, sessions, 'h-mac/legacy')).toEqual({ selection: 'h-mac:/code', reveal: 'h-mac/legacy' });
+  expect(threadDestination(model, sessions, 'h-homelab/legacy')).toEqual({ selection: 'h-mac:/code', reveal: 'block:saved' });
+  expect(threadDestination(model, sessions, 'other/legacy')).toBeUndefined();
+  known[0].layout = undefined;
+  expect(threadDestination(model, sessions, 'h-homelab/legacy')).toBeUndefined();
+});
 
 const project = (name: string, locations: [string, string][]): ProjectSummary =>
   ({ id: `p-${name}`, name, locations: locations.map(([hostId, path]) => ({ hostId, path })) });

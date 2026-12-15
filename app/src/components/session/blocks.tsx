@@ -11,6 +11,7 @@ import { platform } from '@/app/platform';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
 import { ActivityIndicator } from '@/components/activity-indicator';
 import { PathLabel } from '@/components/path-label';
+import { hasRelated } from '@/components/related-threads';
 import { ThreadView, askThread } from '@/components/thread-view';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -101,6 +102,8 @@ const thread: BlockType = {
     const summary = summaryOf(block, context);
     if (!summary || !context.controller.model.open?.[summary.key]) return [];
     return [
+      ...(hasRelated(summary, context.controller.model.threads)
+        ? [{ title: 'Related threads…', run: () => askThread(summary.key, 'related') }] : []),
       { title: 'Copy thread link', run: () => askThread(summary.key, 'copyLink') },
       { title: 'Thread status', run: () => askThread(summary.key, 'status') },
       block.type === REMOTE_THREAD_BLOCK
