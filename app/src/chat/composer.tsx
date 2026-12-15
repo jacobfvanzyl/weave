@@ -7,6 +7,8 @@ import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, PlayL
 import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
 import { composerDrafts, discardComposerDraft, submitComposerDraft, watchComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
+import { draftPrompt, type Citation } from './citation';
+import { CitationEditor } from './citation-editor';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useBlockCommand } from '@/app/block-commands';
 import { keysLabel } from '@/app/commands';
@@ -307,7 +309,7 @@ function UnsentMessages({ messages, occupied, preparing, restore, discard }: {
   return (
     <ul aria-label="Unsent messages" aria-live="polite" className="max-h-28 shrink-0 space-y-1 overflow-y-auto overscroll-contain">
       {messages.map((message) => {
-        const summary = [message.text.trim().slice(0, 100), ...message.items.map((item) => item.name)].filter(Boolean).join(' · ');
+        const summary = [draftPrompt(message).trim().slice(0, 100), ...message.items.map((item) => item.name)].filter(Boolean).join(' · ');
         const until = new Date(message.expires).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
         return (
           <li key={message.id} className="flex items-center gap-1 rounded-lg bg-muted/60 py-1 pl-2.5 pr-1 text-xs">
@@ -330,7 +332,7 @@ function UnsentMessages({ messages, occupied, preparing, restore, discard }: {
   );
 }
 
-export type ComposerHandle = { insertText(text: string): void };
+export type ComposerHandle = { insertText(text: string): void; cite(citation: Citation): void };
 
 export function Composer({
   title,
@@ -372,6 +374,7 @@ export function Composer({
   const [draft, setDraft] = useState<ComposerDraft>(
     () => composerDrafts.get(composerKey) ?? { revision: 0, text: '' },
   );
+  const [editing, setEditing] = useState<string>();
   const attachments = useComposerAttachments(composerKey, draft, canAttachImages, canAttachTextFiles);
   const draftRef = useRef(draft);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -415,11 +418,12 @@ export function Composer({
     focus();
     return () => { observer.disconnect(); if (frame !== undefined) cancelAnimationFrame(frame); };
   }, [focusRequest, focused]);
-  const setText = (next: string) => {
-    const updated = { ...draftRef.current, revision: draftRef.current.revision + 1, text: next };
+  const update = (changes: Partial<Pick<ComposerDraft, 'text' | 'citations'>>) => {
+    const updated = { ...draftRef.current, ...changes, revision: draftRef.current.revision + 1 };
     writeComposerDraft(composerKey, updated);
-    actions.setDraftText?.(composerKey, next);
+    actions.setDraftText?.(composerKey, draftPrompt(updated));
   };
+  const setText = (text: string) => update({ text });
   // Focus during the actual tap so WebKit brings up the keyboard. Move the caret
   // after React has put the new text in the field, including in a wrapped draft.
   const edit = (next: string, caret = next.length) => {
@@ -436,6 +440,10 @@ export function Composer({
     if (caret === text.length) field.scrollTop = field.scrollHeight;
   }, [draft]);
   useImperativeHandle(ref, () => ({
+    cite(citation) {
+      update({ citations: [...(draftRef.current.citations ?? []), citation] });
+      setEditing(citation.id);
+    },
     insertText(addition) {
       edit(appendText(draftRef.current.text, addition));
     },
@@ -455,17 +463,20 @@ export function Composer({
     }
     const text = appendText(current.text, message.text);
     moveCaret.current = text.length;
-    writeComposerDraft(composerKey, { ...current, revision: current.revision + 1, text, selection, unsent });
-    actions.setDraftText?.(composerKey, text);
+    const citations = message.citations ? [...(current.citations ?? []), ...message.citations] : current.citations;
+    const recovered = { ...current, revision: current.revision + 1, text, citations, selection, unsent };
+    writeComposerDraft(composerKey, recovered);
+    actions.setDraftText?.(composerKey, draftPrompt(recovered));
     textareaRef.current?.focus({ preventScroll: true });
   };
   const suggestions = useComposerSuggestions(model.availableCommands, focused ? files : undefined, text, edit);
   const hints = [files && '@ paths', model.availableCommands.length > 0 && '/ commands'].filter(Boolean);
   const canQueue = running && canSteer && actions.canChooseQueue === true;
-  const disabled = !attached || attachments.preparing || attachments.blocked || (!text.trim() && !attachments.ready.length);
+  const disabled = !attached || attachments.preparing || attachments.blocked || (!text.trim() && !draft.citations?.some(({ comment }) => comment.trim()) && !attachments.ready.length);
   const submit = async (intent?: 'queue') => {
     if (disabled || (intent && !canQueue) || draftRef.current !== draft) return;
-    const prompt = text.trim();
+    const prompt = draftPrompt(draft).trim();
+    setEditing(undefined);
     const filesToSend = attachments.ready.length ? attachments.ready : undefined;
     const restore = submitComposerDraft(composerKey, draftRef.current);
     if (
@@ -482,7 +493,7 @@ export function Composer({
       await sending;
     } catch {
       const restored = restore();
-      if (restored) actions.setDraftText?.(composerKey, restored.text);
+      if (restored) actions.setDraftText?.(composerKey, draftPrompt(restored));
     }
   };
 
@@ -497,7 +508,7 @@ export function Composer({
           onRemove={attached ? actions.removeQueued : undefined}
           onResume={attached && actions.resumeQueue ? () => void actions.resumeQueue?.() : undefined}
         />
-        {!!draft.unsent?.length && <UnsentMessages messages={draft.unsent} occupied={!!text || !!attachments.items.length}
+        {!!draft.unsent?.length && <UnsentMessages messages={draft.unsent} occupied={!!text || !!draft.citations?.length || !!attachments.items.length}
           preparing={attachments.preparing} restore={(message) => recover(message, true)} discard={(message) => recover(message, false)} />}
         {suggestions.suggestions}
         {attachments.error && (
@@ -523,6 +534,25 @@ export function Composer({
             void submit();
           }}
         >
+          {!!draft.citations?.length && (
+            <ul aria-label="Citations" className="mx-2.5 mt-2.5 max-h-[min(17rem,30dvh)] space-y-1 overflow-y-auto overscroll-contain">
+              {draft.citations.map((citation) => (
+                <CitationEditor key={citation.id} citation={citation} editing={editing === citation.id}
+                  edit={() => setEditing(citation.id)}
+                  remove={() => {
+                    update({ citations: draftRef.current.citations?.filter((item) => item.id !== citation.id) });
+                    if (editing === citation.id) setEditing(undefined);
+                    if (!editing || editing === citation.id) textareaRef.current?.focus({ preventScroll: true });
+                  }}
+                  change={(comment) => update({ citations: draftRef.current.citations?.map((item) =>
+                    item.id === citation.id ? { ...item, comment } : item) })}
+                  done={() => {
+                    setEditing(undefined);
+                    textareaRef.current?.focus({ preventScroll: true });
+                  }} />
+              ))}
+            </ul>
+          )}
           <ComposerAttachments items={attachments.items} remove={attachments.remove} />
           <FieldGroup className="gap-0">
             <PromptInputBody>

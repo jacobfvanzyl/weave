@@ -225,6 +225,59 @@ describe('message actions', () => {
     expect(write).toHaveBeenLastCalledWith('| Device | Result |\n| --- | --- |\n| Mac | **Done** |');
   });
 
+  it('restores a rejected comment-only draft and confirms before discarding the comment', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    handlers.send = vi.fn().mockRejectedValueOnce(new Error('no connection'));
+    render(<ChatPane model={history()} actions={handlers} />);
+    selectContents(screen.getByText('fixture', { selector: 'strong' }));
+    await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+    await user.keyboard('Why?{Escape}');
+    expect(composer()).toHaveFocus();
+    expect(handlers.send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(handlers.send).toHaveBeenCalledWith('> **fixture**\n\nWhy?');
+    expect(screen.getByText('Why?')).toBeInTheDocument();
+    const remove = () => user.click(screen.getByRole('button', { name: 'Remove citation' }));
+    await remove();
+    await user.click(screen.getByRole('button', { name: 'Keep comment' }));
+    expect(screen.getByText('Why?')).toBeInTheDocument();
+    await remove();
+    await user.click(screen.getByRole('button', { name: 'Discard comment' }));
+    expect(screen.queryByRole('list', { name: 'Citations' })).toBeNull();
+    expect(handlers.setDraftText).toHaveBeenLastCalledWith('find-test', '');
+    expect(handlers.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a comment in the originating draft across folding and replay, and sends only its Markdown', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const view = render(<ChatPane model={history()} actions={handlers} />);
+    const work = () => screen.getByRole('button', { name: /Worked/ });
+    const note = () => screen.getByRole('textbox', { name: 'Citation comment' });
+    await user.type(composer(), 'One more thing.');
+    await user.click(work());
+    selectContents(screen.getByText(/Checking the first/).closest('p')!);
+    await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+    expect(note()).toHaveFocus();
+    await user.keyboard('Check the second fixture.');
+    await user.click(work());
+    expect(note()).toHaveValue('Check the second fixture.');
+    view.rerender(<ChatPane key="replay" model={history()} actions={handlers} />);
+    expect(work()).toHaveAttribute('aria-expanded', 'false');
+    expect(composer()).toHaveValue('One more thing.');
+    await user.click(screen.getByRole('button', { name: 'Edit comment' }));
+    expect(note()).toHaveValue('Check the second fixture.');
+    await user.keyboard('{End} Please.{Enter}');
+    expect(handlers.send).not.toHaveBeenCalled();
+    expect(composer()).toHaveFocus();
+    expect(screen.queryByRole('textbox', { name: 'Citation comment' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(handlers.send).toHaveBeenCalledWith('> Checking the first **fixture**.\n\nCheck the second fixture. Please.\n\nOne more thing.');
+    expect(screen.queryByRole('button', { name: 'Edit comment' })).toBeNull();
+    expect(composer()).toHaveValue('');
+  });
+
   it('keeps indentation and backticks when quoting selected code', async () => {
     const user = userEvent.setup();
     const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', '~~~~\n    print("```")\n~~~~')] };

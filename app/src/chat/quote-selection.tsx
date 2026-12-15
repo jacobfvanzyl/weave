@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { QuoteUpIcon } from '@hugeicons/core-free-icons';
+import { BubbleChatIcon, QuoteUpIcon } from '@hugeicons/core-free-icons';
 import { Button } from '@/components/ui/button';
 import { CopyIcon, useCopy } from '@/markdown/copy';
 import { selectionMarkdown } from '@/markdown/selection';
+import { CITATION_LIMIT, citeSelection, type Citation } from './citation';
 import { quoteMessage } from './message-text';
 
 /** Only selection inside one rendered message can become a draft. This excludes thoughts, tools,
@@ -24,15 +25,17 @@ function passage(view: HTMLElement) {
   return {
     part,
     range: range.cloneRange(),
+    tooLong: text.length > CITATION_LIMIT,
     left: Math.max(125, Math.min(frame.width - 125, (bounds.left + bounds.right) / 2 - frame.left)),
     top: Math.min(frame.height - 42, bounds.top - frame.top > 46 ? bounds.top - frame.top - 42 : bounds.bottom - frame.top + 6),
   };
 }
 
 /** The toolbar belongs to the selected pane. Pin it below the selection handles on touch. */
-export function QuoteSelection({ viewport, insertText }: {
+export function QuoteSelection({ viewport, insertText, onCite }: {
   viewport: RefObject<HTMLDivElement | null>;
   insertText?(text: string): void;
+  onCite?(citation: Citation): void;
 }) {
   const [selected, setSelected] = useState<ReturnType<typeof passage>>();
   const bar = useRef<HTMLDivElement>(null);
@@ -88,6 +91,21 @@ export function QuoteSelection({ viewport, insertText }: {
           }}>
           <HugeiconsIcon icon={QuoteUpIcon} strokeWidth={1.75} />
           Quote
+        </Button>
+      )}
+      {onCite && (
+        <Button type="button" variant="ghost" className="pointer-coarse:h-10" disabled={selected.tooLong}
+          aria-label={selected.tooLong ? 'Selection is too long to cite' : 'Comment on selection'}
+          title={selected.tooLong ? 'Select up to 8,000 characters to comment' : 'Comment on selection'}
+          onClick={() => {
+            const citation = citeSelection(selected.part, selected.range, markdown());
+            if (!citation) return;
+            document.getSelection()?.removeAllRanges();
+            setSelected(undefined);
+            onCite(citation);
+          }}>
+          <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} />
+          Comment
         </Button>
       )}
     </div>

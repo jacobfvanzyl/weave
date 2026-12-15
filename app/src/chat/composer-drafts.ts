@@ -1,10 +1,11 @@
+import { draftPrompt, isCitation, type Citation } from './citation';
 import type { PromptAttachment } from '@/app/app-controller';
 
-/** A file is a live selection in this webview only. Only draft text goes to storage. */
+/** A file is a live selection in this webview only. Only draft text and its local citations go to storage. */
 export type DraftAttachment = { id: number; name: string; photo: boolean; size: number }
   & ({ file: File } | { value: PromptAttachment });
 export type AttachmentSelection = { items: DraftAttachment[]; error?: string };
-export type UnsentMessage = { id: number; text: string; items: DraftAttachment[]; expires: number };
+export type UnsentMessage = { id: number; text: string; citations?: Citation[]; items: DraftAttachment[]; expires: number };
 
 // A Bot may acquire its first thread while a prompt is still on the way to the
 // Dispatcher. Pending failures follow that move, even if its old composer is gone.
@@ -13,6 +14,7 @@ type DraftScope = { key: string; mergedInto?: DraftScope };
 export type ComposerDraft = {
   revision: number;
   text: string;
+  citations?: Citation[];
   selection?: AttachmentSelection;
   /** Invalidated when this draft is discarded or its Dispatcher changes. */
   scope?: DraftScope;
@@ -29,7 +31,15 @@ function storedDrafts(): Map<string, ComposerDraft> {
   try {
     const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? '{}');
     if (typeof parsed !== 'object' || parsed === null) return new Map();
-    return new Map(Object.entries(parsed).flatMap(([key, text]) => typeof text === 'string' ? [[key, { revision: 0, text }]] : []));
+    const drafts = new Map<string, ComposerDraft>();
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'string') drafts.set(key, { revision: 0, text: value });
+      else if (value && typeof value.text === 'string' && Array.isArray(value.citations)) {
+        const citations = value.citations.filter(isCitation);
+        if (value.text || citations.length) drafts.set(key, { revision: 0, text: value.text, citations });
+      }
+    }
+    return drafts;
   } catch {
     return new Map();
   }
@@ -37,8 +47,14 @@ function storedDrafts(): Map<string, ComposerDraft> {
 
 function store() {
   try {
-    const texts = Object.fromEntries([...composerDrafts].flatMap(([key, { text }]) => text ? [[key, text]] : []));
-    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(texts));
+    // Keep the string representation for ordinary drafts. Do not serialize an attachment,
+    // pending send, file handle or any part of the Thread outside the person's selection.
+    const stored = Object.create(null);
+    for (const [key, { text, citations }] of composerDrafts) {
+      if (citations?.length) stored[key] = { text, citations };
+      else if (text) stored[key] = text;
+    }
+    globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(stored));
   } catch {
     // Full or unavailable: the draft is kept in memory still.
   }
@@ -61,7 +77,7 @@ export function watchComposerDraft(key: string, listener: (draft: ComposerDraft)
 export const writeComposerDraft = (key: string, draft: ComposerDraft) => {
   const previous = composerDrafts.get(key);
   composerDrafts.set(key, draft);
-  if (previous?.text !== draft.text) store();
+  if (previous?.text !== draft.text || previous?.citations !== draft.citations) store();
   composerDraftListeners.get(key)?.forEach((listener) => listener(draft));
 };
 
@@ -88,6 +104,7 @@ function trimUnsent() {
   for (const message of messages) {
     if (keep.size === MAX_UNSENT || now >= message.expires) continue;
     let size = message.text.length;
+    for (const c of message.citations ?? []) size += c.text.length + c.markdown.length + c.comment.length;
     for (const item of message.items) {
       if ('value' in item) size += 'data' in item.value ? item.value.data.length : item.value.resource.text.length;
     }
@@ -102,8 +119,8 @@ function trimUnsent() {
   if (keep.size) expiry = setTimeout(trimUnsent, Math.min(...[...keep].map(({ expires }) => expires)) - now);
 }
 
-function keepUnsent(key: string, current: ComposerDraft, text: string, items: DraftAttachment[] = []) {
-  const message = { id: nextUnsentId++, text, items, expires: Date.now() + KEEP_UNSENT_MS };
+function keepUnsent(key: string, current: ComposerDraft, text: string, items: DraftAttachment[] = [], citations?: Citation[]) {
+  const message = { id: nextUnsentId++, text, citations, items, expires: Date.now() + KEEP_UNSENT_MS };
   // Keeping or dismissing an older message mustn't count as editing a later send.
   writeComposerDraft(key, { ...current, unsent: [message, ...(current.unsent ?? [])] });
   trimUnsent();
@@ -125,8 +142,9 @@ export function moveComposerDraft(from: string, to: string) {
   if (draft.scope) draft.scope.mergedInto = scope;
   const unsent = [...(current.unsent ?? []), ...(draft.unsent ?? [])];
   const destination = { ...current, scope, unsent };
-  if (draft.text || draft.selection?.items.length) keepUnsent(to, destination, draft.text, draft.selection?.items);
-  else writeComposerDraft(to, destination);
+  if (draft.text || draft.citations?.length || draft.selection?.items.length) {
+    keepUnsent(to, destination, draft.text, draft.selection?.items, draft.citations);
+  } else writeComposerDraft(to, destination);
   // The destination text didn't change, but the placeholder is gone.
   store();
 }
@@ -160,7 +178,7 @@ export function firstMessageRecovery(text: string) {
 /** Clear just this message. A rejection restores it unless the person has edited the
  * composer since, in which case they choose whether to add it to their new draft. */
 export function submitComposerDraft(key: string, draft: ComposerDraft) {
-  const { text, selection, scope = { key } } = draft;
+  const { text, selection, citations, scope = { key } } = draft;
   const revision = draft.revision + 1;
   writeComposerDraft(key, { revision, scope, text: '', unsent: draft.unsent });
   return function restore() {
@@ -168,11 +186,11 @@ export function submitComposerDraft(key: string, draft: ComposerDraft) {
     const current = composerDrafts.get(target.key);
     if (!current || current.scope !== target) return;
     if (target === scope && current.revision === revision) {
-      const restored = { ...current, revision: revision + 1, text, selection };
+      const restored = { ...current, revision: revision + 1, text, selection, citations };
       writeComposerDraft(target.key, restored);
       return restored;
     }
-    keepUnsent(target.key, current, text, selection?.items);
+    keepUnsent(target.key, current, text, selection?.items, citations);
   };
 }
 
@@ -184,7 +202,8 @@ export function forgetDraftAttachments() {
   pairing = Symbol();
   sendingFirstMessage.clear();
   clearTimeout(expiry);
-  for (const [key, { revision, text }] of composerDrafts) {
-    writeComposerDraft(key, { revision: revision + 1, text });
+  for (const [key, draft] of composerDrafts) {
+    // Keep what the person typed, but a source from this pairing cannot address a new one.
+    writeComposerDraft(key, { revision: draft.revision + 1, text: draftPrompt(draft) });
   }
 }

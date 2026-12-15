@@ -26,6 +26,30 @@ describe('composer drafts', () => {
     expect((await import('./composer-drafts')).composerDrafts.size).toBe(0);
   });
 
+  it('restores an editable citation after a web view restart and after rejection, without persisting file handles', async () => {
+    const before = await import('./composer-drafts');
+    const citations = [{
+      id: 'c', messageId: 't:entry:3', part: 0, offset: 4, text: 'fixture', markdown: '**fixture**', comment: 'Check again',
+    }];
+    before.writeComposerDraft('host/t', {
+      revision: 2, text: '', citations,
+      selection: { items: [{ id: 1, name: 'private.png', photo: true, size: 5, file: new File(['local'], 'private.png') }] },
+    });
+    vi.resetModules();
+    const after = await import('./composer-drafts');
+    expect(after.composerDrafts.get('host/t')).toEqual({ revision: 0, text: '', citations });
+    const restore = after.submitComposerDraft('host/t', after.composerDrafts.get('host/t')!);
+    expect(after.composerDrafts.get('host/t')?.citations).toBeUndefined();
+    expect(restore()?.citations).toEqual(citations);
+    const late = after.submitComposerDraft('host/t', after.composerDrafts.get('host/t')!);
+    after.writeComposerDraft('host/t', { ...after.composerDrafts.get('host/t')!, revision: 4, text: 'Keep this' });
+    late();
+    expect(after.composerDrafts.get('host/t')?.text).toBe('Keep this');
+    expect(after.composerDrafts.get('host/t')?.unsent?.[0]?.citations).toEqual(citations);
+    after.forgetDraftAttachments();
+    after.discardComposerDraft('host/t');
+  });
+
   it('start empty from storage they can’t read', async () => {
     localStorage.setItem('weave.composerDrafts', '{not json');
     expect((await import('./composer-drafts')).composerDrafts.size).toBe(0);

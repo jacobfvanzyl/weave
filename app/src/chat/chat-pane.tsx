@@ -436,7 +436,8 @@ export function ChatPane({
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            <QuoteSelection viewport={find.viewport} insertText={readOnly ? undefined : insertText} />
+            <QuoteSelection viewport={find.viewport} insertText={readOnly ? undefined : insertText}
+              onCite={readOnly ? undefined : (citation) => composer.current?.cite(citation)} />
             {find.current
               ? <FindTarget hit={find.current} viewport={find.viewport} />
               : <TurnEndHold model={model} running={running} />}

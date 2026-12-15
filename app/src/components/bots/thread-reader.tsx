@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { AppController } from '@/app/app-controller';
 import { platform } from '@/app/platform';
 import { ChatPane } from '@/chat/chat-pane';
+import { draftPrompt } from '@/chat/citation';
 import { composerDrafts, watchComposerDraft, type DraftAttachment } from '@/chat/composer-drafts';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -49,13 +50,14 @@ function DraftText({ text, items }: { text: string; items?: DraftAttachment[] })
 function EarlierDrafts({ threadKey }: { threadKey: string }) {
   const watch = useCallback((notify: () => void) => watchComposerDraft(threadKey, notify), [threadKey]);
   const draft = useSyncExternalStore(watch, () => composerDrafts.get(threadKey));
-  if (!draft || !(draft.text || draft.selection?.items.length || draft.unsent?.length)) return null;
+  const text = draft && draftPrompt(draft);
+  if (!draft || !(text || draft.selection?.items.length || draft.unsent?.length)) return null;
   return (
     <section aria-label='Unsent drafts' tabIndex={0}
       className='mx-3 max-h-[min(10rem,24dvh)] shrink-0 overflow-y-auto overscroll-contain rounded-lg bg-muted/60 px-3 py-2 text-xs/relaxed focus-visible:ring-2 focus-visible:ring-ring'>
       <h3 className='font-medium'>Unsent on this device</h3>
-      {(draft.text || !!draft.selection?.items.length) && <DraftText text={draft.text} items={draft.selection?.items} />}
-      {draft.unsent?.map((message) => <DraftText key={message.id} text={message.text} items={message.items} />)}
+      {(text || !!draft.selection?.items.length) && <DraftText text={text ?? ''} items={draft.selection?.items} />}
+      {draft.unsent?.map((message) => <DraftText key={message.id} text={draftPrompt(message)} items={message.items} />)}
     </section>
   );
 }
