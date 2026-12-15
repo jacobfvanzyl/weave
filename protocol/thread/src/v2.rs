@@ -2,6 +2,7 @@
 use serde::Deserialize;
 use serde::Serialize;
 
+#[cfg(feature = "schema")]
 use crate::MAX_SAFE;
 use crate::safe_integer;
 

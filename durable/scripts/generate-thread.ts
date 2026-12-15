@@ -82,6 +82,7 @@ const source = `// Generated from protocol/thread/v2.ts by npm run generate --pr
 use serde::Deserialize;
 use serde::Serialize;
 
+#[cfg(feature = "schema")]
 use crate::MAX_SAFE;
 use crate::safe_integer;
 

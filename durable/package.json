@@ -8,8 +8,8 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "test:worker": "vitest run && node --test worker/restart.ts worker/native-restart.ts",
-    "typecheck": "tsc -p tsconfig.json && node scripts/generate-thread.ts --check",
-    "generate": "node scripts/generate-thread.ts"
+    "typecheck": "tsc -p tsconfig.json && node scripts/generate-thread.ts --check && node scripts/generate-api.ts --check",
+    "generate": "node scripts/generate-thread.ts && node scripts/generate-api.ts"
   },
   "dependencies": {
     "@earendil-works/chord": "1.10.0",

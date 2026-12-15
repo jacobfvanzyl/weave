@@ -1,0 +1,292 @@
+[
+  {
+    "name": "whoami",
+    "description": "Identify the authenticated caller and its context.",
+    "access": "self",
+    "output": "identity",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.list",
+    "description": "List native Threads in scope.",
+    "access": "self",
+    "output": "threadIds",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.inspect",
+    "description": "Read the live state and pending request.",
+    "access": "read",
+    "output": "snapshot",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.events",
+    "description": "Replay public entries and state as JSON lines. Follow stays attached.",
+    "access": "read",
+    "output": "stream",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "after": {
+          "type": "object",
+          "properties": {
+            "generation": {
+              "type": "string",
+              "minLength": 1
+            },
+            "entryId": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": [
+            "generation",
+            "entryId"
+          ],
+          "additionalProperties": false
+        },
+        "follow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.prompt",
+    "description": "Queue text. The key also identifies the new turn.",
+    "access": "command",
+    "output": "receipt",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "text",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.steer",
+    "description": "Add guidance to one active turn.",
+    "access": "command",
+    "output": "receipt",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "text",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.cancel",
+    "description": "Stop one turn.",
+    "access": "command",
+    "output": "receipt",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.answer",
+    "description": "Answer a pending question.",
+    "access": "decision",
+    "output": "receipt",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "requestId",
+        "text",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.decide",
+    "description": "Allow or deny a specific proposal on its original target.",
+    "access": "decision",
+    "output": "receipt",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "turnId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allow": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "turnId",
+        "requestId",
+        "allow",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

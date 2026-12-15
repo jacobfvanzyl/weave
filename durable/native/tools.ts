@@ -3,6 +3,7 @@ import type { ToolSpec } from "../waits.ts";
 import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
 type McpReply = { isError?: boolean; content: { type: string; text?: string }[] };
 import { obj, str } from "@earendil-works/pi-schema";
+import { catalog as operations } from "../../protocol/api/operations.ts";
 import { ask, result, unknown } from "../waits.ts";
 
 const path = obj({ path: str() });
@@ -22,8 +23,35 @@ const shell = {
   inputSchema: obj({ command: str() }),
 };
 
+const api = {
+  name: "weave_api",
+  description:
+    "Use api.list to discover available Weave operations or call one by method name. These operations take no arguments.",
+  inputSchema: obj({ method: str() }),
+};
+
+// Resolve from the committed Thread context, never a model-supplied caller,
+// device, Thread ID or Session. No shell or compute lease is involved.
+function selfCall(s: PolicyState, args: JsonObject) {
+  const visible = operations("agent");
+  if (Object.keys(args).length !== 1) return result("Unexpected arguments", true);
+  const { method } = args;
+  if (method === "api.list") return result(JSON.stringify(visible));
+  if (!visible.some((entry) => entry.name === method)) return result("Operation unavailable", true);
+  switch (method) {
+    case "whoami":
+      return result(
+        JSON.stringify({ caller: "agent", threadId: s.threadId, turnId: s.turn?.id, home: s.home }),
+      );
+    case "thread.list":
+      return result(JSON.stringify({ threadIds: [s.threadId] }));
+    default:
+      return result("Operation unavailable", true);
+  }
+}
+
 export function catalog(services: Services) {
-  return [...files, shell, ...(services.mcp?.tools ?? [])];
+  return [...files, shell, api, ...(services.mcp?.tools ?? [])];
 }
 
 // The private target is a versioned grant reference, never a credential.
@@ -34,6 +62,12 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const refuse = (message: string) => {
     c.reply = result(message, true);
   };
+  if (name === api.name) {
+    c.reply = selfCall(s, args);
+    append({ kind: "toolProposed", tool: name, callId, summary: "Read Weave context" });
+    append({ kind: "toolEnded", callId, outcome: c.reply.isError ? "failed" : "succeeded", content: [] });
+    return;
+  }
   if (name === ask.name) {
     if (typeof args.question !== "string" || !args.question) return refuse("Empty question");
     c.requestId = callId;

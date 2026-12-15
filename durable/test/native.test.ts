@@ -605,3 +605,27 @@ test("the v2 envelope rejects extra fields and unsafe cursors before admission",
   assert.equal((await c.command("k", "t", prompt("hello"))).kind, "accepted");
   await c.wait("turnEnded");
 });
+
+test("Pi discovers its own scope without compute and cannot decide approvals", async (t) => {
+  const c = await open(t);
+  await c.submit("1", "api api.list");
+  await c.submit("2", "api whoami");
+  await c.submit("3", "api thread.decide");
+  await c.wait("turnEnded", 3);
+  const [list, identity, denied] = texts(c);
+  assert.deepEqual(
+    JSON.parse(list.slice(9)).map((op: { name: string }) => op.name),
+    ["whoami", "thread.list"],
+  );
+  assert.deepEqual(JSON.parse(identity.slice(9)), {
+    caller: "agent",
+    threadId: c.frame({}).threadId,
+    turnId: "2",
+    home: null,
+  });
+  assert.equal(denied, "Received Operation unavailable");
+  assert.equal(
+    c.events().some((e) => e.kind === "toolStarted"),
+    false,
+  );
+});
