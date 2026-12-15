@@ -771,6 +771,8 @@ export function SessionView({ controller, session, members, leading, phone = fal
     );
   };
   const inTab = tabBlocks(tab).length;
+  // With nothing else to select, the rail itself frames the tab.
+  const selectedTab = layout.tabs.length > 1 ? 'border-foreground/10 bg-muted text-foreground' : 'border-transparent text-foreground';
   // When the Block rail below already names the focused thread, identify the tab by
   // the Session instead. The picker still lists each tab's contents by name.
   const phoneTitle = !tab.title && inTab > 1 ? `${sessionName} · ${inTab} Blocks` : tabName(tab);
@@ -779,7 +781,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const phoneTabRail = (
     <>
       <div data-slot='tab-picker' className='flex h-11 min-w-0 flex-1 items-stretch rounded-full bg-muted/50 p-1'>
-        <div className='flex min-w-0 flex-1 items-center gap-1.5 rounded-full border border-foreground/10 bg-muted px-1 text-xs text-foreground'>
+        <div className={cn('flex min-w-0 flex-1 items-center gap-1.5 rounded-full border px-1 text-xs', selectedTab)}>
           {renaming === tab.id
             ? (
               <>
@@ -845,7 +847,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
                 className={cn(
                   'flex max-w-56 min-w-0 cursor-default items-center gap-1.5 rounded-full border border-transparent pr-7 pl-1 text-xs text-muted-foreground outline-none select-none [-webkit-touch-callout:none] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-inset pointer-coarse:pr-9',
                   !icon && 'pl-3',
-                  selected && 'border-foreground/10 bg-muted text-foreground',
+                  selected && selectedTab,
                   tabDrag.dragging === listed.id && 'relative z-10 border-foreground/20 bg-muted text-foreground shadow-md',
                   renaming === listed.id && 'w-48',
                 )}

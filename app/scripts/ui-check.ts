@@ -272,6 +272,35 @@ const flows: Record<string, Flow> = {
       assert.equal(await composer.inputValue(), draft);
     },
   },
+  tabs: {
+    mock: 'session',
+    async run({ page, phone, role, button, capture }) {
+      const picker = page.locator('[data-slot="tab-picker"]');
+      const active = phone ? picker.locator(':scope > div').first()
+        : role('tablist', 'Tabs').getByRole('tab', { selected: true });
+      const highlighted = () => active.evaluate((node) => {
+        const style = getComputedStyle(node);
+        return [style.backgroundColor, style.borderTopColor].map((color) =>
+          color !== 'transparent' && color !== 'rgba(0, 0, 0, 0)');
+      });
+      await active.waitFor();
+      assert.deepEqual(await highlighted(), [true, true], 'Selected tab should stand out among multiple tabs');
+      await capture('multiple');
+      if (phone) {
+        await picker.getByRole('button').click();
+        await role('menuitem', 'Notes').click();
+        await picker.getByRole('button').click();
+        await role('menuitem', 'Close tab').click();
+      } else {
+        await button('Close tab Notes').click();
+      }
+      await button('Close tab').click();
+      if (phone) await button(/^Tab .*1 of 1/).waitFor();
+      else await role('tab', 'Notes').waitFor({ state: 'hidden' });
+      await capture('single');
+      assert.deepEqual(await highlighted(), [false, false], 'A sole tab should have no inset fill or outline');
+    },
+  },
   remoteThread: {
     mock: 'session',
     async run({ phone, role, button, capture }) {
