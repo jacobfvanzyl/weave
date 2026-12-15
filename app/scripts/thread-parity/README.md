@@ -2,6 +2,8 @@
 
 The [casebook](../../../docs/research/2026-12-14-t3-thread-parity.md) is the source for the review. This directory is optional developer tooling. It runs from `app/`. It does not add a route, runtime dependency or a test-only mode to the installed app.
 
+For the first two phases, see [the reading and reply checks](../../../docs/research/2026-12-15-thread-reading-actions.md) for the measured builds, observations and remaining manual checks.
+
 ## Start in Weave
 
 Use the Bun version in [package.json](../../package.json). Keep generated files outside either checkout. The examples use one fresh directory per run.
