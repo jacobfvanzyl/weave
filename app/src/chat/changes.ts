@@ -84,11 +84,11 @@ export function changesOf({ oldText, newText }: Diff) {
 }
 
 /** Three lines either side of an edit, merging overlapping hunks without renumbering. */
-export function withContext(lines: readonly ChangeLine[], radius = 3): ChangeRow[] {
+export function withContext(lines: readonly ChangeLine[], radius = 3, focus?: ChangeLine): ChangeRow[] {
   const rows: ChangeRow[] = [];
   let next = 0;
   for (let at = 0; at < lines.length; at++) {
-    if (lines[at].kind === 'context') continue;
+    if (lines[at].kind === 'context' && lines[at] !== focus) continue;
     const start = Math.max(0, at - radius);
     if (start > next) rows.push({ kind: 'gap', from: next, count: start - next });
     next = Math.max(start, next);

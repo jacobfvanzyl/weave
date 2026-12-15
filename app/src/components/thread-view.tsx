@@ -6,7 +6,7 @@ import type { AgentUpdateNotice, AppController, DispatcherSummary, HostSummary, 
 import { useCommand } from '@/app/commands';
 import { useBlockCommand } from '@/app/block-commands';
 import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
-import { ChangesSheet } from '@/chat/edit-view';
+import { ChangesSheet } from '@/review/changes-sheet';
 import { threadLink } from '@/app/work-actions';
 import { dragsWindow, platform } from '@/app/platform';
 import { usePhoneLayout } from '@/app/use-phone-layout';
@@ -329,7 +329,11 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   }, [target, thread.key, thread.transcript.threadId]);
   const [linkResult, setLinkResult] = useState<string>();
   const entries = (subagent?.transcript ?? thread.transcript).entries;
-  const canReview = useMemo(() => hasEdits(entries), [entries]);
+  const repo = !subagent && summary?.git && host?.canReviewGit ? {
+    ...summary.git, host: host.name, read: actions.reviewChanges, online: thread.attached && host.status === 'connected',
+  } : undefined;
+  const reported = useMemo(() => hasEdits(entries), [entries]);
+  const canReview = reported || !!repo;
   const edits = useMemo(() => reviewing ? reportedEdits(entries) : [], [reviewing, entries]);
   const [revealEdit, setRevealEdit] = useState<ReportedEdit>();
   useEffect(() => setRevealEdit(undefined), [thread.key, subagent?.threadId]);
@@ -409,7 +413,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
             </ThreadHeader>
           )
           : summary && <DeleteThreadDialog thread={summary} actions={actions} open={confirmDelete} onOpenChange={setConfirmDelete} onDeleted={onDeleted} />}
-        {reviewing && <ChangesSheet edits={edits} onClose={() => setReviewing(false)} onReveal={(edit) => {
+        {reviewing && <ChangesSheet repo={repo} edits={edits} onClose={() => setReviewing(false)} onReveal={(edit) => {
           setReviewing(false);
           setRevealEdit(edit);
         }} />}

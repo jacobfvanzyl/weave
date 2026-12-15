@@ -3,7 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { createReviewTranscript } from '@/chat/acp-showcase';
 import { changesOf, hasEdits, reportedEdits, withContext } from './changes';
-import { ChangesSheet, EditView } from './edit-view';
+import { EditView } from './edit-view';
+import { ChangesSheet } from '@/review/changes-sheet';
 
 describe('reported file edits', () => {
   it('numbers additions and removals independently and keeps the final newline meaningful', () => {
@@ -87,5 +88,36 @@ describe('reported file edits', () => {
     const file = within(sheet).getByRole('region', { name: 'Edit to src/recent.test.ts' });
     await user.click(within(file).getByRole('button', { name: 'Show in thread' }));
     expect(reveal).toHaveBeenCalledWith(edits[0]);
+  });
+
+  it('steps through repeated matches across loaded changes and distant folded lines, then restores context', async () => {
+    const user = userEvent.setup();
+    const edits = reportedEdits(createReviewTranscript('review', 0).entries);
+    const tail = 'unchanged\n'.repeat(650) + 'word WORD\n';
+    edits[1].diff = { path: 'first.ts', oldText: 'old\n' + tail, newText: 'new\n' + tail };
+    edits[0].diff = { path: 'other.ts', oldText: '', newText: 'word here' };
+    render(<ChangesSheet edits={edits} onClose={vi.fn()} onReveal={vi.fn()} />);
+    const sheet = within(screen.getByRole('dialog', { name: /Thread changes/ }));
+    const first = sheet.getByRole('region', { name: 'Edit to first.ts' });
+    expect(first).not.toHaveTextContent('word WORD');
+    await user.click(sheet.getByRole('searchbox', { name: 'Filter paths' }));
+    await user.keyboard('{Meta>}f{/Meta}');
+    const find = sheet.getByRole('searchbox', { name: 'Find in changes' });
+    expect(find).toHaveFocus();
+    await user.keyboard('word');
+    expect(sheet.getByText('1 of 3')).toBeVisible();
+    expect(first.querySelector('mark')).toHaveTextContent('word');
+    expect(first.querySelectorAll('[data-change]').length).toBeLessThan(20);
+    await user.keyboard('{Enter}');
+    expect(first.querySelector('mark')).toHaveTextContent('WORD');
+    await user.click(sheet.getByRole('button', { name: 'Next match' }));
+    expect(first.querySelector('mark')).toBeNull();
+    expect(sheet.getByRole('region', { name: 'Edit to other.ts' }).querySelector('mark')).toHaveTextContent('word');
+    await user.click(sheet.getByRole('button', { name: 'Previous match' }));
+    await user.clear(find);
+    expect(first).not.toHaveTextContent('word WORD');
+    await user.type(sheet.getByRole('searchbox', { name: 'Filter paths' }), 'other');
+    expect(sheet.queryByRole('region', { name: 'Edit to first.ts' })).toBeNull();
+    expect(sheet.getByRole('button', { name: /Edit 1/ })).toBeVisible();
   });
 });

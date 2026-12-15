@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppActions, AppController, OpenThread, HostSummary } from '@/app/app-controller';
+import type { ReviewResponse, ReviewSource } from '@/host/protocol';
 import { type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { ThreadView, askThread } from './thread-view';
 
@@ -55,6 +56,70 @@ const transcript = (...events: AcpTranscriptEvent[]) => events.reduce(reduceAcpE
 
 describe('ThreadView', () => {
   beforeEach(() => localStorage.clear());
+
+  it('reads Git only inside Changes and keeps each file tied to the selected comparison', async () => {
+    const user = userEvent.setup();
+    const thread: OpenThread = { key: 'h/main', transcript: createTranscript('main'), attached: true, queued: [], canSteer: true };
+    const handlers = actions();
+    const repo = '/work/project';
+    const hash = 'f'.repeat(40);
+    let changed = false;
+    const review = vi.fn(async (source: ReviewSource, path?: string): Promise<ReviewResponse> => ({
+      repo, worktree: repo, files: [{ path: 'src/main.ts', kind: 'modified' }, { path: 'cat.png', kind: 'untracked' }, { path: 'src/read.ts', kind: 'added' }],
+      base: changed ? 'e'.repeat(40) : 'a'.repeat(40), head: hash, branches: ['main'], commits: [{ oid: hash, subject: 'First commit' }], truncated: false,
+      comparison: path && path.endsWith('.png') ? { path, state: 'binary', revision: 'image' }
+        : path ? { path, state: 'ready', before: 'original', after: 'from ' + source.kind, revision: 'pair' } : undefined,
+    }));
+    handlers.reviewChanges = review;
+    const view = (status: HostSummary['status'] = 'connected') => {
+      const app = controller(thread, handlers, { canReviewGit: true, status });
+      app.model.threads[0].git = { repo, worktree: repo, branch: 'topic' };
+      return <ThreadView controller={app} thread={thread} />;
+    };
+    const { rerender } = render(view());
+    expect(review).not.toHaveBeenCalled();
+    act(() => askThread('h/main', 'changes'));
+    const sheet = within(await screen.findByRole('dialog', { name: /Thread changes/ }));
+    await user.click(await sheet.findByRole('button', { name: /src\/main.ts/ }));
+    expect(await sheet.findByText('from working')).toBeVisible();
+    expect(review).toHaveBeenLastCalledWith({ kind: 'working' }, 'src/main.ts');
+    expect(review).toHaveBeenCalledTimes(2);
+    await user.click(sheet.getByRole('button', { name: /src\/read.ts/ }));
+    await sheet.findByRole('region', { name: 'Edit to src/read.ts' });
+    const find = sheet.getByRole('searchbox', { name: 'Find in changes' });
+    await user.type(find, 'working');
+    expect(sheet.getByText('1 of 2')).toBeVisible();
+    expect((await sheet.findByRole('region', { name: 'Edit to src/main.ts' })).querySelector('mark')).toHaveTextContent('working');
+    await user.keyboard('{Enter}');
+    expect((await sheet.findByRole('region', { name: 'Edit to src/read.ts' })).querySelector('mark')).toHaveTextContent('working');
+    expect(review.mock.calls.filter(([, path]) => path === 'cat.png')).toHaveLength(0);
+    await user.clear(find);
+    const filter = sheet.getByRole('searchbox', { name: 'Filter paths' });
+    await user.type(filter, 'png');
+    expect(sheet.queryByRole('button', { name: /src\/main.ts/ })).toBeNull();
+    await user.click(sheet.getByRole('button', { name: /cat.png/ }));
+    expect(await sheet.findByText(/binary file/i)).toBeVisible();
+    const picker = sheet.getByRole('combobox', { name: 'Compare Git changes' });
+    await user.selectOptions(picker, 'Branch · main');
+    await user.click(await sheet.findByRole('button', { name: /src\/main.ts/ }));
+    expect(await sheet.findByText('from branch')).toBeVisible();
+    expect(review).toHaveBeenLastCalledWith({ kind: 'branch', name: 'main' }, 'src/main.ts');
+    await user.selectOptions(picker, 'Commit · ffffffff First commit');
+    expect(sheet.queryByText('from branch')).toBeNull();
+    changed = true;
+    await user.click(await sheet.findByRole('button', { name: /src\/main.ts/ }));
+    expect(await sheet.findByRole('alert')).toHaveTextContent(/changed/);
+    expect(sheet.queryByText('from commit')).toBeNull();
+    await user.click(sheet.getByRole('button', { name: 'Refresh' }));
+    await user.click(await sheet.findByRole('button', { name: /src\/main.ts/ }));
+    expect(await sheet.findByText('from commit')).toBeVisible();
+    rerender(view('reconnecting'));
+    expect(sheet.queryByText('from commit')).toBeNull();
+    expect(sheet.getByText(/offline/i)).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
 
   it('opens the requested lines on this Host, finds text, and discards the view on disconnect', async () => {
     const user = userEvent.setup();
