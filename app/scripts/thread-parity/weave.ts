@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import { build } from 'vite';
 import { checkReply, equalReplay, inspectReply } from './inspect.js';
+import { checkActions } from './actions';
 import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
 import { corpus } from './corpus';
@@ -22,9 +23,11 @@ const { values } = parseArgs({
     browser: { type: 'string', default: 'chromium' },
     out: { type: 'string' },
     sample: { type: 'string' },
+    actions: { type: 'boolean' },
   },
 });
 const engine = values.browser;
+assert(!(values.sample && values.actions), 'Choose --actions or --sample');
 assert(values.out, 'Pass --out <directory>');
 assert(engine === 'chromium' || engine === 'webkit', 'Choose chromium or webkit.');
 const selected = samples.filter((s) => !values.sample || s.id === values.sample);
@@ -33,7 +36,7 @@ const app = resolve(import.meta.dir, '../..');
 const revision = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: app }).stdout.toString().trim();
 const modified = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src', 'index.html', 'package.json',
   'bun.lock', 'vite.config.ts'], { cwd: app }).stdout.length > 0;
-const out = resolve(values.out, 'weave-' + engine + (values.sample ? '-' + values.sample : ''));
+const out = resolve(values.out, 'weave-' + engine + (values.actions ? '-actions' : values.sample ? '-' + values.sample : ''));
 mkdirSync(out, { recursive: true });
 const dist = mkdtempSync(join(tmpdir(), 'weave-reply-'));
 const results = [];
@@ -60,6 +63,7 @@ try {
     for (const { name, width, dark } of layouts) {
       const context = await browser.newContext({
         viewport: { width: width + 24, height: 1100 }, colorScheme: dark ? 'dark' : 'light',
+        hasTouch: values.actions && name === 'narrow',
         reducedMotion: 'reduce', serviceWorkers: 'block',
       });
       const page = await context.newPage();
@@ -81,6 +85,11 @@ try {
       await page.goto(root);
       await page.waitForFunction(() => typeof window.draw === 'function');
       assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
+      if (values.actions) {
+        await checkActions(page, out, name === 'narrow');
+        await context.close();
+        continue;
+      }
       const main = page.locator('main');
       for (const sample of selected) {
         const key = name + '-' + sample.id;
@@ -146,5 +155,5 @@ try {
   rmSync(dist, { recursive: true, force: true });
   await Bun.write(join(out, 'results.json'), JSON.stringify({ revision, modified, corpus, engine, results, timelines, failures }, null, 2));
 }
-console.log('Weave', engine, results.length, 'renders and replays in', out);
+console.log('Weave', engine, values.actions ? 'keyboard and touch actions' : results.length + ' renders and replays', 'in', out);
 assert.deepEqual(failures, []);

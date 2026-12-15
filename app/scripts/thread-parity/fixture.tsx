@@ -16,6 +16,7 @@ const root = createRoot(node);
 
 export function draw(id: string, chunks: string[], streaming: boolean, dark: boolean, prompt: boolean) {
   applyAppearance({ theme: dark ? 'dark' : 'light', largeText: false, compact: false, wide: false });
+  node.style.cssText = 'padding:12px';
   const blocks = chunks.map((text) => ({ type: 'text' as const, text }));
   flushSync(() => root.render(<ContentBlocksView key={id} blocks={blocks} prompt={prompt} isStreaming={streaming} />));
 }
@@ -46,9 +47,9 @@ function visualJournal(): Recording {
   return recording;
 }
 
-export function drawThread(scene: string, stage: string, dark: boolean) {
+export function drawThread(scene: string, stage: string, dark: boolean, writable = false) {
   applyAppearance({ theme: dark ? 'dark' : 'light', largeText: false, compact: false, wide: false });
-  node.style.cssText = 'display:flex;flex-direction:column;height:510px';
+  node.style.cssText = 'display:flex;flex-direction:column;height:' + (writable ? '760px' : '510px');
   const recording = scene === 'turn' ? recordings.narrate : visualJournal();
   const model = follow(recording, stage === 'Reopened' ? 'replayed' : 'live',
     ({ seq }) => stage === 'Running' && seq >= 12);
@@ -56,7 +57,7 @@ export function drawThread(scene: string, stage: string, dark: boolean) {
   const actions = { send: forbid, cancelTurn: forbid, respondToPermission: forbid,
     respondToElicitation: forbid, setMode: forbid, setConfigOption: forbid };
   flushSync(() => root.render(<ChatPane key={scene + (stage === 'Reopened' ? '-cold' : '')}
-    title="Fixture" model={model} actions={actions} readOnly />));
+    title="Fixture" model={model} actions={actions} readOnly={!writable} />));
 }
 
 Object.assign(window, { draw, drawThread });

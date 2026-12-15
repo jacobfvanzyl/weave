@@ -16,6 +16,8 @@ import { withInsights } from '@/chat/conventions/insight';
 import { LinkConfirmation } from '@/components/external-link';
 import { cn } from '@/lib/utils';
 import { type AlertKind, alerts } from '@/markdown/alerts';
+import { BlockSource } from '@/markdown/block-source';
+import { ReplyTable } from '@/markdown/table';
 import { scrollToFragment, useReplyFragments } from '@/markdown/fragments';
 import { imagesAsLinks } from '@/markdown/images-as-links';
 import { inlineHtml, sanitize } from '@/markdown/inline-html';
@@ -72,7 +74,11 @@ const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6', size: string, lev
 // Use actual paragraph boxes for vertical rhythm. Streamdown's automatic direction
 // wrapper otherwise uses display: contents, which loses the gap between paragraphs.
 function ReplyBlock({ dir, ...props }: BlockProps) {
-  return <div dir={dir} data-reply-block=""><Block {...props} /></div>;
+  return (
+    <div dir={dir} data-reply-block="">
+      <BlockSource value={props.content}><Block {...props} /></BlockSource>
+    </div>
+  );
 }
 
 const markdownComponents: StreamdownProps['components'] = {
@@ -108,23 +114,15 @@ const markdownComponents: StreamdownProps['components'] = {
       </blockquote>
     );
   },
-  table: ({ node: _node, className, ...props }: Rendered<'table'>) => (
-    <div className="my-3 max-w-full overflow-x-auto" data-streamdown="table-wrapper">
-      <table
-        className={cn('border-separate border-spacing-x-3 border-spacing-y-0 [&_tbody_tr:first-child_td]:pt-1.5', className)}
-        data-streamdown="table"
-        {...props}
-      />
-    </div>
-  ),
+  table: ReplyTable,
   thead: ({ node: _node, ...props }: Rendered<'thead'>) => <thead data-streamdown="table-header" {...props} />,
   tbody: ({ node: _node, ...props }: Rendered<'tbody'>) => <tbody data-streamdown="table-body" {...props} />,
   tr: ({ node: _node, ...props }: Rendered<'tr'>) => <tr data-streamdown="table-row" {...props} />,
   th: ({ node: _node, className, ...props }: Rendered<'th'>) => (
-    <th className={cn('border-b border-muted-foreground/50 pb-1 text-left font-semibold whitespace-nowrap', className)} data-streamdown="table-header-cell" {...props} />
+    <th className={cn('border-b border-muted-foreground/35 pb-1.5 pe-5 text-start font-semibold whitespace-nowrap last:pe-0', className)} data-streamdown="table-header-cell" {...props} />
   ),
   td: ({ node: _node, className, ...props }: Rendered<'td'>) => (
-    <td className={cn('py-0.5 align-top', className)} data-streamdown="table-cell" {...props} />
+    <td className={cn('border-b border-border/50 py-1 pe-5 align-top last:pe-0 in-[tr:last-child]:border-0', className)} data-streamdown="table-cell" {...props} />
   ),
 };
 
