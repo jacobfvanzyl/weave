@@ -7,7 +7,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.mjs",
-    "test:worker": "vitest run && node --test worker/restart.mjs"
+    "test:worker": "vitest run && node --test worker/restart.mjs worker/native-restart.mjs"
   },
   "dependencies": {
     "@earendil-works/chord": "1.10.0",

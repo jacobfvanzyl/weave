@@ -1,4 +1,8 @@
-# Local durable agent
+# Pi Durable
+
+For native Weave Threads, see [the WVE-309 runtime and recovery tests](native/README.md).
+
+## Local ACP adapter
 
 This opt-in ACP agent runs under the owning Weave Host. It accepts text prompts,
 steers and follow-ups, calls the Host's advertised Weave tools, asks a person

@@ -1,0 +1,107 @@
+import { obj, str } from "@earendil-works/pi-schema";
+import { ask, result, unknown } from "../waits.mjs";
+
+const path = obj({ path: str() });
+const files = [
+  ["list", "List a relative directory.", path],
+  ["read", "Read a file.", path],
+  ["search", "Search for literal text.", obj({ query: str() })],
+  ["edit", "Replace a file at the current revision.", obj({ path: str(), text: str() })],
+  ["diff", "Show the last change to a file.", path],
+  ["history", "List file revisions.", path],
+].map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
+const shell = {
+  name: "weave_shell",
+  description: "Run a shell command in the selected working tree.",
+  inputSchema: obj({ command: str() }),
+};
+
+export function catalog(services) {
+  return [...files, shell, ...(services.mcp?.tools ?? [])];
+}
+
+// The private target is a versioned grant reference, never a credential.
+// Selection runs once. All later phases, including reconciliation and
+// publication, receive that same value, independent of the current home.
+export function propose(s, append, row, services) {
+  const { name, task } = row;
+  const args = JSON.parse(row.args);
+  const callId = String(task);
+  const c = { task, name, args, callId };
+  s.turn.call = c;
+  const refuse = (message) => {
+    c.reply = result(message, true);
+  };
+  if (name === ask.name) {
+    if (!args.question) return refuse("Empty question");
+    c.requestId = callId;
+    append({ kind: "question", requestId: callId, question: args.question });
+    return;
+  }
+  const file = files.some((f) => f.name === name);
+  c.service = file ? "files" : name === shell.name ? "compute" : "mcp";
+  const service = services[c.service];
+  if (
+    file &&
+    (args.path?.startsWith("/") || args.path?.split("/").includes("..") || args.path?.includes("\0"))
+  )
+    return refuse("Use a path inside the working tree");
+  if (!service) return refuse("Tool unavailable");
+  const context = s.home ? services.session(s.home) : { tree: s.tree };
+  if (c.service !== "mcp" && !context?.tree) return refuse("Select a working tree first");
+  if (c.service === "compute" && !context.compute) return refuse("Select a compute policy first");
+  const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;
+  const target = service.resolve({ home: s.home, ...context, name, args, minimumRevision });
+  if (!target) return refuse("Target unavailable");
+  if (c.service !== "mcp" && (target.tree !== context.tree || target.revision == null))
+    return refuse("Invalid working tree binding");
+  c.target = target;
+  c.key = s.journal + "/" + callId;
+  if (!file || name === "weave_edit") c.requestId = callId;
+  append({
+    kind: "toolProposed",
+    tool: name,
+    callId,
+    summary: service.describe(c),
+    ...(c.requestId ? { approvalId: c.requestId } : {}),
+  });
+}
+
+export function finish(s, append, receipt) {
+  const c = s.turn.call;
+  if (receipt?.state === "publish") {
+    c.publication = receipt;
+    return;
+  }
+  if (receipt?.revision != null && c.target.tree && receipt.state === "succeeded") {
+    s.revisions = (s.revisions ?? []).filter((r) => r.tree !== c.target.tree);
+    s.revisions.push({ tree: c.target.tree, revision: receipt.revision });
+  }
+  const known = ["succeeded", "failed", "cancelled"].includes(receipt?.state);
+  const outcome = known ? receipt.state : "unknown";
+  append({ kind: "toolEnded", callId: c.callId, outcome, content: [] });
+  if (!known) {
+    s.turn.uncertain = true;
+    c.reply = unknown("Operation outcome unknown. Do not repeat this call.");
+  } else {
+    c.reply = result(receipt.text || outcome, outcome !== "succeeded");
+  }
+}
+
+// MCP tools come from a trusted, explicitly granted catalog. Without a
+// receipt API a lost reply is uncertain, even if the peer reconnects.
+export function mcpService(tools, peer, grant) {
+  return {
+    tools,
+    resolve: ({ name }) => (tools.some((t) => t.name === name) ? { grant } : null),
+    describe: (c) => "Call " + c.name + " via MCP",
+    authorized: (c) => c.target.grant === grant && tools.some((t) => t.name === c.name),
+    async start(c) {
+      const response = await peer.mcp("tools/call", { name: c.name, arguments: c.args });
+      return {
+        state: response.isError ? "failed" : "succeeded",
+        text: response.content.map((p) => p.text ?? JSON.stringify(p)).join("\n"),
+      };
+    },
+  };
+}

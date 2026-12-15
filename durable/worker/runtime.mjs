@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
-export async function runtimeFor(dir, bindings = {}) {
+export async function runtimeFor(dir, bindings = {}, native = false) {
+  const name = native ? "NativeThread" : "ThreadProbe";
   const bundle = await build({
-    entryPoints: [join(import.meta.dirname, "probe.mjs")],
+    entryPoints: [join(import.meta.dirname, native ? "native.mjs" : "probe.mjs")],
     format: "esm",
     external: ["cloudflare:*"],
     bundle: true,
@@ -21,8 +22,8 @@ export async function runtimeFor(dir, bindings = {}) {
       modulesRoot: import.meta.dirname,
       modules: { "probe.mjs": { type: "esm", contents: bundle.outputFiles[0].text } },
     },
-    env: { THREADS: { type: "durable-object", worker: "probe", exportName: "ThreadProbe" } },
-    exports: { ThreadProbe: { type: "durable-object", storage: "sqlite" } },
+    env: { THREADS: { type: "durable-object", worker: "probe", exportName: name } },
+    exports: { [name]: { type: "durable-object", storage: "sqlite" } },
   };
   for (const [key, value] of Object.entries(bindings)) config.env[key] = { type: "text", value };
   return (port = 0) =>

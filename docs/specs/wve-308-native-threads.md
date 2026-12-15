@@ -5,8 +5,8 @@
 
 This is the first client contract for one existing Thread. It defines
 admission, streaming and recovery. It is independent of the connection,
-agent SDK and compute provider. WVE-309 will bind it to Pi. Thread discovery,
-creation, close, model settings, client authentication and migration of the
+agent SDK and compute provider. [WVE-309](../../durable/native/README.md) binds it to Pi.
+Thread discovery, creation, close, model settings, client authentication and migration of the
 current Host v3 methods remain outside this first contract.
 
 ## Addressing and versions
@@ -93,8 +93,10 @@ Never turn provisional model tokens into a second copy of committed text.
 
 A `toolProposed` event binds a call ID to a tool, public summary and optional
 approval ID. Bind the actual immutable operation, target, revision and scope
-privately before asking. A changed target or operation requires fresh policy
-evaluation and a new proposal. Rejection or withdrawal ends that proposal.
+privately before asking. Moving a Thread leaves an existing approval bound
+to its original target and revision. Recheck that grant before dispatch.
+A changed target or operation requires fresh policy evaluation and a new
+proposal. Rejection or withdrawal ends that proposal.
 For a call without an approval the authority must already have checked policy.
 No client can dispatch an operation by supplying a display summary.
 

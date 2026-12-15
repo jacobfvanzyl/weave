@@ -1,0 +1,52 @@
+import { createModels } from "@earendil-works/pi-ai/models";
+
+// Install one pre-authorized provider. No ambient key lookup or fallback.
+// Only the non-secret configuration is bound to the private checkpoint.
+export function configure({ provider, apiKey, settings }, placement) {
+  const { thinkingLevel, requests, tokens, billing, data } = settings;
+  const model = { provider: settings.model.provider, modelId: settings.model.modelId };
+  if (
+    !Number.isSafeInteger(requests) ||
+    requests < 1 ||
+    !Number.isSafeInteger(tokens) ||
+    tokens / requests < 16
+  )
+    throw Error("Explicit per-turn limits required");
+  const fixture = model.provider === "faux" && billing === "none" && data === "synthetic" && !apiKey;
+  const paid =
+    placement === "local" &&
+    model.provider === "openai" &&
+    billing === "api" &&
+    data === "send-to-provider" &&
+    typeof apiKey === "string" &&
+    apiKey.trim();
+  if (!fixture && !paid) throw Error("Unsupported placement or model grant");
+  const models = createModels();
+  models.setProvider(provider);
+  if (!models.getModel(model.provider, model.modelId)) throw Error("Unknown model");
+  const stream = models.streamSimple.bind(models);
+  const maxTokens = Math.floor(tokens / requests);
+  return {
+    binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
+    agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
+    install(journal) {
+      models.streamSimple = (m, context, options) => {
+        journal.commit((s) => {
+          if (!s.turn || s.turn.cancel || s.turn.spent >= requests) throw Error("Request limit reached");
+          s.turn.spent++;
+        });
+        return stream(m, context, {
+          ...options,
+          apiKey,
+          maxTokens,
+          maxRetries: 0,
+          async onPayload(body, model) {
+            const payload = (await options?.onPayload?.(body, model)) ?? body;
+            return paid ? { ...payload, max_output_tokens: maxTokens } : payload;
+          },
+        });
+      };
+      return models;
+    },
+  };
+}
