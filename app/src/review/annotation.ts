@@ -39,8 +39,12 @@ export function isAnnotation(value: unknown): value is Annotation {
     && (source?.kind === 'working' || (source?.kind === 'branch' && name(source.name)) || (source?.kind === 'commit' && name(source.oid)));
 }
 
-export function rangeLabel({ path, side, from, to }: Pick<Annotation, 'path' | 'side' | 'from' | 'to'>) {
-  return path.replace(/[\r\n\t]/g, ' ') + ' · ' + (side === 'file' ? '' : side + ' ') + 'L' + from + (from === to ? '' : '–' + to);
+export function lineLabel({ side, from, to }: Lines) {
+  return (side === 'file' ? '' : side + ' ') + 'L' + from + (from === to ? '' : '–' + to);
+}
+
+export function rangeLabel(range: Lines & { path: string }) {
+  return range.path.replace(/[\r\n\t]/g, ' ') + ' · ' + lineLabel(range);
 }
 
 function label(item: Annotation) {

@@ -144,10 +144,15 @@ export function FileViewer({ host, online, preview, children, onQuote }: {
     <OpenFile.Provider value={preview || !online ? open : undefined}>
       {children}
       <Dialog open={!!file} onOpenChange={(value) => { if (!value) setFile(undefined); }}>
-        <DialogContent finalFocus={opener}
+        <DialogContent finalFocus={() => opener.current ?? false}
           className="flex h-[min(48rem,calc(var(--app-height,100dvh)-2rem))] w-[min(60rem,calc(100%-1rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
           {file && <FilePanel key={file.destination} host={host} file={file} online={online} preview={preview}
-            add={onQuote && ((citation) => { setFile(undefined); onQuote(citation); })} />}
+            add={onQuote && ((citation) => {
+              // The new comment takes focus, even if the viewer was opened from Changes.
+              opener.current = null;
+              setFile(undefined);
+              onQuote(citation);
+            })} />}
         </DialogContent>
       </Dialog>
     </OpenFile.Provider>

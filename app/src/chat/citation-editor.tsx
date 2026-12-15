@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { CITATION_LIMIT, type Citation } from './citation';
 import { rangeLabel } from '@/review/annotation';
+import { RangeLocation } from '@/review/range-location';
 
 export function CitationEditor({ citation, editing, change, edit, done, remove, jump }: {
   citation: Citation;
@@ -29,14 +30,17 @@ export function CitationEditor({ citation, editing, change, edit, done, remove, 
     <li className="flex min-w-0 flex-col rounded-xl border border-border/70 bg-muted/45 px-2.5 py-1">
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
         <button type="button" aria-label="Jump to source" title={citation.text}
-          className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded text-start hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10"
+          aria-description={citation.review ? rangeLabel(citation.review) : citation.text}
+          className="@container flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded text-start hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10"
           onClick={() => {
             setMissing(false);
             jump(() => setMissing(true));
           }}>
           <HugeiconsIcon aria-hidden icon={QuoteUpIcon} className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-          {citation.review && <span className="max-w-[65%] truncate font-mono text-foreground" dir="ltr">{rangeLabel(citation.review)}</span>}
-          <span className="truncate" dir="auto">{citation.text || 'Blank line'}</span>
+          <span className="flex min-w-0 flex-1 flex-col @md:flex-row @md:items-baseline @md:gap-2">
+            {citation.review && <span className="min-w-0 @md:max-w-[65%] @md:shrink-0"><RangeLocation range={citation.review} /></span>}
+            <span className="truncate" dir="auto">{citation.text || 'Blank line'}</span>
+          </span>
         </button>
         {editing ? (
           <Button variant="ghost" size="sm" type="button" className="text-primary pointer-coarse:h-10" onClick={done}>Done</Button>

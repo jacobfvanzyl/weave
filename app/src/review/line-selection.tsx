@@ -3,7 +3,8 @@ import { CITATION_LIMIT, type ReviewCitation } from '@/chat/citation';
 import { Button } from '@/components/ui/button';
 import type { Diff } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { annotationQuote, Annotations, rangeLabel, reportedRevision, type Lines, type Origin, type Side } from './annotation';
+import { annotationQuote, Annotations, reportedRevision, type Lines, type Origin, type Side } from './annotation';
+import { RangeLocation } from './range-location';
 
 export function containsLine(range: Lines | undefined, side: Side, number?: number) {
   return !!(range && range.side === side && number && range.from <= number && number <= range.to);
@@ -49,7 +50,7 @@ export function useLineSelection(origin: Origin | undefined, diff: Diff, onAdd?:
   };
   const bar = range && origin && cite && (
     <div className="flex shrink-0 flex-wrap items-center gap-1 border-t bg-card px-2 py-1 text-xs">
-      <span role="status" dir="ltr" className="mr-auto min-w-0 truncate font-mono">{rangeLabel({ path: origin.path, ...range })}</span>
+      <span role="status" className="mr-auto min-w-0"><RangeLocation range={{ path: origin.path, ...range }} /></span>
       <Button variant="ghost" type="button" size="sm" disabled={pending} onClick={() => { setAnchor(undefined); setError(''); }}>Cancel</Button>
       <Button size="sm" type="button" disabled={pending} onClick={() => void add()}>Add comment</Button>
       {error && <p role="alert" className="w-full p-1 text-destructive">{error}</p>}

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import type { ReportedEdit } from '@/chat/changes';
@@ -27,10 +27,13 @@ export function ChangesSheet({ edits, repo, onClose, onReveal }: {
   const [opened, setOpened] = useState<Record<string, boolean>>({});
   const recent = useMemo(() => matching.slice(-limit).reverse(), [matching, limit]);
   const find = useChangeFind(recent);
+  // A dismissal returns to the trigger. Adding a comment or revealing an edit moves focus elsewhere.
+  const dismissed = useRef(false);
   return (
     <DiffDisplay.Provider value={display}>
-      <Sheet open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <SheetContent className={cn('w-full! gap-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]', git ? 'max-w-5xl!' : 'max-w-3xl!')}
+      <Sheet open onOpenChange={(open) => { if (!open) { dismissed.current = true; onClose(); } }}>
+        <SheetContent finalFocus={() => dismissed.current}
+          className={cn('w-full! gap-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]', git ? 'max-w-5xl!' : 'max-w-3xl!')}
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
               event.preventDefault(); event.stopPropagation();
