@@ -52,7 +52,10 @@ try {
       assert.equal(await widthPicker.inputValue(), width < 760 ? 'narrow' : 'wide');
       // Decode every capture through the actual selectors, including intermediate stream
       // states and WebKit output. The index width check alone cannot detect a damaged PNG.
-      for (const layout of layouts) for (const engine of ['1','2']) {
+      const scalePicker = page.getByLabel('Zoom', { exact: true });
+      const scales = await scalePicker.count() ? ['0', '1'] : ['0'];
+      for (const scale of scales) for (const layout of layouts) for (const engine of ['1','2']) {
+        if (scales.length > 1) await scalePicker.selectOption(scale);
         await widthPicker.selectOption(layout.name);
         await page.getByLabel('Weave engine').selectOption(engine);
         for (const item of [...scenes,...samples]) {
@@ -66,9 +69,10 @@ try {
               const images = imgs as HTMLImageElement[];
               await Promise.all(images.map((img) => img.decode()));
               return images.length === 2 && images.every((img) =>
-                img.naturalWidth === expected.width && img.alt.endsWith(' · ' + expected.stage));
-            }, { width:layout.width + 24, stage });
-            assert(valid, [item.id, stage, layout.name, engine].join(' '));
+                Math.abs(img.naturalWidth - expected.width) <= (expected.tick ? 1 : 0)
+                && img.alt.includes(' · +1 zoom') === expected.tick && img.alt.endsWith(' · ' + expected.stage));
+            }, { width:layout.width + 24, stage, tick: scale === '1' });
+            assert(valid, [item.id, stage, layout.name, engine, scale].join(' '));
           }
         }
       }

@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { casebook, checkSources } from './casebook';
 import { corpus, type Reply, type Timeline, type Observation } from './corpus';
 import { checkReply } from './inspect.js';
+import { tickScale } from './zoom';
 import { measures } from './measurements';
 import { samples, layouts } from './samples';
 import { chart, narration, checkScene, scenes } from './scenes';
@@ -74,9 +75,11 @@ if (values['linux-assets']) runs.push(suite('T3 · Linux asset rerun', values['l
 // or raw sessions. Case authors can rerun the paired examples without running any suite.
 const engines = ['t3-chromium', 'weave-chromium', 'weave-webkit'];
 const pictures: Record<string, string> = {};
-const data = engines.map((name) => {
-  const dir = join(root, name);
+const hasTick = engines.some((name) => existsSync(join(root, name + '-tick')));
+function collect(name: string, tick: boolean) {
+  const dir = join(root, name + (tick ? '-tick' : ''));
   const result = json(join(dir, 'results.json'));
+  assert.equal(result.scale ?? 1, tick ? tickScale : 1, 'Unexpected zoom. Re-run ' + dir);
   assert.equal(result.corpus, corpus, 'Stale captures. Re-run ' + name);
   assert.equal(result.engine, name.split('-')[1]);
   if (name === 't3-chromium') assert.equal(result.nightly, book.nightly);
@@ -90,12 +93,13 @@ const data = engines.map((name) => {
   function capture(id: string, key: string, state: Observation, width: number) {
     const png = readFileSync(join(dir, key + '.png'));
     assert.equal(png.subarray(1, 4).toString(), 'PNG', key);
-    assert.equal(png.readUInt32BE(16), width + 24, 'Unexpected capture width ' + key);
+    assert(Math.abs(png.readUInt32BE(16) - width - 24) <= (tick ? 1 : 0), 'Unexpected capture width ' + key);
     const values = measures[id].map(({ read }) => read(state));
     assert(!values.includes(undefined), 'Missing observation ' + key);
-    const image = name + '/' + key;
+    const captureKey = tick ? 'tick-' + key : key;
+    const image = name + '/' + captureKey;
     pictures[image] = 'data:image/png;base64,' + png.toString('base64');
-    captures[key] = { image, state, values };
+    captures[captureKey] = { image, state, values };
   }
   for (const layout of layouts) {
     const prefix = layout.name + '-';
@@ -116,6 +120,16 @@ const data = engines.map((name) => {
     });
   }
   return { name, revision: result.revision ?? result.nightly, modified: result.modified ?? false, captures };
+}
+const data = engines.map((name) => {
+  const base = collect(name, false);
+  if (hasTick) {
+    const enlarged = collect(name, true);
+    assert.equal(enlarged.revision, base.revision, 'Both scales must use the same revision of ' + name);
+    assert.equal(enlarged.modified, base.modified, 'Both scales must use the same build of ' + name);
+    Object.assign(base.captures, enlarged.captures);
+  }
+  return base;
 });
 assert.equal(data[1].revision, data[2].revision, 'Use the same Weave revision for both engines');
 assert.equal(data[1].modified, data[2].modified, 'Inconsistent Weave build states');
@@ -137,9 +151,10 @@ const fixtures = examples.map((item) => ({
 // share HEAD, so also bind reviews of modified builds to their recorded observations.
 const candidate = data[1].revision;
 const reviewId = createHash('sha256').update(JSON.stringify([
-  book, corpus, candidate, fixtures, data[1].modified ? data.slice(1) : null,
+  book, corpus, candidate, fixtures, hasTick, data[1].modified ? data.slice(1) : null,
 ])).digest('hex');
-const report = { ...book, corpus, reviewId, data, runs, layouts, fixtures, renders: layouts.length * samples.length * data.length };
+const report = { ...book, corpus, reviewId, data, runs, layouts, fixtures, tickScale: hasTick ? tickScale : null,
+  renders: layouts.length * samples.length * data.length * (hasTick ? 2 : 1) };
 const embed = (name: string, value: unknown) => {
   const template = readFileSync(join(import.meta.dir, name), 'utf8');
   const safe = JSON.stringify(value).replaceAll('<', '\\u003c');

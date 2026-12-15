@@ -195,6 +195,7 @@ const types = Object.fromEntries(states.map((state) => [state, rows.filter((r) =
 const topics = [...new Set(rows.map((r) => r.topic))];
 const pages = ['Overview', 'Compare', 'Cases', 'Agent trials', 'Test runs'];
 const filters = { q: '', state: '', next: '', topic: '', review: '', release: '' };
+let tick = false;
 let page = 0, index = 0, example = 'paths', layout = innerWidth < 760 ? 'narrow' : 'wide', engine = 1, step = -1;
 const storageKey = 'thread-review-' + book.reviewId;
 let saved = { environment: '', entries: {} };
@@ -313,11 +314,11 @@ function comparison() {
   const fixture = fixtures.find((f) => f.id === example);
   const selected = step === -1 ? (example === 'turn' ? 1 : example === 'visual' ? 0 : fixture.stages.length - 1) : step;
   const stage = fixture.stages[selected];
-  const key = layout + '-' + example + stage.suffix;
+  const key = (tick ? 'tick-' : '') + layout + '-' + example + stage.suffix;
   const values = [data[0], data[engine]].map((d) => d.captures[key]);
   const names = ['T3 Code · Chromium', 'Weave · ' + (engine === 1 ? 'Chromium' : 'WebKit')];
   function figure(record, i) {
-    const title = names[i] + ' · ' + fixture.title + ' · ' + stage.label;
+    const title = names[i] + (tick ? ' · +1 zoom' : '') + ' · ' + fixture.title + ' · ' + stage.label;
     const img = el('img');
     img.src = pictures[record.image];
     img.alt = title;
@@ -341,6 +342,8 @@ function comparison() {
     select('Width and theme',layouts.map((l) => [l.name,l.width + ' px · ' + (l.dark ? 'Dark' : 'Light')]),
       layout,(value) => { layout = value; render(); }),
     select('Weave engine',[['1','Chromium'],['2','WebKit']],String(engine),(value) => { engine = Number(value); render(); }));
+  if (book.tickScale) controls.append(select('Zoom', [['0', 'Actual size'], ['1', '+1 tick · ' + (book.tickScale * 100).toFixed(1) + '%']],
+    tick ? '1' : '0', (value) => { tick = value === '1'; render(); }));
   const position = fixtures.indexOf(fixture);
   controls.append(row(button('← Previous', () => compare(fixtures[(position + fixtures.length - 1) % fixtures.length].id)),
     button('Next →', () => compare(fixtures[(position + 1) % fixtures.length].id))));
@@ -356,7 +359,8 @@ function comparison() {
         '. Weave uses its defaults. The complete reply was checked against a fresh mount.';
   const complete = fixture.stages.length === 1 || selected === fixture.stages.length - 1 || fixture.role === 'Timeline';
   main.append(controls,div('between',picker,casesForExample),
-    div(layout === 'wide' ? 'pair' : 'pair narrow',...values.map(figure)),quiet(boundary),
+    div(layout === 'wide' ? 'pair' : 'pair narrow',...values.map(figure)),quiet(boundary + (tick
+      ? ' One tick uses the same display area with a narrower layout and higher pixel density. Measurements use CSS pixels.' : '')),
     complete ? div('column',table,quiet('Shaded cells differ. These measurements check rendered structure and visible labels. Try the linked cases to check behavior.'))
       : quiet('Partial input. Switch to Complete to see the final measurements.'),
     el('details','',el('summary','',fixture.role === 'Timeline' ? 'Scenario and values' : 'Exact Markdown through this step'),

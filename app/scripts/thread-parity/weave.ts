@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import { build } from 'vite';
 import { checkReply, equalReplay, inspectReply } from './inspect.js';
+import { tickLayouts, tickScale } from './zoom';
 import { checkActions } from './actions';
 import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
@@ -24,9 +25,11 @@ const { values } = parseArgs({
     out: { type: 'string' },
     sample: { type: 'string' },
     actions: { type: 'boolean' },
+    tick: { type: 'boolean' },
   },
 });
 const engine = values.browser;
+const scale = values.tick ? tickScale : 1;
 assert(!(values.sample && values.actions), 'Choose --actions or --sample');
 assert(values.out, 'Pass --out <directory>');
 assert(engine === 'chromium' || engine === 'webkit', 'Choose chromium or webkit.');
@@ -36,7 +39,7 @@ const app = resolve(import.meta.dir, '../..');
 const revision = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: app }).stdout.toString().trim();
 const modified = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src', 'index.html', 'package.json',
   'bun.lock', 'vite.config.ts'], { cwd: app }).stdout.length > 0;
-const out = resolve(values.out, 'weave-' + engine + (values.actions ? '-actions' : values.sample ? '-' + values.sample : ''));
+const out = resolve(values.out, 'weave-' + engine + (values.tick ? '-tick' : '') + (values.actions ? '-actions' : values.sample ? '-' + values.sample : ''));
 mkdirSync(out, { recursive: true });
 const dist = mkdtempSync(join(tmpdir(), 'weave-reply-'));
 const results = [];
@@ -60,9 +63,9 @@ try {
   const assets = new Set(new Bun.Glob('assets/**/*').scanSync({ cwd: dist, onlyFiles: true }));
   const browser = await (engine === 'chromium' ? chromium : webkit).launch();
   try {
-    for (const { name, width, dark } of layouts) {
+    for (const { name, width, dark } of values.tick ? tickLayouts : layouts) {
       const context = await browser.newContext({
-        viewport: { width: width + 24, height: 1100 }, colorScheme: dark ? 'dark' : 'light',
+        viewport: { width: width + 24, height: 1100 }, deviceScaleFactor: scale, colorScheme: dark ? 'dark' : 'light',
         hasTouch: values.actions && name === 'narrow',
         reducedMotion: 'reduce', serviceWorkers: 'block',
       });
@@ -87,6 +90,7 @@ try {
       await page.goto(root);
       await page.waitForFunction(() => typeof window.draw === 'function');
       assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
+      assert(Math.abs(await page.evaluate(() => devicePixelRatio) - scale) < 0.001, 'Unexpected page scale');
       if (values.actions) {
         await checkActions(page, out, name === 'narrow');
         await context.close();
@@ -153,7 +157,7 @@ try {
   }
 } finally {
   rmSync(dist, { recursive: true, force: true });
-  await Bun.write(join(out, 'results.json'), JSON.stringify({ revision, modified, corpus, engine, results, timelines, failures }, null, 2));
+  await Bun.write(join(out, 'results.json'), JSON.stringify({ revision, modified, corpus, engine, scale, results, timelines, failures }, null, 2));
 }
 console.log('Weave', engine, values.actions ? 'keyboard and touch actions' : results.length + ' renders and replays', 'in', out);
 assert.deepEqual(failures, []);

@@ -21,6 +21,24 @@ The first command after `OUT` validates the ledger, reference structure, case nu
 
 Each engine builds with the project's Vite config, production content policy, styles and a disposable entry point. Playwright intercepts requests for the fixture and its built assets, fails on other network requests and blocks sockets. There is no pairing, account, clipboard or Host connection. The type and browser checks use the same [Ghostty and browser prerequisites](../../AGENTS.md) as the app where applicable.
 
+### Check reading and reply actions
+
+The normal run also checks heading spacing, lists, quote treatment, table edges,
+prompt whitespace and the work disclosure. To exercise controls, run
+
+```sh
+for engine in chromium webkit; do
+  bun --no-install scripts/thread-parity/weave.ts --browser "$engine" --out "$OUT" --actions
+done
+```
+
+The [actions](actions.ts) use keyboard activation in a wide dark Block and taps
+in a narrow light Block. They check copied content and denied writes with a private
+clipboard, code contrast and wrapping, Markdown preview, an inert diagram and its
+fallback, file destinations, selections and jumps in the folded and replayed
+timeline. Keep the PNGs in the separate `*-actions` directories. The checks use
+browser ranges for text selection. They do not operate OS selection handles.
+
 ## Add the T3 reference
 
 If you have a trusted archive from a previous run with the same corpus and nightly, extract
@@ -51,6 +69,29 @@ bun --no-install scripts/thread-parity/t3.ts --checkout "$T3" --out "$OUT"
 This run used the same CLI from a standalone `playwright-core@1.64.1`. If you isolate `PLAYWRIGHT_BROWSERS_PATH`, use the same value for the install and T3 runs, then restore the Weave version before the Weave commands. `report.ts --checkout` uses `git cat-file` to verify every pinned reference and final line against all three commits. A shallow Weave clone needs the pinned Weave commit too.
 
 The collector creates a random temporary test directory and a new sibling of the upstream timeline suite. It reuses that suite's setup and builders without modifying tracked files. It removes both temporary inputs on exit. Upstream Vitest starts its normal local test transport. Discovery warnings about the test origin's missing environment are expected. Leave installed sessions out of the run. Use one T3 browser command at a time.
+
+### Compare one tick up
+
+After collecting both apps at actual size, run the same inputs again with
+`--tick` in the same output directory. The report then offers a Zoom selector
+for every example, layout, engine and intermediate state. Keep all three
+`*-tick` directories together. Omit all three for a single-scale report.
+
+```sh
+bun --no-install scripts/thread-parity/t3.ts --checkout "$T3" --out "$OUT" --tick
+for engine in chromium webkit; do
+  bun --no-install scripts/thread-parity/weave.ts --browser "$engine" --out "$OUT" --tick
+  bun --no-install scripts/thread-parity/weave.ts --browser "$engine" --out "$OUT" --tick --actions
+done
+```
+
+The [scale](zoom.ts) matches one half-level of Electron zoom, about 109.54%.
+The browser probes divide the viewport including its gutters by this scale
+and increase device pixel density by the same factor. This tests reflow in
+a fixed display area. A rounded viewport can change the PNG width by one pixel.
+T3 uses a temporary sibling configuration with the same upstream settings and
+a scaled Playwright context. For actual Mac menu actions and renderings, use
+the separate native checks below.
 
 ## Include upstream tests and Weave integration evidence
 
@@ -113,7 +154,8 @@ The runner removes the test bundle and its WebKit store. The normal app contains
 Keep the resulting `mac-zoom-*/` folder. For each launch the JSON input lists the
 actions and expected steps. Each JSONL log starts with the actual menu bindings
 and continues with window points, WebKit scale, CSS and backing pixel measurements.
-Compare the `markdown-normal` and `markdown-up` PNGs, then `markdown-settings` and
+Compare the `thread-reference` and `thread-tick` PNGs, then `thread-small` for a
+smaller window. Check `markdown-normal` and `markdown-up`, then `markdown-settings` and
 `markdown-dialog`. The pictures show the webview. The positions of the native
 window buttons come from AppKit and are checked separately.
 
