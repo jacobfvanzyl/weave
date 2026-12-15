@@ -1,0 +1,24 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&event(41, ThreadEvent::Visual\n{\n    visual: weave_host_protocol::visuals::Visual\n    {\n        handle: \"v-X\".to_owned(), revision: 2, title: \"Run times\".to_owned(),\n        text: \"B was slowest at 18 min.\".to_owned(), height: Some(160),\n        sha256:\n        \"c320a4623b38fa06c3398158f568a0622e8f6f2151d696391ba25cdb8b5f1d1e\".to_owned(),\n        bytes: 13,\n    },\n}))"
+---
+{
+  "method": "thread/event",
+  "params": {
+    "threadId": "s-1",
+    "seq": 41,
+    "at": 1760180001234,
+    "event": {
+      "kind": "visual",
+      "visual": {
+        "handle": "v-X",
+        "revision": 2,
+        "title": "Run times",
+        "text": "B was slowest at 18 min.",
+        "height": 160,
+        "sha256": "c320a4623b38fa06c3398158f568a0622e8f6f2151d696391ba25cdb8b5f1d1e",
+        "bytes": 13
+      }
+    }
+  }
+}

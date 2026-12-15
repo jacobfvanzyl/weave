@@ -984,6 +984,10 @@ export type SessionNode =
  */
 export type ThreadEvent =
   | {
+      visual: Visual;
+      kind: "visual";
+    }
+  | {
       notification: SessionNotification;
       kind: "update";
     }
@@ -3285,6 +3289,27 @@ export interface PreviewFileResponse {
    * One chunk, in standard base64. Never included on inspection.
    */
   data?: string | null;
+}
+/**
+ * Fetch exactly one published revision on an attached thread.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReadVisualRequest".
+ */
+export interface ReadVisualRequest {
+  threadId: SessionId;
+  handle: string;
+  revision: number;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReadVisualResponse".
+ */
+export interface ReadVisualResponse {
+  /**
+   * Untrusted. Render only in a Visual sandbox.
+   */
+  html: string;
 }
 /**
  * `threads/list`. Without an agent: the threads the Host has a journal for, across
@@ -7328,6 +7353,28 @@ export interface ThreadEventNotification {
   event: ThreadEvent;
 }
 /**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "Visual".
+ */
+export interface Visual {
+  handle: string;
+  revision: number;
+  title: string;
+  /**
+   * The conclusion, with units, even when the page is unavailable.
+   */
+  text: string;
+  /**
+   * Estimated CSS height. A live document reports its own natural size.
+   */
+  height?: number | null;
+  /**
+   * SHA-256 of the exact UTF-8 HTML in this revision.
+   */
+  sha256: string;
+  bytes: number;
+}
+/**
  * Notification containing a session update from the agent.
  *
  * Used to stream real-time progress and results during prompt processing.
@@ -11353,6 +11400,7 @@ export interface HostRequests {
   "dispatcher/carry": { params: CarryRequest; result: Empty };
   "files/list": { params: ListFilesRequest; result: ListFilesResponse };
   "files/preview": { params: PreviewFileRequest; result: PreviewFileResponse };
+  "visuals/read": { params: ReadVisualRequest; result: ReadVisualResponse };
   "threads/list": { params: ListThreadsRequest; result: ListThreadsResponse };
   "threads/owns": { params: OwnsThreadRequest; result: OwnsThreadResponse };
   "threads/get": { params: GetThreadRequest; result: GetThreadResponse };

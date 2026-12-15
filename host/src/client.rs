@@ -555,6 +555,10 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            answer!(connection, read_visual),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             answer!(connection, get_thread),
             agent_client_protocol::on_receive_request!(),
         )
@@ -1280,6 +1284,7 @@ impl Connection {
                 WATCH_FEATURE.to_owned(),
                 LIST_FILES_FEATURE.to_owned(),
                 PREVIEW_FEATURE.to_owned(),
+                weave_host_protocol::visuals::FEATURE.to_owned(),
                 weave_host_protocol::review::FEATURE.to_owned(),
                 RENAME_FEATURE.to_owned(),
                 SUCCESSORS_FEATURE.to_owned(),
@@ -1662,6 +1667,26 @@ impl Connection {
         })
         .await
         .map_err(|error| Error::internal_error().data(error.to_string()))??;
+        self.attached_thread(&id)?;
+        Ok(response)
+    }
+
+    async fn read_visual(
+        &self,
+        request: weave_host_protocol::visuals::ReadVisualRequest,
+    ) -> Result<weave_host_protocol::visuals::ReadVisualResponse, Error> {
+        let id = request.thread_id.clone();
+        let thread = self.attached_thread(&id)?;
+        let page = thread
+            .finish(|done| Command::ReadVisual { request, done })
+            .await?
+            .ok_or_else(|| {
+                Error::invalid_params().data("No such Visual revision on this thread.")
+            })?;
+        let response = tokio::task::spawn_blocking(move || page.read())
+            .await
+            .map_err(|_| Error::internal_error())?
+            .map_err(|why| Error::internal_error().data(why))?;
         self.attached_thread(&id)?;
         Ok(response)
     }
@@ -2474,12 +2499,15 @@ impl Connection {
         }
         if let Some(dir) = &self.shared.config.journals {
             let path = journal::path_for(dir, &thread_id);
-            for file in [path.with_extension("binding"), path] {
-                if let Err(error) = std::fs::remove_file(file)
-                    && error.kind() != std::io::ErrorKind::NotFound
-                {
-                    return Err(journal_error(&error));
-                }
+            if let Err(error) = std::fs::remove_file(path.with_extension("binding"))
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(journal_error(&error));
+            }
+            if let Err(error) = journal::remove(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(journal_error(&error));
             }
         }
         {
@@ -3902,7 +3930,7 @@ async fn reopen(
 ) -> Result<ThreadHandle, (Error, Option<Instance>)> {
     // Nothing closes the journal while it's taken up (`Daemon::close_unclaimed`).
     let _taking_up = TakingUp::new(shared, &thread_id);
-    let recovered = recoverable(shared, &thread_id);
+    let recovered = journal_to_reopen(shared, &thread_id);
     let binding = shared.registry().binding(&thread_id);
     let agent_sessions = binding
         .as_ref()
@@ -3986,6 +4014,15 @@ async fn reopen(
     let last_message = earlier.and_then(journal::last_message);
     let mut continuation = None;
     let (journal, policy) = match recovered {
+        Some((path, records)) if journal::is_closed(&records) => {
+            // Restoring placement isn't turn recovery. In particular never restart
+            // headless work or inherit the old policy just because it drew a chart.
+            let pause = interrupt(&mut queue, &policy);
+            match Journal::resume_visuals(&path, records, &policy, pause) {
+                Ok(journal) => (Some(journal), policy),
+                Err(error) => return Err((journal_error(&error), Some(instance))),
+            }
+        }
         Some((path, records)) => {
             let policy = records
                 .iter()
@@ -4151,10 +4188,18 @@ fn interrupt(queue: &mut Queue, policy: &PermissionPolicy) -> bool {
     true
 }
 
-fn recoverable(shared: &Shared, thread_id: &ThreadId) -> Option<(PathBuf, Vec<journal::Record>)> {
+fn journal_to_reopen(
+    shared: &Shared,
+    thread_id: &ThreadId,
+) -> Option<(PathBuf, Vec<journal::Record>)> {
     let path = journal::path_for(shared.config.journals.as_ref()?, thread_id);
     let records = journal::read(&path).ok()?;
-    (!records.is_empty() && !journal::is_closed(&records)).then_some((path, records))
+    // An agent's history cannot recover a Host-issued handle or its position.
+    let keep = !journal::is_closed(&records)
+        || records
+            .iter()
+            .any(|r| matches!(r.entry, Entry::Visual { .. }));
+    (!records.is_empty() && keep).then_some((path, records))
 }
 
 /// Where a thread [`open`] starts came from.

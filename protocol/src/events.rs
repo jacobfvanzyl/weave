@@ -51,6 +51,8 @@ pub struct ThreadEventNotification {
     rename_all_fields = "camelCase"
 )]
 pub enum ThreadEvent {
+    /// An agent published or revised a Visual in this thread.
+    Visual { visual: crate::visuals::Visual },
     /// The agent's `session/update`, for this thread or a subagent thread; or a client's
     /// mode or config option change, which reaches the others this way.
     Update {

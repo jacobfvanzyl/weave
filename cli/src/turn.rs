@@ -701,6 +701,11 @@ impl Output {
                 eprintln!("weave: {text}");
                 Ok(())
             }
+            ThreadEvent::Visual { visual } => {
+                self.break_line()?;
+                eprintln!("weave: {} · {}", visual.title, visual.text);
+                Ok(())
+            }
             _ => Ok(()),
         }
     }

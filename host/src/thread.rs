@@ -366,6 +366,14 @@ pub(crate) enum Command {
     Notice {
         text: String,
     },
+    Publish {
+        publication: Box<crate::visuals::Publication>,
+        done: oneshot::Sender<Result<weave_host_protocol::visuals::Visual, String>>,
+    },
+    ReadVisual {
+        request: weave_host_protocol::visuals::ReadVisualRequest,
+        done: oneshot::Sender<Option<crate::visuals::Page>>,
+    },
     /// Give the thread a title of the Host's (`thread/rename`, or the `rename_thread` Host
     /// tool), checked already with [`title`].
     Rename {
@@ -1215,6 +1223,29 @@ impl Actor {
             Command::SummaryChanged => self.update_summary(),
             Command::Notice { text } => {
                 self.record(Entry::Notice { text });
+            }
+            Command::Publish { publication, done } => {
+                if !self.turns.contains_key(&self.root) {
+                    let _ = done.send(Err("Only a running turn can publish a Visual.".into()));
+                    return;
+                }
+                let result = publication
+                    .commit(self.journal.records())
+                    .map(|(visual, page)| {
+                        self.record(Entry::Visual {
+                            visual: visual.clone(),
+                            page,
+                        });
+                        visual
+                    });
+                let _ = done.send(result);
+            }
+            Command::ReadVisual { request, done } => {
+                let _ = done.send(crate::visuals::find(
+                    self.shared.config.journals.as_deref(),
+                    self.journal.records(),
+                    &request,
+                ));
             }
             Command::Rename { title, by, done } => {
                 lock(&self.summary).title = Some(title.clone());

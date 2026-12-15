@@ -61,6 +61,7 @@ pub mod terminals;
 pub mod threads;
 pub mod tools;
 pub mod turns;
+pub mod visuals;
 pub mod worktrees;
 
 use agent_client_protocol::JsonRpcResponse;

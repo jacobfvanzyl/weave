@@ -65,6 +65,7 @@ pub mod terminals;
 mod thread;
 mod tickets;
 mod updates;
+mod visuals;
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;

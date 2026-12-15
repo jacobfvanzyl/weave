@@ -1655,6 +1655,38 @@ fn events() {
         event,
     };
     insta::assert_json_snapshot!(
+        "event_visual",
+        message(&event(
+            41,
+            ThreadEvent::Visual {
+                visual: weave_host_protocol::visuals::Visual {
+                    handle: "v-X".to_owned(),
+                    revision: 2,
+                    title: "Run times".to_owned(),
+                    text: "B was slowest at 18 min.".to_owned(),
+                    height: Some(160),
+                    sha256: "c320a4623b38fa06c3398158f568a0622e8f6f2151d696391ba25cdb8b5f1d1e"
+                        .to_owned(),
+                    bytes: 13,
+                },
+            }
+        ))
+    );
+    insta::assert_json_snapshot!(
+        "read_visual_request",
+        message(&weave_host_protocol::visuals::ReadVisualRequest {
+            thread_id: "s-1".into(),
+            handle: "v-X".to_owned(),
+            revision: 2,
+        })
+    );
+    insta::assert_json_snapshot!(
+        "read_visual_response",
+        round_trip(&weave_host_protocol::visuals::ReadVisualResponse {
+            html: "<b>18 min</b>".to_owned(),
+        })
+    );
+    insta::assert_json_snapshot!(
         "event_turn_started",
         message(&event(
             41,

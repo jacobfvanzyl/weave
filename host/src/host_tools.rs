@@ -111,6 +111,14 @@ pub(crate) async fn call(
     cancelled: impl Future<Output = ()>,
 ) -> Option<ClientToolResult> {
     let mut cancelled = std::pin::pin!(cancelled);
+    if tool == weave_host_protocol::tools::HTML_RENDER {
+        return Some(
+            match crate::visuals::publish(shared, caller, arguments).await {
+                Ok(visual) => ClientToolResult::text(visual),
+                Err(why) => ClientToolResult::error(why),
+            },
+        );
+    }
     let mut arguments = arguments.clone();
     let host = match arguments.remove("host") {
         None => None,

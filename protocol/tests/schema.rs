@@ -42,6 +42,7 @@ use weave_host_protocol::terminals;
 use weave_host_protocol::threads;
 use weave_host_protocol::tools;
 use weave_host_protocol::turns;
+use weave_host_protocol::visuals;
 use weave_host_protocol::websocket;
 use weave_host_protocol::worktrees;
 
@@ -119,6 +120,7 @@ fn schema() -> Value {
         "dispatcher/carry" => dispatcher::CarryRequest,
         "files/list" => files::ListFilesRequest,
         "files/preview" => files::PreviewFileRequest,
+        "visuals/read" => visuals::ReadVisualRequest,
         "threads/list" => threads::ListThreadsRequest,
         "threads/owns" => threads::OwnsThreadRequest,
         "threads/get" => threads::GetThreadRequest,

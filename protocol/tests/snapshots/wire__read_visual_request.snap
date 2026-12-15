@@ -1,0 +1,12 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&weave_host_protocol::visuals::ReadVisualRequest\n{ thread_id: \"s-1\".into(), handle: \"v-X\".to_owned(), revision: 2, })"
+---
+{
+  "method": "visuals/read",
+  "params": {
+    "threadId": "s-1",
+    "handle": "v-X",
+    "revision": 2
+  }
+}

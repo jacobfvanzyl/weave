@@ -449,6 +449,7 @@ struct TestClient {
 /// What a client saw, flattened for assertions.
 #[derive(Default, Debug)]
 struct Seen {
+    visuals: Vec<weave_host_protocol::visuals::Visual>,
     user: String,
     agent: String,
     terminal: String,
@@ -850,6 +851,7 @@ impl Seen {
             }
             ThreadEvent::Closed { reason, by } => self.closed = Some((reason, by)),
             ThreadEvent::Notice { text } => self.notices.push(text),
+            ThreadEvent::Visual { visual } => self.visuals.push(visual),
             ThreadEvent::Renamed { title, by } => self.renamed.push((title, by)),
             ThreadEvent::ContinuedIn { successor, .. } => self.continued_in.push(successor),
             ThreadEvent::Labelled { labels, .. } => self.labelled.push(labels),
@@ -6060,6 +6062,360 @@ impl TestClient {
             .await
             .expect("threads/get")
     }
+}
+
+#[tokio::test]
+async fn the_host_keeps_a_visual_in_its_original_turn_on_recovery_and_after_thread_close() {
+    use weave_host_protocol::visuals::ReadVisualRequest;
+    let world = World::new();
+    let (thread, visual) = {
+        let daemon = world.daemon(true, Duration::from_secs(60));
+        let mut first = world.client(&daemon).await;
+        let thread = first.create(&world).await;
+        let result = first
+            .call_tool(
+                &thread,
+                "html_render",
+                r#"{"title":"Run times","text":"B was slowest at 18 min.","html":"<b>18 min</b>"}"#,
+            )
+            .await;
+        first.prompt(&thread, "later").await;
+        first.until_turn_ends(&mut Seen::default(), None).await;
+        daemon.shutdown().await;
+        (thread, result.visuals[0].clone())
+    };
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    for attempt in ["recover", "reopen"] {
+        let mut next = world.client(&daemon).await;
+        let head = next.attach(&thread).await.state.journal.head;
+        let mut seen = Seen::default();
+        let mut placement = vec![];
+        while head > 0 {
+            if let HostEvent::Event(event) = next.next().await {
+                if matches!(event.event, ThreadEvent::Visual { .. }) {
+                    placement.push(seen.started);
+                }
+                seen.note(event.event);
+                if event.seq >= head {
+                    break;
+                }
+            }
+        }
+        assert_eq!(placement, [1], "{attempt}");
+        assert_eq!(seen.started, 2);
+        assert_eq!(seen.visuals.as_slice(), std::slice::from_ref(&visual));
+        assert!(seen.closed.is_none());
+        let response = next
+            .connection
+            .send(ReadVisualRequest {
+                thread_id: thread.clone(),
+                handle: visual.handle.clone(),
+                revision: 1,
+            })
+            .await
+            .expect("page survives");
+        assert_eq!(response.html, "<b>18 min</b>");
+        next.connection
+            .send(CloseThreadRequest {
+                thread_id: thread.clone(),
+            })
+            .await
+            .expect("close");
+    }
+}
+
+#[tokio::test]
+async fn revising_a_visual_keeps_the_previous_page_and_refuses_a_stale_or_foreign_handle() {
+    use weave_host_protocol::visuals::ReadVisualRequest;
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    let first = client
+        .call_tool(
+            &thread,
+            "html_render",
+            r#"{"title":"Run times","text":"B was slowest at 18 min.","html":"<b>18 min</b>"}"#,
+        )
+        .await;
+    let old = &first.visuals[0];
+    let revision = serde_json::json!({
+        "handle": old.handle, "revision": 1,
+        "title": "Run times", "text":"C is now slowest at 21 min.", "html":"<b>21 min</b>"
+    })
+    .to_string();
+    let next = client.call_tool(&thread, "html_render", &revision).await;
+    let [new] = next.visuals.as_slice() else {
+        panic!("expected a revision: {}", next.agent)
+    };
+    assert_eq!(new.handle, old.handle);
+    assert_eq!(new.revision, 2);
+    assert_ne!(new.sha256, old.sha256);
+    let other = client.create(&world).await;
+    for target in [&other, &thread] {
+        let rejected = client.call_tool(target, "html_render", &revision).await;
+        assert!(rejected.visuals.is_empty());
+        assert!(rejected.agent.contains("failed"), "{}", rejected.agent);
+    }
+    for (revision, html) in [(1, "<b>18 min</b>"), (2, "<b>21 min</b>")] {
+        let page = client
+            .connection
+            .send(ReadVisualRequest {
+                thread_id: thread.clone(),
+                handle: old.handle.clone(),
+                revision,
+            })
+            .await
+            .expect("immutable revision");
+        assert_eq!(page.html, html);
+    }
+}
+
+#[tokio::test]
+async fn a_visual_replays_to_a_second_client_but_only_attached_clients_can_read_it() {
+    use weave_host_protocol::visuals::ReadVisualRequest;
+
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut first = world.client(&daemon).await;
+    let thread = first.create(&world).await;
+    let mut second = world.client(&daemon).await;
+    let turn = first
+        .call_tool(
+            &thread,
+            "html_render",
+            r#"{"title":"Run times","text":"B was slowest at 18 min.","html":"<b>18 min</b>"}"#,
+        )
+        .await;
+    let [visual] = turn.visuals.as_slice() else {
+        panic!("one event: {turn:?}")
+    };
+    let read = ReadVisualRequest {
+        thread_id: thread.clone(),
+        handle: visual.handle.clone(),
+        revision: visual.revision,
+    };
+    second
+        .connection
+        .send(read.clone())
+        .await
+        .expect_err("not attached");
+    second.attach(&thread).await;
+    let mut replay = Seen::default();
+    second.until_turn_ends(&mut replay, None).await;
+    assert_eq!(replay.visuals, turn.visuals);
+    let page = second
+        .connection
+        .send(read.clone())
+        .await
+        .expect("read the revision");
+    assert_eq!(page.html, "<b>18 min</b>");
+    assert_eq!(
+        page,
+        first
+            .connection
+            .send(read.clone())
+            .await
+            .expect("same bytes")
+    );
+    let unrelated = first.create(&world).await;
+    first
+        .connection
+        .send(ReadVisualRequest {
+            thread_id: unrelated,
+            ..read
+        })
+        .await
+        .expect_err("wrong thread");
+}
+
+#[tokio::test]
+async fn a_visual_and_every_stored_copy_go_with_the_thread_journal() {
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let mut ids = vec![];
+    // Two threads can publish the exact same bytes. Removing one can't affect the other.
+    for _ in 0..2 {
+        let thread = client.create(&world).await;
+        let seen = client
+            .call_tool(
+                &thread,
+                "html_render",
+                r#"{"title":"Run times","text":"B was slowest at 18 min.","html":"<b>18 min</b>"}"#,
+            )
+            .await;
+        ids.push((thread, seen.visuals[0].clone()));
+    }
+    let [(one, _), (two, v)] = &ids[..] else {
+        panic!("two threads")
+    };
+    client
+        .connection
+        .send(DeleteThreadRequest {
+            thread_id: one.clone(),
+            agent_id: None,
+        })
+        .await
+        .expect("delete");
+    let stored = |id: &ThreadId| world.journals().join(format!("{id}.visuals"));
+    assert!(
+        !stored(one).exists(),
+        "deleted thread left private data behind"
+    );
+    let kept = client
+        .connection
+        .send(weave_host_protocol::visuals::ReadVisualRequest {
+            thread_id: two.clone(),
+            handle: v.handle.clone(),
+            revision: 1,
+        })
+        .await
+        .expect("the second thread still owns a copy");
+    assert_eq!(kept.html, "<b>18 min</b>");
+    client
+        .connection
+        .send(CloseThreadRequest {
+            thread_id: two.clone(),
+        })
+        .await
+        .expect("close");
+    daemon.shutdown().await;
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(30 * 24 * 60 * 60);
+    std::fs::File::options()
+        .write(true)
+        .open(world.journals().join(format!("{two}.jsonl")))
+        .and_then(|f| f.set_modified(long_ago))
+        .expect("backdate");
+    let _daemon = world.daemon(true, Duration::from_secs(60));
+    assert!(
+        !stored(two).exists(),
+        "expired thread left private data behind"
+    );
+}
+
+#[tokio::test]
+async fn visual_publication_rejects_unapproved_or_invalid_input_without_journaling_a_page() {
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    let original = serde_json::json!({"title":"Test","text":"The result","html":"<b>content</b>"});
+    for (key, bad) in [
+        ("title", " ".into()),
+        ("title", "a".repeat(201)),
+        ("text", String::new()),
+        ("html", "é".repeat(256_001)),
+        ("html", "  ".into()),
+        ("host", "other".into()),
+        ("threadId", thread.to_string()),
+        ("path", "/not/a/visual.html".into()),
+        ("text", "answer\u{1b}[2J".into()),
+    ] {
+        let mut input = original.clone();
+        input[key] = bad.into();
+        let answer = client
+            .call_tool(&thread, "html_render", &input.to_string())
+            .await;
+        assert!(
+            answer.agent.starts_with("html_render failed"),
+            "accepted {key}"
+        );
+        assert!(answer.visuals.is_empty());
+    }
+    let mut input = original;
+    input["html"] = "é".repeat(256_000).into();
+    input["height"] = 9999.into();
+    let page = client
+        .call_tool(&thread, "html_render", &input.to_string())
+        .await;
+    let result = tool_answer(&page.agent, "html_render");
+    assert_eq!(result["height"], 2000);
+    assert_eq!(result["bytes"], 512_000);
+}
+
+#[tokio::test]
+async fn a_visual_can_freeze_approved_local_html_and_images_but_cannot_read_other_files() {
+    use weave_host_protocol::visuals::ReadVisualRequest;
+    let world = World::new();
+    let daemon = world.daemon(true, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let unapproved = client.create(&world).await;
+    let thread = client.create_headless(&world, vec![ToolKind::Read]).await;
+    let path = world.cwd().join("report.html");
+    let image = world.cwd().join("sample.png");
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+    let args = |path: &Path| {
+        serde_json::json!({
+            "title":"Sample","text":"A black pixel","path":path
+        })
+        .to_string()
+    };
+    let html = format!(
+        r#"<!doctype html><html><body><img src="{}" alt="Pixel"></body></html>"#,
+        image.display()
+    );
+    std::fs::write(&path, &html).expect("HTML");
+    std::fs::write(&image, "not an image").expect("renamed file");
+    let refused = client.call_tool(&thread, "html_render", &args(&path)).await;
+    assert!(refused.visuals.is_empty());
+    std::fs::write(
+        &image,
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, png).expect("decode"),
+    )
+    .expect("inline image");
+    let denied = client
+        .call_tool(&unapproved, "html_render", &args(&path))
+        .await;
+    assert!(denied.visuals.is_empty());
+    let outside = tempfile::tempdir().expect("elsewhere");
+    let report = outside.path().join("private.html");
+    std::fs::write(&report, &html).expect("another file");
+    let linked = world.cwd().join("escaped.html");
+    std::os::unix::fs::symlink(&report, &linked).expect("symlink");
+    for bad in [&report, &linked, &image] {
+        let call = client.call_tool(&thread, "html_render", &args(bad)).await;
+        assert!(call.visuals.is_empty(), "read {}", bad.display());
+    }
+    let ok = client.call_tool(&thread, "html_render", &args(&path)).await;
+    let [visual] = ok.visuals.as_slice() else {
+        panic!("expected snapshot: {}", ok.agent)
+    };
+    std::fs::remove_file(&image).expect("image moved");
+    let missing = client.call_tool(&thread, "html_render", &args(&path)).await;
+    assert!(missing.visuals.is_empty());
+    std::fs::write(&path, "changed").expect("replaced");
+    let page = client
+        .connection
+        .send(ReadVisualRequest {
+            thread_id: thread,
+            handle: visual.handle.clone(),
+            revision: 1,
+        })
+        .await
+        .expect("frozen page");
+    assert!(page.html.contains(&format!("data:image/png;base64,{png}")));
+    assert!(!page.html.contains("sample.png"));
+}
+
+#[tokio::test]
+async fn an_agent_publishes_a_visual_and_gets_its_handle_in_text() {
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    let turn = client
+        .call_tool(
+            &thread,
+            "html_render",
+            r#"{"title":"Run times","text":"B was slowest at 18 min.","html":"<b>18 min</b>"}"#,
+        )
+        .await;
+    let answer = tool_answer(&turn.agent, "html_render");
+    assert!(answer["handle"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(answer["revision"], 1);
+    assert_eq!(answer["text"], "B was slowest at 18 min.");
+    assert!(!turn.agent.contains("<b>"));
 }
 
 #[tokio::test]

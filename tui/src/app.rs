@@ -1079,6 +1079,9 @@ impl App {
                 }
             }
             ThreadEvent::Notice { text } => ChatEvent::Notice(text),
+            ThreadEvent::Visual { visual } => {
+                ChatEvent::Notice(format!("{} · {}", visual.title, visual.text))
+            }
             ThreadEvent::Renamed { title, by } => ChatEvent::Renamed {
                 title,
                 by: match by {

@@ -253,6 +253,12 @@ pub(crate) enum Entry {
     Notice {
         text: String,
     },
+    Visual {
+        visual: weave_host_protocol::visuals::Visual,
+        /// A Host running without a state directory keeps bytes only in memory.
+        #[serde(skip)]
+        page: Option<std::sync::Arc<str>>,
+    },
     /// The thread was renamed through the Host: its title from now on.
     Renamed {
         title: String,
@@ -409,6 +415,7 @@ impl Entry {
             | Entry::TurnStarted { .. }
             | Entry::TurnSteered { .. }
             | Entry::TurnEnded { .. }
+            | Entry::Visual { .. }
             | Entry::Renamed { .. }
             | Entry::Queued { .. }
             | Entry::Unqueued { .. }
@@ -535,6 +542,9 @@ impl Entry {
                 by: by.clone(),
             },
             Self::Notice { text } => ThreadEvent::Notice { text: text.clone() },
+            Self::Visual { visual, .. } => ThreadEvent::Visual {
+                visual: visual.clone(),
+            },
             Self::Renamed { title, by } => ThreadEvent::Renamed {
                 title: title.clone(),
                 by: by.clone(),
@@ -646,12 +656,41 @@ impl Journal {
         Ok(journal)
     }
 
+    /// Keep Visuals interleaved with the original transcript across a deliberate
+    /// close. Start a new replay cursor so no client keeps the former close.
+    pub(crate) fn resume_visuals(
+        path: &Path,
+        mut records: Vec<Record>,
+        requested: &PermissionPolicy,
+        pause: bool,
+    ) -> io::Result<Self> {
+        debug_assert!(is_closed(&records));
+        records.pop();
+        let Some(Entry::Header {
+            created_ms, policy, ..
+        }) = records.first_mut().map(|r| &mut r.entry)
+        else {
+            return Err(io::Error::other("missing thread header"));
+        };
+        *created_ms = now_ms().max(created_ms.saturating_add(1));
+        policy.clone_from(requested);
+        let mut journal = Self::new(records, None, None);
+        if pause {
+            journal.append(Entry::QueuePaused {
+                reason: QueuePause::Interrupted,
+            });
+        }
+        journal.path = Some(path.to_owned());
+        journal.file = Some(journal.rewrite()?);
+        Ok(journal)
+    }
+
     /// Remove the journal from disk: its thread has nothing worth keeping.
     pub(crate) fn discard(&mut self) {
         self.file = None;
         self.failed_at = None;
         if let Some(path) = self.path.take()
-            && let Err(error) = std::fs::remove_file(&path)
+            && let Err(error) = remove(&path)
         {
             tracing::warn!(%error, path = %path.display(), "couldn't remove a journal");
         }
@@ -1603,10 +1642,21 @@ pub(crate) fn prune(dir: &Path, age: Duration, kept: &[ThreadId]) {
             tracing::warn!(%error, path=%path.display(), "keeping a journal whose binding could not be saved");
             continue;
         }
-        if let Err(error) = std::fs::remove_file(&path) {
+        if let Err(error) = remove(&path) {
             tracing::warn!(%error, path = %path.display(), "couldn't prune a journal");
         }
     }
+}
+
+/// The journal owns its Visuals. If cleanup fails, keep the journal so
+/// deletion or pruning can be retried and the documents are still accounted for.
+pub(crate) fn remove(path: &Path) -> io::Result<()> {
+    if let Err(error) = std::fs::remove_dir_all(path.with_extension("visuals"))
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        return Err(error);
+    }
+    std::fs::remove_file(path)
 }
 
 pub(crate) fn now_ms() -> u64 {

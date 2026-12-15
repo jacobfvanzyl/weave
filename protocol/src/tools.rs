@@ -48,6 +48,9 @@ pub const CLIPBOARD_WRITE: &str = "clipboard_write";
 /// The Host tool that renames the calling thread, as `thread/rename` does.
 pub const RENAME_THREAD: &str = "rename_thread";
 
+/// Publish a self-contained Visual in the calling thread.
+pub const HTML_RENDER: &str = "html_render";
+
 /// The Host tool that lists the Host's threads, as `threads/list` does.
 pub const LIST_THREADS: &str = "list_threads";
 
@@ -180,6 +183,31 @@ pub fn host_catalog() -> Vec<Tool> {
     };
     vec![
         rename_thread(),
+        Tool {
+            name: HTML_RENDER.to_owned(),
+            title: "Show a Visual".to_owned(),
+            description: "Show a self-contained HTML chart or page inline in this thread. \
+                Use html, or an absolute path to a complete HTML file. File and image paths require \
+                preapproved reads and must be in this checkout. Supply the conclusion and units in text too. \
+                Returns the Visual's handle and revision. \
+                To update it in place, pass that handle and the revision you are editing."
+                .to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "title": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_TITLE},
+                    "text": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_TEXT},
+                    "html": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_HTML_BYTES},
+                    "path": {"type":"string","description":"Absolute .htm or .html file instead of html."},
+                    "handle": {"type":"string","description":"An existing Visual in this thread."},
+                    "height": {"type":"integer","minimum":0,"description":"Initial height in CSS pixels. Clamped to 80–2000."},
+                    "revision": {"type":"integer","minimum":1,"description":"The current revision of that handle."}
+                },
+                "required": ["title", "text"],
+                "oneOf": [{"required":["html"]},{"required":["path"]}],
+                "additionalProperties": false
+            }),
+        },
         Tool {
             name: LIST_HOSTS.to_owned(),
             title: "List the person's other Hosts".to_owned(),

@@ -52,6 +52,8 @@ image = { version = "0.25", default-features = false }
 insta = "1.46.3"
 # Schedules' IANA time zones, from the system's time zone database.
 jiff = "0.2"
+# Stream through Visual markup without treating script or style text as image tags.
+lol_html = "3.0.3"
 nucleo-matcher = "0.3"
 # Paired devices' keys: P-256, the curve the Secure Enclave makes keys on.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }

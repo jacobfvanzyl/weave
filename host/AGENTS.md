@@ -165,6 +165,15 @@ ID across attached clients and the service. Publish additions only for permissio
 elicitations, and remove them on every resolution, including suspension. The summary carries no
 request text or tool input. Never count a watcher as a person.
 
+Visuals (WVE-297) belong to the publishing Thread. `visuals.rs` prepares a page before
+the thread accepts it. Only the thread assigns its place in the journal and checks
+the revision. `visuals/read` checks the client's attachment and resolves that specific
+revision. Page files in the journal's sibling `.visuals` directory live as long as
+the journal. Keep deliberate close and reopen separate from recovery after a stop.
+`visuals/source.rs` reads local inputs only with preapproved reads in the checkout.
+Neither file paths nor the agent's own tool reports grant a client a page.
+
+
 Service tools (WVE-171, ADR 0027) are `service_tools.rs`: the Dispatcher's declared tools are
 kept with it in `devices.json` (`Devices::declare_tools`, `service_tools`), offered in every
 thread set up after (`client::service_tools`, `Mcp::declare`), and a call to one is a
