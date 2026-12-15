@@ -66,8 +66,16 @@ export type TurnOutcome =
 /** Owner-only changes are independent of any turn. */
 export type Change = { kind: "setHome"; sessionId: string } | { kind: "detachHome" } | { kind: "close" };
 /** Separate authenticated directory channel. No Thread has to exist yet. */
-export type DirectoryRequest = { kind: "create"; key: string } | { kind: "list" };
+export type NamedThread = { threadId: string; name: string };
+export type DirectoryRequest =
+  | { kind: "create"; key: string }
+  | { kind: "list" }
+  | { kind: "run"; key: string }
+  | { kind: "createBot"; key: string; name: string; instructions: string }
+  | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "bot"; key: string; bot: NamedThread }
+  | { kind: "bots"; bots: NamedThread[] }
   | { kind: "created"; key: string; threadId: string }
   | { kind: "list"; threadIds: string[] }
   | { kind: "error"; message: string };

@@ -20,6 +20,20 @@ keeps grants, receipts and request limits in private Pi documents. Clients
 can reconstruct committed work and replace their live view on reconnect.
 They give up replay of individual streaming updates.
 
+## A native Bot is one long-lived Thread
+
+ADR 0028 gave a Bot a separate record so it could replace its agent's
+conversation and recover context from a directory on one Host. Pi keeps the
+conversation across restarts. For native Bots (WVE-310), the directory binds
+a name and optional standing instructions to a single Thread ID. Pi receives
+the instructions alongside the tool policy. Authority, permissions and
+approvals follow ordinary Thread rules. A name grants no additional access.
+
+This supersedes ADR 0028 for native Bots. The trade-off is that closing the
+Thread ends the Bot. The directory retains its name for lookup. Creating a
+new Bot takes a new name. Legacy Host Bots and their schedules still use
+ADR 0028 during the migration.
+
 ## Consequences
 
 * Keep one authority per Thread and the remote Block rules of ADR 0044.

@@ -11,7 +11,7 @@ The person's long-lived service on one computer. It makes that computer's resour
 _Avoid_: server, Portal, Host Daemon
 
 **Client**:
-A program connected to the Host on someone's behalf, such as the app, `weave run`, or the TUI.
+A program that connects to Weave on the person's behalf, such as the app or the CLI.
 _Avoid_: frontend, UI, consumer
 
 **Remote client**:
@@ -60,7 +60,7 @@ _Avoid_: session (a Session is something else, and ACP's session is the agent's 
 The one runtime responsible for accepting work, keeping a Thread’s journal and settling pending requests for all attached clients.
 
 **Open thread**:
-A thread the Host holds with its agent running, which clients can attach to and prompt.
+A Thread that can accept new work, including while nobody is attached.
 _Avoid_: live thread, active thread
 
 **Suspended thread**:
@@ -68,7 +68,7 @@ A thread whose Host or agent stopped while it was open. Its Host can take it up 
 _Avoid_: dormant thread, orphaned thread
 
 **Closed thread**:
-A thread the Host no longer holds. It can be opened again from the agent's own history when the agent supports that.
+A Thread whose work has ended. Its history remains available.
 
 **Blank thread**:
 An open thread nobody has prompted yet, so there is nothing in it to come back to.
@@ -96,7 +96,7 @@ A short tag a client puts on a thread, which listings carry and can be filtered 
 _Avoid_: tag, category, folder
 
 **Successor**:
-The thread or turn that carries another's work on: the turn continuing an interrupted turn, or a Bot's new thread. Clients following the one, and reports to it, follow it to its successor.
+The Thread or turn that carries on another's work, such as a turn continuing an interrupted turn.
 _Avoid_: continuation thread, next thread
 
 **Attach**:
@@ -110,7 +110,7 @@ _Avoid_: restart, reload (the TUI's own restart)
 ### Work while the person is away
 
 **Dispatcher**:
-The person's program, apart from their Hosts, that the Hosts connect to and the person's devices and agents reach them through; it keeps triggers and Bots and starts their work on the Hosts as a service. Hosts work on without it.
+The person's service that connects devices to Hosts and Thread authorities and keeps Projects and triggers.
 _Avoid_: scheduler, coordinator, orchestrator, automation engine
 
 **Trigger**:
@@ -130,11 +130,11 @@ An occurrence that starts late, once, for the latest time a schedule missed whil
 _Avoid_: backfill, retry
 
 **Bot**:
-A named assistant the Dispatcher keeps, with an agent, a permission policy, triggers and a home on the Host it names, whose work goes on there in one thread at a time. The person makes one, or asks one of their Bots to make another, which does nothing until the person prompts it.
+A named, long-lived Thread with optional standing instructions. It keeps the same identity, history and queue when the person changes its home or closes a view.
 _Avoid_: resident, persona, dot, always-on agent, profile
 
 **Home**:
-A Bot's own directory on its Host, a git repository of its own whose files are its memory, in which its threads run. Its Host makes it as the Bot is added. It isn't the Host's home directory, though it's usually under it.
+The optional Session a Thread uses for work that needs project files or compute. A Thread can have views in other Sessions.
 _Avoid_: workspace, memory store, Bot directory
 
 **Wake-up**:
@@ -156,7 +156,7 @@ A named piece of the person's work, kept by the Dispatcher, with at most one loc
 _Avoid_: workspace, space, repo
 
 **Session**:
-One directory on one Host, for a repository one of its worktrees, holding tabs of Blocks laid out the same on every device. The person starts one from a client, and its Host keeps it until it ends, which is for good. It holds the local threads and terminals given a Block in it, those they started, and the individual Mac windows the person assigned to its App Blocks. A Project's Sessions are those in its locations. A Bot's Session is listed as the Bot and has one tab at its home with its thread's Block locked to the top left.
+A directory on a Host with tabs of Blocks laid out the same on every device. A Session can be a Thread's home, show a view of it, or both.
 _Avoid_: workspace, space, window
 
 **Tab**:

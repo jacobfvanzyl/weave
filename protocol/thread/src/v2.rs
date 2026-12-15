@@ -250,6 +250,14 @@ pub enum Change {
 /// Separate authenticated directory channel. No Thread has to exist yet.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NamedThread {
+    pub thread_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -257,8 +265,19 @@ pub enum Change {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
-    Create { key: String },
+    Create {
+        key: String,
+    },
     List {},
+    Run {
+        key: String,
+    },
+    CreateBot {
+        key: String,
+        name: String,
+        instructions: String,
+    },
+    Bots {},
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -270,6 +289,8 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Bot { key: String, bot: NamedThread },
+    Bots { bots: Vec<NamedThread> },
     Created { key: String, thread_id: String },
     List { thread_ids: Vec<String> },
     Error { message: String },

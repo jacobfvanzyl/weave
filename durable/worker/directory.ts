@@ -9,8 +9,10 @@ export type NativeEnv = Env & {
 };
 
 export type Parent = { threadId: string; generation: string };
-type Row = { id: string; parent: string; generation: string };
+type Row = { id: string; parent: string; generation: string; instructions: string | null };
 export const directory = (env: NativeEnv) => env.DIRECTORIES.getByName(env.DIRECTORY_ID!);
+
+class ReservationError extends Error {}
 
 // A reservation, including its creator's scope, is the creation receipt.
 // Only the Thread itself keeps a journal. Never recycle a closed ID.
@@ -22,12 +24,21 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
     ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS threads (
       id TEXT PRIMARY KEY, object_id TEXT UNIQUE NOT NULL, parent TEXT NOT NULL,
       generation TEXT NOT NULL, request TEXT NOT NULL, UNIQUE(parent,generation,request))`);
+    // A Bot is an immutable name and instructions on a reserved Thread.
+    // No second identity, queue, timer, or copy of the conversation.
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS named_threads (
+      thread_id TEXT PRIMARY KEY REFERENCES threads(id), name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+      instructions TEXT NOT NULL)`);
   }
 
   lookup(objectId: string) {
     return (
       this.ctx.storage.sql
-        .exec<Row>("SELECT id,parent,generation FROM threads WHERE object_id=?", objectId)
+        .exec<Row>(
+          `SELECT id,parent,generation,instructions FROM threads
+          LEFT JOIN named_threads ON thread_id=id WHERE object_id=?`,
+          objectId,
+        )
         .toArray()[0] ?? null
     );
   }
@@ -45,15 +56,21 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
   }
 
   create(key: string, parent?: Parent) {
-    if (!key.trim() || key.length > 256 || /[\u0000-\u001f]/.test(key)) throw Error("Invalid creation key");
+    return this.#reserve(key, parent?.threadId ?? "", parent?.generation ?? "");
+  }
+
+  #reserve(key: string, parent: string, scope: string) {
+    if (!key.trim() || key.length > 256 || /[\u0000-\u001f]/.test(key))
+      throw new ReservationError("Invalid creation key");
     const sql = this.ctx.storage.sql;
-    const args = [parent?.threadId ?? "", parent?.generation ?? "", key];
+    const args = [parent, scope, key];
     const prior = sql
       .exec("SELECT id FROM threads WHERE parent=? AND generation=? AND request=?", ...args)
       .toArray()[0];
     if (prior) return String(prior.id);
     // Keep the complete inventory inside one bounded response for this placement.
-    if (Number(sql.exec("SELECT COUNT(*) AS n FROM threads").one().n) >= 4096) throw Error("Directory full");
+    if (Number(sql.exec("SELECT COUNT(*) AS n FROM threads").one().n) >= 4096)
+      throw new ReservationError("Directory full");
     const suffix = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15))))
       .replaceAll("+", "-")
       .replaceAll("/", "_");
@@ -67,13 +84,38 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
     return id;
   }
 
+  #bot(key: string, name: string, instructions: string) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(name) || /^wt-/i.test(name))
+      throw new ReservationError(
+        "Use a Bot name of up to 48 letters, digits, underscores or hyphens, starting with a letter. The wt- prefix is reserved.",
+      );
+    if (instructions.length > 2048)
+      throw new ReservationError("Bot instructions are limited to 2048 characters.");
+    return this.ctx.storage.transactionSync(() => {
+      const sql = this.ctx.storage.sql;
+      const threadId = this.#reserve(key, "", "bot");
+      const prior = sql
+        .exec("SELECT name,instructions FROM named_threads WHERE thread_id=?", threadId)
+        .toArray()[0];
+      if (prior) {
+        if (prior.name !== name || prior.instructions !== instructions)
+          throw new ReservationError("Bot creation key conflict.");
+      } else {
+        if (sql.exec("SELECT 1 FROM named_threads WHERE name=?", name).toArray().length)
+          throw new ReservationError("Bot name already reserved.");
+        sql.exec("INSERT INTO named_threads VALUES(?,?,?)", threadId, name, instructions);
+      }
+      return { threadId, name };
+    });
+  }
+
   fetch(request: Request) {
     return upgrade(this.ctx, this.env, request, true);
   }
 
   async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     try {
-      if (typeof message !== "string" || message.length > 4096) throw Error();
+      if (typeof message !== "string" || message.length > 16 * 1024) throw Error();
       const request = JSON.parse(message);
       const state = socket.deserializeAttachment();
       if (state?.nonce) return authenticate(socket, this.env, state, request);
@@ -88,9 +130,42 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
       }
       const input: DirectoryRequest = request;
       if (input.kind === "list" && fields === 1) return send({ kind: "list", threadIds: this.list() });
-      if (input.kind === "create" && fields === 2 && typeof input.key === "string") {
+      if (input.kind === "bots" && fields === 1) {
+        const bots = this.ctx.storage.sql
+          .exec<{ threadId: string; name: string }>(
+            "SELECT thread_id AS threadId,name FROM named_threads ORDER BY name",
+          )
+          .toArray();
+        return send({ kind: "bots", bots });
+      }
+      if (
+        input.kind === "createBot" &&
+        fields === 4 &&
+        typeof input.key === "string" &&
+        typeof input.name === "string" &&
+        typeof input.instructions === "string"
+      ) {
         try {
-          return send({ kind: "created", key: input.key, threadId: this.create(input.key) });
+          const bot = this.#bot(input.key, input.name, input.instructions);
+          return send({ kind: "bot", key: input.key, bot });
+        } catch (error) {
+          return send({
+            kind: "error",
+            message: error instanceof ReservationError ? error.message : "Cannot name Thread",
+          });
+        }
+      }
+      if (
+        (input.kind === "create" || input.kind === "run") &&
+        fields === 2 &&
+        typeof input.key === "string"
+      ) {
+        try {
+          return send({
+            kind: "created",
+            key: input.key,
+            threadId: this.#reserve(input.key, "", input.kind === "run" ? "run" : ""),
+          });
         } catch {
           return send({
             kind: "error",

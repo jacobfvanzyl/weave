@@ -2,6 +2,7 @@ import type { TestContext } from "node:test";
 import type { View, Options, Services, Target, Receipt, Snapshot } from "../native/types.ts";
 import type { Body, Item, Rejection } from "../../protocol/thread/v2.ts";
 import { randomBytes } from "node:crypto";
+import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { configure } from "../native/model.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +22,12 @@ const answer = (requestId: string | null | undefined, allow = true) => {
     answer: { kind: "decision", allow },
   };
 };
-async function open(t: TestContext, services: Options["services"] = fixtures, model = grant()) {
+async function open(
+  t: TestContext,
+  services: Options["services"] = fixtures,
+  model = grant(),
+  instructions?: string,
+) {
   const threadId = "wt-" + randomBytes(16).toString("base64url");
   const frame = (body: unknown) => ({ protocol: "weave.thread.v2", threadId, body });
   const dir = await mkdtemp(join(tmpdir(), "native-"));
@@ -39,6 +45,7 @@ async function open(t: TestContext, services: Options["services"] = fixtures, mo
     current = await local(dir, {
       threadId,
       grant: model,
+      instructions,
       services,
       background: (p) =>
         p.catch((e) => {
@@ -97,6 +104,29 @@ async function open(t: TestContext, services: Options["services"] = fixtures, mo
     submit: (id: string, text: string) => command(id, id, prompt(text)),
   };
 }
+
+test("Pi receives the standing instructions alongside the tool policy after restart", async (t) => {
+  const fake = fauxProvider();
+  const prompts: string[] = [];
+  fake.setResponses(
+    [1, 2].map(() => ({ messages }) => {
+      prompts.push(JSON.stringify(messages.filter((m) => m.role === "system")));
+      return fauxAssistantMessage("ready");
+    }),
+  );
+  const c = await open(t, fixtures, { ...grant(), provider: fake.provider }, "Review build logs.");
+  await c.submit("1", "hello");
+  await c.wait("turnEnded");
+  await c.restart();
+  await c.submit("2", "again");
+  await c.wait("turnEnded", 2);
+  assert.equal(prompts.length, 2);
+  for (const prompt of prompts) {
+    assert.match(prompt, /Use Weave tools/);
+    assert.match(prompt, /Review build logs/);
+  }
+  assert.ok(!JSON.stringify(c.events()).includes("Review build logs"));
+});
 
 test("moves retain the original target through restart and queue drain", async (t) => {
   const c = await open(t);

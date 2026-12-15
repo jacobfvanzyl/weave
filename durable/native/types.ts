@@ -77,6 +77,7 @@ export type Services = {
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];
 export type Atomic = <T>(fn: () => T) => T;
 export type Options = {
+  instructions?: string;
   threadId: string;
   grant: Grant;
   services: (sql: Sql, atomic: Atomic) => Services;

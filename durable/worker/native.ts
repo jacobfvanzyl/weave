@@ -69,6 +69,7 @@ export class NativeThread extends DurableObject<NativeEnv> {
         placement: "worker",
         threadId: this.#env.THREAD_ID,
         grant: grant(),
+        instructions: row?.instructions ?? undefined,
         services: (sql, atomic) => ({
           ...fixtures(sql, atomic),
           children: row && !row.parent ? children(env, row.id) : undefined,

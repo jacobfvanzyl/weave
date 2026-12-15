@@ -32,6 +32,7 @@ export class Thread {
     const { storage, grant, placement, services, sql, alarm, background, broadcast, threadId } = options;
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
     const model = configure(grant, placement);
+    if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = services(sql, options.atomic);
     Object.assign(thread, { threadId, services: tools, alarm, background, broadcast });
     const registry = waitingTools(catalog(tools), async (task, name, args, api, ctx) => {
