@@ -2,6 +2,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Copy01Icon, FileEditIcon, TextWrapIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { OpenFile } from '@/review/file-target';
+import { DiffDisplay, DiffLine, paired, useSplit } from '@/review/diff-display';
 import type { ChangeHit } from '@/review/change-find';
 import { containsLine, useLineSelection } from '@/review/line-selection';
 import type { Lines, Origin } from '@/review/annotation';
@@ -60,6 +61,8 @@ export function EditView({ diff, review, reveal, onShow, hit, origin, quoted }: 
   onShow?(): void;
 }) {
   const target = useRef<HTMLElement>(null);
+  const split = useSplit(target);
+  const { expand } = useContext(DiffDisplay);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [limit, setLimit] = useState(300);
   const [wrap, setWrap] = useState(true);
@@ -71,14 +74,15 @@ export function EditView({ diff, review, reveal, onShow, hit, origin, quoted }: 
     : quoted && (containsLine(quoted, 'before', row.before) || containsLine(quoted, 'after', row.after)));
   const rows = useMemo(() => {
     if (!changes) return [];
-    return withContext(changes.lines, 3, match).flatMap((row) => row.kind === 'gap' && expanded.has(row.from)
+    return withContext(changes.lines, 3, match).flatMap((row) => row.kind === 'gap' && (expand || expanded.has(row.from))
       ? changes.lines.slice(row.from, row.from + row.count)
       : [row]);
-  }, [changes, expanded, match]);
+  }, [changes, expanded, expand, match]);
   const start = match ? Math.max(0, Math.min(rows.length - limit, rows.indexOf(match) - 100)) : 0;
   useEffect(() => {
     if (hit || quoted) target.current?.querySelector('mark,[data-quoted]')?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  }, [hit, quoted]);
+  }, [hit, quoted, split]);
+  const visible = rows.slice(start, start + limit);
   const unchanged = changes && !changes.added && !changes.removed;
 
   useEffect(() => {
@@ -121,33 +125,25 @@ export function EditView({ diff, review, reveal, onShow, hit, origin, quoted }: 
         <>
           <div className={cn('min-h-0 overflow-auto', review ? 'max-h-[55dvh]' : 'max-h-80')} tabIndex={0} aria-label={`Line changes in ${diff.path}`} role='region'>
             <div className={cn('min-w-full font-mono text-xs/relaxed tabular-nums', !wrap && 'w-max')}>
-              {rows.slice(start, start + limit).map((row, index) => row.kind === 'gap' ? (
+              {(split ? paired(visible) : visible).map((row, index) => row.kind === 'gap' ? (
                 <button key={index} type='button' className='flex w-full bg-muted/35 px-3 py-1 text-left font-sans text-muted-foreground hover:bg-muted focus-visible:bg-muted pointer-coarse:py-2'
                   onClick={() => setExpanded((current) => new Set(current).add(row.from))}>
                   Show {row.count} unchanged {row.count === 1 ? 'line' : 'lines'}
                 </button>
-              ) : (
-                <div key={index} data-change={row.kind}
-                  data-quoted={containsLine(selected, 'before', row.before) || containsLine(selected, 'after', row.after) ? '' : undefined}
-                  className={cn('data-quoted:bg-primary/15',
-                  'grid grid-cols-[2.6em_2.6em_1.6em_minmax(0,1fr)] pr-2 @md/edit:grid-cols-[3.5em_3.5em_2em_minmax(0,1fr)]',
-                  row.kind === 'added' && 'bg-success-background', row.kind === 'removed' && 'bg-destructive-background',
-                )}>
-                  {selection.number('before', row.before)}
-                  {selection.number('after', row.after)}
-                  <span className={cn('text-center select-none', row.kind === 'added' ? 'text-success' : row.kind === 'removed' ? 'text-destructive' : '')}>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ''}</span>
-                  <span className={wrap ? 'wrap-anywhere whitespace-pre-wrap' : 'whitespace-pre'}>{row === match && hit
-                    ? <>{row.text.slice(0, hit.start)}<mark className="rounded-sm bg-primary text-primary-foreground">{row.text.slice(hit.start, hit.end)}</mark>{row.text.slice(hit.end)}</>
-                    : row.text}</span>
-                  {row.noNewline && <span className='col-span-full pl-3 text-icon-muted italic'>No newline at end of file</span>}
+              ) : row.kind === 'pair' ? (
+                <div key={index} data-split-row="" className="grid grid-cols-2 divide-x">
+                  <DiffLine side="before" row={row.left} wrap={wrap} hit={row.left === match ? hit : undefined} selected={selected} number={selection.number} />
+                  <DiffLine side="after" row={row.right} wrap={wrap} hit={row.right === match ? hit : undefined} selected={selected} number={selection.number} />
                 </div>
+              ) : (
+                <DiffLine key={index} row={row} wrap={wrap} hit={row === match ? hit : undefined} selected={selected} number={selection.number} />
               ))}
             </div>
           </div>
-          {(limit < rows.length || expanded.size > 0) && (
+          {(limit < rows.length || (!expand && expanded.size > 0)) && (
             <div className='flex shrink-0 flex-wrap gap-1 border-t p-1'>
               {limit < rows.length && <Button variant='ghost' onClick={() => setLimit(limit + 300)}>Show more lines</Button>}
-              {expanded.size > 0 && <Button variant='ghost' onClick={() => setExpanded(new Set())}>Changes only</Button>}
+              {!expand && expanded.size > 0 && <Button variant='ghost' onClick={() => setExpanded(new Set())}>Changes only</Button>}
             </div>
           )}
         </>

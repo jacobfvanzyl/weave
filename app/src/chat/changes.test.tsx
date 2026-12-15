@@ -90,6 +90,31 @@ describe('reported file edits', () => {
     expect(reveal).toHaveBeenCalledWith(edits[0]);
   });
 
+  it('pairs replacements in wide changes and displays whitespace without altering copied text', async () => {
+    const user = userEvent.setup();
+    const edits = reportedEdits(createReviewTranscript('review', 0).entries).slice(0, 1);
+    edits[0].diff = { path: 'code.ts', oldText: 'a\n\told line\nend\n', newText: 'a\n  new line\nextra\nend\n' };
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+    try {
+      render(<ChangesSheet edits={edits} onClose={vi.fn()} onReveal={vi.fn()} />);
+      const view = screen.getByRole('region', { name: 'Line changes in code.ts' });
+      expect(view.querySelectorAll('[data-change]')).toHaveLength(5);
+      await user.click(screen.getByRole('button', { name: 'Diff display' }));
+      await user.click(screen.getByRole('menuitemcheckbox', { name: 'Side by side on wide screens' }));
+      await user.click(screen.getByRole('menuitemcheckbox', { name: 'Show whitespace' }));
+      await user.click(screen.getByRole('menuitemcheckbox', { name: 'Blue and amber' }));
+      await user.keyboard('{Escape}');
+      const pairs = view.querySelectorAll('[data-split-row]');
+      expect(pairs).toHaveLength(4);
+      expect(pairs[1].textContent).toContain('\told line');
+      expect(pairs[1].textContent).toContain('  new line');
+      expect(pairs[1].querySelector('[data-whitespace="⇥"]')).toBeTruthy();
+      expect(pairs[2].querySelector('[data-change="added"]')).toHaveTextContent('extra');
+      expect(pairs[2].querySelector('[data-change="removed"]')).toBeNull();
+      expect(pairs[2].querySelector('[data-change="added"]')).toHaveClass('bg-blue-500/10');
+    } finally { width.mockRestore(); }
+  });
+
   it('steps through repeated matches across loaded changes and distant folded lines, then restores context', async () => {
     const user = userEvent.setup();
     const edits = reportedEdits(createReviewTranscript('review', 0).entries);
