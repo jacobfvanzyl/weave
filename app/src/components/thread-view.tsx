@@ -15,6 +15,7 @@ import { InboxContext, InboxThread } from '@/app/inbox-context';
 import { allSubagents, findSubagent, threadLabel, waitsForAnswer } from '@/chat/acp-transcript';
 import { ChatPane } from '@/chat/chat-pane';
 import { FileViewer } from '@/review/file-viewer';
+import { ThreadAnnotations } from '@/review/thread-annotations';
 import { PhotoDraft } from '@/chat/image-gallery';
 import type { ComposerHandle } from '@/chat/composer';
 import { ActivityIndicator } from '@/components/activity-indicator';
@@ -392,7 +393,12 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
     <InboxThread.Provider value={thread.attached && host?.status === 'connected' ? thread.key : undefined}>
     <PhotoDraft.Provider value={!subagent && thread.canAttachImages ? draftPhoto : undefined}>
     <FileViewer key={thread.key} host={host?.name ?? 'Host'} online={thread.attached && host?.status === 'connected'}
+      onQuote={subagent ? undefined : (citation) => composer.current?.cite(citation)}
       preview={!subagent && host?.canPreview ? actions.previewFile : undefined}>
+    <ThreadAnnotations entries={entries} enabled={!subagent} repo={summary?.git?.repo}
+      read={repo?.online ? repo.read : undefined}
+      preview={thread.attached && host?.status === 'connected' && host.canPreview ? actions.previewFile : undefined}
+      add={(citation) => { setReviewing(false); composer.current?.cite(citation); }}>
     <section aria-label={summary?.title || 'New thread'} data-slot='thread-view' className='relative flex min-h-0 min-w-0 flex-1' {...swipe}>
       <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
         {chrome === 'full'
@@ -549,6 +555,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
         </div>
       </div>
     </section>
+    </ThreadAnnotations>
     </FileViewer>
     </PhotoDraft.Provider>
     </InboxThread.Provider>

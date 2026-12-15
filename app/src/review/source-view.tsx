@@ -1,10 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, ArrowUp01Icon, Search01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FIND_LIMIT, findPattern } from '@/lib/find';
 import { cn } from '@/lib/utils';
+import { FileAnnotation } from './annotation';
+import { containsLine, useLineSelection } from './line-selection';
 
 const PAGE = 600;
 const MATCH_LIMIT = 5000;
@@ -26,6 +28,8 @@ function matches(lines: string[], query: string) {
 /** Source coordinates are one-based. A missing location never silently selects a different line. */
 export function SourceView({ text, location = '' }: { text: string; location?: string }) {
   const lines = useMemo(() => text.split(/\r\n?|\n/), [text]);
+  const annotation = useContext(FileAnnotation);
+  const selection = useLineSelection(annotation?.origin, { path: annotation?.origin.path ?? '', newText: text }, annotation?.add);
   const [, from, col, to] = /^:(\d+)(?::(\d+)|–(\d+))?$/.exec(location) ?? [];
   const first = Number(from || 1);
   const last = Number(to || first);
@@ -101,20 +105,22 @@ export function SourceView({ text, location = '' }: { text: string; location?: s
         <div className="w-max min-w-full">
           {lines.slice(start - 1, start - 1 + PAGE).map((value, i) => {
             const number = start + i;
-            const selected = active || target ? line === number : from && valid && first <= number && number <= last;
+            const selected = selection.range ? containsLine(selection.range, 'file', number)
+              : active || target ? line === number : from && valid && first <= number && number <= last;
             const mark = active?.line === number ? active
               : col && valid && selected && !target ? { start: column - 1, end: column } : undefined;
             return (
               <div data-line={number} key={number} data-selected={selected ? '' : undefined}
                 className={cn('flex pr-4', selected && 'bg-primary/10 ring-inset first:ring-0')}>
-                <span aria-hidden="true" className="sticky left-0 mr-3 shrink-0 border-r bg-muted pr-2 text-right text-muted-foreground select-none"
-                  style={{ width: (String(lines.length).length + 4) + 'ch' }}>{number}</span>
+                <span className="sticky left-0 mr-3 shrink-0 border-r bg-muted"
+                  style={{ width: (String(lines.length).length + 4) + 'ch' }}>{selection.number('file', number, 'block w-full pr-2')}</span>
                 <span className="whitespace-pre">{mark ? <>{value.slice(0, mark.start)}<mark className="rounded-sm bg-primary text-primary-foreground">{value.slice(mark.start, mark.end) || ' '}</mark>{value.slice(mark.end)}</> : value || '\u200b'}</span>
               </div>
             );
           })}
         </div>
       </div>
+      {selection.bar}
       {lines.length > PAGE && <div className="flex items-center justify-center gap-2 border-t py-1">
         <Button size="sm" variant="ghost" disabled={start <= 1} onClick={() => setPage(Math.max(1, start - PAGE))}>Previous</Button>
         <span>{start}–{Math.min(start + PAGE - 1, lines.length)} of {lines.length}</span>

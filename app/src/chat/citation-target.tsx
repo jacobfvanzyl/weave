@@ -1,7 +1,7 @@
 import { openPanel, panelsIn, primaryResponses } from '@/markdown/reply-panel';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useMessageScroller } from '@/components/ui/message-scroller';
-import type { Citation } from './citation';
+import type { MessageCitation as Citation } from './citation';
 import type { TimelineMessage, TimelineRow } from './timeline';
 import { paint, rangeAt, renderedText, revealRange } from './message-range';
 

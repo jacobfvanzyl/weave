@@ -8,6 +8,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { CITATION_LIMIT, type Citation } from './citation';
+import { rangeLabel } from '@/review/annotation';
 
 export function CitationEditor({ citation, editing, change, edit, done, remove, jump }: {
   citation: Citation;
@@ -34,7 +35,8 @@ export function CitationEditor({ citation, editing, change, edit, done, remove, 
             jump(() => setMissing(true));
           }}>
           <HugeiconsIcon aria-hidden icon={QuoteUpIcon} className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-          <span className="truncate" dir="auto">{citation.text}</span>
+          {citation.review && <span className="max-w-[65%] truncate font-mono text-foreground" dir="ltr">{rangeLabel(citation.review)}</span>}
+          <span className="truncate" dir="auto">{citation.text || 'Blank line'}</span>
         </button>
         {editing ? (
           <Button variant="ghost" size="sm" type="button" className="text-primary pointer-coarse:h-10" onClick={done}>Done</Button>

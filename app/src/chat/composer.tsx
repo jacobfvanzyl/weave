@@ -1,5 +1,5 @@
 import { Spinner } from '@/components/ui/spinner';
-import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { QueuedPrompt } from '@/app/app-controller';
 import type { SessionConfigOption } from '@/host/protocol';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -7,7 +7,8 @@ import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, PlayL
 import type { AcpTranscript } from './acp-transcript';
 import type { ChatPaneActions } from './chat-pane';
 import { composerDrafts, discardComposerDraft, submitComposerDraft, watchComposerDraft, writeComposerDraft, type ComposerDraft, type UnsentMessage } from './composer-drafts';
-import { draftPrompt, type Citation } from './citation';
+import { draftPrompt, type Citation, type MessageCitation, type ReviewCitation } from './citation';
+import { Annotations } from '@/review/annotation';
 import { CitationEditor } from './citation-editor';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useBlockCommand } from '@/app/block-commands';
@@ -368,7 +369,7 @@ export function Composer({
   focusRequest?: number;
   discardDraftOnUnmount?: boolean;
   draftKey?: string;
-  onJump(citation: Citation, unavailable: () => void): void;
+  onJump(citation: MessageCitation, unavailable: () => void): void;
 }) {
   const fieldId = useId();
   const moveCaret = useRef<number>(undefined);
@@ -377,6 +378,11 @@ export function Composer({
     () => composerDrafts.get(composerKey) ?? { revision: 0, text: '' },
   );
   const [editing, setEditing] = useState<string>();
+  const review = useContext(Annotations);
+  const [checking, setChecking] = useState(false);
+  const [stale, setStale] = useState<{ draft: ComposerDraft; intent?: 'queue' }>();
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => { request.current?.abort(); }, [composerKey, attached]);
   const attachments = useComposerAttachments(composerKey, draft, canAttachImages, canAttachTextFiles);
   const draftRef = useRef(draft);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -478,9 +484,21 @@ export function Composer({
   const suggestions = useComposerSuggestions(model.availableCommands, focused ? files : undefined, text, edit);
   const hints = [files && '@ paths', model.availableCommands.length > 0 && '/ commands'].filter(Boolean);
   const canQueue = running && canSteer && actions.canChooseQueue === true;
-  const disabled = !attached || attachments.preparing || attachments.blocked || (!text.trim() && !draft.citations?.some(({ comment }) => comment.trim()) && !attachments.ready.length);
-  const submit = async (intent?: 'queue') => {
+  const disabled = checking || !attached || attachments.preparing || attachments.blocked || (!text.trim() && !draft.citations?.some(({ comment }) => comment.trim()) && !attachments.ready.length);
+  const submit = async (intent?: 'queue', keepQuotes = false) => {
     if (disabled || (intent && !canQueue) || draftRef.current !== draft) return;
+    const quotes = draft.citations?.filter((citation): citation is ReviewCitation => !!citation.review);
+    if (!keepQuotes && quotes?.length) {
+      request.current?.abort();
+      const check = new AbortController();
+      request.current = check;
+      setChecking(true);
+      const current = await review?.current(quotes).catch(() => false);
+      if (request.current === check) setChecking(false);
+      if (check.signal.aborted || draftRef.current !== draft) return;
+      if (!current) { setStale({ draft, intent }); return; }
+    }
+    setStale(undefined);
     const prompt = draftPrompt(draft).trim();
     setEditing(undefined);
     const filesToSend = attachments.ready.length ? attachments.ready : undefined;
@@ -517,6 +535,15 @@ export function Composer({
         {!!draft.unsent?.length && <UnsentMessages messages={draft.unsent} occupied={!!text || !!draft.citations?.length || !!attachments.items.length}
           preparing={attachments.preparing} restore={(message) => recover(message, true)} discard={(message) => recover(message, false)} />}
         {suggestions.suggestions}
+        {checking && <p role="status" className="px-3 py-1 text-xs text-muted-foreground">Checking quoted lines…</p>}
+        {stale?.draft === draft && <div role="alert" className="mx-1 rounded-xl border bg-card p-3 text-sm">
+          A quoted source changed or is unavailable. Your original lines are still in this draft.
+          <div className="mt-2 flex flex-wrap justify-end gap-1">
+            <Button variant="outline" size="sm" type="button" onClick={() => setStale(undefined)}>Keep editing</Button>
+            <Button size="sm" type="button" disabled={disabled || (!!stale.intent && !canQueue)}
+              onClick={() => void submit(stale.intent, true)}>{stale.intent ? 'Queue saved quotes' : 'Send saved quotes'}</Button>
+          </div>
+        </div>}
         {attachments.error && (
           <Alert variant="destructive" className="shrink-0">
             <AlertDescription>{attachments.error}</AlertDescription>
@@ -544,7 +571,11 @@ export function Composer({
             <ul aria-label="Citations" className="mx-2.5 mt-2.5 max-h-[min(17rem,30dvh)] space-y-1 overflow-y-auto overscroll-contain">
               {draft.citations.map((citation) => (
                 <CitationEditor key={citation.id} citation={citation} editing={editing === citation.id}
-                  jump={(unavailable) => onJump(citation, unavailable)}
+                  jump={(unavailable) => {
+                    if (!citation.review) onJump(citation, unavailable);
+                    else if (review) review.jump(citation);
+                    else unavailable();
+                  }}
                   edit={() => setEditing(citation.id)}
                   remove={() => {
                     update({ citations: draftRef.current.citations?.filter((item) => item.id !== citation.id) });

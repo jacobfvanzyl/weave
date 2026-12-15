@@ -5,6 +5,7 @@ import type { AppActions, AppController, OpenThread, HostSummary } from '@/app/a
 import type { ReviewResponse, ReviewSource } from '@/host/protocol';
 import { type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { ThreadView, askThread } from './thread-view';
+import { createReviewTranscript } from '@/chat/acp-showcase';
 
 const actions = (): AppActions => ({
   selectThread: vi.fn(),
@@ -56,6 +57,132 @@ const transcript = (...events: AcpTranscriptEvent[]) => events.reduce(reduceAcpE
 
 describe('ThreadView', () => {
   beforeEach(() => localStorage.clear());
+
+  it('quotes a reported edit without querying Git and detects a later tool update under the same id', async () => {
+    const user = userEvent.setup();
+    const thread: OpenThread = { key: 'h/reports', transcript: createReviewTranscript('main', 0), attached: true, canSteer: true, queued: [] };
+    const handlers = actions();
+    handlers.reviewChanges = vi.fn();
+    const view = (value: OpenThread) => <ThreadView controller={controller(value, handlers)} thread={value} />;
+    const { rerender } = render(view(thread));
+    act(() => askThread(thread.key, 'changes'));
+    const sheet = within(await screen.findByRole('dialog', { name: /Thread changes/ }));
+    const edit = within(sheet.getByRole('region', { name: 'Edit to src/recent.ts' }));
+    await user.click(edit.getByRole('button', { name: 'Select after line 7' }));
+    await user.click(edit.getByRole('button', { name: 'Add comment' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Citation comment' }), 'Why here?{Enter}');
+    const updated = createReviewTranscript('main', 0);
+    for (const entry of updated.entries) {
+      if (entry.kind === 'tool') for (const block of entry.content) if (block.type === 'diff') block.newText += '// changed\n';
+    }
+    rerender(view({ ...thread, transcript: updated }));
+    await user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    expect(await screen.findByText(/This is the saved quote/)).toBeVisible();
+    expect(screen.getByRole('dialog')).toHaveTextContent("thread.state !== 'closed'");
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/changed/);
+    expect(handlers.send).not.toHaveBeenCalled();
+    expect(handlers.reviewChanges).not.toHaveBeenCalled();
+  });
+
+  it('jumps back to quoted source lines and never reads replacement bytes on a stale jump', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const text = 'one\r\ntwo\r\nthree\r\nfour';
+    let revision = 'first';
+    const inspect = vi.fn(async (_path: string, read?: { ticket: string }) => ({
+      path: '/work/project/src/a.ts', size: text.length, revision, outside: false,
+      ...(read ? { data: btoa(text) } : { ticket: 'one-use' }),
+    }));
+    handlers.previewFile = inspect;
+    const thread: OpenThread = { key: 'h/quoted-file', attached: true, canSteer: true, queued: [],
+      transcript: transcript({ type: 'session/update', threadId: 'main', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '[a.ts](src/a.ts)' },
+      } }),
+    };
+    render(<ThreadView controller={controller(thread, handlers, { canPreview: true })} thread={thread} />);
+    await user.click(await screen.findByRole('button', { name: 'a.ts' }));
+    await user.click(await screen.findByRole('button', { name: 'Select file line 3' }));
+    await user.click(screen.getByRole('button', { name: 'Select file line 2' }));
+    await user.click(screen.getByRole('button', { name: 'Add comment' }));
+    await user.type(await screen.findByRole('textbox', { name: 'Citation comment' }), 'Check this{Enter}');
+    await user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    const lines = await screen.findByRole('region', { name: 'File contents' });
+    expect([...lines.querySelectorAll<HTMLElement>('[data-selected]')].map((row) => row.dataset.line)).toEqual(['2', '3']);
+    await user.keyboard('{Escape}');
+    revision = 'replaced';
+    await user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/changed/);
+    expect(inspect.mock.calls.filter(([, read]) => !!read)).toHaveLength(2);
+    await user.keyboard('{Escape}');
+    expect(screen.getByText('Check this')).toBeVisible();
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
+  it('keeps both sides of a Git range with the draft, jumps to the quoted revision and checks it before sending', async () => {
+    const user = userEvent.setup();
+    const thread: OpenThread = { key: 'h/annotate', transcript: createTranscript('main'), attached: true, queued: [], canSteer: true };
+    const handlers = actions();
+    const repo = '/work/project';
+    const path = 'sample.diff';
+    let revision = '0123456789abcdef';
+    const review = vi.fn(async (_source: ReviewSource, file?: string): Promise<ReviewResponse> => ({
+      repo, worktree: repo, files: [{ path, kind: 'modified' }], branches: ['main'], commits: [], truncated: false,
+      base: 'a'.repeat(40), head: 'a'.repeat(40),
+      comparison: file ? { path, revision, state: 'ready', before: 'first\nold\nend\n', after: 'first\nnew\nmore\nend\n' } : undefined,
+    }));
+    handlers.reviewChanges = review;
+    const screenFor = () => {
+      const app = controller(thread, handlers, { canReviewGit: true });
+      app.model.threads[0].git = { repo, worktree: repo, branch: 'topic' };
+      return <ThreadView controller={app} thread={thread} />;
+    };
+    const { unmount } = render(screenFor());
+    await user.type(screen.getByRole('textbox', { name: 'Message agent' }), 'Keep my text');
+    const add = async (side: 'before' | 'after', end: number, comment: string) => {
+      act(() => askThread(thread.key, 'changes'));
+      const panel = within(await screen.findByRole('dialog', { name: /Thread changes/ }));
+      await user.click(await panel.findByRole('button', { name: /sample.diff/ }));
+      await user.click(await panel.findByRole('button', { name: 'Select ' + side + ' line 2' }));
+      if (end > 2) await user.click(panel.getByRole('button', { name: 'Select ' + side + ' line ' + end }));
+      await user.click(panel.getByRole('button', { name: 'Add comment' }));
+      const field = await screen.findByRole('textbox', { name: 'Citation comment' });
+      await user.type(field, comment);
+      await user.keyboard('{Enter}');
+    };
+    await add('before', 2, 'Please explain.');
+    await add('after', 3, 'لماذا؟');
+    expect(screen.getByRole('list', { name: 'Citations' })).toHaveTextContent('sample.diff');
+    const calls = review.mock.calls.length;
+    unmount();
+    render(screenFor());
+    expect(screen.getByRole('textbox', { name: 'Message agent' })).toHaveValue('Keep my text');
+    expect(review).toHaveBeenCalledTimes(calls);
+    await user.click(screen.getAllByRole('button', { name: 'Jump to source' })[1]);
+    const quoted = await screen.findByRole('dialog', { name: /Quoted change/ });
+    expect(quoted.querySelectorAll('[data-quoted]')).toHaveLength(2);
+    await user.keyboard('{Escape}');
+    revision = 'changed';
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/changed|unavailable/);
+    expect(handlers.send).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getAllByRole('button', { name: 'Jump to source' })).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Send message' }));
+    await user.click(await screen.findByRole('button', { name: 'Send saved quotes' }));
+    expect(handlers.send).toHaveBeenCalledTimes(1);
+    const prompt = vi.mocked(handlers.send).mock.calls[0][0];
+    expect(prompt).toContain('sample.diff · before L2');
+    expect(prompt).toContain('sample.diff · after L2–3');
+    expect(prompt).toContain('> old\n');
+    expect(prompt).toContain('> new\n> more\n');
+    expect(prompt).toContain('01234567');
+    expect(prompt).toContain('Please explain.');
+    expect(prompt).toContain('لماذا؟');
+    expect(prompt).toMatch(/Keep my text$/);
+    expect(prompt).not.toContain('> first');
+  });
 
   it('reads Git only inside Changes and keeps each file tied to the selected comparison', async () => {
     const user = userEvent.setup();

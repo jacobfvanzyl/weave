@@ -3,6 +3,8 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowTurnBackwardIcon, Copy01Icon, FileEditIcon, TextWrapIcon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { OpenFile } from '@/review/file-target';
 import type { ChangeHit } from '@/review/change-find';
+import { containsLine, useLineSelection } from '@/review/line-selection';
+import type { Lines, Origin } from '@/review/annotation';
 import { platform } from '@/app/platform';
 import { PathLabel } from '@/components/path-label';
 import { Button } from '@/components/ui/button';
@@ -48,19 +50,25 @@ export function OpenCurrentFile({ path }: { path: string }) {
 }
 
 /** The same numbered line view in a tool call and in the thread's Changes sheet. */
-export function EditView({ diff, review, reveal, onShow, hit }: {
+export function EditView({ diff, review, reveal, onShow, hit, origin, quoted }: {
   diff: Diff;
   review?: ReportedEdit;
   reveal?: ReportedEdit;
   hit?: ChangeHit;
+  origin?: Origin;
+  quoted?: Lines;
   onShow?(): void;
 }) {
   const target = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState<Set<number>>(() => new Set());
   const [limit, setLimit] = useState(300);
   const [wrap, setWrap] = useState(true);
+  const selection = useLineSelection(origin, diff);
+  const selected = quoted ?? selection.range;
   const changes = useMemo(() => changesOf(diff), [diff.oldText, diff.newText]);
-  const match = hit && changes?.lines.find((row) => row.before === hit.line.before && row.after === hit.line.after && row.text === hit.line.text);
+  const match = changes?.lines.find((row) => hit
+    ? row.before === hit.line.before && row.after === hit.line.after && row.text === hit.line.text
+    : quoted && (containsLine(quoted, 'before', row.before) || containsLine(quoted, 'after', row.after)));
   const rows = useMemo(() => {
     if (!changes) return [];
     return withContext(changes.lines, 3, match).flatMap((row) => row.kind === 'gap' && expanded.has(row.from)
@@ -69,8 +77,8 @@ export function EditView({ diff, review, reveal, onShow, hit }: {
   }, [changes, expanded, match]);
   const start = match ? Math.max(0, Math.min(rows.length - limit, rows.indexOf(match) - 100)) : 0;
   useEffect(() => {
-    if (hit) target.current?.querySelector('mark')?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
-  }, [hit]);
+    if (hit || quoted) target.current?.querySelector('mark,[data-quoted]')?.scrollIntoView?.({ block: 'center', inline: 'nearest' });
+  }, [hit, quoted]);
   const unchanged = changes && !changes.added && !changes.removed;
 
   useEffect(() => {
@@ -119,12 +127,14 @@ export function EditView({ diff, review, reveal, onShow, hit }: {
                   Show {row.count} unchanged {row.count === 1 ? 'line' : 'lines'}
                 </button>
               ) : (
-                <div key={index} data-change={row.kind} className={cn(
+                <div key={index} data-change={row.kind}
+                  data-quoted={containsLine(selected, 'before', row.before) || containsLine(selected, 'after', row.after) ? '' : undefined}
+                  className={cn('data-quoted:bg-primary/15',
                   'grid grid-cols-[2.6em_2.6em_1.6em_minmax(0,1fr)] pr-2 @md/edit:grid-cols-[3.5em_3.5em_2em_minmax(0,1fr)]',
                   row.kind === 'added' && 'bg-success-background', row.kind === 'removed' && 'bg-destructive-background',
                 )}>
-                  <span aria-hidden className='text-right text-muted-foreground select-none'>{row.before}</span>
-                  <span aria-hidden className='text-right text-muted-foreground select-none'>{row.after}</span>
+                  {selection.number('before', row.before)}
+                  {selection.number('after', row.after)}
                   <span className={cn('text-center select-none', row.kind === 'added' ? 'text-success' : row.kind === 'removed' ? 'text-destructive' : '')}>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ''}</span>
                   <span className={wrap ? 'wrap-anywhere whitespace-pre-wrap' : 'whitespace-pre'}>{row === match && hit
                     ? <>{row.text.slice(0, hit.start)}<mark className="rounded-sm bg-primary text-primary-foreground">{row.text.slice(hit.start, hit.end)}</mark>{row.text.slice(hit.end)}</>
@@ -142,6 +152,7 @@ export function EditView({ diff, review, reveal, onShow, hit }: {
           )}
         </>
       )}
+      {selection.bar}
       {review && (
         <footer className='flex flex-wrap items-center gap-1 border-t bg-card px-2 py-1.5 text-xs'>
           <span className={cn('mr-auto pl-1 text-muted-foreground', review.status === 'failed' && 'text-destructive')}>

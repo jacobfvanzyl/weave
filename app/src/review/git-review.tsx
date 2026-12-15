@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import type { ChangeKind, FileComparison, ReviewResponse, ReviewSource } from '@/host/protocol';
 import { cn } from '@/lib/utils';
 import { useChangeFind, type ChangeHit } from './change-find';
+import type { Origin } from './annotation';
 
 export type Repository = ThreadGit & {
   read?: ThreadActions['reviewChanges'];
@@ -29,11 +30,11 @@ const unavailable = {
 const notice = (error: unknown) => error instanceof Error ? error.message : 'Couldn’t load Git changes.';
 const short = (oid?: string | null) => oid?.slice(0, 8) ?? 'Empty tree';
 
-function Comparison({ file, path, deleted, hit }: { file: FileComparison; path: string; deleted: boolean; hit?: ChangeHit }) {
+function Comparison({ file, path, deleted, hit, origin }: { file: FileComparison; path: string; deleted: boolean; hit?: ChangeHit; origin: Origin }) {
   return (
     <div className="min-w-0 overflow-hidden">
       {file.state === 'ready'
-        ? <EditView diff={{ path: file.path, oldText: file.before, newText: file.after ?? '' }} hit={hit} />
+        ? <EditView diff={{ path: file.path, oldText: file.before, newText: file.after ?? '' }} hit={hit} origin={origin} />
         : <p className="rounded-lg border bg-muted/30 p-3 text-sm">{unavailable[file.state]}</p>}
       <div className="flex flex-wrap items-center justify-end gap-1 pt-1 text-xs">
         <CopyPath path={path} />
@@ -127,6 +128,8 @@ function FileList({ repo, source, list, refresh }: {
           <div className="min-h-0 min-w-0 overflow-y-auto overscroll-contain">
             {error ? <p role="alert" className="p-2 text-sm wrap-anywhere">{error}</p>
               : comparison && selected && comparison.path === path ? <Comparison key={comparison.revision} file={comparison}
+                  origin={{ kind: 'git', repo: list.repo, worktree: list.worktree, source, base: list.base ?? undefined, head: list.head ?? undefined,
+                    path: comparison.path, revision: comparison.revision }}
                   hit={find.active?.id === path ? find.active : undefined}
                   path={repo.worktree.replace(/\/$/, '') + '/' + comparison.path} deleted={selected.kind === 'deleted'} />
               : <p role="status" className="py-4 text-center text-sm text-muted-foreground">

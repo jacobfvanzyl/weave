@@ -70,7 +70,8 @@ export function ChangesSheet({ edits, repo, onClose, onReveal }: {
                   <span className={cn('ml-auto group-aria-expanded:hidden', edit.status === 'failed' && 'text-destructive')}>{statusLabel[edit.status]}</span>
                 </CollapsibleTrigger>
                 <CollapsibleContent>
-                  <EditView diff={edit.diff} review={edit} hit={find.active?.id === edit.id ? find.active : undefined} onShow={() => onReveal(edit)} />
+                  <EditView diff={edit.diff} review={edit} hit={find.active?.id === edit.id ? find.active : undefined}
+                    origin={{ kind: 'reported', editId: edit.id, path: edit.diff.path, repo: repo?.repo }} onShow={() => onReveal(edit)} />
                 </CollapsibleContent>
               </Collapsible>
             </div>

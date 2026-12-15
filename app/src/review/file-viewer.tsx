@@ -8,6 +8,10 @@ import type { FileReference } from '@/markdown/file-reference';
 import { fileSize, readFile, type Preview } from './file-read';
 import { FileContents } from './file-contents';
 import { OpenFile } from './file-target';
+import type { ReviewCitation } from '@/chat/citation';
+import { FileAnnotation } from './annotation';
+
+type Target = FileReference & { revision?: string };
 
 type State =
   | { kind: 'loading'; meta?: PreviewFileResponse; bytes: number }
@@ -15,8 +19,8 @@ type State =
   | { kind: 'loaded'; meta: PreviewFileResponse; bytes: Uint8Array<ArrayBuffer> }
   | { kind: 'error'; message: string };
 
-function FilePanel({ host, file, online, preview }: {
-  host: string; file: FileReference; online: boolean; preview?: Preview;
+function FilePanel({ host, file, online, preview, add }: {
+  host: string; file: Target; online: boolean; preview?: Preview; add?(citation: ReviewCitation): void;
 }) {
   const { copy, result } = useCopy();
   const [state, setState] = useState<State>({ kind: 'loading', bytes: 0 });
@@ -37,6 +41,9 @@ function FilePanel({ host, file, online, preview }: {
       setState({ kind: 'loading', bytes: 0 });
       const meta = attempt.approved ?? await preview(file.path);
       if (signal.aborted) return;
+      if (file.revision && file.revision !== meta.revision) {
+        return setState({ kind: 'error', message: 'This file changed. Your quote still refers to the previous revision.' });
+      }
       if (!meta.ticket || meta.size > HOST_PROTOCOL.files.maxPreviewBytes) return setState({ kind: 'limit', meta });
       if (meta.outside && !attempt.approved) return setState({ kind: 'outside', meta });
       setState({ kind: 'loading', meta, bytes: 0 });
@@ -47,7 +54,7 @@ function FilePanel({ host, file, online, preview }: {
       if (!signal.aborted) setState({ kind: 'error', message: error instanceof Error ? error.message : 'Could not read this file.' });
     });
     return () => abort.abort();
-  }, [attempt, file.path, online, preview]);
+  }, [attempt, file.path, file.revision, online, preview]);
 
   // Revalidate the identity only. A replacement always requires a fresh open,
   // including a fresh choice when its resolved path is outside the workspace.
@@ -108,7 +115,11 @@ function FilePanel({ host, file, online, preview }: {
                     }}>Cancel</Button>
                   </>}
         </div>
-      ) : <FileContents name={state.meta.path.split('/').at(-1) || file.name} bytes={state.bytes} location={file.location} />}
+      ) : <FileAnnotation.Provider value={add && { add, origin: {
+        kind: 'file', path: file.path, canonical: state.meta.path, revision: state.meta.revision,
+      } }}>
+        <FileContents name={state.meta.path.split('/').at(-1) || file.name} bytes={state.bytes} location={file.location} />
+      </FileAnnotation.Provider>}
       <footer className="flex flex-wrap items-center justify-end gap-1 border-t px-2 py-2">
         <span className="mr-auto pl-1 text-muted-foreground" aria-live="polite">{result?.label ?? 'Read only'}</span>
         {online && preview && state.kind === 'loaded' && <Button size="sm" variant="ghost" onClick={retry}>Reload</Button>}
@@ -120,14 +131,14 @@ function FilePanel({ host, file, online, preview }: {
 }
 
 /** One view belongs to one Thread, even with several in the same window. */
-export function FileViewer({ host, online, preview, children }: {
-  host: string; online: boolean; preview?: Preview; children: ReactNode;
+export function FileViewer({ host, online, preview, children, onQuote }: {
+  host: string; online: boolean; preview?: Preview; children: ReactNode; onQuote?(citation: ReviewCitation): void;
 }) {
-  const [file, setFile] = useState<FileReference>();
+  const [file, setFile] = useState<Target>();
   const opener = useRef<HTMLElement | null>(null);
-  const open = useCallback((file: FileReference, trigger?: HTMLElement) => {
+  const open = useCallback((file: FileReference, trigger?: HTMLElement, revision?: string) => {
     opener.current = trigger ?? null;
-    setFile(file);
+    setFile({ ...file, revision });
   }, []);
   return (
     <OpenFile.Provider value={preview || !online ? open : undefined}>
@@ -135,7 +146,8 @@ export function FileViewer({ host, online, preview, children }: {
       <Dialog open={!!file} onOpenChange={(value) => { if (!value) setFile(undefined); }}>
         <DialogContent finalFocus={opener}
           className="flex h-[min(48rem,calc(var(--app-height,100dvh)-2rem))] w-[min(60rem,calc(100%-1rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
-          {file && <FilePanel key={file.destination} host={host} file={file} online={online} preview={preview} />}
+          {file && <FilePanel key={file.destination} host={host} file={file} online={online} preview={preview}
+            add={onQuote && ((citation) => { setFile(undefined); onQuote(citation); })} />}
         </DialogContent>
       </Dialog>
     </OpenFile.Provider>
