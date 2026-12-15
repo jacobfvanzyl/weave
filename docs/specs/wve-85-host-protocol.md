@@ -1632,6 +1632,37 @@ its threads. New worktrees go where worktrunk puts them by default, beside the r
 the same ones. The Host never removes a worktree on its own: pruning a journal leaves its
 worktree alone. These methods are feature `worktrees`; remote clients may use them.
 
+**`worktrees/review`** `{threadId, source, path?}` →
+`{repo, worktree, base?, head?, files, truncated, branches, commits, comparison?}`
+
+Feature `worktrees/review` (WVE-297). The connection must be attached to this Thread.
+The Host uses the recorded repository and worktree and checks the checkout. A request
+cannot choose a directory, fetch a ref, stage a file or run an external diff. None of
+the results are Thread events. Changes the agent reported remain in the journal,
+independent of the worktree's current state.
+
+| Source | Comparison |
+| --- | --- |
+| `{kind: "working"}` | HEAD to disk, including staged, unstaged and non-ignored untracked paths. An unborn branch has no base or head. |
+| `{kind: "branch", name}` | The merge base with this local branch to HEAD. |
+| `{kind: "commit", oid}` | The selected recent commit against its first parent. A root commit has no base. |
+
+Without a path, the reply lists up to 200 local branch names and 40 recent
+`{oid, subject}` entries. The Host accepts only those sources. Each reply gives
+the resolved full commit ids, up to 1,000 changed paths `{path, previousPath?, kind}`
+and whether paths were left out. A path is relative to the worktree and must occur
+in the freshly computed list. The client checks the base, head, repository and path
+against the list it displayed before presenting `comparison`.
+
+The comparison `{path, revision, state, before?, after?}` contains text only when
+`ready`. An absent side means creation or deletion. An empty string means an
+empty file. Each side is bounded at 400,000 bytes. Other states are `tooLarge`,
+`binary`, `conflict` and `unavailable`. The Host never follows a symlink to supply
+a side. The opaque revision binds the displayed pair to the checkout, source,
+commits, change and contents. Clients keep that revision with a quoted range and
+check it before presenting the quote as current. A missing or changed entry
+requires a refresh. As for other local Git reads, the Host times out after 30s.
+
 **`worktrees/list`** `{repo}` →
 `{repo, remote?, defaultBranch?, worktrees: {path, branch?, head?, primary?, changes?, divergence?: {ahead, behind}, upstream?: {name, ahead, behind}, threads: threadId[]}[]}`
 

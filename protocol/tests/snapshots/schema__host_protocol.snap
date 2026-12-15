@@ -184,6 +184,10 @@ expression: schema()
       "params": "ListWorktreesRequest",
       "result": "ListWorktreesResponse"
     },
+    "worktrees/review": {
+      "params": "ReviewRequest",
+      "result": "ReviewResponse"
+    },
     "worktrees/bases": {
       "params": "ListWorktreeBasesRequest",
       "result": "ListWorktreeBasesResponse"
@@ -745,6 +749,7 @@ expression: schema()
       "previewFile": "files/preview",
       "rename": "thread/rename",
       "worktrees": "worktrees",
+      "worktreeReview": "worktrees/review",
       "worktreeBases": "worktree_bases",
       "reposInit": "repos_init",
       "reposClone": "repos_clone",
@@ -7866,6 +7871,234 @@ expression: schema()
         "behind"
       ],
       "description": "Commits one side has that the other doesn't."
+    },
+    "ReviewRequest": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "source": {
+          "$ref": "#/$defs/ReviewSource"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "A repository-relative name from the change list. Omit it to list only."
+        }
+      },
+      "required": [
+        "threadId",
+        "source"
+      ]
+    },
+    "ReviewSource": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "working"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "description": "HEAD to disk, including staged and untracked files."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "branch"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "description": "Merge base of the named local branch and HEAD to HEAD."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "oid": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "commit"
+            }
+          },
+          "required": [
+            "kind",
+            "oid"
+          ],
+          "description": "First parent to this commit from the repository's recent history."
+        }
+      ]
+    },
+    "ReviewResponse": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        },
+        "base": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Full commit ids. No base for a root commit, no head in an unborn branch."
+        },
+        "head": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ChangedFile"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "branches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Available sources for the picker. Only supplied when listing changes."
+        },
+        "commits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ReviewCommit"
+          }
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FileComparison"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "repo",
+        "worktree",
+        "files",
+        "truncated",
+        "branches",
+        "commits"
+      ]
+    },
+    "ChangedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "previousPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/$defs/ChangeKind"
+        }
+      },
+      "required": [
+        "path",
+        "kind"
+      ]
+    },
+    "ChangeKind": {
+      "type": "string",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed",
+        "untracked",
+        "conflict",
+        "typeChanged"
+      ]
+    },
+    "ReviewCommit": {
+      "type": "object",
+      "properties": {
+        "oid": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "oid",
+        "subject"
+      ]
+    },
+    "FileComparison": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "string",
+          "description": "Binds this particular pair of sides to its repository and comparison."
+        },
+        "state": {
+          "$ref": "#/$defs/ComparisonState"
+        },
+        "before": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Missing sides are distinct from empty files. Only ready pairs have text."
+        },
+        "after": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "revision",
+        "state"
+      ]
+    },
+    "ComparisonState": {
+      "type": "string",
+      "enum": [
+        "ready",
+        "binary",
+        "tooLarge",
+        "unavailable",
+        "conflict"
+      ]
     },
     "ListWorktreeBasesRequest": {
       "type": "object",

@@ -1034,6 +1034,8 @@ export class HostStore {
     return {
       previewFile: (path, read) => this.#threadRead(pick, HOST_PROTOCOL.features.previewFile,
         (connection, threadId) => connection.request('files/preview', { threadId, path, ...(read && { read }) })),
+      reviewChanges: (source, path) => this.#threadRead(pick, HOST_PROTOCOL.features.worktreeReview,
+        (connection, threadId) => connection.request('worktrees/review', { threadId, source, ...(path !== undefined && { path }) })),
       canChooseQueue: true,
       send: (text, attachments, intent) => this.#send(text, attachments, pick(), intent),
       removeQueued: (id) => {
@@ -3050,6 +3052,7 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.watchPending) ? { reportsRequests: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.previewFile) ? { canPreview: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.worktreeReview) ? { canReviewGit: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.threadRuntimeV1)
           && this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.threadRuntimeV1)

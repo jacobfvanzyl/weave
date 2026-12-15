@@ -51,7 +51,7 @@ fn unavailable(error: std::io::Error) -> Error {
     refused(format!("Could not open the file on this Host: {error}"))
 }
 
-fn identity(path: &Path, meta: &Metadata) -> String {
+pub(crate) fn identity(path: &Path, meta: &Metadata) -> String {
     let mut hash = Sha256::new();
     hash.update(path.as_os_str().as_encoded_bytes());
     hash.update(meta.dev().to_be_bytes());

@@ -4096,6 +4096,210 @@ fn path_text(path: &Path) -> &str {
 }
 
 #[tokio::test]
+async fn git_review_uses_the_attached_threads_workspace_and_reads_each_revision_on_demand() {
+    use weave_host_protocol::review::ChangeKind;
+    use weave_host_protocol::review::ComparisonState;
+    use weave_host_protocol::review::ReviewRequest;
+    use weave_host_protocol::review::ReviewSource;
+
+    let world = World::new();
+    let repo = world.repository();
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["checkout", "-qb", "my-work"]);
+    git(&repo, &["mv", "README.md", "note with spaces.md"]);
+    git(&repo, &["commit", "-qm", "rename"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::create_dir(repo.join("sub")).expect("subdir");
+    std::fs::write(repo.join("sub/a.txt"), "new\n").expect("untracked");
+    std::fs::write(repo.join("note with spaces.md"), "index\n").expect("index");
+    git(&repo, &["add", "."]);
+    std::fs::write(repo.join("note with spaces.md"), "working\n").expect("dirty");
+    std::fs::write(repo.join("blob"), b"\0binary").expect("binary");
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut owner = world.client(&daemon).await;
+    let thread = owner.thread_in(&world, &repo.join("sub")).await.thread_id;
+    let request = |source, path: Option<&str>| ReviewRequest {
+        thread_id: thread.clone(),
+        source,
+        path: path.map(str::to_owned),
+    };
+    let working = |path| request(ReviewSource::Working, path);
+    let stranger = world.client(&daemon).await;
+    assert!(stranger.connection.send(working(None)).await.is_err());
+    let review = owner.connection.send(working(None)).await.expect("changes");
+    assert_eq!(review.worktree, repo);
+    assert_eq!(review.repo, repo);
+    assert_eq!(review.head.as_deref(), Some(head.as_str()));
+    assert_eq!(review.base, review.head);
+    assert_eq!(review.files.len(), 3);
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|file| file.path == "blob" && file.kind == ChangeKind::Untracked)
+    );
+    assert!(
+        review
+            .files
+            .iter()
+            .any(|file| file.path == "sub/a.txt" && file.kind == ChangeKind::Added)
+    );
+    assert!(review.branches.contains(&"main".to_string()));
+    assert_eq!(review.commits[0].oid, head);
+    assert!(review.comparison.is_none());
+    let name = "note with spaces.md";
+    let detail = owner
+        .connection
+        .send(working(Some(name)))
+        .await
+        .expect("file")
+        .comparison
+        .expect("detail");
+    assert_eq!(detail.state, ComparisonState::Ready);
+    assert_eq!(detail.before.as_deref(), Some("weave\n"));
+    assert_eq!(detail.after.as_deref(), Some("working\n"));
+    std::fs::write(repo.join(name), "changed").expect("edit");
+    let again = owner
+        .connection
+        .send(working(Some(name)))
+        .await
+        .expect("file")
+        .comparison
+        .expect("detail");
+    assert_ne!(detail.revision, again.revision);
+    assert_eq!(again.after.as_deref(), Some("changed"));
+    let binary = owner
+        .connection
+        .send(working(Some("blob")))
+        .await
+        .expect("binary")
+        .comparison
+        .expect("detail");
+    assert_eq!(binary.state, ComparisonState::Binary);
+    assert!(binary.after.is_none());
+    let branch = ReviewSource::Branch {
+        name: "main".into(),
+    };
+    let diff = owner
+        .connection
+        .send(request(branch, Some(name)))
+        .await
+        .expect("branch");
+    assert_eq!(diff.base.as_deref(), Some(base.as_str()));
+    assert_eq!(diff.files.len(), 1);
+    assert_eq!(diff.files[0].kind, ChangeKind::Renamed);
+    assert_eq!(diff.files[0].previous_path.as_deref(), Some("README.md"));
+    assert_eq!(
+        diff.comparison.expect("rename").after.as_deref(),
+        Some("weave\n")
+    );
+    let root = ReviewSource::Commit { oid: base.clone() };
+    let root_diff = owner
+        .connection
+        .send(request(root, Some("README.md")))
+        .await
+        .expect("root commit");
+    assert_eq!(root_diff.head, Some(base));
+    assert_eq!(root_diff.base, None);
+    let contents = root_diff.comparison.expect("added");
+    assert!(contents.before.is_none());
+    assert_eq!(contents.after.as_deref(), Some("weave\n"));
+    for path in [
+        "../secret",
+        "/etc/hosts",
+        "sub/../blob",
+        ".git/config",
+        ":(glob)*",
+    ] {
+        assert!(
+            owner.connection.send(working(Some(path))).await.is_err(),
+            "{path}"
+        );
+    }
+    for source in [
+        ReviewSource::Branch {
+            name: "main~".into(),
+        },
+        ReviewSource::Commit {
+            oid: "--all".into(),
+        },
+    ] {
+        assert!(owner.connection.send(request(source, None)).await.is_err());
+    }
+    assert_eq!(git(&repo, &["show", ":note with spaces.md"]), "index");
+}
+
+#[tokio::test]
+async fn git_review_distinguishes_an_empty_tree_an_empty_file_and_unsupported_sides() {
+    use weave_host_protocol::review::ChangeKind;
+    use weave_host_protocol::review::ComparisonState;
+    use weave_host_protocol::review::MAX_SIDE_BYTES;
+    use weave_host_protocol::review::ReviewRequest;
+    use weave_host_protocol::review::ReviewSource;
+
+    let world = World::new();
+    let repo = world.cwd();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut owner = world.client(&daemon).await;
+    let thread = owner.thread_in(&world, &repo).await.thread_id;
+    let request = |path: &str| ReviewRequest {
+        thread_id: thread.clone(),
+        source: ReviewSource::Working,
+        path: Some(path.into()),
+    };
+    let name = "a\ncolon: and [brackets]";
+    std::fs::write(repo.join(name), "").expect("empty");
+    git(&repo, &["add", name]);
+    let fresh = owner
+        .connection
+        .send(request(name))
+        .await
+        .expect("unborn repository");
+    assert!(fresh.base.is_none() && fresh.head.is_none());
+    let contents = fresh.comparison.expect("file");
+    assert_eq!(contents.before, None);
+    assert_eq!(contents.after.as_deref(), Some(""));
+    git(&repo, &["commit", "-qm", "first"]);
+    std::fs::remove_file(repo.join(name)).expect("removed");
+    let deletion = owner
+        .connection
+        .send(request(name))
+        .await
+        .expect("deletion");
+    assert!(
+        deletion
+            .files
+            .iter()
+            .any(|file| file.path == name && file.kind == ChangeKind::Deleted)
+    );
+    let deleted = deletion.comparison.expect("detail");
+    assert_eq!(deleted.before.as_deref(), Some(""));
+    assert_eq!(deleted.after, None);
+    std::fs::write(repo.join("large"), vec![b'a'; MAX_SIDE_BYTES + 1]).expect("large file");
+    let outside = tempfile::tempdir().expect("outside");
+    let other = outside.path().join("private");
+    std::fs::write(&other, "never in review").expect("outside file");
+    std::os::unix::fs::symlink(&other, repo.join("alias")).expect("symlink");
+    std::os::unix::fs::symlink(repo.join("missing"), repo.join("broken")).expect("broken link");
+    for (path, state) in [
+        ("alias", ComparisonState::Unavailable),
+        ("broken", ComparisonState::Unavailable),
+        ("large", ComparisonState::TooLarge),
+    ] {
+        let detail = owner
+            .connection
+            .send(request(path))
+            .await
+            .expect("status")
+            .comparison
+            .expect("file");
+        assert_eq!(detail.state, state);
+        assert!(detail.before.is_none() && detail.after.is_none());
+    }
+}
+
+#[tokio::test]
 async fn a_thread_in_a_worktree_says_its_repository_and_branch_and_lists_by_repository() {
     let world = World::new();
     let repo = world.repository();

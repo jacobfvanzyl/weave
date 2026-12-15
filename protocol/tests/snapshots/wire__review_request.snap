@@ -1,0 +1,15 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&ReviewRequest\n{\n    thread_id: \"wt-1\".into(), source: ReviewSource::Branch\n    { name: \"main\".into() }, path: Some(\"src/main.rs\".into()),\n})"
+---
+{
+  "method": "worktrees/review",
+  "params": {
+    "threadId": "wt-1",
+    "source": {
+      "kind": "branch",
+      "name": "main"
+    },
+    "path": "src/main.rs"
+  }
+}

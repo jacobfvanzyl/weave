@@ -76,6 +76,10 @@ so symlinks stay as named. It's the first of the `files/*` family, which `files/
 `files/read` are to join. `files/preview` (`files/preview.rs`) binds short-lived, single-use
 reads to the attached Thread, connection and inspected object. No bytes on inspection,
 and each read outside the workspace needs explicit consent for that file.
+`worktrees/review` (`git/review.rs`) reads a comparison in the attached Thread's checkout.
+Its branch and commit lists are local. Read a pair only for a changed path in that
+comparison, bounded and without following worktree links. Keep it separate from
+the edits the agent reported in the journal.
 The Host is git-aware (ADR 0019, `git.rs`, through the `git` command
 with the agents' environment, `GIT_OPTIONAL_LOCKS=0` and no prompts): a thread's `GitLocation`
 (repository by primary worktree, worktree, branch, remote without credentials) is read alongside

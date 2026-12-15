@@ -6,7 +6,7 @@
 // its socket after a restart without it. Against a real dev Dispatcher and two dev Hosts that
 // joined it (`testing/dev-dispatcher.ts`); skipped unless the debug `weave` and fake agent are
 // built.
-import { realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sessionKey } from '@/app/app-controller';
 import { place, remoteThreadBlock } from '@/session/blocks';
@@ -137,6 +137,39 @@ describe.skipIf(!devHostAvailable())("this computer's own Host, over its socket"
     }
     store.actions.showThreads?.([], undefined);
     await expect(previews[0](name)).rejects.toThrow(/thread|attach/i);
+    for (const key of keys) await store.actions.closeThread(key);
+  }, 60_000);
+
+  it('reviews equal paths against separate Git histories over the local socket and Dispatcher', async () => {
+    const keys: string[] = [];
+    const name = 'read me';
+    for (const [hostId, root, label] of [[macId, mac.cwd, 'local'], [homelabId, homelab.cwd, 'carried']] as const) {
+      const cwd = join(root, 'reviews');
+      mkdirSync(cwd);
+      const git = (...args: string[]) => {
+        expect(Bun.spawnSync(['git', '-C', cwd, ...args], { env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).exitCode).toBe(0);
+      };
+      git('init', '-q', '-b', 'main');
+      writeFileSync(join(cwd, name), label);
+      git('add', name);
+      git('-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'Initial');
+      writeFileSync(join(cwd, name), label + ' changed');
+      const created = await store.actions.createThread({ hostId, cwd, agentId: 'fake' });
+      if (!created) throw new Error('no thread');
+      keys.push(created.key);
+    }
+    store.actions.showThreads?.(keys, keys[1]);
+    await waitFor(() => keys.every((key) => model().open?.[key]?.attached), 'both reviews');
+    const readers = keys.map((key) => store.actions.forThread!(key).reviewChanges!);
+    expect(host(macId)?.canReviewGit).toBe(true);
+    expect(host(homelabId)?.canReviewGit).toBe(true);
+    const [local, carried] = await Promise.all(readers.map((review) => review({ kind: 'working' }, name)));
+    expect(local.comparison).toMatchObject({ before: 'local', after: 'local changed' });
+    expect(carried.comparison).toMatchObject({ before: 'carried', after: 'carried changed' });
+    expect(local.comparison?.revision).not.toEqual(carried.comparison?.revision);
+    await expect(readers[0]({ kind: 'commit', oid: carried.head! })).rejects.toThrow();
+    store.actions.showThreads?.([], undefined);
+    await expect(readers[1]({ kind: 'working' })).rejects.toThrow(/thread|attach/i);
     for (const key of keys) await store.actions.closeThread(key);
   }, 60_000);
 

@@ -380,6 +380,7 @@ async fn the_dispatcher_may_only_start_and_follow_threads() {
         "worktrees/bases",
         "worktrees/create",
         "worktrees/list",
+        "worktrees/review",
         "worktrees/release",
         "worktrees/remove",
     ]

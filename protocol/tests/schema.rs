@@ -35,6 +35,7 @@ use weave_host_protocol::operations;
 use weave_host_protocol::pending;
 use weave_host_protocol::policy;
 use weave_host_protocol::queue;
+use weave_host_protocol::review;
 use weave_host_protocol::screens;
 use weave_host_protocol::sessions;
 use weave_host_protocol::terminals;
@@ -144,6 +145,7 @@ fn schema() -> Value {
         "service/watchPending" => pending::WatchPendingRequest,
         "pending/answer" => pending::AnswerPendingRequest,
         "worktrees/list" => worktrees::ListWorktreesRequest,
+        "worktrees/review" => review::ReviewRequest,
         "worktrees/bases" => worktrees::ListWorktreeBasesRequest,
         "worktrees/create" => worktrees::CreateWorktreeRequest,
         "worktrees/remove" => worktrees::RemoveWorktreeRequest,
@@ -422,6 +424,7 @@ fn schema() -> Value {
                 "previewFile": files::PREVIEW_FEATURE,
                 "rename": threads::RENAME_FEATURE,
                 "worktrees": worktrees::FEATURE,
+                "worktreeReview": review::FEATURE,
                 "worktreeBases": worktrees::WORKTREE_BASES_FEATURE,
                 "reposInit": worktrees::REPOS_INIT_FEATURE,
                 "reposClone": worktrees::REPOS_CLONE_FEATURE,

@@ -17,6 +17,7 @@ use weave_host_protocol::files::MAX_ENTRIES;
 mod preview;
 
 pub(crate) use preview::Previews;
+pub(crate) use preview::identity as file_identity;
 
 /// List the directory `request` names, or `home` when it names none.
 pub(crate) fn list(request: &ListFilesRequest, home: &Path) -> Result<ListFilesResponse, Error> {

@@ -833,6 +833,32 @@ export type RequestPermissionOutcome =
       outcome: "selected";
     });
 /**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReviewSource".
+ */
+export type ReviewSource =
+  | {
+      kind: "working";
+    }
+  | {
+      name: string;
+      kind: "branch";
+    }
+  | {
+      oid: string;
+      kind: "commit";
+    };
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ChangeKind".
+ */
+export type ChangeKind = "added" | "modified" | "deleted" | "renamed" | "untracked" | "conflict" | "typeChanged";
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ComparisonState".
+ */
+export type ComparisonState = "ready" | "binary" | "tooLarge" | "unavailable" | "conflict";
+/**
  * What became of the files [`InitRepositoryRequest`] named.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -6014,6 +6040,73 @@ export interface Upstream {
   behind: number;
 }
 /**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReviewRequest".
+ */
+export interface ReviewRequest {
+  threadId: SessionId;
+  source: ReviewSource;
+  /**
+   * A repository-relative name from the change list. Omit it to list only.
+   */
+  path?: string | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReviewResponse".
+ */
+export interface ReviewResponse {
+  repo: string;
+  worktree: string;
+  /**
+   * Full commit ids. No base for a root commit, no head in an unborn branch.
+   */
+  base?: string | null;
+  head?: string | null;
+  files: ChangedFile[];
+  truncated: boolean;
+  /**
+   * Available sources for the picker. Only supplied when listing changes.
+   */
+  branches: string[];
+  commits: ReviewCommit[];
+  comparison?: FileComparison | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ChangedFile".
+ */
+export interface ChangedFile {
+  path: string;
+  previousPath?: string | null;
+  kind: ChangeKind;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ReviewCommit".
+ */
+export interface ReviewCommit {
+  oid: string;
+  subject: string;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "FileComparison".
+ */
+export interface FileComparison {
+  path: string;
+  /**
+   * Binds this particular pair of sides to its repository and comparison.
+   */
+  revision: string;
+  state: ComparisonState;
+  /**
+   * Missing sides are distinct from empty files. Only ready pairs have text.
+   */
+  before?: string | null;
+  after?: string | null;
+}
+/**
  * `worktrees/bases`: local and remote-tracking branches, without contacting a remote.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -11178,6 +11271,7 @@ export const HOST_PROTOCOL = {
     "previewFile": "files/preview",
     "rename": "thread/rename",
     "worktrees": "worktrees",
+    "worktreeReview": "worktrees/review",
     "worktreeBases": "worktree_bases",
     "reposInit": "repos_init",
     "reposClone": "repos_clone",
@@ -11285,6 +11379,7 @@ export interface HostRequests {
   "service/watchPending": { params: WatchPendingRequest; result: WatchPendingResponse };
   "pending/answer": { params: AnswerPendingRequest; result: Empty };
   "worktrees/list": { params: ListWorktreesRequest; result: ListWorktreesResponse };
+  "worktrees/review": { params: ReviewRequest; result: ReviewResponse };
   "worktrees/bases": { params: ListWorktreeBasesRequest; result: ListWorktreeBasesResponse };
   "worktrees/create": { params: CreateWorktreeRequest; result: CreateWorktreeResponse };
   "worktrees/remove": { params: RemoveWorktreeRequest; result: RemoveWorktreeResponse };

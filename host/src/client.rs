@@ -563,6 +563,10 @@ async fn handlers(
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
+            answer!(connection, review_worktree),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
             answer!(connection, list_worktree_bases),
             agent_client_protocol::on_receive_request!(),
         )
@@ -1276,6 +1280,7 @@ impl Connection {
                 WATCH_FEATURE.to_owned(),
                 LIST_FILES_FEATURE.to_owned(),
                 PREVIEW_FEATURE.to_owned(),
+                weave_host_protocol::review::FEATURE.to_owned(),
                 RENAME_FEATURE.to_owned(),
                 SUCCESSORS_FEATURE.to_owned(),
                 LABELS_FEATURE.to_owned(),
@@ -1672,6 +1677,21 @@ impl Connection {
     async fn get_thread(&self, request: GetThreadRequest) -> Result<GetThreadResponse, Error> {
         self.hello_info()?;
         get_thread(&self.shared, request).await
+    }
+
+    async fn review_worktree(
+        &self,
+        request: weave_host_protocol::review::ReviewRequest,
+    ) -> Result<weave_host_protocol::review::ReviewResponse, Error> {
+        let id = request.thread_id.clone();
+        let summary = self.attached_thread(&id)?.summary();
+        let git = summary
+            .git
+            .as_ref()
+            .ok_or_else(|| errors::not_a_repository(&summary.cwd))?;
+        let response = self.shared.git.review(git, request).await?;
+        self.attached_thread(&id)?;
+        Ok(response)
     }
 
     /// `worktrees/list`: the repository's worktrees and the threads in each.

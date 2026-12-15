@@ -53,6 +53,7 @@ pub mod policy;
 pub mod projects;
 pub mod queue;
 pub mod reports;
+pub mod review;
 mod role;
 pub mod screens;
 pub mod sessions;

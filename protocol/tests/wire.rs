@@ -1117,6 +1117,52 @@ fn threads() {
 }
 
 #[test]
+fn review() {
+    use weave_host_protocol::review::ChangeKind;
+    use weave_host_protocol::review::ChangedFile;
+    use weave_host_protocol::review::ComparisonState;
+    use weave_host_protocol::review::FileComparison;
+    use weave_host_protocol::review::ReviewRequest;
+    use weave_host_protocol::review::ReviewResponse;
+    use weave_host_protocol::review::ReviewSource;
+
+    insta::assert_json_snapshot!(
+        "review_request",
+        message(&ReviewRequest {
+            thread_id: "wt-1".into(),
+            source: ReviewSource::Branch {
+                name: "main".into()
+            },
+            path: Some("src/main.rs".into()),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "review_response",
+        round_trip(&ReviewResponse {
+            repo: "/project".into(),
+            worktree: "/checkout".into(),
+            head: Some("a".repeat(40)),
+            base: Some("b".repeat(40)),
+            files: vec![ChangedFile {
+                path: "src/main.rs".into(),
+                previous_path: Some("main.rs".into()),
+                kind: ChangeKind::Renamed,
+            }],
+            truncated: false,
+            branches: Vec::new(),
+            commits: Vec::new(),
+            comparison: Some(FileComparison {
+                path: "src/main.rs".into(),
+                revision: "pair-revision".into(),
+                state: ComparisonState::Ready,
+                before: Some("before\n".into()),
+                after: Some("after\n".into()),
+            }),
+        })
+    );
+}
+
+#[test]
 fn files() {
     insta::assert_json_snapshot!(
         "preview_file_request",
