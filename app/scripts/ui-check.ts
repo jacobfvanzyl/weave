@@ -66,6 +66,13 @@ const flows: Record<string, Flow> = {
       await button('Send').click();
       await page.getByRole('paragraph').filter({ hasText: 'Review the reconnect fix' }).waitFor();
       await capture('thread');
+      await button('Thread schedules').click();
+      await button('New schedule').click();
+      await role('textbox', 'Schedule name').fill('Release review');
+      await role('textbox', 'Message').fill('Review the release notes and flag missing tests.');
+      await button('Create schedule').click();
+      await page.getByText('Release review', { exact: true }).first().waitFor();
+      await capture('schedule');
     },
   },
   native: {

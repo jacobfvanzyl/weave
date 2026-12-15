@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { Item } from '../../../protocol/thread/v2';
-import type { AppModel } from '@/app/app-controller';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { Calendar03Icon } from '@hugeicons/core-free-icons';
+import { BotSchedules } from './bots/bot-schedules';
+import type { AppController } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
 import { type NativeThreads, threadId } from '@/host/native-threads';
 import { MessageResponse } from './ai-elements/message';
@@ -32,21 +35,22 @@ function Event({ item }: { item: Item }) {
   }
 }
 
-type Props = { id: string; model: AppModel; leading?: ReactNode; block?: boolean };
+type Props = { id: string; controller: AppController; leading?: ReactNode; block?: boolean };
 export function NativeThread(props: Props) {
-  const client = props.model.native;
+  const client = props.controller.model.native;
   if (!client || !threadId(props.id)) return <div className='flex items-center gap-2 p-4 text-sm text-muted-foreground'>
     {props.leading}Native Thread unavailable. Check the Dispatcher connection and Thread v2 support.
   </div>;
   return <Conversation key={props.id} {...props} client={client} />;
 }
 
-function Conversation({ id, client, leading, block }: Props & { client: NativeThreads }) {
+function Conversation({ id, client, leading, block, controller }: Props & { client: NativeThreads }) {
   const view = useMemo(() => client.view(id), [client, id]);
   const { state, entries, online, error, sending, uncertain, accepted } = useSyncExternalStore(view.subscribe, view.snapshot);
   const [draft, write] = useState('');
   const [answer, reply] = useState('');
   const [dialog, show] = useState<'close' | 'home'>();
+  const [schedules, showSchedules] = useState(false);
   const [home, choose] = useState('');
   const [copy, copiedId] = useState<string>();
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -102,6 +106,10 @@ function Conversation({ id, client, leading, block }: Props & { client: NativeTh
           ? <Button variant='ghost' disabled={disabled} className='max-w-[42%] text-muted-foreground' aria-label='Change home Session'
               onClick={() => { choose(state?.home ?? ''); show('home'); }}><span className='truncate'>{homeName}</span></Button>
           : state && <span className='max-w-[42%] truncate text-xs text-muted-foreground'>{homeName}</span>}
+        {client.triggers && controller.actions.botSchedules && <Button variant='ghost' size='icon' aria-label='Thread schedules' title='Thread schedules'
+          onClick={() => showSchedules(true)}>
+          <HugeiconsIcon icon={Calendar03Icon} strokeWidth={1.75} aria-hidden />
+        </Button>}
         {client.managed && !state?.closed && <Button variant='ghost' disabled={disabled} aria-label='Close Thread' onClick={() => show('close')}>Close Thread…</Button>}
       </header>
       <div ref={history} className='min-h-0 flex-1 overflow-y-auto overscroll-contain'
@@ -160,6 +168,16 @@ function Conversation({ id, client, leading, block }: Props & { client: NativeTh
           </div>
         </div>
       </div>
+      {schedules && <Dialog open onOpenChange={showSchedules}>
+        <DialogContent className='max-h-[85dvh] overflow-y-auto text-sm'>
+          <DialogHeader>
+            <DialogTitle>Schedules</DialogTitle>
+            <DialogDescription className='truncate'>{bot ?? 'Thread ' + id.slice(-7)}</DialogDescription>
+          </DialogHeader>
+          <BotSchedules controller={controller} closed={state?.closed}
+            bot={{ id, name: bot ?? 'this Thread', zone: Intl.DateTimeFormat().resolvedOptions().timeZone }} />
+        </DialogContent>
+      </Dialog>}
       {dialog && <Dialog open onOpenChange={(open) => { if (!open) show(undefined); }}>
         <DialogContent>
           <DialogHeader>

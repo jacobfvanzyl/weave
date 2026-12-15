@@ -68,11 +68,26 @@ weave run --resume "$id" "Which test should we add first?"
 All three ways of messaging Scout use the same conversation and approval
 queue. See [headless results and retries](protocol/api/README.md#headless-runs-and-bots).
 
+### Schedules and webhooks
+
+In a native Thread, open the calendar to add a schedule or run one now.
+A Bot name and its Thread ID address the same conversation.
+
+```bash
+weave schedules add daily-review --bot Scout --cron '@daily' -- "Review open changes"
+weave schedules run daily-review
+weave schedules occurrences daily-review --json
+```
+
+Use `--thread "$id"` for any native Thread. A signed webhook can also
+[send to the same queue](protocol/api/README.md#schedules-and-webhooks).
+No Host needs to be online to accept a prompt.
+
 ### Legacy Host commands
 
 During WVE-310 use `weave host-run` for legacy ACP options such as
-`--agent` and `weave host-bots` for Host Bots and their existing schedules.
-These commands and Host agent Blocks still use ACP.
+`--agent`. Only Dispatchers without a native directory support
+`weave host-bots`. These commands and Host agent Blocks still use ACP.
 
 ```bash
 weave agents

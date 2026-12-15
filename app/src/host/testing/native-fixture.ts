@@ -62,7 +62,7 @@ export function nativeFixture() {
       }
       emit(state);
     },
-  }), async () => []);
+  }), async () => [], true);
   client.remember(first, title);
   return client;
 }

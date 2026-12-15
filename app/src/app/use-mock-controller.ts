@@ -1542,7 +1542,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         return state.current.schedules[id] ?? [];
       },
       async addBotSchedule(id, input) {
-        if (!state.current.model.bots?.some((bot) => bot.id === id)) throw new Error('That Bot is gone.');
+        if (!native?.ids()?.includes(id) && !state.current.model.bots?.some((bot) => bot.id === id)) throw new Error('That Bot is gone.');
         if (Object.values(state.current.schedules).flat().some(({ name }) => name === input.name)) {
           throw new Error(`There's a schedule called ${input.name} already.`);
         }
@@ -1557,10 +1557,12 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
         return schedule?.last ? [schedule.last, ...(schedule.earlier ?? [])].slice(0, 10) : [];
       },
       async changeSchedule(id, action) {
-        const bot = state.current.model.bots?.find((owner) => state.current.schedules[owner.id]?.some((item) => item.id === id));
+        const ownerId = Object.keys(state.current.schedules).find((key) => state.current.schedules[key].some((item) => item.id === id));
+        const bot = ownerId && native?.ids()?.includes(ownerId) ? { id: ownerId, thread: ownerId }
+          : state.current.model.bots?.find((owner) => owner.id === ownerId);
         const schedule = bot && state.current.schedules[bot.id].find((item) => item.id === id);
         if (!bot || !schedule) throw new Error('That schedule is gone.');
-        if (action === 'run') await actions.sendToBot?.(bot.id, schedule.prompt);
+        if (action === 'run' && !native?.ids()?.includes(bot.id)) await actions.sendToBot?.(bot.id, schedule.prompt);
         const changed = (item: MockSchedule): MockSchedule[] => {
           if (item.id !== id) return [item];
           switch (action) {

@@ -169,7 +169,7 @@ function PhoneShell({ controller, sidebarView, sessions, session, selected, onOp
   const back = () => onOpenSession(undefined);
   const leading = <BackButton count={waiting} onBack={back} />;
   const native = selectedNative(selected);
-  if (native) return <NativeThread id={native} model={controller.model} leading={leading} />;
+  if (native) return <NativeThread id={native} controller={controller} leading={leading} />;
   if (!selected) {
     return <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
       onOpenHosts={onOpenHosts} onNewSession={onNewSession} onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} />;
@@ -211,7 +211,7 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
       </Sidebar>
       <SidebarInset className='min-h-0 min-w-0 overflow-hidden'>
         {native
-          ? <NativeThread id={native} model={controller.model} leading={leading} />
+          ? <NativeThread id={native} controller={controller} leading={leading} />
           : bot
           ? <BotView controller={controller} bot={bot} session={botSession} leading={leading} reveal={reveal} onRevealed={onRevealed}
               onOpenBot={onOpenBotPage} onOpenThread={onOpenThread} onCreated={onCreated} />

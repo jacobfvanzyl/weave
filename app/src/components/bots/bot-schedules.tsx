@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, BubbleChatIcon, Calendar03Icon, Clock01Icon, Delete02Icon, HistoryIcon, RefreshIcon } from '@hugeicons/core-free-icons';
-import type { AppActions, AppController, BotSummary, ScheduleAction, ScheduleRun, ScheduleSummary } from '@/app/app-controller';
+import type { AppActions, AppController, ScheduleAction, ScheduleRun, ScheduleSummary } from '@/app/app-controller';
 import { useWindowActive } from '@/app/use-window-active';
-import { NewScheduleDialog } from '@/components/bots/new-schedule-dialog';
+import { NewScheduleDialog, type ScheduleOwner } from '@/components/bots/new-schedule-dialog';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -100,7 +100,8 @@ function RecentRuns({ schedule, load, refresh, onRead, remember }: {
   );
 }
 
-function ScheduleRow({ schedule, actions, connected, disabled, working, refresh, onRead, remember, onChange }: {
+function ScheduleRow({ schedule, actions, connected, disabled, working, refresh, onRead, remember, onChange, closed }: {
+  closed?: boolean;
   remember: RememberRun;
   schedule: ScheduleSummary;
   actions: AppActions;
@@ -145,13 +146,13 @@ function ScheduleRow({ schedule, actions, connected, disabled, working, refresh,
         </Button>
         {actions.changeSchedule && (
           <>
-            {!passed && (
+            {!passed && !closed && (
               <Button variant='ghost' className={cn(touch, 'ml-auto')} disabled={disabled}
                 aria-label={`${toggle} ${name}`} onClick={() => onChange(paused ? 'resume' : 'pause')}>{toggle}</Button>
             )}
-            <Button variant='outline' className={cn(touch, passed && 'ml-auto')} disabled={disabled}
-              aria-label={`Run ${name} now`} onClick={() => onChange('run')}>Run now</Button>
-            <Button size='icon' variant='ghost' className={cn(touch, 'text-muted-foreground hover:text-destructive')}
+            {!closed && <Button variant='outline' className={cn(touch, passed && 'ml-auto')} disabled={disabled}
+              aria-label={`Run ${name} now`} onClick={() => onChange('run')}>Run now</Button>}
+            <Button size='icon' variant='ghost' className={cn(touch, closed && 'ml-auto', 'text-muted-foreground hover:text-destructive')}
               disabled={disabled} aria-label={`Remove ${name}`} title='Remove' onClick={() => onChange('remove')}>
               <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.75} aria-hidden />
             </Button>
@@ -189,11 +190,12 @@ function nextCheck(schedules: ScheduleSummary[]) {
 }
 
 /** The Dispatcher lists schedules on request, so refresh after each change and on reconnect. */
-export function BotSchedules({ controller, bot, onAsk, onRead }: {
+export function BotSchedules({ controller, bot, onAsk, onRead, closed }: {
   controller: AppController;
-  bot: BotSummary;
-  onAsk(): void;
-  onRead: ReadThread;
+  bot: ScheduleOwner;
+  closed?: boolean;
+  onAsk?(): void;
+  onRead?: ReadThread;
 }) {
   const { actions, model } = controller;
   const connected = model.dispatcher?.status === 'connected';
@@ -273,23 +275,24 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
   };
 
   return (
-    <section aria-label='Schedules and wake-ups' className='grid min-w-0 gap-3 px-4 py-3'>
-      <div className='flex items-center gap-2'>
-        <h3 className='mr-auto font-semibold'>Schedules and wake-ups</h3>
+    <section aria-label='Schedules and wake-ups' className={cn('grid min-w-0 gap-3', onAsk && 'px-4 py-3')}>
+      <div className='flex items-center justify-end gap-2'>
+        {onAsk && <h3 className='mr-auto font-semibold'>Schedules and wake-ups</h3>}
         <Button variant='ghost' size='icon' className={touch} title='Refresh schedules' aria-label='Refresh schedules'
           busy={loading} disabled={disabled} onClick={() => reload()}>
           {!loading && <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden />}
         </Button>
-        {actions.addBotSchedule && (
+        {!closed && actions.addBotSchedule && (
           <Button type='button' ref={newButton} className={touch} disabled={!connected || !!busy} onClick={() => setAdding(true)}>
             <HugeiconsIcon icon={Add01Icon} strokeWidth={2} aria-hidden />New schedule
           </Button>
         )}
       </div>
-      <p className='text-muted-foreground wrap-anywhere'>
+      {onAsk && <p className='text-muted-foreground wrap-anywhere'>
         <button type='button' className='relative rounded-sm font-medium text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:after:absolute pointer-coarse:after:-inset-y-3 pointer-coarse:after:inset-x-0'
           onClick={onAsk}>Ask {bot.name} in chat</button> to set up a schedule or a one-time reminder.
-      </p>
+      </p>}
+      {closed && <Alert><AlertDescription>This Thread is closed. You can still review and remove its schedules.</AlertDescription></Alert>}
       {!connected && <Alert><AlertDescription>Reconnect to the Dispatcher to manage schedules.</AlertDescription></Alert>}
       {notice && <p role='status' className='text-muted-foreground wrap-anywhere'>{notice}</p>}
       {error && <Alert variant='destructive'><AlertDescription className='wrap-anywhere'>{error}</AlertDescription></Alert>}
@@ -302,7 +305,7 @@ export function BotSchedules({ controller, bot, onAsk, onRead }: {
       )}
       <ul aria-label='Schedules and wake-ups' className='grid min-w-0 gap-2'>
         {schedules?.map((schedule) => (
-          <ScheduleRow key={schedule.id} schedule={schedule} actions={actions} connected={connected} disabled={disabled} working={busy === schedule.id}
+          <ScheduleRow closed={closed} key={schedule.id} schedule={schedule} actions={actions} connected={connected} disabled={disabled} working={busy === schedule.id}
             refresh={refresh.version} remember={remember} onRead={actions.peekThread ? onRead : undefined} onChange={(action) => {
               if (action === 'remove' || action === 'run') setConfirm({ schedule, action });
               else void act(schedule, action);

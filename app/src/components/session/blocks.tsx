@@ -369,7 +369,7 @@ const unknown: BlockType = {
 const native: BlockType = {
   icon: BubbleChatIcon,
   title: (block) => 'Thread ' + (nativeOf(block)?.slice(-7) ?? ''),
-  Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} model={context.controller.model} block />,
+  Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} controller={context.controller} block />,
 };
 
 const types = new Map<string, BlockType>([[NATIVE_BLOCK, native], [THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);

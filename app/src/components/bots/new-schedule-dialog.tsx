@@ -53,9 +53,12 @@ const NextRun = memo(function NextRun(when: ScheduleTiming) {
   );
 });
 
+export type ScheduleOwner = Pick<BotSummary, 'id' | 'name' | 'zone'> &
+  Partial<Pick<BotSummary, 'thread' | 'connected' | 'hostName' | 'paused'>>;
+
 /** The person chooses when to prompt the Bot. Its agent, thread and permissions remain the Bot's. */
 export function NewScheduleDialog({ bot, trigger, connected, add, onClose, onAdded }: {
-  bot: BotSummary;
+  bot: ScheduleOwner;
   trigger: RefObject<HTMLButtonElement | null>;
   connected: boolean;
   add: NonNullable<AppActions['addBotSchedule']>;
@@ -104,7 +107,9 @@ export function NewScheduleDialog({ bot, trigger, connected, add, onClose, onAdd
         <DialogHeader>
           <DialogTitle ref={title} tabIndex={-1} className='pr-7 outline-none'>New schedule</DialogTitle>
           <DialogDescription className='wrap-anywhere'>
-            {bot.name} will receive this message {bot.thread ? 'in its current thread' : 'in a new thread'} with its usual permissions.
+            {bot.hostName === undefined
+              ? 'The message joins this Thread’s queue. Tools still need their usual approvals.'
+              : <>{bot.name} will receive this message {bot.thread ? 'in its current thread' : 'in a new thread'} with its usual permissions.</>}
           </DialogDescription>
         </DialogHeader>
         <form aria-label='New schedule' className='grid min-w-0 gap-3' onSubmit={save}>
@@ -189,7 +194,7 @@ export function NewScheduleDialog({ bot, trigger, connected, add, onClose, onAdd
               <Checkbox id='schedule-catch-up' checked={draft.missed === 'latest'} onCheckedChange={(checked) => update({ missed: checked ? 'latest' : 'skip' })} />
               Catch up on the latest missed run
             </Label>
-            {!bot.connected && <Alert><AlertDescription>Runs will wait for {bot.hostName} to reconnect.</AlertDescription></Alert>}
+            {bot.connected === false && <Alert><AlertDescription>Runs will wait for {bot.hostName} to reconnect.</AlertDescription></Alert>}
             {bot.paused && <Alert className='border-warning/40'><AlertDescription>
               {bot.name} is paused. It will skip scheduled runs until you answer its pending requests.
             </AlertDescription></Alert>}
