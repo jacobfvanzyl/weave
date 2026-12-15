@@ -8,11 +8,14 @@ import { pathToFileURL } from 'node:url';
 import { chromium, webkit } from 'playwright-core';
 import { layouts, samples } from './samples';
 import { scenes } from './scenes';
+import { checkpoints } from './actions';
+import { destinationCheckpoints } from './destination-checks';
 
 const dir = Bun.argv[2];
 assert(dir, 'Pass the directory containing review.html');
 const url = pathToFileURL(resolve(dir, 'review.html')).href;
-const expectActions = Bun.argv.includes('--actions');
+const expectDestinations = Bun.argv.includes('--destinations');
+const expectActions = Bun.argv.includes('--actions') || expectDestinations;
 const scratch = mkdtempSync(join(tmpdir(), 'parity-review-'));
 try {
   for (const [engine, width, height, colorScheme] of [[chromium, 1280, 920, 'dark'], [webkit, 375, 800, 'light']] as const) {
@@ -46,7 +49,11 @@ try {
         await actions.click();
         const picker = page.getByLabel('Reply action', { exact: true });
         const options = await picker.locator('option').allTextContents();
-        assert.equal(options.length, 11);
+        const expanded = expectDestinations || options.length > checkpoints.length;
+        const expected = expanded ? [...checkpoints, ...destinationCheckpoints] : checkpoints;
+        assert.deepEqual(options, expected.map(({ title }) => title));
+        assert.deepEqual(await picker.locator('option').evaluateAll((items) =>
+          (items as HTMLOptionElement[]).map((item) => item.value)), expected.map(({ id }) => id));
         const zoom = page.getByLabel('Zoom', { exact: true });
         for (const scale of await zoom.count() ? ['0', '1'] : ['0']) {
           if (await zoom.count()) await zoom.selectOption(scale);
@@ -66,6 +73,13 @@ try {
         await button('M04').click();
         await button('Action · Jump after replay').click();
         assert.equal(await picker.inputValue(), 'replayed-jump');
+        if (expanded) {
+          await picker.selectOption('git-file');
+          await fits('destinations');
+          await button('M21').click();
+          await button('Action · Open the current file from Git').click();
+          assert.equal(await picker.inputValue(), 'git-file');
+        }
         await button('Overview').click();
       }
       await page.getByText('Recommended delivery order', { exact:true }).click();

@@ -48,6 +48,34 @@ Use `#actions/replayed-jump` for a direct link. The paired T3 examples stay unde
 **Compare**. A failed run invalidates its index. The report checks the build,
 fixture, action script, scale, browser and PNG hashes before embedding the images.
 
+### Check files, media and change review
+
+After the reading and action runs, add the same two browsers and zoom levels for
+[destinations](destination-checks.ts). Leave out `--tick` when collecting only
+actual size. Keep all runs on the same revision.
+
+```sh
+for engine in chromium webkit; do
+  bun --no-install scripts/thread-parity/weave.ts --browser "$engine" --out "$OUT" --destinations
+  bun --no-install scripts/thread-parity/weave.ts --browser "$engine" --out "$OUT" --destinations --tick
+done
+```
+
+Use `--destinations` in place of `--actions` on **both** review commands below.
+This requires the original actions and the additional checkpoints. Try
+`#actions/permission`, `#actions/git-file`, `#actions/git-image`,
+`#actions/replay` and `#actions/stale`. Selecting a case goes back to its
+upstream exercise. Each screenshot records one step of a longer assertion.
+
+The [fixture](destinations.tsx) mounts the real Thread view with an isolated
+controller. It records calls and never touches a live Thread or checkout.
+The harness rejects external requests and verifies the original image and
+binary downloads. The WAV is generated silence. [sample.webm](media/sample.webm)
+is a six-frame VP8 test card made from solid rectangles, with no audio track.
+The browser checks use the download link. Verify the system picker on a device
+separately. Exercise real file authority, tickets and Git with the Host and
+app integration tests in the [phase 3 notes](../../../docs/research/2026-12-15-thread-destinations.md).
+
 ## Add the T3 reference
 
 If you have a trusted archive from a previous run with the same corpus and nightly, extract

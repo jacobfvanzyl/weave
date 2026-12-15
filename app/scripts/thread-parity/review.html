@@ -352,7 +352,7 @@ function replyActions() {
     return el('figure','',div('between',el('h3','',input),quiet(input === 'Keyboard' ? 'Wide · dark' : 'Narrow · light')),
       picture(image,title));
   }
-  main.append(heading('Reply actions', 'Weave ' + data[1].revision.slice(0,8) + ' · Both input modes use the app controls and a private test clipboard. Each image shows one step of the completed run.'),
+  main.append(heading('Reply actions', 'Weave ' + data[1].revision.slice(0,8) + ' · Each image shows a step in a completed run. Clipboard, file and Git requests use isolated fixtures.'),
     controls,div('between',el('p','',action.detail),row(quiet('Cases'),...action.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')))),
     div('pair action-pair',figure('Keyboard'),figure('Touch')),
     quiet('These are Weave checks. Compare shows both apps. Touch uses a browser touch context and a scripted text selection. Physical selection handles and paste in other apps need a device check.'));
