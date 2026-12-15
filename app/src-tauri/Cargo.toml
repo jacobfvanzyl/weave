@@ -45,6 +45,10 @@ tracing = "0.1"
 weave-host-client = { path = "../../host-client" }
 weave-host-protocol = { path = "../../protocol" }
 
+[target.'cfg(target_os = "ios")'.dependencies]
+weave-coppermind = { path = "../../coppermind" }
+base64 = "0.22"
+
 # The iPad's and iPhone's clipboard, which has no `pbcopy` (WVE-221).
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
 tauri-plugin-clipboard-manager = "=2.5.0"

@@ -5,6 +5,8 @@
 //! itself ([`terminals`]). The shell adds the menu bar and its shortcuts, which the page acts on
 //! ([`menu`]), notifications, and `weave://` links.
 
+#[cfg(target_os = "ios")]
+mod capture;
 mod check;
 pub mod core;
 #[cfg(target_os = "macos")]
@@ -349,6 +351,8 @@ pub fn run() {
         });
     let built = builder
         .invoke_handler(tauri::generate_handler![
+            #[cfg(target_os = "ios")]
+            capture::open_capture,
             #[cfg(target_os = "ios")]
             push::push_status,
             #[cfg(target_os = "ios")]

@@ -61,6 +61,8 @@ export type Platform = {
   notify?(notice: { title: string; body: string }): void;
   /** Install or update a menu bar item. Pass null to remove it. */
   quickMenu?(status: QuickMenuStatus | null): Promise<void>;
+  /** WVE-301. One native scratchpad on this iPad, independent of pairing. */
+  openCapture?(): Promise<void>;
   /** The device's side of the store: made once, when the app starts. */
   store(): DeviceStore;
 };
@@ -101,6 +103,7 @@ const mac: Platform = {
 /** The iPad and iPhone (WVE-221): the Mac's core, with a pairing of the device's own and no Host beside it. */
 const ios: Platform = {
   kind: 'ios',
+  openCapture: () => tauriCore.invoke<void>('open_capture'),
   windowActive: iosWindowActive,
   terminals: 'page',
   keys: 'page',

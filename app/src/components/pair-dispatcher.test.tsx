@@ -18,6 +18,29 @@ afterEach(() => {
 });
 
 describe('PairingScreen', () => {
+  it('keeps the iPad prototype off the phone and out of pairing confirmations', () => {
+    const app = controller();
+    const ios = { ...platforms.platform(), kind: 'ios' as const, openCapture: vi.fn() };
+    vi.spyOn(platforms, 'platform').mockReturnValue(ios);
+    document.documentElement.dataset.deviceIdiom = 'phone';
+    const { rerender } = render(<PairingScreen controller={app} />);
+    expect(screen.queryByRole('button', { name: /Quick note/ })).toBeNull();
+    document.documentElement.dataset.deviceIdiom = 'pad';
+    rerender(<PairingScreen controller={app} offer={offer} />);
+    expect(screen.queryByRole('button', { name: /Quick note/ })).toBeNull();
+  });
+
+  it('opens a local note on iPad without starting a pairing', async () => {
+    const openCapture = vi.fn().mockResolvedValue(undefined);
+    const app = controller();
+    document.documentElement.dataset.deviceIdiom = 'pad';
+    vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), kind: 'ios', openCapture });
+    render(<PairingScreen controller={app} />);
+    await userEvent.click(screen.getByRole('button', { name: /Quick note/ }));
+    expect(openCapture).toHaveBeenCalledOnce();
+    expect(app.actions.pairDispatcher).not.toHaveBeenCalled();
+  });
+
   it.each(['URL', 'Code'])('previews a pasted CLI command in %s and waits for confirmation', async (field) => {
     const user = userEvent.setup();
     const app = controller();

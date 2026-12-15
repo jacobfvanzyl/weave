@@ -5,6 +5,7 @@ import type { AppModel } from '@/app/app-controller';
 import { keysLabel, runCommand } from '@/app/commands';
 import { pinnedQueries } from '@/app/search-link';
 import { useWorkspace } from '@/app/workspace';
+import { QuickNote } from '@/components/quick-note';
 import { SetupCommand } from '@/components/setup-command';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -132,6 +133,7 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
           <span className='truncate'>Search work and commands</span>
           {!inline && <kbd aria-hidden className='ml-auto rounded-md border bg-muted/40 px-1.5 font-sans text-xs'>{keysLabel('Mod+K')}</kbd>}
         </Button>}
+        <QuickNote />
         <PinnedSearches />
         <WorkGroup title='Needs you' items={waiting} action={waiting.some((row) => row.kind !== 'Request' || !row.offline) &&
           <Button variant='ghost' className='ml-auto text-xs text-muted-foreground pointer-coarse:min-h-11' onClick={() => runCommand('work.waiting')}>

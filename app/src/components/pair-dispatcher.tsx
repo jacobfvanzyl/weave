@@ -4,6 +4,7 @@ import { SecurityCheckIcon } from '@hugeicons/core-free-icons';
 import type { AppController } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
+import { QuickNote } from '@/components/quick-note';
 import { SetupCommand } from '@/components/setup-command';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -234,6 +235,7 @@ export function PairingScreen({ controller, offer }: { controller: AppController
               <p className='text-sm text-muted-foreground [@media(max-height:640px)]:sr-only'>One pairing connects Weave to your Hosts.</p>
             </div>
           </header>
+          {!offer && <QuickNote />}
           {error && <Alert><AlertDescription className='wrap-anywhere'>{error}</AlertDescription></Alert>}
           <PairDispatcherForm className='rounded-2xl border border-border bg-card p-4 shadow-sm max-[360px]:p-3 sm:p-5' controller={controller} offer={offer} />
           <div className='flex items-center justify-center gap-1.5 text-xs text-muted-foreground'>

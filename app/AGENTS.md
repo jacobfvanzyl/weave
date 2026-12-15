@@ -397,6 +397,14 @@ Dispatcher and Host and prints a URL and code; a simulator reaches it at `ws://1
 `Info.ios.plist` allows for local networking only. A device has one pairing, so pairing it with a
 dev Dispatcher takes it off the person's: use a simulator.
 
+On iPad, **Quick note** on Home or the pairing screen opens the WVE-301 PencilKit
+prototype. It keeps one local draft in Application Support (`coppermind-quick-note.plist`).
+Leave the device's pairing alone. Write with Pencil, type two paragraphs, rotate and
+resize the window, background the app and reopen the note. Check the first stroke,
+palm rejection and scrolling on a physical iPad. Share exports a snapshot through
+`weave-coppermind`. Unzip the exported `.cpr` and compare `read.html` and the PNG
+with the drawing. Export leaves the local draft in place. No sync yet.
+
 ## Conventions
 
 - Tests run in Vitest with happy-dom and Testing Library; query by role and accessible name.

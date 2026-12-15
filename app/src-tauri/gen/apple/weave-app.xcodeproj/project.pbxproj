@@ -14,6 +14,8 @@
 		8818518E490CA99010BE20BC /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C4270C129B9ACCAFFACB6327 /* UIKit.framework */; };
 		8EF2B863D7C539C268E72243 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 0D0A84836B9AD5D52DABEE43 /* LaunchScreen.storyboard */; };
 		B28C59853FA694314C9A3F39 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = ED690886062743C5F7BBB3FD /* MetalKit.framework */; };
+		B61290D94BDE4136A7E5063D /* PencilKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 3DAE903153374B478D8268A7 /* PencilKit.framework */; };
+		F922A1EE67204302958EA517 /* Capture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17B9228647B042C59AC5C102 /* Capture.swift */; };
 		C6D337C09C3147D0916998DB /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = F7170DFF50A04EA6D844469A /* main.mm */; };
 		D92E15A697D4540F4CABFF40 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 607461010DFE6C16E0BF6D36 /* Metal.framework */; };
 		E96838263CBBC5ADC863B429 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2267BD8B6972B7AB556FC078 /* Security.framework */; };
@@ -42,6 +44,8 @@
 		C4270C129B9ACCAFFACB6327 /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		E8A7D6FD7FB7911430249E69 /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
 		ED690886062743C5F7BBB3FD /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
+		3DAE903153374B478D8268A7 /* PencilKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = PencilKit.framework; path = System/Library/Frameworks/PencilKit.framework; sourceTree = SDKROOT; };
+		17B9228647B042C59AC5C102 /* Capture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Capture.swift; sourceTree = "<group>"; };
 		F7170DFF50A04EA6D844469A /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
 		F948A4BC7B74E9CF6A25FF60 /* menu.rs */ = {isa = PBXFileReference; path = menu.rs; sourceTree = "<group>"; };
 		FB3A1091A5F44370138BFEB6 /* terminals.rs */ = {isa = PBXFileReference; path = terminals.rs; sourceTree = "<group>"; };
@@ -56,6 +60,7 @@
 				661031454E6B4B6C05391C4D /* CoreGraphics.framework in Frameworks */,
 				D92E15A697D4540F4CABFF40 /* Metal.framework in Frameworks */,
 				B28C59853FA694314C9A3F39 /* MetalKit.framework in Frameworks */,
+				B61290D94BDE4136A7E5063D /* PencilKit.framework in Frameworks */,
 				FF8804ABA9EAA855D5DC31E8 /* QuartzCore.framework in Frameworks */,
 				E96838263CBBC5ADC863B429 /* Security.framework in Frameworks */,
 				8818518E490CA99010BE20BC /* UIKit.framework in Frameworks */,
@@ -109,6 +114,7 @@
 		7D1C61B7530AB980E75920F6 /* weave-app */ = {
 			isa = PBXGroup;
 			children = (
+				17B9228647B042C59AC5C102 /* Capture.swift */,
 				F7170DFF50A04EA6D844469A /* main.mm */,
 				58DCA979A0ECC8204B85546F /* bindings */,
 			);
@@ -137,6 +143,7 @@
 				2EC1F8CEED3E9B2D304F79DB /* libapp.a */,
 				607461010DFE6C16E0BF6D36 /* Metal.framework */,
 				ED690886062743C5F7BBB3FD /* MetalKit.framework */,
+				3DAE903153374B478D8268A7 /* PencilKit.framework */,
 				5728F25432C86997CFED1153 /* QuartzCore.framework */,
 				2267BD8B6972B7AB556FC078 /* Security.framework */,
 				C4270C129B9ACCAFFACB6327 /* UIKit.framework */,
@@ -255,6 +262,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				F922A1EE67204302958EA517 /* Capture.swift in Sources */,
 				C6D337C09C3147D0916998DB /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
