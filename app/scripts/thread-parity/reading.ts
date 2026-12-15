@@ -14,6 +14,18 @@ export async function checkReading(root: Locator, sample: string) {
     assert(layout.before > layout.after && layout.after > 0 && layout.title > layout.body,
       'A heading belongs to the paragraph that follows it');
   }
+  if (sample === 'tables') {
+    const shape = await root.locator('table').evaluate((table) => {
+      const text = table.closest('[data-slot="message-response"]')!;
+      const box = (node: Element) => node.getBoundingClientRect();
+      return { gap: box(text).width - box(table).width, leading: box(table).left - box(text).left,
+        headers: [...table.querySelectorAll('th')].map((th) => getComputedStyle(th).textAlign),
+        row: box(table.querySelector('tbody tr')!).height };
+    });
+    assert(Math.abs(shape.gap) <= 1 && Math.abs(shape.leading) <= 1, 'Table aligns with both edges of the prose');
+    assert.deepEqual(shape.headers, ['left', 'center', 'right']);
+    assert(shape.row >= 36, 'Allow vertical space between table values');
+  }
   if (sample === 'bidi') {
     const arabic = root.locator('p').filter({ hasText: 'افتح' });
     assert.equal(await arabic.evaluate((p) => getComputedStyle(p).direction), 'rtl');

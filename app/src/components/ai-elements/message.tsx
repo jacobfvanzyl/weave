@@ -44,7 +44,7 @@ const plugins: StreamdownProps['plugins'] = {
 
 const mermaid: StreamdownProps['mermaid'] = { errorComponent: MermaidSource };
 
-/** Use the app's clipboard controls. Streamdown handles diagram pan, zoom and fullscreen. */
+/** Use Weave's clipboard and fullscreen controls. Streamdown handles inline diagram pan and zoom. */
 const controls: StreamdownProps['controls'] = {
   code: { copy: false, download: false },
   mermaid: { copy: false, download: false, fullscreen: false, panZoom: true },
@@ -119,10 +119,10 @@ const markdownComponents: StreamdownProps['components'] = {
   tbody: ({ node: _node, ...props }: Rendered<'tbody'>) => <tbody data-streamdown="table-body" {...props} />,
   tr: ({ node: _node, ...props }: Rendered<'tr'>) => <tr data-streamdown="table-row" {...props} />,
   th: ({ node: _node, className, ...props }: Rendered<'th'>) => (
-    <th className={cn('border-b border-muted-foreground/35 pb-1.5 pe-5 text-start font-semibold whitespace-nowrap last:pe-0', className)} data-streamdown="table-header-cell" {...props} />
+    <th className={cn('border-b border-muted-foreground/35 py-2 pe-5 text-start font-semibold whitespace-nowrap last:pe-0', className)} data-streamdown="table-header-cell" {...props} />
   ),
   td: ({ node: _node, className, ...props }: Rendered<'td'>) => (
-    <td className={cn('border-b border-border/50 py-1 pe-5 align-top last:pe-0 in-[tr:last-child]:border-0', className)} data-streamdown="table-cell" {...props} />
+    <td className={cn('border-b border-border/55 py-2 pe-5 align-top last:pe-0', className)} data-streamdown="table-cell" {...props} />
   ),
 };
 

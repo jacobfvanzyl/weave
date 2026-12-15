@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { MessageResponse } from './message';
 
 describe('MessageResponse', () => {
-  it('draws a table as part of the text, with no frame or buttons, keeping its columns\' alignment', () => {
+  it('keeps controls outside the scrollable table and respects its columns\' alignment', () => {
     render(<MessageResponse>{'| Measured step | Time |\n| --- | ---: |\n| V2 database migration | 2 min 17 sec |'}</MessageResponse>);
     const table = screen.getByRole('table');
     expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual(['Measured step', 'Time']);

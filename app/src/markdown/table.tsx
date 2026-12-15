@@ -12,10 +12,10 @@ export function ReplyTable({ node, className, ...props }: ComponentProps<'table'
   const table = useRef<HTMLTableElement>(null);
   const { copy, result } = useCopy();
   return (
-    <div className="w-fit max-w-full" data-slot="reply-table">
+    <div className="w-full min-w-0" data-slot="reply-table">
       <div className="max-w-full overflow-x-auto" data-streamdown="table-wrapper">
         <table {...props} ref={table} data-streamdown="table"
-          className={cn('border-separate border-spacing-0 [&_tbody_tr:first-child_td]:pt-1.5', className)} />
+          className={cn('w-full border-collapse tabular-nums', className)} />
       </div>
       <div className="mt-0.5 flex items-center justify-end gap-2 text-xs text-muted-foreground select-none"
         data-reply-action="">
