@@ -45,5 +45,5 @@
   & [data-streamdown="code-block-header"] { display: none; }
   & [data-streamdown="code-block-body"] { @apply rounded-none border-0 bg-transparent px-3 pt-1 pb-3; }
   & pre { background-color: transparent; tab-size: 4; }
-  &[data-wrap="true"] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  &[data-wrap="true"] > div > [data-streamdown="code-block"] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 }

@@ -1,3 +1,5 @@
+import userEvent from '@testing-library/user-event';
+import { platform } from '@/app/platform';
 import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MessageResponse } from '@/components/ai-elements/message';
@@ -8,13 +10,15 @@ vi.mock('mermaid', () => ({ default: mermaid }));
 
 /** What Mermaid's sanitizing can let through, as `strict` does images in labels. */
 const DRAWN = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="d">
-  <style>.node{fill:url(https://attacker.example/f.svg)} .edge{marker-end:url(#arrow)}</style>
   <a xlink:href="https://attacker.example/click"><g class="node"><text>Host</text></g></a>
+  <path fill="url(https://attacker.example/fill)"><set attributeName="fill" to="url(https://attacker.example/set)" /></path>
+  <image href="data:image/svg+xml;base64,AA=="></image>
   <image href="https://attacker.example/p.png"></image>
   <image href="data:image/png;base64,AA=="></image>
   <use href="https://attacker.example/s.svg#x"></use><use href="#arrow"></use>
   <foreignObject><div>html</div></foreignObject>
   <rect onclick="alert(1)" style="fill: url('https://attacker.example/r')"></rect>
+  <style>@import "https://attacker.example/colors"; .node{fill:url(https://attacker.example/f.svg)} .edge{marker-end:url(#arrow)}</style>
 </svg>`;
 
 describe('inertSvg', () => {
@@ -24,6 +28,7 @@ describe('inertSvg', () => {
     expect(svg).not.toContain('attacker.example');
     expect(svg).not.toMatch(/<a[\s>]|foreignObject|onclick/i);
     expect(svg).toContain('data:image/png;base64,AA==');
+    expect(svg).not.toMatch(/<set|@import|data:image\/svg/i);
     expect(svg).toContain('href="#arrow"');
     expect(svg).toContain('url(#arrow)');
   });
@@ -45,6 +50,7 @@ describe('Mermaid in agent text', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     mermaid.render.mockReset();
   });
@@ -62,6 +68,31 @@ describe('Mermaid in agent text', () => {
     expect(settings).toMatchObject({ securityLevel: 'strict', htmlLabels: false, flowchart: { htmlLabels: false }, theme: 'base' });
     expect(settings.secure).toEqual(expect.arrayContaining(['securityLevel', 'htmlLabels', 'theme', 'themeVariables', 'themeCSS', 'fontFamily']));
     expect(screen.queryByRole('button', { name: /download/i })).not.toBeInTheDocument();
+  });
+
+  it('switches from the drawing to exact source, copies both formats and keeps fullscreen available', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
+    mermaid.render.mockResolvedValue({ svg: DRAWN });
+    const source = 'flowchart LR\n  A[Host] --> B';
+    render(<MessageResponse>{'```mermaid\n' + source + '\n```'}</MessageResponse>);
+    const image = await screen.findByRole('img', { name: 'Mermaid chart' });
+    const svg = await screen.findByRole('button', { name: 'Copy diagram as SVG' });
+    await waitFor(() => expect(svg).toBeEnabled());
+    expect(image.innerHTML).toContain('Host');
+    await user.click(svg);
+    expect(write.mock.calls[0][0]).toContain('<text>Host</text>');
+    expect(write.mock.calls[0][0]).not.toMatch(/attacker.example|onclick|foreignObject/);
+    const toggle = screen.getByRole('button', { name: 'Diagram source' });
+    await user.click(toggle);
+    expect(image).not.toBeVisible();
+    expect(screen.getByLabelText('Mermaid source')).toHaveTextContent('A[Host] --> B');
+    await user.click(screen.getByRole('button', { name: 'Copy diagram source' }));
+    expect(write).toHaveBeenLastCalledWith(source);
+    await user.click(toggle);
+    expect(image).toBeVisible();
+    expect(screen.getByRole('button', { name: /fullscreen/i })).toBeEnabled();
+    expect(mermaid.render).toHaveBeenCalledTimes(1);
   });
 
   it('shows the source of a diagram Mermaid cannot draw', async () => {

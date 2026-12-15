@@ -42,10 +42,10 @@ const plugins: StreamdownProps['plugins'] = {
 
 const mermaid: StreamdownProps['mermaid'] = { errorComponent: MermaidSource };
 
-/** Copy and fullscreen, and no downloads, which the iOS web view doesn't save anywhere. */
+/** Use the app's clipboard controls. Streamdown handles diagram pan, zoom and fullscreen. */
 const controls: StreamdownProps['controls'] = {
-  code: { copy: true, download: false },
-  mermaid: { copy: true, download: false, fullscreen: true, panZoom: true },
+  code: { copy: false, download: false },
+  mermaid: { copy: false, download: false, fullscreen: false, panZoom: true },
 };
 
 const linkSafety: StreamdownProps['linkSafety'] = { enabled: true, renderModal: (props) => <LinkConfirmation {...props} /> };

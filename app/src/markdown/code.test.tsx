@@ -24,6 +24,16 @@ describe('code in a reply', () => {
     expect(second.queryByText('Copied')).not.toBeInTheDocument();
   });
 
+  it('keeps a stopped Markdown fence as exact source until its own closing delimiter arrives', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
+    const source = '# In progress\n\n```md\nNested\n```';
+    render(<MessageResponse>{'````markdown\n' + source}</MessageResponse>);
+    expect(screen.queryByRole('button', { name: 'Preview Markdown' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Copy code' }));
+    expect(write).toHaveBeenCalledWith(source);
+  });
+
   it('offers a local preview only after a Markdown fence closes, keeps its source, and bounds nested previews', async () => {
     const user = userEvent.setup();
     const code = '---\ntitle: Check\n---\n# Results\n\n**Two** passed.\n\n![example](https://invalid.example/test)\n\n<script>test</script>\n\n```md\n# Nested\n```';

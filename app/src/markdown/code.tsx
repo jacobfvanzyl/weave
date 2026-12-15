@@ -4,6 +4,8 @@ import { TextWrapIcon, ViewIcon } from '@hugeicons/core-free-icons';
 import { CodeBlock, defaultComponents, useIsCodeFenceIncomplete, type ExtraProps } from 'streamdown';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { useBlockSource } from './block-source';
+import { Diagram } from './diagram';
 import { CopyIcon, useCopy } from './copy';
 
 function fenceTitle(meta: string) {
@@ -24,23 +26,37 @@ const InPreview = createContext(false);
 type Preview = (text: string) => ReactNode;
 
 export function ReplyCode({ renderMarkdown, ...props }: ComponentProps<'code'> & ExtraProps & { renderMarkdown: Preview }) {
+  const original = useBlockSource(props.node);
+  const streaming = useIsCodeFenceIncomplete();
   const language = /(?:^|\s)language-(\S+)/.exec(props.className ?? '')?.[1] ?? '';
-  if (!('data-block' in props) || language === 'mermaid' || language === 'math' || typeof props.children !== 'string') {
+  if (!('data-block' in props) || language === 'math' || typeof props.children !== 'string') {
     return <defaultComponents.code {...props} />;
   }
+  const incomplete = streaming || hasOpenFence(original);
+  if (language === 'mermaid') {
+    return <Diagram raw={props.children} arriving={incomplete}><defaultComponents.code {...props} /></Diagram>;
+  }
   const meta = props.node?.properties.metastring;
-  return <SourceCode renderMarkdown={renderMarkdown} raw={props.children} language={language} meta={typeof meta === 'string' ? meta : ''} />;
+  return <SourceCode incomplete={incomplete} renderMarkdown={renderMarkdown} raw={props.children} language={language} meta={typeof meta === 'string' ? meta : ''} />;
 }
 
-function SourceCode({ raw, language, meta, renderMarkdown }: {
-  raw: string; language: string; meta: string; renderMarkdown: Preview;
+// Streamdown stops reporting an unfinished fence once the turn stops. A shorter fence in
+// a Markdown example does not close the outer one, even if it is the last line received.
+function hasOpenFence(source?: string) {
+  const opener = source && /^[ \t]*(~{3,}|`{3,})/.exec(source)?.[1];
+  if (!source || !opener) return false;
+  const last = source.slice(source.lastIndexOf('\n') + 1).trim().replace(/^(?:>\s*)+/, '');
+  return !source.includes('\n') || !last.startsWith(opener) || !/^(`{3,}|~{3,})$/.test(last);
+}
+
+function SourceCode({ raw, language, meta, renderMarkdown, incomplete }: {
+  raw: string; language: string; meta: string; renderMarkdown: Preview; incomplete: boolean;
 }) {
   const nested = useContext(InPreview);
   const previewId = useId();
   const [preview, setPreview] = useState(false);
   const [wrap, setWrap] = useState(true);
   const { result, copy } = useCopy();
-  const incomplete = useIsCodeFenceIncomplete();
   const canPreview = !nested && !incomplete && /^(md|markdown)$/i.test(language);
   const showPreview = canPreview && preview;
   const title = fenceTitle(meta);

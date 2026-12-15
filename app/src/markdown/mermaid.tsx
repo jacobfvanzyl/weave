@@ -97,17 +97,22 @@ const loadMermaid = () => {
 /** A `url(…)` in a style that points anywhere but into the diagram itself. */
 const OUTSIDE_URL = /url\(\s*(?!['"]?#)[^)]*\)/i;
 const OUTSIDE_URLS = new RegExp(OUTSIDE_URL, 'gi');
+const RASTER = /^data:image\/(?:png|jpeg|gif|webp|avif);base64,/i;
+
+function diagramStyles(text: string) {
+  return text.replace(/@import\b[^;{}]*;?/gi, '').replace(OUTSIDE_URLS, 'none');
+}
 
 /**
  * The diagram Mermaid drew, with nothing in it that runs, fetches or navigates: links unwrapped,
  * HTML (`foreignObject`) and scripts removed, and images and references kept only when they are
- * `data:` images or point within the diagram. Mermaid has already sanitized it; this holds even
+ * raster `data:` images or point within the diagram. Mermaid has already sanitized it; this holds even
  * where its sanitizing lets something through, as `strict` does images in labels.
  */
 export function inertSvg(svg: string): string {
   const root = parseSvg(svg);
   if (!root) throw new Error("Mermaid's drawing isn't SVG.");
-  for (const element of root.querySelectorAll('script, foreignObject, foreignobject')) element.remove();
+  for (const element of root.querySelectorAll('script, foreignObject, foreignobject, set, animate, animateTransform, animateMotion, animateColor, discard')) element.remove();
   for (const link of root.querySelectorAll('a')) link.replaceWith(...link.childNodes);
   for (const element of [root, ...root.querySelectorAll('*')]) {
     for (const attribute of [...element.attributes]) {
@@ -115,17 +120,17 @@ export function inertSvg(svg: string): string {
       const value = attribute.value.trim();
       if (name.startsWith('on')) element.removeAttribute(attribute.name);
       else if (name === 'href' || name === 'xlink:href' || name === 'src') {
-        const inside = value.startsWith('#') || (element.localName === 'image' && value.startsWith('data:image/'));
+        const inside = value.startsWith('#') || (element.localName === 'image' && RASTER.test(value));
         if (!inside) {
           if (element.localName === 'image' || element.localName === 'use') element.remove();
           else element.removeAttribute(attribute.name);
         }
-      } else if (name === 'style' && OUTSIDE_URL.test(value)) {
-        element.setAttribute('style', value.replace(OUTSIDE_URLS, 'none'));
+      } else if (name === 'style' || OUTSIDE_URL.test(value)) {
+        element.setAttribute(attribute.name, diagramStyles(value));
       }
     }
   }
-  for (const style of root.querySelectorAll('style')) style.textContent = (style.textContent ?? '').replace(OUTSIDE_URLS, 'none');
+  for (const style of root.querySelectorAll('style')) style.textContent = diagramStyles(style.textContent ?? '');
   return new XMLSerializer().serializeToString(root);
 }
 

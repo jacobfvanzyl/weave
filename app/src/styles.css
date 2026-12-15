@@ -545,21 +545,24 @@ html [data-slot="dialog-content"][data-work-search] {
   overflow: hidden;
 }
 
-/* An inline diagram pans sideways but leaves a vertical swipe to scroll the transcript, which
-   Streamdown's touch-action: none would take; fullscreen still pans every way. */
-[data-streamdown="mermaid-block"] [role="application"] { touch-action: pan-y !important; }
-/* On the phone an inline diagram's zoom buttons would cover it, so they stay in fullscreen. They
-   are the first child of Streamdown's pan-zoom view, which names them no other way. */
-html[data-device-idiom="phone"] [data-streamdown="mermaid-block"] [data-streamdown="mermaid"] > div > div:has(> button) { display: none; }
-/* A diagram shows in its own frame, without Streamdown's card around it or the card's "mermaid"
-   label, its first row, which has no name of its own. Copy and fullscreen float in the frame's
-   top right corner, in a card like the zoom buttons' in its bottom left. */
-[data-streamdown="mermaid-block"] { @apply gap-0 rounded-none border-0 bg-transparent p-0; }
+/* Leave vertical swipes to the transcript. The expanded diagram can pan both ways. */
+[data-slot="diagram"] [role="application"] { touch-action: pan-y !important; }
+[data-streamdown="mermaid-block"] { @apply m-0 gap-0 rounded-none border-0 bg-transparent p-0; }
 [data-streamdown="mermaid-block"] > div:first-child { display: none; }
-[data-streamdown="mermaid-block-actions"] {
-  @apply gap-1 border-border bg-background/80 p-1 supports-[backdrop-filter]:bg-background/70 supports-[backdrop-filter]:backdrop-blur-sm;
+[data-streamdown="mermaid-block"] > div:last-child { @apply rounded-t-none border-0; }
+/* Keep the pan and zoom toolbar in the viewer, where it cannot obscure an inline node. */
+[data-slot="diagram"] [data-streamdown="mermaid"] > div > div:has(> button) { display: none; }
+[data-streamdown="mermaid-block"] [role="application"] { @apply p-2 motion-reduce:transition-none; }
+[data-diagram-viewer] {
+  & [data-streamdown="mermaid-block"], & [data-streamdown="mermaid-block"] > div:last-child,
+  & [data-streamdown="mermaid"], & [data-streamdown="mermaid"] > div { @apply h-full max-h-none min-h-0; }
+  /* Streamdown measures an inline height after the chart loads. The viewer fills its panel. */
+  & [data-streamdown="mermaid"] > div { height: 100% !important; }
+  & [role="application"] { @apply size-full min-w-0 items-center; }
+  /* Streamdown scales from the natural size. Shrinking the image first applies the scale twice. */
+  & [role="img"] { @apply shrink-0; }
+  & [data-streamdown="mermaid"] button { @apply pointer-coarse:size-10; }
 }
-[data-streamdown="mermaid-block-actions"] > button { @apply rounded p-1.5 hover:bg-muted; }
 
 /* A native terminal (WVE-153) draws beneath the web view, and shows through its own element and
    that element's ancestors, after e30f6e93. Sibling panes and overlays keep their backgrounds. */

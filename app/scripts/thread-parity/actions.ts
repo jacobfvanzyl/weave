@@ -87,4 +87,50 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   await capture('preview');
   await activate(button('Preview Markdown'));
   assert.equal(await preview.count(), 0);
+
+  await render('diagram');
+  const image = main.getByRole('img', { name: 'Mermaid chart' });
+  await button('Copy diagram as SVG').waitFor();
+  await activate(button('Copy diagram as SVG'));
+  const svg = (await lastWrite())!;
+  assert(svg.startsWith('<svg') && svg.includes('Draft') && !svg.includes('<script'));
+  await activate(button('Diagram source'));
+  await main.getByLabel('Mermaid source').waitFor();
+  assert(await image.isHidden());
+  await activate(button('Copy diagram source'));
+  assert.match((await lastWrite())!, /^flowchart LR\n  A\[Draft\] --> B/);
+  await activate(button('Diagram source'));
+  await image.waitFor();
+  await capture('diagram');
+  await activate(button('View fullscreen'));
+  const exit = page.getByRole('button', { name: 'Exit fullscreen' });
+  await exit.waitFor();
+  const fullscreen = page.getByRole('dialog', { name: 'View fullscreen' });
+  await fullscreen.getByRole('img', { name: 'Mermaid chart' }).waitFor();
+  const pan = fullscreen.getByRole('application');
+  const transform = () => pan.evaluate((el) => el.getAttribute('style'));
+  const initial = await transform();
+  await activate(fullscreen.getByRole('button', { name: 'Zoom in', exact: true }));
+  assert.notEqual(await transform(), initial);
+  await activate(fullscreen.getByRole('button', { name: 'Reset zoom and pan' }));
+  assert.equal(await transform(), initial);
+  await fullscreen.screenshot({ path: join(out, name + '-fullscreen.png'), animations: 'disabled' });
+  const fits = await fullscreen.evaluate((root) => {
+    const svg = root.querySelector<SVGSVGElement>('[role="img"] svg')!;
+    const drawing = svg.getBoundingClientRect();
+    const panel = root.getBoundingClientRect();
+    return drawing.left >= panel.left && drawing.right <= panel.right && drawing.width > Math.min(svg.viewBox.baseVal.width, panel.width - 48) * 0.95
+      && Math.abs(drawing.y + drawing.height / 2 - panel.y - panel.height / 2) < 2;
+  });
+  assert(fits, 'The reset drawing fits and is centered in the viewer');
+  if (touch) await exit.tap();
+  else await page.keyboard.press('Escape');
+  await exit.waitFor({ state: 'hidden' });
+  if (!touch) await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'View fullscreen');
+
+  await render('broken-diagram');
+  await main.getByText("Mermaid couldn't draw this diagram.").waitFor();
+  assert(!await button('Copy diagram as SVG').count());
+  await activate(button('Copy diagram source'));
+  assert.equal(await lastWrite(), 'flowchart LR\n  A[Draft] --> B[');
 }
