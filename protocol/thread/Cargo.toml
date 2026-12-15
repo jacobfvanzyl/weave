@@ -1,0 +1,21 @@
+[package]
+name = "weave-thread-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+schemars = { workspace = true, optional = true }
+
+[features]
+schema = ["dep:schemars"]
+
+[dev-dependencies]
+weave-thread-protocol = { path = ".", features = ["schema"] }
+schemars = { workspace = true }
+serde_json = { workspace = true }

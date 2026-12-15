@@ -1,0 +1,20 @@
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"attach"}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"attached","head":{"journal":"j","seq":0}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"command","journal":"j","key":"send","turnId":"t","action":{"kind":"submit","prompt":[{"kind":"text","text":"Run the tests"}]}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":1,"at":1700000000001,"turnId":"t","event":{"kind":"commandAccepted","key":"send","action":{"kind":"submit","prompt":[{"kind":"text","text":"Run the tests"}]}}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"accepted","key":"send","position":{"journal":"j","seq":1}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":2,"at":1700000000002,"turnId":"t","event":{"kind":"turnStarted"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":3,"at":1700000000003,"turnId":"t","event":{"kind":"textStarted","partId":"p"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":4,"at":1700000000004,"turnId":"t","event":{"kind":"textDelta","partId":"p","text":"Checking "}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"attach","after":{"journal":"j","seq":4}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":5,"at":1700000000005,"turnId":"t","event":{"kind":"textDelta","partId":"p","text":"now."}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":6,"at":1700000000006,"turnId":"t","event":{"kind":"textEnded","partId":"p"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":7,"at":1700000000007,"turnId":"t","event":{"kind":"toolProposed","callId":"c","tool":"bash","summary":"Run cargo test in the project","approvalId":"a"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"attached","head":{"journal":"j","seq":7}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"command","journal":"j","key":"allow","turnId":"t","action":{"kind":"answer","requestId":"a","answer":{"kind":"decision","allow":true}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":8,"at":1700000000008,"turnId":"t","event":{"kind":"commandAccepted","key":"allow","action":{"kind":"answer","requestId":"a","answer":{"kind":"decision","allow":true}}}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"accepted","key":"allow","position":{"journal":"j","seq":8}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":9,"at":1700000000009,"turnId":"t","event":{"kind":"toolStarted","callId":"c"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":10,"at":1700000000010,"turnId":"t","event":{"kind":"toolOutput","callId":"c","text":"2 passed"}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":11,"at":1700000000011,"turnId":"t","event":{"kind":"toolEnded","callId":"c","outcome":"succeeded","content":[]}}}}
+{"protocol":"weave.thread.v1","threadId":"wt-AAAAAAAAAAAAAAAAAAAAAA","body":{"kind":"event","journal":"j","record":{"seq":12,"at":1700000000012,"turnId":"t","event":{"kind":"turnEnded","outcome":{"kind":"completed"}}}}}

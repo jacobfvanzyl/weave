@@ -5,6 +5,7 @@ This repository holds the weave Host, its clients (the `weave` CLI and TUI, and 
 | Path | Ownership |
 | --- | --- |
 | `protocol/` | The Host protocol (`weave-host-protocol`): wire types, roles, error codes and versions, with golden snapshots, the JSON Schema the app's TypeScript comes from (`tests/schema.rs`, feature `schema`), and the permission policy. No I/O. Specs in `docs/specs/`. |
+| `protocol/thread/` | The native Thread protocol (`weave-thread-protocol`, WVE-308, ADR 0047). Independent wire types, replay rules and JSON Schema for the Pi Durable migration. No ACP dependency or I/O. See `docs/specs/wve-308-native-threads.md`. |
 | `host/` | The weave Host (`weave-host`, run as `weave daemon`): client connections, open threads and their agents, journals, permission policies, headless runs, the Host MCP server and its bridge, its connections to the Dispatcher it joined, which carries remote clients' to it (it listens for none itself, WVE-197), the tools services declare and the calls it passes them, and making a repository of its own with its first files for a client (`repos/init`), as the Dispatcher makes a Bot's home (WVE-178). No UI. Read `host/AGENTS.md`. |
 | `agents/` | Which agents there are and how to launch them (`weave-agents`): config, presets, the ACP registry, the login shell's environment, `weave agents update`. Read `agents/AGENTS.md`. |
 | `durable/` | The opt-in local ACP adapter for Pi Durable (ADR 0045, WVE-291). It checkpoints the model and tool loop in SQLite. The Host owns the journal, queue and pending answers. See `durable/README.md` for setup and the fake-model recovery tests. |
@@ -51,6 +52,11 @@ and the weave Host it connects to. Work is tracked in WVE issues: read the live 
 implementation. Each crate's own guide is the `AGENTS.md` in its directory.
 
 ### Boundaries
+
+ADR 0047 selects Pi Durable as the sole target runtime. The ACP rules below
+cover existing code until WVE-309 connects the native runtime and WVE-310
+migrates consumers and retires ACP. Keep the native Thread contract independent
+of the legacy Host payloads.
 
 - weave speaks ACP v1 stable, as schema 1.17 has it, and implements it completely but for
   client system prompts (WVE-226). Session compaction and notices, stable since schema 1.11,
