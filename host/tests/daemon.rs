@@ -450,6 +450,7 @@ struct TestClient {
 #[derive(Default, Debug)]
 struct Seen {
     visuals: Vec<weave_host_protocol::visuals::Visual>,
+    tool_results: Vec<serde_json::Value>,
     user: String,
     agent: String,
     terminal: String,
@@ -815,6 +816,14 @@ impl Seen {
                 SessionUpdate::UserMessageChunk(chunk) => self.user.push_str(&text(&chunk.content)),
                 SessionUpdate::AgentMessageChunk(chunk) => {
                     self.agent.push_str(&text(&chunk.content));
+                }
+                SessionUpdate::ToolCallUpdate(update) => {
+                    if let Some(output) = serde_json::to_value(&update)
+                        .expect("tool update")
+                        .get("rawOutput")
+                    {
+                        self.tool_results.push(output.clone());
+                    }
                 }
                 _ => {}
             },
@@ -6090,7 +6099,8 @@ async fn the_host_keeps_a_visual_in_its_original_turn_on_recovery_and_after_thre
         let head = next.attach(&thread).await.state.journal.head;
         let mut seen = Seen::default();
         let mut placement = vec![];
-        while head > 0 {
+        assert!(head > 0);
+        loop {
             if let HostEvent::Event(event) = next.next().await {
                 if matches!(event.event, ThreadEvent::Visual { .. }) {
                     placement.push(seen.started);
@@ -6396,6 +6406,172 @@ async fn a_visual_can_freeze_approved_local_html_and_images_but_cannot_read_othe
         .expect("frozen page");
     assert!(page.html.contains(&format!("data:image/png;base64,{png}")));
     assert!(!page.html.contains("sample.png"));
+}
+
+#[tokio::test]
+async fn a_visual_preview_is_for_the_agent_only_and_the_digest_guards_publication() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let world = World::new();
+    let mut config = world.config(
+        true,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    let home = world.dir.path().join("test-home");
+    let dir = home.join(".local/lib/weave/visual-preview");
+    std::fs::create_dir_all(&dir).expect("helper directory");
+    let preview = dir.join("preview");
+    std::fs::write(&preview, r#"#!/bin/sh
+cat > /dev/null
+echo '{"width":390,"contentHeight":100,"contentWidth":390,"messages":["Too wide"],"png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}'
+"#).expect("helper");
+    std::fs::set_permissions(&preview, std::fs::Permissions::from_mode(0o700)).expect("mode");
+    config.home = Some(home);
+    let daemon = Daemon::new(config);
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    let args = r#"{"html":"<b>18 min</b>","width":390,"dark":true}"#;
+    let turn = client.call_tool(&thread, "html_preview", args).await;
+    assert!(turn.visuals.is_empty());
+    let reply = tool_answer(&turn.agent, "html_preview");
+    assert_eq!(reply["contentHeight"], 100);
+    assert_eq!(reply["messages"][0], "Too wide");
+    assert!(
+        reply["sha256"]
+            .as_str()
+            .is_some_and(|digest| digest.len() == 64)
+    );
+    assert!(reply.get("png").is_none());
+    let blocks = &turn.tool_results[0]["content"];
+    assert_eq!(blocks[0]["type"], "text");
+    assert_eq!(blocks[1]["mimeType"], "image/png");
+    assert!(
+        blocks[1]["data"]
+            .as_str()
+            .is_some_and(|png| png.starts_with("iVBOR"))
+    );
+    assert!(turn.tool_results[0].get("structuredContent").is_none());
+    let publish = |html: &str| {
+        serde_json::json!({
+            "html":html, "title":"Times", "text":"18 min", "sha256":reply["sha256"]
+        })
+        .to_string()
+    };
+    let changed = client
+        .call_tool(&thread, "html_render", &publish("changed"))
+        .await;
+    assert!(changed.visuals.is_empty() && changed.agent.contains("changed"));
+    let valid = client
+        .call_tool(&thread, "html_render", &publish("<b>18 min</b>"))
+        .await;
+    assert_eq!(valid.visuals.len(), 1);
+    assert_eq!(valid.visuals[0].sha256, reply["sha256"]);
+    std::fs::remove_file(&preview).expect("browser removed mid-thread");
+    let unavailable = client.call_tool(&thread, "html_preview", args).await;
+    assert!(unavailable.visuals.is_empty() && unavailable.agent.contains("unavailable"));
+}
+
+#[tokio::test]
+async fn visual_guidance_reaches_the_agent_only_for_the_tools_this_thread_can_call() {
+    use std::os::unix::fs::PermissionsExt;
+    let world = World::new();
+    let mut config = world.config(
+        false,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    let home = world.dir.path().join("tools-home");
+    let dir = home.join(".local/lib/weave/visual-preview");
+    std::fs::create_dir_all(&dir).expect("helper directory");
+    std::fs::write(dir.join("preview"), "#!/bin/sh\nexit 1\n").expect("helper");
+    std::fs::set_permissions(dir.join("preview"), std::fs::Permissions::from_mode(0o700))
+        .expect("mode");
+    config.home = Some(home);
+    let daemon = Daemon::new(config);
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    client.prompt(&thread, "tools html_render").await;
+    let mut listed = Seen::default();
+    client.until_turn_ends(&mut listed, None).await;
+    let tool = tool_answer(&listed.agent, "tools");
+    assert_eq!(tool["_meta"]["anthropic/alwaysLoad"], true);
+    let guide = tool["description"].as_str().expect("tool description");
+    for rule in [
+        "html_preview",
+        "sha256",
+        "--chart-1",
+        "text",
+        "revision",
+        "network",
+    ] {
+        assert!(guide.contains(rule), "{guide}");
+    }
+    let file = world.dir.path().join("config.toml");
+    let previous = std::fs::read_to_string(&file).expect("config");
+    std::fs::write(&file, format!("host_tools = [\"html_render\"]\n{previous}"))
+        .expect("restricted config");
+    let restricted = client.create(&world).await;
+    for name in ["html_render", "html_preview"] {
+        client.prompt(&restricted, &format!("tools {name}")).await;
+        let mut listed = Seen::default();
+        client.until_turn_ends(&mut listed, None).await;
+        let tool = tool_answer(&listed.agent, "tools");
+        assert_eq!(tool.is_null(), name == "html_preview");
+        assert!(!tool.to_string().contains("html_preview"));
+    }
+}
+
+/// Build the optional viewer in an isolated home with app/scripts/visual-preview/install.ts.
+#[tokio::test]
+#[ignore = "requires WEAVE_TEST_VISUAL_HOME with a sandboxed Chromium preview helper"]
+async fn a_visual_previews_in_a_real_browser_through_the_agent_connection() {
+    use base64::Engine;
+
+    let world = World::new();
+    let mut config = world.config(
+        true,
+        Duration::from_secs(60),
+        Duration::from_secs(60),
+        false,
+    );
+    config.home = Some(PathBuf::from(
+        std::env::var_os("WEAVE_TEST_VISUAL_HOME").expect("test viewer home"),
+    ));
+    let daemon = Daemon::new(config);
+    let mut client = world.client(&daemon).await;
+    let thread = client.create(&world).await;
+    let html = r#"<style>div{height:130px}</style><div id="plot">18 min</div><script>document.getElementById('plot').style.height='220px';console.warn('Minutes');</script>"#;
+    let mut last = serde_json::Value::Null;
+    for (width, dark) in [(390, true), (728, false)] {
+        let args = serde_json::json!({ "html":html,"width":width,"dark":dark });
+        let seen = client
+            .call_tool(&thread, "html_preview", &args.to_string())
+            .await;
+        assert!(seen.visuals.is_empty());
+        last = tool_answer(&seen.agent, "html_preview");
+        assert_eq!(last["contentHeight"], 220);
+        assert_eq!(last["contentWidth"], width);
+        assert_eq!(last["messages"][0], "Minutes");
+        let data = seen.tool_results[0]["content"][1]["data"]
+            .as_str()
+            .expect("screenshot");
+        let image = base64::engine::general_purpose::STANDARD
+            .decode(data)
+            .expect("png");
+        let png = image::load_from_memory(&image).expect("valid PNG");
+        assert_eq!((png.width(), png.height()), (width, 220));
+    }
+    let args = serde_json::json!({
+        "title":"Run times","text":"18 min","html":html,"sha256":last["sha256"],"height":last["contentHeight"]
+    });
+    let published = client
+        .call_tool(&thread, "html_render", &args.to_string())
+        .await;
+    assert_eq!(published.visuals.len(), 1);
+    assert_eq!(published.visuals[0].sha256, last["sha256"]);
 }
 
 #[tokio::test]

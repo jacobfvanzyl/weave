@@ -156,7 +156,7 @@ impl Turn {
             "connect" => self.connect(cx).await?,
             "mcp" => self.list_mcp_servers(cx).await?,
             "tool" => self.call_tool(cx, rest).await?,
-            "tools" => self.list_tools(cx).await?,
+            "tools" => self.list_tools(cx, rest).await?,
             "mcp-legacy" => self.mcp_legacy(cx).await?,
             "think" => self.think(cx).await?,
             "work" => self.work(cx, rest == "fail").await?,
@@ -1257,10 +1257,23 @@ impl Turn {
         }
     }
 
-    /// Say the names of the tools the `weave` server offers, from `tools/list`.
-    async fn list_tools(&self, cx: &ConnectionTo<Client>) -> Result<(), Error> {
+    /// Say the names from `tools/list`, or the whole declaration of one named tool.
+    async fn list_tools(&self, cx: &ConnectionTo<Client>, name: &str) -> Result<(), Error> {
         let stdio = lock(&self.state).config.stdio_mcp.clone();
         match crate::mcp::list_tools(cx, &self.mcp_servers, &stdio).await {
+            Ok(listed) if !name.is_empty() => {
+                let tool = listed["tools"]
+                    .as_array()
+                    .and_then(|tools| tools.iter().find(|tool| tool["name"] == name));
+                self.say(
+                    cx,
+                    &format!(
+                        "tools answered: {}",
+                        tool.unwrap_or(&serde_json::Value::Null)
+                    ),
+                )
+                .await
+            }
             Ok(listed) => {
                 let names: Vec<&str> = listed
                     .get("tools")

@@ -118,6 +118,30 @@ struct Declared {
     told: AtomicBool,
 }
 
+impl Declared {
+    /// Only the tool list sent to this agent knows whether private preview is available.
+    /// Keep MCP hints off the protocol that also carries client and service declarations.
+    fn tool_list(&self) -> Vec<Value> {
+        use weave_host_protocol::tools::HTML_PREVIEW;
+        use weave_host_protocol::tools::HTML_RENDER;
+
+        let preview = self.host_tools.iter().any(|tool| tool == HTML_PREVIEW);
+        self.tools.iter().map(|tool| {
+            let mut item = json!(tool);
+            if matches!(tool.name.as_str(), HTML_RENDER | HTML_PREVIEW) && self.host_tools.contains(&tool.name) {
+                item["_meta"] = json!({ "anthropic/alwaysLoad": true });
+                item["annotations"] = json!({
+                    "readOnlyHint": tool.name == HTML_PREVIEW, "destructiveHint": false, "openWorldHint": false
+                });
+                if tool.name == HTML_RENDER {
+                    item["description"] = json!(crate::visuals::instructions(&tool.description, preview));
+                }
+            }
+            item
+        }).collect()
+    }
+}
+
 pub(crate) struct Mcp {
     shared: Weak<Shared>,
     /// Declarations, by `serverId` or bridge token.
@@ -463,7 +487,7 @@ impl Mcp {
                 "cacheScope": "private",
             }))),
             "tools/list" => McpOutcome::Result(complete(json!({
-                "tools": declared.tools,
+                "tools": declared.tool_list(),
                 "ttlMs": TTL_MS,
                 "cacheScope": "private",
             }))),

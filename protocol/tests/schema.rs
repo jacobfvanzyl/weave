@@ -424,6 +424,7 @@ fn schema() -> Value {
                 "watch": threads::WATCH_FEATURE,
                 "listFiles": files::LIST_FEATURE,
                 "previewFile": files::PREVIEW_FEATURE,
+                "readVisual": visuals::FEATURE,
                 "rename": threads::RENAME_FEATURE,
                 "worktrees": worktrees::FEATURE,
                 "worktreeReview": review::FEATURE,

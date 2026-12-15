@@ -3475,7 +3475,7 @@ pub(crate) fn setup(
         .collect();
     let declared = match shared.mcp.declare(
         client_tools(agent),
-        host_tools(agent),
+        host_tools(shared, agent),
         service_tools(shared, agent),
         &capabilities.mcp_capabilities,
         &shared.config.mcp_bridge,
@@ -3521,11 +3521,15 @@ fn client_tools(agent: &Agent) -> Vec<Tool> {
 }
 
 /// The Host tools `agent` is offered: their catalog, less what its configuration leaves out.
-fn host_tools(agent: &Agent) -> Vec<Tool> {
+fn host_tools(shared: &Shared, agent: &Agent) -> Vec<Tool> {
     let chosen = agent.config.host_tools(&agent.id);
     host_catalog()
         .into_iter()
         .filter(|tool| chosen.is_none_or(|names| names.contains(&tool.name)))
+        .filter(|tool| {
+            tool.name != weave_host_protocol::tools::HTML_PREVIEW
+                || crate::visuals::preview::available(shared)
+        })
         .collect()
 }
 

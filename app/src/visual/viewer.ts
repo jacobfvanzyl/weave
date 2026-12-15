@@ -2,8 +2,9 @@ import { populate } from './page';
 import { runScripts } from './scripts';
 import { observePage } from './measure';
 
-function palette(theme: Record<string, string>, dark = false) {
+function palette(theme: Record<string, string>, dark = false, mocha = false) {
   const root = document.documentElement;
+  root.dataset.theme = mocha ? 'mocha' : dark ? 'dark' : 'light';
   root.style.colorScheme = dark ? 'dark' : 'light';
   root.classList.toggle('dark', dark);
   for (const [key, value] of Object.entries(theme ?? {})) {
@@ -19,11 +20,19 @@ window.addEventListener('message', async function start(event) {
   window.removeEventListener('message', start);
   try {
     const { html, theme, dark } = event.data;
-    palette(theme, dark);
+    palette(theme, dark, event.data.mocha);
+    if (event.data.preview) document.documentElement.style.backgroundColor = 'var(--card)';
     port.onmessage = ({ data }) => {
-      if (data?.kind === 'theme') palette(data.theme, data.dark);
+      if (data?.kind === 'theme') palette(data.theme, data.dark, data.mocha);
     };
     const scripts = populate(document.body, html, url => port.postMessage({ kind: 'link', url }));
+    // The Thread and expanded reader already show the caption. Keep a different
+    // heading, markup, interactive content and script-owned titles untouched.
+    const first = document.body.querySelector(':scope > :not(style)');
+    if (!scripts.length && first instanceof HTMLHeadingElement && !first.childElementCount &&
+        event.data.caption && first.textContent.trim() === event.data.caption.trim()) {
+      first.hidden = true;
+    }
     if (scripts.length) {
       await runScripts(scripts, text => port.postMessage({ kind: 'warning', text }));
     }

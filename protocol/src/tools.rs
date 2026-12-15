@@ -51,6 +51,9 @@ pub const RENAME_THREAD: &str = "rename_thread";
 /// Publish a self-contained Visual in the calling thread.
 pub const HTML_RENDER: &str = "html_render";
 
+/// Check a Visual privately before publishing it, when the Host has a viewer.
+pub const HTML_PREVIEW: &str = "html_preview";
+
 /// The Host tool that lists the Host's threads, as `threads/list` does.
 pub const LIST_THREADS: &str = "list_threads";
 
@@ -184,6 +187,27 @@ pub fn host_catalog() -> Vec<Tool> {
     vec![
         rename_thread(),
         Tool {
+            name: HTML_PREVIEW.to_owned(),
+            title: "Preview a Visual".to_owned(),
+            description: "Check a self-contained HTML page privately. Returns a PNG for you, dimensions, \
+                warnings and the sha256 of the prepared page. Publishes nothing. Use html or an \
+                absolute HTML path. Files require preapproved reads inside this checkout. \
+                Check the narrow layout at width 390 as well. Only inline CSS, SVG, supported \
+                controls and isolated scripts work. No external requests."
+                .to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "html": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_HTML_BYTES},
+                    "path": {"type":"string","description":"Absolute .htm or .html file instead of html."},
+                    "width": {"type":"integer","minimum":240,"maximum":1600,"default":728},
+                    "dark": {"type":"boolean","default":true}
+                },
+                "oneOf": [{"required":["html"]},{"required":["path"]}],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
             name: HTML_RENDER.to_owned(),
             title: "Show a Visual".to_owned(),
             description: "Show a self-contained HTML chart or page inline in this thread. \
@@ -197,6 +221,7 @@ pub fn host_catalog() -> Vec<Tool> {
                 "properties": {
                     "title": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_TITLE},
                     "text": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_TEXT},
+                    "sha256": {"type":"string","pattern":"^[a-f0-9]{64}$","description":"Require these exact prepared bytes."},
                     "html": {"type":"string","minLength":1,"maxLength":crate::visuals::MAX_HTML_BYTES},
                     "path": {"type":"string","description":"Absolute .htm or .html file instead of html."},
                     "handle": {"type":"string","description":"An existing Visual in this thread."},

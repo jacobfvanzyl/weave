@@ -24,6 +24,48 @@ expression: round_trip(&host_catalog())
     }
   },
   {
+    "name": "html_preview",
+    "title": "Preview a Visual",
+    "description": "Check a self-contained HTML page privately. Returns a PNG for you, dimensions, warnings and the sha256 of the prepared page. Publishes nothing. Use html or an absolute HTML path. Files require preapproved reads inside this checkout. Check the narrow layout at width 390 as well. Only inline CSS, SVG, supported controls and isolated scripts work. No external requests.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "html": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512000
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute .htm or .html file instead of html."
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 240,
+          "maximum": 1600,
+          "default": 728
+        },
+        "dark": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "html"
+          ]
+        },
+        {
+          "required": [
+            "path"
+          ]
+        }
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "html_render",
     "title": "Show a Visual",
     "description": "Show a self-contained HTML chart or page inline in this thread. Use html, or an absolute path to a complete HTML file. File and image paths require preapproved reads and must be in this checkout. Supply the conclusion and units in text too. Returns the Visual's handle and revision. To update it in place, pass that handle and the revision you are editing.",
@@ -39,6 +81,11 @@ expression: round_trip(&host_catalog())
           "type": "string",
           "minLength": 1,
           "maxLength": 4096
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "Require these exact prepared bytes."
         },
         "html": {
           "type": "string",

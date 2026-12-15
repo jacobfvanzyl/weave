@@ -1,5 +1,6 @@
 //! Host-owned Visuals. The caller can't select a different Host or thread.
 
+pub(crate) mod preview;
 mod source;
 
 use std::io::Read;
@@ -36,6 +37,7 @@ struct Render {
     html: Option<String>,
     path: Option<PathBuf>,
     height: Option<u32>,
+    sha256: Option<String>,
     handle: Option<String>,
     revision: Option<u32>,
 }
@@ -82,6 +84,26 @@ impl Page {
         }
         Ok(ReadVisualResponse { html })
     }
+}
+
+pub(crate) fn instructions(description: &str, preview: bool) -> String {
+    let check = if preview {
+        " Before sharing, call html_preview at 728 and 390 px. Inspect the PNG and warnings, fix clipping, \
+         then publish the same input with its returned sha256 and contentHeight as height."
+    } else {
+        " This Host has no private preview for this thread. Do not claim you checked the rendering."
+    };
+    format!(
+        "{description} Use for comparisons, trends, diagrams and interactive explanations where a visual \
+         helps. Publish with this tool instead of pasting HTML into the reply. Give it one short title \
+         outside the page. Include the key values and their units in text so it also works offline. \
+         Keep the reply brief. Use responsive inline CSS and SVG on a transparent background in normal flow. \
+         Inherit fonts and use var(--foreground), var(--muted-foreground), var(--border), \
+         var(--chart-1) through var(--chart-6). Prefer readable labels and accessible native controls. \
+         Include a static first view. Optional inline scripts run in an isolated JavaScript subset with \
+         DOM queries, text, style, attributes and click, input and change handlers. No network, external \
+         libraries, browser APIs, storage or host access.{check}"
+    )
 }
 
 fn digest(html: &str) -> String {
@@ -132,6 +154,13 @@ fn label(input: &str, name: &str, limit: usize) -> Result<String, String> {
     Ok(text.to_owned())
 }
 
+async fn prepare(caller: &ThreadHandle, source: Source) -> Result<String, String> {
+    let summary = caller.summary();
+    tokio::task::spawn_blocking(move || source.prepare(&summary))
+        .await
+        .map_err(|_| "Could not prepare this Visual.")?
+}
+
 pub(crate) async fn publish(
     shared: &Shared,
     caller: &ThreadHandle,
@@ -139,14 +168,21 @@ pub(crate) async fn publish(
 ) -> Result<String, String> {
     let input: Render = serde_json::from_value(Value::Object(arguments.clone()))
         .map_err(|e| format!("Invalid Visual: {e}"))?;
-    let summary = caller.summary();
     let source = Source {
         html: input.html,
         path: input.path,
     };
-    let html = tokio::task::spawn_blocking(move || source.prepare(&summary))
-        .await
-        .map_err(|_| "Could not prepare this Visual.")??;
+    let html = prepare(caller, source).await?;
+    let sha256 = digest(&html);
+    if input
+        .sha256
+        .as_ref()
+        .is_some_and(|expected| expected != &sha256)
+    {
+        return Err(
+            "The page or its images changed. Preview the new version before publishing.".into(),
+        );
+    }
     let (handle, revision) = match (input.handle, input.revision) {
         (None, None) => (format!("v-{}", crate::devices::random_id(16)), 1),
         (Some(handle), Some(number)) if number > 0 => {
@@ -162,7 +198,7 @@ pub(crate) async fn publish(
         handle,
         revision,
         height: input.height.map(|h| h.clamp(80, 2000)),
-        sha256: digest(&html),
+        sha256,
         bytes: u32::try_from(html.len()).map_err(|_| "Visual too large.")?,
     };
     let body = match &shared.config.journals {

@@ -11316,6 +11316,7 @@ export const HOST_PROTOCOL = {
     "watch": "threads/watch",
     "listFiles": "files/list",
     "previewFile": "files/preview",
+    "readVisual": "visuals/read",
     "rename": "thread/rename",
     "worktrees": "worktrees",
     "worktreeReview": "worktrees/review",
