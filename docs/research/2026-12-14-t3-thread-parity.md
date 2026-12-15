@@ -15,6 +15,7 @@ The 269 cases cover 11 areas. At the pinned Weave revision, 34 have shared behav
 - **Working through a turn** — [timeline and replay](#a-turn-from-send-to-replay) · [decisions and plans](#when-a-turn-needs-the-person) · [composer and queue](#composing-the-next-turn) · [selection and review](#acting-on-the-answer)
 - **Moving around** — [search, scrolling and accessibility](#finding-the-right-place-and-staying-there) · [workspace and devices](#the-workspace-around-a-thread) · [later changes on main](#changes-after-the-reference-build)
 - **Deciding what to ship** — [delivery order](#recommended-delivery-order) · [verification](#how-to-repeat-the-checks) · [observations](#what-the-paired-fixtures-showed) · [run record](#execution-record)
+- **Checking the shipped changes** — [Reading and acting on replies, phases 1 and 2](2026-12-15-thread-reading-actions.md) · [Files, media and change review, phase 3](2026-12-15-thread-destinations.md). The tables below retain their original revision and verdicts.
 
 ## Reading the evidence
 

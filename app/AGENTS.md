@@ -298,6 +298,10 @@ For Thread rendering, see the [T3 Code parity map](../docs/research/2026-12-14-t
 and [comparison harness](scripts/thread-parity/README.md). Run its Weave examples in either
 browser without a Host. A separate pinned T3 checkout adds paired captures, test evidence
 and an offline review. Keep generated captures and review notes outside the repository.
+For file, media, Find and Changes interactions, add the harness's
+[`--destinations` runs](scripts/thread-parity/README.md#check-files-media-and-change-review).
+The controller in those runs is synthetic. Use `src/host/local.host.test.ts` with
+matching debug binaries to check identical paths on two real test Hosts.
 
 The Bun patch for `@base-ui/react` names WebKit's focus guards for VoiceOver. Their button
 role lets swiping reach the popup (see [Base UI #5237](https://github.com/mui/base-ui/issues/5237)).
