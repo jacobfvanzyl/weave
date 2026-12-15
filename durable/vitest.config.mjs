@@ -11,6 +11,7 @@ export default defineConfig({
         compatibilityDate: "2026-10-23",
         bindings: {
           THREAD_ID: "wt-test012345678901234567",
+          CLIENT_SECRET: randomBytes(32).toString("base64url"),
           BRIDGE_SECRET: randomBytes(32).toString("base64url"),
         },
         durableObjects: { THREADS: { className: "ThreadProbe", useSQLite: true } },

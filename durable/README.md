@@ -89,25 +89,32 @@ on a real, isolated Weave Host, also run
 cargo test --test durable -- --ignored --nocapture
 ```
 
-The [integration test](../dispatcher/tests/durable.rs) creates its own Dispatcher
-directory, joins a Host through a relay, and configures a single `build` operation
-that appends a line to a temporary file. The [local runner](worker/local.mjs)
-binds loopback, creates an exclusive, owner-only grant, and accepts prompts,
-cancellation, reads and human answers on its private stdin. The Dispatcher
-connects to the object over an authenticated WebSocket. The test drops the first
-Host reply, restarts the Dispatcher, answers the question, checks the queued
-follow-up and counts the actual writes. It also cancels a pending call while the
-Host is unavailable. The test directories and grant are disposable.
+The [integration tests](../dispatcher/tests/durable.rs) start local workerd,
+a disposable Dispatcher and a joined Host through a relay. A configured
+`build` appends a line to a temporary file. The operations-only test drops
+the first Host reply, restarts the Dispatcher and counts the writes. It
+also cancels a wait while the Host is offline.
+
+The client test uses the regular Rust Host client over the Dispatcher's
+socket. It resolves and attaches to a Thread, prompts it, queues a follow-up
+and detaches during a question. It stops the Dispatcher and replaces workerd,
+reusing the object's SQLite storage. On reconnect it checks the journal
+position, pending question, request key and queue. It answers once, follows
+both turns and cancels a later sleeping turn. The test checks the build ran
+once. Worker tests also evict the instance with two views and race their
+answers.
 
 The [bridge contract](../docs/specs/wve-175-dispatcher.md#operations-for-a-durable-object-wve-292-experimental)
-describes the opt-in. Only the operation name, key, target and task identifiers
-and bounded receipt travel over this socket. The Host keeps its code, working
-directory, credentials and receipt. Its output goes back to the object and can
-include sensitive data. The object stores the prompt, result, question, answer
-and Pi history locally in this experiment. Use synthetic data only. There is no
-deployment target, live model or change to webhook ingress. Choosing
-`--agent durable` still runs the local ACP adapter. Existing clients cannot
-attach to this experimental Thread yet.
+describes the two grants. Prompts, answers, journal events and tool output
+pass through the Dispatcher on carried connections. The object stores them
+locally for this experiment and runs a scripted Pi model. Only the operation
+name, key, target, task ID and bounded receipt cross the operations connection.
+The executing Host keeps its code, working directory, credentials and receipt.
+Command output can contain sensitive data. Use synthetic data only.
+
+This proof provisions one text-only Thread. There is no app picker, real
+model credential, deployment target or change to webhook ingress. Choosing
+`--agent durable` still runs the local ACP adapter.
 
 ### Driving the local bridge by hand
 
@@ -123,17 +130,33 @@ node durable/worker/local.mjs "$WEAVE_DISPATCHER_DIR" "$HOST_ID"
 The runner writes its grant once and prints the Thread ID and loopback
 origin. Start the built `weave dispatcher run` in another shell with the
 same development directory and its usual development listen settings.
-Send one JSON object per line to the runner. Wait for `{"type":"waiting"}`
-to return `true`, then try
+With the runner still open, set `THREAD_ID` to the printed ID. In a shell
+with the same `WEAVE_DISPATCHER_DIR`, use the existing client commands
 
-```jsonl
-{"type":"submit","id":"turn-1","content":"build first"}
-{"type":"read"}
+```sh
+weave threads list --host runtime:durable
+weave threads prompt --host runtime:durable --key demo --wait "$THREAD_ID" hello
+weave threads read --host runtime:durable "$THREAD_ID"
+weave threads follow --host runtime:durable --json "$THREAD_ID"
 ```
 
-Repeat the read until `pending` contains a `weave_ask`. Answer with
-`{"type":"answer","task":17,"content":"yes"}`, replacing 17 with that
-request's task number. A new turn using `build first` reads the previous
-receipt. A different key authorizes another execution. Stop the development
-Dispatcher, close the runner's stdin and discard the test grant. The runner
-removes its temporary object storage on normal exit.
+Expect `Echo hello`. Run the same prompt with the same key to retrieve the
+original turn. Stop following with Ctrl-C. Disconnecting a view leaves work
+running. `weave threads cancel --host runtime:durable "$THREAD_ID"` cancels
+a turn. `weave threads close --host runtime:durable "$THREAD_ID"` ends this
+disposable Thread. This probe cannot reopen a closed Thread.
+
+A prompt of `build first` also exercises the real configured operation.
+After a successful build, a client can answer the form with `pending/answer`.
+The Rust integration test demonstrates this. The build key `first` selects
+the Host receipt. A different build key authorizes another execution.
+The question is simulated and approving it releases nothing.
+
+With `--operations-only` appended to the runner command, the client grant
+is absent. The original test fixture then accepts newline-delimited JSON on
+stdin, including `{"type":"submit","id":"turn-1","content":"build first"}`,
+`{"type":"read"}` and `{"type":"answer","task":17,"content":"yes"}` with
+the actual task number. Client mode disables these private mutations.
+
+Stop the development Dispatcher, close the runner's stdin and discard the
+test grant. The runner removes its temporary object storage on normal exit.

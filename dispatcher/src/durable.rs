@@ -40,7 +40,7 @@ use zeroize::Zeroizing;
 
 use crate::Shared;
 
-type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
+pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type ResultOf<T> = Result<T, &'static str>;
 const WAIT: Duration = Duration::from_secs(15);
 pub(crate) const ORIGIN: &str = "runtime:durable";
@@ -48,17 +48,33 @@ const INVALID: &str = "invalid durable.json";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Grant {
+pub(crate) struct Grant {
     origin: String,
-    thread_id: ThreadId,
+    pub(crate) thread_id: ThreadId,
     host_id: String,
     operations: Vec<String>,
     #[serde(deserialize_with = "secret")]
     secret: Zeroizing<String>,
+    // Absent in an operations-only installation.
+    #[serde(default, deserialize_with = "optional_secret")]
+    client_secret: Option<Zeroizing<String>>,
 }
 
 fn secret<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Zeroizing<String>, D::Error> {
     String::deserialize(de).map(Zeroizing::new)
+}
+
+fn optional_secret<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Option<Zeroizing<String>>, D::Error> {
+    secret(de).map(Some)
+}
+
+fn valid_secret(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
 fn load(dir: &Path) -> ResultOf<Option<Grant>> {
@@ -96,11 +112,11 @@ fn load(dir: &Path) -> ResultOf<Option<Grant>> {
             .operations
             .iter()
             .any(|s| s.trim().is_empty() || s.len() > 128 || s.chars().any(char::is_control))
-        || grant.secret.len() != 43
-        || !grant
-            .secret
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        || !valid_secret(&grant.secret)
+        || grant
+            .client_secret
+            .as_ref()
+            .is_some_and(|key| !valid_secret(key) || key == &grant.secret)
     {
         return Err(INVALID);
     }
@@ -108,14 +124,18 @@ fn load(dir: &Path) -> ResultOf<Option<Grant>> {
     Ok(Some(grant))
 }
 
-pub(crate) fn start(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
-    let grant = match load(&shared.config.paths.dir) {
-        Ok(grant) => grant?,
+pub(crate) fn configured(dir: &Path) -> Option<Arc<Grant>> {
+    match load(dir) {
+        Ok(grant) => grant.map(Arc::new),
         Err(reason) => {
             tracing::warn!(reason, "Durable Thread disabled");
-            return None;
+            None
         }
-    };
+    }
+}
+
+pub(crate) fn start(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
+    let grant = shared.durable.clone()?;
     let shared = Arc::clone(shared);
     Some(tokio::spawn(async move {
         let mut delay = 1;
@@ -185,11 +205,25 @@ async fn receive(socket: &mut Socket) -> ResultOf<Reply> {
     }
 }
 
-async fn connect(grant: &Grant) -> ResultOf<Socket> {
-    let url = format!("{}/v1/threads/{}/operations", grant.origin, grant.thread_id);
+enum Channel {
+    Operations,
+    Client,
+}
+
+async fn connect(grant: &Grant, channel: Channel) -> ResultOf<Socket> {
+    let (route, domain, key, limit) = match channel {
+        Channel::Operations => ("operations", "weave-operation-v1", &grant.secret, 16384),
+        Channel::Client => (
+            "client",
+            "weave-client-v1",
+            grant.client_secret.as_ref().ok_or(INVALID)?,
+            1024 * 1024,
+        ),
+    };
+    let url = format!("{}/v1/threads/{}/{route}", grant.origin, grant.thread_id);
     let limits = WebSocketConfig::default()
-        .max_frame_size(Some(16384))
-        .max_message_size(Some(16384));
+        .max_frame_size(Some(limit))
+        .max_message_size(Some(limit));
     let (mut socket, _) = tokio_tungstenite::connect_async_with_config(url, Some(limits), true)
         .await
         .map_err(|_| "offline")?;
@@ -203,15 +237,8 @@ async fn connect(grant: &Grant) -> ResultOf<Socket> {
     // loopback listener which might have taken the development port.
     let client = random_id(32);
     let proof = |role: &str| -> ResultOf<Hmac<Sha256>> {
-        let mut mac =
-            Hmac::<Sha256>::new_from_slice(grant.secret.as_bytes()).map_err(|_| INVALID)?;
-        mac.update(
-            format!(
-                "weave-operation-v1\n{role}\n{}\n{nonce}\n{client}",
-                grant.thread_id
-            )
-            .as_bytes(),
-        );
+        let mut mac = Hmac::<Sha256>::new_from_slice(key.as_bytes()).map_err(|_| INVALID)?;
+        mac.update(format!("{domain}\n{role}\n{}\n{nonce}\n{client}", grant.thread_id).as_bytes());
         Ok(mac)
     };
     let signature = URL_SAFE_NO_PAD.encode(proof("dispatcher")?.finalize().into_bytes());
@@ -233,7 +260,7 @@ async fn connect(grant: &Grant) -> ResultOf<Socket> {
 }
 
 async fn collect(shared: &Shared, grant: &Grant, delay: &mut u64) -> ResultOf<()> {
-    let mut socket = timeout(WAIT, connect(grant))
+    let mut socket = timeout(WAIT, connect(grant, Channel::Operations))
         .await
         .map_err(|_| "timeout")??;
     loop {
@@ -270,6 +297,16 @@ async fn collect(shared: &Shared, grant: &Grant, delay: &mut u64) -> ResultOf<()
 }
 
 impl Grant {
+    pub(crate) fn owns(&self, id: &ThreadId) -> bool {
+        self.client_secret.is_some() && self.thread_id == *id
+    }
+
+    pub(crate) async fn client(&self, wait: Duration) -> ResultOf<Socket> {
+        timeout(wait, connect(self, Channel::Client))
+            .await
+            .map_err(|_| "timeout")?
+    }
+
     fn permits(&self, args: &Args) -> bool {
         args.host == self.host_id
             && self.operations.contains(&args.name)
@@ -361,6 +398,15 @@ mod tests {
         config["origin"] = json!("wss://example.com");
         save(&config);
         assert!(matches!(load(dir.path()), Ok(Some(_))));
+        let grant = load(dir.path()).expect("valid").expect("configured");
+        assert!(!grant.owns(&grant.thread_id));
+        config["clientSecret"] = config["secret"].clone();
+        save(&config);
+        assert!(load(dir.path()).is_err());
+        config["clientSecret"] = json!(random_id(32));
+        save(&config);
+        let grant = load(dir.path()).expect("valid").expect("configured");
+        assert!(grant.owns(&grant.thread_id));
         config["threadId"] = json!("legacy");
         save(&config);
         assert!(load(dir.path()).is_err());
@@ -417,9 +463,11 @@ mod tests {
                 .await
                 .expect("reflection");
         };
-        let (result, ()) = timeout(WAIT, async { tokio::join!(connect(&grant), server) })
-            .await
-            .expect("handshake");
+        let (result, ()) = timeout(WAIT, async {
+            tokio::join!(connect(&grant, Channel::Operations), server)
+        })
+        .await
+        .expect("handshake");
         assert!(matches!(result, Err("invalid proof")));
     }
 }

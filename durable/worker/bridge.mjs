@@ -1,11 +1,15 @@
-// Only this entry point speaks HTTP. Submissions, history and human answers
-// stay on the private object stub, outside the Dispatcher's capability.
+// Independent capabilities. A collector never gains access to the transcript
+// or to pending answers, even when it knows the Thread ID.
+function channel(url, env) {
+  if (url.pathname === `/v1/threads/${env.THREAD_ID}/operations`) return "operations";
+  if (url.pathname === `/v1/threads/${env.THREAD_ID}/client` && env.CLIENT_SECRET) return "client";
+}
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
     if (
       !/^wt-[A-Za-z0-9_-]{22}$/.test(env.THREAD_ID) ||
-      url.pathname !== `/v1/threads/${env.THREAD_ID}/operations` ||
+      !channel(url, env) ||
       url.search ||
       request.method !== "GET"
     ) {
@@ -16,8 +20,12 @@ export default {
 };
 
 export function upgrade(ctx, env, request) {
+  const route = channel(new URL(request.url), env);
   if (
     !/^[A-Za-z0-9_-]{43}$/.test(env.BRIDGE_SECRET) ||
+    !route ||
+    (route === "client" &&
+      (!/^[A-Za-z0-9_-]{43}$/.test(env.CLIENT_SECRET) || env.CLIENT_SECRET === env.BRIDGE_SECRET)) ||
     !env.THREAD_ID ||
     !ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID))
   ) {
@@ -28,12 +36,13 @@ export function upgrade(ctx, env, request) {
   const [client, server] = Object.values(new WebSocketPair());
   const nonce = crypto.randomUUID();
   ctx.acceptWebSocket(server);
-  server.serializeAttachment({ nonce });
+  server.serializeAttachment({ nonce, route });
   server.send(JSON.stringify({ type: "challenge", nonce }));
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export async function authenticate(socket, env, challenge, request) {
+export async function authenticate(socket, env, { nonce: challenge, route }, request) {
+  const client = route === "client";
   // Consume the challenge before yielding, including on an invalid attempt.
   socket.serializeAttachment("checking");
   if (
@@ -46,13 +55,17 @@ export async function authenticate(socket, env, challenge, request) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(env.BRIDGE_SECRET),
+    encoder.encode(client ? env.CLIENT_SECRET : env.BRIDGE_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify", "sign"],
   );
   const input = (role) =>
-    encoder.encode(["weave-operation-v1", role, env.THREAD_ID, challenge, request.nonce].join("\n"));
+    encoder.encode(
+      [client ? "weave-client-v1" : "weave-operation-v1", role, env.THREAD_ID, challenge, request.nonce].join(
+        "\n",
+      ),
+    );
   const bytes = Uint8Array.from(atob(request.proof.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
@@ -64,6 +77,6 @@ export async function authenticate(socket, env, challenge, request) {
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
-  socket.serializeAttachment("ready");
+  socket.serializeAttachment(client ? { client: true } : "ready");
   socket.send(JSON.stringify({ type: "authenticated", proof }));
 }

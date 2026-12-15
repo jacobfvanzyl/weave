@@ -6,16 +6,28 @@ import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { ask, ready, result, unknown, waitingTools } from "../waits.mjs";
 import { model, operation } from "./model.mjs";
+import { ClientThread } from "./thread.mjs";
 import { authenticate, upgrade } from "./bridge.mjs";
 export { default } from "./bridge.mjs";
 
 const heartbeat = 60_000;
+const mutations = new Set([
+  "turn/start",
+  "turn/cancel",
+  "queue/add",
+  "queue/resume",
+  "queue/remove",
+  "pending/answer",
+  "thread/close",
+]);
 
 export class ThreadProbe extends DurableObject {
   #db;
   #harness;
   #root;
   #starting = 0;
+  #clients;
+  #tail = Promise.resolve();
   provider;
   now = () => Date.now();
 
@@ -43,7 +55,7 @@ export class ThreadProbe extends DurableObject {
           now: () => this.now(),
           onWake: () => {
             if (this.#harness && !this.#starting) {
-              ctx.waitUntil(this.#settle().catch(() => ctx.abort("Could not settle Thread")));
+              ctx.waitUntil(this.#serial(() => this.#settle()));
             }
           },
         },
@@ -52,8 +64,12 @@ export class ThreadProbe extends DurableObject {
       this.#root = await this.#harness.root(context, {
         agent: { model: { provider: "faux", modelId: "faux-1" } },
       });
+      if (env.CLIENT_SECRET && ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID))) {
+        this.#clients = new ClientThread(ctx, env.THREAD_ID);
+      }
+      if (this.#clients?.state.cancel) await this.#abort();
       this.#harness.resume();
-      await this.#settle();
+      await this.#serial(() => this.#settle());
     });
   }
 
@@ -66,7 +82,22 @@ export class ThreadProbe extends DurableObject {
     return Number.isFinite(when) ? this.ctx.storage.setAlarm(when) : this.ctx.storage.deleteAlarm();
   }
 
+  // Serialize short transitions, never the lifetime of a Pi run. An alarm,
+  // collector and two people can all arrive at the same sleeping task.
+  #serial(work) {
+    const done = this.#tail.then(work);
+    this.#tail = done.catch(() => this.ctx.abort("Could not settle Thread"));
+    return done;
+  }
+
   async #settle() {
+    await this.#clients?.advance({
+      submit: (requestId, content) => this.#submit(requestId, content),
+      answer: (task, value) => this.#deliver(task, value),
+      abort: () => this.#abort(),
+      status: async (id) => (await this.#harness.submission(id, context)).status(context),
+      read: (after) => this.read(after),
+    });
     await this.#arm();
     if (!this.#starting && !this.#harness.wake().active) await this.#publish();
   }
@@ -83,19 +114,25 @@ export class ThreadProbe extends DurableObject {
   }
 
   async alarm() {
-    await this.#start(() => this.#harness.resume());
+    await this.#serial(() => this.#start(() => this.#harness.resume()));
+  }
+
+  #submit(requestId, content) {
+    return this.#root.submit({ type: "input", content, requestId, whenBusy: "followUp" }, context);
   }
 
   async submit(turnId, content) {
-    const submission = await this.#start(() =>
-      this.#root.submit({ type: "input", content, requestId: turnId, whenBusy: "followUp" }, context),
-    );
+    const submission = await this.#start(() => this.#submit(turnId, content));
     return submission.id;
   }
 
   async cancel() {
+    await this.#start(() => this.#abort());
+  }
+
+  async #abort() {
     const following = this.ctx.getWebSockets().filter((s) => s.deserializeAttachment()?.task);
-    await this.#start(() => this.#root.abort(context));
+    await this.#root.abort(context);
     // Release a collector following a long job so the next turn needn't wait
     // for its receipt. Aborting a turn does not kill an already accepted job.
     for (const socket of following) {
@@ -120,10 +157,20 @@ export class ThreadProbe extends DurableObject {
   }
 
   async answer(task, answer) {
+    return this.#start(() => this.#deliver(task, answer));
+  }
+
+  async #deliver(task, answer) {
     const call = (await this.#pending()).find((c) => c.task === task && c.name === ask.name);
     if (!call) return "closed";
-    if (typeof answer !== "string") return "invalid";
-    return this.#signal(task, result(answer));
+    if (answer !== null && typeof answer !== "string") return "invalid";
+    return this.#harness.signal(
+      task,
+      ready,
+      "result",
+      JSON.stringify(answer === null ? result("Question dismissed", true) : result(answer)),
+      context,
+    );
   }
 
   async complete(task, receipt) {
@@ -133,6 +180,7 @@ export class ThreadProbe extends DurableObject {
       return "invalid";
     switch (receipt.state) {
       case "unknown":
+        this.#clients?.uncertain();
         return this.#signal(task, unknown("Operation outcome unknown"));
       case "refused":
         return this.#signal(task, result("Operation refused", true));
@@ -178,16 +226,21 @@ export class ThreadProbe extends DurableObject {
       return socket.close(1003, "Expected JSON");
     }
     const state = socket.deserializeAttachment();
-    if (state?.nonce) return authenticate(socket, this.env, state.nonce, request);
+    if (state?.nonce) return authenticate(socket, this.env, state, request);
+    if (state?.client) {
+      const handle = () => this.#clients.message(socket, request);
+      return this.#serial(() => (mutations.has(request?.method) ? this.#start(handle) : handle()));
+    }
     if (state !== "ready" && !state?.task) return socket.close(1008, "Unexpected request");
     if (request?.type === "pull") {
-      socket.serializeAttachment("waiting");
-      await this.#publish();
-      if (socket.deserializeAttachment() === "waiting") socket.send(JSON.stringify({ type: "idle" }));
-      return;
+      return this.#serial(async () => {
+        socket.serializeAttachment("waiting");
+        await this.#publish();
+        if (socket.deserializeAttachment() === "waiting") socket.send(JSON.stringify({ type: "idle" }));
+      });
     }
     if (request?.type === "complete") {
-      const status = await this.complete(request.task, request.receipt);
+      const status = await this.#serial(() => this.complete(request.task, request.receipt));
       if (status === "delivered" || status === "closed") {
         socket.serializeAttachment("ready");
         socket.send(JSON.stringify({ type: "ack" }));
@@ -198,6 +251,7 @@ export class ThreadProbe extends DurableObject {
   }
 
   webSocketClose(socket, code) {
+    if (socket.deserializeAttachment()?.attached) this.#clients.changed();
     if (code === 1006 || socket.readyState === WebSocket.CLOSED) return;
     if (code === 1005) socket.close();
     else socket.close(code);

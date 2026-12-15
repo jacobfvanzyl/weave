@@ -82,22 +82,31 @@ Host was online. After the build returned, we stopped the Dispatcher and
 answered the pending question through the runner. The object completed
 the turn while the Dispatcher was down.
 
+## Carried clients (2026-12-15)
+
+The [client experiment](../../dispatcher/tests/durable.rs) uses the existing
+Rust Host client. It attached by Weave Thread ID, observed an operation on a
+joined Host, and detached with an unanswered question and another prompt
+queued. We stopped the Dispatcher and replaced the local Workers runtime.
+The object recovered from its SQLite directory. Reattachment from a saved
+journal position returned only the unseen events and the same pending request.
+The client answered once, received the reply and saw the queued turn complete.
+The target file held one line. Separate Worker tests retained attached views
+over eviction and accepted one of two simultaneous answers.
+
+[The object](../../durable/worker/thread.mjs) owns the Weave journal and
+admission queue for this path. It associates Weave turn IDs with Pi
+submission IDs. The authenticated collector still sees only operations.
+A separate [client grant](../specs/wve-175-dispatcher.md#carried-access-to-the-durable-object-wve-292-experimental)
+carries the person's Host protocol connections through the Dispatcher.
+
 ## Limits and next decision
 
 Prompts, results and answers are synthetic. Only the isolated Host runs
-a configured command. The model is Pi's faux provider. The Worker serves
-only the [operations bridge](../specs/wve-175-dispatcher.md#operations-for-a-durable-object-wve-292-experimental)
-on loopback. There is no deployment, public ingress or model credential.
-The test grant covers one Thread and one Host. Production key provisioning
-and rotation remain open.
-
-The probe reads Pi entries and uses Pi's queue. Clients use Weave journal
-positions and the Host's queue today. The next test should attach a real
-client through a local Dispatcher, disconnect it during an operation and
-recover by Weave journal position. Keep one authority for each Thread
-and keep questions on the client path. Decide how to preserve Weave's
-journal, permissions and turn IDs independently of Pi's storage format
-before moving any real history.
+a configured command. The model is Pi's faux provider. Both routes run on
+loopback. There is no deployment, public ingress or model credential.
+The grant covers one Thread and one compute Host. App discovery, production
+key provisioning, rotation and moving existing history remain open.
 
 The simulated interruption precedes the first token. Before rollout, test
 an interrupted live stream and a target machine failure during execution.

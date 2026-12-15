@@ -25,6 +25,12 @@ export async function runtimeFor(dir, bindings = {}) {
     exports: { ThreadProbe: { type: "durable-object", storage: "sqlite" } },
   };
   for (const [key, value] of Object.entries(bindings)) config.env[key] = { type: "text", value };
-  return () =>
-    new Miniflare({ host: "127.0.0.1", workers: [{ config }], resourcePersistencePath: dir, cf: false });
+  return (port = 0) =>
+    new Miniflare({
+      port,
+      host: "127.0.0.1",
+      workers: [{ config }],
+      resourcePersistencePath: dir,
+      cf: false,
+    });
 }

@@ -1,6 +1,12 @@
 import { env } from "cloudflare:workers";
-import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
-import { expect, it } from "vitest";
+import { evictDurableObject, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { beforeEach, expect, it } from "vitest";
+import { ClientThread } from "./thread.mjs";
+
+// The bridge is pinned to one object, shared by all the socket fixtures.
+beforeEach(async () => {
+  await reset();
+});
 
 const alarm = (stub) => runInDurableObject(stub, (_, ctx) => ctx.storage.getAlarm());
 const messages = (view) => view.entries.flatMap((e) => e.model ?? []);
@@ -103,7 +109,10 @@ it("stops after an uncertain operation without asking again", async () => {
   expect(await thread.complete(call.task, receipt)).toBe("closed");
 });
 
-const upgrade = (thread) => thread.fetch("https://example.test/", { headers: { Upgrade: "websocket" } });
+const upgrade = (thread, route = "operations") =>
+  thread.fetch(`https://example.test/v1/threads/${env.THREAD_ID}/${route}`, {
+    headers: { Upgrade: "websocket" },
+  });
 const nextFrame = (socket) =>
   new Promise((resolve) => {
     socket.addEventListener("message", (e) => resolve(JSON.parse(e.data)), { once: true });
@@ -111,8 +120,9 @@ const nextFrame = (socket) =>
 const closed = (socket) =>
   new Promise((resolve) => socket.addEventListener("close", (e) => resolve(e.code), { once: true }));
 
-async function connect(thread) {
-  const socket = (await upgrade(thread)).webSocket;
+async function connect(thread, route = "operations", wrongKey = false) {
+  const socket = (await upgrade(thread, route)).webSocket;
+  const isClient = route === "client";
   const first = nextFrame(socket);
   socket.accept();
   const { nonce } = await first;
@@ -121,13 +131,15 @@ async function connect(thread) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(env.BRIDGE_SECRET),
+    encoder.encode(isClient !== wrongKey ? env.CLIENT_SECRET : env.BRIDGE_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
   );
   const proof = async (role) => {
-    const data = encoder.encode(`weave-operation-v1\n${role}\n${env.THREAD_ID}\n${nonce}\n${client}`);
+    const data = encoder.encode(
+      `weave-${isClient ? "client" : "operation"}-v1\n${role}\n${env.THREAD_ID}\n${nonce}\n${client}`,
+    );
     const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
     return btoa(String.fromCharCode(...bytes))
       .replaceAll("+", "-")
@@ -140,6 +152,12 @@ async function connect(thread) {
     return frame;
   };
   const auth = { type: "authenticate", nonce: client, proof: await proof("dispatcher") };
+  if (wrongKey) {
+    const end = closed(socket);
+    send(auth);
+    expect(await end).toBe(1008);
+    return;
+  }
   expect(await request(auth)).toEqual({ type: "authenticated", proof: await proof("worker") });
   return { socket, send, request, auth };
 }
@@ -243,4 +261,184 @@ it.each(["failed", "cancelled", "refused"])("reports %s without asking for appro
     isError: true,
     content: [{ text: expect.stringContaining("Operation " + state) }],
   });
+});
+
+const prompt = (text) => [{ type: "text", text }];
+async function client(thread) {
+  const { socket, send } = await connect(thread, "client");
+  let seq = 0;
+  const frames = [];
+  const pending = new Map();
+  socket.addEventListener("message", (event) => {
+    const frame = JSON.parse(event.data);
+    if (frame.id == null) frames.push(frame);
+    else {
+      pending.get(frame.id)(frame);
+      pending.delete(frame.id);
+    }
+  });
+  const call = (method, params = {}) =>
+    new Promise((resolve) => {
+      const id = ++seq;
+      pending.set(id, resolve);
+      send({ jsonrpc: "2.0", id, method, params: { threadId: env.THREAD_ID, ...params } });
+    });
+  const hello = await call("host/hello", {
+    auth: { method: "dispatcher" },
+    client: { name: "test", version: "0" },
+    protocol: { min: 3, max: 3 },
+  });
+  expect(hello.result.host.id).toBe("runtime:durable");
+  return { call, frames, socket };
+}
+
+it("separates operation and client keys and scopes client requests to the granted Thread", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  await connect(thread, "client", true);
+  await connect(thread, "operations", true);
+  const { socket, call } = await client(thread);
+  expect((await call("turn/start", { threadId: "another", prompt: prompt("no") })).error.code).toBe(-32063);
+  expect((await call("queue/add", { origin: {}, prompt: prompt("no") })).error.code).toBe(-32069);
+  expect((await call("turn/start", { prompt: [{ type: "image" }] })).error.code).toBe(-32602);
+  expect((await call("host/shutdown")).error).toBeDefined();
+  expect((await call("threads/list")).result.threads).toHaveLength(1);
+  expect((await thread.read()).entries).toEqual([]);
+  socket.close();
+});
+
+it("keeps the view, request key and pending answer across eviction and orders replay before live events", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const one = await client(thread);
+  const { journal } = (await one.call("thread/attach")).result;
+  const input = { key: "same", prompt: prompt("build check") };
+  const start = (await one.call("turn/start", input)).result;
+  const operation = await connect(thread);
+  const call = await operation.request({ type: "pull" });
+  expect(call.type).toBe("operation");
+  await evictDurableObject(thread);
+  expect((await one.call("turn/start", input)).result).toEqual(start);
+  expect((await one.call("turn/start", { prompt: prompt("busy") })).error.code).toBe(-32065);
+  expect(await operation.request({ type: "complete", task: call.task, receipt })).toEqual({ type: "ack" });
+  const queued = (await one.call("queue/add", { key: "follow", prompt: prompt("next") })).result;
+  expect(queued.started).toBe(false);
+  const pending = one.frames.find((f) => f.method === "pending/added").params.pending;
+  expect(pending.request.message).toBe("Build passed. Approve release?");
+  await evictDurableObject(thread);
+  const two = await client(thread);
+  const after = { journal: journal.id, seq: start.seq };
+  const attached = (await two.call("thread/attach", { after })).result;
+  expect(attached).toMatchObject({
+    replay: { from: 2, reset: false },
+    pending: [pending],
+    clients: 2,
+    activity: "waiting",
+    queue: [{ id: queued.queuedId }],
+  });
+  const answer = { pendingId: pending.id, elicitation: { action: "accept", content: { answer: "yes" } } };
+  const both = await Promise.all([one.call("pending/answer", answer), two.call("pending/answer", answer)]);
+  expect(both.filter((r) => r.result)).toHaveLength(1);
+  expect(both.find((r) => r.error).error.code).toBe(-32066);
+  expect((await one.call("threads/get", { turnId: start.turnId })).result.latestTurn).toMatchObject({
+    state: "ended",
+    message: "Received yes",
+    running: false,
+  });
+  const snapshot = (await two.call("thread/attach", { after: { journal: journal.id, seq: queued.seq } }))
+    .result;
+  expect(snapshot.activity).toBe("idle");
+  expect(snapshot.pending).toEqual([]);
+  const events = one.frames.filter((f) => f.method === "thread/event").map((f) => f.params);
+  expect(events.map((e) => e.seq)).toEqual(Array.from({ length: snapshot.journal.head }, (_, i) => i + 1));
+  expect(events.filter((e) => e.event.kind === "turnEnded")).toHaveLength(2);
+  expect(
+    events
+      .filter((e) => e.event.kind === "update")
+      .map((e) => e.event.notification.update.content?.text)
+      .filter(Boolean),
+  ).toEqual(["Received yes", "Echo next"]);
+  expect(two.frames.find((f) => f.method === "thread/event").params.seq).toBe(2);
+  const reset = (await one.call("thread/attach", { after: { journal: "different", seq: 9999 } })).result;
+  expect(reset.replay).toEqual({ from: 1, reset: true });
+  for (const peer of [one, two, operation]) peer.socket.close();
+});
+
+it("preserves a paused queue and only stops work on explicit cancellation or close", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const { socket, call } = await client(thread);
+  await call("thread/attach");
+  await call("queue/add", { prompt: prompt("build first") });
+  const follow = (await call("queue/add", { prompt: prompt("next") })).result;
+  await call("thread/detach", { close: "ifUnused" });
+  await evictDurableObject(thread);
+  const [job] = (await thread.read()).pending;
+  expect(job.args.key).toBe("first");
+  await call("turn/cancel");
+  expect((await call("thread/attach")).result).toMatchObject({
+    queuePaused: "cancelled",
+    queue: [{ id: follow.queuedId }],
+    activity: "idle",
+  });
+  expect(await thread.complete(job.task, receipt)).toBe("closed");
+  await evictDurableObject(thread);
+  await call("queue/resume");
+  expect((await call("threads/get")).result.latestTurn).toMatchObject({
+    state: "ended",
+    message: "Echo next",
+  });
+  await call("turn/start", { prompt: prompt("build final") });
+  await call("thread/close");
+  expect((await call("thread/attach")).error.code).toBe(-32064);
+  expect((await thread.read()).pending).toEqual([]);
+  socket.close();
+});
+
+it("recovers both sides of the gap between Weave admission and Pi's submission acknowledgement", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const input = { key: "retry", prompt: prompt("build check") };
+  // Commit the normal command, then lose the instance before advance runs.
+  const admitted = await runInDurableObject(thread, (_, ctx) => {
+    const view = new ClientThread(ctx, env.THREAD_ID);
+    return view.commit((s, record, notify) =>
+      view.command(s, record, notify, "turn/start", input, { client: { name: "test", id: "a" } }),
+    );
+  });
+  await evictDurableObject(thread);
+  // Recovery resumes Pi in the background. Wait for its committed sleep.
+  await expect.poll(async () => (await thread.read()).pending[0]?.args.key).toBe("check");
+  const view = await thread.read();
+  // Pi now has the submission. Lose just the admission acknowledgement.
+  await runInDurableObject(thread, (_, ctx) => {
+    const journal = new ClientThread(ctx, env.THREAD_ID);
+    journal.commit((s) => {
+      delete s.turn.submission;
+    });
+  });
+  await evictDurableObject(thread);
+  const { socket, call } = await client(thread);
+  expect((await call("turn/start", input)).result).toEqual(admitted);
+  expect(await thread.read()).toEqual(view);
+  expect(messages(view).filter((m) => m.role === "user")).toHaveLength(1);
+  socket.close();
+});
+
+it("reports uncertainty and keeps the next turn paused even after eviction", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const { socket, call } = await client(thread);
+  await call("queue/add", { prompt: prompt("build check") });
+  await call("queue/add", { prompt: prompt("do not run") });
+  const [op] = (await thread.read()).pending;
+  await thread.complete(op.task, { ...receipt, state: "unknown" });
+  await evictDurableObject(thread);
+  const snapshot = (await call("thread/attach")).result;
+  expect(snapshot).toMatchObject({
+    activity: "idle",
+    queuePaused: "failed",
+    queue: [{ prompt: prompt("do not run") }],
+  });
+  expect((await call("threads/get")).result.latestTurn.error.message).toContain("outcome unknown");
+  const queuedId = snapshot.queue[0].id;
+  expect((await call("queue/remove", { queuedId })).result.removed.id).toBe(queuedId);
+  expect((await call("queue/remove", { queuedId })).result).toEqual({});
+  expect((await call("thread/attach")).result.queuePaused).toBeUndefined();
+  socket.close();
 });

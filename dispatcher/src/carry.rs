@@ -63,6 +63,7 @@ use weave_host_protocol::dispatcher::LOCAL_DEVICE;
 use weave_host_protocol::dispatcher::OpenHostRequest;
 use weave_host_protocol::dispatcher::OpenedHost;
 use weave_host_protocol::dispatcher::Reachability;
+use weave_host_protocol::dispatcher::ResolveThreadRequest;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::websocket::CLOSE_UNAUTHENTICATED;
@@ -433,6 +434,33 @@ async fn open(
     device: &DeviceInfo,
     request: &OpenHostRequest,
 ) -> Result<(OpenedHost, Side), Error> {
+    if request.host == crate::durable::ORIGIN {
+        let offline = || {
+            unavailable(
+                Reachability::Unreachable,
+                "Durable Thread unavailable".into(),
+            )
+        };
+        if request.stream != CarriedStream::Host {
+            return Err(Error::invalid_params().data("Durable Threads have no device streams."));
+        }
+        let grant = shared.durable.as_ref().ok_or_else(offline)?;
+        let (_, socket) = shared
+            .route_thread(ResolveThreadRequest {
+                thread_id: grant.thread_id.clone(),
+                host_id: Some(request.host.clone()),
+            })
+            .await
+            .map_err(|_| offline())?;
+        let socket = socket.ok_or_else(offline)?;
+        return Ok((
+            OpenedHost {
+                host_id: request.host.clone(),
+                name: "Durable Thread".into(),
+            },
+            Side::websocket(socket),
+        ));
+    }
     let host = shared.resolve_host(&request.host)?;
     let handle = {
         let links = lock(&shared.links);

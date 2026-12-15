@@ -1,4 +1,4 @@
-//! Locate the Host responsible for a Thread without starting an agent, copying
+//! Locate the authority responsible for a Thread without starting an agent, copying
 //! history or assigning an offline Host's work elsewhere (ADR 0044).
 
 use agent_client_protocol::Error;
@@ -9,6 +9,8 @@ use weave_host_protocol::threads::RUNTIME_V1;
 use weave_host_protocol::threads::is_weave_id;
 
 use crate::Shared;
+use crate::durable::ORIGIN;
+use crate::durable::Socket;
 use crate::lock;
 
 impl Shared {
@@ -16,6 +18,19 @@ impl Shared {
         &self,
         request: ResolveThreadRequest,
     ) -> Result<ThreadAuthority, Error> {
+        let (owner, socket) = self.route_thread(request).await?;
+        if let Some(mut socket) = socket {
+            let _ = socket.close(None).await;
+        }
+        Ok(owner)
+    }
+
+    // An explicit hosts/open can arrive without a preceding threads/resolve.
+    // Apply the same conflict checks there, keeping the authenticated socket.
+    pub(crate) async fn route_thread(
+        &self,
+        request: ResolveThreadRequest,
+    ) -> Result<(ThreadAuthority, Option<Socket>), Error> {
         let ResolveThreadRequest { thread_id, host_id } = request;
         let global = is_weave_id(&thread_id);
         if !global && host_id.is_none() {
@@ -41,7 +56,11 @@ impl Shared {
                 "Thread authority unavailable. Check the owning Host and its runtime version.",
             )
         };
+        // A client grant pins one Thread, independently of its compute Host.
+        // It remains a claim during an outage. Never fall back to a second owner.
+        let durable = self.durable.as_ref().filter(|g| g.owns(&thread_id));
         if let Some(expected) = &host_id
+            && !(expected == ORIGIN && durable.is_some())
             && !candidates.iter().any(|(id, _)| id == expected)
         {
             return Err(available());
@@ -64,7 +83,8 @@ impl Shared {
         let mut owners = futures::future::try_join_all(checks)
             .await?
             .into_iter()
-            .flatten();
+            .flatten()
+            .chain(durable.map(|_| ORIGIN.to_owned()));
         let owner = owners.next().ok_or_else(available)?;
         if owners.next().is_some() {
             return Err(Error::invalid_params().data("Conflicting Thread authorities."));
@@ -72,10 +92,22 @@ impl Shared {
         if host_id.as_ref().is_some_and(|expected| expected != &owner) {
             return Err(available());
         }
-        Ok(ThreadAuthority {
-            thread_id,
-            host_id: owner,
-            runtime_version: 1,
-        })
+        let socket = match durable {
+            Some(grant) => Some(
+                grant
+                    .client(self.config.reach_timeout)
+                    .await
+                    .map_err(|_| available())?,
+            ),
+            None => None,
+        };
+        Ok((
+            ThreadAuthority {
+                thread_id,
+                host_id: owner,
+                runtime_version: 1,
+            },
+            socket,
+        ))
     }
 }

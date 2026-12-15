@@ -362,7 +362,7 @@ A separate outbound WebSocket carries operations for one opted-in Thread. No Hos
 for it. It uses neither the webhook collector nor a joined Host's agent credentials.
 The [local experiment](../../durable/README.md#local-durable-object-experiment) supplies
 a private `durable.json` in the Dispatcher state directory before startup. Without it the
-Dispatcher opens no such connection. Invalid settings disable only this collector.
+Dispatcher opens no such connection. Invalid settings disable the experimental bridge.
 
 The file is a regular file readable only by its owner (mode 0600). Its fields are
 
@@ -373,6 +373,7 @@ The file is a regular file readable only by its owner (mode 0600). Its fields ar
 | `hostId` | The exact ID of the joined Host allowed to execute the work. |
 | `operations` | Nonempty array of operation names explicitly preapproved for this Thread on this Host. |
 | `secret` | A separate random 32-byte secret encoded as unpadded base64url, shared only with this Thread's Worker. |
+| `clientSecret` | Optional independent key in the same format. Enables carried access to that one Thread for the person's local and paired clients. |
 
 The grant authorizes repeated starts with new keys. Each command, its arguments and its
 directory come from the target Host's configuration. The collector only sends starts and
@@ -399,6 +400,47 @@ again. Only still-pending work is eligible. Repeating a start for the same origi
 Thread and key reads the Host's existing receipt. An unknown outcome stops the round.
 Cancelling the wait withdraws the pending call. A command already accepted by a Host
 may still finish. The collector cannot stop an accepted command.
+
+### Carried access to the Durable Object (WVE-292, experimental)
+
+A client grant adds one claim to `threads/resolve` for the exact granted Weave ID.
+The Dispatcher still checks compatible joined Hosts for conflicting claims. It
+authenticates the object before returning `hostId: "runtime:durable"` and
+`runtimeVersion: 1`. The address is reserved and does not appear in `hosts/list`.
+The ID of the Host executing a build remains independent. Its availability
+does not determine whether the person can attach to the Thread.
+
+For `hosts/open` with that address, the Dispatcher requires the ordinary authenticated
+device or local socket and the Host protocol stream. It checks ownership again and
+opens a dedicated outbound WebSocket to `/v1/threads/<threadId>/client`. Authentication
+uses the same challenge exchange with the client key and the domain `weave-client-v1`
+in place of `weave-operation-v1`. The Worker requires a distinct `CLIENT_SECRET`
+binding. The operations key alone cannot read history, submit a prompt or answer a
+question. A revoked device's carried connections close as usual. Remove the client
+key from both ends and restart the development Dispatcher to disable these views.
+
+After `host/hello` with Dispatcher authentication, the object serves a subset of
+[Host v3](wve-85-host-protocol.md). It supports status, listing, getting a turn,
+attaching and observing, detaching, starting text turns, queueing, removing and
+resuming prompts, answering form elicitations, cancelling and closing. A client
+cannot select another Thread, create an agent, claim a service origin, change
+policy, attach a terminal or open a screen. There is no working tree in the object.
+The required v3 directory is `/` and the process ID is zero.
+
+The object stores Weave request keys, turn IDs, queue and journal positions in
+SQLite. It commits a turn and its key before submitting to Pi with the same turn ID.
+It projects committed Pi entries into Weave events, advancing the Pi cursor in the
+same transaction as those events. A matching journal replays after the supplied
+sequence. A different journal resets the view. The attach snapshot includes
+unanswered questions. The first answer commits before delivery to the sleeping
+task. Detaching, even with `ifUnused`, leaves the Thread alone. Cancellation pauses
+queued work. Explicit close stops the Thread and is final in this local probe.
+
+The Dispatcher forwards the client frames without keeping a second journal. The
+object stores prompts, answers, model history, results and keys for the life of the
+disposable test directory. Use only synthetic data. This experiment has no retention
+service, live model credentials, cloud deployment or connection to the public webhook
+Worker.
 
 ## Schedules
 
