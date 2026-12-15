@@ -1362,6 +1362,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         "--host",
     ]);
     assert!(paired.status.success(), "{}", said(&paired));
+    world.hosts_connected();
     let weave = |args: &[&str]| {
         as_person(world.command(args), &world.home(), true)
             .output()
