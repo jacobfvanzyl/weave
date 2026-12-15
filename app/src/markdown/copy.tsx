@@ -4,6 +4,8 @@ import { AlertCircleIcon, Copy01Icon, Tick02Icon } from '@hugeicons/core-free-ic
 import { platform } from '@/app/platform';
 import { cn } from '@/lib/utils';
 
+type ClipboardContent = string | { text: string; html: string; plainLabel?: string };
+
 type Result = { ok: boolean; label: string };
 
 /** Keep feedback on the control that initiated the write, even with several replies on screen. */
@@ -16,14 +18,15 @@ export function useCopy() {
     return () => clearTimeout(timer);
   }, [result]);
 
-  async function copy(text: string, label = 'Copied', format: 'text' | 'html' = 'text') {
+  async function copy(content: ClipboardContent, label = 'Copied') {
+    const { text, html, plainLabel } = typeof content === 'string' ? { text: content } : content;
     const attempt = ++current.current;
     try {
-      if (format === 'html' && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+      if (html && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
         try {
           await navigator.clipboard.write([new ClipboardItem({
             'text/plain': new Blob([text], { type: 'text/plain' }),
-            'text/html': new Blob([text], { type: 'text/html' }),
+            'text/html': new Blob([html], { type: 'text/html' }),
           })]);
           if (attempt === current.current) setResult({ ok: true, label });
           return;
@@ -33,8 +36,7 @@ export function useCopy() {
         }
       }
       await platform().writeClipboard(text);
-      if (format === 'html') label = 'Copied HTML source';
-      if (attempt === current.current) setResult({ ok: true, label });
+      if (attempt === current.current) setResult({ ok: true, label: plainLabel ?? label });
     } catch {
       if (attempt === current.current) setResult({ ok: false, label: 'Couldn’t copy' });
     }

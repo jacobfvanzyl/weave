@@ -1,3 +1,5 @@
+import stringWidth from 'string-width';
+
 /** Read the semantic content, excluding app controls, duplicate KaTeX glyphs and hidden labels. */
 function cellText(node: Node): string {
   if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
@@ -21,6 +23,39 @@ export function separated(table: HTMLTableElement, delimiter: ',' | '\t') {
 }
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+// Chat clients consume either a fenced plain-text block or a rich, preformatted
+// one. Pad by displayed columns and give each line of a multi-line cell its own row.
+export function tableForChat(table: HTMLTableElement) {
+  const widths: number[] = [];
+  const align = [...table.querySelectorAll('th')].map((cell) => cell.style.textAlign);
+  const rows = [...table.querySelectorAll('tr')].map((row) => {
+    let height = 1;
+    const cells = [...row.querySelectorAll('th,td')].map((cell, i) => {
+      const lines = cellText(cell).replaceAll('\t', ' ').split(/\r?\n/);
+      height = Math.max(height, lines.length);
+      return lines.map((text) => {
+        const width = stringWidth(text);
+        // One unbroken URL must not add thousands of spaces to every other row.
+        widths[i] = Math.max(widths[i] ?? 1, Math.min(80, width));
+        return { text, width };
+      });
+    });
+    return { cells, height };
+  });
+  const lines = rows.flatMap(({ cells, height }, row) => {
+    const body = Array.from({ length: height }, (_, line) => widths.map((width, i) => {
+      const value = cells[i]?.[line];
+      const extra = Math.max(0, width - (value?.width ?? 0));
+      const left = align[i] === 'right' ? extra : align[i] === 'center' ? Math.floor(extra / 2) : 0;
+      return ' '.repeat(left) + (value?.text ?? '') + ' '.repeat(extra - left);
+    }).join('  ').trimEnd());
+    if (row === 0) body.push(widths.map((width) => '-'.repeat(width)).join('  '));
+    return body;
+  }).join('\n');
+  const fence = '`'.repeat((lines.match(/`+/g) ?? []).reduce((n, run) => Math.max(n, run.length + 1), 3));
+  return { text: [fence, lines, fence].join('\n'), html: '<pre>' + escape(lines) + '</pre>' };
+}
 
 // Copy a fresh, inert table. Never put application markup, link targets, inline styles or
 // rendered math into another document. Preserve only semantic formatting and column alignment.

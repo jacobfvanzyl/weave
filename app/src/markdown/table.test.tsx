@@ -48,6 +48,20 @@ describe('copying a reply table', () => {
     expect(write).toHaveBeenCalledWith("Example\tValue\n'=1+2\t-9.25\n'+SUM(B2)\t+15");
   });
 
+  it('aligns chat columns across scripts, embedded breaks and backticks for plain and rich paste', async () => {
+    const user = userEvent.setup();
+    class Item { constructor(readonly formats: Record<string, Blob>) {} }
+    vi.stubGlobal('ClipboardItem', Item);
+    const write = vi.spyOn(navigator.clipboard, 'write').mockResolvedValue(undefined);
+    render(<MessageResponse>{'| City | Q1 |\n| --- | ---: |\n| 東京 | 123 |\n| Mac | 9<br>4 |\n| ``` | &lt;5 |'}</MessageResponse>);
+    await user.click(screen.getByRole('button', { name: 'Copy table' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Copy for chat apps' }));
+    const [item] = write.mock.calls[0][0] as unknown as Item[];
+    const text = 'City   Q1\n----  ---\n東京  123\nMac     9\n        4\n```    <5';
+    expect(await item.formats['text/plain'].text()).toBe('````\n' + text + '\n````');
+    expect(await item.formats['text/html'].text()).toBe('<pre>' + text.replace('<', '&lt;') + '</pre>');
+  });
+
   it('offers both rich and source text when the clipboard can accept HTML', async () => {
     const user = userEvent.setup();
     class Item { constructor(readonly formats: Record<string, Blob>) {} }

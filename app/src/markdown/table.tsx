@@ -3,7 +3,7 @@ import type { ExtraProps } from 'streamdown';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { cn } from '@/lib/utils';
-import { separated, tableHtml } from './table-formats';
+import { separated, tableForChat, tableHtml } from './table-formats';
 import { useBlockSource } from './block-source';
 import { CopyIcon, useCopy } from './copy';
 
@@ -28,7 +28,11 @@ export function ReplyTable({ node, className, ...props }: ComponentProps<'table'
           <DropdownMenuContent align="end" aria-label="Copy table as" className="min-w-44 motion-reduce:animate-none pointer-coarse:*:min-h-10">
             <DropdownMenuItem disabled={!source} onClick={() => source && void copy(source, 'Copied Markdown')}>Copy as Markdown</DropdownMenuItem>
             <DropdownMenuItem onClick={() => void copy(separated(table.current!, ','), 'Copied CSV')}>Copy as CSV</DropdownMenuItem>
-            <DropdownMenuItem onClick={() => void copy(tableHtml(table.current!), 'Copied HTML', 'html')}>Copy as HTML</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => {
+              const html = tableHtml(table.current!);
+              void copy({ html, text: html, plainLabel: 'Copied HTML source' }, 'Copied HTML');
+            }}>Copy as HTML</DropdownMenuItem>
+            <DropdownMenuItem onClick={() => void copy(tableForChat(table.current!), 'Copied for chat')}>Copy for chat apps</DropdownMenuItem>
             <DropdownMenuItem onClick={() => void copy(separated(table.current!, '\t'), 'Copied cells')}>Copy for spreadsheet</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

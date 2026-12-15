@@ -5,7 +5,7 @@ import { samples } from './samples';
 import { narration } from './scenes';
 
 declare global {
-  interface Window { copied: string[]; deny: boolean }
+  interface Window { copied: string[]; rich: string[]; deny: boolean }
 }
 
 /** Isolate clipboard writes before the first action. Never read or overwrite the user's clipboard. */
@@ -24,8 +24,16 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   };
   await page.evaluate(() => {
     window.copied = [];
+    window.rich = [];
     window.deny = false;
     Object.defineProperty(navigator, 'clipboard', { value: {
+      async write([item]: ClipboardItem[]) {
+        if (window.deny) throw new Error('Clipboard unavailable');
+        const html = await (await item.getType('text/html')).text();
+        const text = await (await item.getType('text/plain')).text();
+        window.rich.push(html);
+        window.copied.push(text);
+      },
       async writeText(text: string) {
         if (window.deny) throw new Error('Clipboard unavailable');
         window.copied.push(text);
@@ -46,14 +54,23 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   await pick('Copy as CSV');
   assert.equal(await lastWrite(), 'Device,Outcome,Time\r\nMac,Ready,8.2 s\r\niPad,a | b,11.6 s\r\niPhone,"Pending\napproval",9.3 s\r\nOffline,,');
   await pick('Copy as HTML');
+  await page.waitForFunction(() => window.copied.length === 3);
   assert.match((await lastWrite())!, /<strong>Ready<\/strong>/);
+  const rich = await page.evaluate(() => typeof ClipboardItem !== 'undefined');
+  if (rich) assert.equal(await page.evaluate(() => window.rich[0]), await lastWrite());
+  await pick('Copy for chat apps');
+  await page.waitForFunction(() => window.copied.length === 4);
+  const chat = (await lastWrite())!;
+  assert.match(chat, /^```\nDevice\s+Outcome\s+Time\n-+  -+  -+\n/);
+  assert.match(chat, /iPhone\s+Pending\s+9\.3 s\n +approval\nOffline\n```$/);
+  if (rich) assert.equal(await page.evaluate(() => window.rich[1]), '<pre>' + chat.slice(4, -4) + '</pre>');
   await pick('Copy for spreadsheet');
   assert.equal(await lastWrite(), 'Device\tOutcome\tTime\nMac\tReady\t8.2 s\niPad\ta | b\t11.6 s\niPhone\t"Pending\napproval"\t9.3 s\nOffline\t\t');
   await capture('table');
   await page.evaluate(() => { window.deny = true; });
   await pick('Copy as CSV');
   await main.getByText('Couldn’t copy').waitFor();
-  assert.equal(await page.evaluate(() => window.copied.length), 4);
+  assert.equal(await page.evaluate(() => window.copied.length), 5);
   await page.evaluate(() => { window.deny = false; });
 
   await render('code');
