@@ -1,0 +1,258 @@
+//! Human commands and machine calls share the generated decoder and execution path.
+mod call;
+mod native;
+
+use std::io::Read as _;
+use std::process::ExitCode;
+
+use anyhow::Context as _;
+use anyhow::ensure;
+use clap::Args;
+use clap::Subcommand;
+use serde_json::Value;
+use serde_json::json;
+use weave_remote::pairing::random_id;
+
+use crate::args::prompt_text;
+use call::Call;
+
+#[derive(Subcommand)]
+pub enum Api {
+    /// List operations supported by this client, even offline.
+    List {
+        /// Include input schemas and access requirements as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show an operation's input schema and access requirements.
+    Describe { method: String },
+    /// Invoke an operation. Results are JSON or a stream of JSON lines.
+    Call {
+        method: String,
+        /// JSON object, @file or - for stdin.
+        #[arg(long, default_value = "{}")]
+        args: String,
+    },
+}
+
+#[derive(Args)]
+pub struct Mutation {
+    thread_id: String,
+    /// Require this Thread generation, especially when retrying.
+    #[arg(long)]
+    generation: Option<String>,
+    /// Reuse this unique key only when retrying the same command.
+    // The key doubles as a positional turn ID. Keep a leading '-' from a
+    // random base64url string from being interpreted as a flag on reuse.
+    #[arg(long, default_value_t = format!("cmd-{}", random_id(16)), hide_default_value = true)]
+    key: String,
+}
+
+#[derive(Subcommand)]
+pub enum Thread {
+    /// List accessible native Thread IDs.
+    #[command(alias = "list")]
+    Ls,
+    /// Show current state, including the original pending request.
+    Inspect { thread_id: String },
+    /// Replay public events and replacement state as JSON lines.
+    Events {
+        thread_id: String,
+        /// Resume after a JSON cursor from an entry or state.
+        #[arg(long)]
+        after: Option<String>,
+        /// Keep streaming as work continues.
+        #[arg(long)]
+        follow: bool,
+    },
+    /// Queue a turn and return its receipt. Reads stdin without text.
+    Prompt {
+        #[command(flatten)]
+        target: Mutation,
+        text: Vec<String>,
+    },
+    /// Steer a running turn.
+    Steer {
+        #[command(flatten)]
+        target: Mutation,
+        turn_id: String,
+        text: Vec<String>,
+    },
+    /// Stop a turn without closing the Thread.
+    Cancel {
+        #[command(flatten)]
+        target: Mutation,
+        turn_id: String,
+    },
+    /// Answer a question.
+    Answer {
+        #[command(flatten)]
+        target: Mutation,
+        turn_id: String,
+        request_id: String,
+        text: Vec<String>,
+    },
+    /// Decide a pending approval on its original target.
+    Decide {
+        #[command(flatten)]
+        target: Mutation,
+        turn_id: String,
+        request_id: String,
+        #[arg(value_enum)]
+        decision: Decision,
+    },
+}
+
+#[derive(Clone, clap::ValueEnum)]
+pub enum Decision {
+    Allow,
+    Deny,
+}
+
+pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
+    let call = match command {
+        Thread::Ls => Call::ThreadList {},
+        Thread::Inspect { thread_id } => Call::ThreadInspect { thread_id },
+        Thread::Events {
+            thread_id,
+            after,
+            follow,
+        } => Call::ThreadEvents {
+            thread_id,
+            after: after.map(|s| serde_json::from_str(&s)).transpose()?,
+            follow: Some(follow),
+        },
+        Thread::Prompt {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            text,
+        } => Call::ThreadPrompt {
+            thread_id,
+            key,
+            generation,
+            text: prompt_text(&text)?,
+        },
+        Thread::Steer {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            turn_id,
+            text,
+        } => Call::ThreadSteer {
+            thread_id,
+            key,
+            generation,
+            turn_id,
+            text: prompt_text(&text)?,
+        },
+        Thread::Cancel {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            turn_id,
+        } => Call::ThreadCancel {
+            thread_id,
+            key,
+            generation,
+            turn_id,
+        },
+        Thread::Answer {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            turn_id,
+            request_id,
+            text,
+        } => Call::ThreadAnswer {
+            thread_id,
+            key,
+            generation,
+            turn_id,
+            request_id,
+            text: prompt_text(&text)?,
+        },
+        Thread::Decide {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            turn_id,
+            request_id,
+            decision,
+        } => Call::ThreadDecide {
+            thread_id,
+            key,
+            generation,
+            turn_id,
+            request_id,
+            allow: matches!(decision, Decision::Allow),
+        },
+    };
+    native::execute(call).await
+}
+
+pub async fn whoami() -> anyhow::Result<ExitCode> {
+    native::execute(Call::Whoami {}).await
+}
+
+fn decode(method: &str, source: &str) -> anyhow::Result<Call> {
+    let input = if source == "-" {
+        let mut text = String::new();
+        std::io::stdin().read_to_string(&mut text)?;
+        text
+    } else if let Some(path) = source.strip_prefix('@') {
+        std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?
+    } else {
+        source.to_owned()
+    };
+    let args: Value = serde_json::from_str(&input)?;
+    ensure!(args.is_object(), "--args must be a JSON object");
+    ensure!(
+        args.as_object()
+            .is_some_and(|o| o.values().all(|v| !v.is_null() && v.as_str() != Some(""))),
+        "omit absent arguments and supply nonempty strings"
+    );
+    serde_json::from_value(json!({"method":method,"args":args}))
+        .with_context(|| format!("check weave api describe {method}"))
+}
+
+pub async fn command(command: Api) -> anyhow::Result<ExitCode> {
+    let catalog: Vec<Value> =
+        serde_json::from_str(include_str!("../../../protocol/api/catalog.json"))?;
+    match command {
+        Api::List { json: true } => println!("{}", serde_json::to_string(&catalog)?),
+        Api::List { json: false } => {
+            for item in catalog {
+                println!(
+                    "{:20} {}",
+                    item["name"].as_str().unwrap_or_default(),
+                    item["description"].as_str().unwrap_or_default()
+                );
+            }
+        }
+        Api::Describe { method } => {
+            let item = catalog
+                .iter()
+                .find(|item| item["name"] == method)
+                .context("unknown operation, see weave api list")?;
+            println!("{}", serde_json::to_string_pretty(item)?);
+        }
+        Api::Call { method, args } => return native::execute(decode(&method, &args)?).await,
+    }
+    Ok(ExitCode::SUCCESS)
+}

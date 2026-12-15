@@ -1,5 +1,5 @@
 [workspace]
-members = ["acp-core", "agents", "cli", "coppermind", "dispatcher", "fake-agent", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote", "tui"]
+members = ["acp-core", "agents", "cli", "coppermind", "dispatcher", "fake-agent", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote"]
 resolver = "3"
 
 [workspace.package]
@@ -18,7 +18,7 @@ weave-host = { path = "host" }
 weave-host-client = { path = "host-client" }
 weave-host-protocol = { path = "protocol" }
 weave-remote = { path = "remote" }
-weave-tui = { path = "tui" }
+weave-thread-protocol = { path = "protocol/thread" }
 
 # Subagent sessions and MCP-over-ACP (both drafts) are the only unstable ACP features weave
 # uses; see AGENTS.md. app/src-tauri/Cargo.toml pins the same version.
@@ -40,35 +40,27 @@ core-foundation = "0.10"
 crossterm = "0.29.0"
 # Schedules' cron expressions, with DST handled as GitHub Actions does, over jiff's time zones.
 croner = { version = "4", default-features = false, features = ["jiff"] }
-diffy = "0.4.2"
 flate2 = "1"
 futures = "0.3"
 # Random challenges, pairing codes and ids for paired devices.
 getrandom = "0.3"
-# Codex's file search: ripgrep's walker and nucleo's fuzzy matcher.
-ignore = "0.4.23"
-# Decoding pasted images for the composer's thumbnails, as Codex decodes its pets' frames.
 image = { version = "0.25", default-features = false }
 insta = "1.46.3"
 # Schedules' IANA time zones, from the system's time zone database.
 jiff = "0.2"
 # Stream through Visual markup without treating script or style text as image tags.
 lol_html = "3.0.3"
-nucleo-matcher = "0.3"
 # Paired devices' keys: P-256, the curve the Secure Enclave makes keys on.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 libc = "0.2"
 pretty_assertions = "1"
-pulldown-cmark = { version = "0.13.5", default-features = false }
 # `weave pair`'s QR code, drawn in the terminal.
 qrcode = { version = "0.14", default-features = false }
-regex-lite = "0.1"
 # Fetching the ACP agent registry and its agents' archives.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
 # The Dispatcher's state: triggers, their occurrences and the work waiting for a Host. Bundled,
 # so no system SQLite is needed.
 rusqlite = { version = "0.41", features = ["bundled"] }
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "underline-color"] }
 # TLS for a remote client's WebSocket, with the crypto reqwest already uses.
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 # JSON Schema of the Host protocol, for clients in other languages (the app's TypeScript).
@@ -84,8 +76,6 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 zeroize = "1"
-# Codex's syntax highlighting: syntect with two-face's grammars and themes.
-syntect = { version = "5.3.0", default-features = false, features = ["parsing", "plist-load", "regex-onig"] }
 tar = "0.4.46"
 tempfile = "3"
 thiserror = "2"
@@ -96,12 +86,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 tokio-util = { version = "0.7", features = ["compat"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-two-face = { version = "0.5.1", default-features = false, features = ["syntect-onig"] }
 toml = "0.9"
-unicode-segmentation = "1"
-unicode-width = "0.2"
 url = "2"
-vt100 = "0.16.2"
 zip = { version = "9.5", default-features = false, features = ["deflate"] }
 
 # Debug builds keep line numbers for backtraces and nothing more, and none for dependencies:

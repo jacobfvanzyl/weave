@@ -2259,6 +2259,7 @@ pub struct ThreadAuthority {
 }
 
 /// Advertised only with explicitly provisioned Durable Object placements.
+pub const NATIVE_THREADS: &str = "nativeThreadsV2";
 pub const DURABLE_PLACEMENT: &str = "durablePlacementV1";
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]

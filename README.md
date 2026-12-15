@@ -20,27 +20,35 @@ building and pairing. To explore with sample data, run `bun install` and `bun ru
 in `app/`, then open [a split Session](http://localhost:5174/?mock=desk) or
 [the simulated desktop](http://localhost:5174/?mock=desktop).
 
-## Run the terminal client
+## Use the Rust CLI
 
-The terminal client runs fullscreen with the composer below the transcript.
-Use `--no-alt-screen` to keep finished history in your terminal's scrollback.
+Run `cargo build -p weave-cli` and use `./target/debug/weave` from this checkout.
+Bare `weave` shows Dispatcher status. The app is the interactive client.
 
 ```bash
-cargo build                                        # from the repository root
-./target/debug/weave --agent claude                # or codex, gemini
-./target/debug/weave --agent opencode              # any agent in the ACP registry
-./target/debug/weave agents                        # list presets, config and registry agents
-./target/debug/weave -- my-agent --acp             # any ACP command
-./target/debug/weave --agent claude --resume       # pick a previous thread
-./target/debug/weave --continue                    # latest thread here, with the agent last used here
-./target/debug/weave agents login --agent codex    # sign in; `agents logout` signs out
-./target/debug/weave run --agent claude "…"        # one prompt, headless, reply on stdout
-./target/debug/weave threads                       # threads open in the daemon
-./target/debug/weave agents smoke --agent claude   # one headless turn, every event printed
+weave whoami
+weave api list
+weave api describe thread.prompt
+weave thread ls
+weave thread inspect "$id"
+weave thread prompt "$id" --key review-1 "Review the current changes"
+weave thread events "$id" --follow
 ```
 
-weave remembers the agent last used in each directory in
-`~/.local/state/weave/recent.json`, for `--continue` (see below).
+Native Threads require a Dispatcher with a v2 grant. They can run without a Session
+or a compute Host. See [native Thread controls](protocol/api/README.md) for
+scripted calls, approval decisions, retries and replay.
+
+### Legacy Host commands
+
+The app, Bots and headless Host commands still use ACP during WVE-310.
+
+```bash
+weave agents
+weave agents login --agent codex
+weave run --agent claude "Summarize this project"
+weave threads
+```
 
 `--agent` takes a preset, an agent from the config, or the id of an agent in the
 [ACP registry](https://agentclientprotocol.com/get-started/registry), in that order. The
@@ -50,58 +58,10 @@ this platform when it has one: downloaded on first use, checked against the regi
 sha256 when given, and unpacked into the cache. Otherwise it runs through `npx` or `uvx`,
 which must be installed.
 
-Agents sign in with their own CLIs. When an agent reports that sign-in is required,
-`weave` offers the agent's sign-in methods and retries.
-
-## Threads that keep running
-
-Agents run in the weave daemon, which `weave` starts in the background the first time
-it's needed, so a thread outlives the TUI. Two TUIs can attach to one thread; each sees
-the other's prompts, and the first to answer a permission prompt answers it for both.
-
-**Opening.** `--resume` and `--continue` only choose which thread to open:
-
-| You run | Agent | Thread |
-| --- | --- | --- |
-| `weave` | `--agent`, else `default_agent` | a new one |
-| `weave --continue` | `--agent`, else the one last used here, else `default_agent` | the latest here for that agent: open ones first, headless runs skipped |
-| `weave --resume <id>` | the one the thread was started with, whatever `--agent` says | that one, in its own directory |
-| `weave --resume` | `--agent`, else `default_agent` | chosen from a list |
-
-Whichever it is, a thread open in the daemon is attached to: the transcript so far, the
-turn if it's still running, and any question the agent is waiting on. A thread a stopped
-daemon left open is taken up again, its transcript from the daemon's journal. Any other is
-reopened from the agent's own history. In the list (`--resume`, Ctrl+R), threads open in
-the daemon wear a badge: `● running`, `● waiting on you`, or `● open` when idle, with how
-many TUIs are attached, and `headless` for `weave run`s. Threads a stopped daemon left
-open lead the list for 30 minutes after they were last used, as if it had stayed up, and
-then take their place among the rest.
-
-**Leaving.**
-
-| You | The turn | The thread |
-| --- | --- | --- |
-| Ctrl+D (empty prompt), close the terminal, or quit | carries on | stays open, and closes after 30 idle minutes with nobody attached |
-| Ctrl+C | stops; Ctrl+C twice once idle quits | as above |
-| switch thread (Ctrl+R) | carries on | closes at once if it's idle and nobody else is attached |
-| `weave threads close <id>` | ends | closes for everyone |
-| `weave daemon stop` or `restart` | is lost | reopens with its transcript when next attached |
-
-A blank thread, one nothing has been sent in yet, has nothing to come back to, so it
-isn't kept: quitting closes it at once (a minute later if the TUI was killed instead),
-`weave daemon stop` closes it too, and a TUI that reconnects starts a new one. It's never
-listed, so `--continue` passes over it; `/reload` still comes back to it.
-
-The daemon itself exits 10 minutes after its last thread and client are gone. Journals of
-threads untouched for 14 days are removed.
-
-When the daemon restarts under an open TUI, the TUI reconnects by itself and carries on in
-the same thread, its transcript and draft as they were; a turn the old daemon was running
-ends with it. It waits about 15 seconds for a daemon to come back without starting one, so
-`weave daemon stop` stays stopped; `/reload` then starts it again.
+Agents sign in with their own CLIs. See `weave agents login --help`.
 
 `weave run` sends one prompt and prints the reply: in a thread of its own, or in one
-named as the TUI names them (`--resume <id>`, `--continue`). Nobody is there to answer the
+selected with `--resume <id>` or `--continue`. Nobody is there to answer the
 agent, so `--approve` lists the tool kinds it may use (`read`, `edit`, `execute`, …, or
 `all`) and everything else is refused. `--detach` leaves the turn running and prints the
 thread's id; `--json` prints every update. `weave agents smoke` takes its prompt and `--approve`
@@ -115,83 +75,6 @@ rebuilt weave. It keeps each
 thread's transcript in `~/.local/state/weave/daemon/threads`, readable only by you, for
 14 days. `--no-daemon` (or `[daemon] enabled = false`) runs agents inside `weave` instead,
 ending them when it exits.
-
-## Keys
-
-| Key | Does |
-| --- | --- |
-| Enter / Shift+Enter | Send / new line. Mid-turn, Enter steers the running turn: the message joins it, with agents that take steering (Claude, Codex). Otherwise it's queued for after the turn, as the agent's slash commands always are |
-| Tab | Mid-turn, queue the message for after the turn instead of steering it |
-| Esc, Ctrl+C | Stop the running turn; Ctrl+C twice when idle quits |
-| Ctrl+D | Quit, on an empty composer; a running turn carries on in the daemon |
-| `/` | Complete the agent's slash commands |
-| `/new` | Start a new thread in this directory, as Claude Code and Codex do; one still at work carries on in the daemon |
-| `/reload` | Restart the TUI in place, picking up a rebuilt weave, and reattach to the thread; the daemon and the agent carry on, mid-turn too (rebuild the binary you run: `cargo build --release` for `weave` on your PATH). After the daemon went away for good, it starts it again |
-| `/rename <title>` | Rename the thread for every client of the weave Host, in place of the agent's own `/rename`; titles the agent sets afterwards don't replace it |
-| `@` | Fuzzy-find a file to attach (tab completes; respects .gitignore): embedded, as an image or audio, or as a link, as the agent allows. Quote paths with spaces: `@"my notes.md"` |
-| Shift+Tab | Next mode |
-| Ctrl+O | Thread settings (mode, model, and the agent's other options) |
-| Ctrl+R | Switch to another thread |
-| PageUp / PageDown, wheel | Scroll the transcript (fullscreen) |
-| Ctrl+Home / Ctrl+End (or Alt+< / Alt+>) | Jump to the start / back to the newest output |
-| Esc while scrolled back | Return to the newest output (before it stops the turn) |
-| Drag | Select transcript text; it is copied when you release |
-| Click | Open or close a tool call's card, or a run of them folded into one row (fullscreen) |
-| Ctrl+T | Full transcript: whole command output, diffs, thoughts and compaction summaries (a pager inline) |
-| Alt+← / Alt+→ | Watch the previous / next agent's transcript when the agent runs subagents (Alt+B / Alt+F on an empty draft); Esc goes back |
-| `/subagents` | Pick a subagent to watch, with what each is doing (once there are any) |
-| F3 | Find text in the full transcript: newest match first, ↑/↓ (or Ctrl+P/Ctrl+N) between matches, Enter to keep reading, Esc to close. In the inline pager, `/` then `n`/`N` |
-| `?` | Keyboard shortcuts (on an empty composer) |
-| Ctrl+G | Switch between the basic and Vim composers, keeping the draft (with `vim = true`) |
-| Ctrl+V | Paste an image from the clipboard as `[image N]` (dragging an image file in works too); in Ghostty and kitty its thumbnail shows above the composer, and fullscreen, in the prompt once sent |
-| `!` | Shell mode: run a command in the thread directory (shown here, not sent to the agent) |
-
-### Vim composer
-
-With `[tui] vim = true`, longer drafts get a Vim composer: new blank threads open in it,
-Shift+Enter in the basic composer moves the draft there, and Ctrl+G switches either way.
-Replies start in the basic composer again. It has relative line numbers (the cursor's line
-numbered from the top), grows to 12 rows or 40% of the screen and then scrolls, and its
-bottom row shows the mode.
-
-- **Modes:** Normal, Insert (`i a I A o O`, `s S C`), Replace (`R`), Visual (`v`, `V`).
-- **Motions:** `h j k l`, `w b e ge` and `W B E`, `0 ^ $`, `gg G`, `f F t T ; ,`, `%`,
-  `{ }`, Enter, `+ -`, with counts.
-- **Editing:** `d c y` with motions or text objects (`iw aw iW aW`, brackets, quotes),
-  `dd cc yy D C Y x X r J ~ p P`, `u` and Ctrl+R, and `.`.
-- **Search:** `/` and `?` within the draft, then `n` and `N`.
-- **Keys that differ:** Ctrl+Enter sends from any mode (Cmd+Enter too, where the terminal
-  reports it), and Enter starts a new line. Esc only changes mode, so it never interrupts the
-  agent; Ctrl+C does. In Normal mode, `k` on the first line and `j` on the last step through
-  earlier prompts, and `/` on an empty draft starts a slash command.
-
-### Subagents
-
-When an agent delegates to subagents (ACP's draft Subagent Sessions; Claude and Codex both
-do), weave shows them as Codex shows its own. The main transcript gets a row as each one is
-spawned, sent input, and finished (`• Completed Robie └ <its reply>`), and the status shows
-how many are running. Alt+←/→ or `/subagents` switch to a subagent's own transcript; Esc
-comes back, Ctrl+C stops one the agent lets you stop, and its permission requests show here,
-named. Messages always go to the main thread.
-
-Permission requests, agent questions (forms and links) and pickers take over the input
-area with their own keys: approvals take `y` (allow), `a` (always), `esc` (reject) or a
-number. Links open in your browser only after you choose to.
-
-The transcript looks like Codex's: commands as `• Ran cmd` with their first lines of
-output, reads and searches grouped as `• Explored`, edits as numbered, tinted diffs, and
-code highlighted with Catppuccin themes. Fullscreen, the agent's work folds as it does in the
-app: tool calls in a row, with the thinking between them, into one shaded row such as
-`• Ran 9 commands, 2 edits · 2m 17s`, a lone call too, saying how many failed, and each call
-in it to a card, its title and status on one row. While a turn runs, its latest work is one `• Working` row with the step
-it's on. Click a row to open it; Ctrl+T shows everything open. Colors adapt to your terminal's background, which
-weave asks the terminal for at startup.
-
-Fullscreen leaves your screen as it was when you quit, then prints how to reopen the
-thread (`weave … --resume <id>`). Selections are copied with `pbcopy` on a local Mac,
-otherwise through the terminal (OSC 52, also over SSH and in tmux with passthrough on).
-Your terminal's own selection still works with its mouse-reporting override, usually
-Shift-drag (Option-drag in iTerm2).
 
 ## Configure
 
@@ -209,21 +92,6 @@ default_agent = "claude"
 client_tools = ["clipboard_write"]
 # Tools the weave Host answers for the agent's own thread, such as renaming it; the same rules.
 host_tools = ["rename_thread"]
-
-[tui]
-alternate_screen = "never"  # always run inline; "auto" (default) and "always" run fullscreen
-# Footer status line: model, agent, mode, directory, thread, context (% used), and cost
-# (at the right; Claude's adapter reports an API-price estimate even under a subscription).
-# [] shows "? for shortcuts".
-status_line = ["agent", "model", "mode", "context", "thread", "cost"]  # the default; "directory" is off
-notifications = true   # desktop notification when a turn ends or needs you, while unfocused;
-                       # in Rex, Rex notifies from the thread's status instead
-terminal_title = true  # window title: activity spinner, thread title, project
-vim = true             # the Vim composer for new threads and multi-line drafts (off by default)
-images = "never"       # no image thumbnails; "auto" (default) shows them where the
-                       # terminal draws Kitty graphics placeholders (Ghostty, kitty; not in tmux)
-mermaid = false        # show Mermaid diagrams' source instead of drawing them as text (on by default)
-math = false           # show TeX math's source instead of Unicode (on by default)
 
 [daemon]
 enabled = false        # run agents inside each weave rather than the shared daemon
@@ -258,11 +126,7 @@ name = "docs"
 url = "https://mcp.example.com"
 ```
 
-Other flags: `--no-alt-screen` (inline for this run), `--no-daemon`, `--cwd`, `--add-dir`, `--no-fs`, `--no-terminal`, `--trace FILE` (ACP SDK
-trace-viewer format; with the daemon, the thread's agent from when this weave attaches, for
-as long as it stays) and `--log-file FILE` (diagnostics). Agents' stderr goes to the
-daemon's log, `~/.local/state/weave/daemon/daemon.log`, or with `--no-daemon` to
-`--log-file`.
+See `weave run --help` for workspace, daemon and tracing options.
 
 ### Run a configured operation on another Host
 
@@ -316,7 +180,7 @@ in a split.
 `weave` is a Cargo workspace at the repository root, one crate per directory: the Host protocol
 (`protocol/`), the Host (`host/`), agents and their launch (`agents/`), ACP (`acp-core/`), a Rust
 client of the Host (`host-client/`), the Dispatcher (`dispatcher/`), remote access (`remote/`),
-the terminal holder (`holder/`), the `weave` binary (`cli/`), the TUI (`tui/`) and two scripted
+the terminal holder (`holder/`), the `weave` binary (`cli/`) and two scripted
 helpers for tests (`fake-agent/` and `fake-screen/`). [`AGENTS.md`](AGENTS.md) says what each owns, and
 [`CONTEXT.md`](CONTEXT.md) is the glossary.
 

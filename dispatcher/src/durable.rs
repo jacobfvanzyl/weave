@@ -60,13 +60,21 @@ pub(crate) struct Grant {
     placement: bool,
     origin: String,
     pub(crate) thread_id: ThreadId,
+    #[serde(default = "legacy_version")]
+    pub(crate) runtime_version: u32,
+    #[serde(default)]
     host_id: String,
+    #[serde(default)]
     operations: Vec<String>,
-    #[serde(deserialize_with = "secret")]
+    #[serde(default, deserialize_with = "secret")]
     secret: Zeroizing<String>,
     // Absent in an operations-only installation.
     #[serde(default, deserialize_with = "optional_secret")]
     client_secret: Option<Zeroizing<String>>,
+}
+
+fn legacy_version() -> u32 {
+    1
 }
 
 fn secret<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Zeroizing<String>, D::Error> {
@@ -117,10 +125,21 @@ fn load(dir: &Path) -> ResultOf<Option<Vec<Grant>>> {
     let mut ids = std::collections::HashSet::new();
     let mut keys = std::collections::HashSet::new();
     for grant in &mut grants {
-        grant.placement = pool;
+        // Native grants bind only a client channel. They never authorize the
+        // legacy Host operation collector or advertise allocatable compute.
+        let native = grant.runtime_version == 2;
+        if !matches!(grant.runtime_version, 1 | 2)
+            || (native
+                && (!grant.host_id.is_empty()
+                    || !grant.operations.is_empty()
+                    || !grant.secret.is_empty()))
+        {
+            return Err(INVALID);
+        }
+        grant.placement = pool && !native;
         if !ids.insert(grant.thread_id.clone())
-            || !keys.insert(grant.secret.as_str())
-            || (pool && grant.client_secret.is_none())
+            || (!native && !keys.insert(grant.secret.as_str()))
+            || ((pool || native) && grant.client_secret.is_none())
             || grant
                 .client_secret
                 .as_ref()
@@ -138,13 +157,12 @@ fn load(dir: &Path) -> ResultOf<Option<Vec<Grant>>> {
             || url.query().is_some()
             || url.fragment().is_some()
             || !is_weave_id(&grant.thread_id)
-            || grant.host_id.is_empty()
-            || grant.operations.is_empty()
+            || (!native && (grant.host_id.is_empty() || grant.operations.is_empty()))
             || grant
                 .operations
                 .iter()
                 .any(|s| s.trim().is_empty() || s.len() > 128 || s.chars().any(char::is_control))
-            || !valid_secret(&grant.secret)
+            || (!native && !valid_secret(&grant.secret))
             || grant
                 .client_secret
                 .as_ref()
@@ -173,7 +191,7 @@ pub(crate) fn is_route(id: &str) -> bool {
 
 impl Grant {
     pub(crate) fn route(&self) -> String {
-        if self.placement {
+        if self.placement || self.runtime_version == 2 {
             format!("{ORIGIN}:{}", self.thread_id)
         } else {
             ORIGIN.to_owned()
@@ -185,7 +203,7 @@ impl Grant {
             authority: ThreadAuthority {
                 thread_id: self.thread_id.clone(),
                 host_id: self.route(),
-                runtime_version: 1,
+                runtime_version: self.runtime_version,
             },
             compute_host_id: self.host_id.clone(),
             name,
@@ -218,7 +236,12 @@ impl Shared {
 
     pub(crate) fn placements(&self) -> Result<ThreadPlacements, Error> {
         let mut destinations = Vec::<DurableDestination>::new();
-        let mut threads = Vec::new();
+        let mut threads: Vec<_> = self
+            .durable
+            .iter()
+            .filter(|g| g.runtime_version == 2)
+            .map(|g| g.description(g.thread_id.to_string()))
+            .collect();
         let hosts = self.store.hosts().map_err(internal)?;
         self.store.allocations(|rows| {
             for grant in self.durable.iter().filter(|g| g.placement) {
@@ -285,12 +308,19 @@ impl Shared {
 }
 
 pub(crate) fn start(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
-    if shared.durable.is_empty() {
+    if shared.durable.iter().all(|g| g.runtime_version == 2) {
         return None;
     }
     let shared = Arc::clone(shared);
     Some(tokio::spawn(async move {
-        futures::future::join_all(shared.durable.iter().map(|grant| run(&shared, grant))).await;
+        futures::future::join_all(
+            shared
+                .durable
+                .iter()
+                .filter(|g| g.runtime_version == 1)
+                .map(|grant| run(&shared, grant)),
+        )
+        .await;
     }))
 }
 
@@ -558,6 +588,37 @@ mod tests {
             "threadId":format!("wt-{}",random_id(16)), "hostId":"fixture",
             "operations":["build"], "secret":random_id(32), "origin":"ws://127.0.0.1:7348"
         })
+    }
+
+    #[test]
+    fn native_grants_are_client_only_and_cannot_allocate_compute() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("durable.json");
+        let save = |value: &Value| {
+            fs::write(&path, value.to_string()).expect("write");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("permissions");
+        };
+        let mut v2 = json!({"runtimeVersion":2, "threadId":format!("wt-{}",random_id(16)),
+            "origin":"ws://127.0.0.1:7348"});
+        save(&v2);
+        assert!(load(dir.path()).is_err());
+        v2["clientSecret"] = json!(random_id(32));
+        save(&json!([v2]));
+        let grants = configured(dir.path());
+        assert_eq!(grants.len(), 1);
+        assert!(!grants[0].placement);
+        assert!(
+            grants[0]
+                .route()
+                .ends_with(&grants[0].thread_id.to_string())
+        );
+        v2["operations"] = json!(["build"]);
+        save(&v2);
+        assert!(load(dir.path()).is_err());
+        let mut old = settings();
+        old["runtimeVersion"] = json!(3);
+        save(&old);
+        assert!(load(dir.path()).is_err());
     }
 
     #[test]

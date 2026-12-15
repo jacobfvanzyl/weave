@@ -3,8 +3,8 @@
 [Thread v2](../../docs/specs/wve-309-thread-v2.md) is the public
 contract. The Node and Durable Object placements both run `Thread.open`.
 The Dispatcher carries authenticated frames to the Worker. It owns no
-agent, queue or transcript. Existing app and CLI commands still speak Host
-v3 and use their existing history readers until WVE-310.
+agent, queue or transcript. The [native CLI](../../protocol/api/README.md) speaks v2. The app and
+legacy Host commands still use Host v3 during WVE-310.
 
 ## Changing the contract
 
@@ -39,7 +39,7 @@ root, with the development dependencies installed in `durable/`, run
 cargo build -p weave-cli
 export WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave"
 export WEAVE_TEST_TRACE="$(mktemp -d)/events"
-node --test durable/test/native.test.mjs durable/worker/native-restart.mjs
+node --test durable/test/native.test.ts durable/worker/native-restart.ts
 cargo test -p weave-thread-protocol --test native -- --ignored
 ```
 

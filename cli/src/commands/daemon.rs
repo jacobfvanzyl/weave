@@ -1,5 +1,5 @@
 //! `weave daemon`: managing the per-user weave Host, which runs agents so threads outlive the
-//! TUI: running it in the foreground, starting and stopping it in the background, installing
+//! client: running it in the foreground, starting and stopping it in the background, installing
 //! it as a service, and saying what it runs.
 
 use std::path::Path;
@@ -139,15 +139,10 @@ async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     } else {
         Service::OnDemand
     };
-    let login_path = environment.vars().get("PATH").cloned();
-    let open_threads = open_threads(run.config.as_deref());
     let mut config = DaemonConfig::persistent(paths, service, environment);
     config.former_serve = former_serve(run.config.as_deref());
     config.config_file = run.config;
     let daemon = weave_host::Daemon::new(config);
-    if open_threads {
-        follow_threads_in_rex(&daemon, paths, login_path.as_deref());
-    }
     let stopper = daemon.clone();
     tokio::spawn(async move {
         stop_signal().await;
@@ -195,37 +190,6 @@ async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     let _ = std::fs::remove_file(&paths.socket);
     tracing::info!("weave Host stopped");
     Ok(())
-}
-
-/// Whether the config has threads opened from the app open in Rex (`[rex] open_threads`).
-fn open_threads(config: Option<&Path>) -> bool {
-    match crate::config::Config::load(config) {
-        Ok(config) => config.rex.open_threads.unwrap_or(false),
-        Err(error) => {
-            tracing::error!(error = %format!("{error:#}"), "the config can't be read; threads won't open in Rex");
-            false
-        }
-    }
-}
-
-/// Open threads from the app in this computer's Rex (ADR 0025), through a client beside the
-/// Host that doesn't keep an idle one running.
-fn follow_threads_in_rex(
-    daemon: &weave_host::Daemon,
-    paths: &DaemonPaths,
-    login_path: Option<&str>,
-) {
-    let path = login_path
-        .map(str::to_owned)
-        .or_else(|| std::env::var("PATH").ok())
-        .unwrap_or_default();
-    let Some(rex) = crate::rex_threads::find_rex(&path) else {
-        tracing::info!("[rex] open_threads: there's no rex on the login shell's PATH");
-        return;
-    };
-    let daemon = daemon.clone();
-    let record = paths.dir.join("rex-threads.json");
-    tokio::spawn(async move { crate::rex_threads::follow(daemon, rex, record).await });
 }
 
 /// The Tailscale Serve entry the Host made for remote clients before they reached it through the

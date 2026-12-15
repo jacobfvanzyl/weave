@@ -104,9 +104,9 @@ pub struct WorkspaceArgs {
 /// Which thread to open.
 #[derive(Args)]
 pub struct ThreadArgs {
-    /// Reopen a thread: by id, or (in the TUI) choose one from a list when no id is given.
-    #[arg(long, value_name = "THREAD_ID", num_args = 0..=1, conflicts_with = "continue_last")]
-    resume: Option<Option<String>>,
+    /// Reopen a thread by id.
+    #[arg(long, value_name = "THREAD_ID", conflicts_with = "continue_last")]
+    resume: Option<String>,
 
     /// Reopen the thread last used in this directory (one open in the daemon first), with
     /// the agent last used here unless --agent or `--` names one.
@@ -117,8 +117,7 @@ pub struct ThreadArgs {
 impl ThreadArgs {
     pub fn mode(&self) -> StartMode {
         match (&self.resume, self.continue_last) {
-            (Some(Some(id)), _) => StartMode::Resume(id.clone().into()),
-            (Some(None), _) => StartMode::Pick,
+            (Some(id), _) => StartMode::Resume(id.clone().into()),
             (None, true) => StartMode::Continue,
             (None, false) => StartMode::New,
         }
@@ -218,11 +217,15 @@ pub fn reopen_command(agent: &AgentChoice, thread_id: &str, host: Option<&str>) 
         .map(|host| vec!["--host".to_owned(), host.to_owned()])
         .unwrap_or_default();
     let words: Vec<String> = match agent {
-        AgentChoice::Named(id) => std::iter::once("weave".to_owned())
+        AgentChoice::Named(id) => ["weave", "run"]
+            .map(str::to_owned)
+            .into_iter()
             .chain(on)
             .chain(["--agent", id, "--resume", thread_id].map(str::to_owned))
             .collect(),
-        AgentChoice::Command(command) => std::iter::once("weave".to_owned())
+        AgentChoice::Command(command) => ["weave", "run"]
+            .map(str::to_owned)
+            .into_iter()
             .chain(on)
             .chain(["--resume", thread_id, "--"].map(str::to_owned))
             .chain(command.iter().cloned())
@@ -607,11 +610,11 @@ mod tests {
     fn a_reopen_command_names_the_agent_as_it_was_chosen() {
         assert_eq!(
             reopen_command(&AgentChoice::Named("claude".into()), "s1", None),
-            "weave --agent claude --resume s1"
+            "weave run --agent claude --resume s1"
         );
         assert_eq!(
             reopen_command(&AgentChoice::Named("claude".into()), "s1", Some("studio")),
-            "weave --host studio --agent claude --resume s1"
+            "weave run --host studio --agent claude --resume s1"
         );
         assert_eq!(
             reopen_command(
@@ -619,7 +622,7 @@ mod tests {
                 "s1",
                 None
             ),
-            "weave --resume s1 -- 'my agent' --acp"
+            "weave run --resume s1 -- 'my agent' --acp"
         );
     }
 

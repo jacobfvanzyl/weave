@@ -17,34 +17,18 @@ use weave_acp_core::AgentSpec;
 use weave_acp_core::ElicitationRequest;
 use weave_acp_core::Error;
 use weave_acp_core::ProtocolTrace;
-use weave_acp_core::is_auth_required;
 use weave_acp_core::schema::AuthMethod;
 use weave_acp_core::schema::AuthMethodId;
 use weave_acp_core::schema::AuthMethodTerminal;
 use weave_acp_core::schema::ElicitationMode;
-use weave_acp_core::schema::InitializeResponse;
 use weave_host::RecordedChoice;
-use weave_host_client::HostConnection;
-use weave_host_client::HostEvent;
-use weave_host_client::HostHandle;
-use weave_host_client::OpenedThread;
-use weave_host_protocol::agents::AuthenticateAgentRequest;
-use weave_host_protocol::agents::GetAgentRequest;
-use weave_host_protocol::agents::TerminalSignInRequest;
-use weave_host_protocol::errors;
-use weave_host_protocol::threads::AttachThreadRequest;
-use weave_host_protocol::threads::CreateThreadRequest;
 use weave_host_protocol::threads::GetThreadRequest;
-use weave_host_protocol::threads::ListThreadsRequest;
 use weave_host_protocol::threads::ThreadId;
 
 use crate::args::AgentChoice;
-use crate::args::HostLaunch;
 use crate::args::Launch;
 use crate::args::WorkspaceArgs;
 use crate::host::Carry;
-use crate::host::Host;
-use crate::host::TUI;
 use crate::host::Target;
 use crate::recent::Recent;
 
@@ -186,21 +170,7 @@ pub enum StartMode {
     Resume(ThreadId),
     /// The most recent thread in this directory, or a new one.
     Continue,
-    /// Choose in the TUI's thread picker.
-    Pick,
 }
-
-pub struct Started {
-    pub connection: HostConnection,
-    pub events: UnboundedReceiver<HostEvent>,
-    /// What the agent said about itself.
-    pub agent: InitializeResponse,
-    pub opened: Option<OpenedThread>,
-    pub notices: Vec<String>,
-}
-
-/// How many sign-in attempts to make before giving up.
-const SIGN_IN_ATTEMPTS: usize = 3;
 
 /// Launch the agent here, outside the Host, and initialize it: for signing in and out.
 pub async fn connect_direct(
@@ -220,192 +190,6 @@ pub async fn connect_direct(
         return Err(error.into());
     }
     Ok((connection, events))
-}
-
-/// Connect to the Host and open the thread `mode` asks for, signing in first if the agent
-/// requires it.
-pub async fn start(launch: &HostLaunch, host: &Host, mode: &StartMode) -> anyhow::Result<Started> {
-    let (connection, events) = host.connect(TUI).await?;
-    let handle = connection.handle();
-    let mut attempts = 0;
-    let (opened, notices) = loop {
-        match establish(&handle, launch, mode).await {
-            Ok(opened) => break opened,
-            // An agent signs in on its Host's computer.
-            Err(error)
-                if is_auth_required(&error)
-                    && let Some(elsewhere) = host.elsewhere() =>
-            {
-                connection.shutdown().await;
-                let agent = launch.agent_id();
-                bail!(
-                    "{agent} needs you to sign in on {elsewhere}: run `weave agents login \
-                     --agent {agent}` there, or `ssh -t <its computer> weave agents login \
-                     --agent {agent}`"
-                );
-            }
-            Err(error) if is_auth_required(&error) && attempts < SIGN_IN_ATTEMPTS => {
-                attempts += 1;
-                if let Err(error) = sign_in_through(&handle, launch.agent_id(), None).await {
-                    connection.shutdown().await;
-                    return Err(error);
-                }
-            }
-            Err(error) => {
-                connection.shutdown().await;
-                if let Some(why) = errors::describe_agent_did_not_start(&error) {
-                    bail!(why);
-                }
-                return Err(error.into());
-            }
-        }
-    };
-    let agent = match &opened {
-        Some(opened) => opened.state.agent.initialize.clone(),
-        None => {
-            let request = GetAgentRequest {
-                agent_id: launch.agent_id().to_owned(),
-            };
-            match handle.send(request).await {
-                Ok(got) => got.initialize,
-                Err(error) => {
-                    connection.shutdown().await;
-                    return Err(error.into());
-                }
-            }
-        }
-    };
-    let mut notices = notices;
-    notices.extend(launch.config.notice.clone());
-    Ok(Started {
-        connection,
-        events,
-        agent,
-        opened,
-        notices,
-    })
-}
-
-/// Open the thread `mode` asks for, and anything worth telling the user about it.
-async fn establish(
-    handle: &HostHandle,
-    launch: &HostLaunch,
-    mode: &StartMode,
-) -> Result<(Option<OpenedThread>, Vec<String>), Error> {
-    let create = || CreateThreadRequest {
-        agent_id: launch.agent_id().to_owned(),
-        cwd: launch.cwd.clone(),
-        additional_directories: launch.additional_directories.clone(),
-        mode: None,
-        policy: None,
-        trace: launch.trace,
-        labels: Vec::new(),
-    };
-    let attach = |thread_id: ThreadId| AttachThreadRequest {
-        thread_id,
-        after: None,
-        agent_id: Some(launch.agent_id().to_owned()),
-        cwd: Some(launch.cwd.clone()),
-        trace: launch.trace,
-        observe: false,
-    };
-    let created = async |handle: &HostHandle| {
-        handle.send(create()).await.map(|state| OpenedThread {
-            state,
-            replay: None,
-        })
-    };
-    let attached = async |handle: &HostHandle, thread_id| {
-        handle
-            .send(attach(thread_id))
-            .await
-            .map(|attached| OpenedThread {
-                state: attached.state,
-                replay: Some(attached.replay),
-            })
-    };
-    match mode {
-        StartMode::New => Ok((Some(created(handle).await?), Vec::new())),
-        StartMode::Resume(thread_id) => {
-            Ok((Some(attached(handle, thread_id.clone()).await?), Vec::new()))
-        }
-        StartMode::Continue => {
-            // The Host lists the threads it has here first; headless runs aren't for
-            // continuing interactively, so `weave threads` and `--resume <id>` reach those.
-            let listed = handle
-                .send(ListThreadsRequest {
-                    agent_id: Some(launch.agent_id().to_owned()),
-                    cwd: Some(launch.cwd.clone()),
-                    repo: None,
-                    activity: None,
-                    cursor: None,
-                    labels: Vec::new(),
-                })
-                .await?;
-            match listed.threads.into_iter().find(|listing| !listing.headless) {
-                Some(latest) => Ok((
-                    Some(attached(handle, latest.info.session_id).await?),
-                    Vec::new(),
-                )),
-                None => Ok((
-                    Some(created(handle).await?),
-                    vec!["No earlier thread here; started a new one".to_owned()],
-                )),
-            }
-        }
-        StartMode::Pick => {
-            // Listing here surfaces sign-in requirements before the TUI starts.
-            handle
-                .send(ListThreadsRequest {
-                    agent_id: Some(launch.agent_id().to_owned()),
-                    cwd: Some(launch.cwd.clone()),
-                    repo: None,
-                    activity: None,
-                    cursor: None,
-                    labels: Vec::new(),
-                })
-                .await?;
-            Ok((None, Vec::new()))
-        }
-    }
-}
-
-/// Sign in to `agent_id` through the Host, with `method` or one the user picks: in this
-/// terminal for a terminal method, otherwise through the agent.
-pub async fn sign_in_through(
-    handle: &HostHandle,
-    agent_id: &str,
-    method: Option<&str>,
-) -> anyhow::Result<()> {
-    let got = handle
-        .send(GetAgentRequest {
-            agent_id: agent_id.to_owned(),
-        })
-        .await?;
-    let name = got.agent.name.clone();
-    let methods = &got.initialize.auth_methods;
-    let chosen = pick_method(&name, methods, method, in_terminal())?;
-    match chosen {
-        AuthMethod::Terminal(terminal) => {
-            let login = handle
-                .send(TerminalSignInRequest {
-                    agent_id: agent_id.to_owned(),
-                    method_id: terminal.id.clone(),
-                })
-                .await?;
-            run_command(&login.command, &login.args, &login.env)
-        }
-        other => {
-            eprintln!("Signing in with {}…", other.name());
-            handle
-                .send(AuthenticateAgentRequest {
-                    agent_id: agent_id.to_owned(),
-                    method_id: other.id().clone(),
-                })
-                .await?;
-            Ok(())
-        }
-    }
 }
 
 pub enum SignedIn {
@@ -463,7 +247,7 @@ struct UrlSummary {
 }
 
 /// Inspect a URL locally without ever fetching it: extract its host, check whether it can be
-/// opened in a browser, and surface the same safety warnings the TUI shows.
+/// opened in a browser, and surface safety warnings.
 fn inspect_url(raw: &str) -> UrlSummary {
     let parsed = url::Url::parse(raw).ok();
     let host = parsed
@@ -867,6 +651,8 @@ fn run_command(
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
+    use weave_acp_core::is_auth_required;
+    use weave_acp_core::schema::InitializeResponse;
     use weave_host::DaemonPaths;
 
     use super::*;

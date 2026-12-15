@@ -1,4 +1,4 @@
-//! The config file as this client reads it: its own sections, `[tui]`, `[daemon]` and `[rex]`, a
+//! The config file as this client reads it: its `[daemon]` section, a
 //! `[remote]` left from before WVE-197, and the Host's (`weave_agents::config`), for running agents
 //! outside the Host.
 
@@ -12,11 +12,9 @@ use serde::de::DeserializeOwned;
 pub struct Config {
     /// The file as a whole, for its agent and MCP server sections.
     pub agents: weave_agents::Config,
-    pub tui: TuiConfig,
     pub daemon: DaemonSettings,
     /// `[remote]`, which does nothing now; the Host's command says so.
     pub remote: Option<RemoteSettings>,
-    pub rex: RexSettings,
     /// Worth telling the user: the file read is `tui.toml`, which should be renamed.
     pub notice: Option<String>,
 }
@@ -25,18 +23,9 @@ pub struct Config {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DaemonSettings {
-    /// Run agents in the daemon, so threads outlive the TUI (default true). Without it each
+    /// Run agents in the daemon, so threads outlive clients (default true). Without it each
     /// `weave` runs its own, as `--no-daemon` does.
     pub enabled: Option<bool>,
-}
-
-/// Threads opened from the app, as tabs in the Rex on this computer, each running the TUI on its
-/// thread (WVE-167, ADR 0025).
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RexSettings {
-    /// Open one when a paired device opens or resumes a thread (default false).
-    pub open_threads: Option<bool>,
 }
 
 /// `[remote]`, where the Host listened for remote clients behind its own Tailscale Serve entry
@@ -70,68 +59,12 @@ impl RemoteSettings {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TuiConfig {
-    #[serde(default)]
-    pub alternate_screen: AlternateScreen,
-    /// Footer status line items, as Codex's `tui.status_line`: host (another computer's Host
-    /// the thread is on, through the Dispatcher), model, agent, mode, directory, thread, context
-    /// (the percentage used), and cost (at the right). Defaults to host, agent, model, mode,
-    /// context, thread and cost.
-    pub status_line: Option<Vec<String>>,
-    /// Desktop notifications when a turn ends or the agent needs you (default true).
-    pub notifications: Option<bool>,
-    /// Keep the window title on the thread and activity (default true).
-    pub terminal_title: Option<bool>,
-    /// The Vim composer, with relative line numbers, for new blank threads and multi-line
-    /// drafts; Ctrl+G switches to and from it (default false).
-    pub vim: Option<bool>,
-    /// Thumbnails of images, above the composer and in the fullscreen transcript, in terminals
-    /// that draw images.
-    #[serde(default)]
-    pub images: Images,
-    /// Mermaid diagrams in agent text drawn as text diagrams; false shows their source
-    /// (default true).
-    pub mermaid: Option<bool>,
-    /// TeX math in agent text shown as Unicode; false shows its source (default true).
-    pub math: Option<bool>,
-    /// In a Rex pane, show a thread as two panes: its transcript, in Rex's own scrollback,
-    /// over the composer (default true; WVE-258).
-    pub split_in_rex: Option<bool>,
-}
-
-/// Whether to show images, in terminals that draw them with Kitty graphics placeholders.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum Images {
-    /// Where the terminal is known to draw them and says it does.
-    #[default]
-    Auto,
-    Never,
-}
-
-/// Whether to run fullscreen on the alternate screen, as Codex's `tui.alternate_screen`.
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
-pub enum AlternateScreen {
-    /// Fullscreen; reserved for exceptions where it works badly, as Codex makes for
-    /// Terminal.app over SSH.
-    #[default]
-    Auto,
-    Always,
-    /// Inline: a viewport below the prompt, with history in the terminal's scrollback.
-    Never,
-}
-
 impl Config {
     /// Load `path`, or the default location. A missing default file is an empty config.
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
         let loaded = weave_agents::Config::load(path)?;
         Ok(Self {
-            tui: section(&loaded.config.tui, "tui")?,
             daemon: section(&loaded.config.daemon, "daemon")?,
-            rex: section(&loaded.config.rex, "rex")?,
             remote: loaded
                 .config
                 .remote
@@ -152,23 +85,6 @@ fn section<T: DeserializeOwned>(table: &toml::Table, name: &str) -> anyhow::Resu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn unknown_keys_in_the_clients_sections_are_rejected() {
-        let config: weave_agents::Config =
-            toml::from_str("[tui]\nalternate_screen = \"sometimes\"").expect("the Host's view");
-        assert!(section::<TuiConfig>(&config.tui, "tui").is_err());
-        let config: weave_agents::Config = toml::from_str(
-            "[tui]\nvim = true\nimages = \"never\"\nmermaid = false\n[daemon]\nenabled = false",
-        )
-        .expect("valid");
-        let tui: TuiConfig = section(&config.tui, "tui").expect("tui");
-        let daemon: DaemonSettings = section(&config.daemon, "daemon").expect("daemon");
-        assert_eq!(
-            (tui.vim, tui.images, tui.mermaid, tui.math, daemon.enabled),
-            (Some(true), Images::Never, Some(false), None, Some(false))
-        );
-    }
 
     #[test]
     fn a_remote_says_only_where_the_hosts_serve_entry_forwarded() {

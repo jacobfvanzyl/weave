@@ -1,6 +1,5 @@
 //! `weave terminals attach <id>`: one of the Host's terminals in the terminal this runs in, as
-//! `ssh` would show a shell (ADR 0022, WVE-167). The TUI opens it in a Rex pane beside itself,
-//! and anyone can run it in any terminal.
+//! `ssh` would show a shell (ADR 0022, WVE-167).
 //!
 //! It has no emulator of its own. The Host's terminal stream reaches it on the Host's terminal
 //! socket; a VT restore, the history included, then the program's output go to stdout, with what

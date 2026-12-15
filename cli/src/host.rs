@@ -1,4 +1,4 @@
-//! Reaching the weave Host, which runs agents so threads outlive the TUI: the per-user one
+//! Reaching the weave Host, which runs agents so threads outlive clients: the per-user one
 //! over its socket, started on first use, or one inside this process (`--no-daemon`); one of
 //! the person's Hosts on another computer, through the Dispatcher (`--host`, ADR 0030,
 //! WVE-195); and stopping the per-user one. `weave daemon` manages it
@@ -31,9 +31,6 @@ use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::DRAIN_FEATURE;
 use weave_host_protocol::host::DrainRequest;
 use weave_host_protocol::host::ShutdownRequest;
-use weave_host_protocol::tools::CLIPBOARD_WRITE;
-use weave_tui::Reconnection;
-use weave_tui::Reconnector;
 
 use crate::args::AgentChoice;
 use crate::args::COMMAND_AGENT;
@@ -325,42 +322,6 @@ impl Host {
         }
     }
 
-    /// Whether threads outlive this process.
-    pub fn is_shared(&self) -> bool {
-        matches!(self, Self::Shared(_) | Self::Carried(_))
-    }
-
-    /// The Host's name, when it's another computer's, reached through the Dispatcher.
-    pub fn elsewhere(&self) -> Option<String> {
-        match self {
-            Self::Carried(carry) => Some(carry.name()),
-            Self::Shared(_) | Self::InProcess(_) => None,
-        }
-    }
-
-    /// How the TUI reaches the Host again after it goes away, without starting one: a
-    /// restarted Host is picked up, a stopped one stays stopped, and another computer's is
-    /// reached through the Dispatcher again. None in-process.
-    pub fn reconnector(&self) -> Option<Reconnector> {
-        match self {
-            Self::Shared(paths) => {
-                let paths = paths.clone();
-                Some(Arc::new(move || {
-                    let paths = paths.clone();
-                    Box::pin(async move { reconnect(&paths).await })
-                }))
-            }
-            Self::Carried(carry) => {
-                let carry = carry.clone();
-                Some(Arc::new(move || {
-                    let carry = carry.clone();
-                    Box::pin(async move { reconnect_carried(&carry).await })
-                }))
-            }
-            Self::InProcess(_) => None,
-        }
-    }
-
     /// Stop an in-process Host's agents; the shared one keeps running.
     pub async fn finish(&self) {
         if let Self::InProcess(daemon) = self {
@@ -377,41 +338,10 @@ pub(crate) fn client_info(name: &str) -> ClientInfo {
 }
 
 /// This client runs on the Host's computer, so it can run sign-in commands in its terminal.
-/// The TUI also runs client tools: it puts text on its terminal's clipboard.
-pub(crate) fn capabilities(client: &str) -> ClientCapabilities {
+pub(crate) fn capabilities(_client: &str) -> ClientCapabilities {
     ClientCapabilities {
         terminal_sign_in: true,
-        client_tools: if client == TUI {
-            vec![CLIPBOARD_WRITE.to_owned()]
-        } else {
-            Vec::new()
-        },
-    }
-}
-
-/// The TUI's client name.
-pub(crate) const TUI: &str = "weave-tui";
-
-/// One attempt to reach a running Host again.
-async fn reconnect(paths: &DaemonPaths) -> Reconnection {
-    let Ok(transport) = socket::connect(&paths.socket).await else {
-        return Reconnection::NotYet;
-    };
-    match HostConnection::connect(transport, client_info(TUI), capabilities(TUI)).await {
-        Ok((connection, events)) => Reconnection::Connected(Box::new(connection), events),
-        Err(ConnectError::Incompatible(why)) => Reconnection::Incompatible(why),
-        // Still starting up, say.
-        Err(_) => Reconnection::NotYet,
-    }
-}
-
-/// One attempt to reach another computer's Host again through the Dispatcher.
-async fn reconnect_carried(carry: &Carry) -> Reconnection {
-    match carry.reach(TUI).await {
-        Ok((connection, events)) => Reconnection::Connected(Box::new(connection), events),
-        Err(CarryError::Hello(ConnectError::Incompatible(why))) => Reconnection::Incompatible(why),
-        // The Dispatcher or the Host may come back; a revoked device waits out the window.
-        Err(_) => Reconnection::NotYet,
+        client_tools: Vec::new(),
     }
 }
 

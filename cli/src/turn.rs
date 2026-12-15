@@ -604,7 +604,7 @@ pub(crate) fn report(
         Outcome::Waiting(what) => {
             eprintln!(
                 "weave: thread {thread_id} is waiting on a person: it {what}. Answer it with \
-                 `weave --resume {thread_id}` or in the app; `{again}` waits on."
+                 `weave run --resume {thread_id}` or in the app; `{again}` waits on."
             );
             Status::Waiting
         }

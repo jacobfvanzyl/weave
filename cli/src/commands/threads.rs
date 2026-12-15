@@ -123,7 +123,7 @@ enum ThreadsCommand {
     /// Send a message into a thread's running turn, without starting another; it fails when no
     /// turn runs.
     Steer(MessageArgs),
-    /// Stop the turn a thread is running, as Esc does in the TUI.
+    /// Stop the turn a thread is running.
     Cancel(ThreadArg),
     /// Close a thread for everyone. Closing a Durable Thread is final.
     Close(ThreadArg),
@@ -299,7 +299,10 @@ async fn durable(command: &ThreadsCommand) -> anyhow::Result<Option<String>> {
             if list.activity.is_some() || !list.labels.is_empty() || list.project.is_some() {
                 bail!("The Durable inventory does not filter by activity, label or Project");
             }
-            let placements = api.send(ThreadPlacementsRequest {}).await?;
+            let mut placements = api.send(ThreadPlacementsRequest {}).await?;
+            placements
+                .threads
+                .retain(|t| t.authority.runtime_version == 1);
             if list.json {
                 println!("{}", serde_json::to_string_pretty(&placements)?);
             } else {
@@ -321,7 +324,10 @@ async fn durable(command: &ThreadsCommand) -> anyhow::Result<Option<String>> {
         ThreadsCommand::Cancel(a) | ThreadsCommand::Close(a) => &a.thread_id,
         _ => bail!("This command is unavailable for Durable Threads"),
     };
-    let placements = api.send(ThreadPlacementsRequest {}).await?;
+    let mut placements = api.send(ThreadPlacementsRequest {}).await?;
+    placements
+        .threads
+        .retain(|t| t.authority.runtime_version == 1);
     let t = placements
         .threads
         .into_iter()
@@ -548,7 +554,7 @@ async fn run(
             if connection.hello().host.id.starts_with("runtime:durable") {
                 eprintln!("Closed Durable Thread {thread_id} permanently.");
             } else {
-                eprintln!("Closed {thread_id}; weave --resume {thread_id} reopens it.");
+                eprintln!("Closed {thread_id}; weave run --resume {thread_id} reopens it.");
             }
         }
         ThreadsCommand::SetSuccessor(SuccessorArgs {

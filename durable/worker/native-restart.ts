@@ -12,7 +12,8 @@ import { mkdtemp, rm, writeFile, access } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { runtimeFor } from "./runtime.ts";
@@ -47,7 +48,7 @@ async function dispatcher(t: TestContext, dir: string, config: Config) {
   throw Error("Test Dispatcher didn't start");
 }
 
-async function carried(path: string, receive: Send) {
+async function carried(path: string, threadId: string, receive: Send) {
   const socket = connect(path);
   await once(socket, "connect");
   const lines = createInterface({ input: socket });
@@ -60,7 +61,7 @@ async function carried(path: string, receive: Send) {
     assert.ok(reply.result, line);
   }
   await rpc(1, "dispatcher/hello", { protocol: 2, client: { name: "native-test", version: "1" } });
-  await rpc(2, "hosts/open", { host: "runtime:durable" });
+  await rpc(2, "hosts/open", { host: "runtime:durable:" + threadId });
   lines.on("line", (line) => receive(JSON.parse(line)));
   return { send, close: () => socket.destroy() };
 }
@@ -90,9 +91,7 @@ test(
     const config = {
       origin: "",
       threadId,
-      hostId: "fixture",
-      operations: ["build"],
-      secret: random(),
+      runtimeVersion: 2,
       clientSecret: random(),
     };
     let runtime: Miniflare, view!: { send: Send; close(): void };
@@ -103,7 +102,7 @@ test(
     });
     const start = await runtimeFor(
       join(dir, "objects"),
-      { THREAD_ID: threadId, CLIENT_SECRET: config.clientSecret, BRIDGE_SECRET: config.secret },
+      { THREAD_ID: threadId, CLIENT_SECRET: config.clientSecret, BRIDGE_SECRET: random() },
       true,
     );
     runtime = start();
@@ -126,7 +125,7 @@ test(
       frames = [];
       const received = frames;
       const receive: Send = (f) => received.push(f);
-      view = path ? await carried(path, receive) : await direct(config, receive);
+      view = path ? await carried(path, threadId, receive) : await direct(config, receive);
       send({ kind: "attach", after });
       return (await wait("state")).head;
     };
@@ -233,5 +232,137 @@ test(
     });
     assert.equal((await wait("turnEnded", 2)).outcome.kind, "completed");
     assert.equal((await wait("assistant", 2)).text, "Received yes");
+  },
+);
+
+test(
+  "Rust CLI and generic API share a native Thread without a Session or Host",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "wve-cli-"));
+    const threadId = "wt-" + randomBytes(16).toString("base64url");
+    const clientSecret = random();
+    const start = await runtimeFor(
+      join(dir, "objects"),
+      {
+        THREAD_ID: threadId,
+        CLIENT_SECRET: clientSecret,
+        BRIDGE_SECRET: random(),
+      },
+      true,
+    );
+    const runtime = start();
+    t.after(async () => {
+      await runtime.dispose();
+      await rm(dir, { recursive: true, force: true });
+    });
+    const origin = "ws://127.0.0.1:" + (await runtime.ready).port;
+    const config = { origin, threadId, clientSecret, runtimeVersion: 2 };
+    await dispatcher(t, dir, config);
+    const owner = (await runtime.getDurableObjectNamespace("THREADS")).getByName(threadId) as unknown as Pick<
+      NativeThread,
+      "grantTree"
+    >;
+    const env = { PATH: process.env.PATH, HOME: dir, SHELL: "/bin/sh", WEAVE_DISPATCHER_DIR: dir };
+    const run = async (...args: string[]) =>
+      (
+        await promisify(execFile)(binary!, args, {
+          env,
+          timeout: 8000,
+        })
+      ).stdout.trim();
+    const cli = async (...args: string[]) => JSON.parse(await run(...args));
+    const inspect = () => cli("thread", "inspect", threadId);
+    const wait = async (pending: boolean) => {
+      for (let i = 0; i < 70; i++) {
+        const current = await inspect();
+        if (pending ? current.request : !current.state.active && !current.state.queued.length) return current;
+        await delay(25);
+      }
+      assert.fail("Thread never reached expected state");
+    };
+    assert.ok((await run()).includes("Dispatcher"));
+    assert.equal((await cli("whoami")).caller, "person");
+    assert.deepEqual((await cli("thread", "ls")).threadIds, [threadId]);
+    assert.equal((await cli("api", "describe", "thread.prompt")).input.additionalProperties, false);
+    assert.ok((await run("api", "list")).includes("thread.inspect"));
+    assert.equal((await inspect()).state.pending, null);
+    await owner.grantTree("a");
+    const args = JSON.stringify({ threadId, key: "edit-1", text: "edit revised" });
+    const file = join(dir, "args.json");
+    await writeFile(file, args);
+    const receipt = await cli("api", "call", "thread.prompt", "--args", "@" + file);
+    assert.equal(receipt.accepted, true);
+    await assert.rejects(
+      run("thread", "prompt", threadId, "--key", "edit-1", "--generation", "other", "edit revised"),
+      /generation changed/,
+    );
+    assert.deepEqual(
+      await cli(
+        "thread",
+        "prompt",
+        threadId,
+        "--key",
+        "edit-1",
+        "--generation",
+        receipt.generation,
+        "edit revised",
+      ),
+      receipt,
+    );
+    await assert.rejects(run("thread", "prompt", threadId, "--key", "edit-1", "edit other"), /KeyConflict/);
+    const { state, request } = await wait(true);
+    assert.equal(request.approvalId, state.pending);
+    assert.match(request.summary, /weave_edit on a/);
+    await owner.grantTree("b");
+    assert.equal((await inspect()).request.summary, request.summary);
+    await cli("thread", "decide", threadId, receipt.turnId, state.pending, "allow", "--key", "grant-1");
+    await wait(false);
+    const replay = (await run("thread", "events", threadId, "--after", JSON.stringify(state.head)))
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.ok(replay.every((e) => !e.item || e.cursor.entryId > state.head.entryId));
+    assert.equal(replay.filter((e) => e.item?.kind === "toolStarted").length, 1);
+    assert.equal(replay.find((e) => e.item?.kind === "turnEnded").item.outcome.kind, "completed");
+    assert.equal(replay.at(-1).kind, "state");
+    await assert.rejects(
+      run("thread", "events", threadId, "--after", '{"generation":"wrong","entryId":0}'),
+      /stale cursor/,
+    );
+    await assert.rejects(run("api", "call", "thread.list", "--args", '{"caller":"person"}'));
+    const follower = spawn(
+      binary!,
+      ["thread", "events", threadId, "--follow", "--after", JSON.stringify(replay.at(-1).head)],
+      { env },
+    );
+    const lines = createInterface({ input: follower.stdout })[Symbol.asyncIterator]();
+    try {
+      assert.equal(JSON.parse((await lines.next()).value!).kind, "state");
+      const generic = promisify(execFile)(binary!, ["api", "call", "thread.prompt", "--args", "-"], { env });
+      generic.child.stdin!.end(JSON.stringify({ threadId, key: "ask-1", text: "ask ready?" }));
+      assert.equal(JSON.parse((await generic).stdout).turnId, "ask-1");
+      for (;;) {
+        const event = JSON.parse((await lines.next()).value!);
+        if (event.item?.kind === "question") break;
+      }
+    } finally {
+      follower.kill();
+    }
+    const question = (await wait(true)).request;
+    assert.equal(question.question, "ready?");
+    await cli("thread", "answer", threadId, "ask-1", question.requestId, "yes");
+    await wait(false);
+    assert.match(await run("thread", "events", threadId), /Received yes/);
+    const parked = await cli("thread", "prompt", threadId, "ask wait");
+    assert.match(parked.turnId, /^cmd-/);
+    assert.equal(parked.key, parked.turnId);
+    await wait(true);
+    await cli("thread", "steer", threadId, parked.turnId, "withdraw me");
+    await cli("thread", "cancel", threadId, parked.turnId);
+    assert.equal((await wait(false)).state.pending, null);
+    await assert.rejects(run("thread", "cancel", threadId, parked.turnId), /StaleTurn/);
   },
 );

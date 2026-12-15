@@ -3,13 +3,16 @@ source: cli/src/main.rs
 expression: text
 ---
 $ weave --help
-Terminal client for ACP agents
+Inspect and control Weave. Without a command, show status
 
-Usage: weave [OPTIONS] [-- <COMMAND>...]
-       weave <COMMAND>
+Usage: weave [COMMAND]
 
 Commands:
+  api          Discover and call Weave operations
+  thread       Work with native Threads by ID, through the Dispatcher
+  whoami       Show your Dispatcher and authenticated device
   run          Run one prompt in a headless thread in the weave Host, printing the reply
+  status       Show the Dispatcher and connected Hosts
   threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
   agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
   schedules    The Dispatcher's schedules, which start a headless turn on one of your Hosts, or prompt one of your Bots, at the times a cron expression gives or once: list, add, remove, pause, resume or run one, or see what they did
@@ -24,65 +27,272 @@ Commands:
   inbox        List requests waiting for you across your Hosts, without marking them seen
   pair         Pair one of your devices, or another computer, with the Dispatcher, through which it reaches your Hosts. Run it where the Dispatcher runs
   devices      Devices paired with the Dispatcher: list them, or revoke one
-  terminals    The weave Host's terminals: show one here, as the TUI does in a Rex pane
+  terminals    List the Host's terminals or attach to one here
   screens      Check screen sharing on this Mac, or request access for its Host
   worktrees    Git worktrees: what worktrunk asks the weave Host before it removes one
-  daemon       Manage the weave Host, which runs agents so their threads outlive the TUI
+  daemon       Manage the weave Host, which runs agents so their threads outlive clients
   dispatcher   The Dispatcher, which starts work on your Hosts while you're away: run, start, stop or install it, or pair this computer with it where it runs on another
   help         Print this message or the help of the given subcommand(s)
 
-Arguments:
-  [COMMAND]...
-          A custom agent command and its arguments, given after `--`
-
 Options:
-      --agent <AGENT>
-          Agent to launch: a preset (claude, codex, gemini), one defined in the config file, or an ACP registry agent's id (`weave agents` lists them)
-
-      --trace [<TRACE>]
-          Append a protocol trace of the agent to this file, viewable with agent-client-protocol-trace-viewer. Through the weave Host, which writes the trace in its own directory and says where, give it without a file
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-      --cwd <CWD>
-          Thread working directory. Defaults to the current directory
-
-      --add-dir <DIR>
-          An extra workspace root for the thread; repeatable. Needs agent support
-
-      --no-fs
-          Don't offer the agent fs/read_text_file and fs/write_text_file
-
-      --no-terminal
-          Don't offer the agent terminals for running commands
-
-      --resume [<THREAD_ID>]
-          Reopen a thread: by id, or (in the TUI) choose one from a list when no id is given
-
-      --continue
-          Reopen the thread last used in this directory (one open in the daemon first), with the agent last used here unless --agent or `--` names one
-
-      --log-file <LOG_FILE>
-          Write diagnostics to this file (with --no-daemon, agent stderr too)
-
-      --no-alt-screen
-          Run inline instead of fullscreen: a viewport below the prompt, with history in the terminal's own scrollback. Also `alternate_screen = "never"` under `[tui]` in the config
-
-      --no-daemon
-          Run the agent in a Host inside this process rather than the shared weave Host, so its threads end when weave does. Also `enabled = false` under `[daemon]` in the config
-
-      --host <HOST>
-          Open the thread on another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher. A new thread works in this directory's counterpart under the home there, unless --cwd names one there
-
-      --project <PROJECT>
-          Work in a Project, by its name or id as `weave projects` lists them: in its location on the Host, a repository's primary worktree. On this computer's Host unless --host names another; a Project with no location there is refused
-
   -h, --help
           Print help
 
   -V, --version
           Print version
+
+$ weave api --help
+Discover and call Weave operations
+
+Usage: weave api <COMMAND>
+
+Commands:
+  list      List operations supported by this client, even offline
+  describe  Show an operation's input schema and access requirements
+  call      Invoke an operation. Results are JSON or a stream of JSON lines
+  help      Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave api list --help
+List operations supported by this client, even offline
+
+Usage: weave api list [OPTIONS]
+
+Options:
+      --json
+          Include input schemas and access requirements as JSON
+
+  -h, --help
+          Print help
+
+$ weave api describe --help
+Show an operation's input schema and access requirements
+
+Usage: weave api describe <METHOD>
+
+Arguments:
+  <METHOD>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave api call --help
+Invoke an operation. Results are JSON or a stream of JSON lines
+
+Usage: weave api call [OPTIONS] <METHOD>
+
+Arguments:
+  <METHOD>
+
+
+Options:
+      --args <ARGS>
+          JSON object, @file or - for stdin
+
+          [default: {}]
+
+  -h, --help
+          Print help
+
+$ weave thread --help
+Work with native Threads by ID, through the Dispatcher
+
+Usage: weave thread <COMMAND>
+
+Commands:
+  ls       List accessible native Thread IDs
+  inspect  Show current state, including the original pending request
+  events   Replay public events and replacement state as JSON lines
+  prompt   Queue a turn and return its receipt. Reads stdin without text
+  steer    Steer a running turn
+  cancel   Stop a turn without closing the Thread
+  answer   Answer a question
+  decide   Decide a pending approval on its original target
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave thread ls --help
+List accessible native Thread IDs
+
+Usage: weave thread ls
+
+Options:
+  -h, --help
+          Print help
+
+$ weave thread inspect --help
+Show current state, including the original pending request
+
+Usage: weave thread inspect <THREAD_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave thread events --help
+Replay public events and replacement state as JSON lines
+
+Usage: weave thread events [OPTIONS] <THREAD_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+Options:
+      --after <AFTER>
+          Resume after a JSON cursor from an entry or state
+
+      --follow
+          Keep streaming as work continues
+
+  -h, --help
+          Print help
+
+$ weave thread prompt --help
+Queue a turn and return its receipt. Reads stdin without text
+
+Usage: weave thread prompt [OPTIONS] <THREAD_ID> [TEXT]...
+
+Arguments:
+  <THREAD_ID>
+
+
+  [TEXT]...
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread steer --help
+Steer a running turn
+
+Usage: weave thread steer [OPTIONS] <THREAD_ID> <TURN_ID> [TEXT]...
+
+Arguments:
+  <THREAD_ID>
+
+
+  <TURN_ID>
+
+
+  [TEXT]...
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread cancel --help
+Stop a turn without closing the Thread
+
+Usage: weave thread cancel [OPTIONS] <THREAD_ID> <TURN_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+  <TURN_ID>
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread answer --help
+Answer a question
+
+Usage: weave thread answer [OPTIONS] <THREAD_ID> <TURN_ID> <REQUEST_ID> [TEXT]...
+
+Arguments:
+  <THREAD_ID>
+
+
+  <TURN_ID>
+
+
+  <REQUEST_ID>
+
+
+  [TEXT]...
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread decide --help
+Decide a pending approval on its original target
+
+Usage: weave thread decide [OPTIONS] <THREAD_ID> <TURN_ID> <REQUEST_ID> <DECISION>
+
+Arguments:
+  <THREAD_ID>
+
+
+  <TURN_ID>
+
+
+  <REQUEST_ID>
+
+
+  <DECISION>
+          [possible values: allow, deny]
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave whoami --help
+Show your Dispatcher and authenticated device
+
+Usage: weave whoami
+
+Options:
+  -h, --help
+          Print help
 
 $ weave run --help
 Run one prompt in a headless thread in the weave Host, printing the reply
@@ -118,8 +328,8 @@ Options:
       --no-terminal
           Don't offer the agent terminals for running commands
 
-      --resume [<THREAD_ID>]
-          Reopen a thread: by id, or (in the TUI) choose one from a list when no id is given
+      --resume <THREAD_ID>
+          Reopen a thread by id
 
       --continue
           Reopen the thread last used in this directory (one open in the daemon first), with the agent last used here unless --agent or `--` names one
@@ -163,6 +373,18 @@ Options:
   -h, --help
           Print help
 
+$ weave status --help
+Show the Dispatcher and connected Hosts
+
+Usage: weave status [OPTIONS]
+
+Options:
+      --json
+          Print machine-readable JSON
+
+  -h, --help
+          Print help
+
 $ weave threads --help
 Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
 
@@ -174,7 +396,7 @@ Commands:
   read           Read a thread: how it lists and its latest turn on stderr, and the agent's last message in that turn on stdout
   prompt         Send a thread a prompt: it starts a turn at once if none runs, or waits in the thread's queue for the running one to end. The prompt's id is its turn's
   steer          Send a message into a thread's running turn, without starting another; it fails when no turn runs
-  cancel         Stop the turn a thread is running, as Esc does in the TUI
+  cancel         Stop the turn a thread is running
   close          Close a thread for everyone. Closing a Durable Thread is final
   watch          Print the Host's threads as they open, change and close, as JSON lines: a `threads/updated` for each at first, then one for every change, until stopped
   follow         Follow an open thread as it goes, without being one of its clients: the agent's reply as text, or with --json its journal events (`thread/event`) as JSON lines
@@ -230,7 +452,7 @@ Usage: weave threads list [OPTIONS]
 Options:
       --activity <ACTIVITY>
           Only the threads doing this
-          
+
           [possible values: idle, running, waiting]
 
       --label <LABEL>
@@ -258,7 +480,7 @@ Usage: weave threads read [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
 Options:
       --turn <TURN_ID>
@@ -283,7 +505,7 @@ Usage: weave threads prompt [OPTIONS] <THREAD_ID> [PROMPT]...
 
 Arguments:
   <THREAD_ID>
-          
+
 
   [PROMPT]...
           The prompt; read from stdin when omitted or `-`
@@ -320,7 +542,7 @@ Usage: weave threads steer [OPTIONS] <THREAD_ID> [PROMPT]...
 
 Arguments:
   <THREAD_ID>
-          
+
 
   [PROMPT]...
           The prompt; read from stdin when omitted or `-`
@@ -339,13 +561,13 @@ Options:
           Print help
 
 $ weave threads cancel --help
-Stop the turn a thread is running, as Esc does in the TUI
+Stop the turn a thread is running
 
 Usage: weave threads cancel [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
 Options:
       --host <HOST>
@@ -364,7 +586,7 @@ Usage: weave threads close [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
 Options:
       --host <HOST>
@@ -398,7 +620,7 @@ Usage: weave threads follow [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
 Options:
       --turn <TURN_ID>
@@ -435,7 +657,7 @@ Usage: weave threads set-successor [OPTIONS] <THREAD_ID> <SUCCESSOR_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
   <SUCCESSOR_ID>
           The thread its work goes on in
@@ -457,7 +679,7 @@ Usage: weave threads label [OPTIONS] <THREAD_ID>
 
 Arguments:
   <THREAD_ID>
-          
+
 
 Options:
       --add <LABEL>
@@ -701,7 +923,7 @@ Options:
 
       --missed <MISSED>
           What to do about a time it missed, as while the Dispatcher's computer slept: run the latest once, late, within a week (the default), or skip it
-          
+
           [default: latest]
           [possible values: latest, skip]
 
@@ -775,7 +997,7 @@ Arguments:
 Options:
       --limit <LIMIT>
           How many, newest first
-          
+
           [default: 20]
 
       --json
@@ -1283,7 +1505,7 @@ Options:
 
       --memory <MEMORY>
           Its memory, in megabytes
-          
+
           [default: 1024]
 
       --cpus <CPUS>
@@ -1291,12 +1513,12 @@ Options:
 
       --disk <DISK>
           The size of the disk the Host keeps its state on, in gigabytes
-          
+
           [default: 5]
 
       --wait <WAIT>
           How long to wait for the Host to join, in seconds, before destroying the machine
-          
+
           [default: 240]
 
       --json
@@ -1379,7 +1601,7 @@ Options:
 
       --wait <WAIT>
           How long to wait for each Host to reconnect, in seconds
-          
+
           [default: 240]
 
       --json
@@ -1481,7 +1703,7 @@ Options:
 
       --protocol <PROTOCOL>
           Override the derived clone protocol (`https` or `ssh`). Ignored when `--url` is given
-          
+
           [possible values: https, ssh]
 
       --url <URL>
@@ -1669,7 +1891,7 @@ Options:
           Possible values:
           - token:   A value that doesn't change until you replace it, such as a git token
           - sign-in: What a vendor's own program wrote when you signed in to it
-          
+
           [default: token]
 
       --file <FILE>
@@ -1715,7 +1937,7 @@ Usage: weave credentials remove <NAME>
 
 Arguments:
   <NAME>
-          
+
 
 Options:
   -h, --help
@@ -2116,7 +2338,7 @@ Options:
           Print help
 
 $ weave terminals --help
-The weave Host's terminals: show one here, as the TUI does in a Rex pane
+List the Host's terminals or attach to one here
 
 Usage: weave terminals <COMMAND>
 
@@ -2212,7 +2434,7 @@ Options:
           Print help
 
 $ weave daemon --help
-Manage the weave Host, which runs agents so their threads outlive the TUI
+Manage the weave Host, which runs agents so their threads outlive clients
 
 Usage: weave daemon [COMMAND]
 

@@ -5,7 +5,7 @@
 //! the person 30 minutes to answer even when detached. The reply streams to stdout until the
 //! turn ends, or with `--json` the thread's journal events (`thread/event`) as JSON lines.
 //! With `--detach` the Host keeps running the turn. The command prints the thread ID for
-//! `weave --resume` or, with `--json`, the Host's answer (`thread/run`).
+//! `weave run --resume` or, with `--json`, the Host's answer (`thread/run`).
 
 use std::process::ExitCode;
 
@@ -134,9 +134,6 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
         otherwise: args.otherwise.unwrap_or(Unapproved::Reject),
     };
     let mode = args.thread.mode();
-    if matches!(mode, StartMode::Pick) {
-        bail!("--resume needs a thread id here; choosing from a list is the TUI's");
-    }
     let recent = Recent::default_location();
     let disabled = args.agent.load_config()?.daemon.enabled == Some(false);
     let on = args.host.as_deref();
@@ -212,7 +209,7 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
                 }
             }
         }
-        StartMode::New | StartMode::Pick => None,
+        StartMode::New => None,
     };
     let request = RunRequest {
         agent_id: launch.agent_id().to_owned(),
@@ -263,7 +260,7 @@ pub async fn command(mut args: RunArgs) -> anyhow::Result<ExitCode> {
             println!("{thread_id}");
         }
         eprintln!(
-            "Running in the weave Host; attach with: {}",
+            "Running in the weave Host; continue with a prompt using: {}",
             reopen_command(&launch.agent, &thread_id.to_string(), elsewhere.as_deref())
         );
         if let Some(turn) = &response.turn_id {

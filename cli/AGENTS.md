@@ -3,13 +3,14 @@
 The `weave` binary and its subcommands (`weave-cli`), Host autostart and the launchd and systemd
 services included. Read the root `AGENTS.md` first; its Commands section builds and runs it.
 
-Bare `weave` runs the TUI, which is no longer developed (ADR 0034, restored by ADR 0039): keep
-its command line working, and add nothing to it. The subcommands and `weave run` are developed as
-before.
+Bare `weave` shows status. The TUI was retired in WVE-310. Native Thread commands
+and `weave api call` use the same typed operations. Change `protocol/api/operations.ts`
+and run `npm run generate --prefix durable` to regenerate discovery and Rust bindings.
+See `protocol/api/README.md`. Keep legacy Host commands separate during the migration.
 
 Each top-level command is a module of `src/commands/`, named for what the person manages
 (`threads`, `agents`, `daemon`, …), with its arguments, its `command` and `LOG`, the level it logs
-to stderr at by default; `main.rs` holds the TUI's command line and one line per command. What
+to stderr at by default; `main.rs` dispatches commands. What
 several commands use stays in `src/`: reaching the Host (`host.rs`) and the Dispatcher
 (`dispatcher.rs`), the argument groups (`args.rs`), waiting for a turn (`turn.rs`), exit statuses
 (`exit.rs`), services (`service.rs`), starting a server in the background (`background.rs`) and
@@ -23,8 +24,7 @@ A command that manages a kind of thing (`threads`, `agents`, `schedules`, `hosts
 `dispatcher` say how they are,
 as `status` does. Commands keep the names they had before WVE-188 as hidden ones, since some are
 in what other programs say and run: `weave login` and `logout` (`agents login` and `logout`),
-which Hosts' sign-in errors and the app's messages gave; and `weave terminal` (`terminals`),
-which panes the TUI opened in Rex run. `weave sessions` no longer runs `threads`: "session" names
+which Hosts' sign-in errors and the app's messages gave; and `weave terminal` (`terminals`). `weave sessions` no longer runs `threads`: "session" names
 ADR 0031's Sessions (WVE-200). Nor do `weave dispatcher pair` and `weave dispatcher devices` run
 anything: `weave pair` and `weave devices`, which paired devices with the Host until it stopped
 taking them, are the Dispatcher's (WVE-197). `main.rs`'s
@@ -39,37 +39,27 @@ Clients name agents by id, so `-- <command>` works only with `--no-daemon` (the 
 Host is given it as agent `command`); for the shared Host, define the agent under
 `[agents.<id>]`, as `[agents.fake] command = "…/weave-fake-agent"`. Likewise `--no-fs` and
 `--no-terminal` apply in-process; for the shared Host set `fs`/`terminal` under the agent.
-`--resume [ID]` opens a thread (or the picker, also on Ctrl+R in the TUI), `--continue` the
-latest one here (of the agent last used here, `cli/src/recent.rs`, unless `--agent` or `--`
-names one), and `--add-dir` adds workspace roots. Ctrl+D on an empty composer leaves the TUI
-with a turn still running in the Host. `weave agents login` and `logout` manage sign-in
-directly; when the agent answers `auth_required` at startup, `weave` offers its methods and
-signs in through the Host (`agents/authenticate`, or `agents/terminalSignIn` and the command
-run in this terminal), then retries.
+For `weave run`, `--resume ID` opens a thread, `--continue` uses the latest here,
+and `--add-dir` adds workspace roots. `weave agents login` and `logout` manage sign-in.
 Agents and MCP servers come from `~/.config/weave/config.toml` (read from `tui.toml` while only
-that exists; see `../agents/src/config.rs`), whose `[tui]` and `[daemon]` are the CLI's
-(`src/config.rs`), as is `[rex]`. A `[remote]` left from when the Host took remote clients
+that exists; see `../agents/src/config.rs`), whose `[daemon]` the CLI reads
+(`src/config.rs`). A `[remote]` left from when the Host took remote clients
 itself does nothing (WVE-197): `weave daemon run` logs, and `weave daemon status` says, that it
 should go, and it's read only for where the Host's old Tailscale Serve entry forwarded
 (`daemon::former_serve`), so the Host removes that one.
 
 `weave terminals attach <id>` (`src/commands/terminals.rs`, WVE-167) shows one of the Host's
-terminals in the terminal it runs in, as the TUI's Rex panes do: the stream on the Host's `terminals.sock`,
+terminals in the terminal it runs in: the stream on the Host's `terminals.sock`,
 its VT restore with history and the output to stdout through `terminals/filter.rs`, which leaves
 out queries the holder answers, OSC 52, 9 and 777, and kitty graphics, byte for byte otherwise
 and across chunks, and stdin back as input, read on a thread of its own so the process can exit.
 While another device's size holds it draws nothing and says so, and typing takes the size back
-with a `resync`. With `[rex] open_threads = true`, `weave daemon run` runs
-`src/rex_threads.rs` beside the Host (ADR 0025): an in-process client that watches every thread,
-connected through `Daemon::connect_beside` so it doesn't keep an idle Host running,
-and gives the ones a paired device opens a tab in this computer's Rex, running `weave --resume
-<id>` in the Rex session named for the thread's repository, kept in `rex-threads.json` beside the
-journals.
+with a `resync`.
 
 ```bash
 ./target/debug/weave run --approve read,edit "fix the tests" --agent <id>   # headless, in the Host
 ./target/debug/weave run --detach "…"     # leave it running; prints the thread id
-./target/debug/weave run --continue "…"   # or --resume <id>, as the TUI names threads
+./target/debug/weave run --continue "…"   # or --resume <id>
 ./target/debug/weave threads              # open in the Host; also read, prompt, steer, cancel, close <id>
 ./target/debug/weave threads prompt <id> "address the review"   # or pipe it in; steer joins a running turn
 ./target/debug/weave threads prompt <id> --wait --timeout 10m "…"   # and wait for the reply
@@ -94,7 +84,7 @@ journals.
 ./target/debug/weave bots send odin "what's on today?"   # into its thread, or starting its first
 ./target/debug/weave projects             # the Dispatcher's Projects; also add, show, rename, update, remove
 ./target/debug/weave projects add --host homelab ~/code/odin   # register a directory there
-./target/debug/weave --project odin --host homelab   # the TUI in odin's location on homelab
+./target/debug/weave run --project odin --host homelab "…"
 ```
 
 `weave projects` (`src/commands/projects.rs`, WVE-189, ADR 0031) manages the Projects the
@@ -150,10 +140,7 @@ counterpart under the home, `~/…` (`WorkspaceArgs::cwd_on`, `additional_direct
 error outside the home; `--cwd` names a directory there, one under this computer's home (as a
 shell expands `~/…`) the same path under the home there. `start::choose` reads a resumed
 thread's agent and directory from that Host (`threads/get`). An agent that needs signing in
-there says to run `weave agents login` on that computer. Waiting for a turn and the TUI reach the
-Host again through the Dispatcher (`host::Again`, `Host::reconnector`), and the TUI's status line
-names the Host (`Connected::host`); its directories aren't this computer's to remember
-(`recent.rs`) or report to the terminal, and its terminals don't open in Rex panes. `tests/dispatcher.rs`
+there says to run `weave agents login` on that computer. Waiting for a turn reaches the Host again through the Dispatcher (`host::Again`). `tests/dispatcher.rs`
 runs `weave run --host` and `weave threads --host` against a Host joined to a Dispatcher in the
 test, as on another computer.
 
@@ -220,10 +207,7 @@ overriding `--agent` and `--cwd` (`start::choose`); the Host refuses to attach a
 another agent (`wrong_agent`). `threads/list` with an agent leads with the Host's threads
 of that agent in the directory, open ones and then ones a stopped Host left open within the
 idle grace of their last activity (its index of journals, `Registry::known`), each listing
-saying its state, activity, clients and whether it's headless, which the TUI's picker shows
-as badges and `--continue` uses to pass over headless runs; without an agent it lists the
-Host's threads across agents. Thread state carries the thread's directory, which the TUI
-adopts.
+saying its state, activity, clients and whether it's headless. `--continue` passes over headless runs.
 
 Commands share their argument groups (`cli/src/args.rs`): `AgentArgs` (which agent, its
 config and trace) everywhere an agent is involved, `WorkspaceArgs` where a thread is,
@@ -263,8 +247,7 @@ the system's `PATH`: link it into `/usr/local/bin`, or name it by path. On macOS
 `~/.zshenv` for it, so put `~/.local/bin` on `PATH` there. `daemon install`, and `daemon status`
 with a service installed, say so when the login shell, run as sshd runs a command, doesn't find
 weave (`service::ssh_note`). With no terminal nothing prompts: `weave agents login` then needs
-`--method`, and names the methods, and a sign-in that runs in a terminal says to use `ssh -t`. `weave daemon restart` picks up a rebuilt binary (the TUI needs no restart, as long as
-`weave_host_protocol::PROTOCOL_VERSION` is one it speaks); threads it had open resume when
+`--method`, and names the methods, and a sign-in that runs in a terminal says to use `ssh -t`. `weave daemon restart` picks up a rebuilt binary; threads it had open resume when
 reattached. The Host captures the login shell's environment when it starts, so restart it
 after changing your shell's. When the shell is too slow then, as right after login, the Host
 keeps trying in the background and agents started after a try succeeds get it
@@ -303,9 +286,7 @@ refuse, and `weave pair` and `weave devices` (`src/commands/devices.rs`), which 
 Dispatcher's computer may ask, say where it runs. `tests/dispatcher.rs` pairs `weave` with a Dispatcher in the test, over a fake Serve, and
 has a Host in the test join it each of those ways.
 
-Both run against a real agent and its existing login. `--log-file <file>` captures the
-TUI's diagnostics; agent stderr goes to the Host's log (to `--log-file` with
-`--no-daemon`). `--trace <file>` writes every protocol line as JSONL for `smoke`, `login` and `--no-daemon`;
+`--trace <file>` writes every protocol line as JSONL for `smoke`, `login` and `--no-daemon`;
 through the shared Host, `--trace` has the Host write it in its `traces/` and say where. With
 `smoke`, `RUST_LOG=agent_stderr=debug` shows agent stderr. Traces contain prompts and
 agent output, so keep them out of the repository.

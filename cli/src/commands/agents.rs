@@ -187,7 +187,7 @@ async fn list(args: ListArgs) -> anyhow::Result<ExitCode> {
         );
     }
     println!();
-    println!("Start one with: weave --agent <id>");
+    println!("Start one with: weave run --agent <id> <prompt>");
     Ok(ExitCode::SUCCESS)
 }
 

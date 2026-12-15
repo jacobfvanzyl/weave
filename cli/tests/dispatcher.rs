@@ -3,7 +3,7 @@
 //! and `weave schedules` reach it through the pairing, and `disconnect` forgets it. With a Host
 //! on this computer, also in the test, `connect` offers to have it join the Dispatcher too, and
 //! `weave hosts add` has it join, here, over SSH, or with a code (ADR 0030). With a Host on
-//! another computer that joined it, `weave run`, `weave threads` and the TUI reach that Host
+//! another computer that joined it, `weave run` and `weave threads` reach that Host
 //! through the Dispatcher with `--host` (WVE-195). `weave projects` registers directories on
 //! both (WVE-189), and `weave bots` keeps Bots on both, whose Hosts make their homes (WVE-118,
 //! WVE-178).
@@ -769,7 +769,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
         said(&ran)
     );
     assert!(
-        said(&ran).contains("weave --host studio --agent fake --resume"),
+        said(&ran).contains("weave run --host studio --agent fake --resume"),
         "{}",
         said(&ran)
     );

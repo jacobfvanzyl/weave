@@ -332,7 +332,7 @@ async fn restart(paths: &DispatcherPaths) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
+pub(crate) async fn status(paths: &DispatcherPaths, json: bool) -> anyhow::Result<()> {
     let reached = match dispatcher::reach(paths).await {
         Ok(reached) => reached,
         Err(error)

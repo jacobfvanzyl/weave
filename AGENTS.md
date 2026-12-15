@@ -1,6 +1,6 @@
 # Weave
 
-This repository holds the weave Host, its clients (the `weave` CLI and TUI, and the app for Mac, iPad and iPhone), and an independent trackpad project. Earlier iterations (Portal, Alpha, the product protocol and their experiments) were retired in ADR 0014 and are recoverable from Git at commit `e30f6e93`; ADR 0015 brought Alpha back as the app.
+This repository holds the weave Host, its clients (the `weave` CLI, and the app for Mac, iPad and iPhone), and an independent trackpad project. Earlier iterations (Portal, Alpha, the product protocol and their experiments) were retired in ADR 0014 and are recoverable from Git at commit `e30f6e93`; ADR 0015 brought Alpha back as the app.
 
 | Path | Ownership |
 | --- | --- |
@@ -16,7 +16,7 @@ This repository holds the weave Host, its clients (the `weave` CLI and TUI, and 
 | `remote/` | The server's end of remote access (`weave-remote`), which the Host and the Dispatcher share: the WebSocket, which the Dispatcher listens on and a Host serves over the connections it opens to it; the Dispatcher's turning it on with pairing and its Tailscale Serve entry, whose `Serve` a Host uses only to remove the one it made before WVE-197; pairing offers and signature checks; and the first requests on a Host's connection to the Dispatcher it joined. Each program keeps its own devices, and only the Dispatcher pairs any. |
 | `host-client/` | A Rust client of the Host (`weave-host-client`): hello, typed requests, the Host's messages in order, opening threads; a WebSocket to the Dispatcher and device credentials, a Host's Secure Enclave key among them; and connections the Dispatcher carries to the person's Hosts (`carry`), the only way a client off a Host's computer reaches it; and the computer's own pairing with the Dispatcher (`paired`), which the CLI and the Mac's app share. |
 | `cli/` | The `weave` binary and its subcommands (`weave-cli`), Host autostart and its launchd and systemd services included. Read `cli/AGENTS.md`. |
-| `tui/` | The interactive terminal client (`weave-tui`): fullscreen transcript or inline viewport, chat state, composer, and in Rex a thread's transcript block over its composer block (WVE-258). Frozen again (ADR 0034, ADR 0039): new features go to the app, and the TUI takes only what keeps it building, passing its tests and working against the Host protocol. Read `tui/AGENTS.md`. |
+| `protocol/api/` | TypeScript-owned Weave operations (WVE-310). Generate the Rust CLI bindings and discovery catalog with `npm run generate --prefix durable`. |
 | `fake-agent/` | A scripted ACP agent (`weave-fake-agent`) for tests and live runs. Read `fake-agent/AGENTS.md`. |
 | `screen/` | The optional `weave-screen` helper on macOS 14 and later. The Host runs one process to share chosen windows or its dedicated Virtual Desktop. Read `screen/AGENTS.md` before working in it. |
 | `fake-screen/` | A scripted screen helper for isolated Host and Dispatcher tests. It needs no display access. |
@@ -69,9 +69,7 @@ of the legacy Host payloads.
   issue changes.
 - weave launches agents locally.
 - Agents run in the weave Host (WVE-83, WVE-85; `weave daemon`), a per-user process the CLI
-  starts on first use or launchd or systemd keeps running, so threads outlive the TUI: quitting,
-  crashing or rebuilding it and reattaching (`--resume`, `--continue`) finds the thread,
-  mid-turn if a turn is running. ACP runs only between the Host and its agents, one process
+  starts on first use or launchd or systemd keeps running, so headless work can continue after a client exits. ACP runs only between the Host and its agents, one process
   per open thread. Clients speak the Host protocol (`docs/adr/0008-weave-daemon-is-the-host.md`,
   spec `docs/specs/wve-85-host-protocol.md`, types in `protocol/`), which carries ACP's
   content as its payload. `--no-daemon` (`[daemon] enabled = false`) runs the same Host
@@ -83,10 +81,8 @@ of the legacy Host payloads.
 
 ### Stack
 
-Follow `openai/codex` `codex-rs/tui` for technology and structure: Rust 2024,
-tokio, ratatui + crossterm, pulldown-cmark, syntect, insta/vt100 snapshot tests.
-Codex is Apache-2.0; when adapting one of its modules, keep a header comment
-naming the upstream path. The ACP layer is the official `agent-client-protocol`
+Use Rust 2024, Tokio and insta snapshots. The interactive client is the app.
+The ACP layer is the official `agent-client-protocol`
 crate, pinned exactly: a minor release may move the schema it pins and change what is
 behind an `unstable_*` feature. The app's shell pins the same version
 (`app/src-tauri/Cargo.toml`); move both together, following the SDK's `md/migration-v*.md`.
@@ -117,9 +113,9 @@ cargo build
 cargo test
 cargo clippy --all-targets   # Codex's lint set; must be clean
 cargo fmt
-./target/debug/weave --agent claude                # interactive; or codex, gemini, a config agent
+./target/debug/weave api list                     # discover operations
 ./target/debug/weave agents smoke --agent claude   # one headless turn
-./target/debug/weave --no-daemon -- ./target/debug/weave-fake-agent   # scripted agent
+./target/debug/weave run --no-daemon hello -- ./target/debug/weave-fake-agent   # scripted agent
 ```
 
 `weave-holder`, which keeps the Host's terminals (ADR 0022), builds with the rest. Its first
@@ -191,9 +187,7 @@ The service itself needs systemd as PID 1 and a login over SSH: an Ubuntu or Deb
   and all 5 content block types; a second test checks gated methods never reach an agent
   that didn't advertise them. When the pinned schema adds a stable method, extend the fake
   agent until this passes again.
-- `tui/src/render_snapshots.rs` holds an insta snapshot per update kind and per
-  prompt. Review changes with `cargo insta review` (or `INSTA_UPDATE=always cargo test` and
-  read the diff) and commit the `.snap` files.
+- Review CLI help snapshots under `cli/src/snapshots` when changing commands.
 - Live acceptance against real adapters is opt-in and uses their logins:
   `WEAVE_LIVE_AGENTS=claude,codex cargo test -p weave-acp-core --test live_agents -- --ignored --nocapture`.
 - `--trace` writes the ACP SDK trace-viewer format; view it with
@@ -202,10 +196,7 @@ The service itself needs systemd as PID 1 and a login over SSH: an Ubuntu or Deb
 ### Conventions
 
 - Clippy denies `unwrap`/`expect` outside tests. Use one `use` line per item.
-- Never branch on which agent is connected. Anything read beyond what ACP defines (the
-  shapes of `rawInput`, title wording, thought headings) lives in `tui/src/conventions.rs`,
-  with the agents that use it and a fallback to the title; `_meta` extensions are advertised
-  in `clientCapabilities._meta`, as the spec asks, and handled in `acp-core`.
+- Never branch on which agent is connected. Handle advertised ACP extensions in `acp-core` during the migration.
 - URL elicitations: show the full URL and its host, default to not opening, and open only
   on explicit consent. Never fetch the URL from the client.
 - Preserve credentials: agents authenticate with their own CLI logins, and this

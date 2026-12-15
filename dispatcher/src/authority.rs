@@ -104,7 +104,7 @@ impl Shared {
             ThreadAuthority {
                 thread_id,
                 host_id: owner,
-                runtime_version: 1,
+                runtime_version: durable.map_or(1, |grant| grant.runtime_version),
             },
             socket,
         ))
