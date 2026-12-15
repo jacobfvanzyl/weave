@@ -8,7 +8,6 @@ import { parseArgs } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import { build } from 'vite';
 import { checkReply, equalReplay, inspectReply } from './inspect.js';
-import narration from '../../src/chat/fixtures/journals/narrate.json';
 import { checkActions } from './actions';
 import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
@@ -83,9 +82,8 @@ try {
         failures.push('Unexpected WebSocket');
         return ws.close();
       });
-      // The journal is historical. Measure its live timer at the event where
-      // drawThread pauses, independent of the calendar date of this run.
-      await page.clock.setFixedTime(narration.events.find(({ seq }) => seq === 12)!.at);
+      // Two seconds into the recorded turn, for both the interactive and the read-only fixtures.
+      await page.clock.setFixedTime(new Date('2026-11-12T11:40:23.867Z'));
       await page.goto(root);
       await page.waitForFunction(() => typeof window.draw === 'function');
       assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
@@ -128,8 +126,6 @@ try {
         failures.push(...checkReply(sample.id, result).map((message) => key + ' ' + message));
         if (await page.title() !== 'Weave') failures.push(key + ' page title changed');
       }
-      // Two seconds into the recorded turn. Its live timer must not count every day since capture.
-      await page.clock.setFixedTime(new Date('2026-11-12T11:40:23.867Z'));
       if (!values.sample) for (const { id, stages } of scenes) {
         for (const [index, stage] of stages.entries()) {
           const key = name + '-' + id + '-' + index;

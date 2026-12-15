@@ -67,6 +67,28 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   assert.equal(await lastWrite(), 'type Status = "active" | "waiting";\nconst done = (open: number) => open === 0;');
   assert.match((await code.textContent())!, /type Status/);
   await capture('code');
+  // Palette tokens resolve differently in the two engines. Measure the rendered
+  // foreground against the actual code surface rather than the authored hex value.
+  const contrast = await code.evaluate((pre) => {
+    const sample = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const light = (color: string) => {
+      sample.fillStyle = color;
+      sample.fillRect(0, 0, 1, 1);
+      const [r, g, b] = Array.from(sample.getImageData(0, 0, 1, 1).data).map((byte) => {
+        const x = byte / 255;
+        return x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      });
+      return r * 0.2126 + g * 0.7152 + b * 0.0722;
+    };
+    const background = light(getComputedStyle(pre.closest('[data-slot="code-frame"]')!).backgroundColor);
+    const colors = new Set([...pre.querySelectorAll('code span[style]')].map((token) => getComputedStyle(token).color));
+    return [...colors].map((color) => {
+      const token = light(color);
+      return { color, ratio: (Math.max(token, background) + 0.05) / (Math.min(token, background) + 0.05) };
+    });
+  });
+  console.log(name, 'minimum code contrast', Math.min(...contrast.map(({ ratio }) => ratio)).toFixed(2));
+  assert(contrast.length >= 3 && contrast.every(({ ratio }) => ratio >= 4.5), JSON.stringify(contrast));
 
   await render('wide');
   const scroll = main.locator('[data-streamdown="code-block-body"]');

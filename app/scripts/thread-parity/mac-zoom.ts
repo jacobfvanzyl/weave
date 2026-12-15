@@ -59,8 +59,8 @@ const runs: Record<string, Step[]> = {
   ],
   thread: [
     { id: 'fresh', step: 0 },
-    { id: 'reference', size: [1000, 720], step: 0 },
-    { id: 'tick', ...up, step: 1 },
+    { id: 'reference', size: [1000, 720], step: 0, picture: true },
+    { id: 'tick', ...up, step: 1, picture: true },
     { id: 'small', size: [720, 480], step: 1, picture: true },
     ...[2, 3, 4, 5, 6].map((step) => ({ id: `small-${step}`, ...up, step })),
     { id: 'dialog', ...settings, step: 6, picture: true },
