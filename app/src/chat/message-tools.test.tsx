@@ -114,6 +114,24 @@ describe('message actions', () => {
     expect(prompt()?.textContent).toBe(text);
   });
 
+  it('round trips plain path references into another draft without copying attachment data or sending', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
+    const prompt = 'Check @client/app.ts and @"New folder/today.md"\n  Keep the paths.';
+    const question = message('prompt', 'user', prompt);
+    question.chunks[0].content.push({ type: 'image', mimeType: 'image/png', data: 'AAE=' });
+    const source = { ...createTranscript('source'), entries: [question] };
+    const view = render(<ChatPane model={source} actions={handlers} readOnly />);
+    await user.click(copy()[0]);
+    expect(write).toHaveBeenCalledWith(prompt);
+    view.rerender(<ChatPane key="target" model={history()} actions={handlers} />);
+    await user.type(composer(), 'Already here. ');
+    await user.paste(write.mock.calls[0][0]);
+    expect(composer()).toHaveValue('Already here. ' + prompt);
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
   it('navigates by author and then by the headings of their reply within the Thread', () => {
     const model = { ...createTranscript('find-test'), entries: [
       message('question', 'user', 'Recap'), message('reply', 'assistant', '# Results\n\n### Details'),

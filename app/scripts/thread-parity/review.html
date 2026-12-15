@@ -125,7 +125,7 @@
 </header>
 <main id="content"></main>
 <footer class="between">
-  <span>WVE-296 · 14 December 2026 · Synthetic inputs and pinned source</span>
+  <span>WVE-296 baseline · 14 December 2026 · Synthetic inputs and pinned source</span>
   <span id="notice" aria-live="polite"></span>
 </footer>
 <dialog aria-label="Capture at original size">
@@ -287,7 +287,9 @@ function overview() {
     div('note',el('h4','',release.title),prose(release.work),el('p','quiet',release.acceptance),
       button('Review ' + release.ids.length + ' cases', () => cases({ release:release.title }), 'flat')))));
   main.append(heading(rows.length + ' checks across a thread',
-    'Each bar shows how the cases in one area are classified. The counts describe the scope of this review. Features vary in size and importance.'),
+    'These assessments describe the WVE-296 baseline at ' + book.baseline.slice(0,8) +
+    '. Compare shows the captured build ' + data[1].revision.slice(0,8) +
+    '. Record each new observation under Cases.'),
     div('pair', div('box column',legend,chart,quiet('Choose a label or a row to review its cases.')),
       div('box',notes)),
     roadmap,
@@ -482,7 +484,9 @@ function ledger() {
     select('Delivery order',options(book.releases.map((r) => r.title)),filters.release,filter('release')),
     select('Assessment',options(states),filters.state,filter('state')),select('Next',options(nextSteps),filters.next,filter('next')),
     select('Review',options(verdicts),filters.review,filter('review')),button('Clear', () => cases({})));
-  main.append(div('between',el('h2','','Verification cases'),state),reviewTools(),controls,list);
+  main.append(div('between',el('h2','','Verification cases'),state),
+    quiet('Assessment and source links describe the original baseline. Review records your verdict on build ' + data[1].revision.slice(0,8) + '.'),
+    reviewTools(),controls,list);
   fill();
   updateCount();
 }
