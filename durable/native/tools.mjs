@@ -23,12 +23,8 @@ export function catalog(services) {
 // The private target is a versioned grant reference, never a credential.
 // Selection runs once. All later phases, including reconciliation and
 // publication, receive that same value, independent of the current home.
-export function propose(s, append, row, services) {
-  const { name, task } = row;
-  const args = JSON.parse(row.args);
-  const callId = String(task);
-  const c = { task, name, args, callId };
-  s.turn.call = c;
+export function propose(s, append, c, services) {
+  const { name, args, callId } = c;
   const refuse = (message) => {
     c.reply = result(message, true);
   };
@@ -56,7 +52,7 @@ export function propose(s, append, row, services) {
   if (c.service !== "mcp" && (target.tree !== context.tree || target.revision == null))
     return refuse("Invalid working tree binding");
   c.target = target;
-  c.key = s.journal + "/" + callId;
+  c.key = s.generation + "/" + callId;
   if (!file || name === "weave_edit") c.requestId = callId;
   append({
     kind: "toolProposed",

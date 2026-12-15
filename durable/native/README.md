@@ -1,6 +1,6 @@
 # Native Pi Threads (WVE-309)
 
-[Thread v1](../../docs/specs/wve-308-native-threads.md) is the public
+[Thread v2](../../docs/specs/wve-309-thread-v2.md) is the public
 contract. The Node and Durable Object placements both run `Thread.open`.
 The Dispatcher carries authenticated frames to the Worker. It owns no
 agent, queue or transcript. Existing app and CLI commands still speak Host
@@ -23,22 +23,26 @@ The optional binary runs an isolated Dispatcher on a temporary Unix socket
 with a single loopback grant. Without it, the test client authenticates
 directly against local workerd. Each run needs a fresh trace path. Unset both
 variables afterwards. The two files contain public events for synthetic data.
-Rust applies each event twice and compares the two traces, ignoring timestamps,
-Thread IDs and journal generation IDs. No deployment, login, model charge or
+Rust checks the cursor order and final idle state in each trace, then compares
+the public entries independently of live updates and generation IDs. No deployment, login, model charge or
 real shell command is involved.
 
 The client submits a command in Session A, queues a read and moves the
 Thread to B while approval is open. After losing the process, it reattaches,
 approves and disconnects again. The command updates A. The queued read sees B.
-Retrying the answer returns the original position. Closing a view does nothing
+Retrying the answer returns the same receipt. Closing a view does nothing
 to the running Thread.
 
 ## Ownership and persistence
 
 * Provision a fresh private directory for each local Thread or a separate
-  object named by its Weave ID. Keep the local journal and Pi databases,
-  including WALs, together. Use one writer. Never open native state over
-  an ACP history. Restore a consistent backup of both databases together.
+  object named by its Weave ID. Use one writer. Back up the one local
+  `pi.sqlite` database consistently, including its WAL. The separate
+  `writer.sqlite` only holds a lock. Never open over an ACP history.
+  The v2 runtime refuses a v1 directory or object. Keep it intact.
+  For an old local test trace, read the public records with
+  `sqlite3 -readonly native.sqlite 'SELECT record FROM events ORDER BY seq'`.
+  There is no automatic conversion of running v1 work.
 * The owner injects the model provider, model ID, reasoning effort, data
   choice, billing mode and turn limits separately from Session selection.
   Each model request reserves its share of output before transport.
@@ -50,10 +54,12 @@ to the running Thread.
   choose a target. Multiple Threads can use the same Session service.
   `closeThread()` cancels work and seals admissions. Disposing a process
   preserves the Thread. The native client currently accepts text only.
-* Pi commits checkpointed tool sleeps before Weave proposes work. SQLite
-  commits the command key, accepted event and private work together. The
-  journal tracks Pi entries and streamed prefixes separately. Recovery
-  reuses submission IDs and signals the original task.
+* Pi owns input submissions, the inbox, live generation and committed entries.
+  Weave records a command digest in the same Pi commit as admission. It
+  stores private policy and the pinned operation in a conversation document.
+  A tool must have committed its sleep before dispatch. Recovery signals
+  the original task. Only Pi entries feed the public journal. Reconnecting
+  clients replace partial output and the queue from a fresh snapshot.
 
 ## File and compute providers
 

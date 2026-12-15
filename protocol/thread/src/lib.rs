@@ -1,7 +1,8 @@
-//! Native Thread protocol v1 (WVE-308). No transport, model SDK or journal I/O.
+//! Native Thread protocol (WVE-308, WVE-309). No transport, model SDK or journal I/O.
 //! See docs/specs/wve-308-native-threads.md for ordering and admission rules.
 
 mod replay;
+pub mod v2;
 
 pub use replay::Journal;
 pub use replay::ReplayError;

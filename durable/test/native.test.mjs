@@ -17,7 +17,7 @@ const answer = (requestId, allow = true) => ({
 });
 async function open(t, services = fixtures, model = grant()) {
   const threadId = "wt-" + randomBytes(16).toString("base64url");
-  const frame = (body) => ({ protocol: "weave.thread.v1", threadId, body });
+  const frame = (body) => ({ protocol: "weave.thread.v2", threadId, body });
   const dir = await mkdtemp(join(tmpdir(), "native-"));
   let current, view, err;
   const frames = [];
@@ -49,7 +49,7 @@ async function open(t, services = fixtures, model = grant()) {
     await current?.dispose();
     await rm(dir, { recursive: true, force: true });
   });
-  const events = () => frames.filter((f) => f.kind === "event").map((f) => f.record.event);
+  const events = () => frames.filter((f) => f.kind === "entry").map((f) => f.item);
   const wait = async (kind, n = 1) => {
     for (let i = 0; i < 500; i++) {
       if (err) throw err;
@@ -60,9 +60,9 @@ async function open(t, services = fixtures, model = grant()) {
     assert.fail(JSON.stringify(events()));
   };
   await restart();
-  const journal = frames.at(-1).head.journal;
+  const generation = frames.at(-1).head.generation;
   async function command(key, turnId, action) {
-    await send({ kind: "command", journal, key, turnId, action });
+    await send({ kind: "command", generation, key, turnId, action });
     return frames.findLast((f) => f.key === key);
   }
   return {
@@ -91,7 +91,9 @@ test("moves retain the original target through restart and queue drain", async (
   await c.command("approve", "1", answer(proposal.approvalId));
   await c.wait("turnEnded", 2);
   if (process.env.WEAVE_TEST_TRACE) {
-    const records = c.frames.filter((f) => f.kind === "event").map((body) => JSON.stringify(c.frame(body)));
+    const records = c.frames
+      .filter((f) => ["entry", "state"].includes(f.kind))
+      .map((body) => JSON.stringify(c.frame(body)));
     await writeFile(process.env.WEAVE_TEST_TRACE + ".local", records.join("\n") + "\n", { flag: "wx" });
   }
   assert.deepEqual(await c.submit("1", "run build"), accepted);
@@ -99,7 +101,7 @@ test("moves retain the original target through restart and queue drain", async (
   assert.deepEqual(
     c
       .events()
-      .filter((e) => e.kind === "textDelta")
+      .filter((e) => e.kind === "assistant")
       .map((e) => e.text),
     ["Received a build", "Received b"],
   );
@@ -108,7 +110,7 @@ test("moves retain the original target through restart and queue drain", async (
 const texts = (c) =>
   c
     .events()
-    .filter((e) => e.kind === "textDelta")
+    .filter((e) => e.kind === "assistant")
     .map((e) => e.text);
 
 test("no implicit directory, file-only Sessions, explicit trees, detachment and Close Thread", async (t) => {
@@ -142,7 +144,7 @@ test("no implicit directory, file-only Sessions, explicit trees, detachment and 
   assert.equal((await c.wait("turnEnded", 7)).outcome.kind, "cancelled");
   await c.restart();
   assert.equal((await c.submit("9", "later")).reason, "forbidden");
-  assert.equal(c.events().filter((e) => e.kind === "turnStarted").length, 7);
+  assert.equal(c.events().filter((e) => e.kind === "input").length, 7);
 });
 
 test("question survives detachment and restart, only first answer wins", async (t) => {
@@ -273,7 +275,7 @@ test("MCP is gated, denial never starts a call, attachments and forged context f
   await c.wait("turnEnded", 2);
   assert.equal(c.events().filter((e) => e.kind === "toolStarted").length, 1);
   assert.deepEqual(texts(c), ["Received Permission denied", "Received tools/call test"]);
-  await c.send({ kind: "attach", after: { journal: "old", seq: 0 } });
+  await c.send({ kind: "attach", after: { generation: "old", entryId: 0 } });
   assert.equal(c.frames.at(-1).kind, "resetRequired");
 });
 
@@ -289,15 +291,17 @@ test("parked deadline recovers without a Session", async (t) => {
 test("publish partial text before completion without echoing the committed prefix", async (t) => {
   const c = await open(t, fixtures, grant({ tokensPerSecond: 24, tokenSize: { min: 1, max: 1 } }));
   await c.submit("1", "a deliberately slow response");
-  await c.wait("textDelta");
+  for (let i = 0; i < 200 && !c.frames.some((f) => f.partial); i++) await delay(5);
+  assert.ok(c.frames.some((f) => f.kind === "state" && f.partial));
   assert.equal(
     c.events().some((e) => e.kind === "turnEnded"),
     false,
   );
   assert.equal((await c.wait("turnEnded")).outcome.kind, "completed");
   assert.equal(texts(c).join(""), "Echo a deliberately slow response");
-  assert.equal(c.events().filter((e) => e.kind === "textStarted").length, 1);
-  assert.equal(c.events().filter((e) => e.kind === "textEnded").length, 1);
+  assert.equal(texts(c).length, 1);
+  await c.send({ kind: "attach", after: c.frames.findLast((f) => f.kind === "state").head });
+  assert.equal(c.frames.at(-1).partial, "");
 });
 
 test("a revoked original grant never dispatches after a move", async (t) => {
@@ -335,7 +339,9 @@ test("two authorities share a Session's provider with independent histories", as
     await c.thread.sessionEnded("a");
     await c.submit("2", "hello");
     await c.wait("turnEnded", 2);
-    assert.equal(c.thread.journal.state.home, null);
+    await c.submit("3", "read notes");
+    await c.wait("turnEnded", 3);
+    assert.equal(texts(c).at(-1), "Received Select a working tree first");
   }
 });
 
@@ -434,4 +440,108 @@ test("the tree provider receives the last acknowledged revision without leasing 
     ["weave_shell", 2],
     ["weave_read", 3],
   ]);
+});
+
+test("cancelling a parked run keeps its follow-up and discards the targeted steer", async (t) => {
+  const c = await open(t);
+  await c.submit("1", "ask ready?");
+  const { requestId } = await c.wait("question");
+  await c.submit("2", "next");
+  await c.command("s", "1", { ...prompt("discard me"), kind: "steer" });
+  assert.deepEqual(
+    c.frames.at(-1).queued.map((q) => q.kind),
+    ["input", "steer"],
+  );
+  const cancel = await c.command("stop", "1", { kind: "cancel" });
+  assert.equal(cancel.kind, "accepted");
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "cancelled");
+  assert.equal((await c.wait("turnEnded", 2)).outcome.kind, "completed");
+  await c.restart();
+  assert.deepEqual(texts(c), ["Echo next"]);
+  assert.deepEqual(await c.command("stop", "1", { kind: "cancel" }), cancel);
+  assert.equal((await c.command("late", "1", answer(requestId))).reason, "staleTurn");
+  assert.equal(c.frames.findLast((f) => f.kind === "state").pending, null);
+});
+
+test("a cursor skips private entries, and reconnect replaces live text without replaying it", async (t) => {
+  const c = await open(t, fixtures, grant({ tokensPerSecond: 24, tokenSize: { min: 1, max: 1 } }));
+  await c.submit("a", "slow stream on reconnect");
+  for (let i = 0; i < 200 && !c.frames.some((f) => f.partial); i++) await delay(5);
+  const { head } = c.frames.find((f) => f.partial);
+  const pos = c.frames.length;
+  await c.send({ kind: "attach", after: head });
+  const fresh = c.frames.slice(pos);
+  assert.equal(fresh.length, 1);
+  assert.equal(fresh[0].kind, "state");
+  assert.ok(fresh[0].partial);
+  await c.wait("turnEnded");
+  await c.restart();
+  assert.deepEqual(texts(c), ["Echo slow stream on reconnect"]);
+  assert.equal(c.frames.filter((f) => f.kind === "state").length, 1);
+  assert.equal(c.frames.at(-1).partial, "");
+  assert.ok(!c.frames.some((f) => f.item?.kind === "textDelta"));
+  await c.send({ kind: "command", generation: "foreign", turnId: "b", key: "b", action: prompt("never") });
+  assert.equal(c.frames.at(-1).reason, "staleGeneration");
+  await c.send({ kind: "attach", after: { ...head, entryId: Number.MAX_SAFE_INTEGER } });
+  assert.equal(c.frames.at(-1).kind, "resetRequired");
+});
+
+test("history is read from Pi across page boundaries, with no native journal tables", async (t) => {
+  const c = await open(t, (sql, atomic) => {
+    const forbidden = sql(
+      "SELECT name FROM sqlite_master WHERE name IN ('events','turns','intents','native')",
+    );
+    assert.deepEqual(forbidden, []);
+    return fixtures(sql, atomic);
+  });
+  for (let i = 1; i <= 24; i++) {
+    await c.submit(String(i), "part " + i);
+    await c.wait("turnEnded", i);
+  }
+  const items = c.events();
+  assert.equal(items.length, 72);
+  await c.restart();
+  assert.deepEqual(c.events(), items);
+  const cursor = c.frames[16].cursor;
+  c.frames.length = 0;
+  await c.send({ kind: "attach", after: cursor });
+  assert.deepEqual(c.events(), items.slice(17));
+});
+
+test("a steer during final generation keeps its turn and budget ahead of queued work", async (t) => {
+  const c = await open(t, fixtures, grant({ tokensPerSecond: 24, tokenSize: { min: 1, max: 1 } }));
+  await c.submit("a", "original response");
+  await c.submit("b", "next");
+  assert.equal((await c.command("steer", "a", { ...prompt("redirect"), kind: "steer" })).kind, "accepted");
+  await c.wait("turnEnded", 2);
+  assert.deepEqual(texts(c), ["Echo original response", "Echo redirect", "Echo next"]);
+  assert.deepEqual(
+    c
+      .events()
+      .filter((e) => e.kind === "turnEnded")
+      .map((e) => e.turnId),
+    ["a", "b"],
+  );
+});
+
+test("a final-boundary steer cannot reset the per-turn request limit", async (t) => {
+  const model = grant({ tokensPerSecond: 24, tokenSize: { min: 1, max: 1 } });
+  model.settings.requests = 1;
+  const c = await open(t, fixtures, model);
+  await c.submit("a", "original response");
+  await c.command("steer", "a", { ...prompt("more"), kind: "steer" });
+  assert.equal((await c.wait("turnEnded")).outcome.message, "Request limit reached.");
+  assert.deepEqual(texts(c), ["Echo original response"]);
+});
+
+test("v1 storage and wire frames cannot silently join a v2 Thread", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "native-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "native.sqlite"), "legacy");
+  await assert.rejects(local(dir, {}), /v1 is read-only/);
+  const c = await open(t);
+  await assert.rejects(
+    c.thread.receive({ ...c.frame({ kind: "attach" }), protocol: "weave.thread.v1" }, {}),
+    /Invalid envelope/,
+  );
 });

@@ -65,7 +65,14 @@ export function fixtures(sql, atomic) {
   function resolve({ tree, directory = "", environment, compute, home, minimumRevision }) {
     const row = read(tree);
     if (!row || row.revision < (minimumRevision ?? 0)) return null;
-    return { home, tree, directory, environment, compute, revision: row.revision };
+    return {
+      home,
+      tree,
+      directory,
+      environment: environment ?? null,
+      compute: compute ?? null,
+      revision: row.revision,
+    };
   }
   function describe({ target: t, name }) {
     return (

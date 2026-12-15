@@ -27,8 +27,8 @@ export async function local(dir, options) {
     lock.exec("BEGIN EXCLUSIVE");
     const journalPath = join(dir, "native.sqlite");
     const piPath = join(dir, "pi.sqlite");
-    if (existsSync(journalPath) !== existsSync(piPath)) throw Error("Incomplete Thread checkpoint");
-    db = new DatabaseSync(journalPath);
+    if (existsSync(journalPath)) throw Error("Thread v1 is read-only. Use a new directory for v2.");
+    db = new DatabaseSync(piPath);
     const sql = (query, ...args) => db.prepare(query).all(...args);
     const atomic = (fn) => {
       db.exec("BEGIN IMMEDIATE");

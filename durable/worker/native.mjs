@@ -7,6 +7,16 @@ import { fixtures, grant } from "../native/fixture.mjs";
 import { authenticate, forObject, upgrade } from "./bridge.mjs";
 export { default } from "./bridge.mjs";
 
+// Sockets can outlive the JS instance. Keep the last sent watermark with
+// each socket so the first publication after hibernation covers any gap.
+function send(socket, frame) {
+  socket.send(JSON.stringify(frame));
+  if (frame.body.kind === "state") {
+    const state = socket.deserializeAttachment();
+    socket.serializeAttachment({ ...state, head: frame.body.head });
+  }
+}
+
 export class NativeThread extends DurableObject {
   #thread;
   #env;
@@ -17,10 +27,18 @@ export class NativeThread extends DurableObject {
     const store = ctx.storage;
     ctx.blockConcurrencyWhile(async () => {
       if (!ctx.id.equals(env.THREADS.idFromName(this.#env.THREAD_ID))) throw Error("Unknown Thread");
+      if (store.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native'").toArray().length)
+        throw Error("Thread v1 is read-only. Provision a new object for v2.");
       const prior = await store.getAlarm();
       await store.setAlarm(Math.min(prior ?? Infinity, Date.now() + 60000));
       const storage = await openDurableObjectSqliteStorage(store, { prefix: "native_pi_" });
+      const heads = ctx
+        .getWebSockets()
+        .map((socket) => socket.deserializeAttachment())
+        .filter((s) => s?.attached && s.head)
+        .map((s) => s.head);
       this.#thread = await Thread.open({
+        resumeAfter: heads.sort((a, b) => a.entryId - b.entryId)[0],
         storage,
         placement: "worker",
         threadId: this.#env.THREAD_ID,
@@ -34,7 +52,7 @@ export class NativeThread extends DurableObject {
           for (const socket of ctx.getWebSockets()) {
             if (socket.deserializeAttachment()?.attached && socket.readyState === WebSocket.OPEN) {
               try {
-                socket.send(JSON.stringify(frame));
+                send(socket, frame);
               } catch {
                 socket.close(1011, "Reattach");
               }
@@ -80,8 +98,8 @@ export class NativeThread extends DurableObject {
         get attached() {
           return socket.deserializeAttachment()?.attached;
         },
-        attach: (attached) => socket.serializeAttachment({ client: true, attached }),
-        send: (f) => socket.send(JSON.stringify(f)),
+        attach: (attached) => socket.serializeAttachment({ ...socket.deserializeAttachment(), attached }),
+        send: (f) => send(socket, f),
       });
     } catch {
       socket.close(1008, "Invalid Thread request");

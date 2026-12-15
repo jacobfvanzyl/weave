@@ -102,41 +102,45 @@ test(
     let frames = [];
     const wait = async (kind, n = 1) => {
       for (let i = 0; i < 800; i++) {
-        const found = frames.map((f) => f.body.record?.event ?? f.body).filter((e) => e.kind === kind);
+        const found = frames.map((f) => f.body.item ?? f.body).filter((e) => e.kind === kind);
         if (found.length >= n) return found[n - 1];
         await delay(10);
       }
       assert.fail(JSON.stringify(frames));
     };
-    const send = (body) => view.send({ protocol: "weave.thread.v1", threadId, body });
+    const send = (body) => view.send({ protocol: "weave.thread.v2", threadId, body });
     const attach = async (after) => {
       frames = [];
       const received = frames;
       const receive = (f) => received.push(f);
       view = path ? await carried(path, receive) : await direct(config, receive);
       send({ kind: "attach", after });
-      return (await wait("attached")).head;
+      return (await wait("state")).head;
     };
     const owner = async () => (await runtime.getDurableObjectNamespace("THREADS")).getByName(threadId);
     await (await owner()).setHome("a");
-    const { journal } = await attach();
-    const command = (key, turnId, action) => send({ kind: "command", journal, key, turnId, action });
+    const { generation } = await attach();
+    const command = (key, turnId, action) => send({ kind: "command", generation, key, turnId, action });
     const submit = (id, text) => command(id, id, { kind: "submit", prompt: [{ kind: "text", text }] });
     submit("1", "run build");
     const { approvalId } = await wait("toolProposed");
     submit("2", "read notes");
     await wait("accepted", 2);
     await (await owner()).setHome("b");
-    const old = frames.filter((f) => f.body.kind === "event");
+    const old = frames.filter((f) => f.body.kind === "entry");
     view.close();
     await runtime.dispose();
     runtime = start(Number(port));
     await runtime.ready;
     await attach();
     assert.deepEqual(
-      frames.filter((f) => f.body.kind === "event"),
+      frames.filter((f) => f.body.kind === "entry"),
       old,
     );
+    const recovered = frames.at(-1).body;
+    assert.equal(recovered.pending, approvalId);
+    assert.equal(recovered.active, "1");
+    assert.deepEqual(recovered.queued, [{ kind: "input", turnId: "2", text: "read notes" }]);
     const approve = { kind: "answer", requestId: approvalId, answer: { kind: "decision", allow: true } };
     command("approve", "1", approve);
     await wait("accepted");
@@ -146,18 +150,25 @@ test(
     command("approve", "1", approve);
     await wait("accepted");
     assert.deepEqual(
-      frames.flatMap((f) => (f.body.record?.event.kind === "textDelta" ? [f.body.record.event.text] : [])),
+      frames.flatMap((f) => (f.body.item?.kind === "assistant" ? [f.body.item.text] : [])),
       ["Received a build", "Received b"],
     );
-    const events = frames.filter((f) => f.body.kind === "event");
-    assert.equal(events.filter((f) => f.body.record.event.kind === "toolStarted").length, 2);
+    const events = frames.filter((f) => f.body.kind === "entry");
+    assert.equal(events.filter((f) => f.body.item?.kind === "toolStarted").length, 2);
     if (process.env.WEAVE_TEST_TRACE)
-      await writeFile(process.env.WEAVE_TEST_TRACE, events.map((f) => JSON.stringify(f)).join("\n") + "\n", {
-        flag: "wx",
-      });
+      await writeFile(
+        process.env.WEAVE_TEST_TRACE,
+        frames
+          .filter((f) => ["entry", "state"].includes(f.body.kind))
+          .map((f) => JSON.stringify(f))
+          .join("\n") + "\n",
+        {
+          flag: "wx",
+        },
+      );
     view.close();
-    const head = await attach({ journal, seq: events.length });
-    assert.equal(head.seq, events.length);
+    const head = await attach(events.at(-1).body.cursor);
+    assert.deepEqual(head, events.at(-1).body.cursor);
     assert.equal(frames.length, 1);
 
     // The provider commits its command receipt, then loses the response.
@@ -172,8 +183,8 @@ test(
     await runtime.ready;
     await attach(head);
     assert.equal((await wait("turnEnded")).outcome.kind, "completed");
-    assert.equal((await wait("textDelta")).text, "Received b lost");
-    assert.equal(frames.filter((f) => f.body.record?.event.kind === "toolStarted").length, 1);
+    assert.equal((await wait("assistant")).text, "Received b lost");
+    assert.equal(frames.filter((f) => f.body.item?.kind === "toolStarted").length, 1);
     await (await owner()).sessionEnded("b");
     submit("4", "ask ready?");
     const q = await wait("question");
@@ -185,6 +196,6 @@ test(
       answer: { kind: "text", text: "yes" },
     });
     assert.equal((await wait("turnEnded", 2)).outcome.kind, "completed");
-    assert.equal((await wait("textDelta", 2)).text, "Received yes");
+    assert.equal((await wait("assistant", 2)).text, "Received yes");
   },
 );

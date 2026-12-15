@@ -7,9 +7,18 @@ date: 2026-12-15
 
 Weave needs to keep work, pending answers and replay intact when the computer
 executing a command changes. We choose Pi Durable as the sole agent loop and
-give clients a [native Thread protocol](../specs/wve-308-native-threads.md)
+give clients a [native Thread protocol](../specs/wve-309-thread-v2.md)
 owned by Weave. This replaces the ACP requirement in ADR 0011 and makes the
 adapter in ADR 0045 a migration step.
+
+## One journal per native Thread
+
+WVE-309 uses Pi Durable entries as the Thread journal. Copying them into a
+second journal would require reconciling two records after interruption.
+Weave stores its own decisions and tool outcomes as display entries, and
+keeps grants, receipts and request limits in private Pi documents. Clients
+can reconstruct committed work and replace their live view on reconnect.
+They give up replay of individual streaming updates.
 
 ## Consequences
 

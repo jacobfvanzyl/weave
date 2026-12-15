@@ -312,7 +312,7 @@ The ordered record of committed events in a Thread. A client catches up from its
 _Avoid_: history, log
 
 **Transcript**:
-A client's rendering of a thread's journal.
+A client's rendering of a Thread's journal and any response in progress.
 _Avoid_: history, scrollback
 
 ### Views

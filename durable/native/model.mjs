@@ -29,22 +29,29 @@ export function configure({ provider, apiKey, settings }, placement) {
   return {
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
-    install(journal) {
+    install(reserve) {
       models.streamSimple = (m, context, options) => {
-        journal.commit((s) => {
-          if (!s.turn || s.turn.cancel || s.turn.spent >= requests) throw Error("Request limit reached");
-          s.turn.spent++;
-        });
-        return stream(m, context, {
-          ...options,
-          apiKey,
-          maxTokens,
-          maxRetries: 0,
-          async onPayload(body, model) {
-            const payload = (await options?.onPayload?.(body, model)) ?? body;
-            return paid ? { ...payload, max_output_tokens: maxTokens } : payload;
+        // Pi consumes the iterator before calling result(). Reserve durably
+        // before opening the provider stream, including on a recovered run.
+        let events;
+        return {
+          async *[Symbol.asyncIterator]() {
+            if (!(await reserve())) throw Error("Request limit reached");
+            if (options?.signal?.aborted) throw Error("Request aborted");
+            events = stream(m, context, {
+              ...options,
+              apiKey,
+              maxTokens,
+              maxRetries: 0,
+              async onPayload(body, model) {
+                const payload = (await options?.onPayload?.(body, model)) ?? body;
+                return paid ? { ...payload, max_output_tokens: maxTokens } : payload;
+              },
+            });
+            yield* events;
           },
-        });
+          result: () => events.result(),
+        };
       };
       return models;
     },

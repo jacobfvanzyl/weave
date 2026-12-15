@@ -37,7 +37,7 @@ export function waitingTools(catalog, record) {
       async execute(args, api, ctx) {
         const state = await api.readSignal(ready, "result", ctx);
         if (state?.kind === "value") return JSON.parse(state.value);
-        await record(api.taskId, name, args);
+        await record(api.taskId, name, args, api, ctx);
         return { kind: "sleep", checkpoint: {}, signals: [ready.key("result")] };
       },
     }),

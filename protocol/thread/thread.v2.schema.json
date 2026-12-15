@@ -1,0 +1,743 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Frame",
+  "type": "object",
+  "properties": {
+    "body": {
+      "$ref": "#/$defs/Body"
+    },
+    "protocol": {
+      "$ref": "#/$defs/Protocol"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "threadId",
+    "body"
+  ],
+  "$defs": {
+    "Action": {
+      "description": "Queueing reserves the caller's turn ID. A steer targets exactly one running turn.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "submit"
+            },
+            "prompt": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "prompt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "steer"
+            },
+            "prompt": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "prompt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/Answer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "answer"
+            },
+            "requestId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cancel"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "decision"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "allow"
+          ]
+        }
+      ]
+    },
+    "Body": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "attach"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/Action"
+            },
+            "generation": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "generation",
+            "key",
+            "turnId",
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "accepted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "reason": {
+              "$ref": "#/$defs/Rejection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key",
+            "reason"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/Cursor"
+            },
+            "kind": {
+              "type": "string",
+              "const": "resetRequired"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "head"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/Cursor"
+            },
+            "item": {
+              "$ref": "#/$defs/Item"
+            },
+            "kind": {
+              "type": "string",
+              "const": "entry"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "cursor",
+            "item"
+          ]
+        },
+        {
+          "description": "Completes attach and replaces the entire live view, even at the same head.",
+          "type": "object",
+          "properties": {
+            "active": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "closed": {
+              "type": "boolean"
+            },
+            "head": {
+              "$ref": "#/$defs/Cursor"
+            },
+            "kind": {
+              "type": "string",
+              "const": "state"
+            },
+            "partial": {
+              "type": "string"
+            },
+            "pending": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "queued": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Queued"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "head",
+            "closed",
+            "queued",
+            "partial"
+          ]
+        }
+      ]
+    },
+    "Content": {
+      "description": "Only public, replayable material belongs in a Thread. References grant no access.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "attachment"
+            },
+            "mediaType": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "mediaType"
+          ]
+        }
+      ]
+    },
+    "Cursor": {
+      "type": "object",
+      "properties": {
+        "entryId": {
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "entryId"
+      ]
+    },
+    "Item": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "input"
+            },
+            "text": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "steer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "text"
+          ]
+        },
+        {
+          "description": "In conversation order, belongs to the preceding input.",
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "assistant"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "question"
+            },
+            "question": {
+              "type": "string"
+            },
+            "requestId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "requestId",
+            "question"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/Answer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "answer"
+            },
+            "requestId": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "requestId",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "approvalId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "callId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolProposed"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "tool",
+            "callId",
+            "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolStarted"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "callId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "content": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolEnded"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ToolOutcome"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "callId",
+            "outcome",
+            "content"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "turnEnded"
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnOutcome"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "outcome"
+          ]
+        }
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "weave.thread.v2"
+      ]
+    },
+    "Queued": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "input"
+            },
+            "text": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "steer"
+            },
+            "text": {
+              "type": "string"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "turnId",
+            "text"
+          ]
+        }
+      ]
+    },
+    "Rejection": {
+      "type": "string",
+      "enum": [
+        "staleGeneration",
+        "keyConflict",
+        "staleTurn",
+        "requestClosed",
+        "forbidden",
+        "invalid"
+      ]
+    },
+    "ToolOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "description": "Execution may have taken effect. Never automatically repeat it.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "TurnOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cancelled"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interrupted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -3,9 +3,12 @@
 [ADR 0047](../adr/0047-native-thread-protocol.md) · [Rust contract](../../protocol/thread/src/lib.rs) ·
 [JSON Schema](../../protocol/thread/thread.schema.json) · [Example exchange](../../protocol/thread/examples/approval.jsonl)
 
+The [v2 contract](wve-309-thread-v2.md) supersedes this version for native Threads.
+The v1 reader remains available for saved traces.
+
 This is the first client contract for one existing Thread. It defines
 admission, streaming and recovery. It is independent of the connection,
-agent SDK and compute provider. [WVE-309](../../durable/native/README.md) binds it to Pi.
+agent SDK and compute provider.
 Thread discovery, creation, close, model settings, client authentication and migration of the
 current Host v3 methods remain outside this first contract.
 

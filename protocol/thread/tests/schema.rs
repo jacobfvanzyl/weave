@@ -6,8 +6,13 @@ use weave_thread_protocol::Frame;
 
 #[test]
 fn published_schema_matches_rust() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("thread.schema.json");
-    let generated = serde_json::to_string_pretty(&schemars::schema_for!(Frame)).unwrap() + "\n";
+    check::<Frame>("thread.schema.json");
+    check::<weave_thread_protocol::v2::Frame>("thread.v2.schema.json");
+}
+
+fn check<T: schemars::JsonSchema>(name: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+    let generated = serde_json::to_string_pretty(&schemars::schema_for!(T)).unwrap() + "\n";
     if std::env::var_os("UPDATE_THREAD_SCHEMA").is_some() {
         std::fs::write(&path, &generated).unwrap();
     }

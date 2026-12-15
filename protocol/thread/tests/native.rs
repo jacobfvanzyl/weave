@@ -5,30 +5,55 @@
 use std::env;
 use std::fs;
 
-use weave_thread_protocol::Body;
-use weave_thread_protocol::Event;
-use weave_thread_protocol::Frame;
-use weave_thread_protocol::Journal;
+use weave_thread_protocol::v2::Body;
+use weave_thread_protocol::v2::Frame;
+use weave_thread_protocol::v2::Item;
 
-fn replay(path: &str) -> Vec<(String, Event)> {
-    let mut projection = None;
-    let mut events = Vec::new();
+fn replay(path: &str) -> Vec<Item> {
+    let mut scope = None;
+    let mut pos = 0;
+    let mut entries = Vec::new();
+    let mut idle = false;
     for line in fs::read_to_string(path).unwrap().lines() {
         let frame: Frame = serde_json::from_str(line).unwrap();
-        let Body::Event { journal, record } = &frame.body else {
-            panic!("expected native journal event");
+        let cursor = match frame.body {
+            Body::Entry { cursor, item } => {
+                assert!(cursor.entry_id > pos);
+                entries.push(item);
+                idle = false;
+                cursor
+            }
+            Body::State {
+                head,
+                active,
+                queued,
+                pending,
+                partial,
+                closed,
+            } => {
+                assert!(head.entry_id >= pos);
+                idle = active.is_none()
+                    && queued.is_empty()
+                    && pending.is_none()
+                    && partial.is_empty()
+                    && !closed;
+                head
+            }
+            _ => panic!("expected a history entry or current state"),
         };
-        let reader = projection
-            .get_or_insert_with(|| Journal::new(frame.thread_id.clone(), journal.clone()).unwrap());
-        assert_eq!(reader.apply(&frame), Ok(true));
-        assert_eq!(reader.apply(&frame), Ok(false));
-        events.push((record.turn_id.clone(), record.event.clone()));
+        let identity = (frame.thread_id, cursor.generation);
+        assert_eq!(scope.get_or_insert_with(|| identity.clone()), &identity);
+        pos = cursor.entry_id;
     }
-    let reader = projection.unwrap();
-    assert!(reader.running().is_none());
-    assert_eq!(reader.queued().count(), 0);
-    assert_eq!(reader.pending().count(), 0);
-    events
+    assert!(idle);
+    assert_eq!(
+        entries
+            .iter()
+            .filter(|i| matches!(i, Item::TurnEnded { .. }))
+            .count(),
+        2
+    );
+    entries
 }
 
 #[test]
