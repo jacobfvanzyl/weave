@@ -201,7 +201,16 @@ A cell that holds other cells in order, including other Sections. The person can
 A way to draw attention to a Section. Switching between a plain Section and a callout keeps the same Section and contents.
 
 **Live reference**:
-An editable view of a cell from another note. Editing the content in either note changes the same cell. Moving or removing the reference leaves the source cell in place.
+A cell that stays connected to its source. Editing a referenced cell changes it in the source note, and moving or removing the reference leaves its source in place.
+
+**Thread cell**:
+A live reference that shows a Thread's full interactive Block inside a note. The person can read, prompt and answer requests there.
+
+**Terminal cell**:
+A live reference that shows a terminal's full interactive Block inside a note. Typing in it reaches the same running terminal wherever else it appears.
+
+**Answer reference**:
+A cell that automatically keeps the latest completed answer in one Thread until the person freezes it. A frozen answer keeps the chosen words and their source as the Thread continues.
 
 **Independent copy**:
 A new cell made from another cell's contents. Each can change or be deleted without affecting the other.

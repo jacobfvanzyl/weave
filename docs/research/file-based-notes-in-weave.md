@@ -6,7 +6,7 @@
 
 **One note, one Coppermind file.** Write locally, sync through the Dispatcher, and use a Host when there is something to run. Keep the drawing editable in PencilKit and readable elsewhere. Use **Page** to read, write, draw and run code. Use **Canvas** to arrange those same cells in space. Apple Files access is out of scope.
 
-The review settled the single file, portable handwriting, Dispatcher path and two views. A text cell holds as many paragraphs as I write until I split it. Handwriting and drawings live in their own ink cells. Ink-to-text tools can come later. The ZIP encoding, split behaviour for existing links and the Dispatcher's role as the shared store are proposals.
+The person's Dispatcher stores and indexes the notes. Hosts get only what the person sends. A text cell holds as many paragraphs as I write until I split it. Handwriting and drawings live in their own ink cells. Ink-to-text tools can come later. When I bring a Thread or terminal into a note I get the full interactive Block inline. An answer reference follows the latest answer until I freeze it. The ZIP encoding is still a proposal.
 
 **First build.** Put one sheet behind **New note** on a physical iPad. Let me write, type a caption, swipe it away, then retrieve it from Recent after a restart in airplane mode. Export one `.cpr` and check its reading copy without Weave. This tests the two things a polished mockup cannot tell us, whether the pen feels right and whether I trust the save.
 
@@ -31,7 +31,8 @@ Capture, linking, copying and editing a live reference must all work without a m
 | Notes | **Recent**, **Unfiled**, **Pinned**, search | Show a title or first line, ink thumbnail, date and any outstanding save state. A blank title is fine. An ink-only note needs no title, caption or transcription. |
 | A note | Type `[[`, select text or select an ink cell | Find another note, heading or cell, link to it, or create the missing note. Show the sentence around each backlink or a thumbnail for an ink cell. Opening a link has a way back to the same place. |
 | A Session | **New Block → Note** or **Open beside** | Open an existing file next to a thread or terminal. Closing the Block or ending the Session leaves the file and any pending save intact. |
-| A thread | **Save to note** | Send a selection, image or result into a new or existing note. Keep a readable excerpt and an optional source link. Losing the thread leaves the excerpt useful. |
+| A Thread or terminal | **Insert in note** | Put the full interactive Block in a cell. Type, send, steer or answer requests in context. Use the cell handle to move it. |
+| An agent answer | **Reference answer** or **Freeze** | A reference follows the latest completed answer in its Thread. Freeze the displayed answer to keep it with a decision. **Make independent copy** gives me editable material. |
 
 **Notes** is an entry point into files, including files that have never had a Session. Unfiled shows captures I have yet to organise. Recent, pins and backlinks are views. Weave's [Inbox](../../CONTEXT.md#work-while-the-person-is-away) remains the place for things needing attention. Capturing a thought should create no work to clear.
 
@@ -75,6 +76,7 @@ A notebook is a Page with code cells. Adding the first calculation leaves my cur
 | Insert a code cell and run it | The code and its last saved output travel together. The output sits directly under the code on Page. **Keep result** makes an independent snapshot if I want to keep a finding across later runs. |
 | Place a cell on Canvas twice | Both cards show the same edits. Each can move or resize independently. **Make independent copy** creates a new cell with its own content. |
 | Write directly on Canvas | The new cell has a placement. **Add to Page** puts that same ID at the point I choose in the reading order. |
+| Put a Thread or terminal on Page or Canvas | The cell holds a reference. Every placement works with the same running source. Removing a placement leaves it running. |
 | Reuse a cell from another note | Choose a link, a live reference or an independent copy. The choice applies to this insertion. |
 
 The title belongs to the note, coordinates belong to placements and strokes belong to ink cells. A Session Block can show the note and close without losing a cell.
@@ -89,11 +91,23 @@ From the cell handle or a search result, choose how to use *Studio → Wall* in 
 | **Insert live reference** | An editable cell labelled *Live · Studio → Wall*, with **Open source** | Editing here or in Studio changes the same source cell. Moving or removing the reference affects only Three prints. |
 | **Make independent copy** | A new local cell with the current contents | Each note can change or delete its own cell independently. There is no automatic refresh. |
 
-**One owner.** A live reference has a local ID for its place on Page or Canvas and a target identified by the source note ID and cell ID. Keep the source label visible while editing. Only the source owns the text, strokes or code. Rename the note or move the source cell into another Section and the reference still resolves. A reference to a Section shows its ordered children. If following references would revisit a cell on the current path, show a link there and stop expanding.
+**One owner.** A reference to a cell in another note has a local ID for its place on Page or Canvas and a target identified by the source note ID and cell ID. Keep the source label visible while editing. Only the source owns the text, strokes or code. Rename the note or move the source cell into another Section and the reference still resolves. A reference to a Section shows its ordered children. If following references would revisit a cell on the current path, show a link there and stop expanding.
 
 **Copy and detach.** Making a copy leaves the original in place. Give copied cells and Section descendants fresh IDs, redirect internal links within the copy and include their assets, editable ink and saved outputs. Keep ordinary links out to other notes. Freeze nested live references as labelled snapshots by default and show what will be included before copying. **Detach** is a proposed shortcut that replaces one reference in place with local content, preserving its local ID and placements. Removing a reference never deletes the source.
 
 **Offline proposal.** With the source cached, edits from either note go to the same local draft and sync against the source revision through the Dispatcher. Display pending changes wherever the cell appears. Check concurrent edits and deletion against that revision on reconnect. If only the packaged preview is available, label it **Last saved**, keep it read-only and offer to copy the available content. Explain when only a rendered image is available. A deleted source leaves a visible broken reference with its last saved preview. Never recreate the source or silently detach it.
+
+### References to work in Weave
+
+**Threads and terminals are fully interactive inline from their first release.** I can type in a terminal, follow a conversation, send another prompt or answer a request without leaving Page or Canvas. The note owns the cell and its placements. The Host still runs the work. Removing the cell leaves that work alone.
+
+**Only a note opened in a Session can start a new Thread or terminal.** The Session supplies the Host and directory. Open the same note from Notes and I can work with existing sources. Open it in another Session and new work starts there. The existing cells stay connected to their original sources.
+
+**An answer reference follows the latest completed answer until I freeze it.** The measurement changes from 180 cm to 186 cm. The Thread's next answer changes my live reference from 39 cm per side to 42 cm. If I'd already frozen the first answer, it would still read 39 cm. Neither action reruns the calculation. An independent copy is mine to edit.
+
+**Save that answer in the `.cpr` automatically.** It is available for offline reading, search and export. Leave the full Thread history and terminal scrollback out. The [proposed background update](coppermind-weave-references.md#saving-answers-while-the-note-is-closed) keeps the last completed answer through a later failure or interruption and protects a freeze made offline.
+
+[Explore references to work in Weave](coppermind-weave-references.md) for the difference between a whole Block and one answer, input on iPad, what happens offline and how to find notes from Projects, Bots, inbox requests and files. These capabilities follow the first capture and linking release.
 
 ### Sections and callouts
 
@@ -119,7 +133,9 @@ In the sample, `question` is a single text cell. Drag it on Canvas and all three
 | Before | sketch → **question** (three paragraphs) → calculation | One card for all three paragraphs |
 | After | sketch → **question** (two paragraphs) → **new cell** (one paragraph) → calculation | The first two paragraphs stay put. The question gets its own movable card below them. |
 
-**Proposed link rule.** The first part keeps the original ID and incoming whole-cell links. The second gets a fresh ID immediately after it on Page. Links written in the passage travel with their text. Show the effect on backlinks before confirming a split of a linked cell. If the intent is to preserve a citation verbatim, keep a snapshot. Undo restores the original text, ID, order and placements as one edit.
+**Keep incoming references on the first part by default.** The first part keeps the original ID. The second gets a fresh ID. At the split, show affected links and live references and offer **Redirect to new cell**. For example, send the link from *Shopping list* to the last paragraph while *Studio* still shows the first two. Links written inside the passage travel with their text. Frozen excerpts and independent copies keep their contents.
+
+**Proposed redirect behaviour.** Show which notes will change. Retarget the selected references by ID, leaving their local labels and placements intact. Offline, mark the backlink list incomplete and queue only the redirects I chose. On sync, publish the split before applying redirects. Recheck the referring cells against their base versions. Show a conflict if I changed the reference on another device. Undo restores text, order, placements and still-matching redirects together. Later links to the new cell need review before it disappears.
 
 Inside a Section, both halves stay together as consecutive children. A card showing the whole Section updates in place. For each direct placement of the original text cell, add the second card in the nearest free space below it. Leave unrelated cards alone. Splitting a cell that appears only on Page creates no placements. Splitting a Canvas-only cell leaves it off Page. Reject an empty split or one inside a fenced block. Test moves, splitting and undo against a note with two placements and an incoming link before settling these defaults.
 
@@ -178,7 +194,7 @@ The Page's `margin` cell points at `spacing.ipynb`. Look up the code by that sam
 
 **A portable promise for ink.** Commit the [PencilKit](https://developer.apple.com/documentation/pencilkit) bytes, bounds, scale, paper colour or ruling, caption and a legible PNG together. The Apple device that edits the ink renders the image. A Linux Dispatcher can store and serve it without interpreting the strokes. If rendering fails, keep the original locally and retry. Never publish fresh ink with a stale preview. An older reader can show the image and preserve unsupported strokes verbatim. Reading the image requires no transcription. Offer a PDF for printing later.
 
-**Links and exports.** Store a link's target and human label independently of titles and filenames. A heading link can also identify a heading within a cell. Package a labelled preview of the referenced cell and its source revision on save or export. A readable export freezes what was shown. Show exactly what a share includes. Leave unrelated source material, old revisions and hidden metadata out. Treat live references in an imported file as previews until the person confirms the source in their library. A note may link to a Project or thread without belonging to its lifecycle.
+**Links and exports.** Store a link's target and human label independently of titles and filenames. A heading link can also identify a heading within a cell. For a reference to another note, package a labelled preview of the referenced cell and its source revision on save or export. A readable export freezes the included material. [Interactive Blocks](coppermind-weave-references.md#what-travels-with-the-file) export as inert descriptions with any chosen excerpts. Show exactly what a share includes. Leave unrelated source material, old revisions and hidden metadata out. Treat live references in an imported file as previews until the person confirms the source in their library. A note may link to a Project or thread without belonging to its lifecycle.
 
 Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://github.github.com/gfm/) inside text cells. Offer Markdown with relative links and image assets for export. Preserve front matter, tags, aliases, [Obsidian links and block references](https://help.obsidian.md/links), [embeds](https://obsidian.md/help/Linking%2Bnotes%2Band%2Bfiles/Embed%2Bfiles), math and unknown syntax on import where possible. Report lossy conversions. Opening an Obsidian vault in place is outside the first release.
 
@@ -186,7 +202,7 @@ Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://git
 
 ## A library shared through the Dispatcher
 
-**The Dispatcher keeps the shared revision of each note.** This is the proposed meaning of working through the Dispatcher. A phone can find a sketch the iPad synced even if every Host is asleep. No one chooses a Host, Project, directory or Session to take a note. A Host becomes relevant when the person asks for work to run.
+**The person's Dispatcher stores and indexes the shared library.** A phone can find a sketch the iPad synced even if every Host is asleep. No one chooses a Host, Project, directory or Session to take a note. A Host becomes relevant when the person asks for work to run.
 
 | Owner | What it keeps and does |
 | --- | --- |
@@ -199,7 +215,7 @@ The [Dispatcher already pairs devices](../adr/0030-the-dispatcher-is-the-hub-hos
 
 This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions-their-host-keeps-under-projects-the-dispatcher-keeps.md) with a Block whose content exists independently of the Session's Host. The same note can appear in Sessions on different Hosts. Two views on one device share its working copy. Closing the last Block or deleting a worktree leaves the note intact. With the Host away, open it from Notes. With the Dispatcher away, keep taking notes in the [Tauri app](../adr/0033-the-ipad-and-iphone-run-the-macs-tauri-shell-and-capacitor-goes.md) and show which results are available locally.
 
-**Live updates.** Index the source IDs for backlinks. When a source changes, use Dispatcher invalidations to refresh open references. Saving through a reference commits the source note. Moving the card commits the containing note. Other files keep their last packaged previews until their next save or export. This avoids rewriting every referring file or creating an endless chain of saves. If a thread uses a reference, include only the selected content and identify the source revision. A proposed edit must name the note it would change. Opening a reference never runs code.
+**Live updates between notes.** Index the source IDs for backlinks. When a source note changes, use Dispatcher invalidations to refresh open references. Saving through a reference commits the source note. Moving the card commits the containing note. Other files keep their last packaged previews until their next save or export. This avoids rewriting every referring file or creating an endless chain of saves. If a thread uses a reference, include only the selected content and identify the source revision. A proposed edit must name the note it would change. Opening a reference never runs code.
 
 ### From first stroke to another device
 
@@ -207,12 +223,29 @@ This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions
 2. **Publish.** In the background, freeze a local revision and build a complete package. Send bounded chunks with a digest over the existing paired connection. Commit against the last known revision, or create only if absent. Bind the retry key to the Dispatcher, device, note and exact payload. A repeated request returns the stored outcome. Only acknowledge the bytes actually submitted. Later pen strokes stay pending.
 3. **Make the save durable.** Stage and verify the package, persist it under an immutable revision, then atomically advance the SQLite pointer, change sequence and receipt. A crash before publication leaves an unreferenced file and the previous revision intact. Retain previous revisions for recovery. Back up the referenced packages and the catalogue consistently. Search and backlinks can be rebuilt. Retry and deletion history must survive restore too.
 4. **Catch up.** Return a library snapshot with a cursor. Send small invalidations like [the inbox watch](../specs/wve-175-dispatcher.md#its-api). Fetch changes after the saved cursor on reconnect, including deletions. Refresh from a snapshot when the cursor expires. Keep unsent work during refresh. Start with full packages in chunks. Measure the cost of one-word edits in image-heavy notes before borrowing [incremental transfer](../adr/0037-the-dispatcher-pulls-the-persons-dotfiles-from-git-and-syncs-hosts.md).
-5. **Resolve competing changes.** If a Mac saved first, keep both revisions. For the first release offer comparison, keep both or save a separate copy. Later combine edits to independent cells by stable ID. Never silently overwrite concurrent handwriting, restore a deleted note or retry a code execution. If storage fills, report the failure and keep the last durable copy.
+5. **Resolve competing changes.** Compare both drafts with the last shared revision. [Merge changes to separate cells automatically and show both versions of a changed cell](#when-two-devices-edit-offline). Never silently overwrite concurrent handwriting, restore a deleted note or retry a code execution. If storage fills, report the failure and keep the last durable copy.
 6. **Find it.** Combine local drafts with Dispatcher search, letting local changes supersede older hits by note ID. Search [⌘K](../../app/src/session/work-index.ts) by title and provide **Search notes** for text and captions. Filter by date and by the presence of ink cells. Show a thumbnail when the note has only ink. Mark incomplete results offline.
 
-**Trust boundary.** The proposal assumes the person's Dispatcher may read note content to index it. Keep search results, note bodies and strokes out of logs, push payloads and automatic Host syncs. Scope local data to the pairing. After revocation stop syncing, isolate earlier material and preserve recovery for unsent work. A new Dispatcher never inherits it silently. If the Dispatcher should hold only encrypted bytes, devices need to take over indexing and key recovery needs a separate design.
+**Trust boundary.** The person's Dispatcher may read and index note contents, including saved answers. A newly paired phone can find a passage before downloading every file. Hosts get only what I send. Showing a Host's Block in a note gives it no access to the rest of the Page or Canvas. Keep search results, note bodies and strokes out of logs, push payloads and automatic Host syncs. Scope local data to the pairing. After revocation stop syncing, isolate earlier material and preserve recovery for unsent work. A new Dispatcher never inherits it silently.
 
 **Suggested first contract to test.** Advertise support at hello. Exercise listing and watching changes, fetching a revision, staging chunks, committing with a base revision and request key, and deleting with a base revision. Simulate a lost reply, process restart, a stale edit and a revoked device. Keep local capture and export working against an older Dispatcher. Adding these behaviours would extend [the Dispatcher](../../dispatcher/AGENTS.md).
+
+### When two devices edit offline
+
+**Merge edits to different cells automatically. Show both versions when the same cell changed on both devices.** Compare stable IDs with the last common revision. The unit of comparison for a live edit is the cell in its source note, wherever I was looking at it.
+
+| iPad | Mac | On reconnect |
+| --- | --- | --- |
+| Add strokes to the sketch | Edit the question below it | Keep both edits. The drawing's new strokes and rendering travel together. |
+| Rewrite the first paragraph | Rewrite the third paragraph of that same text cell | Show the two passages side by side. They still belong to one cell. |
+| Change the width through a live reference | Edit the same width in *Studio* | Resolve it once in *Studio*. Both notes reflect the choice. |
+| Move the reference on Canvas | Edit the source width | Keep the position and the new width. |
+| Split the question and redirect a link | Edit the original passage | Show the split and the competing passage together. Hold the redirect until the split is resolved. |
+| Freeze the answer I see | A new answer arrives automatically | Keep my frozen answer. The automatic refresh applies only to references that still follow the Thread. |
+
+**Proposed review flow.** Show the two versions with their device names. Offer **Use iPad**, **Use Mac** and **Keep both**. For the last choice, let me choose which version keeps the original ID and backlinks. Give the other a new ID. Identical edits need no choice. Keep differing ink drawings intact. Treat deletion versus editing, incompatible ordering and a missing base as review cases. Preserve both drafts until the resolution is saved.
+
+For a merge, validate the resulting Section tree, Page order, Canvas bindings and asset references as a whole. Regenerate reading copies, digests and search entries from the result. A stale rendered preview alone should never count as an edit to a source cell. Publish against the latest known revision and recheck if another device saved meanwhile.
 
 ## How it grows
 
@@ -226,9 +259,9 @@ JSON Canvas has no standard freehand stroke node. Export ink as a positioned ima
 
 ### Run code on Page
 
-**Insert code** adds a runnable cell after the current cell. Inside a passage, offer **Split and insert here**. I can keep writing below the output, insert ink above it or place the calculation on Canvas. For a full notebook workflow, interleave prose and code on the same Page, share a kernel across its code cells and offer **Run all** in Page order. Each code cell runs once regardless of how many Canvas cards show it. Canvas-only cells are outside that order. Moving cells, switching views and opening the note never start a run. Ordinary Markdown code fences stay inert.
+**Insert code** adds a runnable cell after the current cell. Inside a passage, offer **Split and insert here**. I can keep writing below the output, insert ink above it or place the calculation on Canvas. For a full notebook workflow, interleave prose and code on the same Page, share a kernel across its code cells and offer **Run all** in Page order. Each code cell runs once regardless of how many Canvas cards show it. Canvas-only cells are outside that order. Moving cells, switching views and opening the note never start a run. Ordinary Markdown code fences stay inert. **Run all** skips interactive Blocks and answer references.
 
-Import a Jupyter notebook as a Page. Map each Markdown cell to a single text cell even if it contains several paragraphs. Keep code cells and their saved outputs together. Preserve nbformat 4.5 IDs where possible, raw cells, attachments, metadata and unfamiliar output types. For **Export Page as .ipynb**, walk Page order, include portable ink previews in Markdown cells and flag anything that cannot round-trip, including Canvas positions. The sample's `spacing.ipynb` holds just the calculation. A full Page export would also include the sketch, text and decision.
+Import a Jupyter notebook as a Page. Map each Markdown cell to a single text cell even if it contains several paragraphs. Keep code cells and their saved outputs together. Preserve nbformat 4.5 IDs where possible, raw cells, attachments, metadata and unfamiliar output types. For **Export Page as .ipynb**, walk Page order, include ink previews, saved answers and descriptions of interactive Blocks in Markdown cells and flag anything that cannot round-trip, including Canvas positions. The sample's `spacing.ipynb` holds just the calculation. A full Page export would also include the sketch, text and decision.
 
 **Run** names the Host, directory and kernel. Start with one explicitly chosen Python environment and [Jupyter messaging](https://jupyter-client.readthedocs.io/en/stable/messaging.html). The Host manages the kernel and environment locally. Send the chosen code and inputs over the existing connection through the Dispatcher. Bind results to the submitted document revision, cell ID and execution ID. Return them to the app to save in the next package. If the cell has changed, show its earlier output separately. Connect, interrupt, restart, shut down and reconnect by execution ID. Borrow the retry discipline of [remote operations](../specs/wve-85-host-protocol.md#remote-operations). Those fixed programs cannot substitute for a stateful kernel.
 
@@ -256,16 +289,27 @@ Look at [`d2538ed9`](https://github.com/jacobfvanzyl/weave/tree/d2538ed9c6e399a6
 
 ## Delivery and decision points
 
-Each row is a candidate increment. Only planning is tracked here.
+### Questions still open
+
+| Decision | Proposed starting point | What it changes |
+| --- | --- | --- |
+| How do I work in a Thread or terminal without moving it by mistake? | Type directly inside the Block. Use the cell handle for moves and the margin for Page scrolling. | Try drawing from outside the Block across its edge, sending a prompt and switching views with an unsent draft. |
+| How do I keep context if the source goes away? | Keep the exact frozen answer with attribution and offer **Make independent copy**. Show a disconnected or ended Block in place. | Prove that opening a note never launches a replacement agent or shell. |
+
+Test the ZIP encoding, large-file transfer and Pencil tracking with real files and hardware. Their results can change the design without changing the one-file promise.
+
+### Candidate increments
+
+Only planning is tracked here.
 
 | Order | Deliverable | Proof before moving on |
 | --- | --- | --- |
 | 0 | Test the two largest risks separately | On a physical iPad compare inline PencilKit and full-page writing against Notes. Separately, open one exported file without Weave, verify the handwriting and recover every member. Check that a one-word change preserves unrelated cells, unknown fields and assets. |
 | 1 | **Daily capture** | Cold launch in airplane mode. Write or type in one action, lock, reopen, force-quit after local save and recover exactly. Find yesterday's untitled, uncaptioned sketch among 100 by date and thumbnail. Add a caption and find it by that phrase with recognition unavailable. Export the complete note without a Host or Dispatcher. |
-| 2 | **First release completes here** with finding, linking and handoff | With every Host offline, sync through the Dispatcher alone. Lose the acknowledgement, restart the Dispatcher and retry. Find one copy on Mac and phone, link it to an existing note and follow the backlink. Exercise concurrent edits, delete versus edit, revoked pairing and catalogue recovery. |
+| 2 | **First release completes here** with finding, linking and handoff | With every Host offline, sync through the Dispatcher alone. Lose the acknowledgement, restart the Dispatcher and retry. Find one copy on Mac and phone, link it to an existing note and follow the backlink. Prove automatic merging of separate cells, review of competing edits to one cell, deletion versus editing, pairing revocation and catalogue recovery. |
 | 3 | Reuse cells across notes | Edit the measurement from either note on two devices. Keep the independent copy unchanged. Test detach, a missing source, offline conflicts, a reference cycle and a standalone export. |
-| 4 | Work beside a thread | Add a Note Block, bring in a selected thread excerpt, send a crop and accept one proposed change. Closing the last Block, losing a Session or declining the change preserves the files. |
-| 5 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child and undo, then ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
+| 4 | Work in the note | Add a Note Block and Project backlinks. Use a full Thread and terminal inline, send a crop, freeze a changing answer and review one proposed edit. [Check recovery and focus](coppermind-weave-references.md#what-to-prove-first) with the same work open elsewhere. |
+| 5 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child, redirect a reference, undo and ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
 | 6 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
 
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.
@@ -274,4 +318,4 @@ Each row is a candidate increment. Only planning is tracked here.
 
 **Ink geometry check, 15 December.** In memory on macOS, extending the sample downwards preserved its writing scale. Adding two offset copies of its strokes extended the drawing beyond the original edges. All 138 stroke bounds fit at Page widths of 320, 590 and 1,024 points using uniform scaling. The original 46 strokes kept their Canvas positions when the bounds grew left and up. This checks the coordinate calculations. Pencil tracking and scrolling still need the iPad trial.
 
-**What would change the recommendation?** If updating one caption in a large note is slow, keep the one-file contract and transfer changed members only. If a shared library must remain unreadable to its Dispatcher, move search to devices and revisit recovery before designing sync. Neither question needs to delay a local capture experiment.
+**What would change the recommendation?** If updating one caption in a large note is slow, keep the one-file contract and transfer changed members only. If the ink surface slips under the Pencil, try the native full-page editor before expanding the cell palette.
