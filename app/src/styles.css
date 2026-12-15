@@ -455,7 +455,7 @@ html[data-compact] [data-bot-state] [data-slot='bot-avatar'] { @apply size-6; }
 .katex { font-size: 1em; }
 /* Optically balance JetBrains Mono against Geist prose: inline code scales with its enclosing text
    (including headings), and fenced code blocks sit one optical step below 14px prose. */
-[data-streamdown="inline-code"] { font-size: 0.9em; }
+[data-streamdown="inline-code"], [data-file-path] { font-size: 0.9em; }
 [data-streamdown="code-block-header"] { @apply text-xs; }
 [data-streamdown="code-block-body"] { @apply text-[0.8125rem]/relaxed; }
 

@@ -62,7 +62,7 @@ export function ReplyLink({ node, href, 'data-file-destination': destination, ..
   return (
     <Dialog>
       <DialogTrigger title={file.destination} data-file-path={file.path} data-destination={file.destination} dir="ltr"
-        className="inline max-w-full cursor-pointer rounded bg-primary/10 px-1 text-start font-mono text-[0.92em] text-primary wrap-anywhere hover:bg-primary/20 focus-visible:ring-2">
+        className="inline max-w-full cursor-pointer rounded bg-primary/10 px-1 text-start font-mono text-primary wrap-anywhere hover:bg-primary/20 focus-visible:ring-2">
         {content}
       </DialogTrigger>
       <DialogContent className="grid-cols-1 motion-reduce:animate-none sm:max-w-md">
