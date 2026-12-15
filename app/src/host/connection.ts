@@ -1,13 +1,10 @@
 import {
   HOST_PROTOCOL, type Auth,
-  type ClientCapabilities,
   type ClientInfo, type HelloResponse,
   type HostMethod,
   type HostNotificationMethod,
   type HostNotifications,
   type HostRequests,
-  type Replay,
-  type ThreadState,
   type VersionRange
 } from './protocol';
 
@@ -93,13 +90,6 @@ export type Credentials =
    */
   | { method: 'dispatcher' };
 
-/** A thread `open` attached this client to. */
-export type OpenedThread = {
-  state: ThreadState;
-  /** What the replay that follows covers; none for a new thread. */
-  replay?: Replay;
-};
-
 export type NotificationEvent = {
   [M in HostNotificationMethod]: { type: 'notification'; method: M; params: HostNotifications[M] };
 }[HostNotificationMethod];
@@ -113,7 +103,6 @@ export type HostEvent =
 export type ConnectOptions = {
   connector: Connector;
   client: ClientInfo;
-  capabilities?: ClientCapabilities;
   credentials: Credentials;
   onEvent(event: HostEvent): void;
   /** Gives up on connecting: the transport closes, and `connect` rejects with the signal's reason. */
@@ -265,7 +254,6 @@ async function sayHello(connection: HostConnection, options: ConnectOptions): Pr
       protocol: APP_PROTOCOL,
       client: options.client,
       auth,
-      capabilities: options.capabilities ?? {},
     });
   } catch (error) {
     throw helloFailed(error);

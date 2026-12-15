@@ -14,7 +14,7 @@ import { ThreadHeader } from '@/components/thread-view';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Empty, EmptyDescription, EmptyHeader } from '@/components/ui/empty';
 import { Spinner } from '@/components/ui/spinner';
-import type { ContentBlock } from '@/host/protocol';
+import type { ContentBlock } from '@/chat/transcript-types';
 import { botSelection } from '@/session/bots';
 
 const describe = (error: unknown) => error instanceof Error ? error.message : String(error);

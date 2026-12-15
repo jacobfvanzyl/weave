@@ -17,7 +17,6 @@ use weave_host::DaemonPaths;
 use weave_host::socket;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 
 pub struct TestHost {
@@ -79,10 +78,6 @@ impl TestHost {
                 ClientInfo {
                     name: "test".to_owned(),
                     version: "0".to_owned(),
-                },
-                ClientCapabilities {
-                    terminal_sign_in: false,
-                    client_tools: Vec::new(),
                 },
             )
             .await

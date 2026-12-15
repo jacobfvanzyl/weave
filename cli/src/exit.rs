@@ -69,10 +69,8 @@ pub fn unreachable(error: impl Into<anyhow::Error>) -> anyhow::Error {
 /// client already sees the turn running. Only the local transport knows
 /// that it closed. A remote rejection remains a normal request error.
 #[cfg(test)]
-pub fn host_request(error: agent_client_protocol::Error) -> anyhow::Error {
-    if agent_client_protocol::is_incoming_transport_closed(&error)
-        || agent_client_protocol::is_connection_terminated(&error)
-    {
+pub fn host_request(error: weave_rpc::Error) -> anyhow::Error {
+    if error.is_disconnected() {
         unreachable(error)
     } else {
         error.into()
@@ -121,24 +119,22 @@ mod tests {
 
     #[tokio::test]
     async fn losing_the_host_before_a_request_is_answered_is_unreachable() {
-        use agent_client_protocol::Builder;
-        use agent_client_protocol::Channel;
-        use agent_client_protocol::ConnectionTo;
-        use futures::StreamExt;
+        use weave_rpc::Builder;
+
+        use weave_rpc::ConnectionTo;
+
         use weave_host_protocol::Host;
         use weave_host_protocol::HostClient;
-        use weave_host_protocol::threads::WatchThreadsRequest;
+        use weave_host_protocol::host::StatusRequest;
 
-        let (client, mut host) = Channel::duplex();
+        let (client, mut host) = weave_rpc::Transport::pair();
         let gone = async move {
-            host.rx.next().await.expect("request");
+            host.read_frame().await.expect("request").expect("frame");
             drop(host);
         };
         let request =
             Builder::new(HostClient).connect_with(client, async |cx: ConnectionTo<Host>| {
-                cx.send_request(WatchThreadsRequest::default())
-                    .block_task()
-                    .await?;
+                cx.send_request(StatusRequest {}).await?;
                 Ok(())
             });
         let (reply, ()) = tokio::join!(request, gone);
@@ -146,7 +142,7 @@ mod tests {
         assert_eq!(Status::of_error(&error), Status::Unreachable);
 
         // Agent errors forwarded by a responsive Host can have the same data.
-        let rejected = agent_client_protocol::Error::internal_error()
+        let rejected = weave_rpc::Error::internal_error()
             .data(serde_json::json!({ "reason": "incoming_transport_closed" }));
         assert_eq!(Status::of_error(&host_request(rejected)), Status::Error);
     }

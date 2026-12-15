@@ -22,7 +22,6 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use weave_host_protocol::dispatcher::CloudMachine;
 use weave_host_protocol::dispatcher::CredentialKind;
@@ -38,6 +37,7 @@ use weave_host_protocol::dispatcher::OfferHostResponse;
 use weave_host_protocol::dispatcher::UpdateMachineRequest;
 use weave_host_protocol::dispatcher::UpdateMachineResponse;
 use weave_host_protocol::dispatcher::UpdateMachineSettingsRequest;
+use weave_rpc::Error;
 
 use crate::Dispatcher;
 use crate::Shared;

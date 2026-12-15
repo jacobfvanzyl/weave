@@ -37,7 +37,6 @@ use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
@@ -66,6 +65,7 @@ use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_remote::access::Remote;
 use weave_remote::access::RemoteSettings;
+use weave_rpc::Error;
 
 use crate::link::Link;
 pub use crate::paths::DispatcherPaths;
@@ -790,13 +790,8 @@ impl Shared {
                 let prompt = request
                     .prompt
                     .into_iter()
-                    .map(|block| match block {
-                        agent_client_protocol::v1::schema::ContentBlock::Text(text) => {
-                            Ok(text.text)
-                        }
-                        _ => Err(invalid("A native trigger needs a text prompt")),
-                    })
-                    .collect::<Result<Vec<_>, _>>()?
+                    .map(|weave_host_protocol::dispatcher::ContentBlock::Text { text }| text)
+                    .collect::<Vec<_>>()
                     .join("\n");
                 if prompt.trim().is_empty() || prompt.len() > 65536 {
                     return Err(invalid("Choose a non-empty prompt up to 64 KiB"));

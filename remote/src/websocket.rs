@@ -7,7 +7,7 @@
 //!
 //! [`upgrade`] takes an upgrade that asks for one of the program's subprotocols and carries no
 //! `Origin`, the app's, or one the configuration allows. [`serve_rpc`] then carries one
-//! JSON-RPC message per text frame, through the ACP SDK's [`Lines`]: it pings every 20 seconds
+//! JSON-RPC message per text frame, through `weave_rpc::Transport`: it pings every 20 seconds
 //! and closes a connection that doesn't answer by the next ping, one that proves no device
 //! within 30 seconds, and one with more than 8 MiB waiting to be sent, which then reconnects.
 //! See `docs/specs/wve-90-remote-clients.md`.
@@ -25,10 +25,8 @@ use std::task::Context;
 use std::task::Poll;
 use std::time::Duration;
 
-use agent_client_protocol::Lines;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
-use futures::stream::BoxStream;
 use futures::stream::SplitSink;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
@@ -154,8 +152,8 @@ impl Link {
     }
 }
 
-/// What [`serve_rpc`] hands the program: the connection's messages, through the SDK.
-pub type Transport = Lines<Outgoing, BoxStream<'static, io::Result<String>>>;
+/// What [`serve_rpc`] hands the program: the connection's messages, through the RPC driver.
+pub type Transport = weave_rpc::Transport;
 
 fn base64_url(bytes: &[u8]) -> String {
     use base64::Engine as _;
@@ -262,7 +260,7 @@ pub async fn serve_rpc<S, Serve, Served>(
 ) where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     Serve: FnOnce(Transport, Arc<Link>) -> Served,
-    Served: Future<Output = Result<(), agent_client_protocol::Error>>,
+    Served: Future<Output = Result<(), weave_rpc::Error>>,
 {
     let (sink, stream) = socket.split();
     let (close, close_rx) = mpsc::unbounded_channel();
@@ -331,7 +329,7 @@ pub async fn serve_rpc<S, Serve, Served>(
         limit: config.behind_limit,
         link: Arc::clone(&link),
     };
-    let transport = Lines::new(outgoing, incoming.boxed());
+    let transport = weave_rpc::Transport::messages(outgoing, incoming.boxed());
     if let Err(error) = serve(transport, Arc::clone(&link)).await {
         tracing::debug!(%error, "WebSocket client connection ended");
     }

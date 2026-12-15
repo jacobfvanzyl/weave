@@ -6,9 +6,6 @@
 //! Dispatcher (`crate::dispatcher`), and takes the Dispatcher's word for the device each
 //! connection it carries is for.
 
-use agent_client_protocol::JsonRpcNotification;
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -81,9 +78,8 @@ pub struct Device {
 }
 
 /// `devices/offer`: a one-time code a device pairs with, good for five minutes.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "devices/offer", response = OfferDeviceResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct OfferDeviceRequest {
     /// The name the device gets, instead of the one it gives.
@@ -91,7 +87,7 @@ pub struct OfferDeviceRequest {
     pub name: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OfferDeviceResponse {
@@ -105,30 +101,32 @@ pub struct OfferDeviceResponse {
 }
 
 /// `devices/paired`: a device took the offer this connection made.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "devices/paired")]
 pub struct DevicePairedNotification {
     pub device: Device,
 }
 
 /// `devices/list`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "devices/list", response = ListDevicesResponse)]
 pub struct ListDevicesRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListDevicesResponse {
     pub devices: Vec<Device>,
 }
 
 /// `devices/revoke`: forget a device and close its connections. It has to pair again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "devices/revoke", response = Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct RevokeDeviceRequest {
     pub device_id: DeviceId,
 }
+
+weave_rpc::request!(OfferDeviceRequest, "devices/offer", OfferDeviceResponse);
+weave_rpc::notification!(DevicePairedNotification, "devices/paired");
+weave_rpc::request!(ListDevicesRequest, "devices/list", ListDevicesResponse);
+weave_rpc::request!(RevokeDeviceRequest, "devices/revoke", Empty);

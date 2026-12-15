@@ -6,7 +6,6 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc::UnboundedReceiver;
 use weave_host::Daemon;
@@ -15,7 +14,6 @@ use weave_host::environment::Environment;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
 use weave_host_protocol::errors;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::worktrees::CreateWorktreeRequest;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
@@ -23,6 +21,7 @@ use weave_host_protocol::worktrees::FEATURE as WORKTREES_FEATURE;
 use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
 use weave_host_protocol::worktrees::ListWorktreesRequest;
 use weave_host_protocol::worktrees::WORKTREE_BASES_FEATURE;
+use weave_rpc::Error;
 const WAIT: Duration = Duration::from_secs(10);
 struct World {
     dir: tempfile::TempDir,
@@ -68,18 +67,12 @@ impl World {
     }
 
     async fn client(&self, daemon: &Daemon) -> TestClient {
-        self.client_with(daemon, ClientCapabilities::default())
-            .await
-    }
-
-    async fn client_with(&self, daemon: &Daemon, capabilities: ClientCapabilities) -> TestClient {
         let (connection, events) = HostConnection::connect(
             daemon.connect_in_process(),
             ClientInfo {
                 name: "test".to_owned(),
                 version: "0".to_owned(),
             },
-            capabilities,
         )
         .await
         .expect("connect");
@@ -1435,35 +1428,14 @@ async fn the_host_serves_machines_without_an_agent_runtime() {
     let daemon = world.daemon(false);
     let client = world.client(&daemon).await;
     let host = &client.connection;
-    assert!(
-        !host
-            .hello()
-            .features
-            .iter()
-            .any(|f| f == weave_host_protocol::threads::RUNTIME_V1)
-    );
-    let error = host
-        .send(weave_host_protocol::threads::ListThreadsRequest::default())
-        .await
-        .expect_err("retired");
-    assert_eq!(
-        error.code,
-        agent_client_protocol::ErrorCode::METHOD_NOT_FOUND
-    );
-    let create = weave_host_protocol::threads::CreateThreadRequest {
-        agent_id: "retired".into(),
-        cwd: world.cwd(),
-        additional_directories: vec![],
-        mode: None,
-        policy: None,
-        trace: false,
-        labels: vec![],
-    };
-    let error = host.send(create).await.expect_err("no agent creation");
-    assert_eq!(
-        error.code,
-        agent_client_protocol::ErrorCode::METHOD_NOT_FOUND
-    );
+    assert!(!host.hello().features.iter().any(|f| f == "threadRuntimeV1"));
+    for method in ["threads/list", "thread/create", "turn/start", "agents/list"] {
+        let error = host
+            .request::<serde_json::Value>(method, &serde_json::json!({}))
+            .await
+            .expect_err("retired");
+        assert_eq!(error.code, -32601);
+    }
     host.send(weave_host_protocol::host::StatusRequest {})
         .await
         .expect("machine is still reachable");

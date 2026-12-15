@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ThreadEventNotification, Visual } from '@/host/protocol';
+import type { ThreadEventNotification, Visual } from '@/chat/transcript-types';
 import { follow, recordings } from './fixtures/recordings';
 import { deriveTimelineRows } from './timeline';
 import { findMessages } from './thread-find';

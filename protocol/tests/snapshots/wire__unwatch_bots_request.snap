@@ -1,8 +1,0 @@
----
-source: protocol/tests/wire.rs
-expression: "message(&UnwatchBotsRequest {})"
----
-{
-  "method": "bots/unwatch",
-  "params": {}
-}

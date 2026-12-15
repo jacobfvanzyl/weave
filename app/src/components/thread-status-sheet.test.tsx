@@ -1,6 +1,6 @@
 import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import type { McpServerStatus } from '@/host/protocol';
+import type { McpServerStatus } from '@/chat/transcript-types';
 import { ThreadStatusSheet } from './thread-status-sheet';
 
 const servers: McpServerStatus[] = [

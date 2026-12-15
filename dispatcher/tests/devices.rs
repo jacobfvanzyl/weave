@@ -11,9 +11,9 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Builder;
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Lines;
+use weave_rpc::Builder;
+use weave_rpc::ConnectionTo;
+
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use weave_dispatcher::Dispatcher;
@@ -131,10 +131,7 @@ async fn offer(cli: &DispatcherConnection) -> (String, String) {
 async fn connect(
     url: &str,
     credentials: Credentials,
-) -> (
-    Result<DispatcherConnection, agent_client_protocol::Error>,
-    CloseReason,
-) {
+) -> (Result<DispatcherConnection, weave_rpc::Error>, CloseReason) {
     let (transport, closed) = connect_websocket_as(url, DISPATCHER_SUBPROTOCOL)
         .await
         .expect("the WebSocket");
@@ -146,7 +143,7 @@ async fn connect(
 /// Say hello with `credentials`, which the Dispatcher refuses: why, and the code it closes the
 /// connection with. The client stops reading once its hello is refused, which may be before the
 /// Dispatcher's close arrives, so the WebSocket is read here, to its end, apart from it.
-async fn refused(url: &str, credentials: Credentials) -> (agent_client_protocol::Error, u16) {
+async fn refused(url: &str, credentials: Credentials) -> (weave_rpc::Error, u16) {
     use futures::SinkExt as _;
     use futures::StreamExt as _;
     use tokio_tungstenite::tungstenite::Message;
@@ -179,7 +176,7 @@ async fn refused(url: &str, credentials: Credentials) -> (agent_client_protocol:
             .map(|line: std::io::Result<String>| (line, incoming))
     });
     let connected = DispatcherConnection::connect_with(
-        Lines::new(Box::pin(outgoing), Box::pin(incoming)),
+        weave_rpc::Transport::messages(Box::pin(outgoing), Box::pin(incoming)),
         info("weave-cli"),
         credentials,
     )
@@ -427,7 +424,6 @@ async fn a_device_that_cant_prove_itself_is_refused_and_closed() {
     let (cx, driver) = raw(&url).await;
     let challenge = cx
         .send_request(DispatcherChallengeRequest {})
-        .block_task()
         .await
         .expect("dispatcher/challenge");
     assert_eq!(challenge.dispatcher_id, dispatcher_id);
@@ -445,7 +441,6 @@ async fn a_device_that_cant_prove_itself_is_refused_and_closed() {
             &device.id,
             &challenge.nonce,
         )))
-        .block_task()
         .await
         .expect_err("a Host's message");
     assert!(errors::is(&as_host, errors::UNAUTHENTICATED), "{as_host}");
@@ -453,7 +448,6 @@ async fn a_device_that_cant_prove_itself_is_refused_and_closed() {
     let (cx, driver) = raw(&url).await;
     let challenge = cx
         .send_request(DispatcherChallengeRequest {})
-        .block_task()
         .await
         .expect("dispatcher/challenge");
     let signed = hello(dispatcher_auth_message(
@@ -462,12 +456,10 @@ async fn a_device_that_cant_prove_itself_is_refused_and_closed() {
         &challenge.nonce,
     ));
     cx.send_request(signed.clone())
-        .block_task()
         .await
         .expect("the first hello");
     let replayed = cx
         .send_request(signed)
-        .block_task()
         .await
         .expect_err("the same signature again");
     assert!(errors::is(&replayed, errors::UNAUTHENTICATED), "{replayed}");
@@ -477,7 +469,6 @@ async fn a_device_that_cant_prove_itself_is_refused_and_closed() {
     let (cx, driver) = raw(&url).await;
     let early = cx
         .send_request(ListHostsRequest {})
-        .block_task()
         .await
         .expect_err("before hello");
     assert!(errors::is(&early, errors::UNAUTHENTICATED), "{early}");
@@ -565,7 +556,7 @@ async fn devices_are_managed_only_on_the_dispatchers_computer_and_revoking_one_c
     let status = cli.send(DispatcherStatusRequest {}).await.expect("status");
     assert_eq!((status.remote, status.devices), (None, 0));
     assert!(
-        connect_websocket_as::<DispatcherClient>(&url, DISPATCHER_SUBPROTOCOL)
+        connect_websocket_as(&url, DISPATCHER_SUBPROTOCOL)
             .await
             .is_err(),
         "nothing listens once the last device is revoked"

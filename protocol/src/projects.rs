@@ -27,7 +27,7 @@ pub fn containing<'a>(
     listing: &ThreadListing,
 ) -> Option<&'a Project> {
     let repo = listing.git.as_ref().map(|git| git.repo.as_path());
-    containing_directory(projects, host_id, &listing.info.cwd, repo)
+    containing_directory(projects, host_id, &listing.cwd, repo)
 }
 
 /// The Project the directory `cwd` on the Host `host_id` is in, as [`containing`] places a
@@ -184,13 +184,11 @@ pub fn inside(dir: &Path, cwd: Option<&Path>) -> Result<PathBuf, String> {
 mod tests {
     use std::path::PathBuf;
 
-    use agent_client_protocol::v1::schema::SessionInfo;
     use pretty_assertions::assert_eq;
 
     use super::*;
     use crate::dispatcher::ProjectKind;
     use crate::dispatcher::ProjectLocation;
-    use crate::threads::ThreadStatus;
     use crate::worktrees::GitLocation;
 
     const MAC: &str = "h-mac";
@@ -218,29 +216,13 @@ mod tests {
     /// A thread in `cwd`, in the repository whose primary worktree is `repo` when there's one.
     fn thread(cwd: &str, repo: Option<&str>) -> ThreadListing {
         ThreadListing {
-            info: SessionInfo::new("s-1", cwd),
-            agent_id: "claude".to_owned(),
-            state: ThreadStatus::Open,
-            activity: None,
-            clients: 0,
-            headless: false,
-            last_activity_at: None,
+            cwd: cwd.into(),
             git: repo.map(|repo| GitLocation {
                 repo: repo.into(),
                 worktree: cwd.into(),
                 branch: None,
                 remote: None,
             }),
-            started_by: None,
-            started_by_host: None,
-            continued_in: None,
-            labels: Vec::new(),
-            context: None,
-            last_compaction: None,
-            opened_by: None,
-            opened_at: None,
-            last_message: None,
-            last_message_at: None,
         }
     }
 

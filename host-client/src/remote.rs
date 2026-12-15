@@ -13,9 +13,6 @@ use std::io;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::Lines;
-use agent_client_protocol::Role;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::SinkExt as _;
@@ -264,19 +261,17 @@ pub async fn open_dispatcher(
 
 /// Open a WebSocket at `url` asking for `subprotocol`, as the Dispatcher's is
 /// (`weave-dispatcher`), for a client of role `R`.
-pub async fn connect_websocket_as<R: Role>(
+pub async fn connect_websocket_as(
     url: &str,
     subprotocol: &'static str,
-) -> io::Result<(impl ConnectTo<R> + 'static, CloseReason)> {
+) -> io::Result<(weave_rpc::Transport, CloseReason)> {
     let socket = open_websocket(url, subprotocol).await?;
     Ok(messages(socket))
 }
 
 /// JSON-RPC over `socket`, one message per text frame, for a client of role `R`, and how the
 /// other end closed it once it has.
-pub fn messages<R: Role, S>(
-    socket: WebSocketStream<S>,
-) -> (impl ConnectTo<R> + 'static, CloseReason)
+pub fn messages<S>(socket: WebSocketStream<S>) -> (weave_rpc::Transport, CloseReason)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
@@ -301,7 +296,10 @@ where
             Err(error) => Some(Err(io::Error::other(error))),
         })
     });
-    (Lines::new(Box::pin(outgoing), incoming), reason)
+    (
+        weave_rpc::Transport::messages(Box::pin(outgoing), incoming),
+        reason,
+    )
 }
 
 #[cfg(test)]

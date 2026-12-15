@@ -185,7 +185,7 @@ pub async fn command(args: DotfilesArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn said(error: agent_client_protocol::Error) -> anyhow::Error {
+fn said(error: weave_rpc::Error) -> anyhow::Error {
     if let Some(detail) = error.data.as_ref().and_then(serde_json::Value::as_str) {
         anyhow::anyhow!("{detail}")
     } else {

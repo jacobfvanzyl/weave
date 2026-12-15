@@ -1,5 +1,9 @@
 # WVE-85: The weave Host protocol
 
+> This document describes earlier Host versions. For the current machine
+> protocol see [Host v4](wve-310-machine-rpc.md). Agent execution and
+> Thread histories now belong to [native Threads](wve-309-thread-v2.md).
+
 Status: Proposed, 2026-10-11
 
 Issue: [WVE-85: Make the weave daemon the Host, with its own client protocol](https://linear.app/jacobfvanzyl/issue/WVE-85/make-the-weave-daemon-the-host-with-its-own-client-protocol)

@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use tokio::sync::Notify;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -15,12 +14,12 @@ use weave_host_client::HostEvent;
 use weave_host_client::HostHandle;
 use weave_host_protocol::dispatcher::Reachability;
 use weave_host_protocol::errors;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::pending::WATCH_PENDING_FEATURE;
 use weave_host_protocol::pending::WatchPendingRequest;
 use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_host_protocol::websocket::CLOSE_UNAUTHENTICATED;
 use weave_remote::websocket;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::client_info;
@@ -184,12 +183,7 @@ async fn take(
     };
     let hello = tokio::time::timeout(
         shared.config.reach_timeout,
-        HostConnection::connect_with(
-            transport,
-            client_info(),
-            ClientCapabilities::default(),
-            credentials,
-        ),
+        HostConnection::connect_with(transport, client_info(), credentials),
     );
     let said = tokio::select! {
         said = hello => said,

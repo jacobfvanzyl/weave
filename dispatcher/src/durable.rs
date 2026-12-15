@@ -7,7 +7,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use futures::SinkExt as _;
@@ -28,6 +27,7 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::is_weave_id;
 use weave_remote::pairing::random_id;
+use weave_rpc::Error;
 use zeroize::Zeroizing;
 
 use crate::Shared;

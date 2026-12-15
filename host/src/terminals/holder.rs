@@ -16,7 +16,6 @@ use std::path::PathBuf;
 use std::time::Duration;
 use std::time::Instant;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::Value;
@@ -25,6 +24,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use weave_host_protocol::errors;
+use weave_rpc::Error;
 
 use super::owner::CHANNEL_DEPTH;
 use super::owner::Incoming;

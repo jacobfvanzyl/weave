@@ -1,8 +1,5 @@
-import type {
-  ContentBlock,
-  SessionUpdate,
-  ToolKind,
-} from '@/host/protocol';
+import type { ContentBlock, SessionUpdate } from '@/chat/transcript-types';
+import type { ToolKind } from '@/host/protocol';
 import {
   createTranscript,
   reduceAcpEvent,

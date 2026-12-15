@@ -47,7 +47,6 @@ use weave_host_protocol::dispatcher::LOCAL_DEVICE;
 use weave_host_protocol::dispatcher::Reachability;
 use weave_host_protocol::dispatcher::carry_message;
 use weave_host_protocol::errors;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::terminals::AttachTerminalRequest;
 use weave_host_protocol::terminals::NewTerminalRequest;
@@ -147,14 +146,7 @@ impl Hub {
     }
 
     async fn try_reach(&self, host: &str) -> Result<Reached, CarryError> {
-        carry::reach(
-            &self.via,
-            info("weave-test"),
-            ClientCapabilities::default(),
-            host,
-            WAIT,
-        )
-        .await
+        carry::reach(&self.via, info("weave-test"), host, WAIT).await
     }
 
     async fn stop(self) {
@@ -221,15 +213,9 @@ async fn revoking_a_device_closes_its_carried_connections() {
     let hub = Hub::new().await;
     // Another device keeps the WebSocket on, and its connection stays.
     let (_, other) = hub.pair("phone").await;
-    let phone = carry::reach(
-        &other,
-        info("weave-test"),
-        ClientCapabilities::default(),
-        "studio",
-        WAIT,
-    )
-    .await
-    .expect("the other device");
+    let phone = carry::reach(&other, info("weave-test"), "studio", WAIT)
+        .await
+        .expect("the other device");
     let Reached {
         connection,
         mut events,
@@ -315,7 +301,6 @@ async fn a_host_takes_the_dispatchers_word_only_on_connections_it_opened() {
     let refused = HostConnection::connect_with(
         hub.studio.daemon.connect_in_process(),
         info("weave"),
-        ClientCapabilities::default(),
         Credentials::Dispatcher,
     )
     .await
@@ -344,15 +329,10 @@ async fn a_host_takes_the_dispatchers_word_only_on_connections_it_opened() {
         .await
         .expect("carried");
     let (transport, _) = carried.transport();
-    let refused = HostConnection::connect_with(
-        transport,
-        info("weave"),
-        ClientCapabilities::default(),
-        Credentials::Local,
-    )
-    .await
-    .err()
-    .expect("refused");
+    let refused = HostConnection::connect_with(transport, info("weave"), Credentials::Local)
+        .await
+        .err()
+        .expect("refused");
     assert!(
         refused.to_string().contains("auth: dispatcher"),
         "{refused}"
@@ -397,15 +377,9 @@ async fn a_client_on_the_dispatchers_computer_goes_through_its_socket() {
         events: _,
         host,
         ..
-    } = carry::reach(
-        &via,
-        info("weave-test"),
-        ClientCapabilities::default(),
-        "mini",
-        WAIT,
-    )
-    .await
-    .expect("carried over the socket");
+    } = carry::reach(&via, info("weave-test"), "mini", WAIT)
+        .await
+        .expect("carried over the socket");
     assert_eq!(host.name, "mini");
     let device = connection.hello().device.clone().expect("a device");
     assert_eq!(
@@ -961,7 +935,7 @@ async fn impostor(
     let hello = serde_json::json!({
         "jsonrpc": "2.0", "id": 1, "method": "host/hello",
         "params": {
-            "protocol": {"min": 3, "max": 3},
+            "protocol": weave_host_protocol::VersionRange::supported(),
             "client": {"name": "impostor", "version": "0"},
             "auth": {"method": "dispatcher"},
         },

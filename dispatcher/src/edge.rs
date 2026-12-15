@@ -4,7 +4,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::SinkExt as _;
@@ -36,6 +35,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use weave_host_protocol::ingress::EdgeStats;
 use weave_host_protocol::ingress::EdgeStatus;
+use weave_rpc::Error;
 use zeroize::Zeroizing;
 
 use crate::Shared;

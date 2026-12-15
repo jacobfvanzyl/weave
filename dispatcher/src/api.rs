@@ -1,7 +1,6 @@
 //! What the `weave` CLI asks the Dispatcher: its status, the Hosts that joined it and codes
-//! to join with, its schedules and their occurrences, the person's Projects and Bots, and its
-//! devices; and `bots/watch`, after which a connection is told of every change to the Bots until
-//! it ends or unwatches. Each connection says
+//! to join with, its schedules and their occurrences, the person's Projects and devices.
+//! Each connection says
 //! hello first, with the API's version. On the Unix socket the CLI is the Dispatcher's own
 //! user; on the WebSocket (WVE-176), which `weave-remote` serves while a device is paired or a
 //! Host joined over it, every connection proves a paired device at hello, by signing its
@@ -16,12 +15,8 @@ use std::sync::Mutex;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::Builder;
-use agent_client_protocol::ByteStreams;
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
-use agent_client_protocol::Responder;
+use weave_rpc::Builder;
+
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::json;
@@ -33,8 +28,6 @@ use tokio::net::TcpListener;
 use tokio::net::TcpStream;
 use tokio::net::UnixListener;
 use tokio::net::UnixStream;
-use tokio_util::compat::TokioAsyncReadCompatExt as _;
-use tokio_util::compat::TokioAsyncWriteCompatExt as _;
 use tokio_util::sync::CancellationToken;
 use weave_host_protocol::Dispatcher;
 use weave_host_protocol::DispatcherClient;
@@ -130,6 +123,9 @@ use weave_remote::pairing::Closer;
 use weave_remote::pairing::signed;
 use weave_remote::websocket::Link;
 use weave_remote::websocket::RemoteConfig;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
+use weave_rpc::Responder;
 
 use crate::Shared;
 use crate::credentials::Credentials;
@@ -202,7 +198,7 @@ async fn local(shared: Arc<Shared>, stream: UnixStream) -> Result<(), Error> {
         }
     }
     let replayed = std::io::Cursor::new(line.into_bytes()).chain(reader);
-    let transport = ByteStreams::new(write.compat_write(), replayed.compat());
+    let transport = weave_rpc::Transport::lines(write, replayed);
     answer(shared, transport, Peer::Local, greeted).await
 }
 
@@ -651,9 +647,9 @@ macro_rules! handle {
         let $builder = {
             let connection = Arc::clone(&$connection);
             $builder.on_receive_request(
-                async move |$request: $type,
-                            responder: Responder<_>,
-                            cx: ConnectionTo<DispatcherClient>| {
+                move |$request: $type,
+                      responder: Responder<_>,
+                      cx: ConnectionTo<DispatcherClient>| {
                     let connection = Arc::clone(&connection);
                     cx.spawn(async move {
                         let $shared = Arc::clone(&connection.shared);
@@ -664,7 +660,6 @@ macro_rules! handle {
                         responder.respond_with_result(answer)
                     })
                 },
-                agent_client_protocol::on_receive_request!(),
             )
         };
     };
@@ -673,7 +668,7 @@ macro_rules! handle {
 /// Answer the API on `transport` until it closes; `greeted`, its hello was answered already.
 async fn answer(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Dispatcher> + 'static,
+    transport: weave_rpc::Transport,
     peer: Peer,
     greeted: bool,
 ) -> Result<(), Error> {
@@ -700,7 +695,7 @@ async fn answer(
 
 async fn handlers(
     connection: &Arc<Connection>,
-    transport: impl ConnectTo<Dispatcher> + 'static,
+    transport: weave_rpc::Transport,
 ) -> Result<(), Error> {
     let stop = connection.shared.stop.clone();
     let on_hello = Arc::clone(connection);
@@ -715,33 +710,29 @@ async fn handlers(
     let on_inbox = Arc::clone(connection);
     let stop_inbox = Arc::clone(connection);
     let builder = Builder::new(Dispatcher)
-        .name("weave-dispatcher")
         .on_receive_request(
-            async move |request: DispatcherHelloRequest, responder: Responder<_>, _cx| {
+            move |request: DispatcherHelloRequest, responder: Responder<_>, _cx| {
                 responder.respond_with_result(on_hello.hello(request))
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |_request: DispatcherChallengeRequest, responder: Responder<_>, _cx| {
+            move |_request: DispatcherChallengeRequest, responder: Responder<_>, _cx| {
                 responder.respond_with_result(on_challenge.challenge())
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: OfferDeviceRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: OfferDeviceRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&on_offer);
                 let to = cx.clone();
                 cx.spawn(async move {
                     responder.respond_with_result(connection.offer_device(request, to).await)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |_request: ListDevicesRequest, responder: Responder<_>, _cx| {
+            move |_request: ListDevicesRequest, responder: Responder<_>, _cx| {
                 let listed = on_list.local_first().and_then(|()| {
                     let shared = &on_list.shared;
                     shared
@@ -751,32 +742,29 @@ async fn handlers(
                 });
                 responder.respond_with_result(listed)
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: OfferHostRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: OfferHostRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&on_offer_host);
                 cx.spawn(async move {
                     responder.respond_with_result(connection.offer_host(request).await)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: RevokeDeviceRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: RevokeDeviceRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&on_revoke);
                 cx.spawn(async move {
                     responder.respond_with_result(connection.revoke_device(request).await)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: RegisterPushRequest, responder: Responder<_>, _cx| {
+            move |request: RegisterPushRequest, responder: Responder<_>, _cx| {
                 responder.respond_with_result(register_push.greeted_first().and_then(|()| {
                     let device = lock(&register_push.device);
                     let device = device
@@ -785,12 +773,11 @@ async fn handlers(
                     register_push.shared.register_push(&device.id, &request)
                 }))
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: weave_host_protocol::ingress::ConfigureConnection,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: weave_host_protocol::ingress::ConfigureConnection,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&configure_connection);
                 cx.spawn(async move {
                     let result = match connection.local_first() {
@@ -800,22 +787,20 @@ async fn handlers(
                     responder.respond_with_result(result)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |request: ConfigurePushRequest, responder: Responder<_>, _cx| {
+            move |request: ConfigurePushRequest, responder: Responder<_>, _cx| {
                 responder.respond_with_result(
                     configure_push
                         .local_first()
                         .and_then(|()| configure_push.shared.configure_push(request)),
                 )
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |_request: WatchInboxRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |_request: WatchInboxRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 if let Err(error) = on_inbox.greeted_first() {
                     return responder.respond_with_error(error);
                 }
@@ -823,16 +808,14 @@ async fn handlers(
                     responder.respond_with_result(answer)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
-            async move |_request: UnwatchInboxRequest, responder: Responder<_>, _cx| {
+            move |_request: UnwatchInboxRequest, responder: Responder<_>, _cx| {
                 responder.respond_with_result(stop_inbox.greeted_first().map(|()| {
                     stop_inbox.shared.inbox_watchers.remove(stop_inbox.id);
                     Empty {}
                 }))
             },
-            agent_client_protocol::on_receive_request!(),
         );
     handle!(builder, connection, shared, _request: DispatcherStatusRequest => shared.status());
     handle!(builder, connection, shared, _request: ListHostsRequest =>
@@ -840,9 +823,9 @@ async fn handlers(
     let builder = {
         let connection = Arc::clone(connection);
         builder.on_receive_request(
-            async move |request: RemoveHostRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: RemoveHostRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&connection);
                 cx.spawn(async move {
                     let answer = match connection.greeted_first() {
@@ -857,7 +840,6 @@ async fn handlers(
                     responder.respond_with_result(answer)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
     };
     handle!(builder, connection, shared, request: ListSchedulesRequest =>
@@ -895,9 +877,9 @@ async fn handlers(
     let builder = {
         let connection = Arc::clone(connection);
         builder.on_receive_request(
-            async move |request: CloneProjectRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: CloneProjectRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&connection);
                 let client = cx.clone();
                 cx.spawn(async move {
@@ -908,7 +890,6 @@ async fn handlers(
                     responder.respond_with_result(answer)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
     };
     handle!(builder, connection, shared, request: CancelCloneProjectRequest =>
@@ -918,9 +899,9 @@ async fn handlers(
     let builder = {
         let connection = Arc::clone(connection);
         builder.on_receive_request(
-            async move |request: UnlockCredentialsRequest,
-                        responder: Responder<_>,
-                        cx: ConnectionTo<DispatcherClient>| {
+            move |request: UnlockCredentialsRequest,
+                  responder: Responder<_>,
+                  cx: ConnectionTo<DispatcherClient>| {
                 let connection = Arc::clone(&connection);
                 cx.spawn(async move {
                     let remember = request.remember_until_reboot;
@@ -941,7 +922,6 @@ async fn handlers(
                     responder.respond_with_result(answer)
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
     };
     handle!(builder, connection, shared, _request: LockCredentialsRequest =>

@@ -4,7 +4,6 @@
 //! it, and drops whatever a later set leaves out. Only the Dispatcher a Host joined may send
 //! one, and nothing answers a value back.
 
-use agent_client_protocol::JsonRpcRequest;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -60,9 +59,10 @@ impl std::fmt::Debug for HeldCredential {
 /// `credentials/sync`: every credential the Host is to hold, in place of those it held. One
 /// left out is dropped, and a file it was kept in removed. Refused for any client but the
 /// Dispatcher the Host joined ([`crate::errors::FORBIDDEN`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/sync", response = Empty)]
 pub struct SyncCredentialsRequest {
     pub credentials: Vec<HeldCredential>,
 }
+
+weave_rpc::request!(SyncCredentialsRequest, "credentials/sync", Empty);

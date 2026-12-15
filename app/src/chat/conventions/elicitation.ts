@@ -13,7 +13,7 @@
 //
 // A choice is a single-select string (`oneOf` or `enum`) or a multi-select array. A companion
 // that is itself required, or a choice's second, stays a field of its own.
-import type { ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema } from '@/host/protocol';
+import type { ElicitationContentValue, ElicitationPropertySchema, ElicitationSchema } from '@/chat/transcript-types';
 
 /** A choice's free-text companion: the field the agent asked for it as, and how it goes with the pick. */
 export type Companion = {

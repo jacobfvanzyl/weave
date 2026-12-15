@@ -145,7 +145,7 @@ pub(super) struct DestroyArgs {
     json: bool,
 }
 
-fn said(error: agent_client_protocol::Error) -> anyhow::Error {
+fn said(error: weave_rpc::Error) -> anyhow::Error {
     anyhow::anyhow!("{}", error.message)
 }
 

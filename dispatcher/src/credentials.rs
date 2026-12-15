@@ -15,7 +15,6 @@ pub use restart::RestartStore;
 
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use argon2::Algorithm;
 use argon2::Argon2;
 use argon2::Params;
@@ -33,6 +32,7 @@ use weave_host_protocol::dispatcher::CredentialsState;
 use weave_host_protocol::dispatcher::CredentialsStatus;
 use weave_host_protocol::dispatcher::ProjectKind;
 use weave_host_protocol::errors;
+use weave_rpc::Error;
 use zeroize::Zeroizing;
 
 use crate::internal;

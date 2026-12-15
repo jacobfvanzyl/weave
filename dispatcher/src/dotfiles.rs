@@ -20,7 +20,6 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use sha2::Digest as _;
@@ -40,6 +39,7 @@ use weave_host_protocol::dotfiles::FEATURE as DOTFILES_FEATURE;
 use weave_host_protocol::dotfiles::MAX_CHUNK_BYTES;
 use weave_host_protocol::dotfiles::PlanDotfilesRequest;
 use weave_host_protocol::dotfiles::PutDotfilesBlobsRequest;
+use weave_rpc::Error;
 use zeroize::Zeroizing;
 
 use crate::Shared;

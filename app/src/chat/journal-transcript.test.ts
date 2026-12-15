@@ -2,7 +2,7 @@
 // each event kind as the app shows it, and the same transcript whether the journal arrives live or
 // replayed.
 import { describe, expect, it } from 'vitest';
-import type { ThreadEventNotification } from '@/host/protocol';
+import type { ThreadEventNotification } from '@/chat/transcript-types';
 import {
   type AcpTranscript,
   blocksText,

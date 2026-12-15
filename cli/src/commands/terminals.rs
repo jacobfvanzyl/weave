@@ -129,12 +129,8 @@ async fn attach_once(
         }
         Err(_) => return Ok(Ended::HostGone),
     };
-    let Ok((connection, _events)) = HostConnection::connect(
-        transport,
-        host::client_info(CLIENT),
-        host::capabilities(CLIENT),
-    )
-    .await
+    let Ok((connection, _events)) =
+        HostConnection::connect(transport, host::client_info(CLIENT)).await
     else {
         return Ok(Ended::HostGone);
     };

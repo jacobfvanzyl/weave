@@ -1,43 +1,15 @@
 ---
 source: protocol/tests/wire.rs
-expression: "round_trip(&HostStatus\n{\n    protocol: PROTOCOL_VERSION, version: \"0.1.0\".to_owned(), pid: 4242,\n    started_at: 1_760_180_000_000, service: Service::OnDemand, environment:\n    EnvironmentSource::LoginShell, threads: vec![listing()], serve_entry:\n    Some(ServeEntryLeft\n    {\n        port: 7341, command:\n        \"sudo tailscale serve --https=7341 off\".to_owned(), why:\n        \"Tailscale lets only root change Serve while its config serves a Unix socket\".to_owned(),\n    }), dispatcher: Some(joined()),\n})"
+expression: "round_trip(&HostStatus\n{\n    protocol: PROTOCOL_VERSION, version: \"0.1.0\".to_owned(), pid: 4242,\n    started_at: 1_760_180_000_000, service: Service::OnDemand, environment:\n    EnvironmentSource::LoginShell, threads: vec![], serve_entry:\n    Some(ServeEntryLeft\n    {\n        port: 7341, command:\n        \"sudo tailscale serve --https=7341 off\".to_owned(), why:\n        \"Tailscale lets only root change Serve while its config serves a Unix socket\".to_owned(),\n    }), dispatcher: Some(joined()), environment_retry: None,\n})"
 ---
 {
-  "protocol": 3,
+  "protocol": 4,
   "version": "0.1.0",
   "pid": 4242,
   "startedAt": 1760180000000,
   "service": "onDemand",
   "environment": "loginShell",
-  "threads": [
-    {
-      "info": {
-        "sessionId": "s-1",
-        "cwd": "/repo",
-        "title": "Fix the parser"
-      },
-      "agentId": "claude",
-      "state": "open",
-      "activity": "running",
-      "clients": 1,
-      "headless": false,
-      "lastActivityAt": 1760180001234,
-      "git": {
-        "repo": "/repo",
-        "worktree": "/repo",
-        "branch": "main",
-        "remote": "github.com/jacobfvanzyl/weave"
-      },
-      "openedBy": {
-        "client": {
-          "name": "weave-app",
-          "id": "c9",
-          "device": "Jaco's iPad"
-        }
-      },
-      "openedAt": 1760180000500
-    }
-  ],
+  "threads": [],
   "serveEntry": {
     "port": 7341,
     "command": "sudo tailscale serve --https=7341 off",

@@ -4,7 +4,7 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
-import type { CreateElicitationResponse, ElicitationSchema } from '@/host/protocol';
+import type { CreateElicitationResponse, ElicitationSchema } from '@/chat/transcript-types';
 import { ElicitationView } from './elicitation-view';
 
 const claude: ElicitationSchema = {

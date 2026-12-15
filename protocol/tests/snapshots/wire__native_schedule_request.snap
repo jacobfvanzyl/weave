@@ -1,0 +1,21 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&AddScheduleRequest\n{\n    name: \"review\".to_owned(), cron: None, at: Some(1_760_270_400_000), zone:\n    Some(\"Africa/Johannesburg\".to_owned()), host: None, bot: None, agent_id:\n    None, cwd: None, prompt: vec![text(prompt)], policy: None, mode: None,\n    thread: Some(thread.clone()), missed: Missed::Latest, overlap:\n    Overlap::Skip,\n})"
+---
+{
+  "method": "schedules/add",
+  "params": {
+    "name": "review",
+    "at": 1760270400000,
+    "zone": "Africa/Johannesburg",
+    "prompt": [
+      {
+        "type": "text",
+        "text": "Check whether the deploy finished."
+      }
+    ],
+    "thread": "wt-ABCDEFGHIJKLMNOPQRSTUV",
+    "missed": "latest",
+    "overlap": "skip"
+  }
+}

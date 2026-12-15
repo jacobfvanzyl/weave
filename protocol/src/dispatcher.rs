@@ -4,7 +4,7 @@
 //! person's Hosts, which join it and keep a connection open to it (ADR 0030, WVE-194): the
 //! Hosts that joined and how each stands, its schedules (WVE-145) and their occurrences, the
 //! person's Projects (ADR 0031, WVE-189), which [`crate::projects`] places threads in, and their
-//! Bots (ADR 0028, WVE-118), whose work goes on in ordinary threads on one Host.
+//! Bots (ADR 0028, WVE-118), now addressed through native Threads.
 //! Its devices are managed with `devices/*`, on its own computer only; Hosts pair with nothing
 //! since WVE-197, and take the Dispatcher's word for the devices it carries to them.
 //!
@@ -22,17 +22,12 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcNotification;
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
-use agent_client_protocol::v1::schema::ContentBlock;
-use agent_client_protocol::v1::schema::ToolKind;
 use serde::Deserialize;
 use serde::Serialize;
 
 use crate::Empty;
 use crate::Timestamp;
-use crate::agents::AgentId;
+
 use crate::devices::DeviceInfo;
 use crate::devices::Jwk;
 use crate::dotfiles::DotfilesActiveMode;
@@ -43,11 +38,9 @@ use crate::hello::ClientInfo;
 use crate::pending::PendingSummary;
 use crate::pending::Resolution;
 use crate::policy::PermissionPolicy;
-use crate::policy::Unapproved;
 use crate::threads::ThreadId;
 use crate::threads::TurnState;
 use crate::turns::TurnId;
-use crate::worktrees::InitRepositoryResponse;
 
 /// How the Dispatcher's last attempt to connect to a Host went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,29 +108,6 @@ pub const MACHINES_FEATURE: &str = "machines";
 /// git and syncs them to Hosts (ADR 0037, WVE-243): it answers `dotfiles/*`.
 pub const DOTFILES_FEATURE: &str = "dotfiles";
 
-/// The [`DispatcherHello::features`] entry of a Dispatcher that keeps Bots (ADR 0028, WVE-118):
-/// it answers `bots/*`, and `schedules/add` takes `bot`, and `at` for a one-off.
-pub const BOTS_FEATURE: &str = "bots";
-
-/// The [`DispatcherHello::features`] entry of a Dispatcher that makes a Bot's home itself
-/// (WVE-178): `bots/add` asks the Bot's Host to make it with `repos/init`, takes no `home` for
-/// `~/bots/<name>`, takes `job`, and answers what making the home did ([`AddBotResponse`]); a
-/// Bot says which Bot made it, if one did; and `schedules/list` takes `bot`.
-pub const BOTS_HOME_FEATURE: &str = "bots_home";
-
-/// The [`DispatcherHello::features`] entry of a Dispatcher that answers `bots/watch` and
-/// `bots/unwatch` (WVE-178).
-pub const BOTS_WATCH_FEATURE: &str = "bots_watch";
-
-/// The [`DispatcherHello::features`] entry of a Dispatcher that keeps a Bot's avatar (WVE-223):
-/// a Bot's `emoji` and `color`, which `bots/add` and `bots/update` take.
-pub const BOTS_AVATAR_FEATURE: &str = "bots_avatar";
-
-/// The [`DispatcherHello::features`] entry of a Dispatcher that keeps a Bot's last message
-/// preview and synced read state (WVE-265): `lastMessage`, `lastMessageAt` and `lastReadAt` on
-/// [`Bot`], and `bots/markRead`.
-pub const BOTS_READ_FEATURE: &str = "bots_read";
-
 /// The person's outstanding requests across Hosts (WVE-278).
 pub const INBOX_FEATURE: &str = "inbox";
 /// Per-source preferences and dismissible notices alongside Host requests (WVE-282).
@@ -204,9 +174,8 @@ impl std::fmt::Display for DispatcherAddress {
 
 /// `dispatcher/hello`: the first request on a connection. Until it succeeds, the Dispatcher
 /// answers every other request with [`crate::errors::UNAUTHENTICATED`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/hello", response = DispatcherHello)]
 pub struct DispatcherHelloRequest {
     /// [`DISPATCHER_PROTOCOL`] as the client speaks it.
     pub protocol: u32,
@@ -218,7 +187,7 @@ pub struct DispatcherHelloRequest {
     pub auth: Option<Auth>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct DispatcherHello {
     pub protocol: u32,
@@ -246,12 +215,11 @@ impl DispatcherHello {
 
 /// `dispatcher/challenge`: what a paired device signs in its `dispatcher/hello`. Only on the
 /// WebSocket, before hello.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/challenge", response = DispatcherChallenge)]
 pub struct DispatcherChallengeRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherChallenge {
@@ -263,12 +231,11 @@ pub struct DispatcherChallenge {
 }
 
 /// `dispatcher/status`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/status", response = DispatcherStatus)]
 pub struct DispatcherStatusRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DispatcherStatus {
@@ -330,12 +297,11 @@ pub struct DispatcherHost {
 }
 
 /// `hosts/list`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/list", response = ListHostsResponse)]
 pub struct ListHostsRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListHostsResponse {
     pub hosts: Vec<DispatcherHost>,
@@ -345,15 +311,14 @@ pub struct ListHostsResponse {
 /// (ADR 0030). For a Host on another computer it turns the Dispatcher's WebSocket on, as
 /// `devices/offer` does, and gives its URL. For one on the Dispatcher's own computer (`here`),
 /// which only a client there may ask for, it gives the socket Hosts connect to instead.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/offer", response = OfferHostResponse)]
 pub struct OfferHostRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub here: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OfferHostResponse {
@@ -369,9 +334,8 @@ pub struct OfferHostResponse {
 /// [`host_connect_message`] spells it. Joining, it gives the code `hosts/offer` showed and the
 /// key it signs with. Once the Dispatcher answers, it says `host/hello` to the Host on the same
 /// connection; a refusal answers [`crate::errors::UNAUTHENTICATED`] and closes it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/connect", response = HostConnected)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectHostRequest {
     /// [`DISPATCHER_PROTOCOL`] as the Host speaks it.
@@ -395,7 +359,7 @@ pub struct HostJoin {
     pub public_key: Jwk,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HostConnected {
@@ -412,9 +376,8 @@ pub struct HostConnected {
 /// `hosts/remove`: forget a Host, by id or name, and the work still written down for it. A
 /// Host connected now is told, as its connection closes with
 /// [`crate::websocket::CLOSE_REVOKED`], and forgets that it joined.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/remove", response = Empty)]
 pub struct RemoveHostRequest {
     pub host: String,
 }
@@ -441,9 +404,8 @@ pub enum CarriedStream {
 /// Dispatcher answers once the Host has opened a connection of its own to be joined to this one,
 /// and from then on passes what either sends to the other unchanged. A Host it isn't connected
 /// to answers [`crate::errors::HOST_UNAVAILABLE`] at once, with [`HostUnavailable`] as its data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/open", response = OpenedHost)]
 pub struct OpenHostRequest {
     /// By id or name, as `hosts/list` gives them.
     pub host: String,
@@ -451,7 +413,7 @@ pub struct OpenHostRequest {
     pub stream: CarriedStream,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OpenedHost {
@@ -475,16 +437,15 @@ pub struct HostUnavailable {
 /// signs ([`HostCarried`]). Once the Host has checked the signature with the key it learned when
 /// it joined, the connection is the Host's end of the device's, and the Host serves it; without
 /// the signature, or with a wrong one, the Host closes it, serving nothing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "hosts/carry", response = HostCarried)]
 pub struct HostCarryRequest {
     pub token: String,
     /// 32 random bytes, in unpadded base64url, fresh for this connection.
     pub nonce: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct HostCarried {
     /// The Dispatcher's signature of [`carry_message`] with its own key, as a device's in
@@ -499,9 +460,8 @@ pub struct HostCarried {
 /// signature; then it serves that connection for `device`, a paired device of the Dispatcher's,
 /// as a remote client of `stream`'s kind. Only the Dispatcher the Host joined may ask, on the connection the Host
 /// opened to it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/carry", response = Empty)]
 pub struct CarryRequest {
     /// Random, and good once for a few seconds.
     pub token: String,
@@ -624,7 +584,7 @@ impl ScheduledRun {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HostRun {
-    pub agent_id: AgentId,
+    pub agent_id: String,
     pub cwd: PathBuf,
     pub prompt: Vec<ContentBlock>,
     pub policy: PermissionPolicy,
@@ -686,16 +646,15 @@ pub struct Occurrence {
 
 /// `schedules/list`: every schedule, or with `bot` (feature `bots_home`) only the schedules
 /// that prompt that Bot, its wake-ups included.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/list", response = ListSchedulesResponse)]
 pub struct ListSchedulesRequest {
     /// By id or name; invalid params for none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListSchedulesResponse {
     pub schedules: Vec<Schedule>,
@@ -705,9 +664,8 @@ pub struct ListSchedulesResponse {
 /// either a Host with `agentId`, `cwd` and `policy`, and maybe `mode` or `thread`, or a Bot
 /// (feature `bots`) in place of all of those. Invalid params, saying why, for both or neither of
 /// each pair.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/add", response = ScheduleResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AddScheduleRequest {
     /// Unique among the Dispatcher's schedules.
@@ -731,7 +689,7 @@ pub struct AddScheduleRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bot: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<AgentId>,
+    pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<PathBuf>,
     pub prompt: Vec<ContentBlock>,
@@ -749,7 +707,7 @@ pub struct AddScheduleRequest {
     pub overlap: Overlap,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ScheduleResponse {
     pub schedule: Schedule,
@@ -757,48 +715,43 @@ pub struct ScheduleResponse {
 
 /// `schedules/remove`: forget a schedule, by id or name, and its occurrences. One already
 /// started runs on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/remove", response = Empty)]
 pub struct RemoveScheduleRequest {
     pub schedule: String,
 }
 
 /// `schedules/pause`: run nothing until resumed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/pause", response = ScheduleResponse)]
 pub struct PauseScheduleRequest {
     pub schedule: String,
 }
 
 /// `schedules/resume`: run again from now on, catching up nothing missed while paused, and
 /// forget its failures.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/resume", response = ScheduleResponse)]
 pub struct ResumeScheduleRequest {
     pub schedule: String,
 }
 
 /// `schedules/run`: run it now, as an occurrence of its own, paused or not.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "schedules/run", response = OccurrenceResponse)]
 pub struct RunScheduleRequest {
     pub schedule: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct OccurrenceResponse {
     pub occurrence: Occurrence,
 }
 
 /// `occurrences/list`: the latest occurrences, of one schedule or all, newest first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "occurrences/list", response = ListOccurrencesResponse)]
 pub struct ListOccurrencesRequest {
     /// By id or name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -808,7 +761,7 @@ pub struct ListOccurrencesRequest {
     pub limit: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListOccurrencesResponse {
     pub occurrences: Vec<Occurrence>,
@@ -905,26 +858,24 @@ pub struct NewLocation {
 }
 
 /// `projects/list`: the Projects, by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/list", response = ListProjectsResponse)]
 pub struct ListProjectsRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListProjectsResponse {
     pub projects: Vec<Project>,
 }
 
 /// `projects/get`: one Project, by id or name, ignoring case.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/get", response = ProjectResponse)]
 pub struct GetProjectRequest {
     pub project: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ProjectResponse {
     pub project: Project,
@@ -933,9 +884,8 @@ pub struct ProjectResponse {
 /// `projects/add`: a new Project, of the kind its first location is. Invalid params, saying
 /// why, for an empty name, a name another Project has ignoring case, a Host that hasn't joined
 /// the Dispatcher, a path that isn't absolute, or a location another Project has.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/add", response = ProjectResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AddProjectRequest {
     pub name: String,
@@ -951,9 +901,8 @@ pub struct AddProjectRequest {
 /// or on a Host where the Project has a location still: one at the same path again changes
 /// nothing. A git Project without a remote takes the remote of a location added with one.
 /// `gitCredential` is cleared with `null`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/update", response = ProjectResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateProjectRequest {
     /// By id or name.
@@ -980,9 +929,8 @@ pub struct UpdateProjectRequest {
 
 /// `projects/remove`: forget a Project, by id or name, and all its locations. What's in its
 /// directories stays.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/remove", response = Empty)]
 pub struct RemoveProjectRequest {
     pub project: String,
 }
@@ -999,9 +947,8 @@ pub enum CloneProtocol {
 /// `projects/clone`: clone a git Project onto a connected Host that has no location for it yet,
 /// supply the Project's `gitCredential` for the clone when unlocked (ADR 0036), register the new
 /// location, and sync credentials to that Host (WVE-217).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/clone", response = CloneProjectResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct CloneProjectRequest {
     /// Project id or name, ignoring case.
@@ -1025,7 +972,7 @@ pub struct CloneProjectRequest {
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CloneProjectResponse {
@@ -1034,9 +981,8 @@ pub struct CloneProjectResponse {
 }
 
 /// `projects/cloneCancel`: cancel an in-flight [`CloneProjectRequest`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "projects/cloneCancel", response = Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelCloneProjectRequest {
     pub clone_id: String,
@@ -1044,9 +990,8 @@ pub struct CancelCloneProjectRequest {
 
 /// `projects/cloneProgress`: progress update forwarded from the target Host while a
 /// [`CloneProjectRequest`] is running.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "projects/cloneProgress")]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCloneProgressNotification {
     pub clone_id: String,
@@ -1104,7 +1049,7 @@ pub enum CredentialsState {
     Unlocked,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CredentialsStatus {
     pub state: CredentialsState,
@@ -1120,18 +1065,16 @@ pub struct CredentialsStatus {
 }
 
 /// `credentials/status`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/status", response = CredentialsStatus)]
 pub struct CredentialsStatusRequest {}
 
 /// `credentials/unlock`: give the Dispatcher the passphrase its credentials are encrypted
 /// under. Only its derived key can survive a service restart, by local opt-in. With `create`, set the
 /// passphrase, which only a Dispatcher with none takes. A wrong passphrase is
 /// [`crate::errors::UNAUTHENTICATED`]. The passphrase is never stored or logged.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/unlock", response = CredentialsStatus)]
 pub struct UnlockCredentialsRequest {
     pub passphrase: String,
     #[serde(
@@ -1155,19 +1098,17 @@ impl std::fmt::Debug for UnlockCredentialsRequest {
 }
 
 /// `credentials/lock`: forget the key, so the Dispatcher reads none until it's unlocked again.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/lock", response = CredentialsStatus)]
 pub struct LockCredentialsRequest {}
 
 /// `credentials/list`: the credentials it keeps, by name, without their values; answered
 /// while locked too.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/list", response = ListCredentialsResponse)]
 pub struct ListCredentialsRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListCredentialsResponse {
     pub credentials: Vec<Credential>,
@@ -1178,9 +1119,8 @@ pub struct ListCredentialsResponse {
 /// answered back or logged. A sign-in names the agent it is for, and is the file that agent's
 /// own program wrote when the person signed in: invalid params for an agent the Dispatcher
 /// can't give a sign-in to, or a file that isn't that agent's.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/set", response = CredentialResponse)]
 pub struct SetCredentialRequest {
     pub name: String,
     pub kind: CredentialKind,
@@ -1200,16 +1140,15 @@ impl std::fmt::Debug for SetCredentialRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CredentialResponse {
     pub credential: Credential,
 }
 
 /// `credentials/remove`: forget a credential, by name; answered while locked too.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/remove", response = Empty)]
 pub struct RemoveCredentialRequest {
     pub name: String,
 }
@@ -1218,436 +1157,18 @@ pub struct RemoveCredentialRequest {
 /// wrote, and send every connected Host its new copy (ADR 0036).
 /// [`crate::errors::CREDENTIALS_LOCKED`] unless unlocked; invalid params for anything that
 /// isn't a sign-in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "credentials/renew", response = CredentialResponse)]
 pub struct RenewCredentialRequest {
     pub name: String,
-}
-
-/// What a Bot's current thread is doing, as the Dispatcher last saw it on the Bot's Host.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum BotState {
-    /// Its thread runs a turn.
-    Working,
-    /// A pending request in its thread waits for the person.
-    NeedsYou,
-    /// Nothing runs: its thread is idle or not open, it has none yet, or the Dispatcher isn't
-    /// connected to its Host.
-    Idle,
-}
-
-/// One of a Bot's threads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct BotThread {
-    pub thread_id: ThreadId,
-    /// When its Host started it.
-    pub started_at: Timestamp,
-    /// When a new thread took over from it; absent for the current one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ended_at: Option<Timestamp>,
-}
-
-/// The colours a Bot's avatar is drawn on (WVE-223), by name: each client draws them in its own
-/// theme's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum BotColor {
-    White,
-    Brown,
-    Red,
-    Orange,
-    Yellow,
-    Green,
-    Teal,
-    Blue,
-    Purple,
-    Pink,
-    Gray,
-}
-
-impl BotColor {
-    /// Every colour, in the order a picker shows them.
-    pub const ALL: [Self; 11] = [
-        Self::White,
-        Self::Brown,
-        Self::Red,
-        Self::Orange,
-        Self::Yellow,
-        Self::Green,
-        Self::Teal,
-        Self::Blue,
-        Self::Purple,
-        Self::Pink,
-        Self::Gray,
-    ];
-
-    /// Its name on the wire.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::White => "white",
-            Self::Brown => "brown",
-            Self::Red => "red",
-            Self::Orange => "orange",
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Teal => "teal",
-            Self::Blue => "blue",
-            Self::Purple => "purple",
-            Self::Pink => "pink",
-            Self::Gray => "gray",
-        }
-    }
-
-    /// The colour `name` names on the wire.
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|color| color.name() == name)
-    }
-}
-
-/// The most bytes a Bot's emoji may take: room for one joined of several.
-pub const MAX_BOT_EMOJI: usize = 64;
-
-/// A named assistant the Dispatcher keeps (ADR 0028, WVE-118), whose work goes on in ordinary
-/// threads, one at a time, on the one Host it names, in its home. Its prompts, from the person
-/// through the Dispatcher and from its schedules, go into its current thread; a new thread takes
-/// over when asked or daily, after the one before saves what it learned to the home. Its Host
-/// learns nothing of it: its threads carry the labels `dispatcher` and `bot:<id>`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct Bot {
-    /// `b-` and 20 hex digits.
-    pub id: String,
-    /// What it's shown as and named by, with its id: unique among the Dispatcher's Bots,
-    /// ignoring case.
-    pub name: String,
-    /// Its avatar's emoji (feature `bots_avatar`); absent until it's given one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emoji: Option<String>,
-    /// The colour its avatar is drawn on; absent until it's given one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<BotColor>,
-    pub agent_id: AgentId,
-    /// The Host its threads run on, which it never leaves.
-    pub host_id: String,
-    /// What the Dispatcher calls that Host now.
-    pub host_name: String,
-    /// Whether the Dispatcher is connected to its Host now.
-    pub connected: bool,
-    /// Where its threads run and its memory files are, on its Host: absolute there, or under
-    /// the Host's home as `~/…`.
-    pub home: PathBuf,
-    /// What its new threads answer permission requests by.
-    pub policy: PermissionPolicy,
-    /// The mode its new threads start in; the agent's configured one when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    /// A local time, `HH:MM` in `zone`, at which it starts a new thread each day, if its
-    /// thread has had a turn since it started.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_thread_at: Option<String>,
-    /// An IANA time zone, such as `Africa/Johannesburg`.
-    pub zone: String,
-    /// How long, in milliseconds, a pending request in its thread may wait for the person
-    /// before its schedules pause.
-    pub pause_after: u64,
-    /// Its current thread; absent until the first prompt that reaches it starts one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thread: Option<ThreadId>,
-    /// Every thread it has had, oldest first, the current one last.
-    #[serde(default)]
-    pub threads: Vec<BotThread>,
-    pub state: BotState,
-    /// Since when a pending request in its current thread has waited for the person, as the
-    /// Dispatcher saw it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waiting_since: Option<Timestamp>,
-    /// Why its schedules' occurrences are skipped, while they are: its thread has waited on
-    /// the person longer than `pause_after`. It resumes by itself once the thread no longer
-    /// waits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub paused: Option<String>,
-    /// A new thread is being started: prompts for it wait, oldest first, to go into that one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub starting_thread: bool,
-    pub created_at: Timestamp,
-    /// When it was last changed with `bots/update`.
-    pub updated_at: Timestamp,
-    /// The Bot that made it, by id, when another Bot did (feature `bots_home`); absent for one
-    /// the person added.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_by: Option<String>,
-    /// That Bot's name now; absent once it's gone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub created_by_name: Option<String>,
-    /// A single-line preview of the Bot's last message (feature `bots_read`, WVE-265).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_message: Option<String>,
-    /// When the Bot last produced a message (feature `bots_read`, WVE-265).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_message_at: Option<Timestamp>,
-    /// When the person last read the Bot, synced across devices (feature `bots_read`, WVE-265).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_read_at: Option<Timestamp>,
-}
-
-/// `bots/list`: the Bots, by name.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/list", response = ListBotsResponse)]
-pub struct ListBotsRequest {}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct ListBotsResponse {
-    pub bots: Vec<Bot>,
-}
-
-/// `bots/get`: one Bot, by id or name, ignoring case; invalid params for none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/get", response = BotResponse)]
-pub struct GetBotRequest {
-    pub bot: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct BotResponse {
-    pub bot: Bot,
-}
-
-/// `bots/add`: a new Bot, with no thread yet: the first prompt that reaches it starts one in
-/// its home. Invalid params, saying why, for an empty name or one of more than one line, a name
-/// another Bot has ignoring case, a Host that hasn't joined, an empty agent, a home that is
-/// neither whole nor under `~`, a time zone that doesn't parse, or a `newThreadAt` that isn't
-/// `HH:MM`.
-///
-/// With feature `bots_home` (WVE-178), once those pass the Dispatcher has the Bot's Host make
-/// the home with `repos/init`: a git repository of its own, with the Bot's first memory files,
-/// `AGENTS.md` and `CLAUDE.md`, committed unless one of them is there already. The Bot is added
-/// only once that's done, with the home as the Host gives it, whole, and the answer says what
-/// making it did. Refused with `host_unavailable` while the Host isn't connected, and as invalid
-/// params when the Host is too old to make one or refuses, saying why; no Bot is added then.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/add", response = AddBotResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct AddBotRequest {
-    pub name: String,
-    /// The Host, by id or name.
-    pub host: String,
-    pub agent_id: AgentId,
-    /// Whole on the Host, or under its home as `~/…`; `~/bots/<name>` when absent, the name
-    /// lowercased with a hyphen for each run of spaces or slash.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<PathBuf>,
-    /// What the Bot is for, in the person's words: its first `AGENTS.md` says so.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub job: Option<String>,
-    /// Approving nothing, so what isn't approved waits for the person, when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<PermissionPolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub mode: Option<String>,
-    /// `HH:MM`: a new thread daily, then, in `zone`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub new_thread_at: Option<String>,
-    /// The Dispatcher's own time zone when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zone: Option<String>,
-    /// [`DEFAULT_PAUSE_AFTER`] when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_after: Option<u64>,
-    /// Its avatar's emoji, checked as `bots/update` checks it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub emoji: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color: Option<BotColor>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct AddBotResponse {
-    pub bot: Bot,
-    /// What making its home on its Host did; absent from a Dispatcher without `bots_home`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub home: Option<InitRepositoryResponse>,
-}
-
-/// `bots/watch`: the Bots, as `bots/list` gives them; then a [`BotUpdatedNotification`]
-/// whenever one is added or anything `bots/list` gives of it changes, and a
-/// [`BotRemovedNotification`] when one is removed, until the connection ends or the client
-/// sends `bots/unwatch` (feature `bots_watch`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/watch", response = ListBotsResponse)]
-pub struct WatchBotsRequest {}
-
-/// `bots/unwatch`: stop what `bots/watch` sends.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/unwatch", response = Empty)]
-pub struct UnwatchBotsRequest {}
-
-/// `bots/updated`, to clients watching the Bots: one was added, or changed, as it lists now.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "bots/updated")]
-pub struct BotUpdatedNotification {
-    pub bot: Bot,
-}
-
-/// `bots/removed`, to clients watching the Bots: the Bot `bot`, by id, was removed, or its
-/// Host was.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "bots/removed")]
-pub struct BotRemovedNotification {
-    pub bot: String,
-}
-
-/// `bots/update`: change what's given, all or none, checked as `bots/add` checks it. A policy
-/// or mode applies to threads started from then on: an open thread keeps its own. `mode`,
-/// `newThreadAt`, `emoji` and `color` are cleared with `null`. An `emoji` (feature
-/// `bots_avatar`) is invalid params when it's empty, longer than [`MAX_BOT_EMOJI`] bytes, or has
-/// a space, a letter or digit of ASCII, or a control character in it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/update", response = BotResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateBotRequest {
-    /// By id or name.
-    pub bot: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<PermissionPolicy>,
-    /// Change only the given policy fields atomically (wait_for_person). Mutually exclusive
-    /// with a full policy replacement. An empty list removes automatic approvals.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub approve: Option<Vec<ToolKind>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub otherwise: Option<Unapproved>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    pub mode: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    pub new_thread_at: Option<Option<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub zone: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_after: Option<u64>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<String>"))]
-    pub emoji: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "nullable",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[cfg_attr(feature = "schema", schemars(with = "Option<BotColor>"))]
-    pub color: Option<Option<BotColor>>,
-}
-
-/// A field an update leaves as it is when absent, clears when `null`, and sets otherwise.
-fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer).map(Some)
-}
-
-/// `bots/remove`: forget a Bot, by id or name, its schedules and the prompts still waiting for
-/// it. Its threads and its home stay on its Host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/remove", response = Empty)]
-pub struct RemoveBotRequest {
-    pub bot: String,
-}
-
-/// `bots/markRead`: record that the person has read the Bot's messages up to `readAt`, or up to
-/// its latest message and the Dispatcher's clock when absent (feature `bots_read`, WVE-265).
-/// Monotonic: never moves a Bot's `lastReadAt` backwards.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/markRead", response = BotResponse)]
-#[serde(rename_all = "camelCase")]
-pub struct MarkBotReadRequest {
-    /// By id or name, ignoring case.
-    pub bot: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub read_at: Option<Timestamp>,
-}
-
-/// `bots/send`: a prompt for a Bot, by id or name, from a sender that isn't attached to its
-/// thread, such as the CLI or a script. It's written down, as a delivery, and goes into the
-/// Bot's current thread when first sent (queued there behind whatever runs), or starts its
-/// first thread; while a new thread is being started, it waits for that one. With `key`, the
-/// same key again names the same delivery and sends nothing more.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/send", response = SentToBot)]
-pub struct SendToBotRequest {
-    pub bot: String,
-    pub prompt: Vec<ContentBlock>,
-    /// The sender's own name for this prompt, unique for the Bot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct SentToBot {
-    /// The delivery that carries the prompt, which its turn's origin names as its `id`.
-    pub delivery_id: String,
-    /// The Bot as it stands now: its current thread, if it has one yet, and whether a new
-    /// one is being started.
-    pub bot: Bot,
-}
-
-/// `bots/newThread`: start a Bot's new thread, by id or name. Prompts for it wait from now on;
-/// once its current thread is idle, that thread is asked to save what's worth keeping to the
-/// Bot's memory files, note itself in `threads/` in the home and commit; then a new thread
-/// starts in the home, the old one names it as its successor, and the prompts that waited go
-/// into it. Invalid params, saying why, for a Bot with no thread yet or one starting one
-/// already.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "bots/newThread", response = BotResponse)]
-pub struct NewBotThreadRequest {
-    pub bot: String,
 }
 
 /// `dispatcher/join`, in the Host protocol: have the Host join the Dispatcher at `address` with
 /// the code `hosts/offer` gave there, and keep a connection open to it from then on (ADR 0030).
 /// Only clients on the Host's own computer may ask. A Host joins one Dispatcher: joining another
 /// leaves the first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/join", response = JoinDispatcherResponse)]
 pub struct JoinDispatcherRequest {
     pub address: DispatcherAddress,
     pub code: String,
@@ -1656,7 +1177,7 @@ pub struct JoinDispatcherRequest {
     pub name: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct JoinDispatcherResponse {
     pub dispatcher: JoinedDispatcher,
@@ -1664,9 +1185,8 @@ pub struct JoinDispatcherResponse {
 
 /// `dispatcher/leave`, in the Host protocol: forget the Dispatcher the Host joined and close the
 /// connection to it, which tells the Dispatcher. Only clients on the Host's own computer may ask.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dispatcher/leave", response = Empty)]
 pub struct LeaveDispatcherRequest {}
 
 /// The Dispatcher a Host joined, and its connection to it.
@@ -1745,16 +1265,14 @@ pub struct MachineSettings {
 
 /// `machines/config`: read the Dispatcher's non-secret cloud machine settings. Works while
 /// credentials are locked.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/config", response = MachineSettingsResponse)]
 pub struct GetMachineSettingsRequest {}
 
 /// `machines/configure`: update the Dispatcher's non-secret cloud machine settings. Omitted
 /// fields stay as they are; `null` clears a field back to unset/default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/configure", response = MachineSettingsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateMachineSettingsRequest {
     #[serde(
@@ -1815,7 +1333,7 @@ pub struct UpdateMachineSettingsRequest {
     pub tailscale_tag: Option<Option<String>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct MachineSettingsResponse {
     pub settings: MachineSettings,
@@ -1823,12 +1341,11 @@ pub struct MachineSettingsResponse {
 
 /// `machines/list`: list the cloud machines weave made in the configured Fly app.
 /// [`crate::errors::CREDENTIALS_LOCKED`] while credentials are locked.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/list", response = ListMachinesResponse)]
 pub struct ListMachinesRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListMachinesResponse {
     pub machines: Vec<CloudMachine>,
@@ -1837,9 +1354,8 @@ pub struct ListMachinesResponse {
 /// `machines/launch`: make a cloud machine using the Dispatcher's stored Fly and Tailscale
 /// credentials, wait for its Host to join, and destroy the machine if it never joins.
 /// [`crate::errors::CREDENTIALS_LOCKED`] while credentials are locked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/launch", response = LaunchMachineResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchMachineRequest {
     /// What the Dispatcher calls the Host, and the provider the machine.
@@ -1859,7 +1375,7 @@ pub struct LaunchMachineRequest {
     pub wait_secs: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchMachineResponse {
@@ -1871,15 +1387,14 @@ pub struct LaunchMachineResponse {
 
 /// `machines/destroy`: destroy a cloud machine weave made (and its volume), and remove its Host
 /// from the Dispatcher. [`crate::errors::CREDENTIALS_LOCKED`] while credentials are locked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/destroy", response = DestroyMachineResponse)]
 pub struct DestroyMachineRequest {
     /// The machine's id or name.
     pub machine: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DestroyMachineResponse {
@@ -1891,9 +1406,8 @@ pub struct DestroyMachineResponse {
 /// `machines/update`: update a cloud machine weave made to a new image in place (preserving its
 /// volume, Host identity and Tailscale state), and wait for its Host to reconnect.
 /// [`crate::errors::CREDENTIALS_LOCKED`] while credentials are locked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "machines/update", response = UpdateMachineResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateMachineRequest {
     /// The machine's id or name.
@@ -1906,7 +1420,7 @@ pub struct UpdateMachineRequest {
     pub wait_secs: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateMachineResponse {
@@ -1996,7 +1510,7 @@ pub struct DotfilesHostStatus {
 }
 
 /// Current dotfiles configuration, latest mirror commit, and every Host's status.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DotfilesStatus {
@@ -2006,16 +1520,14 @@ pub struct DotfilesStatus {
 }
 
 /// `dotfiles/status`: read the dotfiles configuration and every Host's sync state.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/status", response = DotfilesStatus)]
 pub struct DotfilesStatusRequest {}
 
 /// `dotfiles/set`: configure (or update) the dotfiles repository on the Dispatcher and fetch +
 /// sync connected Hosts right away.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/set", response = DotfilesStatus)]
 #[serde(rename_all = "camelCase")]
 pub struct SetDotfilesRequest {
     pub repo: String,
@@ -2034,22 +1546,19 @@ pub struct SetDotfilesRequest {
 
 /// `dotfiles/clear`: remove the dotfiles configuration and have synced Hosts unlink their
 /// weave-managed symlinks (leaving `local` Hosts untouched).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/clear", response = DotfilesStatus)]
 pub struct ClearDotfilesRequest {}
 
 /// `dotfiles/sync`: fetch from git immediately and push updates to all connected Hosts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/sync", response = DotfilesStatus)]
 pub struct SyncDotfilesRequest {}
 
 /// `dotfiles/setHost`: override a single Host's dotfiles mode (`auto`, `sync`, `local`, `off`)
 /// and sync that Host immediately if connected.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/setHost", response = DotfilesStatus)]
 #[serde(rename_all = "camelCase")]
 pub struct SetDotfilesHostRequest {
     /// Host id or name.
@@ -2118,16 +1627,14 @@ pub struct InboxNotice {
     pub resolved_at: Option<Timestamp>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/setPreference", response = Empty)]
 pub struct SetNotificationPreferenceRequest {
     pub preference: NotificationPreference,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/dismiss", response = Empty)]
 pub struct DismissNoticeRequest {
     pub id: String,
 }
@@ -2165,9 +1672,8 @@ pub enum PushEnvironment {
 
 /// `push/register` replaces this authenticated device's registration. Omit the
 /// token to unregister. The client cannot choose a device ID or a generation.
-#[derive(Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "push/register", response = Empty)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RegisterPushRequest {
     pub topic: String,
@@ -2185,9 +1691,8 @@ impl std::fmt::Debug for RegisterPushRequest {
 
 /// `push/configure` installs a provider key over the local socket only.
 /// Omit the key to disable delivery and forget the encrypted key.
-#[derive(Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "push/configure", response = Empty)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ConfigurePushRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2211,12 +1716,11 @@ impl std::fmt::Debug for ConfigurePushRequest {
 }
 
 /// `inbox/list`: all outstanding requests, unseen and seen.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/list", response = ListInboxResponse)]
 pub struct ListInboxRequest {}
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListInboxResponse {
     pub items: Vec<InboxItem>,
@@ -2227,22 +1731,20 @@ pub struct ListInboxResponse {
 }
 
 /// `inbox/get`: resolve an opaque reference, including a recently closed item.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/get", response = InboxItemResponse)]
 pub struct GetInboxItemRequest {
     pub id: String,
 }
 
 /// `inbox/markSeen`: the person saw this particular request in the foreground.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/markSeen", response = InboxItemResponse)]
 pub struct MarkInboxSeenRequest {
     pub id: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct InboxItemResponse {
     /// Absent for an unknown or forgotten ID.
@@ -2253,27 +1755,23 @@ pub struct InboxItemResponse {
 }
 
 /// `inbox/watch`: list now and invalidate on changes until unwatch or disconnect.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/watch", response = ListInboxResponse)]
 pub struct WatchInboxRequest {}
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "inbox/unwatch", response = Empty)]
 pub struct UnwatchInboxRequest {}
 
 /// `inbox/changed`: refresh with inbox/list. Several changes can share one refresh.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "inbox/changed")]
 pub struct InboxChangedNotification {}
 
 /// `threads/resolve`: locate the single authority for a Thread. Old IDs are
 /// meaningful only on the original Host. A supplied Host is always checked.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "threads/resolve", response = ThreadAuthority)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolveThreadRequest {
     pub thread_id: ThreadId,
@@ -2281,7 +1779,7 @@ pub struct ResolveThreadRequest {
     pub host_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadAuthority {
@@ -2295,14 +1793,12 @@ pub const NATIVE_THREADS: &str = "nativeThreadsV2";
 pub const NATIVE_TRIGGERS: &str = "nativeTriggersV1";
 pub const NATIVE_DIRECTORY: &str = "nativeDirectoryV1";
 pub const DIRECTORY_ROUTE: &str = "runtime:durable:directory";
-pub const DURABLE_PLACEMENT: &str = "durablePlacementV1";
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "threads/placements", response = ThreadPlacements)]
 pub struct ThreadPlacementsRequest {}
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ThreadPlacements {
     pub destinations: Vec<DurableDestination>,
@@ -2318,7 +1814,7 @@ pub struct DurableDestination {
 }
 
 /// A route to the authority and the separate Host authorized for its operations.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DurableThread {
@@ -2327,13 +1823,150 @@ pub struct DurableThread {
     pub name: String,
 }
 
-/// Retry a lost reply with the original key. A closed Thread is never reused.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+weave_rpc::request!(DispatcherHelloRequest, "dispatcher/hello", DispatcherHello);
+weave_rpc::request!(
+    DispatcherChallengeRequest,
+    "dispatcher/challenge",
+    DispatcherChallenge
+);
+weave_rpc::request!(
+    DispatcherStatusRequest,
+    "dispatcher/status",
+    DispatcherStatus
+);
+weave_rpc::request!(ListHostsRequest, "hosts/list", ListHostsResponse);
+weave_rpc::request!(OfferHostRequest, "hosts/offer", OfferHostResponse);
+weave_rpc::request!(ConnectHostRequest, "hosts/connect", HostConnected);
+weave_rpc::request!(RemoveHostRequest, "hosts/remove", Empty);
+weave_rpc::request!(OpenHostRequest, "hosts/open", OpenedHost);
+weave_rpc::request!(HostCarryRequest, "hosts/carry", HostCarried);
+weave_rpc::request!(CarryRequest, "dispatcher/carry", Empty);
+weave_rpc::request!(
+    ListSchedulesRequest,
+    "schedules/list",
+    ListSchedulesResponse
+);
+weave_rpc::request!(AddScheduleRequest, "schedules/add", ScheduleResponse);
+weave_rpc::request!(RemoveScheduleRequest, "schedules/remove", Empty);
+weave_rpc::request!(PauseScheduleRequest, "schedules/pause", ScheduleResponse);
+weave_rpc::request!(ResumeScheduleRequest, "schedules/resume", ScheduleResponse);
+weave_rpc::request!(RunScheduleRequest, "schedules/run", OccurrenceResponse);
+weave_rpc::request!(
+    ListOccurrencesRequest,
+    "occurrences/list",
+    ListOccurrencesResponse
+);
+weave_rpc::request!(ListProjectsRequest, "projects/list", ListProjectsResponse);
+weave_rpc::request!(GetProjectRequest, "projects/get", ProjectResponse);
+weave_rpc::request!(AddProjectRequest, "projects/add", ProjectResponse);
+weave_rpc::request!(UpdateProjectRequest, "projects/update", ProjectResponse);
+weave_rpc::request!(RemoveProjectRequest, "projects/remove", Empty);
+weave_rpc::request!(CloneProjectRequest, "projects/clone", CloneProjectResponse);
+weave_rpc::request!(CancelCloneProjectRequest, "projects/cloneCancel", Empty);
+weave_rpc::notification!(ProjectCloneProgressNotification, "projects/cloneProgress");
+weave_rpc::request!(
+    CredentialsStatusRequest,
+    "credentials/status",
+    CredentialsStatus
+);
+weave_rpc::request!(
+    UnlockCredentialsRequest,
+    "credentials/unlock",
+    CredentialsStatus
+);
+weave_rpc::request!(
+    LockCredentialsRequest,
+    "credentials/lock",
+    CredentialsStatus
+);
+weave_rpc::request!(
+    ListCredentialsRequest,
+    "credentials/list",
+    ListCredentialsResponse
+);
+weave_rpc::request!(SetCredentialRequest, "credentials/set", CredentialResponse);
+weave_rpc::request!(RemoveCredentialRequest, "credentials/remove", Empty);
+weave_rpc::request!(
+    RenewCredentialRequest,
+    "credentials/renew",
+    CredentialResponse
+);
+weave_rpc::request!(
+    JoinDispatcherRequest,
+    "dispatcher/join",
+    JoinDispatcherResponse
+);
+weave_rpc::request!(LeaveDispatcherRequest, "dispatcher/leave", Empty);
+weave_rpc::request!(
+    GetMachineSettingsRequest,
+    "machines/config",
+    MachineSettingsResponse
+);
+weave_rpc::request!(
+    UpdateMachineSettingsRequest,
+    "machines/configure",
+    MachineSettingsResponse
+);
+weave_rpc::request!(ListMachinesRequest, "machines/list", ListMachinesResponse);
+weave_rpc::request!(
+    LaunchMachineRequest,
+    "machines/launch",
+    LaunchMachineResponse
+);
+weave_rpc::request!(
+    DestroyMachineRequest,
+    "machines/destroy",
+    DestroyMachineResponse
+);
+weave_rpc::request!(
+    UpdateMachineRequest,
+    "machines/update",
+    UpdateMachineResponse
+);
+weave_rpc::request!(DotfilesStatusRequest, "dotfiles/status", DotfilesStatus);
+weave_rpc::request!(SetDotfilesRequest, "dotfiles/set", DotfilesStatus);
+weave_rpc::request!(ClearDotfilesRequest, "dotfiles/clear", DotfilesStatus);
+weave_rpc::request!(SyncDotfilesRequest, "dotfiles/sync", DotfilesStatus);
+weave_rpc::request!(SetDotfilesHostRequest, "dotfiles/setHost", DotfilesStatus);
+weave_rpc::request!(
+    SetNotificationPreferenceRequest,
+    "inbox/setPreference",
+    Empty
+);
+weave_rpc::request!(DismissNoticeRequest, "inbox/dismiss", Empty);
+weave_rpc::request!(RegisterPushRequest, "push/register", Empty);
+weave_rpc::request!(ConfigurePushRequest, "push/configure", Empty);
+weave_rpc::request!(ListInboxRequest, "inbox/list", ListInboxResponse);
+weave_rpc::request!(GetInboxItemRequest, "inbox/get", InboxItemResponse);
+weave_rpc::request!(MarkInboxSeenRequest, "inbox/markSeen", InboxItemResponse);
+weave_rpc::request!(WatchInboxRequest, "inbox/watch", ListInboxResponse);
+weave_rpc::request!(UnwatchInboxRequest, "inbox/unwatch", Empty);
+weave_rpc::notification!(InboxChangedNotification, "inbox/changed");
+weave_rpc::request!(ResolveThreadRequest, "threads/resolve", ThreadAuthority);
+weave_rpc::request!(
+    ThreadPlacementsRequest,
+    "threads/placements",
+    ThreadPlacements
+);
+
+/// Scheduled Native Thread prompts accept only text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "threads/createDurable", response = DurableThread)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct CreateDurableThreadRequest {
-    pub compute_host_id: String,
-    pub name: String,
-    pub key: String,
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum ContentBlock {
+    Text { text: String },
+}
+impl From<String> for ContentBlock {
+    fn from(text: String) -> Self {
+        Self::Text { text }
+    }
+}
+
+/// A field an update leaves as it is when absent, clears when `null`, and sets otherwise.
+fn nullable<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }

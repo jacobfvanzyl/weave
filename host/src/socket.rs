@@ -6,19 +6,13 @@ use std::fs::OpenOptions;
 use std::io;
 use std::path::Path;
 
-use agent_client_protocol::ByteStreams;
 use tokio::net::UnixListener;
 use tokio::net::UnixStream;
-use tokio::net::unix::OwnedReadHalf;
-use tokio::net::unix::OwnedWriteHalf;
-use tokio_util::compat::Compat;
-use tokio_util::compat::TokioAsyncReadCompatExt;
-use tokio_util::compat::TokioAsyncWriteCompatExt;
 
 use crate::paths::DaemonPaths;
 
 /// The Host protocol over one socket connection, for either end.
-pub type Transport = ByteStreams<Compat<OwnedWriteHalf>, Compat<OwnedReadHalf>>;
+pub type Transport = weave_rpc::Transport;
 
 /// The socket, listened on while the lock is held.
 pub struct Listening {
@@ -115,7 +109,7 @@ async fn listener_pid(socket: &Path) -> io::Result<u32> {
 
 pub(crate) fn transport(stream: UnixStream) -> Transport {
     let (read, write) = stream.into_split();
-    ByteStreams::new(write.compat_write(), read.compat())
+    weave_rpc::Transport::lines(write, read)
 }
 
 /// The user id that owns `listener`'s socket file: the Host's own.

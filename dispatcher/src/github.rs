@@ -4,7 +4,6 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::StreamExt as _;
 use reqwest::Client;
 use reqwest::RequestBuilder;
@@ -12,6 +11,7 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use weave_host_protocol::ingress::Source;
+use weave_rpc::Error;
 use zeroize::Zeroizing;
 
 use crate::Shared;

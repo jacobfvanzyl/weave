@@ -27,7 +27,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::FutureExt as _;
 use futures::Sink;
 use futures::SinkExt as _;
@@ -72,6 +71,7 @@ use weave_remote::pairing::random_id;
 use weave_remote::preamble;
 use weave_remote::websocket::RemoteConfig;
 use weave_remote::websocket::WebSocketStream;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::lock;

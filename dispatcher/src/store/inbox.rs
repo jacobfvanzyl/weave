@@ -145,10 +145,7 @@ impl Store {
 }
 
 pub(crate) fn directory(listing: &ThreadListing) -> &Path {
-    listing
-        .git
-        .as_ref()
-        .map_or(&listing.info.cwd, |git| &git.repo)
+    listing.git.as_ref().map_or(&listing.cwd, |git| &git.repo)
 }
 
 fn record(
@@ -178,7 +175,7 @@ fn record(
                 body,
                 to_sql(request.created_at),
                 kind,
-                request.thread_id.0.as_ref(),
+                request.thread_id.0.as_str(),
                 project,
                 bot
             ],

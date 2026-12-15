@@ -1,5 +1,5 @@
 //! The Host protocol as one JSON Schema, for clients in other languages: every request, answer
-//! and notification, the ACP types they carry, which method takes and gives which, and the
+//! and notification, which method takes and gives which, and the
 //! protocol's constants; and beside it the Dispatcher's API (`dispatcher`), which the app pairs
 //! with and reaches every Host through (ADR 0030, WVE-196). The app generates its TypeScript from
 //! the snapshot (`app/scripts/protocol-types.ts`), so a change here shows up there as a stale
@@ -9,8 +9,6 @@
 // The constants are one `json!`, which has grown past the default limit of 128.
 #![recursion_limit = "256"]
 
-use agent_client_protocol::JsonRpcMessage;
-use agent_client_protocol::JsonRpcRequest;
 use schemars::JsonSchema;
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
@@ -19,32 +17,25 @@ use serde_json::Value;
 use serde_json::json;
 use weave_host_protocol::OLDEST_SUPPORTED_VERSION;
 use weave_host_protocol::PROTOCOL_VERSION;
-use weave_host_protocol::agents;
 use weave_host_protocol::credentials;
 use weave_host_protocol::devices;
 use weave_host_protocol::dispatcher;
 use weave_host_protocol::dotfiles;
 use weave_host_protocol::errors;
-use weave_host_protocol::events;
 use weave_host_protocol::files;
 use weave_host_protocol::hello;
 use weave_host_protocol::host;
 use weave_host_protocol::ingress;
-use weave_host_protocol::mcp;
 use weave_host_protocol::operations;
 use weave_host_protocol::pending;
-use weave_host_protocol::policy;
-use weave_host_protocol::queue;
-use weave_host_protocol::review;
 use weave_host_protocol::screens;
 use weave_host_protocol::sessions;
 use weave_host_protocol::terminals;
-use weave_host_protocol::threads;
-use weave_host_protocol::tools;
 use weave_host_protocol::turns;
-use weave_host_protocol::visuals;
 use weave_host_protocol::websocket;
 use weave_host_protocol::worktrees;
+use weave_rpc::JsonRpcMessage;
+use weave_rpc::JsonRpcRequest;
 
 /// `T`'s name among the definitions, defining it there if the generator inlined it.
 fn define<T: JsonSchema>(
@@ -68,7 +59,7 @@ macro_rules! requests {
         let mut table = Map::new();
         $(
             assert!(
-                <$request as JsonRpcMessage>::matches_method($method),
+                <$request as JsonRpcMessage>::METHOD == $method,
                 "{} isn't {}",
                 stringify!($request),
                 $method,
@@ -87,7 +78,7 @@ macro_rules! notifications {
         let mut table = Map::new();
         $(
             assert!(
-                <$notification as JsonRpcMessage>::matches_method($method),
+                <$notification as JsonRpcMessage>::METHOD == $method,
                 "{} isn't {}",
                 stringify!($notification),
                 $method,
@@ -109,45 +100,13 @@ fn schema() -> Value {
         "host/shutdown" => host::ShutdownRequest,
         "operations/list" => operations::ListOperationsRequest,
         "operations/request" => operations::OperationRequest,
-        "agents/list" => agents::ListAgentsRequest,
-        "agents/get" => agents::GetAgentRequest,
-        "agents/authenticate" => agents::AuthenticateAgentRequest,
-        "agents/terminalSignIn" => agents::TerminalSignInRequest,
-        "agents/logout" => agents::LogoutAgentRequest,
-        "agents/update" => agents::UpdateAgentRequest,
         "dispatcher/join" => dispatcher::JoinDispatcherRequest,
         "dispatcher/leave" => dispatcher::LeaveDispatcherRequest,
         "dispatcher/carry" => dispatcher::CarryRequest,
         "files/list" => files::ListFilesRequest,
         "files/preview" => files::PreviewFileRequest,
-        "visuals/read" => visuals::ReadVisualRequest,
-        "threads/list" => threads::ListThreadsRequest,
-        "threads/owns" => threads::OwnsThreadRequest,
-        "threads/get" => threads::GetThreadRequest,
-        "threads/watch" => threads::WatchThreadsRequest,
-        "threads/unwatch" => threads::UnwatchThreadsRequest,
-        "thread/create" => threads::CreateThreadRequest,
-        "thread/attach" => threads::AttachThreadRequest,
-        "thread/detach" => threads::DetachThreadRequest,
-        "thread/close" => threads::CloseThreadRequest,
-        "thread/delete" => threads::DeleteThreadRequest,
-        "thread/setMode" => threads::SetModeRequest,
-        "thread/setConfigOption" => threads::SetConfigOptionRequest,
-        "thread/reopen" => threads::ReopenThreadRequest,
-        "thread/rename" => threads::RenameThreadRequest,
-        "thread/setSuccessor" => threads::SetSuccessorRequest,
-        "thread/label" => threads::LabelThreadRequest,
-        "thread/run" => threads::RunRequest,
-        "turn/start" => turns::StartTurnRequest,
-        "turn/steer" => turns::SteerTurnRequest,
-        "turn/cancel" => turns::CancelTurnRequest,
-        "queue/add" => queue::AddQueuedRequest,
-        "queue/remove" => queue::RemoveQueuedRequest,
-        "queue/resume" => queue::ResumeQueueRequest,
         "service/watchPending" => pending::WatchPendingRequest,
-        "pending/answer" => pending::AnswerPendingRequest,
         "worktrees/list" => worktrees::ListWorktreesRequest,
-        "worktrees/review" => review::ReviewRequest,
         "worktrees/bases" => worktrees::ListWorktreeBasesRequest,
         "worktrees/create" => worktrees::CreateWorktreeRequest,
         "worktrees/remove" => worktrees::RemoveWorktreeRequest,
@@ -179,28 +138,13 @@ fn schema() -> Value {
         "sessions/unwatch" => sessions::UnwatchSessionsRequest,
         "sessions/end" => sessions::EndSessionRequest,
         "sessions/add" => sessions::AddToSessionRequest,
-        "thread/report" => threads::ReportThreadRequest,
-        "service/declareTools" => tools::DeclareToolsRequest,
-        "service/answerTool" => tools::AnswerToolRequest,
     };
     let notifications = notifications! { generator, inlined;
-        "thread/event" => events::ThreadEventNotification,
-        "thread/changed" => events::ThreadChangedNotification,
-        "threads/updated" => threads::ThreadUpdatedNotification,
-        "threads/removed" => threads::ThreadRemovedNotification,
-        "thread/elicitationCompleted" => events::ElicitationCompletedNotification,
-        "thread/notice" => events::AgentNoticeNotification,
         "service/pendingChanged" => pending::PendingChangedNotification,
-        "pending/added" => pending::PendingAddedNotification,
-        "pending/resolved" => pending::PendingResolvedNotification,
-        "agents/updateAvailable" => agents::UpdateAvailableNotification,
         "terminals/updated" => terminals::TerminalUpdatedNotification,
         "terminals/removed" => terminals::TerminalRemovedNotification,
         "sessions/updated" => sessions::SessionUpdatedNotification,
         "sessions/ended" => sessions::SessionEndedNotification,
-        "service/toolCall" => tools::ToolCallNotification,
-        "service/hostCall" => tools::HostCallNotification,
-        "service/toolCallCancelled" => tools::ToolCallCancelledNotification,
         "repos/cloneProgress" => worktrees::CloneRepositoryProgressNotification,
     };
     // The Dispatcher's API (`docs/specs/wve-175-dispatcher.md`): what a client asks it, on its
@@ -228,7 +172,6 @@ fn schema() -> Value {
         "schedules/run" => dispatcher::RunScheduleRequest,
         "occurrences/list" => dispatcher::ListOccurrencesRequest,
         "threads/placements" => dispatcher::ThreadPlacementsRequest,
-        "threads/createDurable" => dispatcher::CreateDurableThreadRequest,
         "threads/resolve" => dispatcher::ResolveThreadRequest,
         "projects/list" => dispatcher::ListProjectsRequest,
         "projects/get" => dispatcher::GetProjectRequest,
@@ -237,13 +180,6 @@ fn schema() -> Value {
         "projects/remove" => dispatcher::RemoveProjectRequest,
         "projects/clone" => dispatcher::CloneProjectRequest,
         "projects/cloneCancel" => dispatcher::CancelCloneProjectRequest,
-        "bots/list" => dispatcher::ListBotsRequest,
-        "bots/get" => dispatcher::GetBotRequest,
-        "bots/add" => dispatcher::AddBotRequest,
-        "bots/update" => dispatcher::UpdateBotRequest,
-        "bots/remove" => dispatcher::RemoveBotRequest,
-        "bots/send" => dispatcher::SendToBotRequest,
-        "bots/newThread" => dispatcher::NewBotThreadRequest,
         "push/register" => dispatcher::RegisterPushRequest,
         "push/configure" => dispatcher::ConfigurePushRequest,
         "connections/list" => ingress::ListConnections,
@@ -256,9 +192,6 @@ fn schema() -> Value {
         "inbox/dismiss" => dispatcher::DismissNoticeRequest,
         "inbox/watch" => dispatcher::WatchInboxRequest,
         "inbox/unwatch" => dispatcher::UnwatchInboxRequest,
-        "bots/watch" => dispatcher::WatchBotsRequest,
-        "bots/unwatch" => dispatcher::UnwatchBotsRequest,
-        "bots/markRead" => dispatcher::MarkBotReadRequest,
         "credentials/status" => dispatcher::CredentialsStatusRequest,
         "credentials/unlock" => dispatcher::UnlockCredentialsRequest,
         "credentials/lock" => dispatcher::LockCredentialsRequest,
@@ -281,14 +214,11 @@ fn schema() -> Value {
     let dispatcher_notifications = notifications! { generator, inlined;
         "devices/paired" => devices::DevicePairedNotification,
         "inbox/changed" => dispatcher::InboxChangedNotification,
-        "bots/updated" => dispatcher::BotUpdatedNotification,
-        "bots/removed" => dispatcher::BotRemovedNotification,
         "projects/cloneProgress" => dispatcher::ProjectCloneProgressNotification,
     };
     // Why `hosts/open` answered `host_unavailable`, in its data.
     define::<dispatcher::HostUnavailable>(&mut generator, &mut inlined);
     // Why an agent didn't start, in `agent_did_not_start`'s data.
-    define::<errors::AgentDidNotStart>(&mut generator, &mut inlined);
     // A terminal's stream speaks frames of its own, not JSON-RPC (`terminals::stream`).
     let stream = json!({
         "open": define::<terminals::stream::Open>(&mut generator, &mut inlined),
@@ -306,7 +236,7 @@ fn schema() -> Value {
     let mut definitions = generator.take_definitions(true);
     definitions.extend(inlined);
     // Two types with one name come out as `Name` and `Name2`, by the order they were met, and a
-    // client's types would follow that order. The Host's own types and ACP's must not share one.
+    // client's types would follow that order. Each wire type needs a distinct name.
     for name in definitions.keys() {
         let base = name.trim_end_matches(|c: char| c.is_ascii_digit());
         assert!(
@@ -342,16 +272,11 @@ fn schema() -> Value {
                 "authMessage": dispatcher::dispatcher_auth_message("{dispatcherId}", "{deviceId}", "{nonce}"),
                 "features": {
                     "projects": dispatcher::PROJECTS_FEATURE,
-                    "durablePlacement": dispatcher::DURABLE_PLACEMENT,
-                    "threadRuntimeV1": threads::RUNTIME_V1,
+                    "nativeThreads": dispatcher::NATIVE_THREADS,
+                    "nativeDirectory": dispatcher::NATIVE_DIRECTORY,
+                    "nativeTriggers": dispatcher::NATIVE_TRIGGERS,
                     "projectsClone": dispatcher::PROJECTS_CLONE_FEATURE,
-                    "bots": dispatcher::BOTS_FEATURE,
-                    "botsHome": dispatcher::BOTS_HOME_FEATURE,
-                    "botsWatch": dispatcher::BOTS_WATCH_FEATURE,
-                    "botsAvatar": dispatcher::BOTS_AVATAR_FEATURE,
-                    "botsRead": dispatcher::BOTS_READ_FEATURE,
                     "push": dispatcher::PUSH_FEATURE,
-                    "waitForPerson": policy::WAIT_FEATURE,
                     "inbox": dispatcher::INBOX_FEATURE,
                     "webhooks": ingress::FEATURE,
                     "webhookEdge": ingress::EDGE_FEATURE,
@@ -385,13 +310,10 @@ fn schema() -> Value {
             "errors": {
                 "unauthenticated": errors::UNAUTHENTICATED,
                 "incompatibleProtocol": errors::INCOMPATIBLE_PROTOCOL,
-                "unknownAgent": errors::UNKNOWN_AGENT,
                 "unknownThread": errors::UNKNOWN_THREAD,
                 "threadNotOpen": errors::THREAD_NOT_OPEN,
                 "turnRunning": errors::TURN_RUNNING,
                 "alreadyResolved": errors::ALREADY_RESOLVED,
-                "wrongAgent": errors::WRONG_AGENT,
-                "requiresTerminal": errors::REQUIRES_TERMINAL,
                 "forbidden": errors::FORBIDDEN,
                 "notTarget": errors::NOT_TARGET,
                 "remoteUnavailable": errors::REMOTE_UNAVAILABLE,
@@ -410,32 +332,20 @@ fn schema() -> Value {
                 "revisionConflict": errors::REVISION_CONFLICT,
                 "sessionBusy": errors::SESSION_BUSY,
                 "credentialsLocked": errors::CREDENTIALS_LOCKED,
-                "agentDidNotStart": errors::AGENT_DID_NOT_START,
                 "screenPermission": errors::SCREEN_PERMISSION,
                 "screensUnavailable": errors::SCREENS_UNAVAILABLE,
                 "unknownWindow": errors::UNKNOWN_WINDOW,
             },
             "features": {
-                "steer": turns::STEER_FEATURE,
-                "agentUpdates": agents::UPDATES_FEATURE,
-                "clientTools": tools::CLIENT_TOOLS_FEATURE,
                 "watchPending": pending::WATCH_PENDING_FEATURE,
-                "waitForPerson": policy::WAIT_FEATURE,
-                "watch": threads::WATCH_FEATURE,
                 "listFiles": files::LIST_FEATURE,
                 "previewFile": files::PREVIEW_FEATURE,
-                "readVisual": visuals::FEATURE,
-                "rename": threads::RENAME_FEATURE,
                 "worktrees": worktrees::FEATURE,
-                "worktreeReview": review::FEATURE,
                 "worktreeBases": worktrees::WORKTREE_BASES_FEATURE,
                 "reposInit": worktrees::REPOS_INIT_FEATURE,
                 "reposClone": worktrees::REPOS_CLONE_FEATURE,
                 "credentials": credentials::FEATURE,
                 "dotfiles": dotfiles::FEATURE,
-                "queue": queue::FEATURE,
-                "getThread": threads::GET_FEATURE,
-                "requestKeys": turns::REQUEST_KEYS_FEATURE,
                 "drain": host::DRAIN_FEATURE,
                 "terminals": terminals::FEATURE,
                 "screens": screens::FEATURE,
@@ -444,10 +354,6 @@ fn schema() -> Value {
                 "screensAppWindows": screens::APP_WINDOWS_FEATURE,
                 "screensSurfaces": screens::SURFACES_FEATURE,
                 "screensInput": screens::INPUT_FEATURE,
-                "turnIds": turns::TURN_IDS_FEATURE,
-                "threadRuntimeV1": threads::RUNTIME_V1,
-                "otherHosts": threads::OTHER_HOSTS_FEATURE,
-                "mcpServers": mcp::FEATURE,
                 "sessionsEnd": sessions::END_FEATURE,
                 "sessionsAdd": sessions::ADD_FEATURE,
                 "carry": dispatcher::CARRY_FEATURE,
@@ -458,26 +364,8 @@ fn schema() -> Value {
                 "maxPreviewBytes": files::MAX_PREVIEW_BYTES,
                 "previewChunkBytes": files::PREVIEW_CHUNK_BYTES,
             },
-            "threads": {"maxTitle": threads::MAX_TITLE},
             "sessions": {"maxLayout": sessions::MAX_LAYOUT, "layoutVersion": sessions::layout::VERSION},
             "requestKeys": {"maxKey": turns::MAX_KEY},
-            "clientTools": {"clipboardWrite": tools::CLIPBOARD_WRITE},
-            "hostTools": {
-                "renameThread": tools::RENAME_THREAD,
-                "listThreads": tools::LIST_THREADS,
-                "readThread": tools::READ_THREAD,
-                "startThread": tools::START_THREAD,
-                "promptThread": tools::PROMPT_THREAD,
-                "steerThread": tools::STEER_THREAD,
-                "cancelThreadTurn": tools::CANCEL_THREAD_TURN,
-                "listAgents": tools::LIST_AGENTS,
-                "listHosts": tools::LIST_HOSTS,
-                "listTerminals": tools::LIST_TERMINALS,
-                "readTerminal": tools::READ_TERMINAL,
-                "writeTerminal": tools::WRITE_TERMINAL,
-                "nvimOpen": tools::NVIM_OPEN,
-                "nvimState": tools::NVIM_STATE,
-            },
         },
         "$defs": definitions,
     })

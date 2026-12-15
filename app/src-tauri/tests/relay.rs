@@ -253,10 +253,9 @@ fn request(id: u64, method: &str, params: Value) -> String {
 
 fn hello(auth: &str) -> Value {
     json!({
-        "protocol": {"min": 3, "max": 3},
+        "protocol": weave_host_protocol::VersionRange::supported(),
         "client": {"name": "weave-app-test", "version": "0"},
         "auth": {"method": auth},
-        "capabilities": {},
     })
 }
 

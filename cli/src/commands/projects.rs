@@ -374,7 +374,6 @@ async fn clone(args: CloneArgs) -> anyhow::Result<()> {
             let (connection, _events) = HostConnection::connect(
                 host::open(&host::paths()?).await?,
                 host::client_info(CLIENT),
-                host::capabilities(CLIENT),
             )
             .await
             .map_err(anyhow::Error::from)?;
@@ -503,13 +502,11 @@ async fn add(args: AddArgs) -> anyhow::Result<()> {
         None => Target::Shared(host::paths()?),
     };
     let (connection, _events) = match &target {
-        Target::Shared(paths) => HostConnection::connect(
-            host::open(paths).await?,
-            host::client_info(CLIENT),
-            host::capabilities(CLIENT),
-        )
-        .await
-        .map_err(anyhow::Error::from)?,
+        Target::Shared(paths) => {
+            HostConnection::connect(host::open(paths).await?, host::client_info(CLIENT))
+                .await
+                .map_err(anyhow::Error::from)?
+        }
         Target::Carried(carry) => carry.connect(CLIENT).await?,
         Target::InProcess => bail!("a Host inside this process has no directories to register"),
     };

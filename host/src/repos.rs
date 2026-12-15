@@ -20,7 +20,6 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
 
-use agent_client_protocol::Error;
 use tokio::io::AsyncReadExt as _;
 use tokio_util::sync::CancellationToken;
 use weave_host_protocol::errors;
@@ -32,6 +31,7 @@ use weave_host_protocol::worktrees::FilesMade;
 use weave_host_protocol::worktrees::InitRepositoryRequest;
 use weave_host_protocol::worktrees::InitRepositoryResponse;
 use weave_host_protocol::worktrees::RepositoryFile;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::git;

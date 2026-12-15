@@ -17,7 +17,6 @@ use weave_host_client::HostEvent;
 use weave_host_client::carry;
 use weave_host_client::carry::CarryError;
 use weave_host_client::carry::Via;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::DRAIN_FEATURE;
 use weave_host_protocol::host::DrainRequest;
@@ -113,18 +112,7 @@ impl Carry {
         &self,
         client: &str,
     ) -> Result<(HostConnection, UnboundedReceiver<HostEvent>), CarryError> {
-        let reached = carry::reach(
-            &self.via,
-            client_info(client),
-            ClientCapabilities {
-                // Sign-in runs on the Host's computer.
-                terminal_sign_in: false,
-                ..capabilities(client)
-            },
-            &self.host,
-            CARRY_WAIT,
-        )
-        .await?;
+        let reached = carry::reach(&self.via, client_info(client), &self.host, CARRY_WAIT).await?;
         let _ = self.name.set(reached.host.name);
         Ok((reached.connection, reached.events))
     }
@@ -179,14 +167,6 @@ pub(crate) fn client_info(name: &str) -> ClientInfo {
     ClientInfo {
         name: name.to_owned(),
         version: env!("CARGO_PKG_VERSION").to_owned(),
-    }
-}
-
-/// This client runs on the Host's computer, so it can run sign-in commands in its terminal.
-pub(crate) fn capabilities(_client: &str) -> ClientCapabilities {
-    ClientCapabilities {
-        terminal_sign_in: true,
-        client_tools: Vec::new(),
     }
 }
 
@@ -282,12 +262,7 @@ pub(crate) async fn control_with_events(
                 .context(format!("connecting to {}", paths.socket.display())));
         }
     };
-    let connected = HostConnection::connect(
-        transport,
-        client_info("weave-cli"),
-        capabilities("weave-cli"),
-    )
-    .await?;
+    let connected = HostConnection::connect(transport, client_info("weave-cli")).await?;
     Ok(Some(connected))
 }
 

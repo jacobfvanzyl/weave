@@ -1,5 +1,9 @@
 # WVE-175: The Dispatcher
 
+> For current connection and version rules see [Host v4](wve-310-machine-rpc.md).
+> The original `bots/*` methods have been retired. A Bot now names a
+> [native Thread](wve-309-thread-v2.md).
+
 Status: implemented 2026-11-03, with `install` and `status` checked live as a launchd service on
 macOS and a systemd user service on Debian 13, each restarting a Dispatcher that was killed.
 Schedules (WVE-145) since 2026-11-04, calls from Hosts' agents to the person's other Hosts

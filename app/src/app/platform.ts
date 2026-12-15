@@ -6,18 +6,16 @@
 // it reaches the Dispatcher and the Hosts (the Mac's own Host among them), how it draws
 // terminals, and where its command keys come from. Nothing outside this file and `src/mac` asks
 // which shell it is.
-import { clipboardWrite } from '@/host/client-tools';
 import { websocketConnector } from '@/host/connection';
 import { type DeviceKey, webCryptoDeviceKey } from '@/host/device-key';
 import type { HostStoreOptions } from '@/host/host-store';
-import { HOST_PROTOCOL } from '@/host/protocol';
 import { pageStorage } from '@/host/storage';
 import { macNotify } from '@/mac/notify';
 import { localNotes, type Notes } from '@/app/notes';
 import { iosWindowActive, MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, saveCopy, tauriCore } from '@/mac/routes';
 
 /** What the store needs of the device: its pairing, its key, its routes and its client tools. */
-export type DeviceStore = Pick<HostStoreOptions, 'storage' | 'keyFor' | 'newKey' | 'socket' | 'routes' | 'clientTools' | 'deviceName'>;
+export type DeviceStore = Pick<HostStoreOptions, 'storage' | 'keyFor' | 'newKey' | 'socket' | 'routes' | 'deviceName'>;
 
 /** What the optional menu bar item needs. A count is enough, even on a shared screen. */
 export type QuickMenuStatus = { waiting: number; paired: boolean; canStart: boolean; canWorktree: boolean };
@@ -52,7 +50,7 @@ export type Platform = {
    */
   titleBar: 'overlay' | 'none';
   /**
-   * Puts text on the device's clipboard without the person's tap or key, as an agent's call or
+   * Puts text on the device's clipboard without the person's tap or key, as
    * a terminal's program (OSC 52) needs: the native clipboard, or on the Mac its core's.
    */
   writeClipboard(text: string): Promise<void>;
@@ -70,7 +68,6 @@ export type Platform = {
   store(): DeviceStore;
 };
 
-const clipboard = (write: (text: string) => Promise<void>) => ({ [HOST_PROTOCOL.clientTools.clipboardWrite]: clipboardWrite(write) });
 
 // The web view lets a page write only while the person is clicking or typing in it, so the core writes.
 const macClipboard = (text: string) => tauriCore.invoke<void>('clipboard_write', { text });
@@ -84,7 +81,6 @@ const coreStore = (deviceName: string): DeviceStore => ({
   keyFor: () => macKey,
   newKey: async () => ({ keyId: MAC_KEY, key: macKey }),
   routes: macRoutes(),
-  clientTools: clipboard(macClipboard),
   deviceName,
 });
 
@@ -150,7 +146,6 @@ const web: Platform = {
       return { keyId, key };
     },
     socket: (url, subprotocol) => websocketConnector(url, subprotocol),
-    clientTools: clipboard(pageClipboard),
     deviceName: 'Browser',
   }),
 };

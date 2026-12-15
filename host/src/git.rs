@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::environment::LiveEnvironment;
-use agent_client_protocol::Error;
 use weave_host_protocol::errors;
 use weave_host_protocol::worktrees::CreateWorktreeRequest;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
@@ -23,6 +22,7 @@ use weave_host_protocol::worktrees::Divergence;
 use weave_host_protocol::worktrees::GitLocation;
 use weave_host_protocol::worktrees::Upstream;
 use weave_host_protocol::worktrees::Worktree;
+use weave_rpc::Error;
 
 use crate::remotes::Remotes;
 use crate::remotes::SshHosts;

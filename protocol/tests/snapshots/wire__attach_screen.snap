@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "json!({\n    \"request\":\n    message(&AttachScreenRequest { window: 4127, pid: Some(81_734) }),\n    \"desktop\": message(&AttachScreenRequest { window: 0, pid: None }),\n    \"response\":\n    round_trip(&AttachScreenResponse\n    { ticket: \"k2Vx\".to_owned(), expires_at: 1_760_180_030_000, }),\n})"
+expression: "json!({\n    \"request\":\n    message(&AttachScreenRequest\n    { window: 4127, pid: Some(81_734), binding: None }), \"desktop\":\n    message(&AttachScreenRequest { window: 0, pid: None, binding: None }),\n    \"response\":\n    round_trip(&AttachScreenResponse\n    { ticket: \"k2Vx\".to_owned(), expires_at: 1_760_180_030_000, }),\n})"
 ---
 {
   "request": {

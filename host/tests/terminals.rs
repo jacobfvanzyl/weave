@@ -24,7 +24,6 @@ use weave_host::terminals::Owner;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
 use weave_host_protocol::errors;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::terminals::CloseTerminalRequest;
 use weave_host_protocol::terminals::FEATURE;
@@ -87,7 +86,6 @@ async fn client(daemon: &Daemon) -> Client {
             name: "test".to_owned(),
             version: "0".to_owned(),
         },
-        ClientCapabilities::default(),
     )
     .await
     .expect("connect");

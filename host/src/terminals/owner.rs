@@ -9,12 +9,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use weave_host_protocol::terminals::TerminalSize;
 use weave_host_protocol::threads::ThreadId;
+use weave_rpc::Error;
 
 /// How many messages wait in a connection's channel before its owner is held back: with
 /// restores and output in chunks of up to 64 KiB, a few MiB.

@@ -1,7 +1,0 @@
----
-source: protocol/tests/wire.rs
-expression: "round_trip(&weave_host_protocol::visuals::ReadVisualResponse\n{ html: \"<b>18 min</b>\".to_owned(), })"
----
-{
-  "html": "<b>18 min</b>"
-}

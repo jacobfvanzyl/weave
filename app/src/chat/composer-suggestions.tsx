@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Cancel01Icon, File01Icon, Folder01Icon } from '@hugeicons/core-free-icons';
-import type { AvailableCommand } from '@/host/protocol';
+import type { AvailableCommand } from '@/chat/transcript-types';
 import { Button } from '@/components/ui/button';
 import { insertPath, pathToken, usePathOptions, type ComposerFiles, type PathOption } from './composer-paths';
 

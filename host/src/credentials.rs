@@ -20,13 +20,13 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use chacha20poly1305::KeyInit as _;
 use chacha20poly1305::XChaCha20Poly1305;
 use chacha20poly1305::aead::Aead as _;
 use weave_host_protocol::Timestamp;
 use weave_host_protocol::credentials::CredentialUse;
 use weave_host_protocol::credentials::HeldCredential;
+use weave_rpc::Error;
 
 use crate::storage::lock;
 use crate::storage::private_file;

@@ -2,7 +2,6 @@
 // past the default limit of 128 in a release build on Linux (E0275), as weave-host's own do.
 #![recursion_limit = "256"]
 
-use std::io::IsTerminal;
 mod args;
 mod ask;
 mod background;
@@ -24,9 +23,8 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use clap::Subcommand;
+use std::io::IsTerminal;
 use tracing_subscriber::EnvFilter;
-use tracing_subscriber::filter::filter_fn;
-use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::commands::daemon;
@@ -231,55 +229,17 @@ fn log_to_stderr(default: &str) {
         // Colors only for a terminal: a background daemon's stderr is its log file.
         .with_ansi(std::io::stderr().is_terminal())
         .finish()
-        .with(filter_fn(keep_diagnostic))
         .init();
 }
 
-// ACP 5.2 formats a nested handler chain by quoting each previous description
-// again. On the Dispatcher's chain, even the warning for invalid RPC parameters
-// can exhaust memory before the client gets its error. Filter these events by
-// metadata, before their arguments are evaluated. Keep other SDK diagnostics.
-fn keep_diagnostic(metadata: &tracing::Metadata<'_>) -> bool {
-    metadata.target() != "agent_client_protocol::jsonrpc::incoming_actor"
-        || metadata.fields().field("handler").is_none()
-}
-
 fn env_filter(default: &str) -> EnvFilter {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default));
-    // At TRACE the SDK logs every line on the wire, with only environment and header values
-    // taken out. A passphrase or a credential's value is on the Dispatcher's (ADR 0036), so
-    // those lines are never logged, whatever `RUST_LOG` asks for.
-    match WIRE_LINES_BELOW_TRACE.parse() {
-        Ok(directive) => filter.add_directive(directive),
-        Err(_) => filter,
-    }
+    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default))
 }
-
-/// The filter directive that keeps the SDK's log of raw wire lines off.
-const WIRE_LINES_BELOW_TRACE: &str = "agent_client_protocol::jsonrpc::transport_actor=debug";
 
 #[cfg(test)]
 mod tests {
 
     use super::*;
-
-    #[test]
-    fn an_invalid_request_does_not_format_the_sdk_handler_chain() {
-        let subscriber = tracing_subscriber::registry().with(filter_fn(keep_diagnostic));
-        let evaluated = std::cell::Cell::new(false);
-        let describe = || {
-            evaluated.set(true);
-            "chain"
-        };
-        tracing::subscriber::with_default(subscriber, || {
-            tracing::warn!(target: "agent_client_protocol::jsonrpc::incoming_actor",
-                handler = ?describe(), "Handler errored");
-            assert!(!evaluated.get());
-            tracing::warn!(target: "agent_client_protocol::jsonrpc::incoming_actor",
-                method = ?describe(), "Other diagnostic");
-            assert!(evaluated.get());
-        });
-    }
 
     #[test]
     fn the_command_line_is_well_formed() {

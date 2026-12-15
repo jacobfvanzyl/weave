@@ -182,7 +182,7 @@ export function dispatcherFailed(error: unknown): ConnectError {
   }
 }
 
-/** A notification the Dispatcher sent, such as `bots/updated`. */
+/** A notification the Dispatcher sent, such as `inbox/changed`. */
 export type DispatcherNotification = {
   [M in DispatcherNotificationMethod]: { method: M; params: DispatcherNotifications[M] };
 }[DispatcherNotificationMethod];
@@ -205,7 +205,7 @@ export type DispatcherConnectOptions = {
   credentials: DispatcherCredentials;
   /** The connection ended, with the WebSocket's close code when there was one. */
   onClosed?(close: { code?: number; reason?: string }): void;
-  /** What the Dispatcher tells the connection, as after `bots/watch`, in the order it's sent. */
+  /** What the Dispatcher tells the connection, as after `inbox/watch`, in the order it's sent. */
   onNotification?(notification: DispatcherNotification): void;
   /** Gives up on connecting: the transport closes, and `connect` rejects with the signal's reason. */
   signal?: AbortSignal;

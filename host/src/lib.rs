@@ -34,12 +34,9 @@ use std::time::Instant;
 
 use crate::environment::Environment;
 use crate::environment::LiveEnvironment;
-use agent_client_protocol::Channel;
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::Error;
+
 use tokio::net::UnixListener;
 use tokio::sync::watch;
-use weave_host_protocol::Host;
 use weave_host_protocol::PROTOCOL_VERSION;
 use weave_host_protocol::errors;
 use weave_host_protocol::host::EnvironmentRetry;
@@ -51,6 +48,7 @@ use weave_host_protocol::worktrees::GitLocation;
 pub use weave_remote::access::Serve;
 pub use weave_remote::tailscale;
 pub use weave_remote::websocket::RemoteConfig;
+use weave_rpc::Error;
 
 pub use crate::dispatcher::DispatcherSettings;
 pub use crate::dispatcher::JoinedKey;
@@ -414,15 +412,12 @@ impl Daemon {
         }
     }
 
-    pub async fn serve_client(
-        &self,
-        transport: impl ConnectTo<Host> + 'static,
-    ) -> Result<(), Error> {
+    pub async fn serve_client(&self, transport: weave_rpc::Transport) -> Result<(), Error> {
         client::serve(Arc::clone(&self.shared), transport, false).await
     }
 
-    pub fn connect_in_process(&self) -> Channel {
-        let (client, host) = Channel::duplex();
+    pub fn connect_in_process(&self) -> weave_rpc::Transport {
+        let (client, host) = weave_rpc::Transport::pair();
         let this = self.clone();
         tokio::spawn(async move {
             if let Err(error) = this.serve_client(host).await {
@@ -432,8 +427,8 @@ impl Daemon {
         client
     }
 
-    pub fn connect_beside(&self) -> Channel {
-        let (client, host) = Channel::duplex();
+    pub fn connect_beside(&self) -> weave_rpc::Transport {
+        let (client, host) = weave_rpc::Transport::pair();
         let shared = Arc::clone(&self.shared);
         tokio::spawn(async move {
             if let Err(error) = client::serve_beside(shared, host).await {

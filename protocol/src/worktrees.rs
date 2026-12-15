@@ -16,9 +16,6 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcNotification;
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -64,16 +61,15 @@ pub struct GitLocation {
 }
 
 /// `worktrees/list`: a repository's worktrees and the threads in each.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "worktrees/list", response = ListWorktreesResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListWorktreesRequest {
     /// Any directory in the repository.
     pub repo: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ListWorktreesResponse {
@@ -141,9 +137,8 @@ pub struct Upstream {
 }
 
 /// `worktrees/bases`: local and remote-tracking branches, without contacting a remote.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "worktrees/bases", response = ListWorktreeBasesResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListWorktreeBasesRequest {
     /// Any directory in the repository.
@@ -156,7 +151,7 @@ pub struct ListWorktreeBasesRequest {
     pub cursor: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ListWorktreeBasesResponse {
@@ -198,9 +193,8 @@ pub struct RemoteBranch {
 /// `weave.feature-auth`). A branch that doesn't exist is made from `base`. One that exists is
 /// checked out, a branch only a remote has included, unless another worktree has it checked
 /// out. The client then starts a thread there with `thread/create`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "worktrees/create", response = CreateWorktreeResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateWorktreeRequest {
     /// Any directory in the repository.
@@ -220,7 +214,7 @@ pub struct CreateWorktreeRequest {
     pub require_local: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CreateWorktreeResponse {
@@ -237,9 +231,8 @@ pub struct CreateWorktreeResponse {
 /// (`uncommitted_changes`) unless `force`. Otherwise the threads open in it close first. Their
 /// journals stay, so they can still be deleted. Its branch is deleted when git counts it merged,
 /// and regardless with `deleteBranch`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "worktrees/remove", response = RemoveWorktreeResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveWorktreeRequest {
     pub path: PathBuf,
@@ -251,7 +244,7 @@ pub struct RemoveWorktreeRequest {
     pub delete_branch: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveWorktreeResponse {
@@ -269,15 +262,14 @@ pub struct RemoveWorktreeResponse {
 /// `weave worktrees pre-remove` asks when worktrunk does. Refused, as `worktrees/remove` is,
 /// while a thread in it runs a turn or waits on a request; otherwise the threads open in it
 /// close.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "worktrees/release", response = ReleaseWorktreeResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseWorktreeRequest {
     pub path: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ReleaseWorktreeResponse {
@@ -295,9 +287,8 @@ pub struct ReleaseWorktreeResponse {
 /// committed with `message`, as the user git's configuration names; without a `user.name` and
 /// `user.email` there, they're left written but uncommitted, and the answer says so. Nothing
 /// else in the directory is touched or committed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "repos/init", response = InitRepositoryResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct InitRepositoryRequest {
     /// Absolute on the Host's computer, or under its user's home as `~/…`.
@@ -319,7 +310,7 @@ pub struct RepositoryFile {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct InitRepositoryResponse {
@@ -372,9 +363,8 @@ impl fmt::Debug for CloneCredential {
 /// knows nothing of Projects or Bots. Runs `git clone --progress` without terminal or SSH prompts,
 /// cleans up any directory it created if the clone fails or is cancelled, and reports progress via
 /// [`CloneRepositoryProgressNotification`] when `cloneId` is given.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "repos/clone", response = CloneRepositoryResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct CloneRepositoryRequest {
     /// Client-chosen id used on [`CloneRepositoryProgressNotification`] and
@@ -392,7 +382,7 @@ pub struct CloneRepositoryRequest {
     pub credential: Option<CloneCredential>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct CloneRepositoryResponse {
@@ -407,18 +397,16 @@ pub struct CloneRepositoryResponse {
 }
 
 /// `repos/cloneCancel`: cancel an in-flight [`CloneRepositoryRequest`] on this Host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "repos/cloneCancel", response = Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelCloneRepositoryRequest {
     pub clone_id: String,
 }
 
 /// `repos/cloneProgress`: progress update while a [`CloneRepositoryRequest`] is running.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "repos/cloneProgress")]
 #[serde(rename_all = "camelCase")]
 pub struct CloneRepositoryProgressNotification {
     pub clone_id: String,
@@ -431,3 +419,37 @@ pub struct CloneRepositoryProgressNotification {
     /// Human-readable progress line from git.
     pub message: String,
 }
+
+weave_rpc::request!(
+    ListWorktreesRequest,
+    "worktrees/list",
+    ListWorktreesResponse
+);
+weave_rpc::request!(
+    ListWorktreeBasesRequest,
+    "worktrees/bases",
+    ListWorktreeBasesResponse
+);
+weave_rpc::request!(
+    CreateWorktreeRequest,
+    "worktrees/create",
+    CreateWorktreeResponse
+);
+weave_rpc::request!(
+    RemoveWorktreeRequest,
+    "worktrees/remove",
+    RemoveWorktreeResponse
+);
+weave_rpc::request!(
+    ReleaseWorktreeRequest,
+    "worktrees/release",
+    ReleaseWorktreeResponse
+);
+weave_rpc::request!(InitRepositoryRequest, "repos/init", InitRepositoryResponse);
+weave_rpc::request!(
+    CloneRepositoryRequest,
+    "repos/clone",
+    CloneRepositoryResponse
+);
+weave_rpc::request!(CancelCloneRepositoryRequest, "repos/cloneCancel", Empty);
+weave_rpc::notification!(CloneRepositoryProgressNotification, "repos/cloneProgress");

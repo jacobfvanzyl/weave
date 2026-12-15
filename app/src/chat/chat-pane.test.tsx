@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ElicitationSchema } from '@/host/protocol';
+import type { ElicitationSchema } from '@/chat/transcript-types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAcpShowcaseTranscript } from './acp-showcase';
 import { createTranscript, formElicitation, reduceAcpEvent, type AcpTranscriptEvent } from './acp-transcript';

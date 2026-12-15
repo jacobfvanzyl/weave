@@ -1,27 +1,5 @@
-import type {
-  AvailableCommand,
-  CompleteElicitationNotification,
-  ContentBlock,
-  CreateElicitationRequest,
-  CreateElicitationResponse,
-  ElicitationFormMode,
-  ElicitationUrlMode,
-  PermissionOption,
-  PlanEntry as AcpPlanEntry,
-  RequestPermissionRequest,
-  SessionConfigOption,
-  SessionMode,
-  SessionModeState,
-  SessionUpdate,
-  StopReason,
-  SubagentUpdate,
-  TerminalExitStatus,
-  ToolCallContent,
-  ToolCallLocation,
-  ToolCallStatus,
-  ToolKind,
-  Visual,
-} from '@/host/protocol';
+import type { AvailableCommand, CompleteElicitationNotification, ContentBlock, CreateElicitationRequest, CreateElicitationResponse, ElicitationFormMode, ElicitationUrlMode, PermissionOption, PlanEntry as AcpPlanEntry, RequestPermissionRequest, SessionConfigOption, SessionMode, SessionModeState, SessionUpdate, StopReason, SubagentUpdate, TerminalExitStatus, ToolCallContent, ToolCallLocation, ToolCallStatus, Visual } from '@/chat/transcript-types';
+import type { ToolKind } from '@/host/protocol';
 
 export type TranscriptMessageChunk = {
   kind: 'message' | 'thought';

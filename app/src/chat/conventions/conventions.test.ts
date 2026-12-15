@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { ElicitationSchema } from '@/host/protocol';
+import type { ElicitationSchema } from '@/chat/transcript-types';
 import type { TranscriptMessage, TranscriptToolCall } from '../acp-transcript';
 import {
   extractToolInput,

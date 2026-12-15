@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "json!({\n    \"request\": message(&ListScreensRequest {}), \"response\":\n    round_trip(&ScreensResponse\n    {\n        windows:\n        vec![window(), weave_host_protocol::screens::Window\n        {\n            id: 88, title: String::new(), app: \"Finder\".to_owned(), bundle_id:\n            None, pid: 612, width: 920, height: 436, scale: 1.0, on_screen:\n            false,\n        },],\n    }),\n})"
+expression: "json!({\n    \"request\": message(&ListScreensRequest {}), \"response\":\n    round_trip(&ScreensResponse\n    {\n        windows:\n        vec![window(), weave_host_protocol::screens::Window\n        {\n            id: 88, title: String::new(), app: \"Finder\".to_owned(), bundle_id:\n            None, pid: 612, binding: None, keep_blocked_by: None, width: 920,\n            height: 436, scale: 1.0, on_screen: false,\n        },],\n    }),\n})"
 ---
 {
   "request": {

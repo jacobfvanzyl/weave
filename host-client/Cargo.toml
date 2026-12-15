@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 weave-host-protocol = { workspace = true }
-agent-client-protocol = { workspace = true }
+weave-rpc = { workspace = true }
 base64 = { workspace = true }
 futures = { workspace = true }
 getrandom = { workspace = true }
@@ -24,7 +24,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 tokio-tungstenite = { workspace = true, features = ["connect", "rustls-tls-native-roots"] }
-tokio-util = { workspace = true }
 tracing = { workspace = true }
 
 # The Secure Enclave, on the Mac and on the iPad and iPhone, whose app's core is this crate

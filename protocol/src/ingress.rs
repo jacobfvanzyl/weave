@@ -1,8 +1,6 @@
 //! Person-owned webhook sources and routing. No secret or event body in diagnostics.
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -65,9 +63,8 @@ pub struct Rule {
 }
 
 /// Only accepted over the Dispatcher's local socket. Secret fields are write-only.
-#[derive(Clone, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method="connections/configure",response=Report)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ConfigureConnection {
     EnrollEdge {
@@ -119,9 +116,8 @@ impl std::fmt::Debug for ConfigureConnection {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method="rules/change",response=Report)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum ChangeRule {
     Pause {
@@ -143,9 +139,8 @@ pub enum ChangeRule {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method="connections/list",response=Report)]
 pub struct ListConnections {}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -225,7 +220,7 @@ pub struct EdgeStatus {
     pub stats: EdgeStats,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct Report {
@@ -237,3 +232,7 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
 }
+
+weave_rpc::request!(ConfigureConnection, "connections/configure", Report);
+weave_rpc::request!(ChangeRule, "rules/change", Report);
+weave_rpc::request!(ListConnections, "connections/list", Report);

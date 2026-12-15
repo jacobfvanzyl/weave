@@ -1,6 +1,6 @@
 // Generates the Host protocol's TypeScript types, `src/host/protocol.ts`, from the JSON Schema a
 // Rust test in `protocol/` keeps (`tests/schema.rs`): the Host protocol's messages, the
-// ACP types they carry, which method takes and gives which, and the protocol's constants; and the
+// data types they carry, which method takes and gives which, and the protocol's constants; and the
 // Dispatcher's API beside it, which the app pairs with and reaches every Host through.
 //
 //   bun scripts/protocol-types.ts           write src/host/protocol.ts
@@ -86,7 +86,7 @@ export async function generate(schema: JSONSchema & MethodTable): Promise<string
     format: true,
   });
   return `${types}
-/** Versions, the WebSocket's subprotocol and close codes, error codes, features and client tools. */
+/** Versions, the WebSocket's subprotocol and close codes, error codes, and features. */
 export const HOST_PROTOCOL = ${JSON.stringify(schema['x-weave-constants'], null, 2)} as const;
 
 /** What each request a client sends takes, and what the Host answers. */

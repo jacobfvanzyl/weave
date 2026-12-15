@@ -4,7 +4,8 @@ import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsT
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { promptBlocks } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
-import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
+import type { McpServerStatus } from '@/chat/transcript-types';
+import type { ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
 import { demoDecoder, demoFrame, demoWindowAt } from '@/screen/demo-frame';
 import { ScreenError } from '@/screen/screens';
 import { appBlock, desktopBlock, screenBlock, screenOf, terminalBlock, threadBlock } from '@/session/blocks';

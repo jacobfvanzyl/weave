@@ -12,15 +12,15 @@ name = "weave_host_protocol"
 workspace = true
 
 [features]
-# JSON Schema for every type on the wire, the ACP payloads included, for clients in other
+# JSON Schema for every type on the wire for clients in other
 # languages. `tests/schema.rs` keeps it.
-schema = ["dep:schemars", "agent-client-protocol/schemars"]
+schema = ["dep:schemars"]
 
 [dependencies]
-agent-client-protocol = { workspace = true }
+weave-rpc = { workspace = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
+serde_json = { workspace = true, features = ["preserve_order"] }
 
 [dev-dependencies]
 # The tests check the schema, so they build with it.

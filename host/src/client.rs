@@ -6,13 +6,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 
-use agent_client_protocol::Builder;
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
-use agent_client_protocol::Handled;
-use agent_client_protocol::Responder;
-use agent_client_protocol::UntypedMessage;
+use weave_rpc::Builder;
+
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
+
+use weave_rpc::Responder;
+
 use weave_host_protocol::Empty;
 use weave_host_protocol::Host;
 use weave_host_protocol::HostClient;
@@ -35,7 +35,6 @@ use weave_host_protocol::errors;
 use weave_host_protocol::files::LIST_FEATURE as LIST_FILES_FEATURE;
 use weave_host_protocol::files::ListFilesRequest;
 use weave_host_protocol::files::ListFilesResponse;
-use weave_host_protocol::hello::AcpInfo;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ChallengeRequest;
 use weave_host_protocol::hello::ChallengeResponse;
@@ -163,7 +162,7 @@ struct Connection {
 }
 pub(crate) async fn serve(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
     socket: bool,
 ) -> Result<(), Error> {
     serve_as(shared, transport, Peer::Local { socket }, true).await
@@ -173,7 +172,7 @@ pub(crate) async fn serve(
 /// follower of threads for Rex does: it doesn't keep an idle Host running.
 pub(crate) async fn serve_beside(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
 ) -> Result<(), Error> {
     serve_as(shared, transport, Peer::Local { socket: false }, false).await
 }
@@ -182,7 +181,7 @@ pub(crate) async fn serve_beside(
 /// ([`crate::dispatcher`]): it proves its key at hello.
 pub(crate) async fn serve_joined(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
     link: Arc<Link>,
 ) -> Result<(), Error> {
     serve_as(shared, transport, Peer::Joined(link), true).await
@@ -193,7 +192,7 @@ pub(crate) async fn serve_joined(
 /// takes the Dispatcher's word that it is `device`.
 pub(crate) async fn serve_carried(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
     link: Arc<Link>,
     device: DeviceInfo,
 ) -> Result<(), Error> {
@@ -203,7 +202,7 @@ pub(crate) async fn serve_carried(
 /// `counted`: the client keeps an idle Host running while it's connected.
 async fn serve_as(
     shared: Arc<Shared>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
     peer: Peer,
     counted: bool,
 ) -> Result<(), Error> {
@@ -236,9 +235,7 @@ async fn serve_as(
 macro_rules! answer {
     ($connection:expr, $method:ident) => {{
         let connection = Arc::clone(&$connection);
-        async move |request,
-                    responder: agent_client_protocol::Responder<_>,
-                    cx: ConnectionTo<HostClient>| {
+        move |request, responder: weave_rpc::Responder<_>, cx: ConnectionTo<HostClient>| {
             let connection = Arc::clone(&connection);
             cx.spawn(
                 async move { responder.respond_with_result(connection.$method(request).await) },
@@ -249,7 +246,7 @@ macro_rules! answer {
 
 async fn handlers(
     connection: &Arc<Connection>,
-    transport: impl ConnectTo<Host> + 'static,
+    transport: weave_rpc::Transport,
 ) -> Result<(), Error> {
     let on_hello = Arc::clone(connection);
     let on_challenge = Arc::clone(connection);
@@ -259,145 +256,56 @@ async fn handlers(
     let on_keep = Arc::clone(connection);
     let on_any = Arc::clone(connection);
     Builder::new(Host)
-        .name("weave-host")
-        // A service asks only what starting and following threads needs (ADR 0027), refused
-        // here before any handler sees the rest.
+        .guard(move |method| on_any.refusal(method))
+        .on_receive_request(move |request: HelloRequest, responder, _cx| {
+            responder.respond_with_result(on_hello.hello(request))
+        })
+        .on_receive_request(move |_request: ChallengeRequest, responder, _cx| {
+            responder.respond_with_result(on_challenge.challenge())
+        })
+        .on_receive_request(answer!(connection, status))
+        .on_receive_request(move |_request: ShutdownRequest, responder, _cx| {
+            if let Err(error) = on_shutdown.local_hello() {
+                return responder.respond_with_error(error);
+            }
+            responder.respond(Empty {})?;
+            let _ = on_shutdown.shared.stop.send(true);
+            Ok(())
+        })
+        .on_receive_request(answer!(connection, drain))
+        .on_receive_request(answer!(connection, join_dispatcher))
+        .on_receive_request(answer!(connection, leave_dispatcher))
+        .on_receive_request(answer!(connection, carry))
+        .on_receive_request(answer!(connection, list_operations))
+        .on_receive_request(answer!(connection, operation))
+        .on_receive_request(answer!(connection, list_files))
+        .on_receive_request(answer!(connection, list_worktrees))
+        .on_receive_request(answer!(connection, list_worktree_bases))
+        .on_receive_request(answer!(connection, create_worktree))
+        .on_receive_request(answer!(connection, remove_worktree))
+        .on_receive_request(answer!(connection, release_worktree))
+        .on_receive_request(answer!(connection, init_repository))
+        .on_receive_request({
+            let connection = Arc::clone(connection);
+            move |request: CloneRepositoryRequest,
+                  responder: Responder<CloneRepositoryResponse>,
+                  cx: ConnectionTo<HostClient>| {
+                let connection = Arc::clone(&connection);
+                let client = cx.clone();
+                cx.spawn(async move {
+                    let answer = connection.clone_repository(request, client).await;
+                    responder.respond_with_result(answer)
+                })
+            }
+        })
+        .on_receive_request(answer!(connection, cancel_clone_repository))
+        .on_receive_request(answer!(connection, sync_credentials))
+        .on_receive_request(answer!(connection, plan_dotfiles))
+        .on_receive_request(answer!(connection, put_dotfiles_blobs))
+        .on_receive_request(answer!(connection, apply_dotfiles))
+        .on_receive_request(answer!(connection, list_terminals))
         .on_receive_request(
-            async move |request: UntypedMessage, responder: Responder<serde_json::Value>, _cx| {
-                match on_any.refusal(&request) {
-                    Some(error) => {
-                        responder.respond_with_error(error)?;
-                        Ok(Handled::Yes)
-                    }
-                    None => Ok(Handled::No {
-                        message: (request, responder),
-                        retry: false,
-                    }),
-                }
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: HelloRequest, responder, _cx| {
-                responder.respond_with_result(on_hello.hello(request))
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |_request: ChallengeRequest, responder, _cx| {
-                responder.respond_with_result(on_challenge.challenge())
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, status),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |_request: ShutdownRequest, responder, _cx| {
-                if let Err(error) = on_shutdown.local_hello() {
-                    return responder.respond_with_error(error);
-                }
-                responder.respond(Empty {})?;
-                let _ = on_shutdown.shared.stop.send(true);
-                Ok(())
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, drain),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, join_dispatcher),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, leave_dispatcher),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, carry),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_operations),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, operation),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_files),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_worktrees),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_worktree_bases),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, create_worktree),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, remove_worktree),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, release_worktree),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, init_repository),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            {
-                let connection = Arc::clone(connection);
-                async move |request: CloneRepositoryRequest,
-                            responder: Responder<CloneRepositoryResponse>,
-                            cx: ConnectionTo<HostClient>| {
-                    let connection = Arc::clone(&connection);
-                    let client = cx.clone();
-                    cx.spawn(async move {
-                        let answer = connection.clone_repository(request, client).await;
-                        responder.respond_with_result(answer)
-                    })
-                }
-            },
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, cancel_clone_repository),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, sync_credentials),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, plan_dotfiles),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, put_dotfiles_blobs),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, apply_dotfiles),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_terminals),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: WatchTerminalsRequest, responder, cx: ConnectionTo<HostClient>| {
+            move |request: WatchTerminalsRequest, responder, cx: ConnectionTo<HostClient>| {
                 let connection = Arc::clone(&on_watch_terminals);
                 let client = cx.clone();
                 cx.spawn(async move {
@@ -415,34 +323,15 @@ async fn handlers(
                     }
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
+        .on_receive_request(answer!(connection, unwatch_terminals))
+        .on_receive_request(answer!(connection, list_sessions))
+        .on_receive_request(answer!(connection, get_session))
+        .on_receive_request(answer!(connection, set_session))
+        .on_receive_request(answer!(connection, end_session))
+        .on_receive_request(answer!(connection, add_to_session))
         .on_receive_request(
-            answer!(connection, unwatch_terminals),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_sessions),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, get_session),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, set_session),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, end_session),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, add_to_session),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: WatchSessionsRequest, responder, cx: ConnectionTo<HostClient>| {
+            move |request: WatchSessionsRequest, responder, cx: ConnectionTo<HostClient>| {
                 let connection = Arc::clone(&on_watch_sessions);
                 let client = cx.clone();
                 cx.spawn(async move {
@@ -467,48 +356,20 @@ async fn handlers(
                     )
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
+        .on_receive_request(answer!(connection, unwatch_sessions))
+        .on_receive_request(answer!(connection, new_terminal))
+        .on_receive_request(answer!(connection, close_terminal))
+        .on_receive_request(answer!(connection, set_terminal_label))
+        .on_receive_request(answer!(connection, write_terminal))
+        .on_receive_request(answer!(connection, format_terminal))
+        .on_receive_request(answer!(connection, attach_terminal))
+        .on_receive_request(answer!(connection, list_screens))
+        .on_receive_request(answer!(connection, screen_permissions))
         .on_receive_request(
-            answer!(connection, unwatch_sessions),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, new_terminal),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, close_terminal),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, set_terminal_label),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, write_terminal),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, format_terminal),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, attach_terminal),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, list_screens),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            answer!(connection, screen_permissions),
-            agent_client_protocol::on_receive_request!(),
-        )
-        .on_receive_request(
-            async move |request: KeepWindowRequest,
-                        responder: Responder<KeepWindowResponse>,
-                        cx: ConnectionTo<HostClient>| {
+            move |request: KeepWindowRequest,
+                  responder: Responder<KeepWindowResponse>,
+                  cx: ConnectionTo<HostClient>| {
                 let connection = Arc::clone(&on_keep);
                 let cancellation = responder.cancellation();
                 cx.spawn(async move {
@@ -527,12 +388,8 @@ async fn handlers(
                     }
                 })
             },
-            agent_client_protocol::on_receive_request!(),
         )
-        .on_receive_request(
-            answer!(connection, attach_screen),
-            agent_client_protocol::on_receive_request!(),
-        )
+        .on_receive_request(answer!(connection, attach_screen))
         .connect_to(transport)
         .await
 }
@@ -551,10 +408,6 @@ const FOR_SERVICES: &[&str] = &[
     "dotfiles/put",
     "dotfiles/apply",
 ];
-fn not_allowed(request: &UntypedMessage, methods: &[&str]) -> Option<String> {
-    let method = request.method.as_str();
-    (!methods.contains(&method)).then(|| method.to_owned())
-}
 pub(crate) fn home() -> PathBuf {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
@@ -630,11 +483,11 @@ impl Connection {
 
     /// The error `request` gets when this client may not ask it: a service may ask only its
     /// own methods.
-    fn refusal(&self, request: &UntypedMessage) -> Option<Error> {
+    fn refusal(&self, method: &str) -> Option<Error> {
         let device = lock(&self.device);
         let device = device.as_ref()?;
         if device.service {
-            not_allowed(request, FOR_SERVICES).map(|asked| errors::not_for_services(&asked))
+            (!FOR_SERVICES.contains(&method)).then(|| errors::not_for_services(method))
         } else {
             None
         }
@@ -714,10 +567,6 @@ impl Connection {
                     .map(str::to_owned),
             )
             .collect(),
-            acp: AcpInfo {
-                protocol_version: 0,
-                unstable: vec![],
-            },
             device,
         })
     }

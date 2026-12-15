@@ -12,7 +12,7 @@ import { DISPATCHER, type SocketOpener } from './dispatcher';
 import { HOST_PROTOCOL } from './protocol';
 import { webRoutes } from './routes';
 import { HostStore, type HostStoreOptions } from './host-store';
-import type { AgentSummary, DispatcherHost, ThreadState } from './protocol';
+import type { DispatcherHost } from './protocol';
 import { type DispatcherRecord, memoryStorage } from './storage';
 
 const HOST = 'host-1';
@@ -53,7 +53,7 @@ function fakeSocket(transport: TransportEvents, answer: (method: string, params:
  * Host with the agents `agents` gives at the time; `answers` overrides what either answers a
  * method, and one answering `'silent'` answers nothing.
  */
-function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
+function scriptedHost(answers: Answers = {}) {
   let events: TransportEvents | undefined;
   let api: TransportEvents | undefined;
   /** What the store asked the Host, after the Dispatcher carried the connection. */
@@ -64,18 +64,6 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
   /** Connections carried to the Host, and how many tries to leave opening until they're abandoned. */
   const connects = { opened: 0, hang: 0, api: 0 };
   const dispatcher = { hosts: [listed()], refuse: false };
-  const state = {
-    threadId: THREAD,
-    agent: { id: 'claude', name: 'Claude', initialize: { protocolVersion: 1 }, release: { name: 'claude-agent-acp', version: '0.86.0' } },
-    cwd: '/work',
-    state: 'open',
-    activity: 'idle',
-    clients: 1,
-    blank: false,
-    policy: {},
-    journal: { id: 'j-1', head: 0 },
-    update: { agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0' },
-  } satisfies Partial<ThreadState> as unknown as ThreadState;
   const preamble: Record<string, () => Answer> = {
     'dispatcher/challenge': () => ({ result: { dispatcherId: DISPATCHER_ID, nonce: 'n', expiresAt: 0 } }),
     'dispatcher/hello': () => dispatcher.refuse
@@ -85,10 +73,7 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
   const results: Record<string, () => unknown> = {
     'hosts/list': () => ({ hosts: dispatcher.hosts }),
     'dispatcher/status': () => ({ name: 'homelab' }),
-    'host/hello': () => ({ protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features: [], acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } }),
-    'agents/list': () => ({ agents: agents() }),
-    'threads/list': () => ({ threads: [{ info: { sessionId: THREAD, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 1, headless: false }] }),
-    'thread/attach': () => ({ ...state, replay: { from: 1, reset: true } }),
+    'host/hello': () => ({ protocol: HOST_PROTOCOL.protocol.version, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features: [], device: { id: 'd-1', name: 'iPad' } }),
   };
   const answer = (method: string, given: unknown): Reply =>
     answers[method]?.(given) ?? preamble[method]?.() ?? { result: results[method]?.() ?? {} };
@@ -128,14 +113,14 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
   const close = (code: number, reason = '') => events?.closed({ code, reason });
   /** The Dispatcher closes its API's latest connection. */
   const closeApi = (code: number, reason = '') => api?.closed({ code, reason });
-  return { socket, asked, askedDispatcher, params, connects, notify, close, closeApi, state, dispatcher };
+  return { socket, asked, askedDispatcher, params, connects, notify, close, closeApi, dispatcher };
 }
 
-const screenHost = (answers: Answers = {}) => scriptedHost(() => [], {
+const screenHost = (answers: Answers = {}) => scriptedHost({
   'host/hello': () => ({ result: {
-    protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
+    protocol: HOST_PROTOCOL.protocol.version, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
     features: [HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDesktop, HOST_PROTOCOL.features.screensAppWindows],
-    acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' },
+    device: { id: 'd-1', name: 'iPad' },
   } }),
   'screens/permissions': () => ({ result: { screenRecording: true, accessibility: false } }),
   'screens/list': () => ({ result: { windows: [] } }),
@@ -237,7 +222,7 @@ describe('HostStore', () => {
 });
 describe('HostStore and the Dispatcher', () => {
   it('pairs with the Dispatcher and keeps the one record', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const storage = memoryStorage();
     const forgotten: string[] = [];
     const store = storeFor(host.socket, {
@@ -264,7 +249,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it("says why a Host the Dispatcher can't reach isn't connected, and connects once it lists it connected", async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     host.dispatcher.hosts = [listed({ connected: false, status: 'unreachable', why: 'Its connection dropped 2 minutes ago.' })];
     const store = storeFor(host.socket, { backoff: [20] });
     await store.start();
@@ -279,7 +264,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it('says why when the Dispatcher no longer reaches a Host it listed, and lists again', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const store = storeFor(host.socket, { backoff: [20] });
     await store.start();
     host.dispatcher.hosts = [listed({ connected: false, status: 'unreachable', why: 'It went away.' })];
@@ -291,7 +276,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it('drops a Host the Dispatcher no longer lists, with its threads', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const store = storeFor(host.socket);
     await store.start();
     expect(store.snapshot().hosts).toHaveLength(1);
@@ -306,7 +291,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it("keeps the Hosts it last listed while the Dispatcher can't be reached, and connects again once it can", async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     let down = true;
     const socket: SocketOpener = (url, subprotocol) => async (events, signal) => {
       if (down) throw new Error('connection refused');
@@ -336,7 +321,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it("stops trying when the Dispatcher refuses the device, and says to pair again", async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     host.dispatcher.refuse = true;
     const store = storeFor(host.socket, { backoff: [5] });
     await store.start();
@@ -349,7 +334,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it('forgets the pairing when the Dispatcher revokes the device (4000), and says to pair again', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const storage = memoryStorage(PAIRED);
     const forgotten: string[] = [];
     const store = storeFor(host.socket, {
@@ -383,7 +368,7 @@ describe('HostStore and the Dispatcher', () => {
   });
 
   it('forgets the Dispatcher and its key when asked', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const storage = memoryStorage(PAIRED);
     const forgotten: string[] = [];
     const store = storeFor(host.socket, {
@@ -402,7 +387,7 @@ describe('HostStore and the Dispatcher', () => {
 
 describe('HostStore reconnecting', () => {
   it("says why the Host refused the device's hello, and doesn't try again (4002)", async () => {
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': () => {
         setTimeout(() => host.close(HOST_PROTOCOL.websocket.closeUnauthenticated, 'not authenticated'));
         return { error: { code: HOST_PROTOCOL.errors.unauthenticated, message: "this device couldn't be authenticated" } };
@@ -422,7 +407,7 @@ describe('HostStore reconnecting', () => {
 
   it('tries again after a close during hello, unless the Host gave up on the hello (4002)', async () => {
     let code = 1006;
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': () => {
         setTimeout(() => host.close(code));
         return 'silent';
@@ -445,7 +430,7 @@ describe('HostStore reconnecting', () => {
 
   it('shows a Host that shares no protocol version as needing another version of the app, with its range', async () => {
     let range = { min: APP_PROTOCOL.max + 1, max: APP_PROTOCOL.max + 2 };
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': () => ({ error: { code: HOST_PROTOCOL.errors.incompatibleProtocol, message: 'no common version', data: range } }),
     });
     const store = storeFor(host.socket, { backoff: [5] });
@@ -468,7 +453,7 @@ describe('HostStore reconnecting', () => {
 
   it('replaces a connection that no longer answers when the app comes to the front, and keeps one that does', async () => {
     let silent = false;
-    const host = scriptedHost(() => [], { 'host/status': () => silent ? 'silent' : undefined });
+    const host = scriptedHost({ 'host/status': () => silent ? 'silent' : undefined });
     const store = storeFor(host.socket, { probeTimeout: 20 });
     await store.start();
     await store.refresh();
@@ -486,7 +471,7 @@ describe('HostStore reconnecting', () => {
   });
 
   it('tries again at once when the app comes to the front, rather than waiting out the backoff', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const store = storeFor(host.socket, { backoff: [60_000] });
     await store.start();
     host.close(1006);
@@ -499,7 +484,7 @@ describe('HostStore reconnecting', () => {
   });
 
   it('gives up on a try that never opens, and tries again', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     host.connects.hang = 1;
     const store = storeFor(host.socket, { connectTimeout: 20, backoff: [5] });
     await store.start();
@@ -513,12 +498,12 @@ describe('HostStore reconnecting', () => {
 
 describe('HostStore terminals', () => {
   const hello = (features: string[]) => () => ({
-    result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } },
+    result: { protocol: HOST_PROTOCOL.protocol.version, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, device: { id: 'd-1', name: 'iPad' } },
   });
   const terminal = (id: string, extra: Record<string, unknown> = {}) => ({ id, scope: '/work', size: { cols: 80, rows: 24 }, startedAt: 1, ...extra });
 
   it("lists the Session on screen's terminals and keeps them up to date, until it's left", async () => {
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': () => ({ result: { scope: '/work', terminals: [terminal('t-1', { openedFrom: THREAD, command: { running: true, command: 'cargo test' } })] } }),
       'terminals/new': (params) => ({ result: { terminal: terminal('t-3', { openedFrom: (params as { openedFrom: string }).openedFrom }) } }),
@@ -574,7 +559,7 @@ describe('HostStore terminals', () => {
   it('keeps late terminal messages from A out of B while B is still opening', async () => {
     const watch = delayedReply();
     const create = delayedReply();
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': (params) => (params as { directory: string }).directory === '/work'
         ? { result: { scope: '/work', terminals: [terminal('A')] } } : watch.result,
@@ -602,7 +587,7 @@ describe('HostStore terminals', () => {
 
   it('adds a terminal created during a pending watch only after the full list arrives', async () => {
     const watch = delayedReply();
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': () => watch.result,
       'terminals/new': () => ({ result: { terminal: terminal('fresh') } }),
@@ -624,7 +609,7 @@ describe('HostStore terminals', () => {
 
   it('keeps updates from another device while the terminal watch is opening', async () => {
     const watch = delayedReply();
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': () => watch.result,
     });
@@ -645,7 +630,7 @@ describe('HostStore terminals', () => {
   it('confirms only actual terminal exits and repairs a missed remote addition in the same Session', async () => {
     const check = delayedReply();
     let count = 0;
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': () => ++count === 1 ? { result: { scope: '/work', terminals: [] } } : check.result,
     });
@@ -671,7 +656,7 @@ describe('HostStore terminals', () => {
   it('does not use a check started before a new split arrived to prune that split', async () => {
     const old = delayedReply();
     let count = 0;
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals, HOST_PROTOCOL.features.sessions]),
       'sessions/watch': () => ({ result: { sessions: [] } }),
       'terminals/watch': () => {
@@ -703,7 +688,7 @@ describe('HostStore terminals', () => {
   it.each(['left', 'failed', 'different scope'])('does not confirm exits when the check is invalid (%s)', async (reason) => {
     const check = delayedReply();
     let first = true;
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': () => first ? { result: { scope: '/work', terminals: [] } } : check.result,
     });
@@ -725,7 +710,7 @@ describe('HostStore terminals', () => {
   it.each([true, false])('releases an obsolete watch only after resolving whether it shares the new scope (%s)', async (same) => {
     const a = delayedReply();
     const b = delayedReply();
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.terminals]),
       'terminals/watch': (params) => (params as { directory: string }).directory === '/work/a' ? a.result : b.result,
     });
@@ -743,7 +728,7 @@ describe('HostStore terminals', () => {
   });
 
   it("doesn't ask a Host without terminals for them", async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const store = storeFor(host.socket);
     await store.start();
     store.actions.selectSession?.(sessionKey(HOST, '/work'));
@@ -757,7 +742,7 @@ describe('HostStore terminals', () => {
   it("says a worktree's terminals keep it, as its threads do", async () => {
     const busy = (data: unknown) => () => ({ error: { code: HOST_PROTOCOL.errors.worktreeBusy, message: 'busy', data } });
     const removal = async (data: unknown) => {
-      const host = scriptedHost(() => [], { 'worktrees/remove': busy(data) });
+      const host = scriptedHost({ 'worktrees/remove': busy(data) });
       const store = storeFor(host.socket);
       await store.start();
       await settle();
@@ -777,7 +762,7 @@ describe('HostStore terminals', () => {
 
 describe('HostStore Sessions', () => {
   const hello = (features: string[]) => () => ({
-    result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } },
+    result: { protocol: HOST_PROTOCOL.protocol.version, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, device: { id: 'd-1', name: 'iPad' } },
   });
   const KEY = sessionKey(HOST, '/work');
   const blocks = (store: HostStore) => layoutBlocks(store.snapshot().session!.layout).map((block) => threadOf(block) ?? block.type);
@@ -788,7 +773,7 @@ describe('HostStore Sessions', () => {
    */
   const sessionsHost = (kept: { revision: number; layout?: unknown; threads?: string[]; ended?: boolean } = { revision: 0 }, apps = false) => {
     const conflicts = { next: 0 };
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.sessions, HOST_PROTOCOL.features.sessionsAdd, ...(apps ? [
         HOST_PROTOCOL.features.screens, HOST_PROTOCOL.features.screensDisplay,
         HOST_PROTOCOL.features.screensAppWindows, HOST_PROTOCOL.features.screensSurfaces,
@@ -905,7 +890,7 @@ describe('HostStore Sessions', () => {
     const threads = [THREAD, 'outside'].map((sessionId) => ({
       info: { sessionId, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 0, headless: false,
     }));
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'host/hello': () => hello([HOST_PROTOCOL.features.sessions, ...(owns ? [HOST_PROTOCOL.features.sessionsAdd] : [])])(),
       'threads/list': () => ({ result: { threads } }),
       'sessions/watch': () => ({ result: { sessions: [{ directory: '/work', revision: 1, threads: [THREAD], terminals: [], createdAt: 1 }] } }),
@@ -1025,7 +1010,7 @@ describe('HostStore Sessions', () => {
   });
 
   it('keeps a layout to itself on a Host from before Sessions', async () => {
-    const host = scriptedHost(() => []);
+    const host = scriptedHost();
     const store = storeFor(host.socket);
     await store.start();
     store.actions.selectSession?.(KEY);
@@ -1058,7 +1043,7 @@ describe('HostStore Sessions', () => {
     expect(kept.revision).toBe(2);
     store.stop();
 
-    const busy = scriptedHost(() => [], {
+    const busy = scriptedHost({
       'host/hello': hello([HOST_PROTOCOL.features.sessions, HOST_PROTOCOL.features.sessionsEnd]),
       'sessions/end': () => ({ error: { code: HOST_PROTOCOL.errors.sessionBusy, message: 'busy', data: { threads: [], terminals: ['t-1'] } } }),
     });
@@ -1071,7 +1056,7 @@ describe('HostStore Sessions', () => {
   });
 
   it("lists the person's Projects from a Dispatcher that keeps them", async () => {
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID, device: { id: 'd-1', name: 'iPad' }, features: [DISPATCHER.features.projects] } }),
       'projects/list': () => ({ result: { projects: [{ id: 'p-1', name: 'weave', kind: 'git', locations: [{ hostId: HOST, path: '/work' }], createdAt: 1, updatedAt: 1 }] } }),
     });
@@ -1084,7 +1069,7 @@ describe('HostStore Sessions', () => {
     store.stop();
 
     // One that doesn't isn't asked.
-    const plain = scriptedHost(() => []);
+    const plain = scriptedHost();
     const without = storeFor(plain.socket);
     await without.start();
     await settle();
@@ -1097,7 +1082,7 @@ describe('HostStore Sessions', () => {
   it('adds, changes and removes a Project through the Dispatcher, and lists it at once', async () => {
     const weave = { id: 'p-1', name: 'weave', kind: 'git', remote: 'github.com/veezee/weave', locations: [{ hostId: HOST, path: '/work' }], createdAt: 1, updatedAt: 1 };
     const sent: Record<string, unknown> = {};
-    const host = scriptedHost(() => [], {
+    const host = scriptedHost({
       'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID, device: { id: 'd-1', name: 'iPad' }, features: [DISPATCHER.features.projects] } }),
       'projects/list': () => ({ result: { projects: [weave] } }),
       'projects/add': (params) => {

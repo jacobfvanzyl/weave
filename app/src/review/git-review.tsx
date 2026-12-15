@@ -4,7 +4,7 @@ import { CopyPath, EditView, OpenCurrentFile } from '@/chat/edit-view';
 import { NativeSelect } from '@/components/fields';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { ChangeKind, FileComparison, ReviewResponse, ReviewSource } from '@/host/protocol';
+import type { ChangeKind, FileComparison, ReviewResponse, ReviewSource } from '@/chat/transcript-types';
 import { cn } from '@/lib/utils';
 import { useChangeFind, type ChangeHit } from './change-find';
 import type { Origin } from './annotation';

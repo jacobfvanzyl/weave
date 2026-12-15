@@ -4,6 +4,7 @@ This repository holds the weave Host, its clients (the `weave` CLI, and the app 
 
 | Path | Ownership |
 | --- | --- |
+| `rpc/` | The Rust JSON-RPC driver (`weave-rpc`) for machine connections over Unix sockets, WebSockets and in-process streams. No agent runtime. |
 | `protocol/` | The Host protocol (`weave-host-protocol`): wire types, roles, error codes and versions, with golden snapshots, the JSON Schema the app's TypeScript comes from (`tests/schema.rs`, feature `schema`), and the permission policy. No I/O. Specs in `docs/specs/`. |
 | `protocol/thread/` | The native Thread protocol (`weave-thread-protocol`, WVE-308, ADR 0047). TypeScript owns the v2 wire contract in `v2.ts` (WVE-311). Run `npm run generate --prefix durable` to update its Rust bindings and JSON Schema. The v1 reader and replay rules remain in Rust. No ACP dependency or I/O. See `docs/specs/wve-309-thread-v2.md` for the current contract and `docs/specs/wve-308-native-threads.md` for v1. |
 | `host/` | The weave Host (`weave daemon`) serves machine resources, including Sessions, files, terminals and screens, over local and Dispatcher-carried connections. Read `host/AGENTS.md`. |
@@ -57,16 +58,15 @@ Domain terms are in `CONTEXT.md`.
 ### Stack
 
 Use Rust 2024, Tokio and insta snapshots. The interactive client is the app.
-Host and Dispatcher JSON-RPC and shared wire types use the official `agent-client-protocol`
-crate, pinned exactly: a minor release may move the schema it pins and change what is
-behind an `unstable_*` feature. The app's shell pins the same version
-(`app/src-tauri/Cargo.toml`); move both together, following the SDK's `md/migration-v*.md`.
+`weave-rpc` carries JSON-RPC 2.0 between machine clients, Hosts and the
+Dispatcher. Register typed methods in `protocol/` and keep schema tests
+and generated app types in sync. Thread commands live in `protocol/thread/`.
 
-### SDK rules
+### Connection rules
 
-The SDK runs one dispatch loop per connection, and `on_receive_*` handlers run
-inside it. Never await a peer response (`block_task`) inside a handler, because
-that deadlocks. Forward work to the event channel or `cx.spawn` it.
+Handlers run synchronously in arrival order. Forward work to the event
+channel or use `cx.spawn` for asynchronous work. Send a watch response
+before releasing the lock that lets its first change through.
 
 A `Responder` dropped unanswered answers for itself, with an internal error, or
 request-cancelled if the peer withdrew the request. Answer on every path.

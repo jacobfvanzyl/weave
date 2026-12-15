@@ -4,7 +4,7 @@ import { ArrowDown01Icon, ArrowUp01Icon, Search01Icon } from '@hugeicons/core-fr
 import { changesOf, type ChangeLine } from '@/chat/changes';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { Diff } from '@/host/protocol';
+import type { Diff } from '@/chat/transcript-types';
 import { FIND_LIMIT, findPattern } from '@/lib/find';
 
 export type ChangeHit = { id: string; line: ChangeLine; start: number; end: number };

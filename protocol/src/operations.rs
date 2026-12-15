@@ -1,8 +1,6 @@
 //! Target-side operations exposed only to the Dispatcher this Host joined (WVE-289).
 //! The caller chooses a configured name, never a command, arguments or working directory.
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -10,22 +8,20 @@ use crate::threads::ThreadId;
 
 pub const FEATURE: &str = "hostOperations";
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "operations/list", response = ListOperationsResponse)]
 #[serde(deny_unknown_fields)]
 pub struct ListOperationsRequest {}
 
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct ListOperationsResponse {
     pub operations: Vec<String>,
 }
 
 /// The Dispatcher supplies the calling Host and Thread from the authenticated link.
-#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "operations/request", response = OperationStatus)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OperationRequest {
     pub origin_host: String,
@@ -56,7 +52,7 @@ pub enum OperationState {
     Unknown,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct OperationStatus {
@@ -68,3 +64,10 @@ pub struct OperationStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
 }
+
+weave_rpc::request!(
+    ListOperationsRequest,
+    "operations/list",
+    ListOperationsResponse
+);
+weave_rpc::request!(OperationRequest, "operations/request", OperationStatus);

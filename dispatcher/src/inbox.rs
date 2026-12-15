@@ -5,12 +5,12 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
 use weave_host_protocol::DispatcherClient;
 use weave_host_protocol::dispatcher::InboxChangedNotification;
 use weave_host_protocol::dispatcher::InboxItemResponse;
 use weave_host_protocol::dispatcher::ListInboxResponse;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::internal;

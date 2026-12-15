@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "message(&UpdateProjectRequest\n{\n    project: \"odin\".to_owned(), name: Some(\"odin-engine\".to_owned()),\n    remove_host: Some(\"homelab\".to_owned()), add: None,\n})"
+expression: "message(&UpdateProjectRequest\n{\n    project: \"odin\".to_owned(), name: Some(\"odin-engine\".to_owned()),\n    remove_host: Some(\"homelab\".to_owned()), add: None, git_credential: None,\n})"
 ---
 {
   "method": "projects/update",

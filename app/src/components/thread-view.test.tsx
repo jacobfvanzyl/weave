@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppActions, AppController, OpenThread, HostSummary } from '@/app/app-controller';
-import type { ReviewResponse, ReviewSource } from '@/host/protocol';
+import type { ReviewResponse, ReviewSource } from '@/chat/transcript-types';
 import { type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { ThreadView, askThread } from './thread-view';
 import { createReviewTranscript } from '@/chat/acp-showcase';

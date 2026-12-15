@@ -7,12 +7,12 @@ mod tests;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use tokio::sync::Notify;
 use weave_host_protocol::Empty;
 use weave_host_protocol::dispatcher::ConfigurePushRequest;
 use weave_host_protocol::dispatcher::PushKey;
 use weave_host_protocol::dispatcher::RegisterPushRequest;
+use weave_rpc::Error;
 use zeroize::Zeroize as _;
 use zeroize::Zeroizing;
 

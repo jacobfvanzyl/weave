@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "message(&CreateWorktreeRequest\n{\n    repo: \"/Users/jaco/Projects/weave\".into(), branch:\n    \"feature/auth\".to_owned(), base: Some(\"main\".to_owned()),\n})"
+expression: message(&create)
 ---
 {
   "method": "worktrees/create",

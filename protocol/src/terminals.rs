@@ -15,9 +15,6 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcNotification;
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -27,8 +24,7 @@ use crate::threads::ThreadId;
 /// The Host offers the `terminals/*` methods and the terminal stream, in `features`.
 pub const FEATURE: &str = "terminals";
 
-/// A terminal as clients see it. `HostTerminal` in the schema, apart from ACP's `Terminal`, an
-/// agent's Host-run terminal.
+/// A terminal as clients see it. `HostTerminal` in the schema.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "HostTerminal"))]
@@ -144,9 +140,8 @@ pub enum BlockedKind {
 }
 
 /// `terminals/list`: the terminals of the scope `directory` is in, oldest first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/list", response = TerminalsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListTerminalsRequest {
     /// Any directory: its scope is the deepest worktree it's in, or the directory itself
@@ -154,7 +149,7 @@ pub struct ListTerminalsRequest {
     pub directory: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalsResponse {
@@ -165,36 +160,32 @@ pub struct TerminalsResponse {
 /// `terminals/watch`: a scope's terminals as `terminals/list` gives them, then a
 /// [`TerminalUpdatedNotification`] or [`TerminalRemovedNotification`] for every change in that
 /// scope, until the connection ends or the client sends `terminals/unwatch`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/watch", response = TerminalsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchTerminalsRequest {
     pub directory: PathBuf,
 }
 
 /// `terminals/unwatch`: stop what `terminals/watch` sends for `scope`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/unwatch", response = crate::Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct UnwatchTerminalsRequest {
     pub scope: PathBuf,
 }
 
 /// `terminals/updated`, to clients watching its scope: a terminal started or changed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "terminals/updated")]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalUpdatedNotification {
     pub terminal: Terminal,
 }
 
 /// `terminals/removed`, to clients watching its scope: a terminal ended.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "terminals/removed")]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalRemovedNotification {
     pub id: String,
@@ -206,9 +197,8 @@ pub struct TerminalRemovedNotification {
 
 /// `terminals/new`: a terminal in `directory`, belonging to its scope. A holder starts the
 /// person's login shell there, or runs `command` under it, as Ghostty starts a shell.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/new", response = TerminalResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct NewTerminalRequest {
     pub directory: PathBuf,
@@ -224,7 +214,7 @@ pub struct NewTerminalRequest {
     pub size: Option<TerminalSize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalResponse {
@@ -232,18 +222,16 @@ pub struct TerminalResponse {
 }
 
 /// `terminals/close`: hang up the terminal's program, which ends it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/close", response = crate::Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct CloseTerminalRequest {
     pub id: String,
 }
 
 /// `terminals/setLabel`: name the terminal, or clear its name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/setLabel", response = TerminalResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct SetTerminalLabelRequest {
     pub id: String,
@@ -252,9 +240,8 @@ pub struct SetTerminalLabelRequest {
 }
 
 /// `terminals/write`: text as if typed, for clients that don't attach. `\r` is Enter.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/write", response = crate::Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct WriteTerminalRequest {
     pub id: String,
@@ -262,9 +249,8 @@ pub struct WriteTerminalRequest {
 }
 
 /// `terminals/format`: the terminal's visible screen through the formatter, or with its history.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/format", response = FormatTerminalResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatTerminalRequest {
     pub id: String,
@@ -289,7 +275,7 @@ pub enum TerminalFormat {
     Vt,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct FormatTerminalResponse {
@@ -298,15 +284,14 @@ pub struct FormatTerminalResponse {
 
 /// `terminals/attach`: a ticket for the terminal's stream, good once, for
 /// [`stream::TICKET_LIFETIME_MS`], to the device that asked.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "terminals/attach", response = AttachTerminalResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachTerminalRequest {
     pub id: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachTerminalResponse {
@@ -439,3 +424,27 @@ pub mod stream {
         Resync {},
     }
 }
+
+weave_rpc::request!(ListTerminalsRequest, "terminals/list", TerminalsResponse);
+weave_rpc::request!(WatchTerminalsRequest, "terminals/watch", TerminalsResponse);
+weave_rpc::request!(UnwatchTerminalsRequest, "terminals/unwatch", crate::Empty);
+weave_rpc::notification!(TerminalUpdatedNotification, "terminals/updated");
+weave_rpc::notification!(TerminalRemovedNotification, "terminals/removed");
+weave_rpc::request!(NewTerminalRequest, "terminals/new", TerminalResponse);
+weave_rpc::request!(CloseTerminalRequest, "terminals/close", crate::Empty);
+weave_rpc::request!(
+    SetTerminalLabelRequest,
+    "terminals/setLabel",
+    TerminalResponse
+);
+weave_rpc::request!(WriteTerminalRequest, "terminals/write", crate::Empty);
+weave_rpc::request!(
+    FormatTerminalRequest,
+    "terminals/format",
+    FormatTerminalResponse
+);
+weave_rpc::request!(
+    AttachTerminalRequest,
+    "terminals/attach",
+    AttachTerminalResponse
+);

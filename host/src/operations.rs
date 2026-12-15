@@ -17,11 +17,10 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+use tokio::io::AsyncReadExt;
 
 use crate::config::OperationConfig;
-use agent_client_protocol::Error;
 use tokio::io::AsyncRead;
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -30,6 +29,7 @@ use weave_host_protocol::operations::OperationRequest;
 use weave_host_protocol::operations::OperationState;
 use weave_host_protocol::operations::OperationStatus;
 use weave_host_protocol::turns::MAX_KEY;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::devices::write_private;

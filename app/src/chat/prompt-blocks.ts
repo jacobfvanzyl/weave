@@ -1,5 +1,5 @@
 import type { PromptAttachment, QueuedPrompt } from '@/app/app-controller';
-import type { ContentBlock } from '@/host/protocol';
+import type { ContentBlock } from '@/chat/transcript-types';
 
 /** The text comes first, then the person's attachments in selection order. */
 export function promptBlocks(text: string, attachments: PromptAttachment[] = []): ContentBlock[] {

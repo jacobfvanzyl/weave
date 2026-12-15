@@ -1,16 +1,12 @@
-// The store's Bots (WVE-178) against a scripted Dispatcher: watched where it offers that, the
-// changes it tells before the watch's answer made again on that answer, watched again after a
-// reconnect; listed where it only keeps them; nothing where it keeps none.
+// Shared inbox watches against a scripted Dispatcher.
 import { describe, expect, it } from 'vitest';
 import type { TransportEvents } from './connection';
 import { DISPATCHER, type SocketOpener } from './dispatcher';
-import { HOST_PROTOCOL } from './protocol';
-import type { Occurrence, Schedule } from './protocol';
+import { HOST_PROTOCOL, type Occurrence, type Schedule } from './protocol';
 import { HostStore } from './host-store';
 import { type DispatcherRecord, memoryStorage } from './storage';
 
 const PAIRED: DispatcherRecord = { dispatcherId: 'dispatcher-1', name: 'homelab', url: 'wss://homelab', deviceId: 'd-1', keyId: 'k' };
-const { bots: BOTS, botsHome: BOTS_HOME, botsWatch: BOTS_WATCH, botsAvatar: BOTS_AVATAR, botsRead: BOTS_READ } = HOST_PROTOCOL.dispatcher.features;
 
 /** A Dispatcher's API with `features`, whose answers `answer` may change; `told` sends a notification. */
 function scriptedDispatcher(features: string[], answer: (method: string, params: unknown, notify: (method: string, params: unknown) => void) => unknown = () => undefined) {

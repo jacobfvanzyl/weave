@@ -546,7 +546,7 @@ async fn cancelling_or_disconnecting_during_a_keep_returns_the_pending_window() 
         if disconnect {
             client.shutdown().await;
         } else {
-            // Dropping a pending Host request sends the SDK's $/cancel_request.
+            // Dropping a pending Host request sends $/cancelRequest.
             keeping.abort();
         }
         let _ = keeping.await;

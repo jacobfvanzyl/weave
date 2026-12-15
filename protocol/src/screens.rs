@@ -8,8 +8,6 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -90,12 +88,11 @@ pub struct Window {
 
 /// `screens/list`: the windows on the Host's computer, front to back. Answered
 /// [`crate::errors::SCREEN_PERMISSION`] while its screen helper may not record the screen.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "screens/list", response = ScreensResponse)]
 pub struct ListScreensRequest {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ScreensResponse {
@@ -104,16 +101,15 @@ pub struct ScreensResponse {
 
 /// Read capture and control permissions. A prompt requires an explicit request from the
 /// local CLI on the Host's Unix socket.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "screens/permissions", response = ScreenPermissionsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenPermissionsRequest {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub allow_prompt: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenPermissionsResponse {
@@ -123,9 +119,8 @@ pub struct ScreenPermissionsResponse {
 
 /// `screens/keepWindow`: on an explicit choice from this client's window list, keep the
 /// window for the saved App Block. This neither opens a stream nor grants control.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "screens/keepWindow", response = KeepWindowResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct KeepWindowRequest {
     /// The Session that holds the App Block.
@@ -141,7 +136,7 @@ pub struct KeepWindowRequest {
     pub binding: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct KeepWindowResponse {
     /// True on success. Refusals are RPC errors.
@@ -152,9 +147,8 @@ pub struct KeepWindowResponse {
 /// `screens/attach`: a ticket for the window's stream, good once, for
 /// [`stream::TICKET_LIFETIME_MS`], to the device that asked. Answered
 /// [`crate::errors::UNKNOWN_WINDOW`] for a window the Host's computer doesn't have.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "screens/attach", response = AttachScreenResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachScreenRequest {
     /// The window's [`Window::id`], or zero for the Host's dedicated Virtual Desktop.
@@ -167,7 +161,7 @@ pub struct AttachScreenRequest {
     pub binding: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AttachScreenResponse {
@@ -614,3 +608,12 @@ pub mod stream {
         Press,
     }
 }
+
+weave_rpc::request!(ListScreensRequest, "screens/list", ScreensResponse);
+weave_rpc::request!(
+    ScreenPermissionsRequest,
+    "screens/permissions",
+    ScreenPermissionsResponse
+);
+weave_rpc::request!(KeepWindowRequest, "screens/keepWindow", KeepWindowResponse);
+weave_rpc::request!(AttachScreenRequest, "screens/attach", AttachScreenResponse);

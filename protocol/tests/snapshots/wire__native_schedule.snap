@@ -1,0 +1,26 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&Schedule\n{\n    id: \"sch-4d5e6f7a8b9c0d1e2f3a\".to_owned(), name: \"review\".to_owned(),\n    cron: String::new(), at: Some(1_760_270_400_000), zone:\n    \"Africa/Johannesburg\".to_owned(), host_id: String::new(), host_name:\n    String::new(), bot_id: None, bot_name: None, wake_up: false, run:\n    ScheduledRun::Native\n    {thread: thread.clone(), prompt: prompt.to_owned(), bot: None}, missed:\n    Missed::Latest, overlap: Overlap::Skip, created_at: 1_760_266_000_000,\n    paused: None, failures: 0, next_at: None, next: None, last:\n    Some(Occurrence\n    {\n        id: \"occ-7a8b9c0d1e2f3a4b5c6d\".to_owned(), schedule_id:\n        \"sch-4d5e6f7a8b9c0d1e2f3a\".to_owned(), scheduled_at:\n        1_760_270_400_000, late: false, manual: false, state:\n        OccurrenceState::Started, outcome: None, why: None, thread_id:\n        Some(thread), turn_id: Some(\"q-2c4e\".to_owned()), recorded_at:\n        1_760_270_400_100, ended_at: None,\n    }),\n})"
+---
+{
+  "id": "sch-4d5e6f7a8b9c0d1e2f3a",
+  "name": "review",
+  "cron": "",
+  "at": 1760270400000,
+  "zone": "Africa/Johannesburg",
+  "thread": "wt-ABCDEFGHIJKLMNOPQRSTUV",
+  "prompt": "Check whether the deploy finished.",
+  "missed": "latest",
+  "overlap": "skip",
+  "createdAt": 1760266000000,
+  "failures": 0,
+  "last": {
+    "id": "occ-7a8b9c0d1e2f3a4b5c6d",
+    "scheduleId": "sch-4d5e6f7a8b9c0d1e2f3a",
+    "scheduledAt": 1760270400000,
+    "state": "started",
+    "threadId": "wt-ABCDEFGHIJKLMNOPQRSTUV",
+    "turnId": "q-2c4e",
+    "recordedAt": 1760270400100
+  }
+}

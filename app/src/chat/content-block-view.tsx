@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { ContentBlock } from '@/host/protocol';
+import type { ContentBlock } from '@/chat/transcript-types';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AiAudioIcon,

@@ -11,7 +11,7 @@
 //!   its Serve entry ([`access::Serve`], [`tailscale`]); a Host uses [`access::Serve`] only to
 //!   remove the entry it made before.
 //! - [`pairing`]: pairing offers and their codes, and checking a signature.
-//! - [`preamble`]: the requests on a WebSocket before the ACP SDK takes it, as a Host joining
+//! - [`preamble`]: the requests on a WebSocket before the RPC driver takes it, as a Host joining
 //!   the Dispatcher sends them (WVE-194).
 //!
 //! Each program keeps its own devices and answers its own hello; this crate holds no state of

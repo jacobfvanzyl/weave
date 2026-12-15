@@ -13,12 +13,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use weave_host_protocol::errors;
+use weave_rpc::Error;
 
 use crate::lock;
 use crate::pairing::OFFER_LIFETIME_MS;

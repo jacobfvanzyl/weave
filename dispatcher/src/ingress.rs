@@ -5,7 +5,6 @@ use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use http_body_util::BodyExt as _;
 use http_body_util::Full;
 use http_body_util::Limited;
@@ -28,6 +27,7 @@ use weave_host_protocol::ingress::Report;
 use weave_host_protocol::ingress::Rule;
 use weave_host_protocol::ingress::Source;
 use weave_host_protocol::ingress::Target;
+use weave_rpc::Error;
 
 use crate::Dispatcher;
 use crate::Shared;

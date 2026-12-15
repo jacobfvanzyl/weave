@@ -14,7 +14,6 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncWrite;
 use tokio::net::UnixListener;
@@ -39,6 +38,7 @@ use weave_remote::preamble;
 use weave_remote::websocket;
 use weave_remote::websocket::RemoteConfig;
 use weave_remote::websocket::WebSocketStream;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::carry::Side;

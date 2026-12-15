@@ -1,12 +1,10 @@
-//! The first messages on a WebSocket before the ACP SDK takes it over: a Host joining the
+//! The first messages on a WebSocket before the RPC driver takes it over: a Host joining the
 //! Dispatcher (ADR 0030, WVE-194) asks for the Dispatcher's challenge and proves its key, one
 //! request at a time, and only then does the Dispatcher say `host/hello` on the same connection,
 //! with the roles the other way round. They are JSON-RPC requests and answers in text frames, as
-//! everything after them is, read and written here directly because the SDK owns a connection
+//! everything after them is, read and written here directly because the RPC driver owns a connection
 //! for good once it has it.
 
-use agent_client_protocol::Error;
-use agent_client_protocol::JsonRpcRequest;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use serde::Serialize;
@@ -20,6 +18,8 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use weave_host_protocol::errors;
+use weave_rpc::Error;
+use weave_rpc::JsonRpcRequest;
 
 /// A request read off the connection.
 #[derive(Debug)]

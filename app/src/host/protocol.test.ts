@@ -28,6 +28,9 @@ describe('the generated Host protocol types', () => {
       'x-weave-dispatcher-requests',
       'x-weave-dispatcher-notifications',
     ].flatMap((table) => Object.keys(schema[table as keyof typeof schema])));
+    for (const method of ['agents/list', 'thread/create', 'threads/list', 'turn/start', 'bots/add', 'bots/send']) {
+      expect(methods.has(method)).toBe(false);
+    }
     const files = (await readdir(fixtures)).filter((name) => name.startsWith('wire__'));
     expect(files.length).toBeGreaterThan(50);
     const unknown: string[] = [];
@@ -40,7 +43,8 @@ describe('the generated Host protocol types', () => {
   });
 
   it('carry the protocol\'s constants', () => {
-    expect(HOST_PROTOCOL.protocol.version).toBe(3);
+    expect(HOST_PROTOCOL.protocol.version).toBe(4);
+    expect(HOST_PROTOCOL.protocol.oldestSupported).toBe(4);
     expect(HOST_PROTOCOL.websocket.closeRevoked).toBe(4000);
     expect(HOST_PROTOCOL.errors.notTarget).toBe(-32070);
   });

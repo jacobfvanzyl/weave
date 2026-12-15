@@ -603,8 +603,8 @@ fn named<T: serde::de::DeserializeOwned>(index: usize, name: &str) -> rusqlite::
 
 #[cfg(test)]
 mod tests {
-    use agent_client_protocol::v1::schema::ContentBlock;
     use pretty_assertions::assert_eq;
+    use weave_host_protocol::dispatcher::ContentBlock;
     use weave_host_protocol::policy::PermissionPolicy;
 
     use super::*;

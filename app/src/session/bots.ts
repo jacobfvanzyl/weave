@@ -4,7 +4,7 @@
 // way (`botLayout`), refuses what would move another Block before it (`botAllows`), and says what
 // a Bot's row in the list shows (`botRowState`).
 import { type BotSummary, type HostSummary, type ProjectSummary, type ThreadSummary, threadKey } from '@/app/app-controller';
-import type { BotColor, SessionBlock, SessionLayout } from '@/host/protocol';
+import type { SessionBlock, SessionLayout } from '@/host/protocol';
 import { THREAD_BLOCK, threadBlock, threadOf } from './blocks';
 import { type Target, docked, layoutBlocks, newId, placeBlock, removeBlock, replaceBlock, tidy } from './layout';
 import { containing, threadDirectory } from './sessions';
@@ -71,7 +71,8 @@ export function botRowSubscript(
 }
 
 /** The colours a Bot's avatar is drawn on (WVE-223), in the order they're offered. */
-export const BOT_COLORS: readonly BotColor[] = ['white', 'brown', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'];
+export type BotColor = typeof BOT_COLORS[number];
+export const BOT_COLORS = ['white', 'brown', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple', 'pink', 'gray'] as const;
 
 /** The emoji offered for a Bot's avatar; any other can be typed. */
 export const BOT_EMOJI: readonly string[] = [

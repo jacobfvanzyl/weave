@@ -222,7 +222,7 @@ pub(crate) async fn wait_until_stopped(paths: &DispatcherPaths) -> anyhow::Resul
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;
-    use weave_host_protocol::dispatcher::BOTS_FEATURE;
+    use weave_host_protocol::dispatcher::NATIVE_THREADS;
     use weave_host_protocol::dispatcher::PROJECTS_FEATURE;
 
     use super::*;
@@ -238,9 +238,9 @@ mod tests {
         };
         assert_eq!(older(&hello, PROJECTS_FEATURE, "Projects"), None);
         assert_eq!(
-            older(&hello, BOTS_FEATURE, "Bots").as_deref(),
+            older(&hello, NATIVE_THREADS, "native Threads").as_deref(),
             Some(
-                "the Dispatcher runs weave 0.1.0, which is older than Bots: update weave where it \
+                "the Dispatcher runs weave 0.1.0, which is older than native Threads: update weave where it \
                  runs"
             )
         );

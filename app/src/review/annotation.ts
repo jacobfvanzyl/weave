@@ -1,6 +1,6 @@
 import { createContext } from 'react';
 import type { ReviewCitation } from '@/chat/citation';
-import type { Diff, ReviewSource } from '@/host/protocol';
+import type { Diff, ReviewSource } from '@/chat/transcript-types';
 
 export type Side = 'before' | 'after' | 'file';
 export type Lines = { side: Side; from: number; to: number };

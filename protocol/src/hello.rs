@@ -3,8 +3,6 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -18,17 +16,14 @@ use crate::devices::NewDevice;
 /// the connection ends.
 pub type ClientId = String;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "host/hello", response = HelloResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct HelloRequest {
     /// The major versions the client speaks.
     pub protocol: VersionRange,
     pub client: ClientInfo,
     pub auth: Auth,
-    #[serde(default)]
-    pub capabilities: ClientCapabilities,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -82,20 +77,7 @@ pub enum Auth {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ClientCapabilities {
-    /// The client can run an agent's sign-in command in a terminal on the Host's computer.
-    /// Only local clients may say so.
-    #[serde(default)]
-    pub terminal_sign_in: bool,
-    /// The client tools ([`crate::tools`]) this client runs on its device.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub client_tools: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HelloResponse {
@@ -106,7 +88,6 @@ pub struct HelloResponse {
     /// Optional parts of the protocol this Host supports.
     #[serde(default)]
     pub features: Vec<String>,
-    pub acp: AcpInfo,
     /// The device a remote client connected as: the one the Dispatcher named for a connection
     /// it carries, or the Dispatcher itself on the Host's own connection to it. None for a local
     /// client.
@@ -129,26 +110,13 @@ pub struct HostInfo {
     pub projects_root: Option<PathBuf>,
 }
 
-/// Which ACP payloads to expect.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct AcpInfo {
-    /// The ACP protocol version the Host speaks to agents.
-    pub protocol_version: u16,
-    /// Unstable ACP features the Host may pass through, such as `subagents`.
-    #[serde(default)]
-    pub unstable: Vec<String>,
-}
-
 /// `host/challenge`: what the Dispatcher a Host joined signs in its `host/hello`. Only on the
 /// connection the Host opened to it, before hello.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "host/challenge", response = ChallengeResponse)]
 pub struct ChallengeRequest {}
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ChallengeResponse {
@@ -158,3 +126,6 @@ pub struct ChallengeResponse {
     pub nonce: String,
     pub expires_at: Timestamp,
 }
+
+weave_rpc::request!(HelloRequest, "host/hello", HelloResponse);
+weave_rpc::request!(ChallengeRequest, "host/challenge", ChallengeResponse);

@@ -22,9 +22,6 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcNotification;
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -47,7 +44,7 @@ pub const ADD_FEATURE: &str = "sessions_add";
 /// The largest layout document the Host keeps, serialized: far more than any layout needs.
 pub const MAX_LAYOUT: usize = 1024 * 1024;
 
-/// A Session as clients see it. `HostSession` in the schema, apart from ACP's sessions.
+/// A Session as clients see it. `HostSession` in the schema.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "HostSession"))]
@@ -83,13 +80,12 @@ pub struct Session {
 }
 
 /// `sessions/list`: the Host's Sessions, by directory, without their layouts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/list", response = ListSessionsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListSessionsRequest {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ListSessionsResponse {
@@ -98,9 +94,8 @@ pub struct ListSessionsResponse {
 
 /// `sessions/get`: the Session `directory` is in, with its layout. `no_session` when it has
 /// none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/get", response = SessionResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct GetSessionRequest {
     /// Any directory: its Session is that of the deepest worktree it's in, or of the directory
@@ -108,7 +103,7 @@ pub struct GetSessionRequest {
     pub directory: PathBuf,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct SessionResponse {
@@ -120,9 +115,8 @@ pub struct SessionResponse {
 /// every client watching the Session is sent it. With `ifRevision`, only when that is still
 /// the Session's revision, else `revision_conflict` with the current one, so a client can merge
 /// rather than overwrite. Refused, as invalid params, over [`MAX_LAYOUT`] bytes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/set", response = SessionResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct SetSessionRequest {
     pub directory: PathBuf,
@@ -138,9 +132,8 @@ pub struct SetSessionRequest {
 /// starts a thread or terminal in a Session, and to bring in one started elsewhere. Each must be
 /// in the Session's directory, else invalid params; one that's already its changes nothing.
 /// Every client watching the Session is sent it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/add", response = SessionResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct AddToSessionRequest {
     pub directory: PathBuf,
@@ -155,16 +148,15 @@ pub struct AddToSessionRequest {
 /// layout is set or something joins it, and a [`SessionEndedNotification`] when one ends, until the connection ends
 /// or the client sends `sessions/unwatch`. A directory with no Session yet may be watched, and
 /// answers no Session.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/watch", response = WatchSessionsResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct WatchSessionsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<PathBuf>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct WatchSessionsResponse {
@@ -177,9 +169,8 @@ pub struct WatchSessionsResponse {
 
 /// `sessions/unwatch`: stop what `sessions/watch` sends for `directory`, as its answer gave it,
 /// or for every Session without one.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/unwatch", response = crate::Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct UnwatchSessionsRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,9 +183,8 @@ pub struct UnwatchSessionsRequest {
 /// directory stays, a worktree too. Refused, with nothing closed, while a thread in it runs a
 /// turn or waits on a request, or a terminal in it runs a command (`session_busy`); `no_session`
 /// when it has none.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "sessions/end", response = crate::Empty)]
 #[serde(rename_all = "camelCase")]
 pub struct EndSessionRequest {
     pub directory: PathBuf,
@@ -202,9 +192,8 @@ pub struct EndSessionRequest {
 
 /// `sessions/updated`, to clients watching it: a Session was made, its layout set, or a thread or
 /// terminal joined it, which leaves its revision as it was. It carries the layout.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "sessions/updated")]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUpdatedNotification {
     pub session: Session,
@@ -212,9 +201,8 @@ pub struct SessionUpdatedNotification {
 
 /// `sessions/ended`, to clients watching it: a Session ended, with its worktree, its directory
 /// or by `sessions/end`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcNotification)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[notification(method = "sessions/ended")]
 #[serde(rename_all = "camelCase")]
 pub struct SessionEndedNotification {
     pub directory: PathBuf,
@@ -332,3 +320,17 @@ pub mod layout {
         pub height: f64,
     }
 }
+
+weave_rpc::request!(ListSessionsRequest, "sessions/list", ListSessionsResponse);
+weave_rpc::request!(GetSessionRequest, "sessions/get", SessionResponse);
+weave_rpc::request!(SetSessionRequest, "sessions/set", SessionResponse);
+weave_rpc::request!(AddToSessionRequest, "sessions/add", SessionResponse);
+weave_rpc::request!(
+    WatchSessionsRequest,
+    "sessions/watch",
+    WatchSessionsResponse
+);
+weave_rpc::request!(UnwatchSessionsRequest, "sessions/unwatch", crate::Empty);
+weave_rpc::request!(EndSessionRequest, "sessions/end", crate::Empty);
+weave_rpc::notification!(SessionUpdatedNotification, "sessions/updated");
+weave_rpc::notification!(SessionEndedNotification, "sessions/ended");

@@ -1,12 +1,6 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { openExternal } from '@/app/external-links';
-import type {
-  CreateElicitationResponse,
-  ElicitationContentValue,
-  ElicitationPropertySchema,
-  MultiSelectPropertySchema,
-  StringPropertySchema,
-} from '@/host/protocol';
+import type { CreateElicitationResponse, ElicitationContentValue, ElicitationPropertySchema, MultiSelectPropertySchema, StringPropertySchema } from '@/chat/transcript-types';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowUpRight01Icon, InformationCircleIcon } from '@hugeicons/core-free-icons';
 import { type FormElicitation, type TranscriptElicitation, type UrlElicitation, formElicitation, urlElicitation } from './acp-transcript';

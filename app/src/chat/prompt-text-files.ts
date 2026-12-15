@@ -1,4 +1,4 @@
-import type { TextResourceContents } from '@/host/protocol';
+import type { TextResourceContents } from '@/chat/transcript-types';
 
 // The TUI's per-file limit (tui/src/attachments.rs), with a separate total for a multi-file pick.
 export const MAX_TEXT_FILE_BYTES = 256 * 1024;

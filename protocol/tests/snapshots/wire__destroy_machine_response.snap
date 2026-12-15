@@ -1,6 +1,6 @@
 ---
 source: protocol/tests/wire.rs
-expression: "round_trip(&DestroyMachineResponse { machine, host_removed: true, })"
+expression: "round_trip(&DestroyMachineResponse\n{ machine: machine.clone(), host_removed: true, })"
 ---
 {
   "machine": {

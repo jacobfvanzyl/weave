@@ -1,7 +1,5 @@
 //! The Host itself: what it's running, and stopping it.
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -11,12 +9,11 @@ use crate::dispatcher::JoinedDispatcher;
 use crate::threads::ThreadListing;
 
 /// `host/status`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "host/status", response = HostStatus)]
 pub struct StatusRequest {}
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct HostStatus {
@@ -104,10 +101,9 @@ pub const DRAIN_FEATURE: &str = "drain";
 /// answers once no turn runs but `except`'s, or when its drain timeout passes. The stop that
 /// follows doesn't wait again. If the asking client goes before the Host stops, the drain
 /// ends. Local clients only.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
-#[request(method = "host/drain", response = DrainResponse)]
 pub struct DrainRequest {
     /// Wait for running turns before answering.
     #[serde(default)]
@@ -118,7 +114,7 @@ pub struct DrainRequest {
     pub except: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DrainResponse {
@@ -127,7 +123,10 @@ pub struct DrainResponse {
 }
 
 /// `host/shutdown`: suspend every open thread and exit.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "host/shutdown", response = Empty)]
 pub struct ShutdownRequest {}
+
+weave_rpc::request!(StatusRequest, "host/status", HostStatus);
+weave_rpc::request!(DrainRequest, "host/drain", DrainResponse);
+weave_rpc::request!(ShutdownRequest, "host/shutdown", Empty);

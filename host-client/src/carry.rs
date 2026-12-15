@@ -12,10 +12,6 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use agent_client_protocol::ByteStreams;
-use agent_client_protocol::DynConnectTo;
-use agent_client_protocol::Error;
-use agent_client_protocol::JsonRpcRequest;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use serde::Serialize;
@@ -33,9 +29,6 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::MaybeTlsStream;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
-use tokio_util::compat::TokioAsyncReadCompatExt as _;
-use tokio_util::compat::TokioAsyncWriteCompatExt as _;
-use weave_host_protocol::HostClient;
 use weave_host_protocol::devices::DeviceId;
 use weave_host_protocol::devices::NewDevice;
 use weave_host_protocol::dispatcher::CarriedStream;
@@ -51,8 +44,9 @@ use weave_host_protocol::dispatcher::OpenedHost;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
+use weave_rpc::Error;
+use weave_rpc::JsonRpcRequest;
 
 use crate::ConnectError;
 use crate::Credentials;
@@ -128,14 +122,14 @@ pub enum Carried {
 impl Carried {
     /// The Host protocol over it, for [`HostConnection::connect_with`] with
     /// [`Credentials::Dispatcher`], and how the Dispatcher closed it once it has.
-    pub fn transport(self) -> (DynConnectTo<HostClient>, CloseReason) {
+    pub fn transport(self) -> (weave_rpc::Transport, CloseReason) {
         match self {
             Self::WebSocket(socket) => {
-                let (transport, closed) = messages::<HostClient, _>(*socket);
-                (DynConnectTo::new(transport), closed)
+                let (transport, closed) = messages(*socket);
+                (transport, closed)
             }
             Self::Socket(reader, writer) => (
-                DynConnectTo::new(ByteStreams::new(writer.compat_write(), reader.compat())),
+                weave_rpc::Transport::lines(writer, reader),
                 CloseReason::default(),
             ),
         }
@@ -298,7 +292,6 @@ pub async fn pair(
 pub async fn reach(
     via: &Via,
     client: ClientInfo,
-    capabilities: ClientCapabilities,
     host: &str,
     timeout: Duration,
 ) -> Result<Reached, CarryError> {
@@ -306,8 +299,7 @@ pub async fn reach(
         let (carried, opened) = open(via, &client, host, CarriedStream::Host).await?;
         let (transport, closed) = carried.transport();
         let (connection, events) =
-            HostConnection::connect_with(transport, client, capabilities, Credentials::Dispatcher)
-                .await?;
+            HostConnection::connect_with(transport, client, Credentials::Dispatcher).await?;
         Ok(Reached {
             connection,
             events,

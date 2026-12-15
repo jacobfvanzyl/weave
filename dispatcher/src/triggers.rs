@@ -5,7 +5,6 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use serde_json::json;
@@ -21,6 +20,7 @@ use weave_host_protocol::ingress::Report;
 use weave_host_protocol::ingress::Target;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::TurnState;
+use weave_rpc::Error;
 use weave_thread_protocol::v2::Action;
 use weave_thread_protocol::v2::Body;
 use weave_thread_protocol::v2::Content;

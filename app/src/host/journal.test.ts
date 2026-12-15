@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
-import type { OpenedThread } from './connection';
+import type { OpenedThread } from './journal';
 import { JournalFollower, type JournalReading, reopenedText, transcriptEvents } from './journal';
-import { HOST_PROTOCOL, type ThreadEvent, type ThreadEventNotification, type TurnOrigin } from './protocol';
+import type { ThreadEvent, ThreadEventNotification, TurnOrigin } from '@/chat/transcript-types';
+import { HOST_PROTOCOL } from './protocol';
 
 const opened = (journal: string, head: number, replay?: OpenedThread['replay']) =>
   ({ state: { journal: { id: journal, head } }, replay }) as unknown as OpenedThread;

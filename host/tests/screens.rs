@@ -22,7 +22,6 @@ use weave_host::DaemonConfig;
 use weave_host::screens::ScreenHelper;
 use weave_host_client::HostConnection;
 use weave_host_protocol::errors;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::screens::AttachScreenRequest;
 use weave_host_protocol::screens::DESKTOP_FEATURE;
@@ -122,7 +121,6 @@ impl World {
                 name: "test".to_owned(),
                 version: "0".to_owned(),
             },
-            ClientCapabilities::default(),
         )
         .await
         .expect("connect");
@@ -1488,13 +1486,10 @@ async fn only_the_owner_socket_cli_can_request_a_permission_prompt() {
         name: name.to_owned(),
         version: "0".to_owned(),
     };
-    let (in_process, _) = HostConnection::connect(
-        world.daemon.connect_in_process(),
-        info("weave-cli"),
-        ClientCapabilities::default(),
-    )
-    .await
-    .expect("in-process connection");
+    let (in_process, _) =
+        HostConnection::connect(world.daemon.connect_in_process(), info("weave-cli"))
+            .await
+            .expect("in-process connection");
     assert!(errors::is(
         &in_process.send(prompt()).await.expect_err("no socket"),
         errors::FORBIDDEN
@@ -1510,7 +1505,6 @@ async fn only_the_owner_socket_cli_can_request_a_permission_prompt() {
                 .await
                 .expect("unix socket"),
             info(name),
-            ClientCapabilities::default(),
         )
         .await
         .expect("local connection")

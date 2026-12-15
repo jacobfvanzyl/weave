@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::JsonRpcMessage as _;
+use weave_rpc::JsonRpcMessage as _;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
@@ -30,7 +30,6 @@ use weave_host_protocol::dispatcher::CarriedStream;
 use weave_host_protocol::dispatcher::DispatcherHello;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::hello::HelloRequest;
 use weave_host_protocol::hello::HelloResponse;
@@ -368,7 +367,6 @@ async fn local_hello(socket: &PathBuf, client: &ClientInfo) -> Option<HelloRespo
         protocol: VersionRange::supported(),
         client: client.clone(),
         auth: Auth::Local,
-        capabilities: ClientCapabilities::default(),
     };
     let message = json!({"jsonrpc": "2.0", "id": 1, "method": request.method(), "params": request});
     writer

@@ -122,7 +122,11 @@ inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
 
 The [native Thread authority](durable/native/README.md) lives in `durable/`.
 TypeScript defines the [operations](protocol/api/README.md) and Thread
-contract in `protocol/`. The Rust workspace includes the Host, Dispatcher,
+contract in `protocol/`. The app, CLI, Host and Dispatcher use the
+[Host v4 machine protocol](docs/specs/wve-310-machine-rpc.md). Upgrade them
+together. A v3 client cannot connect to a v4 Host.
+
+The Rust workspace includes the Host, Dispatcher,
 CLI, Host client, remote access, terminal holder, Coppermind and screen
 test helper. [AGENTS.md](AGENTS.md) lists the components and
 [CONTEXT.md](CONTEXT.md) is the glossary.

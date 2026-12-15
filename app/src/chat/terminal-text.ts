@@ -1,4 +1,4 @@
-import type { TerminalExitStatus } from '@/host/protocol';
+import type { TerminalExitStatus } from '@/chat/transcript-types';
 
 // CSI (colours, cursor movement), OSC (titles, links) and the other escape sequences a command
 // writes for a terminal, none of which a transcript shows.

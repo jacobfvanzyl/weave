@@ -15,7 +15,6 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
-use agent_client_protocol::Error;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
@@ -34,6 +33,7 @@ use weave_host_protocol::dotfiles::MAX_CHUNK_BYTES;
 use weave_host_protocol::dotfiles::PlanDotfilesRequest;
 use weave_host_protocol::dotfiles::PlanDotfilesResponse;
 use weave_host_protocol::dotfiles::PutDotfilesBlobsRequest;
+use weave_rpc::Error;
 
 use crate::git::Git;
 use crate::storage::create_private_dir;

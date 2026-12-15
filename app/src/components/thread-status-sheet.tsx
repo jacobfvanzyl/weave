@@ -1,4 +1,4 @@
-import type { McpServerStatus } from '@/host/protocol';
+import type { McpServerStatus } from '@/chat/transcript-types';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { cn } from '@/lib/utils';
 

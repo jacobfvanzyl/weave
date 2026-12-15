@@ -20,8 +20,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
 use serde::Deserialize;
 use serde::Serialize;
 use sha2::Digest;
@@ -34,6 +32,8 @@ use weave_host_protocol::sessions::SessionEndedNotification;
 use weave_host_protocol::sessions::SessionUpdatedNotification;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::worktrees::GitLocation;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
 
 use crate::screens::Screens;
 use crate::storage::lock;
@@ -495,7 +495,7 @@ fn join(record: &mut Record, threads: &[ThreadId], terminals: &[String]) -> bool
 /// Tell the clients watching `directory`, dropping those that have gone.
 fn tell<N>(state: &mut State, directory: &Path, notification: &N)
 where
-    N: agent_client_protocol::JsonRpcNotification + Clone,
+    N: weave_rpc::JsonRpcNotification + Clone,
 {
     state.watchers.retain(|_, watcher| {
         !watcher.watches(directory) || watcher.cx.send_notification(notification.clone()).is_ok()

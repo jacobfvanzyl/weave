@@ -1,12 +1,7 @@
-//! A client of the Dispatcher's API, as the `weave` CLI is: connect to its socket, or to its
-//! WebSocket as a paired device ([`DispatcherConnection::connect_with`]), say hello, and ask;
-//! and after `bots/watch`, hear of each change to the Bots ([`DispatcherConnection::bot_change`]).
+//! A typed client of the Dispatcher API, with inbox and clone progress notifications.
 
-use agent_client_protocol::Builder;
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
-use agent_client_protocol::JsonRpcRequest;
+use weave_rpc::Builder;
+
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -16,9 +11,6 @@ use weave_host_protocol::DispatcherClient;
 use weave_host_protocol::devices::Device;
 use weave_host_protocol::devices::DevicePairedNotification;
 use weave_host_protocol::devices::NewDevice;
-use weave_host_protocol::dispatcher::Bot;
-use weave_host_protocol::dispatcher::BotRemovedNotification;
-use weave_host_protocol::dispatcher::BotUpdatedNotification;
 use weave_host_protocol::dispatcher::DISPATCHER_PROTOCOL;
 use weave_host_protocol::dispatcher::DispatcherChallengeRequest;
 use weave_host_protocol::dispatcher::DispatcherHello;
@@ -30,14 +22,15 @@ use weave_host_protocol::dispatcher::dispatcher_host_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ClientInfo;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
+use weave_rpc::JsonRpcRequest;
 
 pub struct DispatcherConnection {
     cx: ConnectionTo<Dispatcher>,
     hello: DispatcherHello,
     /// The devices that took this connection's pairing offers.
     paired: mpsc::UnboundedReceiver<Device>,
-    /// What `bots/watch` tells it, in order.
-    bots: mpsc::UnboundedReceiver<BotChange>,
     inbox: mpsc::Receiver<()>,
     /// Progress notifications for in-flight `projects/clone` calls on this connection.
     clone_progress: Option<mpsc::UnboundedReceiver<ProjectCloneProgressNotification>>,
@@ -45,19 +38,10 @@ pub struct DispatcherConnection {
     driver: JoinHandle<()>,
 }
 
-/// A change to the Bots, as a connection watching them hears it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BotChange {
-    /// One was added, or changed: as it lists now.
-    Updated(Box<Bot>),
-    /// The one with this id was removed.
-    Removed(String),
-}
-
 impl DispatcherConnection {
     /// Connect over `transport`, the Dispatcher's socket, as `client` and say hello.
     pub async fn connect(
-        transport: impl ConnectTo<DispatcherClient> + 'static,
+        transport: weave_rpc::Transport,
         client: ClientInfo,
     ) -> Result<Self, Error> {
         Self::connect_with(transport, client, Credentials::Local).await
@@ -67,7 +51,7 @@ impl DispatcherConnection {
     /// WebSocket, a paired device signs the Dispatcher's challenge first, and with `host_id`
     /// checks it's the Dispatcher it paired with.
     pub async fn connect_with(
-        transport: impl ConnectTo<DispatcherClient> + 'static,
+        transport: weave_rpc::Transport,
         client: ClientInfo,
         credentials: Credentials,
     ) -> Result<Self, Error> {
@@ -75,48 +59,24 @@ impl DispatcherConnection {
         let (shutdown, shutdown_rx) = oneshot::channel::<()>();
         let (ended_tx, ended_rx) = oneshot::channel();
         let (paired_tx, paired) = mpsc::unbounded_channel();
-        let (bots_tx, bots) = mpsc::unbounded_channel();
-        let removed_tx = bots_tx.clone();
         let (inbox_tx, inbox) = mpsc::channel(1);
         let (clone_tx, clone_progress) = mpsc::unbounded_channel();
         let driver = tokio::spawn(async move {
             let result = Builder::new(DispatcherClient)
-                .name("weave-dispatcher-client")
+                .on_receive_notification(move |notification: DevicePairedNotification, _cx| {
+                    let _ = paired_tx.send(notification.device);
+                    Ok(())
+                })
+                .on_receive_notification(move |_: InboxChangedNotification, _cx| {
+                    // A single queued invalidation covers all changes until the next list.
+                    let _ = inbox_tx.try_send(());
+                    Ok(())
+                })
                 .on_receive_notification(
-                    async move |notification: DevicePairedNotification, _cx| {
-                        let _ = paired_tx.send(notification.device);
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_notification(
-                    async move |_: InboxChangedNotification, _cx| {
-                        // A single queued invalidation covers all changes until the next list.
-                        let _ = inbox_tx.try_send(());
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_notification(
-                    async move |notification: BotUpdatedNotification, _cx| {
-                        let _ = bots_tx.send(BotChange::Updated(Box::new(notification.bot)));
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_notification(
-                    async move |notification: BotRemovedNotification, _cx| {
-                        let _ = removed_tx.send(BotChange::Removed(notification.bot));
-                        Ok(())
-                    },
-                    agent_client_protocol::on_receive_notification!(),
-                )
-                .on_receive_notification(
-                    async move |notification: ProjectCloneProgressNotification, _cx| {
+                    move |notification: ProjectCloneProgressNotification, _cx| {
                         let _ = clone_tx.send(notification);
                         Ok(())
                     },
-                    agent_client_protocol::on_receive_notification!(),
                 )
                 .connect_with(transport, async move |cx: ConnectionTo<Dispatcher>| {
                     let closed = cx.clone();
@@ -144,7 +104,6 @@ impl DispatcherConnection {
                     client,
                     auth,
                 })
-                .block_task()
                 .await
             }
             Err(error) => Err(error),
@@ -161,7 +120,6 @@ impl DispatcherConnection {
             cx,
             hello,
             paired,
-            bots,
             inbox,
             clone_progress: Some(clone_progress),
             shutdown,
@@ -184,12 +142,6 @@ impl DispatcherConnection {
         self.inbox.recv().await
     }
 
-    /// The next change to the Bots, once this connection watches them (`bots/watch`); none once
-    /// the connection ends.
-    pub async fn bot_change(&mut self) -> Option<BotChange> {
-        self.bots.recv().await
-    }
-
     /// Take the receiver for `projects/cloneProgress` notifications on this connection so it
     /// can be polled concurrently with [`Self::send`].
     pub fn take_clone_progress(
@@ -203,7 +155,7 @@ impl DispatcherConnection {
         &self,
         request: Request,
     ) -> Result<Request::Response, Error> {
-        self.cx.send_request(request).block_task().await
+        self.cx.send_request(request).await
     }
 
     pub async fn shutdown(self) {
@@ -239,10 +191,7 @@ async fn auth(
             key,
             host_id,
         } => {
-            let challenge = cx
-                .send_request(DispatcherChallengeRequest {})
-                .block_task()
-                .await?;
+            let challenge = cx.send_request(DispatcherChallengeRequest {}).await?;
             if host_id.is_some_and(|expected| expected != challenge.dispatcher_id) {
                 return Err(errors::unauthenticated(
                     "another Dispatcher answers there now; pair with it again",
@@ -263,10 +212,7 @@ async fn auth(
             key,
             dispatcher_id,
         } => {
-            let challenge = cx
-                .send_request(DispatcherChallengeRequest {})
-                .block_task()
-                .await?;
+            let challenge = cx.send_request(DispatcherChallengeRequest {}).await?;
             if dispatcher_id.is_some_and(|expected| expected != challenge.dispatcher_id) {
                 return Err(errors::unauthenticated(
                     "another Dispatcher answers there now than the one this computer's Host \

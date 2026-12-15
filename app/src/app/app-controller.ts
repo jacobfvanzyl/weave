@@ -1,6 +1,9 @@
-import type { InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
+import type { CreateElicitationResponse, McpServerStatus, TextResourceContents } from '@/chat/transcript-types';
+import type { BotColor } from '@/session/bots';
+import type { InboxItem, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
-import type { PreviewFileResponse, PreviewRead, ReviewResponse, ReviewSource, Visual } from '@/host/protocol';
+import type { ReviewResponse, ReviewSource, Visual } from '@/chat/transcript-types';
+import type { PreviewFileResponse, PreviewRead } from '@/host/protocol';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
 import type { DecoderFactory } from '@/screen/player';

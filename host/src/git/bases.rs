@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Stdio;
 
-use agent_client_protocol::Error;
 use tokio::io::AsyncBufRead;
 use tokio::io::AsyncBufReadExt as _;
 use tokio::io::BufReader;
@@ -14,6 +13,7 @@ use weave_host_protocol::worktrees::ListWorktreeBasesRequest;
 use weave_host_protocol::worktrees::ListWorktreeBasesResponse;
 use weave_host_protocol::worktrees::RemoteBranch;
 use weave_host_protocol::worktrees::WorktreeBase;
+use weave_rpc::Error;
 
 use super::Git;
 use super::READ_TIMEOUT;

@@ -1,5 +1,5 @@
 [workspace]
-members = ["cli", "coppermind", "dispatcher", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote"]
+members = ["rpc", "cli", "coppermind", "dispatcher", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote"]
 resolver = "3"
 
 [workspace.package]
@@ -17,8 +17,7 @@ weave-host-protocol = { path = "protocol" }
 weave-remote = { path = "remote" }
 weave-thread-protocol = { path = "protocol/thread" }
 
-# Host and Dispatcher JSON-RPC transport and wire types. There is no ACP agent runtime.
-agent-client-protocol = { version = "=5.2.0", features = ["unstable_mcp_over_acp", "unstable_subagents"] }
+weave-rpc = { path = "rpc" }
 anyhow = "1"
 # The Dispatcher's credentials at rest (ADR 0036): a key from the person's passphrase, and
 # authenticated encryption under it.
@@ -70,8 +69,7 @@ thiserror = "2"
 tokio = "1"
 # The Dispatcher's WebSocket, the connections Hosts open to it, and a client's end, as Codex uses.
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
-# The daemon's Unix socket, as byte streams for the ACP SDK.
-tokio-util = { version = "0.7", features = ["compat"] }
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 toml = "0.9"

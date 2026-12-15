@@ -26,14 +26,13 @@ import { sessionKey, sessionOfKey } from '@/app/app-controller';
 import { ScreenError } from '@/screen/screens';
 import { screenOf, screenSource } from '@/session/blocks';
 import { findBlock } from '@/session/layout';
-import { type ClientTool } from './client-tools';
 import { CONNECTION_CLOSED, ConnectError, HostConnection, HostError, type HostEvent } from './connection';
 import type { DeviceKey } from './device-key';
 import type { DispatcherConnection, DispatcherNotification, SocketOpener } from './dispatcher';
 import { type Routes, hostCredentials, webRoutes } from './routes';
 import { HostSessions } from './sessions';
 import {
-  HOST_PROTOCOL, type ClientCapabilities,
+  HOST_PROTOCOL,
   type ClientInfo, type DispatcherHost, type HostSession,
   type HostTerminal,
   type Occurrence, type Project, type Schedule,
@@ -71,8 +70,7 @@ export type HostStoreOptions = {
    * before it's taken for dead and replaced. Defaults to 5 seconds.
    */
   probeTimeout?: number;
-  /** The client tools this device runs for agents, by name (`capabilities.clientTools`). */
-  clientTools?: Record<string, ClientTool>;
+
   /**
    * When to tell subscribers the model changed. Changes made meanwhile are told once, so a
    * replay of thousands of events renders a frame at a time. Defaults to the next frame.
@@ -247,9 +245,7 @@ const scheduleSummary = (schedule: Schedule): ScheduleSummary => ({
   ...(schedule.at !== undefined && schedule.at !== null ? { at: schedule.at } : {}),
   zone: schedule.zone,
   missed: schedule.missed,
-  // A manual run may include attachments added by another client. Name them in the preview
-  // without fetching a resource or rendering untrusted content.
-  prompt: typeof schedule.prompt === 'string' ? schedule.prompt : schedule.prompt.map((block) => block.type === 'text' ? block.text : `[${block.type.replace('_', ' ')}]`).join(' '),
+  prompt: typeof schedule.prompt === 'string' ? schedule.prompt : schedule.prompt.map((block) => block.text).join(' '),
   ...(schedule.paused ? { paused: schedule.paused } : {}),
   ...(schedule.next ? { next: schedule.next } : {}),
   ...(schedule.nextAt !== undefined && schedule.nextAt !== null ? { nextAt: schedule.nextAt } : {}),
@@ -592,7 +588,7 @@ export class HostStore {
     addBotSchedule: async (bot, { name, prompt, zone, at, cron, missed }) => {
       try {
         const { schedule } = await this.#dispatcherApi().request('schedules/add', {
-          thread: bot, name, prompt: promptBlocks(prompt), zone, missed, overlap: 'skip',
+          thread: bot, name, prompt: [{ type: 'text', text: prompt }], zone, missed, overlap: 'skip',
           ...(at === undefined ? { cron } : { at }),
         });
         return scheduleSummary(schedule);
@@ -633,7 +629,6 @@ export class HostStore {
     if (dispatcher.connection !== connection || this.#dispatcher !== dispatcher) return;
     if (notification.method === 'inbox/changed') return dispatcher.inbox.refresh();
   }
-  #capabilities(): ClientCapabilities { return { clientTools: [] }; }
   #entry(hostId: string, name: string): HostEntry {
     return { hostId, name, status: 'connecting', connected: false, stopped: false };
   }
@@ -721,9 +716,9 @@ export class HostStore {
   async #dispatcherConnected(dispatcher: DispatcherEntry, connection: DispatcherConnection) {
     dispatcher.connection = connection;
     const features = connection.hello.features ?? [];
-    const managed = features.includes('nativeDirectoryV1');
-    const triggers = features.includes('nativeTriggersV1');
-    if (!features.includes('nativeThreadsV2')) dispatcher.native = undefined;
+    const managed = features.includes(HOST_PROTOCOL.dispatcher.features.nativeDirectory);
+    const triggers = features.includes(HOST_PROTOCOL.dispatcher.features.nativeTriggers);
+    if (!features.includes(HOST_PROTOCOL.dispatcher.features.nativeThreads)) dispatcher.native = undefined;
     else if (dispatcher.native?.managed !== managed || dispatcher.native.triggers !== triggers) {
       const api = () => {
         if (this.#dispatcher !== dispatcher || dispatcher.stopped) throw new Error('Pairing changed.');
@@ -997,7 +992,6 @@ export class HostStore {
       connection = await HostConnection.connect({
         connector: local?.connector ?? this.#routes.host({ pairing, hostId: entry.hostId, client: this.#options.client }),
         client: this.#options.client,
-        capabilities: this.#capabilities(),
         credentials: hostCredentials(Boolean(local)),
         // What it sends during hello, its close included, is answered by `connect` failing.
         onEvent: (event) => { if (connection) this.#event(entry, connection, event); },
@@ -1665,11 +1659,6 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.watchPending) ? { reportsRequests: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.previewFile) ? { canPreview: true } : {}),
-        ...(entry.connection?.supports(HOST_PROTOCOL.features.worktreeReview) ? { canReviewGit: true } : {}),
-        ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
-        ...(entry.connection?.supports(HOST_PROTOCOL.features.threadRuntimeV1)
-          && this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.threadRuntimeV1)
-          ? { canViewThreads: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktrees) ? { canWorktree: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.worktreeBases) ? { canListBases: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.terminals) ? { canTerminals: true } : {}),

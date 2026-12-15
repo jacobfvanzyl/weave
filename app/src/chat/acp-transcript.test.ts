@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RequestPermissionRequest, SessionUpdate } from '@/host/protocol';
+import type { RequestPermissionRequest, SessionUpdate } from '@/chat/transcript-types';
 import {
   type AcpTranscriptEvent,
   allSubagents,

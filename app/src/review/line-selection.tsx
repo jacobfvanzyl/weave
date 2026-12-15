@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react';
 import { CITATION_LIMIT, type ReviewCitation } from '@/chat/citation';
 import { Button } from '@/components/ui/button';
-import type { Diff } from '@/host/protocol';
+import type { Diff } from '@/chat/transcript-types';
 import { cn } from '@/lib/utils';
 import { annotationQuote, Annotations, reportedRevision, type Lines, type Origin, type Side } from './annotation';
 import { RangeLocation } from './range-location';

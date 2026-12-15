@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { LinkConfirmation } from '@/components/external-link';
-import type { Visual } from '@/host/protocol';
+import type { Visual } from '@/chat/transcript-types';
 
 function palette() {
   const root = document.documentElement;

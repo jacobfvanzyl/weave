@@ -9,7 +9,7 @@ import type { Lines, Origin } from '@/review/annotation';
 import { platform } from '@/app/platform';
 import { PathLabel } from '@/components/path-label';
 import { Button } from '@/components/ui/button';
-import type { Diff, ToolCallStatus } from '@/host/protocol';
+import type { Diff, ToolCallStatus } from '@/chat/transcript-types';
 import { cn } from '@/lib/utils';
 import { changesOf, type ReportedEdit, withContext } from './changes';
 

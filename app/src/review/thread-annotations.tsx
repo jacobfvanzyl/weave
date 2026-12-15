@@ -5,7 +5,7 @@ import { reportedEdits } from '@/chat/changes';
 import type { ReviewCitation } from '@/chat/citation';
 import { EditView } from '@/chat/edit-view';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
-import type { Diff } from '@/host/protocol';
+import type { Diff } from '@/chat/transcript-types';
 import { Annotations, rangeLabel, reportedRevision, type Annotation } from './annotation';
 import { OpenFile } from './file-target';
 

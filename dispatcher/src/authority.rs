@@ -1,8 +1,8 @@
 //! Resolve only native Thread IDs. A machine cannot claim a Thread by advertising a capability.
-use agent_client_protocol::Error;
 use weave_host_protocol::dispatcher::ResolveThreadRequest;
 use weave_host_protocol::dispatcher::ThreadAuthority;
 use weave_host_protocol::threads::is_weave_id;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::durable::Socket;

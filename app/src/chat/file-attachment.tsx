@@ -6,7 +6,7 @@ import {
 } from '@/components/ui/attachment';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
-import type { TextResourceContents } from '@/host/protocol';
+import type { TextResourceContents } from '@/chat/transcript-types';
 import { DocumentView } from '@/review/document-view';
 import { documentName } from './prompt-text-files';
 

@@ -7,12 +7,12 @@ use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
-use agent_client_protocol::Error;
 use weave_host_protocol::files::FileEntry;
 use weave_host_protocol::files::FileKind;
 use weave_host_protocol::files::ListFilesRequest;
 use weave_host_protocol::files::ListFilesResponse;
 use weave_host_protocol::files::MAX_ENTRIES;
+use weave_rpc::Error;
 
 /// List the directory `request` names, or `home` when it names none.
 pub(crate) fn list(request: &ListFilesRequest, home: &Path) -> Result<ListFilesResponse, Error> {

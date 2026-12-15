@@ -3,7 +3,7 @@ import { ArrowExpand01Icon, ZoomInIcon, ZoomOutIcon } from '@hugeicons/core-free
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import type { Visual } from '@/host/protocol';
+import type { Visual } from '@/chat/transcript-types';
 import { VisualFrame } from './visual-frame';
 
 /** A second view of the same verified bytes. The inline document keeps its

@@ -8,7 +8,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use serde_json::Value;
 use serde_json::json;
@@ -19,6 +18,7 @@ use weave_host::terminals::Owner;
 use weave_host::terminals::Start;
 use weave_host::terminals::Wire;
 use weave_host_protocol::errors;
+use weave_rpc::Error;
 
 #[derive(Default)]
 pub struct FakeOwner {

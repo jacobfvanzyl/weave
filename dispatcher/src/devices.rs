@@ -8,8 +8,6 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
 use weave_host_protocol::DispatcherClient;
 use weave_host_protocol::Timestamp;
 use weave_host_protocol::devices::Device;
@@ -23,6 +21,8 @@ use weave_remote::pairing::Offers;
 use weave_remote::pairing::device_id;
 use weave_remote::pairing::signed;
 use weave_remote::pairing::verifying_key;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
 
 use crate::internal;
 use crate::lock;

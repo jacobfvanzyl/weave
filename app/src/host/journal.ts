@@ -1,7 +1,11 @@
 import type { AcpTranscriptEvent } from '@/chat/acp-transcript';
-import type { OpenedThread } from './connection';
-import type { AgentRelease, JournalPosition, ThreadEventNotification, TurnOrigin } from './protocol';
+import type { AgentRelease, JournalPosition, ThreadEventNotification, TurnOrigin } from '@/chat/transcript-types';
 import { HOST_PROTOCOL } from './protocol';
+
+export type OpenedThread = {
+  state: { journal: { id: string; head: number } };
+  replay?: { from: number; reset: boolean };
+};
 
 /**
  * Where this client is in one attached thread's journal. A client attaches after the last

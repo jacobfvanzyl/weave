@@ -11,8 +11,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
 use weave_host_protocol::DispatcherClient;
 use weave_host_protocol::dispatcher::AddProjectRequest;
 use weave_host_protocol::dispatcher::CloneProjectRequest;
@@ -31,6 +29,8 @@ use weave_host_protocol::worktrees::CloneCredential;
 use weave_host_protocol::worktrees::CloneRepositoryProgressNotification;
 use weave_host_protocol::worktrees::CloneRepositoryRequest;
 use weave_host_protocol::worktrees::REPOS_CLONE_FEATURE;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::internal;

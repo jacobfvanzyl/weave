@@ -7,7 +7,7 @@ import { BotIcon } from '@hugeicons/core-free-icons';
 import type { BotChange, BotSummary } from '@/app/app-controller';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import type { BotColor } from '@/host/protocol';
+import type { BotColor } from '@/session/bots';
 import { cn } from '@/lib/utils';
 import { BOT_COLORS, BOT_EMOJI, typedEmoji } from '@/session/bots';
 

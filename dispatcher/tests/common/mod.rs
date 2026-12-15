@@ -13,7 +13,6 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use serde_json::json;
 use tokio::net::UnixListener;
@@ -45,9 +44,9 @@ use weave_host_protocol::dispatcher::DispatcherAddress;
 use weave_host_protocol::dispatcher::DispatcherHost;
 use weave_host_protocol::dispatcher::JoinDispatcherRequest;
 use weave_host_protocol::dispatcher::JoinedDispatcher;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::Service;
+use weave_rpc::Error;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
@@ -259,13 +258,10 @@ impl World {
     }
 
     pub async fn local(&self) -> HostConnection {
-        let (connection, _events) = HostConnection::connect(
-            self.daemon.connect_in_process(),
-            info("weave"),
-            ClientCapabilities::default(),
-        )
-        .await
-        .expect("a local client");
+        let (connection, _events) =
+            HostConnection::connect(self.daemon.connect_in_process(), info("weave"))
+                .await
+                .expect("a local client");
         connection
     }
 

@@ -21,7 +21,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde::Serialize;
@@ -54,6 +53,7 @@ use weave_remote::preamble;
 use weave_remote::websocket;
 use weave_remote::websocket::RemoteConfig;
 use weave_remote::websocket::WebSocketStream;
+use weave_rpc::Error;
 
 use crate::Shared;
 use crate::devices::random_id;

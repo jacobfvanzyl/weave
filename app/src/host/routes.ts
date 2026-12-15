@@ -16,7 +16,7 @@ export type Routes = {
     pairing: DispatcherPairing;
     client: ClientInfo;
     onClosed(close: { code?: number; reason?: string }): void;
-    /** What it tells the connection, as after `bots/watch`. */
+    /** What it tells the connection, as after `inbox/watch`. */
     onNotification?(notification: DispatcherNotification): void;
     signal?: AbortSignal;
   }): Promise<DispatcherConnection>;

@@ -1,8 +1,0 @@
----
-source: protocol/tests/wire.rs
-expression: "message(&UnwatchThreadsRequest {})"
----
-{
-  "method": "threads/unwatch",
-  "params": {}
-}

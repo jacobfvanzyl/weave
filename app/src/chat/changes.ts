@@ -1,5 +1,5 @@
 import { diffLines } from 'diff';
-import type { Diff, ToolCallStatus } from '@/host/protocol';
+import type { Diff, ToolCallStatus } from '@/chat/transcript-types';
 import { isPrompt, type TranscriptEntry } from './acp-transcript';
 import { messageText } from './message-text';
 

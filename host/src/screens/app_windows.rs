@@ -11,8 +11,6 @@ use std::sync::Mutex;
 use std::sync::Weak;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
-use agent_client_protocol::Responder;
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use futures::future::Shared;
@@ -27,6 +25,8 @@ use weave_host_protocol::screens::KeepWindowRequest;
 use weave_host_protocol::screens::KeepWindowResponse;
 use weave_host_protocol::screens::Window;
 use weave_host_protocol::sessions::layout;
+use weave_rpc::Error;
+use weave_rpc::Responder;
 
 use super::EXIT_NO_WINDOW;
 use super::EXIT_PERMISSION;

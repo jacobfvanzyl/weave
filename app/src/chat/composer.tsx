@@ -1,7 +1,7 @@
 import { Spinner } from '@/components/ui/spinner';
 import { useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { QueuedPrompt } from '@/app/app-controller';
-import type { SessionConfigOption } from '@/host/protocol';
+import type { SessionConfigOption } from '@/chat/transcript-types';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, ArrowLeft01Icon, ArrowRight01Icon, Cancel01Icon, PlayListAddIcon, SendIcon, StopIcon } from '@hugeicons/core-free-icons';
 import type { AcpTranscript } from './acp-transcript';

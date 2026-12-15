@@ -23,8 +23,6 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
 use serde_json::Value;
 use serde_json::json;
 use tokio::sync::OnceCell;
@@ -45,6 +43,8 @@ use weave_host_protocol::terminals::TerminalSize;
 use weave_host_protocol::terminals::TerminalUpdatedNotification;
 use weave_host_protocol::terminals::stream::TICKET_LIFETIME_MS;
 use weave_host_protocol::threads::ThreadId;
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
 
 pub use self::holder::Holders;
 pub use self::holder::Launch;
@@ -489,7 +489,7 @@ impl Terminals {
 }
 
 /// A notification of a scope's terminals.
-trait TerminalNotification: agent_client_protocol::JsonRpcNotification + Clone {
+trait TerminalNotification: weave_rpc::JsonRpcNotification + Clone {
     fn scope(&self) -> &Path;
 }
 

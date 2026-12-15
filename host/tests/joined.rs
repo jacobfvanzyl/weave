@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
-use agent_client_protocol::UntypedMessage;
+use weave_rpc::Error;
+
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -33,7 +33,6 @@ use weave_host_client::HostEvent;
 use weave_host_client::remote::DeviceKey;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::ChallengeRequest;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::StatusRequest;
 
@@ -84,13 +83,45 @@ fn info(name: &str) -> ClientInfo {
 }
 
 async fn local(daemon: &Daemon) -> (HostConnection, UnboundedReceiver<HostEvent>) {
-    HostConnection::connect(
-        daemon.connect_in_process(),
-        info("weave"),
-        ClientCapabilities::default(),
-    )
-    .await
-    .expect("a local client")
+    HostConnection::connect(daemon.connect_in_process(), info("weave"))
+        .await
+        .expect("a local client")
+}
+
+#[tokio::test]
+async fn an_agent_era_client_gets_the_supported_range_before_it_can_start_work() {
+    use weave_host_protocol::HostClient;
+    use weave_host_protocol::VersionRange;
+    use weave_host_protocol::hello::Auth;
+    use weave_host_protocol::hello::HelloRequest;
+    use weave_rpc::Builder;
+
+    let world = World::new();
+    let daemon = world.daemon();
+    Builder::new(HostClient)
+        .connect_with(daemon.connect_in_process(), |cx| async move {
+            let error = cx
+                .send_request(HelloRequest {
+                    protocol: VersionRange { min: 3, max: 3 },
+                    client: info("v3"),
+                    auth: Auth::Local,
+                })
+                .await
+                .expect_err("v3 must not negotiate a v4 Host");
+            assert_eq!(error.code, errors::INCOMPATIBLE_PROTOCOL);
+            assert_eq!(
+                error.data,
+                Some(serde_json::json!(VersionRange::supported()))
+            );
+            let refused = cx
+                .send_request(StatusRequest {})
+                .await
+                .expect_err("no successful hello");
+            assert_eq!(refused.code, errors::UNAUTHENTICATED);
+            Ok(())
+        })
+        .await
+        .expect("version negotiation");
 }
 
 #[tokio::test]
@@ -119,23 +150,21 @@ async fn the_socket_takes_no_device_pairing_or_dispatcher_and_gives_no_challenge
         ),
         (Credentials::Dispatcher, "only a connection the Host opened"),
     ] {
-        let refused = HostConnection::connect_with(
-            daemon.connect_in_process(),
-            info("weave"),
-            ClientCapabilities::default(),
-            credentials,
-        )
-        .await
-        .err()
-        .expect("refused");
+        let refused =
+            HostConnection::connect_with(daemon.connect_in_process(), info("weave"), credentials)
+                .await
+                .err()
+                .expect("refused");
         assert!(matches!(refused, ConnectError::Refused(_)), "{refused}");
         assert!(refused.to_string().contains(said), "{refused}");
     }
     // Nor does it offer, list or revoke devices, or say it does.
     assert!(!local.hello().features.iter().any(|f| f == "devices"));
     for method in ["devices/offer", "devices/list", "devices/revoke"] {
-        let request = UntypedMessage::new(method, serde_json::json!({})).expect("a request");
-        let error = local.send(request).await.expect_err(method);
+        let error = local
+            .request::<serde_json::Value>(method, &serde_json::json!({}))
+            .await
+            .expect_err(method);
         assert_eq!(
             error.code,
             Error::method_not_found().code,

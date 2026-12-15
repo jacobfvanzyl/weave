@@ -12,7 +12,7 @@ import { VisualEntry } from './visual-entry';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptAttachment, QueuedPrompt } from '@/app/app-controller';
 import { RequestDeadline } from '@/components/request-deadline';
-import type { CreateElicitationResponse } from '@/host/protocol';
+import type { CreateElicitationResponse } from '@/chat/transcript-types';
 import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AiBrainIcon,

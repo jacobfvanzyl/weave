@@ -14,8 +14,6 @@
 //!    Host's state directory, places file-level symlinks into `$HOME`, unlinks removed paths it
 //!    previously owned, prunes unreferenced blobs, and returns [`DotfilesHostReport`].
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -135,7 +133,7 @@ pub struct DotfilesConflict {
 
 /// What a Host did for a dotfiles sync, returned by `dotfiles/apply` (or `dotfiles/plan` when
 /// no blob transfer was needed).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct DotfilesHostReport {
@@ -164,9 +162,8 @@ pub struct DotfilesHostReport {
 
 /// `dotfiles/plan`: begin syncing a dotfiles commit (or clearing managed dotfiles) on a Host.
 /// Refused for any client but the Dispatcher the Host joined ([`crate::errors::FORBIDDEN`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/plan", response = PlanDotfilesResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDotfilesRequest {
     /// Canonical remote identity (e.g. `github.com/owner/repo`) for local checkout detection.
@@ -186,7 +183,7 @@ pub struct PlanDotfilesRequest {
     pub entries: Vec<DotfilesEntry>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PlanDotfilesResponse {
@@ -214,9 +211,8 @@ pub struct DotfilesBlobChunk {
 
 /// `dotfiles/put`: send one or more chunks of missing blobs to the Host's blob cache.
 /// Refused for any client but the Dispatcher the Host joined ([`crate::errors::FORBIDDEN`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/put", response = Empty)]
 pub struct PutDotfilesBlobsRequest {
     pub chunks: Vec<DotfilesBlobChunk>,
 }
@@ -224,9 +220,12 @@ pub struct PutDotfilesBlobsRequest {
 /// `dotfiles/apply`: apply the plan staged by the preceding `dotfiles/plan` once all missing
 /// blobs have been uploaded with `dotfiles/put`. Refused for any client but the Dispatcher the
 /// Host joined ([`crate::errors::FORBIDDEN`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "dotfiles/apply", response = DotfilesHostReport)]
 pub struct ApplyDotfilesRequest {
     pub commit: String,
 }
+
+weave_rpc::request!(PlanDotfilesRequest, "dotfiles/plan", PlanDotfilesResponse);
+weave_rpc::request!(PutDotfilesBlobsRequest, "dotfiles/put", Empty);
+weave_rpc::request!(ApplyDotfilesRequest, "dotfiles/apply", DotfilesHostReport);

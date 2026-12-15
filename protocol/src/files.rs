@@ -9,8 +9,6 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::JsonRpcRequest;
-use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
@@ -27,9 +25,8 @@ pub const PREVIEW_CHUNK_BYTES: usize = 256 * 1024;
 pub const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Inspect a link on the attached Thread's Host. Bytes require a second request.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "files/preview", response = PreviewFileResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewFileRequest {
     pub thread_id: ThreadId,
@@ -48,7 +45,7 @@ pub struct PreviewRead {
     pub allow_outside: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewFileResponse {
@@ -66,9 +63,8 @@ pub struct PreviewFileResponse {
 }
 
 /// `files/list`: what a directory on the Host's computer holds, by name and kind.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[request(method = "files/list", response = ListFilesResponse)]
 #[serde(rename_all = "camelCase")]
 pub struct ListFilesRequest {
     /// An absolute path; the home directory of the Host's user when absent.
@@ -79,7 +75,7 @@ pub struct ListFilesRequest {
     pub hidden: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct ListFilesResponse {
@@ -117,3 +113,6 @@ pub enum FileKind {
     #[serde(other)]
     Other,
 }
+
+weave_rpc::request!(PreviewFileRequest, "files/preview", PreviewFileResponse);
+weave_rpc::request!(ListFilesRequest, "files/list", ListFilesResponse);

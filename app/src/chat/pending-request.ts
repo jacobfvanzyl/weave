@@ -1,4 +1,4 @@
-import type { CreateElicitationResponse } from '@/host/protocol';
+import type { CreateElicitationResponse } from '@/chat/transcript-types';
 import type { RequestStatus } from './acp-transcript';
 
 /** What a card says once its request stopped waiting other than by this device's answer, as the TUI says it. */

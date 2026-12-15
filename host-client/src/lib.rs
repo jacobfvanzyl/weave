@@ -13,67 +13,40 @@ mod key_file;
 pub mod paired;
 pub mod remote;
 
-use agent_client_protocol::Builder;
-use agent_client_protocol::ConnectTo;
-use agent_client_protocol::ConnectionTo;
-use agent_client_protocol::Error;
-use agent_client_protocol::ErrorCode;
-use agent_client_protocol::JsonRpcRequest;
+use weave_rpc::Builder;
+
+use weave_rpc::ConnectionTo;
+use weave_rpc::Error;
+
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use weave_host_protocol::Host;
 use weave_host_protocol::HostClient;
 use weave_host_protocol::VersionRange;
-use weave_host_protocol::agents::UpdateAvailableNotification;
 use weave_host_protocol::devices::NewDevice;
 use weave_host_protocol::devices::auth_message;
 use weave_host_protocol::errors;
-use weave_host_protocol::events::AgentNoticeNotification;
-use weave_host_protocol::events::ElicitationCompletedNotification;
-use weave_host_protocol::events::ThreadChangedNotification;
-use weave_host_protocol::events::ThreadEventNotification;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ChallengeRequest;
-use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientId;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::hello::HelloRequest;
 use weave_host_protocol::hello::HelloResponse;
-use weave_host_protocol::pending::PendingAddedNotification;
 use weave_host_protocol::pending::PendingChangedNotification;
-use weave_host_protocol::pending::PendingResolvedNotification;
 use weave_host_protocol::sessions::SessionEndedNotification;
 use weave_host_protocol::sessions::SessionUpdatedNotification;
 use weave_host_protocol::terminals::TerminalRemovedNotification;
 use weave_host_protocol::terminals::TerminalUpdatedNotification;
-use weave_host_protocol::threads::ThreadRemovedNotification;
-use weave_host_protocol::threads::ThreadUpdatedNotification;
-use weave_host_protocol::tools::HostCallNotification;
-use weave_host_protocol::tools::ToolCallCancelledNotification;
-use weave_host_protocol::tools::ToolCallNotification;
 use weave_host_protocol::worktrees::CloneRepositoryProgressNotification;
+use weave_rpc::JsonRpcRequest;
 
 pub use crate::remote::Credentials;
 
 /// Everything the Host sends, in order.
 #[derive(Debug)]
 pub enum HostEvent {
-    /// A journaled event of a thread this client is attached to.
-    Event(Box<ThreadEventNotification>),
-    Changed(ThreadChangedNotification),
-    PendingAdded(Box<PendingAddedNotification>),
     PendingChanged(PendingChangedNotification),
-    PendingResolved(PendingResolvedNotification),
-    ElicitationCompleted(ElicitationCompletedNotification),
-    /// What an attached thread's agent told the person outside the conversation; not journaled.
-    AgentNotice(AgentNoticeNotification),
-    /// A newer version of an attached thread's agent is out.
-    UpdateAvailable(UpdateAvailableNotification),
-    /// A thread appeared or changed, while this client watches the Host's threads.
-    ThreadUpdated(Box<ThreadUpdatedNotification>),
-    /// A thread went away, while this client watches the Host's threads.
-    ThreadRemoved(ThreadRemovedNotification),
     /// A terminal started or changed, in a scope this client watches.
     TerminalUpdated(Box<TerminalUpdatedNotification>),
     /// A terminal ended, in a scope this client watches.
@@ -82,14 +55,6 @@ pub enum HostEvent {
     SessionUpdated(Box<SessionUpdatedNotification>),
     /// A Session ended, while this client watches it.
     SessionEnded(SessionEndedNotification),
-    /// A thread's agent called a tool this service declared (`service/toolCall`); answer it
-    /// with `service/answerTool`.
-    ToolCall(Box<ToolCallNotification>),
-    /// A thread's agent called a Host tool naming another Host, and this service said it
-    /// reaches the person's Hosts (`service/hostCall`); answer it with `service/answerTool`.
-    HostCall(Box<HostCallNotification>),
-    /// The agent stopped waiting for a call to this service.
-    ToolCallCancelled(ToolCallCancelledNotification),
     /// Progress while a `repos/clone` request is running on the Host.
     CloneProgress(CloneRepositoryProgressNotification),
     /// The connection ended. Carries the reason unless it closed cleanly.
@@ -138,172 +103,55 @@ pub struct HostHandle {
 impl HostConnection {
     /// Connect over `transport` and say hello as `client`, authenticating as a local client.
     pub async fn connect(
-        transport: impl ConnectTo<HostClient> + 'static,
+        transport: weave_rpc::Transport,
         client: ClientInfo,
-        capabilities: ClientCapabilities,
     ) -> Result<(Self, mpsc::UnboundedReceiver<HostEvent>), ConnectError> {
-        Self::connect_with(transport, client, capabilities, Credentials::Local).await
+        Self::connect_with(transport, client, Credentials::Local).await
     }
 
     /// Connect over `transport` and say hello as `client` with `credentials`: a paired
     /// device answers the Host's challenge first.
     pub async fn connect_with(
-        transport: impl ConnectTo<HostClient> + 'static,
+        transport: weave_rpc::Transport,
         client: ClientInfo,
-        capabilities: ClientCapabilities,
         credentials: Credentials,
     ) -> Result<(Self, mpsc::UnboundedReceiver<HostEvent>), ConnectError> {
         let (events, mut event_rx) = mpsc::unbounded_channel();
-        let on_event = events.clone();
-        let on_changed = events.clone();
-        let on_added = events.clone();
         let on_pending_changes = events.clone();
-        let on_resolved = events.clone();
-        let on_completed = events.clone();
-        let on_notice = events.clone();
-        let on_update = events.clone();
-        let on_thread_updated = events.clone();
-        let on_thread_removed = events.clone();
         let on_terminal_updated = events.clone();
         let on_terminal_removed = events.clone();
         let on_session_updated = events.clone();
         let on_session_ended = events.clone();
-        let on_tool_call = events.clone();
-        let on_tool_call_cancelled = events.clone();
-        let on_host_call = events.clone();
         let on_clone_progress = events.clone();
         // Handlers run inside the dispatch loop, in the order messages arrived; each only
         // passes its message on.
         let builder = Builder::new(HostClient)
-            .name("weave-host-client")
+            .on_receive_notification(move |notification: PendingChangedNotification, _cx| {
+                let _ = on_pending_changes.send(HostEvent::PendingChanged(notification));
+                Ok(())
+            })
+            .on_receive_notification(move |notification: TerminalUpdatedNotification, _cx| {
+                let _ =
+                    on_terminal_updated.send(HostEvent::TerminalUpdated(Box::new(notification)));
+                Ok(())
+            })
+            .on_receive_notification(move |notification: TerminalRemovedNotification, _cx| {
+                let _ = on_terminal_removed.send(HostEvent::TerminalRemoved(notification));
+                Ok(())
+            })
+            .on_receive_notification(move |notification: SessionUpdatedNotification, _cx| {
+                let _ = on_session_updated.send(HostEvent::SessionUpdated(Box::new(notification)));
+                Ok(())
+            })
+            .on_receive_notification(move |notification: SessionEndedNotification, _cx| {
+                let _ = on_session_ended.send(HostEvent::SessionEnded(notification));
+                Ok(())
+            })
             .on_receive_notification(
-                async move |notification: ThreadEventNotification, _cx| {
-                    let _ = on_event.send(HostEvent::Event(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ThreadChangedNotification, _cx| {
-                    let _ = on_changed.send(HostEvent::Changed(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: PendingAddedNotification, _cx| {
-                    let _ = on_added.send(HostEvent::PendingAdded(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: PendingChangedNotification, _cx| {
-                    let _ = on_pending_changes.send(HostEvent::PendingChanged(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: PendingResolvedNotification, _cx| {
-                    let _ = on_resolved.send(HostEvent::PendingResolved(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: AgentNoticeNotification, _cx| {
-                    let _ = on_notice.send(HostEvent::AgentNotice(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ElicitationCompletedNotification, _cx| {
-                    let _ = on_completed.send(HostEvent::ElicitationCompleted(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: UpdateAvailableNotification, _cx| {
-                    let _ = on_update.send(HostEvent::UpdateAvailable(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ThreadUpdatedNotification, _cx| {
-                    let _ =
-                        on_thread_updated.send(HostEvent::ThreadUpdated(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ThreadRemovedNotification, _cx| {
-                    let _ = on_thread_removed.send(HostEvent::ThreadRemoved(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: TerminalUpdatedNotification, _cx| {
-                    let _ = on_terminal_updated
-                        .send(HostEvent::TerminalUpdated(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: TerminalRemovedNotification, _cx| {
-                    let _ = on_terminal_removed.send(HostEvent::TerminalRemoved(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: SessionUpdatedNotification, _cx| {
-                    let _ =
-                        on_session_updated.send(HostEvent::SessionUpdated(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: SessionEndedNotification, _cx| {
-                    let _ = on_session_ended.send(HostEvent::SessionEnded(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ToolCallNotification, _cx| {
-                    let _ = on_tool_call.send(HostEvent::ToolCall(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: HostCallNotification, _cx| {
-                    let _ = on_host_call.send(HostEvent::HostCall(Box::new(notification)));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: ToolCallCancelledNotification, _cx| {
-                    let _ = on_tool_call_cancelled.send(HostEvent::ToolCallCancelled(notification));
-                    Ok(())
-                },
-                agent_client_protocol::on_receive_notification!(),
-            )
-            .on_receive_notification(
-                async move |notification: CloneRepositoryProgressNotification, _cx| {
+                move |notification: CloneRepositoryProgressNotification, _cx| {
                     let _ = on_clone_progress.send(HostEvent::CloneProgress(notification));
                     Ok(())
                 },
-                agent_client_protocol::on_receive_notification!(),
             );
 
         let (cx_tx, cx_rx) = oneshot::channel();
@@ -330,7 +178,7 @@ impl HostConnection {
             };
             return Err(ConnectError::Connection(error));
         };
-        let hello = match say_hello(&cx, client, capabilities, credentials).await {
+        let hello = match say_hello(&cx, client, credentials).await {
             Ok(hello) => hello,
             Err(error) => {
                 let _ = shutdown.send(());
@@ -364,7 +212,6 @@ impl HostConnection {
 async fn say_hello(
     cx: &ConnectionTo<Host>,
     client: ClientInfo,
-    capabilities: ClientCapabilities,
     credentials: Credentials,
 ) -> Result<HelloResponse, ConnectError> {
     let auth = match credentials {
@@ -390,7 +237,6 @@ async fn say_hello(
         } => {
             let challenge = cx
                 .send_request(ChallengeRequest {})
-                .block_task()
                 .await
                 .map_err(hello_failed)?;
             if host_id.is_some_and(|expected| expected != challenge.host_id) {
@@ -412,12 +258,8 @@ async fn say_hello(
         protocol: VersionRange::supported(),
         client,
         auth,
-        capabilities,
     };
-    cx.send_request(request)
-        .block_task()
-        .await
-        .map_err(hello_failed)
+    cx.send_request(request).await.map_err(hello_failed)
 }
 
 /// Why `host/hello` failed, as the client should explain it.
@@ -429,8 +271,8 @@ fn hello_failed(error: Error) -> ConnectError {
             error.message
         ));
     }
-    // A Host from before this protocol answers nothing but ACP.
-    if error.code == ErrorCode::METHOD_NOT_FOUND {
+    // A peer without host/hello predates this protocol.
+    if error.code == Error::method_not_found().code {
         return ConnectError::Incompatible(
             "the running weave Host is older than this weave; restart it with `weave daemon \
              restart`"
@@ -441,6 +283,13 @@ fn hello_failed(error: Error) -> ConnectError {
 }
 
 impl HostHandle {
+    pub async fn request<T: serde::de::DeserializeOwned>(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<T, Error> {
+        self.cx.request(method, params).await
+    }
     /// What the Host said at hello.
     pub fn hello(&self) -> &HelloResponse {
         &self.hello
@@ -456,6 +305,6 @@ impl HostHandle {
         &self,
         request: Request,
     ) -> Result<Request::Response, Error> {
-        self.cx.send_request(request).block_task().await
+        self.cx.send_request(request).await
     }
 }

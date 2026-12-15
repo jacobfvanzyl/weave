@@ -101,7 +101,7 @@ async fn joined(
 async fn connect(
     joined: &JoinedKey,
     credentials: Credentials,
-) -> Result<DispatcherConnection, agent_client_protocol::Error> {
+) -> Result<DispatcherConnection, weave_rpc::Error> {
     connect_closing(joined, credentials)
         .await
         .map(|(connection, _closed)| connection)
@@ -111,7 +111,7 @@ async fn connect(
 async fn connect_closing(
     joined: &JoinedKey,
     credentials: Credentials,
-) -> Result<(DispatcherConnection, CloseReason), agent_client_protocol::Error> {
+) -> Result<(DispatcherConnection, CloseReason), weave_rpc::Error> {
     let DispatcherAddress::Url(url) = &joined.address else {
         panic!("a URL for a Host elsewhere: {:?}", joined.address);
     };

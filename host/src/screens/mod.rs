@@ -74,7 +74,6 @@ use std::sync::Mutex;
 use std::sync::Weak;
 use std::time::Duration;
 
-use agent_client_protocol::Error;
 use serde::Deserialize;
 use serde_json::json;
 use weave_host_protocol::Timestamp;
@@ -84,6 +83,7 @@ use weave_host_protocol::screens::ScreenPermissionsResponse;
 use weave_host_protocol::screens::Window;
 use weave_host_protocol::screens::stream::Codec;
 use weave_host_protocol::screens::stream::TICKET_LIFETIME_MS;
+use weave_rpc::Error;
 
 pub(crate) use self::app_windows::Choices;
 pub(crate) use self::app_windows::PendingKeep;
