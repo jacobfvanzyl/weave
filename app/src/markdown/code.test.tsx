@@ -1,12 +1,36 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { appearance, applyAppearance } from '@/app/appearance';
+import { SettingsDialog } from '@/components/settings-dialog';
 import { platform } from '@/app/platform';
 import { MessageResponse } from '@/components/ai-elements/message';
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('code in a reply', () => {
+  it('uses the saved appearance preference on open replies while preserving local overrides', async () => {
+    const user = userEvent.setup();
+    const text = '```ts one.ts\nconst first = 1;\n```\n\n```ts two.ts\nconst next = 2;\n```';
+    const view = render(<MessageResponse>{text}</MessageResponse>);
+    const wraps = () => screen.getAllByRole('button', { name: 'Wrap lines' });
+    await user.click(wraps()[0]);
+    await user.click(wraps()[0]);
+    const settings = render(<SettingsDialog open onOpenChange={() => {}} />);
+    const defaultWrap = screen.getByRole('checkbox', { name: /Wrap code in replies/ });
+    expect(defaultWrap).toBeChecked();
+    await user.click(defaultWrap);
+    settings.unmount();
+    expect(wraps().map((button) => button.getAttribute('aria-pressed'))).toEqual(['true', 'false']);
+    view.unmount();
+    applyAppearance(appearance());
+    const reopened = render(<MessageResponse>{text}</MessageResponse>);
+    expect(wraps().map((button) => button.getAttribute('aria-pressed'))).toEqual(['false', 'false']);
+    reopened.unmount();
+    localStorage.removeItem('weave.appearance');
+    applyAppearance(appearance());
+  });
+
   it('shows the supplied filename, wraps locally and copies indentation and trailing whitespace exactly', async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();

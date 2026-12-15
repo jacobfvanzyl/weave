@@ -19,6 +19,7 @@ import { worktreeSettings, saveWorktreeSettings } from '@/session/worktree';
 const settings = [
   { key: 'largeText', title: 'Larger text', hint: 'Increase message and composer text.' },
   { key: 'wide', title: 'Wide conversations', hint: 'Use the full width of each thread.' },
+  { key: 'wrapCode', title: 'Wrap code in replies', hint: 'Fit long lines to the width of the conversation.' },
   { key: 'compact', title: 'Compact sidebar', hint: 'Hide Bot previews and fit more rows.' },
 ] as const;
 

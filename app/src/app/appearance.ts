@@ -1,8 +1,10 @@
+import { useSyncExternalStore } from 'react';
+
 /** The device's reading and appearance choices, shared between the shell and live dialogs. */
 export const themes = ['system', 'light', 'dark', 'mocha'] as const;
 export type Theme = (typeof themes)[number];
-export type Appearance = { theme: Theme; largeText: boolean; compact: boolean; wide: boolean };
-const defaults: Appearance = { theme: 'dark', largeText: false, compact: false, wide: false };
+export type Appearance = { theme: Theme; largeText: boolean; compact: boolean; wide: boolean; wrapCode?: boolean };
+const defaults: Appearance = { theme: 'dark', largeText: false, compact: false, wide: false, wrapCode: true };
 const key = 'weave.appearance';
 
 export function appearance(): Appearance {
@@ -13,10 +15,23 @@ export function appearance(): Appearance {
       largeText: saved.largeText === true,
       compact: saved.compact === true,
       wide: saved.wide === true,
+      wrapCode: saved.wrapCode !== false,
     };
   } catch {
     return defaults;
   }
+}
+
+// The wrap toggle needs the active default for its accessible pressed state too.
+let wrapCode = true;
+const wrapListeners = new Set<() => void>();
+function subscribeToWrap(listener: () => void) {
+  wrapListeners.add(listener);
+  return () => { wrapListeners.delete(listener); };
+}
+
+export function useCodeWrapDefault() {
+  return useSyncExternalStore(subscribeToWrap, () => wrapCode);
 }
 
 export function applyAppearance(value: Appearance, light = window.matchMedia?.('(prefers-color-scheme: light)').matches ?? false) {
@@ -27,6 +42,11 @@ export function applyAppearance(value: Appearance, light = window.matchMedia?.('
   root.toggleAttribute('data-large-text', value.largeText);
   root.toggleAttribute('data-compact', value.compact);
   root.toggleAttribute('data-wide', value.wide);
+  const wrap = value.wrapCode !== false;
+  if (wrap !== wrapCode) {
+    wrapCode = wrap;
+    for (const listener of wrapListeners) listener();
+  }
   const color = getComputedStyle(root).getPropertyValue('--zed-rail-background').trim();
   if (color) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color);
 }

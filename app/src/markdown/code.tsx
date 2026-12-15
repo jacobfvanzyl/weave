@@ -2,6 +2,7 @@ import { createContext, useContext, useId, useState, type ComponentProps, type R
 import { HugeiconsIcon } from '@hugeicons/react';
 import { TextWrapIcon, ViewIcon } from '@hugeicons/core-free-icons';
 import { CodeBlock, defaultComponents, useIsCodeFenceIncomplete, type ExtraProps } from 'streamdown';
+import { useCodeWrapDefault } from '@/app/appearance';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useBlockSource } from './block-source';
@@ -55,7 +56,9 @@ function SourceCode({ raw, language, meta, renderMarkdown, incomplete }: {
   const nested = useContext(InPreview);
   const previewId = useId();
   const [preview, setPreview] = useState(false);
-  const [wrap, setWrap] = useState(true);
+  const defaultWrap = useCodeWrapDefault();
+  const [override, setWrap] = useState<boolean>();
+  const wrap = override ?? defaultWrap;
   const { result, copy } = useCopy();
   const canPreview = !nested && !incomplete && /^(md|markdown)$/i.test(language);
   const showPreview = canPreview && preview;

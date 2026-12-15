@@ -627,7 +627,7 @@ describe('appearance', () => {
     localStorage.setItem('weave.appearance', '{');
     expect(appearance().theme).toBe('dark');
     localStorage.setItem('weave.appearance', JSON.stringify({ theme: 'unknown', compact: 'true', largeText: true }));
-    expect(appearance()).toEqual({ theme: 'dark', compact: false, wide: false, largeText: true });
+    expect(appearance()).toEqual({ theme: 'dark', compact: false, wide: false, largeText: true, wrapCode: true });
     const auto = { ...appearance(), theme: 'system' as const };
     applyAppearance(auto, true);
     expect(document.documentElement.dataset.theme).toBe('light');
