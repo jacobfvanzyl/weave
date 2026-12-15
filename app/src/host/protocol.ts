@@ -9195,15 +9195,36 @@ export interface ListOccurrencesResponse {
   occurrences: Occurrence[];
 }
 /**
- * `threads/resolve`: locate the single authority for a Thread. Old IDs are
- * meaningful only on the original Host. A supplied Host is always checked.
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ThreadPlacementsRequest".
+ */
+export interface ThreadPlacementsRequest {}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ThreadPlacements".
+ */
+export interface ThreadPlacements {
+  destinations: DurableDestination[];
+  threads: DurableThread[];
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "DurableDestination".
+ */
+export interface DurableDestination {
+  computeHostId: string;
+  available: number;
+}
+/**
+ * A route to the authority and the separate Host authorized for its operations.
  *
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
- * via the `definition` "ResolveThreadRequest".
+ * via the `definition` "DurableThread".
  */
-export interface ResolveThreadRequest {
-  threadId: SessionId;
-  hostId?: string | null;
+export interface DurableThread {
+  authority: ThreadAuthority;
+  computeHostId: string;
+  name: string;
 }
 /**
  * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
@@ -9213,6 +9234,28 @@ export interface ThreadAuthority {
   threadId: SessionId;
   hostId: string;
   runtimeVersion: number;
+}
+/**
+ * Retry a lost reply with the original key. A closed Thread is never reused.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "CreateDurableThreadRequest".
+ */
+export interface CreateDurableThreadRequest {
+  computeHostId: string;
+  name: string;
+  key: string;
+}
+/**
+ * `threads/resolve`: locate the single authority for a Thread. Old IDs are
+ * meaningful only on the original Host. A supplied Host is always checked.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "ResolveThreadRequest".
+ */
+export interface ResolveThreadRequest {
+  threadId: SessionId;
+  hostId?: string | null;
 }
 /**
  * `projects/list`: the Projects, by name.
@@ -11005,6 +11048,7 @@ export const HOST_PROTOCOL = {
     "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
     "features": {
       "projects": "projects",
+      "durablePlacement": "durablePlacementV1",
       "threadRuntimeV1": "threadRuntimeV1",
       "projectsClone": "projects_clone",
       "bots": "bots",
@@ -11276,6 +11320,8 @@ export interface DispatcherRequests {
   "schedules/resume": { params: ResumeScheduleRequest; result: ScheduleResponse };
   "schedules/run": { params: RunScheduleRequest; result: OccurrenceResponse };
   "occurrences/list": { params: ListOccurrencesRequest; result: ListOccurrencesResponse };
+  "threads/placements": { params: ThreadPlacementsRequest; result: ThreadPlacements };
+  "threads/createDurable": { params: CreateDurableThreadRequest; result: DurableThread };
   "threads/resolve": { params: ResolveThreadRequest; result: ThreadAuthority };
   "projects/list": { params: ListProjectsRequest; result: ListProjectsResponse };
   "projects/get": { params: GetProjectRequest; result: ProjectResponse };

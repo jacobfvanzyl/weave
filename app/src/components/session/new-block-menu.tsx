@@ -42,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNewThread, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNewThread, onDurable, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -58,6 +58,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   canTerminals: boolean;
   screenIssue?: string;
   onNewThread(agentId: string): void;
+  onDurable?(): void;
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
   onTerminal(terminal: TerminalSummary): void;
@@ -80,7 +81,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
   const fresh = ordered.length > 0 || canTerminals || onApp || onWindow || onDesktop || screenIssue;
-  const more = reopen.length > 0 || directory.length > 0 || remote.length > 0;
+  const more = onDurable || reopen.length > 0 || directory.length > 0 || remote.length > 0;
 
   const item = (row: Row) => (
     <DropdownMenuItem key={row.id} onClick={row.run}>
@@ -153,6 +154,12 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
         {directory.length > 0 && sub('From this directory', Folder01Icon, directory.map(item))}
         {remote.length > 0 && sub('Thread on another Host', BubbleChatIcon,
           remote.map(({ thread, host }) => item(threadRow(thread, host))))}
+        {onDurable && (
+          <DropdownMenuItem onClick={onDurable}>
+            <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={2} className='text-icon-muted' aria-hidden />
+            Durable threads…
+          </DropdownMenuItem>
+        )}
         {!fresh && !more && <DropdownMenuItem disabled>Nothing to show here</DropdownMenuItem>}
       </DropdownMenuContent>
     </DropdownMenu>

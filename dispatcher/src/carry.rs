@@ -348,7 +348,7 @@ async fn prove<S: AsyncRead + AsyncWrite + Unpin>(
         version: env!("CARGO_PKG_VERSION").to_owned(),
         id: shared.id.clone(),
         device: Some(device.clone()),
-        features: crate::api::features(),
+        features: crate::api::features(shared),
     };
     if !preamble::answer(socket, asked.id, Ok(said)).await {
         return None;
@@ -434,7 +434,7 @@ async fn open(
     device: &DeviceInfo,
     request: &OpenHostRequest,
 ) -> Result<(OpenedHost, Side), Error> {
-    if request.host == crate::durable::ORIGIN {
+    if crate::durable::is_route(&request.host) {
         let offline = || {
             unavailable(
                 Reachability::Unreachable,
@@ -444,7 +444,11 @@ async fn open(
         if request.stream != CarriedStream::Host {
             return Err(Error::invalid_params().data("Durable Threads have no device streams."));
         }
-        let grant = shared.durable.as_ref().ok_or_else(offline)?;
+        let grant = shared
+            .durable
+            .iter()
+            .find(|g| g.route() == request.host)
+            .ok_or_else(offline)?;
         let (_, socket) = shared
             .route_thread(ResolveThreadRequest {
                 thread_id: grant.thread_id.clone(),

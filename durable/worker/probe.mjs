@@ -7,7 +7,7 @@ import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/
 import { ask, ready, result, unknown, waitingTools } from "../waits.mjs";
 import { model, operation } from "./model.mjs";
 import { ClientThread } from "./thread.mjs";
-import { authenticate, upgrade } from "./bridge.mjs";
+import { authenticate, forObject, upgrade } from "./bridge.mjs";
 export { default } from "./bridge.mjs";
 
 const heartbeat = 60_000;
@@ -27,12 +27,14 @@ export class ThreadProbe extends DurableObject {
   #root;
   #starting = 0;
   #clients;
+  #grant;
   #tail = Promise.resolve();
   provider;
   now = () => Date.now();
 
   constructor(ctx, env) {
     super(ctx, env);
+    this.#grant = env = forObject(ctx, env);
     this.provider = model(env.BUILD_HOST);
     ctx.blockConcurrencyWhile(async () => {
       // Cover eviction during recovery without postponing an existing deadline.
@@ -65,7 +67,7 @@ export class ThreadProbe extends DurableObject {
         agent: { model: { provider: "faux", modelId: "faux-1" } },
       });
       if (env.CLIENT_SECRET && ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID))) {
-        this.#clients = new ClientThread(ctx, env.THREAD_ID);
+        this.#clients = new ClientThread(ctx, env.THREAD_ID, env.placement);
       }
       if (this.#clients?.state.cancel) await this.#abort();
       this.#harness.resume();
@@ -200,7 +202,7 @@ export class ThreadProbe extends DurableObject {
   }
 
   fetch(request) {
-    return upgrade(this.ctx, this.env, request);
+    return upgrade(this.ctx, this.#grant, request);
   }
 
   // One outstanding pull per authenticated socket. Register before checking
@@ -208,6 +210,14 @@ export class ThreadProbe extends DurableObject {
   async #publish() {
     const waiting = this.ctx.getWebSockets().filter((s) => s.deserializeAttachment() === "waiting");
     if (!waiting.length) return;
+    if (this.#grant.placement && this.#clients.state.closed) {
+      for (const socket of waiting) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        socket.serializeAttachment("ready");
+        socket.send(JSON.stringify({ type: "closed" }));
+      }
+      return;
+    }
     const call = (await this.#pending()).find((c) => c.name === operation.name);
     if (!call) return;
     for (const socket of waiting) {
@@ -226,7 +236,7 @@ export class ThreadProbe extends DurableObject {
       return socket.close(1003, "Expected JSON");
     }
     const state = socket.deserializeAttachment();
-    if (state?.nonce) return authenticate(socket, this.env, state, request);
+    if (state?.nonce) return authenticate(socket, this.#grant, state, request);
     if (state?.client) {
       const handle = () => this.#clients.message(socket, request);
       return this.#serial(() => (mutations.has(request?.method) ? this.#start(handle) : handle()));

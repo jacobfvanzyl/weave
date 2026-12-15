@@ -48,7 +48,8 @@ function question(threadId, call) {
 }
 
 export class ClientThread {
-  constructor(ctx, threadId) {
+  constructor(ctx, threadId, placement) {
+    this.runtime = placement ? runtime + ":" + threadId : runtime;
     this.ctx = ctx;
     this.threadId = threadId;
     this.startedAt = Date.now();
@@ -142,7 +143,7 @@ export class ClientThread {
     return {
       protocol: 3,
       clientId: id,
-      host: { id: runtime, version: "0.1.0", pid: 0, startedAt: this.startedAt },
+      host: { id: this.runtime, version: "0.1.0", pid: 0, startedAt: this.startedAt },
       features: ["threadRuntimeV1", "queue", "turnIds", "requestKeys", "thread/observe", "threads/get"],
       acp: { protocolVersion: 1 },
     };

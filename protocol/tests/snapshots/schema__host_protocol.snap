@@ -426,6 +426,14 @@ expression: schema()
       "params": "ListOccurrencesRequest",
       "result": "ListOccurrencesResponse"
     },
+    "threads/placements": {
+      "params": "ThreadPlacementsRequest",
+      "result": "ThreadPlacements"
+    },
+    "threads/createDurable": {
+      "params": "CreateDurableThreadRequest",
+      "result": "DurableThread"
+    },
     "threads/resolve": {
       "params": "ResolveThreadRequest",
       "result": "ThreadAuthority"
@@ -646,6 +654,7 @@ expression: schema()
       "authMessage": "weave-dispatcher-auth/1 {dispatcherId} {deviceId} {nonce}",
       "features": {
         "projects": "projects",
+        "durablePlacement": "durablePlacementV1",
         "threadRuntimeV1": "threadRuntimeV1",
         "projectsClone": "projects_clone",
         "bots": "bots",
@@ -13634,23 +13643,66 @@ expression: schema()
         "occurrences"
       ]
     },
-    "ResolveThreadRequest": {
+    "ThreadPlacementsRequest": {
+      "type": "object"
+    },
+    "ThreadPlacements": {
       "type": "object",
       "properties": {
-        "threadId": {
-          "$ref": "#/$defs/SessionId"
+        "destinations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableDestination"
+          }
         },
-        "hostId": {
-          "type": [
-            "string",
-            "null"
-          ]
+        "threads": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DurableThread"
+          }
         }
       },
       "required": [
-        "threadId"
+        "destinations",
+        "threads"
+      ]
+    },
+    "DurableDestination": {
+      "type": "object",
+      "properties": {
+        "computeHostId": {
+          "type": "string"
+        },
+        "available": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "computeHostId",
+        "available"
+      ]
+    },
+    "DurableThread": {
+      "type": "object",
+      "properties": {
+        "authority": {
+          "$ref": "#/$defs/ThreadAuthority"
+        },
+        "computeHostId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "authority",
+        "computeHostId",
+        "name"
       ],
-      "description": "`threads/resolve`: locate the single authority for a Thread. Old IDs are\nmeaningful only on the original Host. A supplied Host is always checked."
+      "description": "A route to the authority and the separate Host authorized for its operations."
     },
     "ThreadAuthority": {
       "type": "object",
@@ -13672,6 +13724,45 @@ expression: schema()
         "hostId",
         "runtimeVersion"
       ]
+    },
+    "CreateDurableThreadRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "computeHostId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "computeHostId",
+        "name",
+        "key"
+      ],
+      "description": "Retry a lost reply with the original key. A closed Thread is never reused."
+    },
+    "ResolveThreadRequest": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "hostId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "description": "`threads/resolve`: locate the single authority for a Thread. Old IDs are\nmeaningful only on the original Host. A supplied Host is always checked."
     },
     "ListProjectsRequest": {
       "type": "object",

@@ -24,7 +24,10 @@ use weave_host_client::HostEvent;
 use weave_host_client::carry;
 use weave_host_client::carry::Reached;
 use weave_host_client::carry::Via;
+use weave_host_protocol::dispatcher::CreateDurableThreadRequest;
+use weave_host_protocol::dispatcher::DURABLE_PLACEMENT;
 use weave_host_protocol::dispatcher::ResolveThreadRequest;
+use weave_host_protocol::dispatcher::ThreadPlacementsRequest;
 use weave_host_protocol::errors;
 use weave_host_protocol::events::ThreadEvent;
 use weave_host_protocol::hello::ClientCapabilities;
@@ -32,6 +35,7 @@ use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::pending::AnswerPendingRequest;
 use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::threads::AttachThreadRequest;
+use weave_host_protocol::threads::CloseThreadRequest;
 use weave_host_protocol::threads::CloseWhen;
 use weave_host_protocol::threads::DetachThreadRequest;
 use weave_host_protocol::threads::GetThreadRequest;
@@ -49,13 +53,17 @@ use common::start;
 const WAIT: Duration = Duration::from_secs(30);
 
 struct Worker {
-    thread_id: ThreadId,
+    thread_id: Option<ThreadId>,
     child: Child,
     lines: Lines<BufReader<ChildStdout>>,
 }
 
 impl Worker {
     async fn new(dir: &Path, host: &str, clients: bool) -> Self {
+        Self::launch(dir, host, (!clients).then_some("--operations-only")).await
+    }
+
+    async fn launch(dir: &Path, host: &str, option: Option<&str>) -> Self {
         let mut child = Command::new("node")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -63,7 +71,7 @@ impl Worker {
             ))
             .arg(dir.join("dispatcher"))
             .arg(host)
-            .args((!clients).then_some("--operations-only"))
+            .args(option)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .kill_on_drop(true)
@@ -255,7 +263,7 @@ async fn host_client_reattaches_to_an_approval_and_replays_only_unseen_events() 
     let host = World::new().await;
     let id = host.host_id().await;
     let mut worker = Worker::new(dir.path(), &id, true).await;
-    let thread = worker.thread_id.clone();
+    let thread = worker.thread_id.clone().expect("legacy Thread");
     host.configure(&format!(
         r#"
 [host.operations.build]
@@ -459,4 +467,153 @@ cwd = "{}"
     local.connection.shutdown().await;
     dispatcher.stop().await;
     serving.abort();
+}
+
+#[tokio::test]
+#[ignore = "needs npm ci --prefix durable --ignore-scripts and Node"]
+async fn durable_placements_are_independent_and_retryable_across_restart() {
+    let dir = tempfile::tempdir().expect("isolated Dispatcher");
+    let host = World::new().await;
+    let id = host.host_id().await;
+    let mut worker = Worker::launch(dir.path(), &id, Some("--placements")).await;
+    let (dispatcher, serving) = start(dir.path());
+    host.join(&dispatcher, dir.path(), "studio").await;
+    host_until(&dispatcher, &id, |h| h.connected).await;
+    let api = common::ask(dir.path()).await;
+    let other = common::ask(dir.path()).await;
+    assert!(api.hello().features.iter().any(|s| s == DURABLE_PLACEMENT));
+    let before = api
+        .send(ThreadPlacementsRequest {})
+        .await
+        .expect("destinations");
+    assert_eq!(before.destinations[0].compute_host_id, id);
+    assert_eq!(before.destinations[0].available, 8);
+    assert!(before.threads.is_empty());
+    let create = |name: &str| CreateDurableThreadRequest {
+        compute_host_id: id.clone(),
+        key: name.into(),
+        name: name.into(),
+    };
+    let (a, b) = tokio::join!(api.send(create("first")), other.send(create("first")));
+    let first = a.expect("create").authority;
+    assert_eq!(first, b.expect("retry").authority);
+    assert!(
+        api.send(CreateDurableThreadRequest {
+            name: "wrong".into(),
+            ..create("first")
+        })
+        .await
+        .is_err()
+    );
+    assert!(
+        api.send(CreateDurableThreadRequest {
+            compute_host_id: "ungranted".into(),
+            ..create("second")
+        })
+        .await
+        .is_err()
+    );
+    let second = api.send(create("second")).await.expect("second").authority;
+    assert_ne!(first.host_id, second.host_id);
+    let open = async |route: &str| {
+        carry::reach(
+            &Via::Socket(common::dispatcher_config(dir.path()).paths.socket()),
+            common::info("weave-test"),
+            ClientCapabilities::default(),
+            route,
+            WAIT,
+        )
+        .await
+        .expect("reach placement")
+        .connection
+    };
+    let client = open(&first.host_id).await;
+    assert_eq!(client.hello().host.id, first.host_id);
+    let prompt = |thread_id| StartTurnRequest {
+        thread_id,
+        prompt: vec![ContentBlock::from("hello".to_owned())],
+        key: Some("key".into()),
+    };
+    assert!(client.send(prompt(second.thread_id.clone())).await.is_err());
+    let turn = client
+        .send(prompt(first.thread_id.clone()))
+        .await
+        .expect("prompt");
+    client.shutdown().await;
+    dispatcher.stop().await;
+    serving.abort();
+    let _ = serving.await;
+    assert_eq!(worker.ask(json!({"type":"restart"})).await, true);
+    let (dispatcher, serving) = start(dir.path());
+    let api = common::ask(dir.path()).await;
+    let after = api
+        .send(ThreadPlacementsRequest {})
+        .await
+        .expect("inventory");
+    assert_eq!(after.threads.len(), 2);
+    assert_eq!(after.destinations[0].available, 6);
+    assert_eq!(
+        api.send(create("first"))
+            .await
+            .expect("recover key")
+            .authority,
+        first
+    );
+    let client = open(&first.host_id).await;
+    assert_eq!(
+        client
+            .send(prompt(first.thread_id.clone()))
+            .await
+            .expect("same turn")
+            .turn_id,
+        turn.turn_id
+    );
+    let blank = open(&second.host_id).await;
+    assert!(
+        blank
+            .send(GetThreadRequest {
+                thread_id: second.thread_id.clone(),
+                turn_id: None
+            })
+            .await
+            .expect("second")
+            .latest_turn
+            .is_none()
+    );
+    client
+        .send(CloseThreadRequest {
+            thread_id: first.thread_id.clone(),
+        })
+        .await
+        .expect("close");
+    timeout(WAIT, async {
+        loop {
+            let found = api
+                .send(ThreadPlacementsRequest {})
+                .await
+                .expect("inventory");
+            if found.threads.len() == 1 {
+                assert_eq!(found.threads[0].authority, second);
+                assert_eq!(found.destinations[0].available, 6);
+                break;
+            }
+            sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("close retires the grant");
+    assert!(api.send(create("first")).await.is_err());
+    assert!(
+        api.send(ResolveThreadRequest {
+            thread_id: first.thread_id,
+            host_id: Some(first.host_id),
+        })
+        .await
+        .is_err()
+    );
+    client.shutdown().await;
+    blank.shutdown().await;
+    dispatcher.stop().await;
+    serving.abort();
+    worker.stop().await;
 }

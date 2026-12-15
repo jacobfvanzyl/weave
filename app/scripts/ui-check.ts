@@ -301,6 +301,31 @@ const flows: Record<string, Flow> = {
       assert.deepEqual(await highlighted(), [false, false], 'A sole tab should have no inset fill or outline');
     },
   },
+  durableThread: {
+    mock: 'session',
+    async run({ page, phone, role, button, capture }) {
+      await button('New tab').click();
+      await role('menuitem', 'Durable threads…').click();
+      await role('textbox', 'Thread name').fill('Release checks');
+      await role('radio', /build/).check();
+      await capture('placement');
+      await button('Create durable thread').click();
+      await role('dialog', 'Durable threads').waitFor({ state: 'hidden' });
+      const title = 'Durable · Release checks · Tools on build';
+      await (phone ? page.getByText(title, { exact: true }).first() : role('group', 'Block, ' + title)).waitFor();
+      await capture('view');
+      if (phone) return;
+      await button(title + ' actions').click();
+      await role('menuitem', 'Close thread…').click();
+      const confirm = role('alertdialog', 'Close Durable thread permanently?');
+      await confirm.getByRole('button', { name: 'Keep it open' }).click();
+      await button('Close ' + title).click();
+      await button('New tab').click();
+      await role('menuitem', 'Durable threads…').click();
+      await button(/Release checks.*Tools on build/).waitFor();
+      await capture('discovery');
+    },
+  },
   remoteThread: {
     mock: 'session',
     async run({ phone, role, button, capture }) {

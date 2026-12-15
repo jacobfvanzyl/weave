@@ -169,12 +169,13 @@ Threads open in the weave Host: list, read, prompt or steer them, stop a turn, o
 Usage: weave threads [OPTIONS] [COMMAND]
 
 Commands:
+  create         Create a Durable Thread with --durable. Only the named Host may run its operations
   list           List the threads open in the weave Host (the default)
   read           Read a thread: how it lists and its latest turn on stderr, and the agent's last message in that turn on stdout
   prompt         Send a thread a prompt: it starts a turn at once if none runs, or waits in the thread's queue for the running one to end. The prompt's id is its turn's
   steer          Send a message into a thread's running turn, without starting another; it fails when no turn runs
   cancel         Stop the turn a thread is running, as Esc does in the TUI
-  close          Close a thread for every client: its turn ends and its agent stops. `weave --resume` can still reopen it from the agent's history
+  close          Close a thread for everyone. Closing a Durable Thread is final
   watch          Print the Host's threads as they open, change and close, as JSON lines: a `threads/updated` for each at first, then one for every change, until stopped
   follow         Follow an open thread as it goes, without being one of its clients: the agent's reply as text, or with --json its journal events (`thread/event`) as JSON lines
   set-successor  Name the thread an open thread's work goes on in, its successor: clients following it may follow that, and reports to it go there. Named once
@@ -185,8 +186,38 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
       --project <PROJECT>
           List only the threads in this Project, as `weave threads list --project` does
+
+  -h, --help
+          Print help
+
+$ weave threads create --help
+Create a Durable Thread with --durable. Only the named Host may run its operations
+
+Usage: weave threads create [OPTIONS] --compute <HOST_ID> --name <NAME>
+
+Options:
+      --compute <HOST_ID>
+          The Host ID listed by weave threads list --durable for running tools
+
+      --name <NAME>
+          A name for finding this Thread in the app and CLI
+
+      --key <KEY>
+          Reuse this key after a dropped response to recover the same Thread
+
+      --json
+          Print the whole placement as JSON instead of the Thread ID
+
+      --host <HOST>
+          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help
@@ -214,6 +245,9 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
   -h, --help
           Print help
 
@@ -235,6 +269,9 @@ Options:
 
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help
@@ -270,6 +307,9 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
   -h, --help
           Print help
 
@@ -292,6 +332,9 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
   -h, --help
           Print help
 
@@ -308,11 +351,14 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
   -h, --help
           Print help
 
 $ weave threads close --help
-Close a thread for every client: its turn ends and its agent stops. `weave --resume` can still reopen it from the agent's history
+Close a thread for everyone. Closing a Durable Thread is final
 
 Usage: weave threads close [OPTIONS] <THREAD_ID>
 
@@ -323,6 +369,9 @@ Arguments:
 Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help
@@ -335,6 +384,9 @@ Usage: weave threads watch [OPTIONS]
 Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help
@@ -370,6 +422,9 @@ Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
 
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
+
   -h, --help
           Print help
 
@@ -388,6 +443,9 @@ Arguments:
 Options:
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help
@@ -410,6 +468,9 @@ Options:
 
       --host <HOST>
           The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
+
+      --durable
+          Use the Dispatcher's experimental Durable Threads (scripted model)
 
   -h, --help
           Print help

@@ -112,11 +112,53 @@ name, key, target, task ID and bounded receipt cross the operations connection.
 The executing Host keeps its code, working directory, credentials and receipt.
 Command output can contain sensitive data. Use synthetic data only.
 
-This proof provisions one text-only Thread. There is no app picker, real
-model credential, deployment target or change to webhook ingress. Choosing
-`--agent durable` still runs the local ACP adapter.
+### Creating and finding Durable Threads
 
-### Driving the local bridge by hand
+Use an isolated development Dispatcher and test Hosts with a harmless
+`[host.operations.build]`. Join the Hosts first. Set `WEAVE_DISPATCHER_DIR`
+to that Dispatcher's disposable directory and `HOST_ID` to the stable ID from
+`weave hosts list --json`. Stop the development Dispatcher, then run from the
+repository root after installing the test dependencies above.
+
+```sh
+node durable/worker/local.mjs "$WEAVE_DISPATCHER_DIR" "$HOST_ID" --placements
+```
+
+Append up to three more joined Host IDs to offer a choice of where to run
+tools. The runner writes a private `durable.json` once and refuses to replace
+one. It reserves eight single-use Thread IDs per Host, with separate client
+and operation keys for each. Keep its stdin open. In a second shell, start
+the built `weave dispatcher run` with the same directory and the usual
+development listen settings.
+
+In a Session in the paired app, open the New Block menu from a new tab or
+split and choose **Durable threads…**. Name the Thread, select the Host for
+tools and create it. **Open existing** adds a view of a Thread elsewhere.
+Closing the Block or ending its Session leaves work running. **Close thread**
+ends it permanently. Each Thread has its own Durable Object. The Session's
+directory and files stay on its Host. The conversation remains reachable
+even when the Host selected for tools is offline.
+
+The CLI uses the same Dispatcher inventory. In a shell with the same
+`WEAVE_DISPATCHER_DIR` and `HOST_ID`, try
+
+```sh
+weave threads list --durable --json
+THREAD_ID=$(weave threads create --durable --compute "$HOST_ID" --name 'Release checks' --key checks-1)
+weave threads prompt --durable --wait "$THREAD_ID" hello
+weave threads read --durable "$THREAD_ID"
+weave threads close --durable "$THREAD_ID"
+```
+
+Retry creation with the same name, Host and key to recover a lost reply.
+Only explicit close retires the grant. Its ID cannot be reused. For a new
+disposable pool, stop the development Dispatcher, close the runner's stdin
+and start with a fresh test directory. Exiting the runner deletes the local
+objects. This is a text-only experiment with a scripted model. Use synthetic
+data. It needs no cloud deployment or paid model. `weave --agent durable`
+still runs the local ACP adapter.
+
+### Driving the single-Thread bridge by hand
 
 For an isolated development Dispatcher and a test Host that has joined it,
 choose a harmless `[host.operations.build]` on that Host. Set

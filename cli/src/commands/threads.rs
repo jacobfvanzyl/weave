@@ -17,7 +17,10 @@ use weave_acp_core::schema::StopReason;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
 use weave_host_client::runtime::ThreadRuntime;
+use weave_host_protocol::dispatcher::CreateDurableThreadRequest;
+use weave_host_protocol::dispatcher::DURABLE_PLACEMENT;
 use weave_host_protocol::dispatcher::Project;
+use weave_host_protocol::dispatcher::ThreadPlacementsRequest;
 use weave_host_protocol::host::StatusRequest;
 use weave_host_protocol::projects::containing;
 use weave_host_protocol::queue::AddQueuedResponse;
@@ -76,6 +79,10 @@ pub struct ThreadsArgs {
     #[arg(long, global = true, value_name = "HOST")]
     host: Option<String>,
 
+    /// Use the Dispatcher's experimental Durable Threads (scripted model).
+    #[arg(long, global = true, conflicts_with = "host")]
+    durable: bool,
+
     /// List only the threads in this Project, as `weave threads list --project` does.
     #[arg(long, value_name = "PROJECT")]
     project: Option<String>,
@@ -90,6 +97,21 @@ struct InProject {
 
 #[derive(Subcommand)]
 enum ThreadsCommand {
+    /// Create a Durable Thread with --durable. Only the named Host may run its operations.
+    Create {
+        /// The Host ID listed by weave threads list --durable for running tools.
+        #[arg(long, value_name = "HOST_ID", allow_hyphen_values = true)]
+        compute: String,
+        /// A name for finding this Thread in the app and CLI.
+        #[arg(long)]
+        name: String,
+        /// Reuse this key after a dropped response to recover the same Thread.
+        #[arg(long, allow_hyphen_values = true)]
+        key: Option<String>,
+        /// Print the whole placement as JSON instead of the Thread ID.
+        #[arg(long)]
+        json: bool,
+    },
     /// List the threads open in the weave Host (the default).
     List(ListArgs),
     /// Read a thread: how it lists and its latest turn on stderr, and the agent's last message
@@ -103,8 +125,7 @@ enum ThreadsCommand {
     Steer(MessageArgs),
     /// Stop the turn a thread is running, as Esc does in the TUI.
     Cancel(ThreadArg),
-    /// Close a thread for every client: its turn ends and its agent stops. `weave --resume`
-    /// can still reopen it from the agent's history.
+    /// Close a thread for everyone. Closing a Durable Thread is final.
     Close(ThreadArg),
     /// Print the Host's threads as they open, change and close, as JSON lines: a
     /// `threads/updated` for each at first, then one for every change, until stopped.
@@ -242,14 +263,93 @@ struct FollowArgs {
     json: bool,
 }
 
-pub async fn command(args: ThreadsArgs) -> anyhow::Result<ExitCode> {
-    let target = match args.host.as_deref() {
-        Some(host) => Target::choose(false, Some(host)).await?,
-        None => Target::Shared(paths()?),
+// Never run a Durable command through the local daemon, even if a Host has
+// been given the same display name as the route.
+async fn durable(command: &ThreadsCommand) -> anyhow::Result<Option<String>> {
+    let api = dispatcher::connect(&dispatcher::paths()?).await?;
+    if !api.hello().features.iter().any(|f| f == DURABLE_PLACEMENT) {
+        bail!("This Dispatcher has no Durable placements configured");
+    }
+    let id = match command {
+        ThreadsCommand::Create {
+            compute,
+            name,
+            key,
+            json,
+        } => {
+            let key = key
+                .clone()
+                .unwrap_or_else(|| weave_remote::pairing::random_id(16));
+            let result = api
+                .send(CreateDurableThreadRequest {
+                    compute_host_id: compute.clone(),
+                    name: name.clone(),
+                    key: key.clone(),
+                })
+                .await
+                .with_context(|| format!("creating a Durable Thread (retry with --key {key})"))?;
+            if *json {
+                println!("{}", serde_json::to_string_pretty(&result)?);
+            } else {
+                println!("{}", result.authority.thread_id);
+            }
+            return Ok(None);
+        }
+        ThreadsCommand::List(list) => {
+            if list.activity.is_some() || !list.labels.is_empty() || list.project.is_some() {
+                bail!("The Durable inventory does not filter by activity, label or Project");
+            }
+            let placements = api.send(ThreadPlacementsRequest {}).await?;
+            if list.json {
+                println!("{}", serde_json::to_string_pretty(&placements)?);
+            } else {
+                for d in placements.destinations {
+                    println!("Compute {}   {} available", d.compute_host_id, d.available);
+                }
+                for t in placements.threads {
+                    println!(
+                        "{}   {}   compute {}",
+                        t.authority.thread_id, t.name, t.compute_host_id
+                    );
+                }
+            }
+            return Ok(None);
+        }
+        ThreadsCommand::Read(a) => &a.thread_id,
+        ThreadsCommand::Prompt(a) => &a.message.thread_id,
+        ThreadsCommand::Follow(a) => &a.thread_id,
+        ThreadsCommand::Cancel(a) | ThreadsCommand::Close(a) => &a.thread_id,
+        _ => bail!("This command is unavailable for Durable Threads"),
     };
+    let placements = api.send(ThreadPlacementsRequest {}).await?;
+    let t = placements
+        .threads
+        .into_iter()
+        .find(|t| t.authority.thread_id.to_string() == *id)
+        .context("Unknown or closed Durable Thread")?;
+    Ok(Some(t.authority.host_id))
+}
+
+pub async fn command(args: ThreadsArgs) -> anyhow::Result<ExitCode> {
     let command = args
         .command
         .unwrap_or_else(|| ThreadsCommand::List(ListArgs::default()));
+    let target = if args.durable {
+        if args.project.is_some() {
+            bail!("Durable Threads have no Project directory");
+        }
+        let Some(route) = durable(&command).await? else {
+            return Ok(ExitCode::SUCCESS);
+        };
+        Target::Carried(crate::host::Carry::to(&route).await?)
+    } else if matches!(command, ThreadsCommand::Create { .. }) {
+        bail!("use weave threads create --durable --compute HOST_ID --name NAME");
+    } else {
+        match args.host.as_deref() {
+            Some(host) => Target::choose(false, Some(host)).await?,
+            None => Target::Shared(paths()?),
+        }
+    };
     let project = match &command {
         ThreadsCommand::List(list) => list.project.as_ref().or(args.project.as_ref()),
         _ => args.project.as_ref(),
@@ -286,7 +386,8 @@ pub async fn command(args: ThreadsArgs) -> anyhow::Result<ExitCode> {
                 println!("The weave Host isn't running, so no threads are open.");
                 Ok(ExitCode::SUCCESS)
             }
-            ThreadsCommand::Read(_)
+            ThreadsCommand::Create { .. }
+            | ThreadsCommand::Read(_)
             | ThreadsCommand::Prompt(_)
             | ThreadsCommand::Steer(_)
             | ThreadsCommand::Cancel(_)
@@ -444,7 +545,11 @@ async fn run(
                 })
                 .await
                 .context("closing the thread")?;
-            eprintln!("Closed {thread_id}; weave --resume {thread_id} reopens it.");
+            if connection.hello().host.id.starts_with("runtime:durable") {
+                eprintln!("Closed Durable Thread {thread_id} permanently.");
+            } else {
+                eprintln!("Closed {thread_id}; weave --resume {thread_id} reopens it.");
+            }
         }
         ThreadsCommand::SetSuccessor(SuccessorArgs {
             thread_id,
@@ -479,7 +584,7 @@ async fn run(
                 labels => println!("{}", labels.join("\n")),
             }
         }
-        ThreadsCommand::Watch | ThreadsCommand::Follow(_) => {}
+        ThreadsCommand::Create { .. } | ThreadsCommand::Watch | ThreadsCommand::Follow(_) => {}
     }
     Ok(())
 }
@@ -818,6 +923,27 @@ mod tests {
     use weave_host_protocol::worktrees::GitLocation;
 
     use super::*;
+
+    #[test]
+    fn durable_creation_accepts_leading_hyphens_in_generated_ids_and_keys() {
+        use clap::Parser as _;
+
+        assert!(
+            crate::Cli::try_parse_from([
+                "weave",
+                "threads",
+                "create",
+                "--durable",
+                "--compute",
+                "-123456789abcdefghijkl",
+                "--name",
+                "Build",
+                "--key",
+                "-retry",
+            ])
+            .is_ok()
+        );
+    }
 
     #[test]
     fn each_thread_says_what_its_doing() {

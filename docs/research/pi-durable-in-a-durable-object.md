@@ -105,8 +105,10 @@ carries the person's Host protocol connections through the Dispatcher.
 Prompts, results and answers are synthetic. Only the isolated Host runs
 a configured command. The model is Pi's faux provider. Both routes run on
 loopback. There is no deployment, public ingress or model credential.
-The grant covers one Thread and one compute Host. App discovery, production
-key provisioning, rotation and moving existing history remain open.
+[Placement](../../durable/README.md#creating-and-finding-durable-threads)
+now lets the app and CLI create and discover multiple Threads. Each grant
+covers one Thread and one compute Host. Production key provisioning,
+rotation and moving existing history remain open.
 
 The simulated interruption precedes the first token. Before rollout, test
 an interrupted live stream and a target machine failure during execution.

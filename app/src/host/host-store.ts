@@ -47,7 +47,7 @@ import type {
   WorktreeRemoval,
   ThreadNotice,
 } from '@/app/app-controller';
-import { sessionKey, sessionOfKey, threadKey } from '@/app/app-controller';
+import { durableRoute, sessionKey, sessionOfKey, threadKey } from '@/app/app-controller';
 import { ThreadReadState } from '@/app/thread-read-state';
 import { ScreenError } from '@/screen/screens';
 import { screenOf, screenSource } from '@/session/blocks';
@@ -169,6 +169,8 @@ type HostEntry = {
   attachCut?: boolean;
   /** No more tries until the person asks: the Host refuses this device, or speaks another protocol. */
   stopped: boolean;
+  /** A single carried Thread, opened only while its Block is visible. */
+  durable?: boolean;
   /** This computer's own Host, reached over its socket rather than through the Dispatcher. */
   local?: boolean;
   /** Reconnecting to this computer's own Host, which the Dispatcher's listing doesn't drive. */
@@ -695,6 +697,16 @@ export class HostStore {
       if (!entry || this.#dispatcher?.stopped) return;
       entry.stopped = false;
       await this.#connect(entry);
+    },
+    listPlacements: () => this.#dispatcherApi().request('threads/placements', {}),
+    createDurable: async (input) => {
+      const dispatcher = this.#dispatcherApi();
+      const result = await dispatcher.request('threads/createDurable', input);
+      if (dispatcher !== this.#dispatcher?.connection || result.computeHostId !== input.computeHostId
+        || result.authority.hostId !== durableRoute(result.authority.threadId)) {
+        throw new Error('Could not verify the Durable Thread placement.');
+      }
+      return result;
     },
     createThread: (input) => this.#create(input),
     listDirectory: (input) => this.#listDirectory(input),
@@ -1385,7 +1397,7 @@ export class HostStore {
     const before = this.#hosts;
     // A Host it no longer has is gone, with its threads; this computer's own stays.
     for (const [hostId, entry] of before) {
-      if (entry.local || hosts.some((host) => host.hostId === hostId)) continue;
+      if (entry.local || entry.durable || hosts.some((host) => host.hostId === hostId)) continue;
       this.#closeHost(entry);
       this.#unfollow(hostId);
     }
@@ -1395,12 +1407,15 @@ export class HostStore {
       entry.listed = host;
       return [host.hostId, entry];
     }));
+    for (const [id, entry] of before) if (entry.durable) this.#hosts.set(id, entry);
     const local = this.#local ? before.get(this.#local) : undefined;
     if (local && !this.#hosts.has(local.hostId)) this.#hosts.set(local.hostId, local);
     const connecting: Promise<void>[] = [];
     for (const entry of this.#hosts.values()) {
       if (entry.connection || entry.connecting || entry.stopped) continue;
-      if (entry.local) {
+      if (entry.durable) {
+        if (!entry.retry) connecting.push(this.#connect(entry));
+      } else if (entry.local) {
         // Its socket, whatever the Dispatcher says; a retry under way tries again itself.
         if (!entry.retry) connecting.push(this.#connect(entry));
       } else if (entry.listed?.connected) {
@@ -1414,7 +1429,7 @@ export class HostStore {
     await this.#keepHosts(dispatcher);
     await Promise.all(connecting);
     if (this.#dispatcher !== dispatcher) return;
-    if ([...this.#hosts.values()].some((entry) => !entry.local && !entry.connection && !entry.connecting && !entry.stopped)) this.#relist(dispatcher);
+    if ([...this.#hosts.values()].some((entry) => !entry.local && !entry.durable && !entry.connection && !entry.connecting && !entry.stopped)) this.#relist(dispatcher);
     else dispatcher.relists = 0;
   }
 
@@ -1431,7 +1446,7 @@ export class HostStore {
 
   /** Keeps the Hosts it listed with the pairing, for when it can't be reached. */
   async #keepHosts(dispatcher: DispatcherEntry) {
-    const hosts = [...this.#hosts.values()].map(({ hostId, name }) => ({ id: hostId, name }));
+    const hosts = [...this.#hosts.values()].filter((entry) => !entry.durable).map(({ hostId, name }) => ({ id: hostId, name }));
     if (JSON.stringify(hosts) === JSON.stringify(dispatcher.record.hosts ?? [])) return;
     dispatcher.record = { ...dispatcher.record, hosts };
     await this.#options.storage.save(dispatcher.record).catch(() => {});
@@ -1496,10 +1511,10 @@ export class HostStore {
     entry.status = 'connected';
     entry.error = undefined;
     this.#changed();
-    await this.#loadAgents(entry);
+    if (!entry.durable) await this.#loadAgents(entry);
     await this.#list(entry);
     if (entry.connection !== connection) return;
-    void this.#sessions.watch(entry.hostId, connection);
+    if (!entry.durable) void this.#sessions.watch(entry.hostId, connection);
     if (this.#session?.hostId === entry.hostId) void this.#watchTerminals(this.#session);
     // Catch up on the threads on screen, after the last event this client handled.
     for (const key of this.#shown) {
@@ -1542,7 +1557,7 @@ export class HostStore {
   #away(entry: HostEntry) {
     this.#changed();
     if (this.#hosts.get(entry.hostId) !== entry) return;
-    if (entry.local) {
+    if (entry.local || entry.durable) {
       if (entry.retry || this.#stopped) return;
       const delay = this.#backoff(entry.attempt ?? 0);
       entry.attempt = (entry.attempt ?? 0) + 1;
@@ -1970,6 +1985,14 @@ export class HostStore {
     const close = !followed.remoteView && ((blank && !held) || peeked);
     void connection?.request('thread/detach', { threadId: followed.threadId, close: close ? 'ifUnused' : 'never' }).catch(() => {});
     if (close) this.#followed.delete(key);
+    const entry = this.#hosts.get(followed.hostId);
+    if (entry?.durable) this.#releaseRoute(entry);
+  }
+
+  #releaseRoute(entry: HostEntry) {
+    if (this.#hosts.get(entry.hostId) !== entry) return;
+    this.#hosts.delete(entry.hostId);
+    this.#closeHost(entry);
   }
 
   #attach(followed: Followed) {
@@ -1980,6 +2003,19 @@ export class HostStore {
   async #resolveView(followed: Followed) {
     const { hostId, threadId } = followed;
     const key = keyOf(followed);
+    if (hostId === durableRoute(threadId) && !this.#hosts.has(hostId)) {
+      const api = this.#dispatcher?.connection;
+      if (!api || api.closed) return;
+      if (!api.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.durablePlacement)) {
+        this.#fail(key, 'Durable Threads are unavailable on this Dispatcher.');
+        return;
+      }
+      const route = this.#entry(hostId, 'Durable Thread');
+      route.durable = true;
+      this.#hosts.set(hostId, route);
+      await this.#connect(route);
+      return; // #connected resumes the still-visible view.
+    }
     const connection = this.#hosts.get(hostId)?.connection;
     if (!connection) return;
     followed.attached = false;
@@ -2804,7 +2840,10 @@ export class HostStore {
     if (this.#inspecting === key) this.#inspecting = undefined;
     this.#fresh.delete(key);
     if (this.#selectedKey === key) this.#selectedKey = undefined;
-    await this.#list(entry);
+    if (entry.durable) {
+      this.#releaseRoute(entry);
+      this.#changed();
+    } else await this.#list(entry);
   }
 
   async #delete(key: string) {
@@ -2979,13 +3018,14 @@ export class HostStore {
 
   #model(): AppModel {
     const hosts: HostSummary[] = [];
+    const durableRoutes: HostSummary[] = [];
     const threads: ThreadSummary[] = [];
     const agents: Record<string, AgentChoice[]> = {};
     const selected = this.#selected();
     const dispatcher = this.#dispatcher;
     for (const entry of this.#hosts.values()) {
       const { hostId } = entry;
-      hosts.push({
+      (entry.durable ? durableRoutes : hosts).push({
         id: hostId,
         name: entry.name,
         status: entry.status,
@@ -3008,7 +3048,7 @@ export class HostStore {
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensDisplay) ? { canScreenDisplays: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.screensInput) ? { canScreenInput: true } : {}),
       });
-      agents[hostId] = entry.agents.map(({ id, name }) => ({ id, name }));
+      if (!entry.durable) agents[hostId] = entry.agents.map(({ id, name }) => ({ id, name }));
       const agentName = (agentId: string) => entry.agents.find(({ id }) => id === agentId)?.name ?? agentId;
       for (const listing of entry.threads) {
         threads.push({
@@ -3074,6 +3114,9 @@ export class HostStore {
           }
         : {}),
       hosts,
+      ...(durableRoutes.length ? { durableRoutes } : {}),
+      ...(dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.durablePlacement)
+        ? { canPlaceDurable: true } : {}),
       threads,
       agents,
       ...(this.#projects.length > 0 ? { projects: this.#projects } : {}),

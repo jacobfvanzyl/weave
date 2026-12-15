@@ -111,6 +111,8 @@ function scriptedHost(agents: () => AgentSummary[], answers: Answers = {}) {
     events = transport;
     return fakeSocket(transport, (method, given) => {
       if (method === 'hosts/open') {
+        const override = answers[method]?.(given);
+        if (override) return override;
         const host = dispatcher.hosts.find(({ hostId }) => hostId === (given as { host: string }).host);
         return host?.connected
           ? { result: { hostId: host.hostId, name: host.name } }
@@ -1625,6 +1627,44 @@ describe('HostStore Sessions', () => {
     'host/hello': () => ({ result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
       features: [HOST_PROTOCOL.features.threadRuntimeV1], acp: { protocolVersion: 1 } } }),
     'threads/resolve': resolve,
+  });
+
+  it('connects a Durable view on demand without treating it as another computer', async () => {
+    const hostId = 'runtime:durable:' + THREAD;
+    const authority = { hostId, threadId: THREAD, runtimeVersion: 1 };
+    const placed = { authority, computeHostId: HOST, name: 'Checks' };
+    const host = scriptedHost(() => [], {
+      'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID,
+        device: { id: 'd-1', name: 'iPad' }, features: ['threadRuntimeV1', 'durablePlacementV1'] } }),
+      'hosts/open': (p) => (p as { host: string }).host === hostId ? { result: { hostId, name: 'Durable Thread' } } : undefined,
+      'host/hello': () => ({ result: { protocol: 3, clientId: 'c1', host: { id: hostId, version: '0', pid: 0, startedAt: 0 },
+        features: ['threadRuntimeV1'], acp: { protocolVersion: 1 } } }),
+      'threads/placements': () => ({ result: { threads: [], destinations: [{ computeHostId: HOST, available: 2 }] } }),
+      'threads/createDurable': () => ({ result: placed }),
+      'threads/resolve': () => ({ result: authority }),
+    });
+    host.dispatcher.hosts = [listed({ connected: false })];
+    const store = storeFor(host.socket);
+    await store.start();
+    expect(store.snapshot().canPlaceDurable).toBe(true);
+    expect((await store.actions.listPlacements!()).destinations).toHaveLength(1);
+    expect(await store.actions.createDurable!({ computeHostId: HOST, name: 'Checks', key: 'one' })).toEqual(placed);
+    expect(host.connects.opened).toBe(0);
+    const key = threadKey(hostId, THREAD);
+    store.actions.showThreads?.([key], key, [key]);
+    await settle();
+    expect(store.snapshot().hosts.map((h) => h.id)).toEqual([HOST]);
+    expect(store.snapshot().durableRoutes?.[0].status).toBe('connected');
+    expect(host.asked).not.toContain('agents/list');
+    expect(host.asked).not.toContain('sessions/watch');
+    expect(store.snapshot().open?.[key].attached).toBe(true);
+    await store.actions.send('hello');
+    expect(host.params['turn/start'][0]).toMatchObject({ threadId: THREAD });
+    store.actions.showThreads?.([], undefined);
+    await settle();
+    expect(store.snapshot().durableRoutes).toBeUndefined();
+    expect(host.asked).not.toContain('thread/close');
+    store.stop();
   });
 
   it('resolves a remote view before attaching, detaches even a blank without closing, and resumes at its position', async () => {

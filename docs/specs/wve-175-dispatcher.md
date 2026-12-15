@@ -442,6 +442,35 @@ disposable test directory. Use only synthetic data. This experiment has no reten
 service, live model credentials, cloud deployment or connection to the public webhook
 Worker.
 
+### Durable Thread placement (WVE-292, experimental)
+
+A private `durable.json` containing an array of 1–32 grants enables
+`durablePlacementV1` in the Dispatcher hello. Each grant pins a different
+Weave Thread ID, a compute Host, allowed operations, an origin and two
+independent keys. No key can occur twice. The original single-grant object
+keeps its fixed route and never enables placement. See the
+[local setup](../../durable/README.md#creating-and-finding-durable-threads).
+
+- `threads/placements {}` returns `destinations` with `computeHostId` and
+  `available` for joined Hosts with unused grants, plus `threads` with the
+  name, compute Host ID and authority of each active placement. Reading
+  this inventory does not connect to the objects.
+- `threads/createDurable { computeHostId, name, key }` reserves one unused
+  grant for that joined Host. The client supplies a retry key. The same
+  key and inputs return the original placement while it remains available.
+  A changed request, missing grant or retired placement fails. Clients
+  cannot supply an object endpoint, credentials or tool permissions.
+
+The Dispatcher records the Thread ID, compute Host, name, creation key and
+closed flag in SQLite. Each allocated Thread has its own reserved
+`runtime:durable:<threadId>` route, never a Host in `hosts/list`. The same
+conflict checks, authority verification and carried protocol described above
+apply. The collector starts only after allocation and resumes on Dispatcher
+restart. When the object reports `closed` on the authenticated operations
+channel the Dispatcher retires its placement. Listing can briefly lag close.
+A retired ID stays allocated permanently. A Session keeps only a view with
+the route, Thread ID, name and compute Host ID. Removing the view detaches it.
+
 ## Schedules
 
 A schedule (WVE-145, a trigger, ADR 0027) starts a headless turn on one of the person's Hosts

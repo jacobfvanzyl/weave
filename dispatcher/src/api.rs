@@ -252,13 +252,13 @@ fn local_hello(shared: &Shared, request: DispatcherHelloRequest) -> Result<Dispa
         version: env!("CARGO_PKG_VERSION").to_owned(),
         id: shared.id.clone(),
         device: None,
-        features: features(),
+        features: features(shared),
     })
 }
 
 /// The optional parts of the API this Dispatcher answers, which its hello names.
-pub(crate) fn features() -> Vec<String> {
-    vec![
+pub(crate) fn features(shared: &Shared) -> Vec<String> {
+    let mut features = vec![
         weave_host_protocol::threads::RUNTIME_V1.to_owned(),
         PROJECTS_FEATURE.to_owned(),
         PROJECTS_CLONE_FEATURE.to_owned(),
@@ -277,7 +277,11 @@ pub(crate) fn features() -> Vec<String> {
         MACHINES_FEATURE.to_owned(),
         DOTFILES_FEATURE.to_owned(),
         CARRY_SCREENS_FEATURE.to_owned(),
-    ]
+    ];
+    if shared.has_placements() {
+        features.push(weave_host_protocol::dispatcher::DURABLE_PLACEMENT.to_owned());
+    }
+    features
 }
 
 /// What a hello on the socket may say: nothing, which is the Dispatcher's own user.
@@ -512,7 +516,7 @@ impl Connection {
             version: env!("CARGO_PKG_VERSION").to_owned(),
             id: self.shared.id.clone(),
             device,
-            features: features(),
+            features: features(&self.shared),
         })
     }
 
@@ -923,6 +927,10 @@ async fn handlers(
         shared
             .occurrences(request.schedule.as_deref(), request.limit)
             .map(|occurrences| ListOccurrencesResponse { occurrences }));
+    handle!(builder, connection, shared, _request: weave_host_protocol::dispatcher::ThreadPlacementsRequest =>
+        shared.placements());
+    handle!(builder, connection, shared, request: weave_host_protocol::dispatcher::CreateDurableThreadRequest =>
+        shared.create_durable(request));
     handle!(builder, connection, shared, request: weave_host_protocol::dispatcher::ResolveThreadRequest =>
         shared.resolve_thread(request).await);
     handle!(builder, connection, shared, _request: ListProjectsRequest =>

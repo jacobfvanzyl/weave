@@ -4,18 +4,28 @@ function channel(url, env) {
   if (url.pathname === `/v1/threads/${env.THREAD_ID}/operations`) return "operations";
   if (url.pathname === `/v1/threads/${env.THREAD_ID}/client` && env.CLIENT_SECRET) return "client";
 }
+// Only provisioned names may instantiate an object. Select the same
+// credentials again by object identity on every cold start or hibernation.
+export function forObject(ctx, env) {
+  if (!env.PLACEMENTS) return env;
+  const grant = JSON.parse(env.PLACEMENTS).find((g) => ctx.id.equals(env.THREADS.idFromName(g.THREAD_ID)));
+  if (!grant) throw new Error("Unprovisioned Thread");
+  return { ...grant, THREADS: env.THREADS, placement: true };
+}
+
 export default {
   fetch(request, env) {
     const url = new URL(request.url);
+    const grant = env.PLACEMENTS ? JSON.parse(env.PLACEMENTS).find((g) => channel(url, g)) : env;
     if (
-      !/^wt-[A-Za-z0-9_-]{22}$/.test(env.THREAD_ID) ||
-      !channel(url, env) ||
+      !/^wt-[A-Za-z0-9_-]{22}$/.test(grant?.THREAD_ID) ||
+      !channel(url, grant) ||
       url.search ||
       request.method !== "GET"
     ) {
       return new Response(null, { status: 404 });
     }
-    return env.THREADS.getByName(env.THREAD_ID).fetch(request);
+    return env.THREADS.getByName(grant.THREAD_ID).fetch(request);
   },
 };
 

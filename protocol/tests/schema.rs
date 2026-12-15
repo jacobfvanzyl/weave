@@ -222,6 +222,8 @@ fn schema() -> Value {
         "schedules/resume" => dispatcher::ResumeScheduleRequest,
         "schedules/run" => dispatcher::RunScheduleRequest,
         "occurrences/list" => dispatcher::ListOccurrencesRequest,
+        "threads/placements" => dispatcher::ThreadPlacementsRequest,
+        "threads/createDurable" => dispatcher::CreateDurableThreadRequest,
         "threads/resolve" => dispatcher::ResolveThreadRequest,
         "projects/list" => dispatcher::ListProjectsRequest,
         "projects/get" => dispatcher::GetProjectRequest,
@@ -335,6 +337,7 @@ fn schema() -> Value {
                 "authMessage": dispatcher::dispatcher_auth_message("{dispatcherId}", "{deviceId}", "{nonce}"),
                 "features": {
                     "projects": dispatcher::PROJECTS_FEATURE,
+                    "durablePlacement": dispatcher::DURABLE_PLACEMENT,
                     "threadRuntimeV1": threads::RUNTIME_V1,
                     "projectsClone": dispatcher::PROJECTS_CLONE_FEATURE,
                     "bots": dispatcher::BOTS_FEATURE,

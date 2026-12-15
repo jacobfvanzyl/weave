@@ -2257,3 +2257,47 @@ pub struct ThreadAuthority {
     pub host_id: String,
     pub runtime_version: u32,
 }
+
+/// Advertised only with explicitly provisioned Durable Object placements.
+pub const DURABLE_PLACEMENT: &str = "durablePlacementV1";
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "threads/placements", response = ThreadPlacements)]
+pub struct ThreadPlacementsRequest {}
+
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct ThreadPlacements {
+    pub destinations: Vec<DurableDestination>,
+    pub threads: Vec<DurableThread>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DurableDestination {
+    pub compute_host_id: String,
+    pub available: u32,
+}
+
+/// A route to the authority and the separate Host authorized for its operations.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct DurableThread {
+    pub authority: ThreadAuthority,
+    pub compute_host_id: String,
+    pub name: String,
+}
+
+/// Retry a lost reply with the original key. A closed Thread is never reused.
+#[derive(Clone, Debug, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "threads/createDurable", response = DurableThread)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateDurableThreadRequest {
+    pub compute_host_id: String,
+    pub name: String,
+    pub key: String,
+}

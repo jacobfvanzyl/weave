@@ -247,7 +247,8 @@ pub(crate) struct Shared {
     dotfiles_task: Mutex<Option<JoinHandle<()>>>,
     github_task: Mutex<Option<JoinHandle<()>>>,
     edge_task: Mutex<Option<JoinHandle<()>>>,
-    durable: Option<Arc<durable::Grant>>,
+    durable: Vec<durable::Grant>,
+    durable_changed: Notify,
     durable_task: Mutex<Option<JoinHandle<()>>>,
     edge: edge::Collector,
 }
@@ -267,6 +268,7 @@ impl Dispatcher {
         let credentials = credentials::Credentials::open(&store, config.restart_store.take());
         let shared = Arc::new(Shared {
             durable: durable::configured(&config.paths.dir),
+            durable_changed: Notify::new(),
             config,
             store,
             key,

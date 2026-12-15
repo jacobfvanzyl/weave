@@ -9,7 +9,6 @@ use weave_host_protocol::threads::RUNTIME_V1;
 use weave_host_protocol::threads::is_weave_id;
 
 use crate::Shared;
-use crate::durable::ORIGIN;
 use crate::durable::Socket;
 use crate::lock;
 
@@ -58,9 +57,9 @@ impl Shared {
         };
         // A client grant pins one Thread, independently of its compute Host.
         // It remains a claim during an outage. Never fall back to a second owner.
-        let durable = self.durable.as_ref().filter(|g| g.owns(&thread_id));
+        let durable = self.durable_grant(&thread_id)?;
         if let Some(expected) = &host_id
-            && !(expected == ORIGIN && durable.is_some())
+            && durable.is_none_or(|g| &g.route() != expected)
             && !candidates.iter().any(|(id, _)| id == expected)
         {
             return Err(available());
@@ -84,7 +83,7 @@ impl Shared {
             .await?
             .into_iter()
             .flatten()
-            .chain(durable.map(|_| ORIGIN.to_owned()));
+            .chain(durable.map(crate::durable::Grant::route));
         let owner = owners.next().ok_or_else(available)?;
         if owners.next().is_some() {
             return Err(Error::invalid_params().data("Conflicting Thread authorities."));

@@ -1,4 +1,4 @@
-//! WVE-292. One outbound collector for an explicitly authorized Thread. The
+//! WVE-292. One outbound collector per explicitly authorized Thread. The
 //! object owns the pending call, and the executing Host owns its receipt.
 //! Neither a reconnect nor a Dispatcher restart needs a third copy of either.
 use std::fs::OpenOptions;
@@ -39,6 +39,13 @@ use weave_remote::pairing::random_id;
 use zeroize::Zeroizing;
 
 use crate::Shared;
+use crate::internal;
+use crate::invalid;
+use weave_host_protocol::dispatcher::CreateDurableThreadRequest;
+use weave_host_protocol::dispatcher::DurableDestination;
+use weave_host_protocol::dispatcher::DurableThread;
+use weave_host_protocol::dispatcher::ThreadAuthority;
+use weave_host_protocol::dispatcher::ThreadPlacements;
 
 pub(crate) type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 type ResultOf<T> = Result<T, &'static str>;
@@ -49,6 +56,8 @@ const INVALID: &str = "invalid durable.json";
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Grant {
+    #[serde(skip)]
+    placement: bool,
     origin: String,
     pub(crate) thread_id: ThreadId,
     host_id: String,
@@ -77,7 +86,7 @@ fn valid_secret(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
 }
 
-fn load(dir: &Path) -> ResultOf<Option<Grant>> {
+fn load(dir: &Path) -> ResultOf<Option<Vec<Grant>>> {
     let file = match OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -95,65 +104,236 @@ fn load(dir: &Path) -> ResultOf<Option<Grant>> {
     file.take(16385)
         .read_to_end(&mut bytes)
         .map_err(|_| INVALID)?;
-    let mut grant: Grant = serde_json::from_slice(&bytes).map_err(|_| INVALID)?;
-    let url = reqwest::Url::parse(&grant.origin).map_err(|_| INVALID)?;
-    let local = url.scheme() == "ws" && url.host_str() == Some("127.0.0.1");
-    if !(local || url.scheme() == "wss")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.path() != "/"
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !is_weave_id(&grant.thread_id)
-        || grant.host_id.is_empty()
-        || grant.operations.is_empty()
-        || grant
-            .operations
-            .iter()
-            .any(|s| s.trim().is_empty() || s.len() > 128 || s.chars().any(char::is_control))
-        || !valid_secret(&grant.secret)
-        || grant
-            .client_secret
-            .as_ref()
-            .is_some_and(|key| !valid_secret(key) || key == &grant.secret)
-    {
+    // The original single grant must never implicitly authorize creation.
+    let pool = bytes.iter().find(|b| !b.is_ascii_whitespace()) == Some(&b'[');
+    let mut grants: Vec<Grant> = if pool {
+        serde_json::from_slice(&bytes).map_err(|_| INVALID)?
+    } else {
+        vec![serde_json::from_slice(&bytes).map_err(|_| INVALID)?]
+    };
+    if grants.is_empty() || grants.len() > 32 {
         return Err(INVALID);
     }
-    grant.origin = url.origin().ascii_serialization();
-    Ok(Some(grant))
+    let mut ids = std::collections::HashSet::new();
+    let mut keys = std::collections::HashSet::new();
+    for grant in &mut grants {
+        grant.placement = pool;
+        if !ids.insert(grant.thread_id.clone())
+            || !keys.insert(grant.secret.as_str())
+            || (pool && grant.client_secret.is_none())
+            || grant
+                .client_secret
+                .as_ref()
+                .is_some_and(|k| !keys.insert(k.as_str()))
+        {
+            return Err(INVALID);
+        }
+        let url = reqwest::Url::parse(&grant.origin).map_err(|_| INVALID)?;
+        let local = url.scheme() == "ws" && url.host_str() == Some("127.0.0.1");
+        if !(local || url.scheme() == "wss")
+            || url.host_str().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || !is_weave_id(&grant.thread_id)
+            || grant.host_id.is_empty()
+            || grant.operations.is_empty()
+            || grant
+                .operations
+                .iter()
+                .any(|s| s.trim().is_empty() || s.len() > 128 || s.chars().any(char::is_control))
+            || !valid_secret(&grant.secret)
+            || grant
+                .client_secret
+                .as_ref()
+                .is_some_and(|key| !valid_secret(key) || key == &grant.secret)
+        {
+            return Err(INVALID);
+        }
+        grant.origin = url.origin().ascii_serialization();
+    }
+    Ok(Some(grants))
 }
 
-pub(crate) fn configured(dir: &Path) -> Option<Arc<Grant>> {
+pub(crate) fn configured(dir: &Path) -> Vec<Grant> {
     match load(dir) {
-        Ok(grant) => grant.map(Arc::new),
+        Ok(grants) => grants.unwrap_or_default(),
         Err(reason) => {
             tracing::warn!(reason, "Durable Thread disabled");
-            None
+            Vec::new()
         }
+    }
+}
+
+pub(crate) fn is_route(id: &str) -> bool {
+    id == ORIGIN || id.starts_with("runtime:durable:")
+}
+
+impl Grant {
+    pub(crate) fn route(&self) -> String {
+        if self.placement {
+            format!("{ORIGIN}:{}", self.thread_id)
+        } else {
+            ORIGIN.to_owned()
+        }
+    }
+
+    fn description(&self, name: String) -> DurableThread {
+        DurableThread {
+            authority: ThreadAuthority {
+                thread_id: self.thread_id.clone(),
+                host_id: self.route(),
+                runtime_version: 1,
+            },
+            compute_host_id: self.host_id.clone(),
+            name,
+        }
+    }
+}
+
+impl Shared {
+    pub(crate) fn has_placements(&self) -> bool {
+        self.durable.iter().any(|g| g.placement)
+    }
+
+    pub(crate) fn durable_grant(&self, id: &ThreadId) -> Result<Option<&Grant>, Error> {
+        let Some(grant) = self.durable.iter().find(|g| g.owns(id)) else {
+            return Ok(None);
+        };
+        if !grant.placement {
+            return Ok(Some(grant));
+        }
+        self.store.allocations(|rows| {
+            let row = rows.iter().find(|r| r.id == *id);
+            match row {
+                Some(r) if r.host != grant.host_id => Err(invalid("Durable compute Host mismatch")),
+                Some(r) if r.closed => Err(invalid("Durable Thread closed")),
+                Some(_) => Ok(Some(grant)),
+                None => Ok(None),
+            }
+        })
+    }
+
+    pub(crate) fn placements(&self) -> Result<ThreadPlacements, Error> {
+        let mut destinations = Vec::<DurableDestination>::new();
+        let mut threads = Vec::new();
+        let hosts = self.store.hosts().map_err(internal)?;
+        self.store.allocations(|rows| {
+            for grant in self.durable.iter().filter(|g| g.placement) {
+                if let Some(row) = rows.iter().find(|r| r.id == grant.thread_id) {
+                    if !row.closed && row.host == grant.host_id {
+                        threads.push(grant.description(row.name.clone()));
+                    }
+                } else if hosts.iter().any(|h| h.host_id == grant.host_id) {
+                    if let Some(d) = destinations
+                        .iter_mut()
+                        .find(|d| d.compute_host_id == grant.host_id)
+                    {
+                        d.available += 1;
+                    } else {
+                        destinations.push(DurableDestination {
+                            compute_host_id: grant.host_id.clone(),
+                            available: 1,
+                        });
+                    }
+                }
+            }
+            Ok(ThreadPlacements {
+                destinations,
+                threads,
+            })
+        })
+    }
+
+    pub(crate) fn create_durable(
+        &self,
+        request: CreateDurableThreadRequest,
+    ) -> Result<DurableThread, Error> {
+        if request.key.trim().is_empty()
+            || request.key.len() > MAX_KEY
+            || request.key.chars().any(char::is_control)
+            || request.name.trim().is_empty()
+            || request.name.chars().count() > 128
+            || request.name.chars().any(char::is_control)
+        {
+            return Err(invalid("Expected a Durable Thread name and request key"));
+        }
+        if self
+            .store
+            .host(&request.compute_host_id)
+            .map_err(internal)?
+            .is_none()
+        {
+            return Err(invalid("Unknown compute Host"));
+        }
+        let candidates: Vec<_> = self
+            .durable
+            .iter()
+            .filter(|g| g.placement && g.host_id == request.compute_host_id)
+            .map(|g| &g.thread_id)
+            .collect();
+        let id = self.store.allocate(&request, &candidates)?;
+        self.durable_changed.notify_waiters();
+        self.durable
+            .iter()
+            .find(|g| g.thread_id == id)
+            .map(|g| g.description(request.name))
+            .ok_or_else(|| invalid("Durable Thread unavailable"))
     }
 }
 
 pub(crate) fn start(shared: &Arc<Shared>) -> Option<JoinHandle<()>> {
-    let grant = shared.durable.clone()?;
+    if shared.durable.is_empty() {
+        return None;
+    }
     let shared = Arc::clone(shared);
     Some(tokio::spawn(async move {
-        let mut delay = 1;
+        futures::future::join_all(shared.durable.iter().map(|grant| run(&shared, grant))).await;
+    }))
+}
+
+async fn run(shared: &Shared, grant: &Grant) {
+    if grant.placement {
         loop {
-            tokio::select! {
-                () = shared.stop.cancelled() => return,
-                result = collect(&shared, &grant, &mut delay) => {
-                    if let Err(reason) = result {
-                        tracing::warn!(reason, delay, "retrying Durable Thread connection");
-                    }
+            let changed = shared.durable_changed.notified();
+            let state = shared.store.allocations(|rows| {
+                Ok(rows
+                    .iter()
+                    .find(|r| r.id == grant.thread_id && r.host == grant.host_id)
+                    .map(|r| r.closed))
+            });
+            match state {
+                Ok(Some(false)) => break,
+                Ok(Some(true)) => return,
+                Ok(None) => tokio::select! {
+                    () = shared.stop.cancelled() => return,
+                    () = changed => {}
+                },
+                Err(_) => {
+                    tracing::warn!("Cannot read Durable Thread placements");
+                    return;
                 }
             }
-            tokio::select! {
-                () = shared.stop.cancelled() => return,
-                () = sleep(Duration::from_secs(delay)) => delay = (delay * 2).min(60),
+        }
+    }
+    let mut delay = 1;
+    loop {
+        tokio::select! {
+            () = shared.stop.cancelled() => return,
+            result = collect(shared, grant, &mut delay) => {
+                if result.is_ok() { return; }
+                if let Err(reason) = result {
+                    tracing::warn!(reason, delay, "retrying Durable Thread connection");
+                }
             }
         }
-    }))
+        tokio::select! {
+            () = shared.stop.cancelled() => return,
+            () = sleep(Duration::from_secs(delay)) => delay = (delay * 2).min(60),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -162,6 +342,7 @@ enum Reply {
     Challenge { nonce: String },
     Authenticated { proof: String },
     Idle,
+    Closed,
     Operation { task: u64, args: Args },
     Ack,
 }
@@ -272,6 +453,12 @@ async fn collect(shared: &Shared, grant: &Grant, delay: &mut u64) -> ResultOf<()
             *delay = 1;
             response = receive(&mut socket).await?;
         }
+        if matches!(response, Reply::Closed) && grant.placement {
+            return shared
+                .store
+                .retire_durable(&grant.thread_id)
+                .map_err(|_| "could not retire Thread");
+        }
         let Reply::Operation { task, args } = response else {
             return Err("expected operation");
         };
@@ -374,6 +561,38 @@ mod tests {
     }
 
     #[test]
+    fn placements_require_distinct_thread_ids_and_channel_keys() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("durable.json");
+        let save = |value: &Value| {
+            fs::write(&path, value.to_string()).expect("write");
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).expect("permissions");
+        };
+        let mut a = settings();
+        save(&json!([a]));
+        assert!(load(dir.path()).is_err());
+        a["clientSecret"] = json!(random_id(32));
+        let mut b = settings();
+        b["clientSecret"] = json!(random_id(32));
+        save(&json!([a, b]));
+        let grants = configured(dir.path());
+        assert_eq!(grants.len(), 2);
+        assert_ne!(grants[0].route(), grants[1].route());
+        for (field, other) in [
+            ("threadId", "threadId"),
+            ("secret", "secret"),
+            ("clientSecret", "secret"),
+            ("secret", "clientSecret"),
+            ("clientSecret", "clientSecret"),
+        ] {
+            let mut duplicate = b.clone();
+            duplicate[field] = a[other].clone();
+            save(&json!([a, duplicate]));
+            assert!(load(dir.path()).is_err());
+        }
+    }
+
+    #[test]
     fn opt_in_is_private_and_cleartext_is_loopback_only() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("durable.json");
@@ -398,14 +617,14 @@ mod tests {
         config["origin"] = json!("wss://example.com");
         save(&config);
         assert!(matches!(load(dir.path()), Ok(Some(_))));
-        let grant = load(dir.path()).expect("valid").expect("configured");
+        let grant = &load(dir.path()).expect("valid").expect("configured")[0];
         assert!(!grant.owns(&grant.thread_id));
         config["clientSecret"] = config["secret"].clone();
         save(&config);
         assert!(load(dir.path()).is_err());
         config["clientSecret"] = json!(random_id(32));
         save(&config);
-        let grant = load(dir.path()).expect("valid").expect("configured");
+        let grant = &load(dir.path()).expect("valid").expect("configured")[0];
         assert!(grant.owns(&grant.thread_id));
         config["threadId"] = json!("legacy");
         save(&config);

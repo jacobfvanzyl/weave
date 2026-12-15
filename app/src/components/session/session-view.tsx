@@ -19,6 +19,7 @@ import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choi
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useWorkspace } from '@/app/workspace';
 import { BotHeading } from '@/components/bots/bot-heading';
+import { DurableThreads } from '@/components/session/durable-threads';
 import { WindowPicker } from '@/components/session/window-picker';
 import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
@@ -328,9 +329,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
-    onCloseRemote: (key, name) => setConfirm({
-      title: 'Close thread on ' + name + '?',
-      description: 'This ends its turn for everyone viewing the thread. To keep it running, close only the Block.',
+    onCloseRemote: (key, name, durable) => setConfirm({
+      title: durable ? 'Close Durable thread permanently?' : 'Close thread on ' + name + '?',
+      description: durable
+        ? 'This stops the thread for everyone. It cannot be reopened. To keep it running, close only the Block.'
+        : 'This ends its turn for everyone viewing the thread. To keep it running, close only the Block.',
       action: 'Close thread',
       run: () => {
         void Promise.resolve(actions.closeThread(key, { fromView: true })).then(() => remove(block)).catch((cause: unknown) => setError(describe(cause)));
@@ -401,6 +404,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     hostId === session.hostId && directory === session.directory)?.git?.branch ?? sessionName;
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
+  const [durableTarget, setDurableTarget] = useState<Target>();
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
   // Only build this list while the menu is open. A remote view is never a Session member.
   const remote = useMemo(() => {
@@ -948,7 +952,20 @@ export function SessionView({ controller, session, members, leading, phone = fal
           setWindowTarget(undefined);
           showScreen(screenBlock(window), windowTarget);
         }} />}
+      {durableTarget && <DurableThreads controller={controller}
+        visible={new Set(layoutBlocks(layout).flatMap((block) => threadReference(block, session.hostId)?.threadId ?? []))}
+        onClose={() => setDurableTarget(undefined)} onPick={({ authority: { hostId, threadId }, computeHostId, name }) => {
+          const block = remoteThreadBlock(hostId, threadId);
+          block.props = { ...block.props, computeHostId, name };
+          update((current) => remoteBlockOfThread(current, hostId, threadId) ? current : place(current, block, durableTarget));
+          setPending({ block: block.id });
+          setDurableTarget(undefined);
+        }} />}
       <NewBlockMenu
+        onDurable={!bot && model.canPlaceDurable && actions.listPlacements && actions.createDurable ? () => {
+          setDurableTarget(adding?.target ?? here());
+          setAdding(undefined);
+        } : undefined}
         open={adding !== undefined}
         anchor={adding?.anchor}
         onOpenChange={(open) => { if (!open) setAdding(undefined); }}

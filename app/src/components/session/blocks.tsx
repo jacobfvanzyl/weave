@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, BubbleChatIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons';
-import { type AppController, type OpenSession, type TerminalSummary, type ThreadSummary, threadController, threadKey } from '@/app/app-controller';
+import { type AppController, type OpenSession, type TerminalSummary, type ThreadSummary, durableRoute, threadController, threadKey } from '@/app/app-controller';
 import { useCommand } from '@/app/commands';
 import { openExternal } from '@/app/external-links';
 import { platform } from '@/app/platform';
@@ -36,7 +36,7 @@ export type BlockContext = {
   onOpenThread(key: string): void;
   /** Takes the Block out of the layout, as for one whose thread or terminal is gone. */
   onRemove(): void;
-  onCloseRemote?(key: string, name: string): void;
+  onCloseRemote?(key: string, name: string, durable: boolean): void;
   onCheckTerminals(): void;
   /** An App Block keeps its assignment while its view and control can stop independently. */
   appView?: AppView;
@@ -85,6 +85,11 @@ const thread: BlockType = {
     if (block.type !== REMOTE_THREAD_BLOCK) return summary?.title || 'New thread';
     const ref = threadReference(block, context.session.hostId);
     const host = context.controller.model.hosts.find(({ id }) => id === ref?.hostId);
+    if (ref && ref.hostId === durableRoute(ref.threadId)) {
+      const compute = context.controller.model.hosts.find(({ id }) => id === block.props?.computeHostId);
+      return 'Durable · ' + (typeof block.props?.name === 'string' ? block.props.name : 'Thread')
+        + (compute ? ' · Tools on ' + compute.name : '');
+    }
     return (host?.name || 'Remote') + ' · ' + (summary?.title || 'Thread');
   },
   mark: (block, context) => {
@@ -100,7 +105,8 @@ const thread: BlockType = {
       { title: 'Thread status', run: () => askThread(summary.key, 'status') },
       block.type === REMOTE_THREAD_BLOCK
         ? { title: 'Close thread…', destructive: true, run: () => context.onCloseRemote?.(summary.key,
-          context.controller.model.hosts.find(({ id }) => id === summary.hostId)?.name ?? 'the other Host') }
+          context.controller.model.hosts.find(({ id }) => id === summary.hostId)?.name ?? 'the other Host',
+          summary.hostId === durableRoute(summary.threadId)) }
         : { title: 'Delete thread…', destructive: true, run: () => askThread(summary.key, 'delete') },
     ];
   },
@@ -117,7 +123,11 @@ const thread: BlockType = {
     if (!ref) return <Notice>This Block names no thread.</Notice>;
     const key = threadKey(ref.hostId, ref.threadId);
     const open = controller.model.open?.[key];
-    const host = controller.model.hosts.find(({ id }) => id === ref.hostId);
+    const host = controller.model.hosts.find(({ id }) => id === ref.hostId)
+      ?? controller.model.durableRoutes?.find(({ id }) => id === ref.hostId);
+    if (!host && ref.hostId === durableRoute(ref.threadId)) {
+      return <Notice>{controller.model.threadErrors?.[key] ?? 'Durable Thread unavailable.'}</Notice>;
+    }
     if (!host && block.type === REMOTE_THREAD_BLOCK) return <Notice>The owning Host is unavailable.</Notice>;
     if (open) {
       return (
