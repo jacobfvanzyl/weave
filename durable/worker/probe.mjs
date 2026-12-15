@@ -56,7 +56,9 @@ export class ThreadProbe extends DurableObject {
           settings: { toolExecution: "sequential", retry: { maxRetries: 1, baseDelayMs: 30_000 } },
           now: () => this.now(),
           onWake: () => {
-            if (this.#harness && !this.#starting) {
+            // Opening the root can wake Pi before the client journal exists.
+            // The explicit settle below picks up those wakes after recovery.
+            if (this.#root && !this.#starting) {
               ctx.waitUntil(this.#serial(() => this.#settle()));
             }
           },

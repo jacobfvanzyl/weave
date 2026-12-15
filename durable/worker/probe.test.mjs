@@ -288,9 +288,23 @@ async function client(thread) {
     client: { name: "test", version: "0" },
     protocol: { min: 3, max: 3 },
   });
-  expect(hello.result.host.id).toBe("runtime:durable");
+  expect(hello.result.host.id).toBe("runtime:durable:" + env.THREAD_ID);
   return { call, frames, socket };
 }
+
+it("reopens a placement on the first request with a collector still waiting", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const collector = await connect(thread);
+  expect(await collector.request({ type: "pull" })).toEqual({ type: "idle" });
+  const first = await client(thread);
+  await first.call("thread/attach");
+  await first.call("turn/start", { key: "echo", prompt: prompt("hello") });
+  await expect.poll(() => first.frames.some((f) => f.params?.event?.kind === "turnEnded")).toBe(true);
+  first.socket.close();
+  await evictDurableObject(thread);
+  expect(await thread.collectorWaiting()).toBe(true);
+  collector.socket.close();
+});
 
 it("separates operation and client keys and scopes client requests to the granted Thread", async () => {
   const thread = env.THREADS.getByName(env.THREAD_ID);
