@@ -3,9 +3,42 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event';
 import { coalesceContentBlocks, ContentBlocksView } from './content-block-view';
 import { PhotoDraft } from './image-gallery';
+import { OpenFile } from '@/review/file-target';
+import { FileViewer } from '@/review/file-viewer';
 
 const photo = (uri: string) => ({ type: 'image', mimeType: 'image/png', data: 'AA==', uri } as const);
 const text = (text: string) => ({ type: 'text', text } as const);
+
+it('opens explicit file resources through this Thread and keeps web resources behind confirmation', async () => {
+  const user = userEvent.setup();
+  const open = vi.fn();
+  render(<OpenFile.Provider value={open}><ContentBlocksView blocks={[
+    { type: 'resource_link', name: 'Changes', uri: 'file:///work/My%20Project/a.ts#L7-L9' },
+    { type: 'resource_link', name: 'Manual', uri: 'https://example.org/manual.pdf' },
+  ]} /></OpenFile.Provider>);
+  expect(open).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Changes' }));
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({
+    path: '/work/My Project/a.ts', location: ':7–9', destination: 'file:///work/My%20Project/a.ts#L7-L9',
+  }), expect.any(HTMLElement));
+  await user.click(screen.getByRole('link', { name: 'Manual' }));
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent('example.org');
+  expect(open).toHaveBeenCalledTimes(1);
+});
+
+it('offers only the displayed original in the reply gallery, including after navigation', async () => {
+  const user = userEvent.setup();
+  const image = (name: string) => ({ ...photo(name), data: btoa('\x89PNG\r\n\x1a\n' + name) });
+  render(<ContentBlocksView blocks={[image('left.png'), image('right.png')]} />);
+  expect(screen.queryByText('Save copy')).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Show left.png' }));
+  const save = () => screen.findByRole('link', { name: 'Save copy' });
+  expect(await save()).toHaveAttribute('download', 'left.png');
+  const previous = (await save()).getAttribute('href');
+  await user.keyboard('{ArrowRight}');
+  expect(await save()).toHaveAttribute('download', 'right.png');
+  expect((await save()).getAttribute('href')).not.toBe(previous);
+});
 
 it('plays only inline bytes, pauses media outside the transcript and leaves unsupported attachments downloadable', async () => {
   let observe!: (entries: Pick<IntersectionObserverEntry, 'isIntersecting'>[]) => void;
@@ -25,6 +58,8 @@ it('plays only inline bytes, pauses media outside the transcript and leaves unsu
       { type: 'resource', resource: { ...clip, blob: '!!!', uri: 'file:///p/broken.mp4' } },
     ]} />);
     const video = await screen.findByLabelText<HTMLVideoElement>('clip.mp4');
+    expect(screen.getByText('video/mp4 · 12 B')).toBeVisible();
+    expect(screen.getByText('application/octet-stream · 3 B')).toBeVisible();
     expect(video).toHaveAttribute('controls');
     expect(video.autoplay).toBe(false);
     expect(video.src).toMatch(/^blob:/);
@@ -44,7 +79,7 @@ it('plays only inline bytes, pauses media outside the transcript and leaves unsu
   }
 });
 
-it('marks up a copy with a line and a label and leaves the original intact', async () => {
+it.each(['reply', 'file'])('marks up a %s copy and returns to the draft with the original intact', async (origin) => {
   const user = userEvent.setup();
   const attach = vi.fn();
   const context = {
@@ -56,9 +91,15 @@ it('marks up a copy with a line and a label and leaves the original intact', asy
   const blob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob(['marked'], { type: 'image/png' })));
   try {
     const original = photo('frame.png');
-    render(<PhotoDraft.Provider value={attach}><ContentBlocksView blocks={[original]} /></PhotoDraft.Provider>);
-    await user.click(screen.getByRole('button', { name: 'Show frame.png' }));
-    const dialog = within(await screen.findByRole('dialog'));
+    const info = { path: '/work/frame.png', size: 8, revision: 'rev1', outside: false };
+    const preview = vi.fn().mockResolvedValueOnce({ ...info, ticket: 'read' })
+      .mockResolvedValueOnce({ ...info, data: btoa('\x89PNG\r\n\x1a\n') });
+    render(<PhotoDraft.Provider value={attach}><FileViewer online host="Lab" preview={preview}>
+      <ContentBlocksView blocks={origin === 'reply' ? [original] : [{ type: 'resource_link', name: 'Frame', uri: 'frame.png' }]} />
+    </FileViewer></PhotoDraft.Provider>);
+    if (origin === 'file') await user.click(screen.getByRole('button', { name: 'Frame' }));
+    await user.click(await screen.findByRole('button', { name: 'Show frame.png' }));
+    const dialog = within(screen.getAllByRole('dialog').at(-1)!);
     const image = dialog.getByRole('img', { name: 'frame.png' });
     Object.defineProperties(image, { naturalWidth: { value: 640 }, naturalHeight: { value: 480 } });
     fireEvent.load(image);

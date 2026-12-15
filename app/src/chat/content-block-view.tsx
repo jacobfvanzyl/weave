@@ -14,6 +14,8 @@ import {
   AttachmentTitle,
 } from '@/components/ui/attachment';
 import { LinkConfirmation } from '@/components/external-link';
+import { FileLink } from '@/markdown/file-links';
+import { reference } from '@/markdown/file-reference';
 import { MessageResponse } from '@/components/ai-elements/message';
 import { ImageGallery, type Picture } from './image-gallery';
 import { EmbeddedFile } from '@/review/file-contents';
@@ -43,6 +45,7 @@ export const coalesceContentBlocks = (blocks: ContentBlock[]): ContentBlock[] =>
 
 function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'resource_link' }> }) {
   const [confirm, setConfirm] = useState(false);
+  const file = reference(block.uri);
   return (
     <Attachment size="sm">
       <AttachmentMedia>
@@ -50,7 +53,7 @@ function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'r
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>
-          <a
+          {file ? <FileLink file={file}>{block.title || block.name}</FileLink> : <a
             className="underline-offset-4 hover:underline"
             href={block.uri}
             onClick={(event) => { event.preventDefault(); setConfirm(true); }}
@@ -58,7 +61,7 @@ function ResourceAttachment({ block }: { block: Extract<ContentBlock, { type: 'r
             target="_blank"
           >
             {block.title || block.name}
-          </a>
+          </a>}
           {confirm && <LinkConfirmation isOpen url={block.uri} onClose={() => setConfirm(false)} />}
         </AttachmentTitle>
         <AttachmentDescription>
@@ -94,9 +97,6 @@ function EmbeddedResourceView({ block }: { block: Extract<ContentBlock, { type: 
       </AttachmentMedia>
       <AttachmentContent>
         <AttachmentTitle>{fileName(resource.uri)}</AttachmentTitle>
-        <AttachmentDescription>
-          {resource.mimeType || 'Binary resource'} · {resource.blob.length} encoded bytes
-        </AttachmentDescription>
         <EmbeddedFile name={fileName(resource.uri)} data={resource.blob} />
       </AttachmentContent>
     </Attachment>
@@ -104,7 +104,7 @@ function EmbeddedResourceView({ block }: { block: Extract<ContentBlock, { type: 
 }
 
 function picture(block: Extract<ContentBlock, { type: 'image' }>): Picture {
-  return { src: 'data:' + block.mimeType + ';base64,' + block.data, name: block.uri ? fileName(block.uri) : 'Image' };
+  return { src: 'data:' + block.mimeType + ';base64,' + block.data, name: block.uri ? fileName(block.uri) : 'Image', data: block.data };
 }
 
 /** A content block; `isStreaming` while it is the end of a message still arriving. */

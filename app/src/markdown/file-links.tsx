@@ -1,4 +1,4 @@
-import { createContext, useContext, useLayoutEffect, useState, type ComponentProps, type RefObject } from 'react';
+import { createContext, useContext, useLayoutEffect, useState, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { defaultComponents, type ExtraProps } from 'streamdown';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -48,8 +48,6 @@ function InspectFile({ file }: { file: FileReference }) {
 type LinkProps = ComponentProps<'a'> & ExtraProps & { 'data-file-destination'?: string };
 
 export function ReplyLink({ node, href, 'data-file-destination': destination, ...props }: LinkProps) {
-  const labels = useContext(FileLabels);
-  const open = useContext(OpenFile);
   if (!destination && href?.startsWith('#')) {
     return <a href={href} data-fragment={href.slice(1)} onClick={scrollToFragment} {...props} />;
   }
@@ -58,7 +56,12 @@ export function ReplyLink({ node, href, 'data-file-destination': destination, ..
     const link = <defaultComponents.a node={node} href={href} {...props} />;
     return href ? <span data-destination={href}>{link}</span> : link;
   }
-  const label = props.children;
+  return <FileLink file={file}>{props.children}</FileLink>;
+}
+
+export function FileLink({ file, children: label }: { file: FileReference; children: ReactNode }) {
+  const labels = useContext(FileLabels);
+  const open = useContext(OpenFile);
   const path = (labels.get(file.path) ?? file.name.normalize()) + file.location;
   const content = label === file.name || label === file.path || label === file.destination ? path : label;
   const trigger = {

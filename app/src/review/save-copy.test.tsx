@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { SaveCopy } from './file-contents';
+import { SaveCopy } from './save-copy';
 
 afterEach(() => vi.unstubAllGlobals());
 

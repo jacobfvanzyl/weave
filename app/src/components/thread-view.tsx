@@ -313,7 +313,6 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   // A subagent whose own transcript shows instead of the thread's.
   const [watching, setWatching] = useState<string>();
   const composer = useRef<ComposerHandle>(null);
-  const draftPhoto = useCallback((file: File) => composer.current?.attach(file), []);
   useLayoutEffect(() => setWatching(undefined), [thread.key]);
   const subagent = watching ? findSubagent(thread.transcript, watching) : undefined;
   const openSubagent = useCallback((threadId: string) => setWatching(threadId), []);
@@ -331,6 +330,10 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   const [outlining, setOutlining] = useState(false);
   const closeOutline = outlining ? () => setOutlining(false) : undefined;
   const [reviewing, setReviewing] = useState(false);
+  const draftPhoto = useCallback((file: File) => {
+    setReviewing(false);
+    composer.current?.attach(file);
+  }, []);
   const addQuote = (citation: ReviewCitation) => {
     setReviewing(false);
     composer.current?.cite(citation);

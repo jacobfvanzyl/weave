@@ -1,13 +1,29 @@
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, Image01Icon, Remove01Icon } from '@hugeicons/core-free-icons';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
+import { decode } from '@/review/file-bytes';
+import { SaveCopy, useObjectURL } from '@/review/save-copy';
 import { ImageMarkup } from './image-markup';
 
 export const PhotoDraft = createContext<((file: File) => void) | undefined>(undefined);
-export type Picture = { name: string; src: string };
+export type Picture = { name: string; src: string; file?: File; data?: string };
+
+/** Decode only an open original. Saving a zoomed picture must retain the original bytes. */
+function Original({ picture: { name, data, file } }: { picture: Picture }) {
+  const original = useMemo(() => {
+    if (file || !data) return file;
+    const decoded = decode(data, name);
+    if (!decoded?.type.startsWith('image/')) return;
+    if (name !== 'Image') return decoded;
+    const extension = decoded.type.slice('image/'.length);
+    return new File([decoded], 'Image.' + extension, { type: decoded.type });
+  }, [name, data, file]);
+  const url = useObjectURL(original);
+  return original && <SaveCopy file={original} url={url} />;
+}
 
 function Thumbnail({ picture, small, open }: { picture: Picture; small: boolean; open(target: HTMLElement): void }) {
   const [failed, setFailed] = useState(false);
@@ -56,7 +72,7 @@ export function ImageGallery({ pictures, small = false }: { pictures: Picture[];
           open={(target) => { origin.current = target; select(i); }} />
       ))}
       <Dialog open={!!picture} onOpenChange={(value) => { if (!value) select(); }}>
-        <DialogContent finalFocus={origin}
+        <DialogContent finalFocus={() => origin.current ?? false}
           className="flex h-[min(50rem,calc(var(--app-height,100dvh)-2rem))] w-[min(62rem,calc(100%-1rem))] max-w-none flex-col gap-2 p-2 sm:max-w-none"
           onKeyDown={(event) => {
             if (editing || event.metaKey || event.ctrlKey || event.altKey || event.nativeEvent.isComposing) return;
@@ -72,10 +88,13 @@ export function ImageGallery({ pictures, small = false }: { pictures: Picture[];
             event.preventDefault();
           }}>
           {picture && index != null && <>
-            <DialogTitle className="truncate px-2 py-1 pr-10 text-sm" dir="auto">{picture.name}</DialogTitle>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-1 pr-9">
+              <DialogTitle className="min-w-0 flex-1 truncate px-2 py-1 text-sm" dir="auto" title={picture.name}>{picture.name}</DialogTitle>
+              {!editing && <Original key={index} picture={picture} />}
+            </div>
             {editing && loaded && attach
               ? <ImageMarkup name={picture.name} image={loaded} cancel={() => setEditing(false)}
-                  add={(file) => { attach(file); select(); }} />
+                  add={(file) => { origin.current = null; select(); attach(file); }} />
               : <>
             <div key={index} className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-md bg-muted"
               onTouchStart={(event) => {

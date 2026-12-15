@@ -11,6 +11,7 @@ import { cn } from '@/lib/utils';
 import { GitReview, PathFilter, type Repository } from './git-review';
 import { defaults, DiffDisplay, DisplayMenu } from './diff-display';
 import { useChangeFind } from './change-find';
+import { FileLayer } from './file-viewer';
 
 export function ChangesSheet({ edits, repo, onClose, onReveal }: {
   edits: ReportedEdit[];
@@ -32,6 +33,7 @@ export function ChangesSheet({ edits, repo, onClose, onReveal }: {
   return (
     <DiffDisplay.Provider value={display}>
       <Sheet open onOpenChange={(open) => { if (!open) { dismissed.current = true; onClose(); } }}>
+        <FileLayer>
         <SheetContent finalFocus={() => dismissed.current}
           className={cn('w-full! gap-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]', git ? 'max-w-5xl!' : 'max-w-3xl!')}
           onKeyDown={(event) => {
@@ -90,6 +92,7 @@ export function ChangesSheet({ edits, repo, onClose, onReveal }: {
             {!edits.length && <p className='p-3 text-muted-foreground'>No edits to show.</p>}
           </div>)}
         </SheetContent>
+        </FileLayer>
       </Sheet>
     </DiffDisplay.Provider>
   );

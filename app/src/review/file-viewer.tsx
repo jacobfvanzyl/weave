@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { PhotoDraft } from '@/chat/image-gallery';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
@@ -130,29 +131,41 @@ function FilePanel({ host, file, online, preview, add }: {
   );
 }
 
-/** One view belongs to one Thread, even with several in the same window. */
-export function FileViewer({ host, online, preview, children, onQuote }: {
-  host: string; online: boolean; preview?: Preview; children: ReactNode; onQuote?(citation: ReviewCitation): void;
-}) {
+type FileAccess = {
+  host: string; online: boolean; preview?: Preview; onQuote?(citation: ReviewCitation): void;
+};
+const ThreadFiles = createContext<FileAccess | undefined>(undefined);
+
+export function FileViewer({ children, ...access }: FileAccess & { children: ReactNode }) {
+  return <ThreadFiles.Provider value={access}><FileLayer>{children}</FileLayer></ThreadFiles.Provider>;
+}
+
+/** Keep file dialogs inside the surrounding modal so Escape and focus return to the right place. */
+export function FileLayer({ children }: { children: ReactNode }) {
+  const access = useContext(ThreadFiles);
+  const attach = useContext(PhotoDraft);
   const [file, setFile] = useState<Target>();
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback((file: FileReference, trigger?: HTMLElement, revision?: string) => {
     opener.current = trigger ?? null;
     setFile({ ...file, revision });
   }, []);
+  if (!access) return children;
+  const { host, online, preview, onQuote } = access;
+  const toDraft = () => {
+    opener.current = null;
+    setFile(undefined);
+  };
   return (
     <OpenFile.Provider value={preview || !online ? open : undefined}>
       {children}
       <Dialog open={!!file} onOpenChange={(value) => { if (!value) setFile(undefined); }}>
         <DialogContent finalFocus={() => opener.current ?? false}
           className="flex h-[min(48rem,calc(var(--app-height,100dvh)-2rem))] w-[min(60rem,calc(100%-1rem))] max-w-none flex-col gap-0 overflow-hidden p-0 sm:max-w-none">
-          {file && <FilePanel key={file.destination} host={host} file={file} online={online} preview={preview}
-            add={onQuote && ((citation) => {
-              // The new comment takes focus, even if the viewer was opened from Changes.
-              opener.current = null;
-              setFile(undefined);
-              onQuote(citation);
-            })} />}
+          <PhotoDraft.Provider value={attach && ((copy) => { toDraft(); attach(copy); })}>
+            {file && <FilePanel key={file.destination} host={host} file={file} online={online} preview={preview}
+              add={onQuote && ((citation) => { toDraft(); onQuote(citation); })} />}
+          </PhotoDraft.Provider>
         </DialogContent>
       </Dialog>
     </OpenFile.Provider>
