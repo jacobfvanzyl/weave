@@ -15,6 +15,7 @@ export const checkpoints = [
   { id: 'fullscreen', title: 'Expand a diagram', cases: ['R30', 'N18'], detail: 'Enlarge the diagram and reset the viewport. Check that the drawing fits. Close the dialog and verify keyboard focus.' },
   { id: 'files', title: 'Distinguish file links', cases: ['F01'], detail: 'Identify both app.ts destinations from their directories and line numbers.' },
   { id: 'file', title: 'Inspect a destination', cases: ['F01'], detail: 'Copy the path separately from its line range. Close and return focus without accessing the file.' },
+  { id: 'composer', title: 'Focus the empty composer', cases: ['S34', 'S35'], detail: 'Keep the field free of a horizontal scrollbar. Wrap long paths, scroll a multiline draft vertically, then clear it.' },
   { id: 'selection', title: 'Select a passage', cases: ['M03', 'M04'], detail: 'Select backwards in a running turn, copy the passage and open its comment using the selection toolbar.' },
   { id: 'citation', title: 'Comment on a passage', cases: ['M04', 'M05'], detail: 'Type a comment while a draft already contains text. Complete the edit and check that the original draft is unchanged.' },
   { id: 'jump', title: 'Jump into folded work', cases: ['M04', 'N18'], detail: 'Activate the citation after the turn ends. Work expands, focus moves to the source and the selected words are highlighted.' },
@@ -229,6 +230,23 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   await thread('Running');
   const composer = main.getByRole('textbox', { name: 'Message agent' });
   const comment = main.getByRole('textbox', { name: 'Citation comment' });
+  await composer.focus();
+  await capture('composer', main.locator('[data-slot="composer"]'));
+  for (const draft of ['', 'src/' + 'a'.repeat(600), 'One line\n'.repeat(18), '']) {
+    await composer.fill(draft);
+    const box = await composer.evaluate((element) => {
+      const field = element as HTMLTextAreaElement;
+      field.scrollTop = field.scrollHeight;
+      return {
+        x: getComputedStyle(field).overflowX, extra: field.scrollWidth - field.clientWidth,
+        y: field.scrollTop, value: field.value,
+      };
+    });
+    assert.equal(box.value, draft);
+    assert(['hidden', 'clip'].includes(box.x), 'Horizontal scrollbar enabled on the composer ' + JSON.stringify(box));
+    assert(box.extra <= 1, 'Composer text must wrap within its field');
+    if (draft.includes('\n')) assert(box.y > 0, 'Tall drafts must still scroll');
+  }
   await composer.fill('One more thing.');
   const source = main.getByText(narration.first, { exact: true });
   await source.scrollIntoViewIfNeeded();

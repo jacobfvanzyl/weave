@@ -561,11 +561,14 @@ export function Composer({
             <PromptInputBody>
               <Field className="gap-0">
                 <FieldLabel className="sr-only" htmlFor={fieldId}>Message agent</FieldLabel>
+                {/* WebKit can give even an empty textarea a horizontal scrollbar at
+                    fractional page zoom. Wrap long paths and keep scrolling vertical. */}
                 <PromptInputTextarea
                   ref={textareaRef}
                   id={fieldId}
                   aria-label="Message agent"
-                  className="min-h-[calc(2lh+1rem)] max-h-[min(calc(8lh+1rem),calc(var(--app-height)*0.3))] resize-none overflow-y-auto overscroll-contain px-3.5 pt-3 pb-1 text-sm/relaxed md:text-sm/relaxed"
+                  wrap="soft"
+                  className="block min-h-[calc(2lh+1rem)] max-h-[min(calc(8lh+1rem),calc(var(--app-height)*0.3))] min-w-0 resize-none overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 pt-3 pb-1 text-sm/relaxed wrap-anywhere md:text-sm/relaxed"
                   placeholder={hints.length ? `Message agent — ${hints.join(', ')}` : 'Message agent'}
                   rows={composerRows(text)}
                   variant="frameless"

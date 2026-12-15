@@ -74,9 +74,11 @@ const measure = String.raw`(() => {
   const rect = selector => visible(selector)[0]?.getBoundingClientRect();
   const toggle = rect('button[aria-label*="Sessions"][aria-expanded]');
   const dialog = rect('[role="dialog"]');
+  const composer = visible('[data-slot="prompt-input-textarea"]')[0];
   const canvas = visible('[data-slot="page-terminal"] canvas')[0];
   return {
     width: innerWidth, height: innerHeight, ratio: devicePixelRatio, layout: document.documentElement.scrollWidth,
+    composer: composer && { overflow: getComputedStyle(composer).overflowX, width: composer.clientWidth, scroll: composer.scrollWidth },
     line: rect('[data-slot="chat-pane"] p')?.height ?? null,
     stored: localStorage.getItem('weave.appZoom'), font: Number(localStorage.getItem('weave.terminalFontSize')),
     blocks: visible('[data-slot="docked-block"]').length, focus: document.activeElement?.getAttribute('aria-label'),
@@ -92,6 +94,7 @@ type Reading = {
   id: string; scale: number; points: number; backing: number; lightsRight: number; lightsCenter: number;
   page: {
     width: number; height: number; ratio: number; layout: number; line: number | null; stored: string | null; font: number;
+    composer?: { overflow: string; width: number; scroll: number };
     blocks: number; focus: string | null; dialog?: { width: number; bottom: number; top: number };
     toggle?: { left: number; middle: number }; canvas?: { pixels: number; css: number };
   };
@@ -122,6 +125,10 @@ function check(fixture: string, step: Step, row: Reading) {
   assert(page.layout <= page.width + 1, `${name} horizontal overflow`);
   if (step.size) assert.equal(points, step.size[0], name);
   if (step.blocks) assert.equal(page.blocks, step.blocks, name);
+  if (step.focus === 'composer' || (fixture === 'thread' && !step.dialog)) assert(page.composer, name + ' composer');
+  if (page.composer) {
+    assert(['hidden', 'clip'].includes(page.composer.overflow), name + ' horizontal composer scrollbar');
+  }
   if (step.font) assert.equal(page.font, step.font, name);
   if (step.focus) assert.equal(page.focus, step.focus === 'terminal' ? 'Terminal input' : 'Message agent', name);
   if (step.dialog) {
