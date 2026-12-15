@@ -4,7 +4,7 @@ import { expect, it } from "vitest";
 
 const alarm = (stub) => runInDurableObject(stub, (_, ctx) => ctx.storage.getAlarm());
 const messages = (view) => view.entries.flatMap((e) => e.model ?? []);
-const receipt = { host: "h-linux", key: "check", state: "succeeded", output: "Build passed" };
+const receipt = { name: "build", host: "h-linux", key: "check", state: "succeeded", output: "Build passed" };
 
 it("isolates Threads and keeps the first admission across eviction", async () => {
   const a = env.THREADS.getByName("thread-a");
@@ -33,6 +33,7 @@ it("binds receipts to the Host and key, then accepts only one answer", async () 
   await thread.submit("turn", "build check");
   const [call] = (await thread.read()).pending;
   expect(await thread.complete(call.task, { ...receipt, key: "wrong" })).toBe("invalid");
+  expect(await thread.complete(call.task, { ...receipt, name: "wrong" })).toBe("invalid");
   expect(await thread.complete(call.task, { ...receipt, host: "h-wrong" })).toBe("invalid");
   expect(await thread.complete(call.task, receipt)).toBe("delivered");
   const [ask] = (await thread.read()).pending;
@@ -102,42 +103,87 @@ it("stops after an uncertain operation without asking again", async () => {
   expect(await thread.complete(call.task, receipt)).toBe("closed");
 });
 
-it("a hibernated collector can recover an operation but cannot answer a question", async () => {
-  const thread = env.THREADS.getByName("hibernating");
-  const connect = (token) =>
-    thread.fetch("https://example.test/", {
-      headers: { Upgrade: "websocket", Authorization: "Bearer " + token },
-    });
-  expect((await connect("wrong")).status).toBe(403);
-  const socket = (await connect(env.PROBE_TOKEN)).webSocket;
+const upgrade = (thread) => thread.fetch("https://example.test/", { headers: { Upgrade: "websocket" } });
+const nextFrame = (socket) =>
+  new Promise((resolve) => {
+    socket.addEventListener("message", (e) => resolve(JSON.parse(e.data)), { once: true });
+  });
+const closed = (socket) =>
+  new Promise((resolve) => socket.addEventListener("close", (e) => resolve(e.code), { once: true }));
+
+async function connect(thread) {
+  const socket = (await upgrade(thread)).webSocket;
+  const first = nextFrame(socket);
   socket.accept();
-  function send(request) {
-    const next = new Promise((resolve) =>
-      socket.addEventListener("message", (event) => resolve(JSON.parse(event.data)), { once: true }),
-    );
-    socket.send(JSON.stringify(request));
-    return next;
+  const { nonce } = await first;
+  const send = (request) => socket.send(JSON.stringify(request));
+  const client = "x".repeat(43);
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(env.BRIDGE_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const proof = async (role) => {
+    const data = encoder.encode(`weave-operation-v1\n${role}\n${env.THREAD_ID}\n${nonce}\n${client}`);
+    const bytes = new Uint8Array(await crypto.subtle.sign("HMAC", key, data));
+    return btoa(String.fromCharCode(...bytes))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_")
+      .replaceAll("=", "");
+  };
+  const request = async (request) => {
+    const frame = nextFrame(socket);
+    send(request);
+    return frame;
+  };
+  const auth = { type: "authenticate", nonce: client, proof: await proof("dispatcher") };
+  expect(await request(auth)).toEqual({ type: "authenticated", proof: await proof("worker") });
+  return { socket, send, request, auth };
+}
+
+it("rejects another Thread, an unauthenticated pull and a replayed proof", async () => {
+  expect((await upgrade(env.THREADS.getByName("other"))).status).toBe(403);
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const { socket, auth } = await connect(thread);
+  socket.close();
+  for (const request of [{ type: "pull" }, auth]) {
+    const other = (await upgrade(thread)).webSocket;
+    other.accept();
+    const close = closed(other);
+    other.send(JSON.stringify(request));
+    expect(await close).toBe(1008);
   }
-  try {
-    await thread.submit("turn", "build check");
-    const [call] = await send({ type: "pull" });
-    expect(call.name).toBe("dispatcher__start_operation");
-    await evictDurableObject(thread);
-    expect(await send({ type: "pull" })).toEqual([call]);
-    const completion = { type: "complete", task: call.task, receipt };
-    expect(await send(completion)).toBe("delivered");
-    await evictDurableObject(thread);
-    expect(await send(completion)).toBe("closed");
-    expect(await send({ type: "pull" })).toEqual([]);
-    const [ask] = (await thread.read()).pending;
-    expect(ask.name).toBe("weave_ask");
-    expect(await send({ type: "complete", task: ask.task, receipt })).toBe("closed");
-    expect(await send({ type: "answer", task: ask.task, answer: "yes" })).toBe("invalid");
-    expect((await thread.read()).pending).toEqual([ask]);
-    expect(await thread.answer(ask.task, "no")).toBe("delivered");
-  } finally {
-    socket.close(1000, "done");
-  }
+});
+
+it("wakes a hibernated collector for an operation but keeps questions private", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  const { socket, request } = await connect(thread);
+  expect(await request({ type: "pull" })).toEqual({ type: "idle" });
+  await evictDurableObject(thread);
+  const push = nextFrame(socket);
+  await thread.submit("turn", "build check");
+  const call = await push;
+  expect(call).toMatchObject({ type: "operation", args: { host: "h-linux", key: "check", name: "build" } });
+  await evictDurableObject(thread);
+  expect(await request({ type: "pull" })).toEqual(call);
+  const completion = { type: "complete", task: call.task, receipt };
+  expect(await request(completion)).toEqual({ type: "ack" });
+  await evictDurableObject(thread);
+  expect(await request(completion)).toEqual({ type: "ack" });
+  const [ask] = (await thread.read()).pending;
+  expect(ask.name).toBe("weave_ask");
+  expect(await request({ type: "complete", task: ask.task, receipt })).toEqual({ type: "ack" });
+  expect(await request({ type: "pull" })).toEqual({ type: "idle" });
+  const another = await connect(thread);
+  const close = closed(another.socket);
+  another.send({ type: "answer", task: ask.task, answer: "yes" });
+  expect(await close).toBe(1008);
+  expect((await thread.read()).pending).toEqual([ask]);
+  expect(await thread.answer(ask.task, "no")).toBe("delivered");
+  socket.close(1000, "done");
 });
 
 it("arms recovery for an interrupted model attempt and retries once", async () => {
@@ -168,4 +214,33 @@ it("arms recovery for an interrupted model attempt and retries once", async () =
   expect(await thread.submit("turn", "retry")).toBe(id);
   expect(await thread.read()).toEqual(final);
   expect(await attempts()).toBe(1);
+});
+
+it("releases the collector following a cancelled wait and keeps its late result out of the next turn", async () => {
+  const thread = env.THREADS.getByName(env.THREAD_ID);
+  await thread.submit("before", "build check");
+  const { socket, request } = await connect(thread);
+  const call = await request({ type: "pull" });
+  await evictDurableObject(thread);
+  const close = closed(socket);
+  await thread.cancel();
+  expect(await close).toBe(1000);
+  await thread.submit("after", "build next");
+  const next = await connect(thread);
+  expect(await next.request({ type: "complete", task: call.task, receipt })).toEqual({ type: "ack" });
+  expect(await next.request({ type: "pull" })).toMatchObject({ type: "operation", args: { key: "next" } });
+  next.socket.close();
+});
+
+it.each(["failed", "cancelled", "refused"])("reports %s without asking for approval", async (state) => {
+  const thread = env.THREADS.getByName("error-" + state);
+  await thread.submit("turn", "build check");
+  const [call] = (await thread.read()).pending;
+  expect(await thread.complete(call.task, { ...receipt, state, output: "diagnostic" })).toBe("delivered");
+  const view = await thread.read();
+  expect(view.pending).toEqual([]);
+  expect(messages(view).find((m) => m.role === "toolResult")).toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining("Operation " + state) }],
+  });
 });

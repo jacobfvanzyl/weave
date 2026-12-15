@@ -15,14 +15,14 @@ export const operation = {
 
 const call = (name, args) => message(fauxToolCall(name, args), { stopReason: "toolUse" });
 
-export function model() {
+export function model(host = "h-linux") {
   const models = createModels();
   const fake = fauxProvider();
   const reply = ({ messages }) => {
     const last = messages.at(-1);
     if (last.role === "user") {
       if (last.content.startsWith("build ")) {
-        return call(operation.name, { host: "h-linux", name: "build", key: last.content.slice(6) });
+        return call(operation.name, { host, name: "build", key: last.content.slice(6) });
       }
       if (last.content.startsWith("sleep ")) {
         return call("weave_wait_until", { until: last.content.slice(6) });

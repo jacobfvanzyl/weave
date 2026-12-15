@@ -356,6 +356,50 @@ tool call. After an uncertain reply, get or repeat the start with the same Host 
 The target's durable receipt answers both. A caller must explicitly cancel to stop an
 operation. There is no follow-up turn or report.
 
+### Operations for a Durable Object (WVE-292, experimental)
+
+A separate outbound WebSocket carries operations for one opted-in Thread. No Host listens
+for it. It uses neither the webhook collector nor a joined Host's agent credentials.
+The [local experiment](../../durable/README.md#local-durable-object-experiment) supplies
+a private `durable.json` in the Dispatcher state directory before startup. Without it the
+Dispatcher opens no such connection. Invalid settings disable only this collector.
+
+The file is a regular file readable only by its owner (mode 0600). Its fields are
+
+| Field | Meaning |
+| --- | --- |
+| `origin` | A `wss` origin, or `ws://127.0.0.1:PORT` for local development. No credentials, path, query or fragment. |
+| `threadId` | A fresh Weave Thread ID. Never point this at an existing Host's Thread. |
+| `hostId` | The exact ID of the joined Host allowed to execute the work. |
+| `operations` | Nonempty array of operation names explicitly preapproved for this Thread on this Host. |
+| `secret` | A separate random 32-byte secret encoded as unpadded base64url, shared only with this Thread's Worker. |
+
+The grant authorizes repeated starts with new keys. Each command, its arguments and its
+directory come from the target Host's configuration. The collector only sends starts and
+status checks. It cannot route arbitrary tools or answer questions. The Dispatcher supplies
+the Thread ID from the grant and reserves `runtime:durable` as the operation origin.
+A Host cannot join under that ID. A name change cannot redirect work.
+
+The Dispatcher upgrades `/v1/threads/<threadId>/operations`. The Worker matches its configured
+ID before selecting the object by name. It sends a fresh UUID challenge. The Dispatcher
+returns its own random nonce and an HMAC-SHA256 proof. The Worker verifies that proof and
+returns its own, with the opposite role. Both proofs bind the version, role, Thread ID and
+both nonces. Both peers must authenticate before work can cross the socket. Keep the
+secret out of URLs, logs, source control and model input. To revoke, stop the collector
+and remove its grant before restarting the Dispatcher. Rotate both copies together and
+disconnect old sockets before enabling a replacement. The local test uses a fresh secret
+each run. There is no public deployment or automated key rotation.
+
+A pull finds a committed, parked operation or leaves the socket waiting. A later park
+wakes the collector. The Dispatcher polls the executing Host while a job is running and
+returns its bounded result. The object checks the task, Host, name and key before
+signalling the tool. A duplicate completion after consumption is acknowledged without
+a second signal. If either link fails, the Dispatcher reconnects with backoff and pulls
+again. Only still-pending work is eligible. Repeating a start for the same origin,
+Thread and key reads the Host's existing receipt. An unknown outcome stops the round.
+Cancelling the wait withdraws the pending call. A command already accepted by a Host
+may still finish. The collector cannot stop an accepted command.
+
 ## Schedules
 
 A schedule (WVE-145, a trigger, ADR 0027) starts a headless turn on one of the person's Hosts

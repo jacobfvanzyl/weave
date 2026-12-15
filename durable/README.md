@@ -81,7 +81,59 @@ npm ci --prefix durable --ignore-scripts
 npm run test:worker --prefix durable
 ```
 
-The probe in `worker/` uses local Workers runtimes, a scripted model and
-synthetic operation receipts. It needs no account, API key or running Host.
-It has no deployment target. Choosing `--agent durable` still runs the local
-ACP adapter.
+The Worker tests run a scripted model with synthetic receipts. To connect a
+real Dispatcher to a SQLite-backed object in local workerd and run an operation
+on a real, isolated Weave Host, also run
+
+```sh
+cargo test --test durable -- --ignored --nocapture
+```
+
+The [integration test](../dispatcher/tests/durable.rs) creates its own Dispatcher
+directory, joins a Host through a relay, and configures a single `build` operation
+that appends a line to a temporary file. The [local runner](worker/local.mjs)
+binds loopback, creates an exclusive, owner-only grant, and accepts prompts,
+cancellation, reads and human answers on its private stdin. The Dispatcher
+connects to the object over an authenticated WebSocket. The test drops the first
+Host reply, restarts the Dispatcher, answers the question, checks the queued
+follow-up and counts the actual writes. It also cancels a pending call while the
+Host is unavailable. The test directories and grant are disposable.
+
+The [bridge contract](../docs/specs/wve-175-dispatcher.md#operations-for-a-durable-object-wve-292-experimental)
+describes the opt-in. Only the operation name, key, target and task identifiers
+and bounded receipt travel over this socket. The Host keeps its code, working
+directory, credentials and receipt. Its output goes back to the object and can
+include sensitive data. The object stores the prompt, result, question, answer
+and Pi history locally in this experiment. Use synthetic data only. There is no
+deployment target, live model or change to webhook ingress. Choosing
+`--agent durable` still runs the local ACP adapter. Existing clients cannot
+attach to this experimental Thread yet.
+
+### Driving the local bridge by hand
+
+For an isolated development Dispatcher and a test Host that has joined it,
+choose a harmless `[host.operations.build]` on that Host. Set
+`WEAVE_DISPATCHER_DIR` to the disposable Dispatcher's directory and
+`HOST_ID` to the test Host's stable ID. With that Dispatcher stopped, run
+
+```sh
+node durable/worker/local.mjs "$WEAVE_DISPATCHER_DIR" "$HOST_ID"
+```
+
+The runner writes its grant once and prints the Thread ID and loopback
+origin. Start the built `weave dispatcher run` in another shell with the
+same development directory and its usual development listen settings.
+Send one JSON object per line to the runner. Wait for `{"type":"waiting"}`
+to return `true`, then try
+
+```jsonl
+{"type":"submit","id":"turn-1","content":"build first"}
+{"type":"read"}
+```
+
+Repeat the read until `pending` contains a `weave_ask`. Answer with
+`{"type":"answer","task":17,"content":"yes"}`, replacing 17 with that
+request's task number. A new turn using `build first` reads the previous
+receipt. A different key authorizes another execution. Stop the development
+Dispatcher, close the runner's stdin and discard the test grant. The runner
+removes its temporary object storage on normal exit.

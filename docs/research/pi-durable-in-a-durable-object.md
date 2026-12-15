@@ -3,16 +3,18 @@
 Local experiment, 2026-12-15, WVE-292. **Yes, with a simulated model.**
 Pi Durable 1.10.0 reopened a parked tool call, waited for a person and ran a
 queued follow-up across four separate local Workers runtimes. A second test
-kept a collector WebSocket open across object eviction. The shipped
+kept a collector WebSocket open across object eviction. A real Dispatcher
+then recovered a lost operation reply from a joined Host. The shipped
 [local ACP adapter](../../durable/README.md) still runs on its owning Host.
 
 ## Reproduce
 
-From the repository root, with Node and npm, run
+From the repository root, with Node, npm and the Rust toolchain, run
 
 ```sh
 npm ci --prefix durable --ignore-scripts
 npm run test:worker --prefix durable
+cargo test --test durable -- --ignored --nocapture
 ```
 
 The lockfile pins the test runtime. We used Node 26.12.1, workerd 1.20261208.1
@@ -43,11 +45,12 @@ for an external signal leaves no alarm scheduled.
 - Eviction during a simulated provider call left a recovery alarm. The
   new instance observed the retry delay, then made one new attempt. Repeating
   the submission after completion made no further model request.
-- The test collector connected to the object stub with a token generated
-  for that test run. The socket survived hibernation, could fetch the
-  same operation again and could deliver its receipt. It could neither
-  see pending questions nor answer one. A wrong Host or key was rejected.
-  Of two competing answers, only one reached the model. Cancelling a wait
+- The test collector and the object proved knowledge of a fresh shared
+  secret for one Thread. A replayed proof failed. The socket survived
+  hibernation and delivered the receipt after pulling the same operation
+  again. It could neither see pending questions nor answer one. A wrong
+  Host, operation name or key was rejected. Of two competing answers,
+  only one reached the model. Cancelling a wait
   prevented a late result from continuing the turn. An unknown outcome
   stopped the loop.
 - [The restart test](../../durable/worker/restart.mjs) bundles the Worker
@@ -59,13 +62,34 @@ for an external signal leaves no alarm scheduled.
   pages read by entry ID yields exactly the committed history, with one
   operation and one approval.
 
+## Connecting the Dispatcher
+
+The [integration test](../../dispatcher/tests/durable.rs) runs a real Dispatcher
+and Host in isolated directories with a local workerd process. The Dispatcher
+opened an outbound WebSocket before any work was pending. The object parked
+a build, then the Dispatcher started it over the Host's joined connection.
+A relay dropped the Host's reply. After the command wrote a line to a file,
+the test stopped the Dispatcher, repeated the submission and queued a second
+turn. On restart the Dispatcher recovered the same key's output. A private
+answer to the object's question released the queued turn. The test also
+cancelled a different request while its Host was offline and checked the
+first key again. The file contained exactly one line.
+
+The same bridge also worked with separate Linux processes running
+`weave daemon run`, `weave dispatcher run` and the local Worker. The
+Dispatcher connected to the object first, then retried until its joined
+Host was online. After the build returned, we stopped the Dispatcher and
+answered the pending question through the runner. The object completed
+the turn while the Dispatcher was down.
+
 ## Limits and next decision
 
-All prompts, results and answers are synthetic and stay on the test machine.
-The model is Pi's faux provider. No code runs on a remote Host. The probe
-has no public Worker entry point, model credential or webhook route.
-Its test token exercises access separation only. A production bridge still
-needs Dispatcher authentication, authorization and key rotation.
+Prompts, results and answers are synthetic. Only the isolated Host runs
+a configured command. The model is Pi's faux provider. The Worker serves
+only the [operations bridge](../specs/wve-175-dispatcher.md#operations-for-a-durable-object-wve-292-experimental)
+on loopback. There is no deployment, public ingress or model credential.
+The test grant covers one Thread and one Host. Production key provisioning
+and rotation remain open.
 
 The probe reads Pi entries and uses Pi's queue. Clients use Weave journal
 positions and the Host's queue today. The next test should attach a real
@@ -76,5 +100,5 @@ journal, permissions and turn IDs independently of Pi's storage format
 before moving any real history.
 
 The simulated interruption precedes the first token. Before rollout, test
-an interrupted live stream and failures of the real Dispatcher and Hosts.
+an interrupted live stream and a target machine failure during execution.
 Verify cloud retention and measure idle and active costs on isolated resources.

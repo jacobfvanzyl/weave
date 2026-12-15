@@ -4,34 +4,14 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { build } from "esbuild";
-import { Miniflare } from "miniflare";
+import { runtimeFor } from "./runtime.mjs";
 
 test("a queued follow-up, operation and approval outlive separate Workers runtimes", async (t) => {
   const dir = await mkdtemp(join(tmpdir(), "weave-thread-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const bundle = await build({
-    entryPoints: [join(import.meta.dirname, "probe.mjs")],
-    format: "esm",
-    external: ["cloudflare:*"],
-    bundle: true,
-    platform: "neutral",
-    conditions: ["workerd", "worker", "browser"],
-    write: false,
-  });
-  const config = {
-    name: "probe",
-    compatibilityDate: "2026-10-23",
-    manifest: {
-      mainModule: "probe.mjs",
-      modulesRoot: import.meta.dirname,
-      modules: { "probe.mjs": { type: "esm", contents: bundle.outputFiles[0].text } },
-    },
-    env: { THREADS: { type: "durable-object", worker: "probe", exportName: "ThreadProbe" } },
-    exports: { ThreadProbe: { type: "durable-object", storage: "sqlite" } },
-  };
+  const start = await runtimeFor(dir);
   async function once(fn) {
-    const runtime = new Miniflare({ workers: [{ config }], resourcePersistencePath: dir, cf: false });
+    const runtime = start();
     try {
       const threads = await runtime.getDurableObjectNamespace("THREADS");
       return await fn(threads.getByName("thread-restart"));
@@ -52,7 +32,13 @@ test("a queued follow-up, operation and approval outlive separate Workers runtim
   assert.equal(operation.name, "dispatcher__start_operation");
   assert.deepEqual(operation.args, { host: "h-linux", name: "build", key: "reboot" });
   // The target has a receipt, but the Dispatcher was offline when the job finished.
-  const receipt = { host: "h-linux", key: "reboot", state: "succeeded", output: "Tests passed" };
+  const receipt = {
+    name: "build",
+    host: "h-linux",
+    key: "reboot",
+    state: "succeeded",
+    output: "Tests passed",
+  };
   const question = await once(async (thread) => {
     assert.deepEqual((await read(thread)).pending, [operation]);
     // Discard the acknowledgement and restart before the Dispatcher retries delivery.

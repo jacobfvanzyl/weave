@@ -265,6 +265,9 @@ impl Shared {
                 ),
             ));
         }
+        if request.host_id == crate::durable::ORIGIN {
+            return Err(errors::unauthenticated("reserved Host ID"));
+        }
         if now_ms() > expires_at {
             return Err(errors::unauthenticated("the challenge expired"));
         }

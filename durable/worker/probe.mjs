@@ -1,4 +1,4 @@
-// Test-only object. No public Worker route or deployment configuration.
+// Local Workers runtime with a scripted provider. No deployment configuration.
 import { DurableObject } from "cloudflare:workers";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
@@ -6,6 +6,8 @@ import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { DurableObjectSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { ask, ready, result, unknown, waitingTools } from "../waits.mjs";
 import { model, operation } from "./model.mjs";
+import { authenticate, upgrade } from "./bridge.mjs";
+export { default } from "./bridge.mjs";
 
 const heartbeat = 60_000;
 
@@ -14,11 +16,12 @@ export class ThreadProbe extends DurableObject {
   #harness;
   #root;
   #starting = 0;
-  provider = model();
+  provider;
   now = () => Date.now();
 
   constructor(ctx, env) {
     super(ctx, env);
+    this.provider = model(env.BUILD_HOST);
     ctx.blockConcurrencyWhile(async () => {
       // Cover eviction during recovery without postponing an existing deadline.
       const prior = await ctx.storage.getAlarm();
@@ -40,7 +43,7 @@ export class ThreadProbe extends DurableObject {
           now: () => this.now(),
           onWake: () => {
             if (this.#harness && !this.#starting) {
-              ctx.waitUntil(this.#arm().catch(() => ctx.abort("Could not arm recovery")));
+              ctx.waitUntil(this.#settle().catch(() => ctx.abort("Could not settle Thread")));
             }
           },
         },
@@ -50,7 +53,7 @@ export class ThreadProbe extends DurableObject {
         agent: { model: { provider: "faux", modelId: "faux-1" } },
       });
       this.#harness.resume();
-      await this.#arm();
+      await this.#settle();
     });
   }
 
@@ -63,6 +66,11 @@ export class ThreadProbe extends DurableObject {
     return Number.isFinite(when) ? this.ctx.storage.setAlarm(when) : this.ctx.storage.deleteAlarm();
   }
 
+  async #settle() {
+    await this.#arm();
+    if (!this.#starting && !this.#harness.wake().active) await this.#publish();
+  }
+
   async #start(operation) {
     this.#starting++;
     try {
@@ -70,7 +78,7 @@ export class ThreadProbe extends DurableObject {
       return await operation();
     } finally {
       this.#starting--;
-      await this.#arm();
+      await this.#settle();
     }
   }
 
@@ -86,7 +94,13 @@ export class ThreadProbe extends DurableObject {
   }
 
   async cancel() {
+    const following = this.ctx.getWebSockets().filter((s) => s.deserializeAttachment()?.task);
     await this.#start(() => this.#root.abort(context));
+    // Release a collector following a long job so the next turn needn't wait
+    // for its receipt. Aborting a turn does not kill an already accepted job.
+    for (const socket of following) {
+      if (socket.readyState === WebSocket.OPEN) socket.close(1000, "Wait cancelled");
+    }
   }
 
   async #pending() {
@@ -115,47 +129,83 @@ export class ThreadProbe extends DurableObject {
   async complete(task, receipt) {
     const call = (await this.#pending()).find((c) => c.task === task && c.name === operation.name);
     if (!call) return "closed";
-    if (receipt?.host !== call.args.host || receipt.key !== call.args.key) return "invalid";
-    if (receipt.state === "unknown") return this.#signal(task, unknown("Operation outcome unknown"));
-    if (receipt.state !== "succeeded" || typeof receipt.output !== "string") return "invalid";
-    return this.#signal(task, result(receipt.output));
+    if (receipt?.host !== call.args.host || receipt.key !== call.args.key || receipt.name !== call.args.name)
+      return "invalid";
+    switch (receipt.state) {
+      case "unknown":
+        return this.#signal(task, unknown("Operation outcome unknown"));
+      case "refused":
+        return this.#signal(task, result("Operation refused", true));
+      case "succeeded":
+      case "failed":
+      case "cancelled": {
+        if (typeof receipt.output !== "string") return "invalid";
+        const text = receipt.output + (receipt.truncated ? "\n[output truncated]" : "");
+        return this.#signal(
+          task,
+          receipt.state === "succeeded" ? result(text) : result(`Operation ${receipt.state}: ${text}`, true),
+        );
+      }
+      default:
+        return "invalid";
+    }
   }
 
-  // A simulated Dispatcher dials the stub directly. Only Vitest sets this
-  // ephemeral token. The socket cannot read the transcript or answer a person.
   fetch(request) {
-    const token = this.env.PROBE_TOKEN;
-    if (!token || request.headers.get("Authorization") !== "Bearer " + token) {
-      return new Response(null, { status: 403 });
+    return upgrade(this.ctx, this.env, request);
+  }
+
+  // One outstanding pull per authenticated socket. Register before checking
+  // SQLite, so a concurrent submission cannot fall between check and sleep.
+  async #publish() {
+    const waiting = this.ctx.getWebSockets().filter((s) => s.deserializeAttachment() === "waiting");
+    if (!waiting.length) return;
+    const call = (await this.#pending()).find((c) => c.name === operation.name);
+    if (!call) return;
+    for (const socket of waiting) {
+      if (socket.readyState !== WebSocket.OPEN || socket.deserializeAttachment() !== "waiting") continue;
+      socket.serializeAttachment({ task: call.task });
+      socket.send(JSON.stringify({ type: "operation", task: call.task, args: call.args }));
     }
-    if (request.headers.get("Upgrade") !== "websocket") return new Response(null, { status: 426 });
-    const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server);
-    return new Response(null, { status: 101, webSocket: client });
   }
 
   async webSocketMessage(socket, message) {
     let request;
     try {
+      if (typeof message !== "string" || message.length > 128 * 1024) throw new Error();
       request = JSON.parse(message);
     } catch {
-      socket.close(1003, "Expected JSON");
+      return socket.close(1003, "Expected JSON");
+    }
+    const state = socket.deserializeAttachment();
+    if (state?.nonce) return authenticate(socket, this.env, state.nonce, request);
+    if (state !== "ready" && !state?.task) return socket.close(1008, "Unexpected request");
+    if (request?.type === "pull") {
+      socket.serializeAttachment("waiting");
+      await this.#publish();
+      if (socket.deserializeAttachment() === "waiting") socket.send(JSON.stringify({ type: "idle" }));
       return;
     }
-    if (request?.type === "pull") {
-      const calls = (await this.#pending()).filter((c) => c.name === operation.name);
-      socket.send(JSON.stringify(calls));
-    } else if (request?.type === "complete") {
-      socket.send(JSON.stringify(await this.complete(request.task, request.receipt)));
-    } else {
-      socket.send(JSON.stringify("invalid"));
+    if (request?.type === "complete") {
+      const status = await this.complete(request.task, request.receipt);
+      if (status === "delivered" || status === "closed") {
+        socket.serializeAttachment("ready");
+        socket.send(JSON.stringify({ type: "ack" }));
+        return;
+      }
     }
+    socket.close(1008, "Invalid operation request");
   }
 
   webSocketClose(socket, code) {
     if (code === 1006 || socket.readyState === WebSocket.CLOSED) return;
     if (code === 1005) socket.close();
     else socket.close(code);
+  }
+
+  // Private test observation. Never exposed on the operations route.
+  collectorWaiting() {
+    return this.ctx.getWebSockets().some((s) => s.deserializeAttachment() === "waiting");
   }
 
   // Inspect committed history, independent of the current Pi live window.
