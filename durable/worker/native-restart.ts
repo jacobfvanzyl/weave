@@ -416,6 +416,7 @@ async function managed(t: TestContext) {
   return {
     thread,
     cli,
+    run,
     wait,
     events,
     config,
@@ -582,5 +583,134 @@ test(
     await thread("close", parent);
     await thread("prompt", child, "still here");
     assert.equal((await wait(child)).lastAssistant, "Echo still here");
+  },
+);
+
+test(
+  "headless runs follow only their own turn across retries, queueing and restart",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const { cli, run, thread, events, restart, wait } = await managed(t);
+    const first = await cli("run", "--key", "first", "--json", "hello");
+    assert.equal(first.outcome.kind, "completed");
+    assert.equal(first.text, "Echo hello");
+    const id = first.threadId;
+    assert.equal(await run("run", "--resume", id, "second"), "Echo second");
+    await restart();
+    assert.deepEqual(
+      await cli("api", "call", "thread.run", "--args", JSON.stringify({ key: "first", text: "hello" })),
+      first,
+    );
+    assert.equal((await events(id)).filter((e) => e.kind === "input").length, 2);
+    await assert.rejects(run("run", "--key", "first", "other"), /KeyConflict/);
+    await assert.rejects(run("run", "--resume", id, "--generation", "wrong", "changed"), /generation/);
+    await assert.rejects(
+      run("run", "--resume", id, "--json", "--key", "ask", "ask ready?"),
+      (e: { code: number; stdout: string }) =>
+        e.code === 7 && JSON.parse(e.stdout).outcome.kind === "waiting",
+    );
+    const question = (await wait(id, true)).request;
+    const detached = await cli("run", "--resume", id, "--json", "--detach", "--key", "queued", "next");
+    assert.equal(detached.accepted, true);
+    assert.equal(detached.turnId, "queued");
+    assert.equal(detached.outcome, undefined);
+    await assert.rejects(
+      run("run", "--resume", id, "--json", "--key", "queued", "next"),
+      (e: { code: number; stdout: string }) => e.code === 7 && JSON.parse(e.stdout).outcome.turnId === "ask",
+    );
+    await thread("answer", id, "ask", question.requestId, "yes");
+    await wait(id);
+    assert.equal(await run("run", "--resume", id, "--key", "queued", "next"), "Echo next");
+    assert.equal(await run("run", "--resume", id, "--key", "ask", "ask ready?"), "Received yes");
+    const sleep = [
+      "run",
+      "--resume",
+      id,
+      "--key",
+      "park",
+      "--json",
+      "sleep " + new Date(Date.now() + 60000).toISOString(),
+    ];
+    await assert.rejects(
+      run(...sleep, "--timeout", "1ms"),
+      (e: { code: number; stdout: string }) =>
+        e.code === 8 && JSON.parse(e.stdout).outcome.kind === "timedOut",
+    );
+    assert.equal((await thread("inspect", id)).state.active, "park");
+    await thread("cancel", id, "park");
+    await wait(id);
+    await assert.rejects(run(...sleep), (e: { code: number }) => e.code === 5);
+  },
+);
+
+test(
+  "a Bot is one named Pi Thread with the same queue, approval target and close semantics",
+  {
+    skip: !binary,
+    timeout: 45000,
+  },
+  async (t) => {
+    const { cli, run, thread, wait, events, restart } = await managed(t);
+    const args = ["bots", "add", "Scout", "--key", "one", "--instructions", "Check builds"];
+    const bot = await cli(...args);
+    const id = bot.threadId;
+    assert.deepEqual(await cli(...args), bot);
+    assert.deepEqual(
+      await cli(
+        "api",
+        "call",
+        "bot.create",
+        "--args",
+        JSON.stringify({
+          name: "Scout",
+          key: "one",
+          instructions: "Check builds",
+        }),
+      ),
+      bot,
+    );
+    await assert.rejects(run("bots", "add", "wt-reserved"), /reserved/);
+    await assert.rejects(run("bots", "add", "Large", "--instructions", "x".repeat(2049)), /2048/);
+    await assert.rejects(run(...args.slice(0, -1), "changed"), /conflict/);
+    await assert.rejects(run("bots", "add", "scout"), /already reserved/);
+    assert.deepEqual((await thread("ls")).threadIds, [id]);
+    assert.deepEqual((await cli("bots")).bots, [{ name: "Scout", threadId: id }]);
+    assert.equal((await cli("bots", "show", "SCOUT")).threadId, id);
+    assert.equal(await run("bots", "send", "Scout", "hello"), "Echo hello");
+    await thread("set-home", id, "a");
+    const send = ["bots", "send", "Scout", "--json", "--key", "build", "run build"];
+    await assert.rejects(run(...send), (e: { code: number }) => e.code === 7);
+    const pending = (await wait(id, true)).request;
+    await thread("set-home", id, "b");
+    await restart();
+    await assert.rejects(run(...send), (e: { code: number }) => e.code === 7);
+    await thread("decide", id, "build", pending.approvalId, "allow");
+    await wait(id);
+    assert.equal((await cli(...send)).text, "Received a build");
+    const res = await cli(
+      "api",
+      "call",
+      "bot.send",
+      "--args",
+      JSON.stringify({
+        bot: id,
+        text: "read notes",
+        key: "check",
+      }),
+    );
+    assert.equal(res.threadId, id);
+    assert.equal(res.text, "Received b");
+    assert.equal((await events(id)).filter((e) => e.kind === "input").length, 3);
+    await thread("close", id);
+    await assert.rejects(run("bots", "send", "Scout", "new work"), /Forbidden/);
+    assert.equal((await cli("bots", "show", "Scout")).threadId, id);
+    assert.deepEqual((await thread("ls")).threadIds, [id]);
+    const runId = await run("run", "--key", "one", "--detach", "separate run");
+    const plain = await thread("create", "--key", "one");
+    assert.equal(new Set([id, runId, plain.threadId]).size, 3);
+    await wait(runId);
   },
 );

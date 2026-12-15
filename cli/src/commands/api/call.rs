@@ -10,6 +10,34 @@ use weave_thread_protocol::v2::Cursor;
     deny_unknown_fields
 )]
 pub enum Call {
+    #[serde(rename = "thread.run")]
+    ThreadRun {
+        key: String,
+        text: String,
+        thread_id: Option<String>,
+        generation: Option<String>,
+        detach: Option<bool>,
+        timeout: Option<String>,
+    },
+    #[serde(rename = "bot.list")]
+    BotList {},
+    #[serde(rename = "bot.create")]
+    BotCreate {
+        key: String,
+        name: String,
+        instructions: Option<String>,
+    },
+    #[serde(rename = "bot.show")]
+    BotShow { bot: String },
+    #[serde(rename = "bot.send")]
+    BotSend {
+        bot: String,
+        text: String,
+        key: String,
+        generation: Option<String>,
+        detach: Option<bool>,
+        timeout: Option<String>,
+    },
     #[serde(rename = "whoami")]
     Whoami {},
     #[serde(rename = "thread.list")]

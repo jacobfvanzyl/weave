@@ -43,7 +43,7 @@ use crate::dispatcher;
 use crate::host::client_info;
 use crate::paired;
 
-const WAIT: Duration = Duration::from_secs(30);
+pub(super) const WAIT: Duration = Duration::from_secs(30);
 
 // A joined Host's service identity is not a person's device grant.
 async fn connect() -> anyhow::Result<(DispatcherConnection, Via)> {
@@ -68,13 +68,13 @@ async fn connect() -> anyhow::Result<(DispatcherConnection, Via)> {
     }
 }
 
-struct View {
+pub(super) struct View {
     id: String,
     wire: Carried,
 }
 
 impl View {
-    async fn open(id: String) -> anyhow::Result<Self> {
+    pub(super) async fn open(id: String) -> anyhow::Result<Self> {
         let thread_id = ThreadId::new(id.clone());
         ensure!(
             is_weave_id(&thread_id),
@@ -106,7 +106,7 @@ impl View {
         Ok(Self { id, wire })
     }
 
-    async fn send(&mut self, body: Body) -> anyhow::Result<()> {
+    pub(super) async fn send(&mut self, body: Body) -> anyhow::Result<()> {
         write(
             &mut self.wire,
             &Frame {
@@ -118,7 +118,7 @@ impl View {
         .await
     }
 
-    async fn receive(&mut self) -> anyhow::Result<Body> {
+    pub(super) async fn receive(&mut self) -> anyhow::Result<Body> {
         let frame: Frame = read(&mut self.wire).await?;
         ensure!(frame.thread_id == self.id, "wrong Thread in reply");
         if let Body::ResetRequired { .. } = frame.body {
@@ -183,6 +183,16 @@ async fn directory(via: &Via, request: DirectoryRequest) -> anyhow::Result<Direc
     .await?
 }
 
+pub(super) async fn request(input: DirectoryRequest) -> anyhow::Result<DirectoryReply> {
+    let (api, via) = timeout(WAIT, connect()).await??;
+    ensure!(
+        api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
+        "Dispatcher has no native Thread directory. Configure a v2 directory for native runs and Bots."
+    );
+    api.shutdown().await;
+    directory(&via, input).await
+}
+
 enum Operation {
     Inspect,
     Events {
@@ -236,14 +246,13 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 mutation: Mutation::Owner(Change::Close {}),
             },
         ),
+        Call::ThreadRun { .. }
+        | Call::BotList {}
+        | Call::BotShow { .. }
+        | Call::BotCreate { .. }
+        | Call::BotSend { .. } => return super::jobs::execute(call, true).await,
         Call::ThreadCreate { key } => {
-            let (api, via) = timeout(WAIT, connect()).await??;
-            ensure!(
-                api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
-                "Dispatcher has no native Thread directory"
-            );
-            api.shutdown().await;
-            let reply = directory(&via, DirectoryRequest::Create { key: key.clone() })
+            let reply = request(DirectoryRequest::Create { key: key.clone() })
                 .await
                 .with_context(|| format!("retry creation with --key {key:?}"))?;
             let DirectoryReply::Created {
@@ -473,24 +482,26 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
             mutation,
         } => {
-            submit(&mut view, head, generation, key, mutation).await?;
+            let receipt = submit(&mut view, head, generation, key, mutation, |_, _| {}).await?;
+            println!("{receipt}");
         }
     }
     Ok(ExitCode::SUCCESS)
 }
 
-enum Mutation {
+pub(super) enum Mutation {
     Turn(String, Action),
     Owner(Change),
 }
 
-async fn submit(
+pub(super) async fn submit(
     view: &mut View,
     head: &Cursor,
     generation: Option<String>,
     key: String,
     mutation: Mutation,
-) -> anyhow::Result<()> {
+    mut observe: impl FnMut(u64, &Item),
+) -> anyhow::Result<serde_json::Value> {
     ensure!(
         generation.as_ref().is_none_or(|g| g == &head.generation),
         "Thread generation changed, inspect it before issuing a new command"
@@ -521,19 +532,21 @@ async fn submit(
             match view.receive().await? {
                 Body::Accepted { key: k } if k == key => return Ok(None),
                 Body::Rejected { key: k, reason } if k == key => return Ok(Some(reason)),
-                Body::Entry { .. } | Body::State { .. } => {}
+                Body::Entry { cursor, item } if cursor.generation == head.generation => {
+                    observe(cursor.entry_id, &item);
+                }
+                Body::State { head: current, .. } if current.generation == head.generation => {}
                 _ => bail!("unexpected Thread command receipt"),
             }
         }
     })
     .await;
     match result {
-        Ok(Ok(None)) => println!("{receipt}"),
+        Ok(Ok(None)) => Ok(receipt),
         Ok(Ok(Some(reason))) => bail!("command rejected ({reason:?})"),
         other => bail!(
             "missing receipt ({other:?}), retry identical arguments with --key {key:?} --generation {:?}",
             head.generation
         ),
     }
-    Ok(())
 }

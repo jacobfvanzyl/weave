@@ -1,11 +1,11 @@
-//! `weave run`: one prompt in a headless thread, in the weave Host.
+//! `weave host-run`: one prompt in a headless thread, in the weave Host.
 //!
 //! The thread's permission requests are answered by its policy: the tool kinds given with
 //! `--approve` are allowed once. For the rest and for questions, `--otherwise wait` gives
 //! the person 30 minutes to answer even when detached. The reply streams to stdout until the
 //! turn ends, or with `--json` the thread's journal events (`thread/event`) as JSON lines.
 //! With `--detach` the Host keeps running the turn. The command prints the thread ID for
-//! `weave run --resume` or, with `--json`, the Host's answer (`thread/run`).
+//! `weave host-run --resume` or, with `--json`, the Host's answer (`thread/run`).
 
 use std::process::ExitCode;
 

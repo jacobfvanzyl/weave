@@ -1,4 +1,4 @@
-//! Labelling threads from a script (WVE-173): `weave run --label` starts a labelled thread,
+//! Labelling threads from a script (WVE-173): `weave host-run --label` starts a labelled thread,
 //! `weave threads label` adds and takes off labels, and `weave threads list --label` finds them.
 
 #![allow(clippy::expect_used)]
@@ -29,7 +29,7 @@ fn listed(host: &TestHost, labels: &[&str]) -> Vec<String> {
 fn threads_are_labelled_and_found_by_their_labels() {
     let host = TestHost::start();
     let output = host.weave(&[
-        "run",
+        "host-run",
         "--agent",
         "fake",
         "--detach",
@@ -40,7 +40,7 @@ fn threads_are_labelled_and_found_by_their_labels() {
     ]);
     let run: RunResponse = serde_json::from_slice(&output.stdout).expect("thread/run's answer");
     let id = run.thread_id.to_string();
-    let other = host.weave(&["run", "--agent", "fake", "--detach", "--json", "hello"]);
+    let other = host.weave(&["host-run", "--agent", "fake", "--detach", "--json", "hello"]);
     assert!(other.status.success(), "{other:?}");
     assert_eq!(listed(&host, &["bot:daily"]), std::slice::from_ref(&id));
     assert_eq!(listed(&host, &[]).len(), 2);

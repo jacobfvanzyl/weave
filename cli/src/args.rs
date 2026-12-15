@@ -217,13 +217,13 @@ pub fn reopen_command(agent: &AgentChoice, thread_id: &str, host: Option<&str>) 
         .map(|host| vec!["--host".to_owned(), host.to_owned()])
         .unwrap_or_default();
     let words: Vec<String> = match agent {
-        AgentChoice::Named(id) => ["weave", "run"]
+        AgentChoice::Named(id) => ["weave", "host-run"]
             .map(str::to_owned)
             .into_iter()
             .chain(on)
             .chain(["--agent", id, "--resume", thread_id].map(str::to_owned))
             .collect(),
-        AgentChoice::Command(command) => ["weave", "run"]
+        AgentChoice::Command(command) => ["weave", "host-run"]
             .map(str::to_owned)
             .into_iter()
             .chain(on)
@@ -610,11 +610,11 @@ mod tests {
     fn a_reopen_command_names_the_agent_as_it_was_chosen() {
         assert_eq!(
             reopen_command(&AgentChoice::Named("claude".into()), "s1", None),
-            "weave run --agent claude --resume s1"
+            "weave host-run --agent claude --resume s1"
         );
         assert_eq!(
             reopen_command(&AgentChoice::Named("claude".into()), "s1", Some("studio")),
-            "weave run --host studio --agent claude --resume s1"
+            "weave host-run --host studio --agent claude --resume s1"
         );
         assert_eq!(
             reopen_command(
@@ -622,7 +622,7 @@ mod tests {
                 "s1",
                 None
             ),
-            "weave run --resume s1 -- 'my agent' --acp"
+            "weave host-run --resume s1 -- 'my agent' --acp"
         );
     }
 

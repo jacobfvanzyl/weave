@@ -148,7 +148,7 @@ pub(crate) struct ClientLink {
     /// It observes the thread (`thread/attach`'s `observe`): it's sent what clients are, but
     /// isn't one of them.
     pub(crate) observer: bool,
-    /// It attached with `thread/run`, as `weave run` does: a script following its run, not a
+    /// It attached with `thread/run`, as `weave host-run` does: a script following its run, not a
     /// person, so a headless thread doesn't offer it what its policy would reject (WVE-147).
     pub(crate) run: bool,
 }
@@ -2954,7 +2954,7 @@ fn rejected_text(request: &RequestPermissionRequest, kind: ToolKind) -> String {
     let (tool, kind) = tool_and_kind(request, kind);
     format!(
         "This thread's policy rejected {tool}: it doesn't approve tools of kind {kind}. A \
-         headless run approves them with `weave run --approve {kind}`."
+         headless run approves them with `weave host-run --approve {kind}`."
     )
 }
 
@@ -2964,7 +2964,7 @@ fn expired_text(request: &RequestPermissionRequest, kind: ToolKind, expiry: Expi
     let (tool, kind) = tool_and_kind(request, kind);
     format!(
         "The request for {tool} expired unanswered {}, so this thread's policy rejected it: it \
-         doesn't approve tools of kind {kind}. A headless run approves them with `weave run \
+         doesn't approve tools of kind {kind}. A headless run approves them with `weave host-run \
          --approve {kind}`.",
         expiry.when()
     )

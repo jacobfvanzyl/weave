@@ -76,6 +76,42 @@ History stays readable. Closing a parent leaves its children independent.
 The equivalent API operations are `thread.create`, `thread.setHome`,
 `thread.detachHome` and `thread.close`.
 
+## Headless runs and Bots
+
+`weave run` calls `thread.run`. With no `--resume`, the directory reserves a
+Thread using the supplied or generated key. Reservation keys for runs,
+named Threads and ordinary creates have separate scopes. A repeated run
+with the same key goes to the same Thread. Pi checks the prompt against the
+original admission and returns the same receipt or a key conflict. Use
+`--resume ID --generation GENERATION --key KEY` to pin a retry. A new turn
+always needs a new key.
+
+`weave bots add`, `list`, `show` and `send` use `bot.create`, `bot.list`,
+`bot.show` and `bot.send`. Names are case-insensitive ASCII identifiers,
+up to 48 characters, starting with a letter. Use letters, digits, hyphens
+and underscores. The `wt-` prefix is reserved. Creation binds a name and
+optional instructions permanently to one Thread ID. Keep secrets out of
+instructions. The app opens that same Thread. Set its optional home,
+inspect, cancel, answer and close it with the ordinary Thread commands.
+Closing seals the Thread and retains the name and history. No rotation or
+background polling is required. Model and reasoning come from the runtime
+grant. The local test Worker has only a synthetic model.
+
+Runs and sends accept stdin, `--json`, `--detach`, `--timeout 30s` and
+`--key`. A detached run prints the Thread ID, or a receipt with `--json`.
+Otherwise the CLI prints just the selected turn's assistant text. JSON
+returns one receipt with `text` and `outcome`. For the event stream use
+`weave thread events ID --follow`. Exit 0 means completed or detached,
+4 failed or interrupted, 5 cancelled, 7 waiting on a person (possibly on
+an earlier turn in the queue), and 8 timed out. Waiting and timeout leave
+work intact. Inspect the Thread for the actual request and its target.
+Retry the original submission to retrieve its result after answering.
+
+Host schedules, webhook deliveries and their Bot tools still use the
+separate legacy Host path. The native Bot and run operations are available
+to authenticated device clients only. Pi's delegated operation set stays
+limited to its own context and direct children.
+
 ## Delegating from Pi
 
 Use `weave_api` with `{"method":"api.list"}` for the calling Thread's
@@ -119,7 +155,7 @@ and sets `DIRECTORY_ID` and `THREAD_ID` to the directory ID. `CLIENT_SECRET`
 and `BRIDGE_SECRET` are separate random 32-byte base64url values without
 padding. Do not set `PLACEMENTS`. Keep secrets out of the repository.
 
-The directory keeps creation receipts and parent relationships only. Each
+The directory keeps reservations, names, instructions and parent relationships. Each
 Thread still has one Pi journal. The current inventory fits in a single
 response and is limited to 4,096 IDs, including closed Threads.
 

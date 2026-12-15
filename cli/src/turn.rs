@@ -1,5 +1,5 @@
 //! Waiting for one turn of a thread, for `weave threads follow`, `threads prompt --wait` and
-//! `weave run` (WVE-108): which turn it is, what of the thread's journal to print meanwhile, and
+//! `weave host-run` (WVE-108): which turn it is, what of the thread's journal to print meanwhile, and
 //! when to stop: when the turn ends, when it waits on a person (unless asked to wait through
 //! that), or at a deadline. The turn goes on whenever this stops waiting before its end.
 //!
@@ -604,7 +604,7 @@ pub(crate) fn report(
         Outcome::Waiting(what) => {
             eprintln!(
                 "weave: thread {thread_id} is waiting on a person: it {what}. Answer it with \
-                 `weave run --resume {thread_id}` or in the app; `{again}` waits on."
+                 `weave host-run --resume {thread_id}` or in the app; `{again}` waits on."
             );
             Status::Waiting
         }

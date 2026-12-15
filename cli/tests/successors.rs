@@ -1,4 +1,4 @@
-//! Following a turn into its successor (WVE-168): `weave run` and `weave threads follow --turn`
+//! Following a turn into its successor (WVE-168): `weave host-run` and `weave threads follow --turn`
 //! wait through a Host that stops under the turn, and end as the thread's continuation of it
 //! ends; `weave threads follow` moves on to the thread a thread continues in.
 
@@ -81,7 +81,7 @@ fn wait_until(mut condition: impl FnMut() -> bool) {
 
 /// A headless thread, idle after one turn.
 fn idle_thread(host: &TestHost) -> String {
-    let output = host.weave(&["run", "--agent", "fake", "--detach", "--json", "hello"]);
+    let output = host.weave(&["host-run", "--agent", "fake", "--detach", "--json", "hello"]);
     let run: RunResponse = serde_json::from_slice(&output.stdout).expect("thread/run's answer");
     let id = run.thread_id.to_string();
     wait_until(|| {
@@ -97,7 +97,7 @@ fn idle_thread(host: &TestHost) -> String {
 fn a_run_the_host_stops_under_ends_as_its_continuation_does() {
     let mut host = TestHost::start();
     let mut run = host
-        .command(&["run", "--agent", "fake", "slow 20"])
+        .command(&["host-run", "--agent", "fake", "slow 20"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -120,7 +120,9 @@ fn a_run_the_host_stops_under_ends_as_its_continuation_does() {
 #[test]
 fn following_a_turn_the_host_stops_under_ends_as_its_continuation_does() {
     let mut host = TestHost::start();
-    let output = host.weave(&["run", "--agent", "fake", "--detach", "--json", "slow 20"]);
+    let output = host.weave(&[
+        "host-run", "--agent", "fake", "--detach", "--json", "slow 20",
+    ]);
     let run: RunResponse = serde_json::from_slice(&output.stdout).expect("thread/run's answer");
     let id = run.thread_id.to_string();
     let turn = run.turn_id.expect("the run's turn");

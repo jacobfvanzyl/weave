@@ -1,9 +1,9 @@
-//! `weave bots`: the person's Bots, which the Dispatcher keeps (ADR 0028, WVE-118): named
+//! `weave host-bots`: the person's Bots, which the Dispatcher keeps (ADR 0028, WVE-118): named
 //! assistants, each with an agent and a home of its own memory on one of the person's Hosts,
 //! whose work goes on there in one thread at a time. Listing them, adding one, showing, changing
 //! and removing one, sending one a prompt, and starting its new thread.
 //!
-//! `weave bots add` has the Dispatcher add a Bot, which has the Bot's Host make its home first
+//! `weave host-bots add` has the Dispatcher add a Bot, which has the Bot's Host make its home first
 //! (WVE-178): the directory, a git repository of its own and its first memory files, on this
 //! computer's Host or another's alike. It says what that did ([`home`]).
 
@@ -390,7 +390,7 @@ async fn add(dispatcher: &DispatcherConnection, args: AddArgs) -> anyhow::Result
     } else {
         println!(
             "Added the Bot {}, with {} on {}, at home in {}. The first prompt you send it starts \
-             its first thread: `weave bots send {} <prompt>`.",
+             its first thread: `weave host-bots send {} <prompt>`.",
             bot.name,
             bot.agent_id,
             host_name(&bot),
@@ -660,7 +660,8 @@ fn made_by(bot: &Bot) -> Option<String> {
 /// for one another Bot made.
 fn describe(bots: &[Bot]) -> String {
     if bots.is_empty() {
-        return "You have no Bots; `weave bots add <name> --agent <id>` adds one.\n".to_owned();
+        return "You have no Bots; `weave host-bots add <name> --agent <id>` adds one.\n"
+            .to_owned();
     }
     let width = bots
         .iter()

@@ -1,5 +1,11 @@
 # cli
 
+Native `weave run` and `weave bots` use the TypeScript-owned operations
+in `protocol/api/` through `src/commands/api/jobs.rs`. A Bot names a single
+Pi Thread. Keep turn selection, queueing, decisions and receipts on the
+Thread v2 path. The older Host-backed commands below are explicit during
+WVE-310. Never fall back to them from a native operation.
+
 The `weave` binary and its subcommands (`weave-cli`), Host autostart and the launchd and systemd
 services included. Read the root `AGENTS.md` first; its Commands section builds and runs it.
 
@@ -39,7 +45,7 @@ Clients name agents by id, so `-- <command>` works only with `--no-daemon` (the 
 Host is given it as agent `command`); for the shared Host, define the agent under
 `[agents.<id>]`, as `[agents.fake] command = "…/weave-fake-agent"`. Likewise `--no-fs` and
 `--no-terminal` apply in-process; for the shared Host set `fs`/`terminal` under the agent.
-For `weave run`, `--resume ID` opens a thread, `--continue` uses the latest here,
+For `weave host-run`, `--resume ID` opens a thread, `--continue` uses the latest here,
 and `--add-dir` adds workspace roots. `weave agents login` and `logout` manage sign-in.
 Agents and MCP servers come from `~/.config/weave/config.toml` (read from `tui.toml` while only
 that exists; see `../agents/src/config.rs`), whose `[daemon]` the CLI reads
@@ -57,9 +63,9 @@ While another device's size holds it draws nothing and says so, and typing takes
 with a `resync`.
 
 ```bash
-./target/debug/weave run --approve read,edit "fix the tests" --agent <id>   # headless, in the Host
-./target/debug/weave run --detach "…"     # leave it running; prints the thread id
-./target/debug/weave run --continue "…"   # or --resume <id>
+./target/debug/weave host-run --approve read,edit "fix the tests" --agent <id>   # headless, in the Host
+./target/debug/weave host-run --detach "…"     # leave it running; prints the thread id
+./target/debug/weave host-run --continue "…"   # or --resume <id>
 ./target/debug/weave threads              # open in the Host; also read, prompt, steer, cancel, close <id>
 ./target/debug/weave threads prompt <id> "address the review"   # or pipe it in; steer joins a running turn
 ./target/debug/weave threads prompt <id> --wait --timeout 10m "…"   # and wait for the reply
@@ -79,12 +85,12 @@ with a `resync`.
 ./target/debug/weave edge status           # last public queue snapshot, with route confirmation
 ./target/debug/weave rules history         # webhook outcomes and attempts
 ./target/debug/weave inbox [--json]       # enabled requests and notices, newest first, without private reasons
-./target/debug/weave bots                 # the Dispatcher's Bots; also add, show, update, remove, send, new-thread
-./target/debug/weave bots add odin --agent claude --approve read --job "keep my week in order"   # a Bot on this computer's Host, which makes its home in ~/bots/odin
-./target/debug/weave bots send odin "what's on today?"   # into its thread, or starting its first
+./target/debug/weave host-bots                 # the Dispatcher's Bots; also add, show, update, remove, send, new-thread
+./target/debug/weave host-bots add odin --agent claude --approve read --job "keep my week in order"   # a Bot on this computer's Host, which makes its home in ~/bots/odin
+./target/debug/weave host-bots send odin "what's on today?"   # into its thread, or starting its first
 ./target/debug/weave projects             # the Dispatcher's Projects; also add, show, rename, update, remove
 ./target/debug/weave projects add --host homelab ~/code/odin   # register a directory there
-./target/debug/weave run --project odin --host homelab "…"
+./target/debug/weave host-run --project odin --host homelab "…"
 ```
 
 `weave projects` (`src/commands/projects.rs`, WVE-189, ADR 0031) manages the Projects the
@@ -96,14 +102,14 @@ whose remote matches a Project with no location on that Host is offered to it wh
 and otherwise refused with how to say `--to` or `--name`. Every listing it gets (`projects::list`,
 and after each change) is kept in `$XDG_STATE_HOME/weave/client/projects.json`, which a command
 goes by, saying how old it is on stderr, when the Dispatcher doesn't answer; with
-`$WEAVE_DISPATCHER_DIR` set nothing is kept. `--project` on `weave`, `weave run` and `weave
+`$WEAVE_DISPATCHER_DIR` set nothing is kept. `--project` on `weave`, `weave host-run` and `weave
 schedules add` is `projects::directory`: the Project's location on `--host`'s Host, or this
 computer's (`weave_host::own_id`, from its directory) without it, set with
 `WorkspaceArgs::in_project`, which `cwd` and `cwd_on` give in place of `--cwd`; it never falls
 back to another Host. `weave threads list --project` filters with
 `weave_host_protocol::projects::containing` and the Host's id from its hello.
 
-`weave bots` (`src/commands/bots.rs`, WVE-118, ADR 0028) manages the Bots the Dispatcher keeps,
+`weave host-bots` (`src/commands/bots.rs`, WVE-118, ADR 0028) manages the Bots the Dispatcher keeps,
 each subcommand only with a Dispatcher whose hello offers `bots` (`dispatcher::require`, which
 says an older one needs updating). `add` needs `bots_home` too (WVE-178): the Dispatcher has
 the Bot's Host make its home with `repos/init`, on this computer's Host or another's alike, and
@@ -128,7 +134,7 @@ a one-off in place of `--cron` (an `ArgGroup` wants one), read by `clock::parse_
 another computer's Host, each Host making its home, and checks a home keeps what was there, takes
 a directory relative to this one, and is refused inside another repository.
 
-`--host <id or name>` on `weave`, `weave threads` and `weave run` reaches another of the person's
+`--host <id or name>` on `weave`, `weave threads` and `weave host-run` reaches another of the person's
 Hosts through the Dispatcher (WVE-195, ADR 0030): `host::Target::Carried`, a `Carry` through the
 Dispatcher running from this computer's Dispatcher directory if its socket answers, otherwise the
 one this computer is paired with (`paired::key`), and with neither it says to run `weave dispatcher
@@ -141,7 +147,7 @@ error outside the home; `--cwd` names a directory there, one under this computer
 shell expands `~/…`) the same path under the home there. `start::choose` reads a resumed
 thread's agent and directory from that Host (`threads/get`). An agent that needs signing in
 there says to run `weave agents login` on that computer. Waiting for a turn reaches the Host again through the Dispatcher (`host::Again`). `tests/dispatcher.rs`
-runs `weave run --host` and `weave threads --host` against a Host joined to a Dispatcher in the
+runs `weave host-run --host` and `weave threads --host` against a Host joined to a Dispatcher in the
 test, as on another computer.
 
 `weave threads` (`src/commands/threads.rs`) acts on any thread without attaching,
@@ -214,7 +220,7 @@ config and trace) everywhere an agent is involved, `WorkspaceArgs` where a threa
 `ThreadArgs` (`--resume`, `--continue`) where one is reopened, and `ApproveArgs`
 (`--approve <kinds>|all`) where a turn runs headless. For new threads `run` and `schedules add`
 default to `--otherwise reject`. `--otherwise wait` lets the Host hold each remaining request
-for up to 30 minutes through detachment (WVE-281), independently of the CLI's own wait. `weave run --mode` starts its new thread in a mode other than the agent's
+for up to 30 minutes through detachment (WVE-281), independently of the CLI's own wait. `weave host-run --mode` starts its new thread in a mode other than the agent's
 configured one, which otherwise applies and may approve for itself what `--approve` doesn't
 (ADR 0026); the Host's notices, such as a tool the policy rejected and the `--approve` for it,
 go to stderr as they come. Prompts are positional, before the `--` agent command.
@@ -270,7 +276,7 @@ to whatever listens on its socket (`weave_host::socket::terminate_listener`). It
 goes, so stopping drains nothing. `run --listen <loopback address> --url <url>` puts its
 WebSocket elsewhere and leaves Tailscale Serve alone, for a development Dispatcher such as the
 app's tests run (`app/src/host/testing/dev-dispatcher.ts`). `weave hosts`, `weave schedules` and
-`weave bots` ask it over its socket (`src/dispatcher.rs`), or, when none runs here, the one this
+`weave host-bots` ask it over its socket (`src/dispatcher.rs`), or, when none runs here, the one this
 computer is paired with, over its WebSocket (WVE-176): `weave dispatcher connect <computer>`
 runs `weave pair --json` there over SSH (`src/ssh.rs`, which `WEAVE_SSH` stands in for in tests),
 or takes the URL and code, pairs with a new device key (`DeviceKey::kept`, in the Secure Enclave on

@@ -1,6 +1,6 @@
 // Public Weave operations, independent of the app, transport and Pi.
 // Each consumer supplies its own trusted caller. Arguments never select a role.
-import type { Cursor, Body, Item } from "../thread/v2.ts";
+import type { Cursor, Body, Item, NamedThread, TurnOutcome } from "../thread/v2.ts";
 
 const string = { type: "string", minLength: 1 } as const;
 const boolean = { type: "boolean" } as const;
@@ -16,6 +16,13 @@ const after = {
 } as const;
 type Field = typeof string | typeof boolean | typeof after;
 type Outputs = {
+  bots: { bots: NamedThread[] };
+  bot: NamedThread;
+  botCreated: NamedThread & { key: string };
+  run: Outputs["receipt"] & {
+    outcome?: TurnOutcome | { kind: "waiting"; requestId: string; turnId: string } | { kind: "timedOut" };
+    text?: string;
+  };
   identity:
     | { caller: "person"; dispatcherId: string; device: { id: string; name: string } | null }
     | { caller: "agent"; threadId: string; turnId?: string; home: string | null };
@@ -59,7 +66,34 @@ const generation = {
   ...string,
   description: "Only act on this incarnation of the Thread. Pin it when retrying.",
 };
+const wait = {
+  detach: { ...boolean, description: "Return immediately after admission." },
+  timeout: { ...string, description: "Maximum wait after admission, e.g. 30s. Does not cancel work." },
+};
 export const operations = {
+  "thread.run": operation(
+    "Run one prompt, creating a Thread if omitted. Return the receipt and the selected turn's result.",
+    "command",
+    "run",
+    { key, text: string, threadId, generation, ...wait },
+    ["threadId", "generation", "detach", "timeout"],
+  ),
+  "bot.list": operation("List named long-lived Threads.", "read", "bots", {}),
+  "bot.create": operation(
+    "Name a new long-lived Thread with optional standing instructions.",
+    "owner",
+    "botCreated",
+    { key, name: string, instructions: string },
+    ["instructions"],
+  ),
+  "bot.show": operation("Resolve a Bot name or Thread ID.", "read", "bot", { bot: string }),
+  "bot.send": operation(
+    "Run one prompt on the Bot's Thread. Uses the ordinary Pi queue and approvals.",
+    "command",
+    "run",
+    { bot: string, text: string, key, generation, ...wait },
+    ["generation", "detach", "timeout"],
+  ),
   whoami: operation("Identify the authenticated caller and its context.", "self", "identity", {}),
   "thread.list": operation("List native Threads in scope.", "self", "threadIds", {}),
   "thread.create": operation("Create a Thread without a home or compute.", "command", "created", { key }),

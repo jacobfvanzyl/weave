@@ -66,7 +66,7 @@ fn daemon_status_prints_nothing_when_the_host_isnt_running() {
 #[test]
 fn a_run_prints_its_threads_journal_events() {
     let host = TestHost::start();
-    let output = host.weave(&["run", "--agent", "fake", "--json", "hello"]);
+    let output = host.weave(&["host-run", "--agent", "fake", "--json", "hello"]);
     assert_eq!(
         output.status.code(),
         Some(0),
@@ -94,7 +94,9 @@ fn a_run_prints_its_threads_journal_events() {
 fn threads_and_their_turns_are_the_hosts_answers() {
     let host = TestHost::start();
     let run: RunResponse = parsed(
-        &host.weave(&["run", "--agent", "fake", "--detach", "--json", "slow 400"]),
+        &host.weave(&[
+            "host-run", "--agent", "fake", "--detach", "--json", "slow 400",
+        ]),
         0,
     );
     let id = run.thread_id.to_string();

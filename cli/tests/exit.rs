@@ -1,5 +1,5 @@
 //! `weave`'s exit statuses (`cli/src/exit.rs`): with no Host running, in a Host directory of
-//! its own that nothing listens in, and for how a turn `weave run` waits on goes.
+//! its own that nothing listens in, and for how a turn `weave host-run` waits on goes.
 
 #![allow(clippy::expect_used)]
 
@@ -71,7 +71,7 @@ fn a_run_exits_with_how_its_turn_went() {
         ("stop refusal", 6),
         ("stop max-tokens", 6),
     ] {
-        let output = host.weave(&["run", "--agent", "fake", prompt]);
+        let output = host.weave(&["host-run", "--agent", "fake", prompt]);
         assert_eq!(
             output.status.code(),
             Some(status),
@@ -114,7 +114,7 @@ fn a_run_that_loses_the_host_exits_3() {
 /// could miss the running turn entirely on a busy build machine.
 fn start_turn(host: &TestHost) -> (String, JoinHandle<Output>) {
     let (client, mut events) = host.client();
-    let mut command = host.command(&["run", "--agent", "fake", "slow 400"]);
+    let mut command = host.command(&["host-run", "--agent", "fake", "slow 400"]);
     host.block_on(async {
         let snapshot = client
             .send(WatchThreadsRequest::default())

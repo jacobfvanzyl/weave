@@ -39,7 +39,7 @@ fn stderr(output: &Output) -> String {
 
 /// A headless thread, idle after one turn.
 fn idle_thread(host: &TestHost) -> String {
-    let output = host.weave(&["run", "--agent", "fake", "--detach", "--json", "hello"]);
+    let output = host.weave(&["host-run", "--agent", "fake", "--detach", "--json", "hello"]);
     let run: RunResponse = serde_json::from_slice(&output.stdout).expect("thread/run's answer");
     let id = run.thread_id.to_string();
     wait_until(|| {

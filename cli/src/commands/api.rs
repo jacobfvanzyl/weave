@@ -1,5 +1,6 @@
 //! Human commands and machine calls share the generated decoder and execution path.
 mod call;
+pub mod jobs;
 mod native;
 
 use std::io::Read as _;

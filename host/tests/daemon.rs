@@ -1310,7 +1310,7 @@ async fn headless_runs_follow_their_policy() {
     })
     .await;
 
-    // Through `thread/run`, attached for the whole turn, as `weave run` is.
+    // Through `thread/run`, attached for the whole turn, as `weave host-run` is.
     let mut client = world.client(&daemon).await;
     let mut request = run_request(&world, &rejected, Vec::new());
     request.attach = true;
@@ -1346,7 +1346,7 @@ async fn headless_runs_follow_their_policy() {
     assert!(
         notices.iter().any(
             |notice| notice.contains("This thread's policy rejected “Write ")
-                && notice.contains("`weave run --approve edit`")
+                && notice.contains("`weave host-run --approve edit`")
         ),
         "{notices:?}"
     );
@@ -1367,7 +1367,7 @@ async fn headless_runs_follow_their_policy() {
 fn expired_write(path: &Path, when: &str) -> String {
     format!(
         "The request for “Write {}” expired unanswered {when}, so this thread's policy rejected \
-         it: it doesn't approve tools of kind edit. A headless run approves them with `weave run \
+         it: it doesn't approve tools of kind edit. A headless run approves them with `weave host-run \
          --approve edit`.",
         path.display()
     )
@@ -1410,7 +1410,7 @@ async fn a_headless_thread_nobody_is_attached_to_rejects_at_once() {
         seen.notices,
         vec![format!(
             "This thread's policy rejected “Write {}”: it doesn't approve tools of kind edit. A \
-             headless run approves them with `weave run --approve edit`.",
+             headless run approves them with `weave host-run --approve edit`.",
             rejected.display()
         )]
     );
@@ -2854,7 +2854,7 @@ async fn new_threads_start_in_the_configured_mode_unless_asked_for_another() {
         missing.notices
     );
 
-    // A headless run starts in it too, as `weave run` and a thread delegating do (WVE-166).
+    // A headless run starts in it too, as `weave host-run` and a thread delegating do (WVE-166).
     let path = world.cwd().join("ran.txt");
     let ran = |mode: Option<&str>| {
         let mut request = run_request(&world, &path, Vec::new());

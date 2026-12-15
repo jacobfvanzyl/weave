@@ -228,7 +228,7 @@ struct PromptArgs {
     #[arg(long)]
     key: Option<String>,
 
-    /// Wait for the turn and print the agent's reply, exiting as `weave run` does.
+    /// Wait for the turn and print the agent's reply, exiting as `weave host-run` does.
     #[arg(long)]
     wait: bool,
 
@@ -241,8 +241,8 @@ struct FollowArgs {
     #[arg(value_name = "THREAD_ID")]
     thread_id: String,
 
-    /// Follow this turn, as `threads prompt` or `run --detach` named it, from its start to its
-    /// end, exiting as `weave run` does for it; one that has ended prints at once.
+    /// Follow this turn, as `threads prompt` or `host-run --detach` named it, from its start to its
+    /// end, exiting as `weave host-run` does for it; one that has ended prints at once.
     #[arg(long, value_name = "TURN_ID", conflicts_with = "after")]
     turn: Option<String>,
 
@@ -250,7 +250,7 @@ struct FollowArgs {
     #[arg(long, value_name = "SEQ")]
     after: Option<u64>,
 
-    /// Stop when a turn ends, exiting as `weave run` does for it: the next turn to start, or
+    /// Stop when a turn ends, exiting as `weave host-run` does for it: the next turn to start, or
     /// without --after, the one running now.
     #[arg(long)]
     until_turn_ends: bool,
@@ -554,7 +554,7 @@ async fn run(
             if connection.hello().host.id.starts_with("runtime:durable") {
                 eprintln!("Closed Durable Thread {thread_id} permanently.");
             } else {
-                eprintln!("Closed {thread_id}; weave run --resume {thread_id} reopens it.");
+                eprintln!("Closed {thread_id}; weave host-run --resume {thread_id} reopens it.");
             }
         }
         ThreadsCommand::SetSuccessor(SuccessorArgs {

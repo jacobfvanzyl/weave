@@ -1,4 +1,4 @@
-//! What making a Bot's home did (ADR 0028, WVE-118, WVE-178), as `weave bots add` says it. The
+//! What making a Bot's home did (ADR 0028, WVE-118, WVE-178), as `weave host-bots add` says it. The
 //! Dispatcher has the Bot's Host make the home as it adds the Bot (`repos/init`): the directory,
 //! a git repository of its own, and the Bot's first memory files, committed on their own unless
 //! one of them was there.

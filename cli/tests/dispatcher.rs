@@ -3,9 +3,9 @@
 //! and `weave schedules` reach it through the pairing, and `disconnect` forgets it. With a Host
 //! on this computer, also in the test, `connect` offers to have it join the Dispatcher too, and
 //! `weave hosts add` has it join, here, over SSH, or with a code (ADR 0030). With a Host on
-//! another computer that joined it, `weave run` and `weave threads` reach that Host
+//! another computer that joined it, `weave host-run` and `weave threads` reach that Host
 //! through the Dispatcher with `--host` (WVE-195). `weave projects` registers directories on
-//! both (WVE-189), and `weave bots` keeps Bots on both, whose Hosts make their homes (WVE-118,
+//! both (WVE-189), and `weave host-bots` keeps Bots on both, whose Hosts make their homes (WVE-118,
 //! WVE-178).
 
 #![allow(clippy::expect_used)]
@@ -759,7 +759,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
     let ran = weave(
         &home.join("work"),
         &[
-            "run", "--host", "studio", "--agent", "fake", "hello", "there",
+            "host-run", "--host", "studio", "--agent", "fake", "hello", "there",
         ],
     );
     assert!(ran.status.success(), "{}", said(&ran));
@@ -769,7 +769,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
         said(&ran)
     );
     assert!(
-        said(&ran).contains("weave run --host studio --agent fake --resume"),
+        said(&ran).contains("weave host-run --host studio --agent fake --resume"),
         "{}",
         said(&ran)
     );
@@ -778,7 +778,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
     let detached = weave(
         &home.join("work"),
         &[
-            "run", "--host", "studio", "--agent", "fake", "--detach", "again",
+            "host-run", "--host", "studio", "--agent", "fake", "--detach", "again",
         ],
     );
     assert!(detached.status.success(), "{}", said(&detached));
@@ -819,7 +819,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
     let missing = weave(
         &home,
         &[
-            "run",
+            "host-run",
             "--host",
             "studio",
             "--agent",
@@ -838,7 +838,7 @@ fn weave_reaches_a_host_elsewhere_through_the_dispatcher() {
     // Outside the home, a directory has no counterpart there.
     let outside = weave(
         world.dir.path(),
-        &["run", "--host", "studio", "--agent", "fake", "hi"],
+        &["host-run", "--host", "studio", "--agent", "fake", "hi"],
     );
     assert!(!outside.status.success());
     assert!(
@@ -894,7 +894,7 @@ fn same_place(left: &std::path::Path, right: &std::path::Path) -> bool {
 /// `weave projects` (WVE-189) against a Dispatcher in the test, through this computer's
 /// pairing: a repository on another computer's Host registered there with `--host`, a clone of
 /// it here offered to it and joined with `--to`, a plain directory, renaming, removing a
-/// location and a Project; `--project` on `weave run` and `weave threads`, and refused where the
+/// location and a Project; `--project` on `weave host-run` and `weave threads`, and refused where the
 /// Project has no location; and the last listing, while the Dispatcher is away.
 #[test]
 fn projects_name_directories_on_your_hosts() {
@@ -1018,7 +1018,7 @@ fn projects_name_directories_on_your_hosts() {
     let ran = weave_in(
         world.dir.path(),
         &[
-            "run",
+            "host-run",
             "--host",
             "studio",
             "--project",
@@ -1033,7 +1033,7 @@ fn projects_name_directories_on_your_hosts() {
     let in_notes = weave_in(
         world.dir.path(),
         &[
-            "run",
+            "host-run",
             "--host",
             "studio",
             "--project",
@@ -1065,7 +1065,7 @@ fn projects_name_directories_on_your_hosts() {
     assert!(same_place(&threads[0].info.cwd, &elsewhere.join("odin")));
     let nowhere = weave_in(
         world.dir.path(),
-        &["run", "--project", "notes", "--agent", "fake", "hi"],
+        &["host-run", "--project", "notes", "--agent", "fake", "hi"],
     );
     assert!(!nowhere.status.success());
     assert!(
@@ -1241,7 +1241,7 @@ fn git_says(dir: &std::path::Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// The Bot `bot` once it's as `wanted`, as `weave bots show` gives it.
+/// The Bot `bot` once it's as `wanted`, as `weave host-bots show` gives it.
 fn bot_until(
     weave: &dyn Fn(&[&str]) -> Output,
     bot: &str,
@@ -1250,7 +1250,7 @@ fn bot_until(
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     loop {
         let shown: weave_host_protocol::dispatcher::Bot =
-            parsed(&weave(&["bots", "show", bot, "--json"]));
+            parsed(&weave(&["host-bots", "show", bot, "--json"]));
         if wanted(&shown) {
             return shown;
         }
@@ -1269,7 +1269,7 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
     world.start_host_elsewhere("studio");
     let weave = |args: &[&str]| world.weave_there(args);
     let bot: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "add",
         "odin",
         "--agent",
@@ -1282,7 +1282,7 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
     ]));
     let target = bot.home.join("private.txt");
     let prompt = format!("write {} private-data", target.display());
-    let sent = weave(&["bots", "send", "odin", &prompt]);
+    let sent = weave(&["host-bots", "send", "odin", &prompt]);
     assert!(sent.status.success(), "{}", said(&sent));
 
     let deadline = std::time::Instant::now() + Duration::from_secs(20);
@@ -1317,7 +1317,7 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
 
     // A change to future threads must leave this unattended offer and its deadline alone.
     let changed: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "update",
         "odin",
         "--otherwise",
@@ -1332,7 +1332,7 @@ fn inbox_lists_a_permission_without_showing_or_acknowledging_it() {
     assert_eq!(again, [item]);
 }
 
-/// `weave bots` (WVE-118) against a Dispatcher in the test, through this computer's pairing: a
+/// `weave host-bots` (WVE-118) against a Dispatcher in the test, through this computer's pairing: a
 /// Bot on this computer's Host and one on another computer's, whose Hosts make their homes
 /// (WVE-178); listing, showing and changing them; the first prompt starting a
 /// Bot's thread in its home, the next going into it, and a new thread taking over; schedules
@@ -1368,13 +1368,13 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
             .expect("run weave")
     };
 
-    let none = weave(&["bots"]);
+    let none = weave(&["host-bots"]);
     assert!(none.status.success(), "{}", said(&none));
     assert!(said(&none).contains("You have no Bots"), "{}", said(&none));
 
     // On this computer's Host, as it is by default, its home is made under ~/bots.
     let odin: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "add",
         "odin",
         "--agent",
@@ -1435,7 +1435,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         git_says(&home, &["show", "--name-only", "--format="]),
         "AGENTS.md\nCLAUDE.md\n"
     );
-    let taken = weave(&["bots", "add", "ODIN", "--agent", "fake"]);
+    let taken = weave(&["host-bots", "add", "ODIN", "--agent", "fake"]);
     assert!(!taken.status.success());
     assert!(
         said(&taken).contains("there's a Bot called odin already"),
@@ -1445,7 +1445,13 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
 
     // On another computer's Host, that Host makes its home there, and nothing is made here.
     let mimir = weave(&[
-        "bots", "add", "mimir", "--agent", "fake", "--host", "studio",
+        "host-bots",
+        "add",
+        "mimir",
+        "--agent",
+        "fake",
+        "--host",
+        "studio",
     ]);
     assert!(mimir.status.success(), "{}", said(&mimir));
     let mimirs = world
@@ -1471,7 +1477,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     assert!(!world.home().join("bots/mimir").exists());
 
     // Listed and shown.
-    let listed: Vec<Bot> = parsed(&weave(&["bots", "list", "--json"]));
+    let listed: Vec<Bot> = parsed(&weave(&["host-bots", "list", "--json"]));
     assert_eq!(
         listed
             .iter()
@@ -1479,14 +1485,14 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
             .collect::<Vec<_>>(),
         vec!["mimir", "odin"]
     );
-    let lines = weave(&["bots"]);
+    let lines = weave(&["host-bots"]);
     for line in [
         "mimir  idle  fake on studio  no thread yet\n",
         "odin   idle  fake on laptop  no thread yet\n",
     ] {
         assert!(said(&lines).contains(line), "{line}: {}", said(&lines));
     }
-    let shown = weave(&["bots", "show", "odin"]);
+    let shown = weave(&["host-bots", "show", "odin"]);
     for line in [
         "odin  idle\n",
         "  approve        read,edit; it asks you about the rest\n",
@@ -1497,12 +1503,12 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     ] {
         assert!(said(&shown).contains(line), "{line}: {}", said(&shown));
     }
-    let one: Bot = parsed(&weave(&["bots", "show", "ODIN", "--json"]));
+    let one: Bot = parsed(&weave(&["host-bots", "show", "ODIN", "--json"]));
     assert_eq!(one, odin);
 
     // The CLI changes one half of the policy without losing the other.
     let wait: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "update",
         "odin",
         "--otherwise",
@@ -1512,7 +1518,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     assert_eq!(wait.policy.approve, odin.policy.approve);
     assert_eq!(wait.policy.otherwise, Unapproved::Wait);
     let kinds: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "update",
         "odin",
         "--approve",
@@ -1521,9 +1527,9 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     ]));
     assert_eq!(kinds.policy.approve, [ToolKind::Read]);
     assert_eq!(kinds.policy.otherwise, Unapproved::Wait);
-    assert!(said(&weave(&["bots", "show", "odin"])).contains("30 minutes"));
+    assert!(said(&weave(&["host-bots", "show", "odin"])).contains("30 minutes"));
     let cleared: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "update",
         "odin",
         "--no-approve",
@@ -1534,7 +1540,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
 
     // Changed, and changed back.
     let changed: Bot = parsed(&weave(&[
-        "bots",
+        "host-bots",
         "update",
         "odin",
         "--name",
@@ -1554,16 +1560,22 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         ),
         ("Odin", &PermissionPolicy::ask(), Some("plan"))
     );
-    let cleared = weave(&["bots", "update", "odin", "--no-mode", "--no-new-thread-at"]);
+    let cleared = weave(&[
+        "host-bots",
+        "update",
+        "odin",
+        "--no-mode",
+        "--no-new-thread-at",
+    ]);
     assert!(cleared.status.success(), "{}", said(&cleared));
     assert!(
         said(&cleared).contains("Changed Odin."),
         "{}",
         said(&cleared)
     );
-    let cleared: Bot = parsed(&weave(&["bots", "show", "odin", "--json"]));
+    let cleared: Bot = parsed(&weave(&["host-bots", "show", "odin", "--json"]));
     assert_eq!((cleared.mode, cleared.new_thread_at), (None, None));
-    let nothing = weave(&["bots", "update", "odin"]);
+    let nothing = weave(&["host-bots", "update", "odin"]);
     assert!(!nothing.status.success());
     assert!(
         said(&nothing).contains("nothing to change"),
@@ -1572,7 +1584,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     );
 
     // The first prompt starts its thread, in its home, as its own.
-    let sent = weave(&["bots", "send", "odin", "hello", "there"]);
+    let sent = weave(&["host-bots", "send", "odin", "hello", "there"]);
     assert!(sent.status.success(), "{}", said(&sent));
     assert!(
         said(&sent).contains("Sent to Odin, which has no thread yet: it starts its first"),
@@ -1601,7 +1613,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         assert!(std::time::Instant::now() < deadline, "{}", said(&read));
         std::thread::sleep(Duration::from_millis(100));
     }
-    let lines = weave(&["bots"]);
+    let lines = weave(&["host-bots"]);
     assert!(
         said(&lines).contains(&format!("fake on laptop  thread {thread}\n")),
         "{}",
@@ -1609,23 +1621,35 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     );
 
     // The next goes into that thread; a key sends it once.
-    let again = weave(&["bots", "send", "odin", "again"]);
+    let again = weave(&["host-bots", "send", "odin", "again"]);
     assert!(
         said(&again).contains(&format!("Sent to Odin, into its thread {thread}")),
         "{}",
         said(&again)
     );
     let keyed: SentToBot = parsed(&weave(&[
-        "bots", "send", "odin", "--key", "k-1", "--json", "once",
+        "host-bots",
+        "send",
+        "odin",
+        "--key",
+        "k-1",
+        "--json",
+        "once",
     ]));
     let repeated: SentToBot = parsed(&weave(&[
-        "bots", "send", "odin", "--key", "k-1", "--json", "once",
+        "host-bots",
+        "send",
+        "odin",
+        "--key",
+        "k-1",
+        "--json",
+        "once",
     ]));
     assert_eq!(keyed.delivery_id, repeated.delivery_id);
     assert_eq!(keyed.bot.thread.as_ref(), Some(&thread));
 
     // A new thread: the one it has saves what it knows first, then the new one takes over.
-    let renewing = weave(&["bots", "new-thread", "odin"]);
+    let renewing = weave(&["host-bots", "new-thread", "odin"]);
     assert!(renewing.status.success(), "{}", said(&renewing));
     assert!(
         said(&renewing).contains("Odin is starting a new thread")
@@ -1647,7 +1671,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
             (renewed.thread.clone().expect("its new thread"), false)
         ]
     );
-    let shown = weave(&["bots", "show", "odin"]);
+    let shown = weave(&["host-bots", "show", "odin"]);
     assert!(
         said(&shown).contains(&format!("  threads        {thread}  "))
             && said(&shown).contains(", its thread now\n"),
@@ -1705,7 +1729,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         "{}",
         said(&listing)
     );
-    let shown = weave(&["bots", "show", "odin"]);
+    let shown = weave(&["host-bots", "show", "odin"]);
     assert!(
         said(&shown).contains("  schedules      later, once at Thu 1 Jan 2099 09:00 UTC (in ")
             && said(&shown).contains("tick, 0 9 * * * in UTC, next "),
@@ -1787,7 +1811,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
     );
 
     // Removed, a Bot's schedules go, and its threads and home stay.
-    let removed = weave(&["bots", "remove", "mimir"]);
+    let removed = weave(&["host-bots", "remove", "mimir"]);
     assert!(removed.status.success(), "{}", said(&removed));
     assert!(
         said(&removed).contains(&format!(
@@ -1797,7 +1821,7 @@ fn bots_keep_a_home_and_work_in_one_thread_at_a_time() {
         "{}",
         said(&removed)
     );
-    let removed: Empty = parsed(&weave(&["bots", "remove", "odin", "--json"]));
+    let removed: Empty = parsed(&weave(&["host-bots", "remove", "odin", "--json"]));
     assert_eq!(removed, Empty {});
     assert!(home.join("AGENTS.md").exists());
     let schedules: Vec<Schedule> = parsed(&weave(&["schedules", "list", "--json"]));
@@ -1834,7 +1858,7 @@ fn a_bots_home_keeps_what_was_there() {
     let kept = world.home().join("bots/keep");
     std::fs::create_dir_all(&kept).expect("its home");
     std::fs::write(kept.join("AGENTS.md"), "mine\n").expect("an AGENTS.md");
-    let added = weave(true, &["bots", "add", "keep", "--agent", "fake"]);
+    let added = weave(true, &["host-bots", "add", "keep", "--agent", "fake"]);
     assert!(added.status.success(), "{}", said(&added));
     assert!(
         said(&added).contains("a git repository. Its AGENTS.md was there already"),
@@ -1862,7 +1886,7 @@ fn a_bots_home_keeps_what_was_there() {
     let added = weave(
         true,
         &[
-            "bots",
+            "host-bots",
             "add",
             "notes",
             "--agent",
@@ -1893,7 +1917,14 @@ fn a_bots_home_keeps_what_was_there() {
     // Relative to this directory, on this computer's Host.
     let relative = as_person(
         world.command(&[
-            "bots", "add", "rel", "--agent", "fake", "--home", "rel-home", "--json",
+            "host-bots",
+            "add",
+            "rel",
+            "--agent",
+            "fake",
+            "--home",
+            "rel-home",
+            "--json",
         ]),
         &world.home(),
         true,
@@ -1917,7 +1948,7 @@ fn a_bots_home_keeps_what_was_there() {
     let refused = weave(
         true,
         &[
-            "bots",
+            "host-bots",
             "add",
             "inner",
             "--agent",
@@ -1933,7 +1964,7 @@ fn a_bots_home_keeps_what_was_there() {
         said(&refused)
     );
     assert!(!inside.exists());
-    let listed = weave(true, &["bots"]);
+    let listed = weave(true, &["host-bots"]);
     assert!(!said(&listed).contains("inner"), "{}", said(&listed));
 }
 

@@ -60,8 +60,10 @@ enum Command {
     Thread(commands::api::Thread),
     /// Show your Dispatcher and authenticated device.
     Whoami,
-    /// Run one prompt in a headless thread in the weave Host, printing the reply.
-    Run(run::RunArgs),
+    /// Run one prompt on a native Thread. Use host-run for legacy agent options.
+    Run(commands::api::jobs::Run),
+    /// Legacy ACP headless run on a Host.
+    HostRun(run::RunArgs),
     /// Show the Dispatcher and connected Hosts.
     Status {
         /// Print machine-readable JSON.
@@ -97,10 +99,10 @@ enum Command {
     /// Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across
     /// your Hosts as file-level symlinks.
     Dotfiles(commands::dotfiles::DotfilesArgs),
-    /// Your Bots, which the Dispatcher keeps: assistants with a home of their own on one of
-    /// your Hosts, working there in one thread at a time. List them, add, show, change or
-    /// remove one, send one a prompt, or start its new thread.
-    Bots(commands::bots::BotsArgs),
+    /// Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots.
+    Bots(commands::api::jobs::Bots),
+    /// Legacy ACP Bots and their Host schedules.
+    HostBots(commands::bots::BotsArgs),
     /// List requests waiting for you across your Hosts, without marking them seen.
     Inbox(commands::inbox::InboxArgs),
     /// Pair one of your devices, or another computer, with the Dispatcher, through which it
@@ -176,7 +178,8 @@ async fn command(
         Command::Api(args) => logged("warn", commands::api::command(args)).await,
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
         Command::Whoami => logged("warn", commands::api::whoami()).await,
-        Command::Run(args) => logged(run::LOG, run::command(args)).await,
+        Command::Run(args) => logged("warn", commands::api::jobs::run(args)).await,
+        Command::HostRun(args) => logged(run::LOG, run::command(args)).await,
         Command::Threads(args) => logged(threads::LOG, threads::command(args)).await,
         Command::Agents(args) => logged(agents::LOG, agents::command(args)).await,
         Command::Edge(args) => logged("warn", commands::edge::command(args)).await,
@@ -197,7 +200,8 @@ async fn command(
         Command::Dotfiles(args) => {
             logged(commands::dotfiles::LOG, commands::dotfiles::command(args)).await
         }
-        Command::Bots(args) => logged(commands::bots::LOG, commands::bots::command(args)).await,
+        Command::Bots(args) => logged("warn", commands::api::jobs::bots(args)).await,
+        Command::HostBots(args) => logged(commands::bots::LOG, commands::bots::command(args)).await,
         Command::Inbox(args) => logged(commands::inbox::LOG, commands::inbox::command(args)).await,
         Command::Pair(args) => logged(devices::LOG, devices::pair(args)).await,
         Command::Devices(args) => logged(devices::LOG, devices::command(args)).await,
@@ -319,7 +323,7 @@ mod tests {
         // Prompts come first and the custom agent command last, in run and smoke alike.
         assert!(parses(&[
             "weave",
-            "run",
+            "host-run",
             "--approve",
             "read,edit",
             "fix",
@@ -336,9 +340,15 @@ mod tests {
             "--approve",
             "all"
         ]));
+        assert!(parses(&["weave", "bots", "add", "odin"]));
+        assert!(parses(&["weave", "bots", "send", "odin", "hello", "there"]));
+        assert!(!parses(&[
+            "weave", "bots", "add", "odin", "--agent", "fake"
+        ]));
+        assert!(!parses(&["weave", "run", "--agent", "fake", "hi"]));
         // Threads are named the same way everywhere.
         assert!(parses(&["weave", "run", "--resume", "s1", "again"]));
-        assert!(parses(&["weave", "run", "--continue", "again"]));
+        assert!(parses(&["weave", "host-run", "--continue", "again"]));
         assert!(!parses(&["weave", "--continue"]));
         assert!(!parses(&["weave", "run", "--session", "s1", "again"]));
         // Signing in takes no workspace.
@@ -386,10 +396,10 @@ mod tests {
             "homelab"
         ]));
         assert!(!parses(&["weave", "--project", "odin", "--cwd", "/tmp"]));
-        assert!(parses(&["weave", "run", "--project", "odin", "hi"]));
+        assert!(parses(&["weave", "host-run", "--project", "odin", "hi"]));
         assert!(!parses(&[
             "weave",
-            "run",
+            "host-run",
             "--project",
             "odin",
             "--cwd",
@@ -527,7 +537,7 @@ mod tests {
         }
         assert!(parses(&[
             "weave",
-            "bots",
+            "host-bots",
             "add",
             "odin",
             "--agent",
@@ -539,12 +549,19 @@ mod tests {
             "--pause-after",
             "6h"
         ]));
-        assert!(!parses(&["weave", "bots", "add", "odin"]), "an agent");
-        assert!(parses(&["weave", "bots", "send", "odin", "hello", "there"]));
-        assert!(parses(&["weave", "bots", "new-thread", "odin"]));
+        assert!(!parses(&["weave", "host-bots", "add", "odin"]), "an agent");
+        assert!(parses(&[
+            "weave",
+            "host-bots",
+            "send",
+            "odin",
+            "hello",
+            "there"
+        ]));
+        assert!(parses(&["weave", "host-bots", "new-thread", "odin"]));
         assert!(!parses(&[
             "weave",
-            "bots",
+            "host-bots",
             "update",
             "odin",
             "--mode",
@@ -553,7 +570,7 @@ mod tests {
         ]));
         assert!(!parses(&[
             "weave",
-            "bots",
+            "host-bots",
             "update",
             "odin",
             "--approve",

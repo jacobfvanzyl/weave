@@ -1,5 +1,153 @@
 [
   {
+    "name": "thread.run",
+    "description": "Run one prompt, creating a Thread if omitted. Return the receipt and the selected turn's result.",
+    "access": "command",
+    "output": "run",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        },
+        "detach": {
+          "type": "boolean",
+          "description": "Return immediately after admission."
+        },
+        "timeout": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Maximum wait after admission, e.g. 30s. Does not cancel work."
+        }
+      },
+      "required": [
+        "key",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bot.list",
+    "description": "List named long-lived Threads.",
+    "access": "read",
+    "output": "bots",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bot.create",
+    "description": "Name a new long-lived Thread with optional standing instructions.",
+    "access": "owner",
+    "output": "botCreated",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bot.show",
+    "description": "Resolve a Bot name or Thread ID.",
+    "access": "read",
+    "output": "bot",
+    "input": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "bot"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bot.send",
+    "description": "Run one prompt on the Bot's Thread. Uses the ordinary Pi queue and approvals.",
+    "access": "command",
+    "output": "run",
+    "input": {
+      "type": "object",
+      "properties": {
+        "bot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        },
+        "detach": {
+          "type": "boolean",
+          "description": "Return immediately after admission."
+        },
+        "timeout": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Maximum wait after admission, e.g. 30s. Does not cancel work."
+        }
+      },
+      "required": [
+        "bot",
+        "text",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "whoami",
     "description": "Identify the authenticated caller and its context.",
     "access": "self",

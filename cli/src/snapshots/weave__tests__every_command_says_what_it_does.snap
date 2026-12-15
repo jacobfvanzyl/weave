@@ -11,7 +11,8 @@ Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
   whoami       Show your Dispatcher and authenticated device
-  run          Run one prompt in a headless thread in the weave Host, printing the reply
+  run          Run one prompt on a native Thread. Use host-run for legacy agent options
+  host-run     Legacy ACP headless run on a Host
   status       Show the Dispatcher and connected Hosts
   threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
   agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
@@ -23,7 +24,8 @@ Commands:
   projects     Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
   credentials  Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove one
   dotfiles     Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across your Hosts as file-level symlinks
-  bots         Your Bots, which the Dispatcher keeps: assistants with a home of their own on one of your Hosts, working there in one thread at a time. List them, add, show, change or remove one, send one a prompt, or start its new thread
+  bots         Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots
+  host-bots    Legacy ACP Bots and their Host schedules
   inbox        List requests waiting for you across your Hosts, without marking them seen
   pair         Pair one of your devices, or another computer, with the Dispatcher, through which it reaches your Hosts. Run it where the Dispatcher runs
   devices      Devices paired with the Dispatcher: list them, or revoke one
@@ -371,9 +373,40 @@ Options:
           Print help
 
 $ weave run --help
-Run one prompt in a headless thread in the weave Host, printing the reply
+Run one prompt on a native Thread. Use host-run for legacy agent options
 
-Usage: weave run [OPTIONS] [PROMPT]... [-- <COMMAND>...]
+Usage: weave run [OPTIONS] [TEXT]...
+
+Arguments:
+  [TEXT]...
+          A prompt, or read from stdin with - or no text
+
+Options:
+      --resume <THREAD_ID>
+          Submit to this native Thread instead of creating one
+
+      --key <KEY>
+          Reuse only with the identical prompt and target
+
+      --generation <GENERATION>
+          Pin the inspected Thread generation when retrying
+
+      --detach
+          Print the Thread ID immediately after admission
+
+      --timeout <TIMEOUT>
+          Stop waiting after this duration (e.g. 30s). Work continues
+
+      --json
+          Print a single JSON receipt with the result when available
+
+  -h, --help
+          Print help
+
+$ weave host-run --help
+Legacy ACP headless run on a Host
+
+Usage: weave host-run [OPTIONS] [PROMPT]... [-- <COMMAND>...]
 
 Arguments:
   [PROMPT]...
@@ -594,7 +627,7 @@ Options:
           A name of your choosing, such as a UUID: prompting again with it, after a dropped connection, queues nothing twice and answers as the first time did
 
       --wait
-          Wait for the turn and print the agent's reply, exiting as `weave run` does
+          Wait for the turn and print the agent's reply, exiting as `weave host-run` does
 
       --timeout <DURATION>
           Stop waiting after this long, exiting 8; the turn goes on. Seconds, or with a unit: 500ms, 90s, 5m, 2h
@@ -700,13 +733,13 @@ Arguments:
 
 Options:
       --turn <TURN_ID>
-          Follow this turn, as `threads prompt` or `run --detach` named it, from its start to its end, exiting as `weave run` does for it; one that has ended prints at once
+          Follow this turn, as `threads prompt` or `host-run --detach` named it, from its start to its end, exiting as `weave host-run` does for it; one that has ended prints at once
 
       --after <SEQ>
           Start after this position in its journal rather than with what happens next
 
       --until-turn-ends
-          Stop when a turn ends, exiting as `weave run` does for it: the next turn to start, or without --after, the one running now
+          Stop when a turn ends, exiting as `weave host-run` does for it: the next turn to start, or without --after, the one running now
 
       --timeout <DURATION>
           Stop waiting after this long, exiting 8; the turn goes on. Seconds, or with a unit: 500ms, 90s, 5m, 2h
@@ -2124,9 +2157,97 @@ Options:
           Print help (see a summary with '-h')
 
 $ weave bots --help
-Your Bots, which the Dispatcher keeps: assistants with a home of their own on one of your Hosts, working there in one thread at a time. List them, add, show, change or remove one, send one a prompt, or start its new thread
+Named long-lived Pi Threads. Use host-bots for legacy scheduled Host Bots
 
 Usage: weave bots [COMMAND]
+
+Commands:
+  list  List named Threads
+  add   Reserve a long-lived Thread. Its name and instructions stay with it
+  show  Look up the Thread ID by name
+  send  Run a prompt on this Bot's Thread
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave bots list --help
+List named Threads
+
+Usage: weave bots list
+
+Options:
+  -h, --help
+          Print help
+
+$ weave bots add --help
+Reserve a long-lived Thread. Its name and instructions stay with it
+
+Usage: weave bots add [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --instructions <INSTRUCTIONS>
+          Standing instructions for Pi. Never include credentials
+
+      --key <KEY>
+          Retry the same reservation
+
+  -h, --help
+          Print help
+
+$ weave bots show --help
+Look up the Thread ID by name
+
+Usage: weave bots show <BOT>
+
+Arguments:
+  <BOT>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave bots send --help
+Run a prompt on this Bot's Thread
+
+Usage: weave bots send [OPTIONS] <BOT> [TEXT]...
+
+Arguments:
+  <BOT>
+
+
+  [TEXT]...
+          A prompt, or read from stdin with - or no text
+
+Options:
+      --key <KEY>
+          Reuse only with the identical prompt and target
+
+      --generation <GENERATION>
+          Pin the inspected Thread generation when retrying
+
+      --detach
+          Print the Thread ID immediately after admission
+
+      --timeout <TIMEOUT>
+          Stop waiting after this duration (e.g. 30s). Work continues
+
+      --json
+          Print a single JSON receipt with the result when available
+
+  -h, --help
+          Print help
+
+$ weave host-bots --help
+Legacy ACP Bots and their Host schedules
+
+Usage: weave host-bots [COMMAND]
 
 Commands:
   list        The Bots, what each is doing, and its thread (the default)
@@ -2142,10 +2263,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots list --help
+$ weave host-bots list --help
 The Bots, what each is doing, and its thread (the default)
 
-Usage: weave bots list [OPTIONS]
+Usage: weave host-bots list [OPTIONS]
 
 Options:
       --json
@@ -2154,10 +2275,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots add --help
+$ weave host-bots add --help
 Add a Bot on one of your Hosts, which makes its home first. It has no thread until the first prompt you send it
 
-Usage: weave bots add [OPTIONS] --agent <AGENT> <NAME>
+Usage: weave host-bots add [OPTIONS] --agent <AGENT> <NAME>
 
 Arguments:
   <NAME>
@@ -2206,10 +2327,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots show --help
+$ weave host-bots show --help
 A Bot: how it's set up, its threads and its schedules
 
-Usage: weave bots show [OPTIONS] <BOT>
+Usage: weave host-bots show [OPTIONS] <BOT>
 
 Arguments:
   <BOT>
@@ -2222,10 +2343,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots update --help
+$ weave host-bots update --help
 Change a Bot. Its current thread keeps its policy and mode
 
-Usage: weave bots update [OPTIONS] <BOT>
+Usage: weave host-bots update [OPTIONS] <BOT>
 
 Arguments:
   <BOT>
@@ -2277,10 +2398,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots remove --help
+$ weave host-bots remove --help
 Forget a Bot and its schedules. Its threads and its home stay
 
-Usage: weave bots remove [OPTIONS] <BOT>
+Usage: weave host-bots remove [OPTIONS] <BOT>
 
 Arguments:
   <BOT>
@@ -2293,10 +2414,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots send --help
+$ weave host-bots send --help
 Send a Bot a prompt: into its thread, or starting its first
 
-Usage: weave bots send [OPTIONS] <BOT> [PROMPT]...
+Usage: weave host-bots send [OPTIONS] <BOT> [PROMPT]...
 
 Arguments:
   <BOT>
@@ -2315,10 +2436,10 @@ Options:
   -h, --help
           Print help
 
-$ weave bots new-thread --help
+$ weave host-bots new-thread --help
 Start a Bot's new thread: its thread saves what it knows to its home first
 
-Usage: weave bots new-thread [OPTIONS] <BOT>
+Usage: weave host-bots new-thread [OPTIONS] <BOT>
 
 Arguments:
   <BOT>

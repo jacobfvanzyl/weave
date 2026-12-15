@@ -57,7 +57,7 @@ fn started_turn(events: &[ThreadEventNotification]) -> Option<String> {
 
 /// A headless thread, open and idle after one turn.
 fn idle_thread(host: &TestHost) -> String {
-    let output = host.weave(&["run", "--agent", "fake", "--detach", "--json", "hello"]);
+    let output = host.weave(&["host-run", "--agent", "fake", "--detach", "--json", "hello"]);
     let run: RunResponse = serde_json::from_slice(&output.stdout).expect("thread/run's answer");
     let id = run.thread_id.to_string();
     let turn = run.turn_id.expect("the turn's id");
@@ -147,7 +147,7 @@ fn a_prompts_id_is_its_turns_which_follow_waits_for_or_prints_once_ended() {
 fn otherwise_wait_keeps_the_question_alive_after_the_command_exits() {
     let host = TestHost::start();
     let output = host.weave(&[
-        "run",
+        "host-run",
         "--agent",
         "fake",
         "--otherwise",
@@ -162,7 +162,7 @@ fn otherwise_wait_keeps_the_question_alive_after_the_command_exits() {
     assert_eq!(listed.len(), 1);
     let id = listed[0].info.session_id.to_string();
     let resumed = host.weave(&[
-        "run",
+        "host-run",
         "--agent",
         "fake",
         "--resume",
@@ -175,7 +175,7 @@ fn otherwise_wait_keeps_the_question_alive_after_the_command_exits() {
     let cancelled = host.weave(&["threads", "cancel", &id]);
     assert!(cancelled.status.success(), "{}", stderr(&cancelled));
     let detached = host.weave(&[
-        "run",
+        "host-run",
         "--agent",
         "fake",
         "--detach",
@@ -298,7 +298,14 @@ fn a_timeout_stops_waiting_with_8_and_the_turn_goes_on() {
     );
 
     // A run that stops waiting leaves its thread open, its turn running.
-    let ran = host.weave(&["run", "--agent", "fake", "--timeout", "200ms", "slow 5"]);
+    let ran = host.weave(&[
+        "host-run",
+        "--agent",
+        "fake",
+        "--timeout",
+        "200ms",
+        "slow 5",
+    ]);
     assert_eq!(status(&ran), Some(8), "{}", stderr(&ran));
     let listed = host.weave(&["threads", "list", "--activity", "running", "--json"]);
     let listed: Vec<ThreadListing> = serde_json::from_slice(&listed.stdout).expect("threads");
@@ -326,7 +333,7 @@ fn a_key_makes_prompting_or_running_again_safe() {
     assert_eq!(started_turn(&events(&waited)), Some(first.queued_id));
 
     // Run again with its key once its thread has closed, it says how the turn went.
-    let run = |prompt: &str| host.weave(&["run", "--agent", "fake", "--key", "r-1", prompt]);
+    let run = |prompt: &str| host.weave(&["host-run", "--agent", "fake", "--key", "r-1", prompt]);
     let ran = run("hello");
     assert_eq!(status(&ran), Some(0), "{}", stderr(&ran));
     let rerun = run("hello");
@@ -335,7 +342,7 @@ fn a_key_makes_prompting_or_running_again_safe() {
     let refused = run("stop refusal");
     assert_eq!(status(&refused), Some(1), "another prompt under the key");
 
-    let detached = host.weave(&["run", "--agent", "fake", "--detach", "--json", "hello"]);
+    let detached = host.weave(&["host-run", "--agent", "fake", "--detach", "--json", "hello"]);
     let detached: RunResponse = serde_json::from_slice(&detached.stdout).expect("thread/run");
     assert!(detached.turn_id.is_some());
 }
@@ -345,15 +352,15 @@ fn a_run_says_what_its_policy_rejected_and_how_to_approve_it() {
     let host = TestHost::start();
     let target = host.work().join("out.txt");
     let prompt = format!("write {} hello", target.display());
-    let output = host.weave(&["run", "--agent", "fake", &prompt]);
+    let output = host.weave(&["host-run", "--agent", "fake", &prompt]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(!target.exists(), "rejected");
     assert!(
         stderr.contains("weave: This thread's policy rejected “Write ")
-            && stderr.contains("`weave run --approve edit`"),
+            && stderr.contains("`weave host-run --approve edit`"),
         "{stderr}"
     );
-    let output = host.weave(&["run", "--agent", "fake", "--approve", "edit", &prompt]);
+    let output = host.weave(&["host-run", "--agent", "fake", "--approve", "edit", &prompt]);
     assert_eq!(output.status.code(), Some(0));
     assert!(target.exists(), "approved");
 }

@@ -1,4 +1,4 @@
-//! The agent last used in each directory, so `weave run --continue` reopens its thread without
+//! The agent last used in each directory, so `weave host-run --continue` reopens its thread without
 //! being told which agent: `$XDG_STATE_HOME/weave/recent.json`
 //! (`~/.local/state/weave/recent.json`).
 

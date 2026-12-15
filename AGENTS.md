@@ -115,7 +115,7 @@ cargo clippy --all-targets   # Codex's lint set; must be clean
 cargo fmt
 ./target/debug/weave api list                     # discover operations
 ./target/debug/weave agents smoke --agent claude   # one headless turn
-./target/debug/weave run --no-daemon hello -- ./target/debug/weave-fake-agent   # scripted agent
+./target/debug/weave host-run --no-daemon hello -- ./target/debug/weave-fake-agent   # scripted agent
 ```
 
 `weave-holder`, which keeps the Host's terminals (ADR 0022), builds with the rest. Its first
