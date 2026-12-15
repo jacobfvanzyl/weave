@@ -1,0 +1,18 @@
+[package]
+name = "weave-coppermind"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64.workspace = true
+png = "0.18"
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
+sha2.workspace = true
+zip.workspace = true
+
+[lints]
+workspace = true
