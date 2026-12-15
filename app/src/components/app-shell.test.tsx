@@ -667,6 +667,41 @@ describe('a Session someone arranged', () => {
     expect(within(tabs).getByRole('tab', { name: 'Nightly dependency check' })).toHaveAttribute('aria-selected', 'true');
   });
 
+  it('starts a native Thread without a Host, Session or home and lists it immediately', async () => {
+    const user = userEvent.setup();
+    function NoHosts() {
+      const { model, actions } = useMockController('empty');
+      const { native } = useMockController('native').model;
+      return <AppShell controller={{ model: { ...model, native }, actions }} />;
+    }
+    render(<NoHosts />);
+    await screen.findByRole('button', { name: 'Fix the reconnect test' });
+    await user.click(tile(/^New Thread$/));
+    const message = await screen.findByRole('textbox', { name: 'Message Thread' });
+    expect(screen.getByText('No home')).toBeInTheDocument();
+    await user.type(message, 'Plan the migration');
+    await user.click(tile(/^Send$/));
+    expect(await screen.findByRole('button', { name: 'Plan the migration' })).toBeInTheDocument();
+    expect(message).toHaveValue('');
+  });
+
+  it('removes a native Block without closing the Thread or taking over its approval', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='native' />);
+    await user.click(tile(/^weave main.*mac/));
+    await user.click(await screen.findByRole('button', { name: 'Split Bring Alpha back right' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Open a Thread…' }));
+    const picker = await screen.findByRole('dialog', { name: 'Open a Thread' });
+    await user.click(await within(picker).findByRole('button', { name: 'Fix the reconnect test' }));
+    const block = await screen.findByRole('group', { name: /Block, Thread 3456789/ });
+    expect(await within(block).findByText('Edit src/host/reconnect.test.ts on a')).toBeInTheDocument();
+    await user.click(within(block).getByRole('button', { name: 'Close Thread 3456789' }));
+    await waitFor(() => expect(block).not.toBeInTheDocument());
+    await user.click(tile(/^Fix the reconnect test$/));
+    expect(await screen.findByRole('button', { name: 'Allow' })).toBeEnabled();
+    expect(screen.getByText('Home · a')).toBeInTheDocument();
+  });
+
   it('places a Durable Thread independently of its viewing Session and finds it again', async () => {
     const user = userEvent.setup();
     const session = open();

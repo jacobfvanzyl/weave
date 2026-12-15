@@ -145,7 +145,11 @@ export function Home({ model, inline = false }: { model: AppModel; inline?: bool
             <Spinner className='h-5 w-7' aria-hidden />Connecting…
           </div>
         ) : connected.length === 0 ? (
-          model.hosts.length === 0 && model.dispatcher?.status === 'connected' ? <FirstHost /> : <Offline model={model} />
+          model.native ? <div className='mx-2.5 space-y-2'>
+            <h3 className='font-medium'>Work without a Session</h3>
+            <p className='text-sm text-muted-foreground'>Open a Thread to continue the conversation. You can give it a home later.</p>
+            <Button onClick={() => runCommand('thread.new')}>Open a Thread</Button>
+          </div> : model.hosts.length === 0 && model.dispatcher?.status === 'connected' ? <FirstHost /> : <Offline model={model} />
         ) : empty ? (
           <div className='mx-2.5 flex flex-col items-start gap-2 pt-3'>
             <h3 className='font-medium'>Start your first Session</h3>

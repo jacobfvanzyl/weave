@@ -1,0 +1,258 @@
+// A carried channel switches to Thread v2 immediately after hosts/open.
+// The pairing and the proof stay in Routes, including on the Apple shells.
+import { compile } from '@earendil-works/pi-schema';
+import schema from '../../../protocol/thread/thread.v2.schema.json';
+import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item } from '../../../protocol/thread/v2';
+import type { Connector, Transport } from './connection';
+
+export type State = Extract<Body, { kind: 'state' }>;
+type Mutation = Extract<Body, { kind: 'command' | 'manage' }>;
+export type Entry = { cursor: Cursor; item: Item };
+export type Snapshot = {
+  entries: Entry[];
+  state?: State;
+  online: boolean;
+  error?: string;
+  sending?: Mutation;
+  accepted?: Mutation;
+  uncertain?: Mutation;
+};
+
+export const threadId = (value: unknown): value is string => typeof value === 'string' && /^wt-[\w-]{22}$/.test(value);
+const frames = compile(schema);
+const timeout = 15000;
+const message = (e: unknown) => e instanceof Error ? e.message : String(e);
+export const nativeDirectory = 'runtime:durable:directory';
+export const selection = (id: string) => 'native/' + id;
+export function selectedNative(key?: string) {
+  const id = key?.startsWith('native/') ? key.slice(7) : undefined;
+  return threadId(id) ? id : undefined;
+}
+
+export class NativeThreads {
+  constructor(
+    readonly managed: boolean,
+    private readonly route: (id: string) => Connector,
+    private readonly placements: () => Promise<string[]>,
+  ) {}
+
+  // Labels are derived from conversations this device has already read.
+  // Never persist a copy of the journal or open every Thread for a preview.
+  #titles = new Map<string, string>();
+  #ids?: string[];
+  #revision = 0;
+  ids = () => this.#ids;
+  #inventory(ids: string[]) {
+    this.#ids = ids;
+    this.#listeners.forEach((notify) => notify());
+  }
+  #listeners = new Set<() => void>();
+  titles = () => this.#titles;
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  };
+  remember(id: string, text: string) {
+    const title = text.trim().slice(0, 100);
+    if (!title || this.#titles.get(id) === title) return;
+    this.#titles = new Map(this.#titles).set(id, title);
+    this.#listeners.forEach((notify) => notify());
+  }
+
+  // One request per directory channel. Merely listing must never open each Thread.
+  async #request(request: DirectoryRequest): Promise<DirectoryReply> {
+    const abort = new AbortController();
+    let socket: Transport | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await new Promise<DirectoryReply>((resolve, reject) => {
+        timer = setTimeout(() => reject(new Error('Thread directory timed out.')), timeout);
+        this.route(nativeDirectory)({
+          closed: () => reject(new Error('Thread directory disconnected.')),
+          message: (text) => {
+            try {
+              const reply: DirectoryReply = JSON.parse(text);
+              if (reply.kind === 'error') throw new Error(reply.message);
+              resolve(reply);
+            } catch (e) { reject(e); }
+          },
+        }, abort.signal).then((transport) => {
+          if (abort.signal.aborted) return transport.close();
+          socket = transport;
+          socket.send(JSON.stringify(request));
+        }).catch(reject);
+      });
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      socket?.close();
+    }
+  }
+
+  async list() {
+    const revision = ++this.#revision;
+    const ids = await this.#list();
+    if (revision === this.#revision) this.#inventory([...ids].reverse());
+    return ids;
+  }
+
+  async #list() {
+    if (!this.managed) return this.placements();
+    const reply = await this.#request({ kind: 'list' });
+    if (reply.kind !== 'list' || !Array.isArray(reply.threadIds) || !reply.threadIds.every(threadId)) {
+      throw new Error('Invalid Thread inventory.');
+    }
+    return reply.threadIds;
+  }
+
+  async create(key: string) {
+    if (!this.managed) throw new Error('Creation needs a Thread directory.');
+    const reply = await this.#request({ kind: 'create', key });
+    if (reply.kind !== 'created' || reply.key !== key || !threadId(reply.threadId)) throw new Error('Invalid creation receipt.');
+    // A picker and the sidebar may be open together. A late directory
+    // response must not hide a Thread created while the list was in flight.
+    ++this.#revision;
+    this.#inventory([reply.threadId, ...(this.#ids ?? []).filter((value) => value !== reply.threadId)]);
+    return reply.threadId;
+  }
+
+  view(id: string) {
+    if (!threadId(id)) throw new Error('Invalid Thread ID.');
+    return new NativeView(id, this.route(id));
+  }
+}
+
+// One view owns only its connection. Resume after the last retained entry or state.
+// A dropped receipt is ambiguous. Retain the exact command until the person
+// chooses whether to retry it, and never replay it against another generation.
+export class NativeView {
+  #snapshot: Snapshot = { online: false, entries: [] };
+  #listeners = new Set<() => void>();
+  #abort?: AbortController;
+  #socket?: Transport;
+  #timer?: ReturnType<typeof setTimeout>;
+  #retry?: ReturnType<typeof setTimeout>;
+  #attempt = 0;
+  #cursor?: Cursor;
+  // Buffer the attach replay until the authoritative live state arrives.
+  #replay: Entry[] = [];
+
+  constructor(readonly id: string, private readonly open: Connector) {}
+  snapshot = () => this.#snapshot;
+  subscribe = (listener: () => void) => {
+    this.#listeners.add(listener);
+    if (this.#listeners.size === 1) void this.connect();
+    return () => {
+      this.#listeners.delete(listener);
+      if (!this.#listeners.size) this.#disconnect();
+    };
+  };
+
+  #update(changes: Partial<Snapshot>) {
+    this.#snapshot = { ...this.#snapshot, ...changes };
+    this.#listeners.forEach((notify) => notify());
+  }
+
+  #disconnect(error?: string) {
+    clearTimeout(this.#timer);
+    clearTimeout(this.#retry);
+    this.#abort?.abort();
+    this.#socket?.close();
+    this.#socket = undefined;
+    this.#replay = [];
+    const { sending, uncertain } = this.#snapshot;
+    this.#update({ online: false, sending: undefined, uncertain: sending ?? uncertain, error });
+  }
+
+  #lost = (error: unknown) => {
+    this.#disconnect(message(error));
+    if (this.#listeners.size) this.#retry = setTimeout(this.connect, Math.min(15000, 750 * 2 ** this.#attempt++));
+  };
+
+  connect = async () => {
+    this.#disconnect();
+    const abort = this.#abort = new AbortController();
+    this.#timer = setTimeout(() => this.#lost('Thread did not answer.'), timeout);
+    try {
+      const socket = await this.open({
+        closed: () => { if (!abort.signal.aborted) this.#lost('Thread disconnected.'); },
+        message: (text) => {
+          if (abort.signal.aborted) return;
+          try {
+            const frame: Frame = JSON.parse(text);
+            if (!frames.check(frame) || frame.threadId !== this.id) throw Error();
+            this.#receive(frame.body);
+          } catch { this.#disconnect('Incompatible Thread response. This app needs Thread v2.'); }
+        },
+      }, abort.signal);
+      if (abort.signal.aborted) return socket.close();
+      this.#socket = socket;
+      this.#send({ kind: 'attach', after: this.#cursor });
+    } catch (e) { if (!abort.signal.aborted) this.#lost(e); }
+  };
+
+  #send(body: Body) {
+    const frame: Frame = { protocol: 'weave.thread.v2', threadId: this.id, body };
+    try { this.#socket!.send(JSON.stringify(frame)); } catch (e) { this.#lost(e); }
+  }
+
+  #receive(body: Body) {
+    const { entries, sending } = this.#snapshot;
+    const last = this.#replay.at(-1)?.cursor ?? this.#cursor;
+    switch (body.kind) {
+      case 'resetRequired':
+        if (!this.#cursor) throw Error();
+        this.#cursor = undefined;
+        this.#replay = [];
+        this.#update({ entries: [], state: undefined, online: false });
+        this.#send({ kind: 'attach' });
+        break;
+      case 'entry':
+        if (last && last.generation !== body.cursor.generation) throw Error();
+        if (last && body.cursor.entryId <= last.entryId) return;
+        if (!this.#snapshot.online) {
+          this.#replay.push(body);
+          return;
+        }
+        this.#cursor = body.cursor;
+        this.#update({ entries: [...entries, body] });
+        break;
+      case 'state':
+        if (last && (last.generation !== body.head.generation || body.head.entryId < last.entryId)) throw Error();
+        if (!sending) clearTimeout(this.#timer);
+        this.#attempt = 0;
+        this.#cursor = body.head;
+        const history = this.#replay.length ? entries.concat(this.#replay) : entries;
+        this.#replay = [];
+        this.#update({ online: true, state: body, entries: history });
+        break;
+      case 'accepted':
+      case 'rejected':
+        if (!sending || sending.key !== body.key) throw Error();
+        clearTimeout(this.#timer);
+        this.#update({ sending: undefined, accepted: body.kind === 'accepted' ? sending : undefined, error: body.kind === 'rejected' ? 'Command rejected · ' + body.reason : undefined });
+        break;
+      default: throw Error();
+    }
+  }
+
+  #submit(command: Mutation) {
+    const { state, sending, online } = this.#snapshot;
+    if (!online || sending || state?.head.generation !== command.generation) return;
+    this.#timer = setTimeout(() => this.#lost('Missing command receipt.'), timeout);
+    this.#update({ sending: command, uncertain: undefined, error: undefined });
+    this.#send(command);
+  }
+  command(action: Action, turnId: string = crypto.randomUUID()) {
+    const { state, uncertain } = this.#snapshot;
+    if (!state || state.closed || uncertain) return;
+    this.#submit({ kind: 'command', turnId, key: crypto.randomUUID(), generation: state.head.generation, action });
+  }
+  manage(change: Extract<Body, { kind: 'manage' }>['change']) {
+    const { state, uncertain } = this.#snapshot;
+    if (!state || state.closed || uncertain) return;
+    this.#submit({ kind: 'manage', change, key: crypto.randomUUID(), generation: state.head.generation });
+  }
+  retry() { if (this.#snapshot.uncertain) this.#submit(this.#snapshot.uncertain); }
+  dismiss() { this.#update({ uncertain: undefined, error: undefined }); }
+}

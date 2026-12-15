@@ -12,6 +12,7 @@ const { values } = parseArgs({
   options: {
     browser: { type: 'string', default: 'chromium' },
     device: { type: 'string', default: 'all' },
+    flow: { type: 'string' },
     dist: { type: 'string', default: 'dist' },
     out: { type: 'string' },
     'video-dir': { type: 'string' },
@@ -23,7 +24,7 @@ const devices = {
   tablet: { width: 820, height: 1180, idiom: 'pad' },
   phone: { width: 390, height: 844, idiom: 'phone' },
 };
-const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--dist dir] [--out screenshots-dir] [--video-dir synthetic-frames]';
+const usage = 'bun run ui:check [--browser chromium|webkit] [--device all|mac|tablet|phone] [--flow name] [--dist dir] [--out screenshots-dir] [--video-dir synthetic-frames]';
 if (values.help) {
   console.log(usage);
   console.log('Run bun run build first. Requires the chosen Playwright browser to be installed separately.');
@@ -51,6 +52,27 @@ function controls(page: Page, id: string, idiom: string, mod: string) {
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
 const flows: Record<string, Flow> = {
+  native: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('Fix the reconnect test').click();
+      await button('Allow').waitFor();
+      await capture('approval');
+      await button('Change home Session').click();
+      await role('textbox', 'Session ID').fill('b');
+      await button('Set home').click();
+      await page.getByText('Home · b').waitFor();
+      await page.getByText('Edit src/host/reconnect.test.ts on a').last().waitFor();
+      await capture('moved');
+      await button('Allow').click();
+      await page.getByText('Allowed', { exact: true }).waitFor();
+      await button('Close Thread').click();
+      await button('Close permanently').click();
+      await page.getByText('Closed', { exact: true }).waitFor();
+      await capture('closed');
+    },
+  },
   inbox: {
     mock: 'inbox',
     async run({ page, phone, role, button, mod, capture }) {
@@ -749,7 +771,9 @@ try {
   }
   for (const [name, { width, height, idiom }] of Object.entries(devices)) {
     if (device !== 'all' && device !== name) continue;
+    if (values.flow) assert(Object.hasOwn(flows, values.flow), 'Unknown flow ' + values.flow);
     for (const [flow, { mock, run }] of Object.entries(flows)) {
+      if (values.flow && values.flow !== flow) continue;
       const id = [browser, name, flow].join('-');
       const page = await engine.newPage({
         viewport: { width, height }, isMobile: !!idiom, hasTouch: !!idiom, reducedMotion: 'reduce',

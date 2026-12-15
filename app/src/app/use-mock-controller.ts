@@ -1,3 +1,4 @@
+import { nativeFixture } from '@/host/testing/native-fixture';
 import { useEffect, useMemo, useReducer, useRef } from 'react';
 import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsTranscript, createMarkdownShowcaseTranscript, createReviewTranscript } from '@/chat/acp-showcase';
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
@@ -44,7 +45,7 @@ import { ThreadReadState } from './thread-read-state';
  * and floating, and a Block of a type the app doesn't have; `screens`, a Session of windows'
  * Blocks (WVE-236), one in each way one can't be shown, on a Host that shows its windows.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps', 'native'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -868,6 +869,7 @@ const localId = (prefix: string) => `${prefix}-${++nextId}`;
 /** A controller over fixtures: turns end on their own after a moment, as a fake agent's would. */
 export function useMockController(scenario: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
   const { turnMs = 1500, bannerMs = 2500 } = options;
+  const native = useMemo(() => scenario === 'native' ? nativeFixture() : undefined, [scenario]);
   const placements = useRef<DurableThread[]>([]);
   const launched = useRef<ScreenWindow[]>([]);
   const state = useRef<MockState>(undefined as unknown as MockState);
@@ -1707,5 +1709,5 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
   const botList = withBotStates(model);
   // Every Session's layout, as a Host's list has it (WVE-231).
   const known = model.known?.map((listed) => ({ ...listed, layout: layoutOf(state.current, sessionKey(listed.hostId, listed.directory)) }));
-  return { model: { ...model, ...(scenario === 'session' ? { canPlaceDurable: true } : {}), ...(known ? { known } : {}), thread, open, ...(session ? { session } : {}), ...(botList ? { bots: botList } : {}) }, actions };
+  return { model: { ...model, native, ...(scenario === 'session' ? { canPlaceDurable: true } : {}), ...(known ? { known } : {}), thread, open, ...(session ? { session } : {}), ...(botList ? { bots: botList } : {}) }, actions };
 }

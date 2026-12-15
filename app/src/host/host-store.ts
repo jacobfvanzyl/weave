@@ -1,3 +1,4 @@
+import { NativeThreads, nativeDirectory } from './native-threads';
 import {
   type AcpTranscript,
   type AcpTranscriptEvent,
@@ -127,6 +128,7 @@ export type HostStoreOptions = {
 
 /** The Dispatcher this device is paired with (ADR 0030), and the connection to its API. */
 type DispatcherEntry = {
+  native?: NativeThreads;
   inbox: Inbox;
   record: DispatcherRecord;
   key: DeviceKey;
@@ -1267,6 +1269,33 @@ export class HostStore {
 
   async #dispatcherConnected(dispatcher: DispatcherEntry, connection: DispatcherConnection) {
     dispatcher.connection = connection;
+    const features = connection.hello.features ?? [];
+    const managed = features.includes('nativeDirectoryV1');
+    if (!features.includes('nativeThreadsV2')) dispatcher.native = undefined;
+    else if (dispatcher.native?.managed !== managed) {
+      const api = () => {
+        if (this.#dispatcher !== dispatcher || dispatcher.stopped) throw new Error('Pairing changed.');
+        return this.#dispatcherApi();
+      };
+      dispatcher.native = new NativeThreads(managed, (id) => async (events, signal) => {
+        const current = api();
+        let hostId = id;
+        if (id !== nativeDirectory) {
+          const owner = await current.request('threads/resolve', { threadId: id });
+          if (owner.threadId !== id || owner.runtimeVersion !== 2 || !owner.hostId) {
+            throw new Error('The owner does not support native Thread v2.');
+          }
+          hostId = owner.hostId;
+        }
+        if (current !== api() || signal?.aborted) throw new Error('Connection changed.');
+        const { record, key } = dispatcher;
+        const pairing = { url: record.url, dispatcherId: record.dispatcherId, deviceId: record.deviceId, key };
+        return this.#routes.host({ pairing, hostId, client: this.#options.client })(events, signal);
+      }, async () => {
+        const { threads } = await api().request('threads/placements', {});
+        return threads.filter(({ authority }) => authority.runtimeVersion === 2).map(({ authority }) => authority.threadId);
+      });
+    }
     dispatcher.connected = true;
     dispatcher.status = 'connected';
     dispatcher.error = undefined;
@@ -3178,6 +3207,7 @@ export class HostStore {
           }
         : {}),
       hosts,
+      ...(dispatcher?.native ? { native: dispatcher.native } : {}),
       ...(durableRoutes.length ? { durableRoutes } : {}),
       ...(dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.durablePlacement)
         ? { canPlaceDurable: true } : {}),

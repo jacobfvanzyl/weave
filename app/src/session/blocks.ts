@@ -7,6 +7,12 @@ import { HOST_PROTOCOL, type ScreenWindow, type SessionBlock, type SessionLayout
 import type { ScreenProps } from '@/screen/screens';
 import { type Target, findBlock, layoutBlocks, newId, placeBlock } from './layout';
 
+// A native Block is only a view. The Thread's home and route can change
+// without writing a layout or adding anything to the Host's ownership.
+export const NATIVE_BLOCK = 'weave.native-thread';
+export const nativeBlock = (threadId: string, id = newId()): SessionBlock =>
+  ({ id, type: NATIVE_BLOCK, props: { threadId } });
+export const nativeOf = (block: SessionBlock) => prop(block, NATIVE_BLOCK, 'threadId');
 export const THREAD_BLOCK = 'weave.thread';
 // An older app renders an unknown Block as text. It must never interpret a
 // remote id as a thread owned by this Session, even if the two ids coincide.

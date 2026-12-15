@@ -40,9 +40,20 @@ or a compute Host. With a native directory, `weave thread create` returns a new
 ID. See [native Thread controls](protocol/api/README.md) for home Sessions,
 delegation, approvals, retries and replay.
 
+In the paired app, open **Threads** in the sidebar. With a native directory,
+choose **New** to start without a Session. From a Session, choose **Open a
+Thread…** in New Block to view that same conversation. Removing the Block
+or ending the viewing Session leaves the Thread running. **Close Thread**
+stops it everywhere and keeps history readable.
+
+The home button sets, moves or detaches the Session for future work. Check
+the target on each approval, especially after a move. The current test
+Worker accepts synthetic Session IDs `a`, `b` and `files`. An ordinary Host
+Session can display a Thread but cannot yet supply its working tree.
+
 ### Legacy Host commands
 
-The app, Bots and headless Host commands still use ACP during WVE-310.
+Host agent Blocks, Bots and headless Host commands still use ACP during WVE-310.
 
 ```bash
 weave agents

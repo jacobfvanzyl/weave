@@ -2,6 +2,7 @@
 // what fills the Block. A Block of a type that isn't here shows its type and props as text, the
 // floor every device has (ADR 0018).
 import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { NativeThread } from '@/components/native-thread';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowDown01Icon, BubbleChatIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons';
 import { type AppController, type OpenSession, type TerminalSummary, type ThreadSummary, durableRoute, threadController, threadKey } from '@/app/app-controller';
@@ -18,7 +19,7 @@ import { Spinner } from '@/components/ui/spinner';
 import type { BlockAction } from '@/components/session/tab-blocks';
 import type { SessionBlock } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { APP_BLOCK, REMOTE_THREAD_BLOCK, SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadReference } from '@/session/blocks';
+import { APP_BLOCK, NATIVE_BLOCK, nativeOf, REMOTE_THREAD_BLOCK, SCREEN_BLOCK, TERMINAL_BLOCK, THREAD_BLOCK, terminalOf, threadReference } from '@/session/blocks';
 import { FONT_SIZE, loadFontSize, onFontSize, setFontSize, type SurfaceState, type TerminalNotice, terminalName, terminalState } from '@/terminal/terminals';
 import { useWebTerminal } from '@/terminal/web/use-web-terminal';
 import { useTerminalFind } from '@/terminal/web/terminal-find';
@@ -365,7 +366,13 @@ const unknown: BlockType = {
   },
 };
 
-const types = new Map<string, BlockType>([[THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
+const native: BlockType = {
+  icon: BubbleChatIcon,
+  title: (block) => 'Thread ' + (nativeOf(block)?.slice(-7) ?? ''),
+  Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} model={context.controller.model} block />,
+};
+
+const types = new Map<string, BlockType>([[NATIVE_BLOCK, native], [THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
 
 /** Adds a Block type, or replaces one: its reverse-DNS name, and how it's drawn. */
 export const registerBlockType = (type: string, definition: BlockType) => { types.set(type, definition); };

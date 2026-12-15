@@ -8,6 +8,7 @@
 // Thread Block locked to the top left of the one tab, showing the Bot's current thread. Terminals
 // and other Blocks go beside it, never before it, and no second thread is offered.
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react';
+import { NativePicker } from '@/components/native-threads';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, Cancel01Icon, Tick02Icon, UnfoldMoreIcon } from '@hugeicons/core-free-icons';
 import { type AppController, type BotSummary, type CreatedThread, type LayoutChange, type OpenSession, revealedBlock, revealedTerminal, threadKey } from '@/app/app-controller';
@@ -44,7 +45,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ScreenWindow, SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { APP_BLOCK, REMOTE_THREAD_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, remoteBlockOfThread, remoteThreadBlock, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf, threadReference } from '@/session/blocks';
+import { APP_BLOCK, nativeBlock, nativeOf, REMOTE_THREAD_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, remoteBlockOfThread, remoteThreadBlock, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf, threadReference } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -404,6 +405,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
     hostId === session.hostId && directory === session.directory)?.git?.branch ?? sessionName;
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
+  const [nativeTarget, setNativeTarget] = useState<Target>();
   const [durableTarget, setDurableTarget] = useState<Target>();
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
   // Only build this list while the menu is open. A remote view is never a Session member.
@@ -708,9 +710,10 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const pinned = Boolean(focused && isLocked(focused));
   // With the agent this device used last, without asking: New Block asks which (WVE-229).
   useCommand('thread.new', () => {
+    if (model.native) { setNativeTarget(here()); return; }
     const agent = lastUsedFirst(model.agents[session.hostId] ?? [], loadLastChoices().agentId)[0];
     if (agent) void startThreadWith(agent.id);
-  }, !bot && (model.agents[session.hostId]?.length ?? 0) > 0);
+  }, !bot && (Boolean(model.native) || (model.agents[session.hostId]?.length ?? 0) > 0));
   useCommand('screen.desktop', () => {
     // The command opens the Session's existing desktop if possible. New Block still
     // places an additional view where the person asked for one.
@@ -961,7 +964,19 @@ export function SessionView({ controller, session, members, leading, phone = fal
           setPending({ block: block.id });
           setDurableTarget(undefined);
         }} />}
+      {nativeTarget && model.native && <NativePicker client={model.native}
+        visible={new Set(layoutBlocks(layout).flatMap((block) => nativeOf(block) ?? []))}
+        onClose={() => setNativeTarget(undefined)} onPick={(id) => {
+          const block = nativeBlock(id);
+          update((current) => layoutBlocks(current).some((b) => nativeOf(b) === id) ? current : place(current, block, nativeTarget));
+          setPending({ block: block.id });
+          setNativeTarget(undefined);
+        }} />}
       <NewBlockMenu
+        onNative={!bot && model.native ? () => {
+          setNativeTarget(adding?.target ?? here());
+          setAdding(undefined);
+        } : undefined}
         onDurable={!bot && model.canPlaceDurable && actions.listPlacements && actions.createDurable ? () => {
           setDurableTarget(adding?.target ?? here());
           setAdding(undefined);

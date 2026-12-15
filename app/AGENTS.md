@@ -72,9 +72,15 @@ check also captures connection health on all three layouts.
   Block out ends it, never one that merely shows an empty layout, as while a Session is being
   started; not a Bot's, and not on a Host without `sessions_end`. A change still to save when its
   Session ended elsewhere is dropped, not saved as a new Session (`host/sessions.ts`).
-- A Session holds what was given a Block in it, and what its threads started (ADR 0031, WVE-203):
+- For native Threads (WVE-310), `model.native` exposes the paired Dispatcher's
+  inventory and independent views. The app uses the v2 contract and generated
+  schema in `../protocol/thread/`. Only the directory can create Threads. A
+  `weave.native-thread` Block stores only its Thread ID. Never include it in
+  `sessions/add` or close the Thread on unmount. Manage the optional home
+  separately and show the original tool proposal when the person approves.
+- For local Host Blocks a Session holds what was given a Block in it, and what its threads started (ADR 0031, WVE-203):
   its Host keeps that (`sessions/add`, `OpenSession.own`), and the app has it count whatever a
-  Block shows (`session-view.tsx`). A thread started from the TUI or a schedule is in no Session,
+  local Block shows (`session-view.tsx`). A thread started from a schedule is in no Session,
   whatever its directory. The app offers it in New Block, under From this directory, after the
   Session's own. Thread alerts, counts and `weave://thread` links go by `ownThreads` and
   `threadSessions` (`src/session/sessions.ts`), which count a Bot's current thread as the
@@ -264,6 +270,14 @@ controller, whose `list` scenario has a Bot for each way a row shows.
 The transcript's tests read journals recorded from a dev Host (`src/chat/fixtures/journals/`).
 Record them again with `scripts/record-journals.ts` after the Host or fake agent changes what it
 journals, and review the snapshot's diff.
+
+Use `?mock=native` to exercise an approval during a home move. After building,
+run `bun run ui:check --flow native` and repeat with `--browser webkit`.
+With the workspace debug binaries built, Node available and dependencies
+installed in `durable/`, `bun run test src/host/native.host.test.ts` pairs an
+isolated device and Dispatcher with local workerd. It tests two viewing
+Sessions and sends the synthetic home's end separately to the owner. It
+uses a deterministic model and makes no cloud requests.
 
 `?mock=` picks a fixture scenario (`list`, `thread`, `running`, `unreachable`, a Host the
 Dispatcher can't reach, `offline`, the Dispatcher itself out of reach, `banner`, `empty`, a

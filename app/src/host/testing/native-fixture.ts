@@ -1,0 +1,62 @@
+// Synthetic public frames for the offline UI check. No Dispatcher or model.
+import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
+import { NativeThreads, type State } from '../native-threads';
+
+const title = 'Fix the reconnect test';
+const first = 'wt-d_01234567890123456789';
+const initial = (): State => ({
+  kind: 'state', closed: false, home: null, active: null, pending: null,
+  queued: [], partial: '', head: { generation: 'fixture', entryId: 0 },
+});
+
+export function nativeFixture() {
+  const items: Item[] = [
+    { kind: 'input', turnId: 'test', text: title },
+    { kind: 'assistant', text: 'The test starts a second connection before the first one closes. I’ll wait for the **close event** before checking the replay cursor.' },
+    { kind: 'toolProposed', tool: 'weave_edit', turnId: 'test', approvalId: 'permit', callId: 'edit',
+      summary: 'Edit src/host/reconnect.test.ts on a' },
+  ];
+  const pending: State = { ...initial(), active: 'test', pending: 'permit', home: 'a' };
+  const threads = new Map([[first, { items, state: pending }]]);
+  const keys = new Map<string, string>();
+  const client = new NativeThreads(true, (id) => async (events) => ({
+    close() {},
+    send(text) {
+      const thread = threads.get(id);
+      if (!thread) {
+        const request: DirectoryRequest = JSON.parse(text);
+        if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
+        const threadId = keys.get(request.key) ?? 'wt-' + crypto.randomUUID().slice(0, 22);
+        keys.set(request.key, threadId);
+        if (!threads.has(threadId)) threads.set(threadId, { items: [], state: initial() });
+        return events.message(JSON.stringify({ kind: 'created', key: request.key, threadId }));
+      }
+      const { items, state } = thread;
+      const { body }: Frame = JSON.parse(text);
+      const emit = (body: Body) => events.message(JSON.stringify({ protocol: 'weave.thread.v2', threadId: id, body }));
+      const start = body.kind === 'attach' ? body.after?.entryId ?? 0 : items.length;
+      if (body.kind === 'manage') {
+        const { change } = body;
+        if (change.kind === 'close') { state.closed = true; state.active = state.pending = null; }
+        else state.home = change.kind === 'detachHome' ? null : change.sessionId;
+      }
+      if (body.kind === 'command') {
+        const { turnId, action } = body;
+        if (action.kind === 'answer') {
+          items.push({ ...action, turnId });
+          state.pending = state.active = null;
+        } else if (action.kind === 'submit') {
+          for (const part of action.prompt) if (part.kind === 'text') items.push({ kind: 'input', turnId, text: part.text });
+        }
+      }
+      if (body.kind === 'manage' || body.kind === 'command') emit({ kind: 'accepted', key: body.key });
+      for (let i = start; i < items.length; i++) {
+        state.head.entryId = i + 1;
+        emit({ kind: 'entry', item: items[i], cursor: state.head });
+      }
+      emit(state);
+    },
+  }), async () => []);
+  client.remember(first, title);
+  return client;
+}

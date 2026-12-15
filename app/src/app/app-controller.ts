@@ -522,6 +522,7 @@ export type AppModel = {
   starting?: boolean;
   /** None until this device pairs with the Dispatcher, which the app asks for first. */
   dispatcher?: DispatcherSummary;
+  native?: import('@/host/native-threads').NativeThreads;
   /** Last known outstanding questions, scoped to this pairing. */
   canRegisterPush?: boolean;
   inbox?: import('@/host/inbox').InboxSnapshot;

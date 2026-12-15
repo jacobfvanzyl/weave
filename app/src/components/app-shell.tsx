@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { NativeThread } from './native-thread';
+import { NativePicker } from './native-threads';
+import { selectedNative, selection } from '@/host/native-threads';
+import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, SidebarLeftIcon } from '@hugeicons/core-free-icons';
 import type { AppController, BotSummary, CreatedThread, OpenSession, SessionSummary, StartedTerminal, ThreadSummary } from '@/app/app-controller';
@@ -165,6 +168,8 @@ type ShellProps = {
 function PhoneShell({ controller, sidebarView, sessions, session, selected, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const back = () => onOpenSession(undefined);
   const leading = <BackButton count={waiting} onBack={back} />;
+  const native = selectedNative(selected);
+  if (native) return <NativeThread id={native} model={controller.model} leading={leading} />;
   if (!selected) {
     return <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
       onOpenHosts={onOpenHosts} onNewSession={onNewSession} onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} />;
@@ -184,6 +189,7 @@ function PhoneShell({ controller, sidebarView, sessions, session, selected, onOp
 }
 
 function SplitShell({ controller, sidebarView, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
+  const native = selectedNative(selected);
   const { setOpenMobile, toggleSidebar } = useSidebar();
   useCommand('sidebar.toggle', toggleSidebar);
   // The toggle is in the list's rail while the list shows, and in the Session's while it doesn't.
@@ -204,7 +210,9 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
       </Sidebar>
       <SidebarInset className='min-h-0 min-w-0 overflow-hidden'>
-        {bot
+        {native
+          ? <NativeThread id={native} model={controller.model} leading={leading} />
+          : bot
           ? <BotView controller={controller} bot={bot} session={botSession} leading={leading} reveal={reveal} onRevealed={onRevealed}
               onOpenBot={onOpenBotPage} onOpenThread={onOpenThread} onCreated={onCreated} />
           : session
@@ -252,6 +260,9 @@ export function AppShell(props: AppShellProps) {
   </>;
 }
 
+const noThreads = () => () => {};
+const noInventory = () => undefined;
+
 function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRequest, onSearchHandled, restore }: AppShellProps & { restore: boolean }) {
   const phone = usePhoneLayout();
   const { model, actions } = controller;
@@ -288,7 +299,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   const botId = selectedBot(selected);
   const bot = botId ? model.bots?.find(({ id }) => id === botId) : undefined;
   const botSessionAt = bot ? botSessionKey(bot, model.threads) : undefined;
-  const showing = botId ? botSessionAt : selected;
+  const showing = selectedNative(selected) ? undefined : botId ? botSessionAt : selected;
 
   useEffect(() => saveLastSession(selected), [selected]);
   // Session switches within one pairing retain selected files in memory.
@@ -428,14 +439,16 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
 
   // On the Mac the menu bar has the keys; elsewhere a hardware keyboard's reach the page.
   useCommandKeys(platform().keys === 'page' && (!unpaired || (!!platform().notes && !pairingOffer)));
+  const independent = useSyncExternalStore(model.native?.subscribe ?? noThreads, model.native?.ids ?? noInventory);
   const ordered = useMemo(() => {
     const view = sessionListView(sessions, model.hosts, model.projects);
     return [
+      ...(independent ?? []).map(selection),
       ...(model.bots ?? []).map(({ id }) => botSelection(id)),
       ...view.projects.flatMap(({ sessions: under }) => under.map(({ session }) => session.key)),
       ...view.hosts.flatMap(({ sessions: under }) => under.map(({ key }) => key)),
     ];
-  }, [sessions, model.hosts, model.projects, model.bots]);
+  }, [sessions, model.hosts, model.projects, model.bots, independent]);
   const step = (by: number) => {
     if (ordered.length === 0) return;
     const at = selected ? ordered.indexOf(selected) : -1;
@@ -460,7 +473,9 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     && model.known?.some((known) => known.hostId === current.hostId && known.directory === current.directory));
   useCommand('session.end', () => setEnding(current), !unpaired && endable);
   // With a Session on screen, a new thread starts in it: the Session's own command.
-  useCommand('thread.new', () => setNewSession({}), !unpaired && canStart && model.session?.key !== showing);
+  const [pickNative, showPicker] = useState(false);
+  useCommand('thread.new', () => model.native ? showPicker(true) : setNewSession({}),
+    !unpaired && (model.native ? !showing : canStart && model.session?.key !== showing));
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
     block: (key, id) => { select(key); setReveal(blockReveal(id)); },
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
@@ -516,6 +531,8 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     <InboxContext.Provider value={inbox.context}>
     <WorkspaceContext.Provider value={workspace}>
     <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
+      {pickNative && model.native && <NativePicker client={model.native} onClose={() => showPicker(false)}
+        onPick={(id) => { showPicker(false); select(selection(id)); }} />}
       {phone ? <PhoneShell {...shell} /> : <SplitShell {...shell} />}
       {inbox.dialog}
       <WaitingBanner controller={controller} onOpen={openThread} />

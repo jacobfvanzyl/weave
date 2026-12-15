@@ -1,3 +1,5 @@
+import { NativeList } from './native-threads';
+import { selection } from '@/host/native-threads';
 import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -465,9 +467,10 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
         {model.error && !selected && (
           <p role='alert' className='px-3 py-2 text-xs text-destructive'>{model.error}</p>
         )}
-        {dispatcher && !away && model.hosts.length === 0 && (phone
+        {dispatcher && !away && !model.native && model.hosts.length === 0 && (phone
           ? <div className='min-w-0 px-2'><FirstHost /></div>
           : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
+        {model.native && <NativeList client={model.native} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
         {home ? <Home model={model} inline /> : (
           <>
             {phone && !query && pinned.length > 0 && (
@@ -531,7 +534,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
             {threadsView && listed && (
               <SidebarGroup role='group' aria-label='Threads' className='py-1.5'>
                 <div data-slot='threads-heading' className='flex h-8 items-center px-2 pt-1'>
-                  <h2 className='text-xs font-medium tracking-wide text-muted-foreground'>Threads</h2>
+                  <h2 className='text-xs font-medium tracking-wide text-muted-foreground'>{model.native ? 'Session tabs' : 'Threads'}</h2>
                 </div>
                 <SidebarMenu className='gap-0.5'>
                   {tabs.map((tab) => {
@@ -549,7 +552,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
                 </SidebarMenu>
               </SidebarGroup>
             )}
-            {model.hosts.length > 0 && !listed && (
+            {model.hosts.length > 0 && !listed && !(threadsView && model.native) && (
               <Empty className='p-6'>
                 <EmptyHeader>
                   <EmptyTitle>{threadsView ? (query ? 'No matching threads' : 'No threads') : query ? 'No matching Sessions' : 'No Sessions'}</EmptyTitle>

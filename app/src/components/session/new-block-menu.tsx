@@ -42,7 +42,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNewThread, onDurable, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNewThread, onNative, onDurable, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -58,6 +58,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
   canTerminals: boolean;
   screenIssue?: string;
   onNewThread(agentId: string): void;
+  onNative?(): void;
   onDurable?(): void;
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
@@ -80,7 +81,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
     ...elsewhere.terminals.map(terminalRow),
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
-  const fresh = ordered.length > 0 || canTerminals || onApp || onWindow || onDesktop || screenIssue;
+  const fresh = onNative || ordered.length > 0 || canTerminals || onApp || onWindow || onDesktop || screenIssue;
   const more = onDurable || reopen.length > 0 || directory.length > 0 || remote.length > 0;
 
   const item = (row: Row) => (
@@ -113,7 +114,10 @@ export function NewBlockMenu({ open, onOpenChange, anchor, agents, threads, clos
       onOpenChange(next);
     }}>
       <DropdownMenuContent finalFocus={() => !picked.current} aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
-        {ordered.length > 0 && sub('New thread', BubbleChatIcon, ordered.map((agent) => (
+        {onNative && <DropdownMenuItem onClick={onNative}>
+          <HugeiconsIcon icon={BubbleChatIcon} aria-hidden />Open a Thread…
+        </DropdownMenuItem>}
+        {ordered.length > 0 && sub(onNative ? 'New Host thread' : 'New thread', BubbleChatIcon, ordered.map((agent) => (
           <DropdownMenuItem key={agent.id} onClick={() => onNewThread(agent.id)}>{agent.name}</DropdownMenuItem>
         )))}
         {canTerminals && (
