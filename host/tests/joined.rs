@@ -351,6 +351,7 @@ async fn the_dispatcher_may_only_start_and_follow_threads() {
         "dispatcher/join",
         "dispatcher/leave",
         "files/list",
+        "files/preview",
         "host/drain",
         "host/shutdown",
         "pending/answer",

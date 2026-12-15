@@ -138,6 +138,9 @@ use weave_host_protocol::files::FileEntry;
 use weave_host_protocol::files::FileKind;
 use weave_host_protocol::files::ListFilesRequest;
 use weave_host_protocol::files::ListFilesResponse;
+use weave_host_protocol::files::PreviewFileRequest;
+use weave_host_protocol::files::PreviewFileResponse;
+use weave_host_protocol::files::PreviewRead;
 use weave_host_protocol::hello::AcpInfo;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ChallengeRequest;
@@ -1115,6 +1118,28 @@ fn threads() {
 
 #[test]
 fn files() {
+    insta::assert_json_snapshot!(
+        "preview_file_request",
+        message(&PreviewFileRequest {
+            thread_id: "wt-1".into(),
+            path: "src/main.rs".into(),
+            read: Some(PreviewRead {
+                ticket: "one-use".to_owned(),
+                allow_outside: false,
+            }),
+        })
+    );
+    insta::assert_json_snapshot!(
+        "preview_file_response",
+        round_trip(&PreviewFileResponse {
+            path: "/work/src/main.rs".into(),
+            size: 2,
+            outside: false,
+            revision: "object-revision".to_owned(),
+            ticket: None,
+            data: Some("YQo=".to_owned()),
+        })
+    );
     insta::assert_json_snapshot!(
         "list_files_request",
         message(&ListFilesRequest {

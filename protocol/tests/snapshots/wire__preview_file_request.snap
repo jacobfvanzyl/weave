@@ -1,0 +1,14 @@
+---
+source: protocol/tests/wire.rs
+expression: "message(&PreviewFileRequest\n{\n    thread_id: \"wt-1\".into(), path: \"src/main.rs\".into(), read:\n    Some(PreviewRead { ticket: \"one-use\".to_owned(), allow_outside: false, }),\n})"
+---
+{
+  "method": "files/preview",
+  "params": {
+    "threadId": "wt-1",
+    "path": "src/main.rs",
+    "read": {
+      "ticket": "one-use"
+    }
+  }
+}

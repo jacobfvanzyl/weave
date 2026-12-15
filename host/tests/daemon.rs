@@ -3599,6 +3599,162 @@ async fn a_watcher_that_unwatches_hears_no_more() {
 }
 
 #[tokio::test]
+async fn a_file_preview_is_a_read_on_the_attached_threads_host() {
+    use weave_host_protocol::files::PreviewFileRequest;
+    use weave_host_protocol::files::PreviewRead;
+
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut client = world.client(&daemon).await;
+    let id = client.create(&world).await;
+    let path = world.cwd().join("hello world.txt");
+    std::fs::write(&path, "hello\r\n").expect("file");
+    let request = PreviewFileRequest {
+        thread_id: id,
+        path: "hello world.txt".into(),
+        read: None,
+    };
+    let meta = client
+        .connection
+        .send(request.clone())
+        .await
+        .expect("inspect");
+    assert_eq!(meta.path, path.canonicalize().expect("file"));
+    assert!(!meta.outside);
+    assert!(meta.data.is_none());
+    assert_eq!(meta.size, 7);
+    let read = PreviewFileRequest {
+        read: Some(PreviewRead {
+            ticket: meta.ticket.expect("first chunk"),
+            allow_outside: false,
+        }),
+        ..request
+    };
+    let bytes = client.connection.send(read.clone()).await.expect("read");
+    assert_eq!(bytes.data.as_deref(), Some("aGVsbG8NCg=="));
+    assert_eq!(bytes.revision, meta.revision);
+    assert_eq!(bytes.ticket, None);
+    client.connection.send(read).await.expect_err("single use");
+}
+
+#[tokio::test]
+async fn file_previews_require_attachment_consent_and_the_same_unchanged_object() {
+    use weave_host_protocol::files::PREVIEW_CHUNK_BYTES;
+    use weave_host_protocol::files::PreviewFileRequest;
+    use weave_host_protocol::files::PreviewRead;
+
+    let world = World::new();
+    let daemon = world.daemon(false, Duration::from_secs(60));
+    let mut owner = world.client(&daemon).await;
+    let id = owner.create(&world).await;
+    let mut second = world.client(&daemon).await;
+    let other = tempfile::tempdir().expect("sibling");
+    let photo = other.path().join("photo");
+    let alias = world.cwd().join("preview");
+    std::fs::write(&photo, vec![1; PREVIEW_CHUNK_BYTES + 1]).expect("photo");
+    std::os::unix::fs::symlink(&photo, &alias).expect("alias");
+    let request = PreviewFileRequest {
+        thread_id: id.clone(),
+        path: "preview".into(),
+        read: None,
+    };
+    let read = |ticket, allow_outside| PreviewFileRequest {
+        read: Some(PreviewRead {
+            ticket,
+            allow_outside,
+        }),
+        ..request.clone()
+    };
+    let inspect = || async {
+        let meta = owner
+            .connection
+            .send(request.clone())
+            .await
+            .expect("inspect");
+        assert!(meta.outside);
+        assert_eq!(meta.path, photo.canonicalize().expect("photo"));
+        meta.ticket.expect("ticket")
+    };
+
+    second
+        .connection
+        .send(request.clone())
+        .await
+        .expect_err("not attached");
+    second.attach(&id).await;
+    let ticket = inspect().await;
+    second
+        .connection
+        .send(read(ticket.clone(), true))
+        .await
+        .expect_err("another connection");
+    owner
+        .connection
+        .send(read(ticket, false))
+        .await
+        .expect_err("outside");
+    let ticket = inspect().await;
+    owner
+        .connection
+        .send(DetachThreadRequest {
+            thread_id: id.clone(),
+            close: CloseWhen::Never,
+        })
+        .await
+        .expect("detach");
+    second
+        .connection
+        .send(read(ticket.clone(), true))
+        .await
+        .expect_err("not transferable");
+    let first = second
+        .connection
+        .send(request.clone())
+        .await
+        .expect("inspect");
+    let chunk = second
+        .connection
+        .send(read(first.ticket.expect("read"), true))
+        .await
+        .expect("confirmed");
+    assert!(chunk.data.is_some());
+    let next = chunk.ticket.expect("remaining byte");
+    let replacement = other.path().join("replacement");
+    std::fs::write(&replacement, vec![2; PREVIEW_CHUNK_BYTES + 1]).expect("new photo");
+    std::fs::rename(&replacement, &photo).expect("replace atomically");
+    second
+        .connection
+        .send(read(next, true))
+        .await
+        .expect_err("replaced between chunks");
+    let updated = second
+        .connection
+        .send(request.clone())
+        .await
+        .expect("reinspect");
+    assert_ne!(updated.revision, first.revision);
+    let single = read(updated.ticket.expect("new ticket"), true);
+    std::fs::remove_file(&alias).expect("remove alias");
+    second
+        .connection
+        .send(single.clone())
+        .await
+        .expect_err("removed");
+    std::os::unix::fs::symlink(&photo, &alias).expect("restore alias");
+    second
+        .connection
+        .send(single)
+        .await
+        .expect_err("failed attempts also consume access");
+    owner.attach(&id).await;
+    owner
+        .connection
+        .send(read(ticket, true))
+        .await
+        .expect_err("revoked on detach");
+}
+
+#[tokio::test]
 async fn a_client_lists_directories_on_the_hosts_computer() {
     let world = World::new();
     let daemon = world.daemon(false, Duration::from_secs(60));

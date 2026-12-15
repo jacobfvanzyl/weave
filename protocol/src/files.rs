@@ -3,8 +3,8 @@
 //! [`ListFilesRequest`] lists a directory, so a client can pick where a thread runs. Later
 //! methods join the family under the same rules: `files/search` for `@` mentions, over a
 //! thread directory's files as the TUI's picker matches them, and `files/read` for
-//! attachments, a file as the content block the TUI's `@` mentions attach. Paths are absolute
-//! on the Host's computer; each method is a `features` entry of its own; nothing writes; and a
+//! attachments, a file as the content block the TUI's `@` mentions attach. A preview can also
+//! name a path relative to its Thread. Each method is a `features` entry of its own, nothing writes, and a
 //! listing gives names and kinds, never sizes, times or contents.
 
 use std::path::PathBuf;
@@ -14,11 +14,56 @@ use agent_client_protocol::JsonRpcResponse;
 use serde::Deserialize;
 use serde::Serialize;
 
+use crate::threads::ThreadId;
+
 /// The Host offers [`ListFilesRequest`], in `features`.
 pub const LIST_FEATURE: &str = "files/list";
 
 /// The most entries [`ListFilesRequest`] gives; past it, the answer is `truncated`.
 pub const MAX_ENTRIES: usize = 2_000;
+
+pub const PREVIEW_FEATURE: &str = "files/preview";
+pub const PREVIEW_CHUNK_BYTES: usize = 256 * 1024;
+pub const MAX_PREVIEW_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Inspect a link on the attached Thread's Host. Bytes require a second request.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[request(method = "files/preview", response = PreviewFileResponse)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFileRequest {
+    pub thread_id: ThreadId,
+    pub path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<PreviewRead>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewRead {
+    pub ticket: String,
+    /// The person chose the specific outside file shown by inspection.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_outside: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonRpcResponse)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewFileResponse {
+    /// The absolute, resolved name on this Host.
+    pub path: PathBuf,
+    pub size: u64,
+    pub outside: bool,
+    pub revision: String,
+    /// Single use on this connection. Absent at EOF or when over the limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<String>,
+    /// One chunk, in standard base64. Never included on inspection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<String>,
+}
 
 /// `files/list`: what a directory on the Host's computer holds, by name and kind.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]

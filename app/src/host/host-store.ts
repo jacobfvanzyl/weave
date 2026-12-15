@@ -1032,6 +1032,8 @@ export class HostStore {
   /** What's done in one thread, in the one `pick` gives when it's done. */
   #threadActions(pick: () => Followed | undefined): ThreadActions {
     return {
+      previewFile: (path, read) => this.#threadRead(pick, HOST_PROTOCOL.features.previewFile,
+        (connection, threadId) => connection.request('files/preview', { threadId, path, ...(read && { read }) })),
       canChooseQueue: true,
       send: (text, attachments, intent) => this.#send(text, attachments, pick(), intent),
       removeQueued: (id) => {
@@ -1882,6 +1884,21 @@ export class HostStore {
 
   #selected(): Followed | undefined {
     return this.#selectedKey ? this.#followed.get(this.#selectedKey) : undefined;
+  }
+
+  /** Reject a delayed reply when the view left, reattached or changed authority. */
+  async #threadRead<T>(pick: () => Followed | undefined, feature: string,
+    request: (connection: HostConnection, threadId: string) => Promise<T>): Promise<T> {
+    const followed = pick();
+    if (!followed) throw new Error('This thread is no longer open.');
+    const connection = this.#connection(followed);
+    if (!connection.supports(feature)) throw new Error('Update this Host to open this view.');
+    const { threadId, tag } = followed;
+    const response = await request(connection, threadId).catch((error: unknown) => { throw new Error(describe(error)); });
+    if (pick() !== followed || tag !== followed.tag || threadId !== followed.threadId || this.#connection(followed) !== connection) {
+      throw new Error('This thread reconnected. Open the view again.');
+    }
+    return response;
   }
 
   /** The connection to a followed thread's Host, or why there isn't one. */
@@ -3032,6 +3049,7 @@ export class HostStore {
         ...(entry.error ? { error: entry.error } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.watchPending) ? { reportsRequests: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.listFiles) ? { canBrowse: true } : {}),
+        ...(entry.connection?.supports(HOST_PROTOCOL.features.previewFile) ? { canPreview: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.rename) ? { canRename: true } : {}),
         ...(entry.connection?.supports(HOST_PROTOCOL.features.threadRuntimeV1)
           && this.#dispatcher?.connection?.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.threadRuntimeV1)

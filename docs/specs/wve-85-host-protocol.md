@@ -1546,7 +1546,8 @@ in this version. Removing one loses duplicate protection for that key.
 Clients that aren't on the Host's computer can't look at its files themselves, so the Host
 answers for them, in one family of methods with shared rules:
 
-- Paths are absolute on the Host's computer.
+- Paths are absolute on the Host's computer. A Thread preview can also name a path
+  relative to that Thread's working directory.
 - Each method is a `features` entry of its own.
 - Nothing writes.
 - Names come before contents: a listing gives names and kinds, never sizes, times or contents.
@@ -1567,6 +1568,27 @@ Feature `files/list`. What a directory holds, so a client can pick where a threa
 name. Names starting with a dot are left out unless `hidden`, and names that aren't UTF-8 always
 are. At most 2,000 entries are given; `truncated` says there were more. A relative path, a
 missing one or one that isn't a directory fails with invalid params, whose `data` says which.
+
+**`files/preview`** `{threadId, path, read?: {ticket, allowOutside?}}` →
+`{path, size, outside, revision, ticket?, data?}`
+
+Feature `files/preview` (WVE-297). A client attached to the Thread asks its own Host
+after the person activates a link. A remote Block uses the Host running the Thread.
+The Dispatcher and services cannot read files. No link in agent text triggers a read
+on arrival, and an absent method leaves the original destination available for copying.
+
+1. Omit `read` to inspect a regular file. The reply gives the resolved absolute path,
+   byte length, whether it is outside the Thread's worktree (or directory without Git),
+   an opaque revision of the file object and, up to 16 MiB, a ticket. No bytes.
+2. Show the Host and resolved path. For an outside file require explicit confirmation
+   of that file before setting `allowOutside`. Repeat the original path and Thread with
+   the ticket. Each answer gives up to 256 KiB as base64 in `data` and a fresh ticket
+   only if more remains. An empty file gives the empty string. Stop asking to cancel.
+3. Each ticket works once on the issuing connection, expires after one minute and
+   can be evicted after 64 outstanding reads. Detaching revokes that Thread's tickets.
+   A changed file, replaced symlink, wrong Thread, missing file or expired ticket fails
+   with invalid params. Discard partial bytes. Retry starts with a new inspection
+   and any necessary confirmation. No access to adjacent files follows from a grant.
 
 Later methods join the family:
 

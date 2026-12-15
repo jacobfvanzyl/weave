@@ -73,7 +73,10 @@ once more, through the threads it last heard of while they did (`matched`). Take
 the registry, never while holding it. `files/list` (`files.rs`) lists a directory on the Host's computer for clients
 that aren't on it: names and kinds, off the dispatch loop, with paths worked out from their text
 so symlinks stay as named. It's the first of the `files/*` family, which `files/search` and
-`files/read` are to join. The Host is git-aware (ADR 0019, `git.rs`, through the `git` command
+`files/read` are to join. `files/preview` (`files/preview.rs`) binds short-lived, single-use
+reads to the attached Thread, connection and inspected object. No bytes on inspection,
+and each read outside the workspace needs explicit consent for that file.
+The Host is git-aware (ADR 0019, `git.rs`, through the `git` command
 with the agents' environment, `GIT_OPTIONAL_LOCKS=0` and no prompts): a thread's `GitLocation`
 (repository by primary worktree, worktree, branch, remote without credentials) is read alongside
 starting its agent, kept in its summary and `Registry::known` and the header of any journal it

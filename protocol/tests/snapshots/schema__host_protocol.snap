@@ -76,6 +76,10 @@ expression: schema()
       "params": "ListFilesRequest",
       "result": "ListFilesResponse"
     },
+    "files/preview": {
+      "params": "PreviewFileRequest",
+      "result": "PreviewFileResponse"
+    },
     "threads/list": {
       "params": "ListThreadsRequest",
       "result": "ListThreadsResponse"
@@ -738,6 +742,7 @@ expression: schema()
       "waitForPerson": "wait_for_person",
       "watch": "threads/watch",
       "listFiles": "files/list",
+      "previewFile": "files/preview",
       "rename": "thread/rename",
       "worktrees": "worktrees",
       "worktreeBases": "worktree_bases",
@@ -766,7 +771,9 @@ expression: schema()
       "sessions": "sessions"
     },
     "files": {
-      "maxEntries": 2000
+      "maxEntries": 2000,
+      "maxPreviewBytes": 16777216,
+      "previewChunkBytes": 262144
     },
     "threads": {
       "maxTitle": 200
@@ -3033,6 +3040,87 @@ expression: schema()
         }
       ],
       "description": "What an entry is, following symlinks."
+    },
+    "PreviewFileRequest": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "$ref": "#/$defs/SessionId"
+        },
+        "path": {
+          "type": "string"
+        },
+        "read": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PreviewRead"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "threadId",
+        "path"
+      ],
+      "description": "Inspect a link on the attached Thread's Host. Bytes require a second request."
+    },
+    "PreviewRead": {
+      "type": "object",
+      "properties": {
+        "ticket": {
+          "type": "string"
+        },
+        "allowOutside": {
+          "type": "boolean",
+          "description": "The person chose the specific outside file shown by inspection."
+        }
+      },
+      "required": [
+        "ticket"
+      ]
+    },
+    "PreviewFileResponse": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The absolute, resolved name on this Host."
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "outside": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "string"
+        },
+        "ticket": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Single use on this connection. Absent at EOF or when over the limit."
+        },
+        "data": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "One chunk, in standard base64. Never included on inspection."
+        }
+      },
+      "required": [
+        "path",
+        "size",
+        "outside",
+        "revision"
+      ]
     },
     "ListThreadsRequest": {
       "type": "object",

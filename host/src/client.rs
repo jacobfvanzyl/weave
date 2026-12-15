@@ -83,6 +83,9 @@ use weave_host_protocol::errors;
 use weave_host_protocol::files::LIST_FEATURE as LIST_FILES_FEATURE;
 use weave_host_protocol::files::ListFilesRequest;
 use weave_host_protocol::files::ListFilesResponse;
+use weave_host_protocol::files::PREVIEW_FEATURE;
+use weave_host_protocol::files::PreviewFileRequest;
+use weave_host_protocol::files::PreviewFileResponse;
 use weave_host_protocol::hello::AcpInfo;
 use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ChallengeRequest;
@@ -310,6 +313,7 @@ struct Connection {
     device: Mutex<Option<DeviceInfo>>,
     /// Open threads this client is attached to.
     attached: Mutex<HashSet<ThreadId>>,
+    previews: Arc<files::Previews>,
     /// Window identities offered on this connection by the serving helper.
     screen_choices: Mutex<Choices>,
 }
@@ -375,6 +379,7 @@ async fn serve_as(
         hello: Mutex::new(None),
         device: Mutex::new(None),
         attached: Mutex::new(HashSet::new()),
+        previews: Arc::default(),
         screen_choices: Mutex::new(Choices::default()),
     });
     if counted {
@@ -543,6 +548,10 @@ async fn handlers(
         )
         .on_receive_request(
             answer!(connection, list_files),
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            answer!(connection, preview_file),
             agent_client_protocol::on_receive_request!(),
         )
         .on_receive_request(
@@ -1266,6 +1275,7 @@ impl Connection {
                 CLIENT_TOOLS_FEATURE.to_owned(),
                 WATCH_FEATURE.to_owned(),
                 LIST_FILES_FEATURE.to_owned(),
+                PREVIEW_FEATURE.to_owned(),
                 RENAME_FEATURE.to_owned(),
                 SUCCESSORS_FEATURE.to_owned(),
                 LABELS_FEATURE.to_owned(),
@@ -1621,6 +1631,34 @@ impl Connection {
         tokio::task::spawn_blocking(move || files::list(&request, &home))
             .await
             .map_err(|error| Error::internal_error().data(error.to_string()))?
+    }
+
+    fn attached_thread(&self, id: &ThreadId) -> Result<ThreadHandle, Error> {
+        self.hello_info()?;
+        if !lock(&self.attached).contains(id) {
+            return Err(Error::invalid_params().data("Attach to this thread first."));
+        }
+        self.live(id)
+    }
+
+    async fn preview_file(
+        &self,
+        request: PreviewFileRequest,
+    ) -> Result<PreviewFileResponse, Error> {
+        let id = request.thread_id.clone();
+        let summary = self.attached_thread(&id)?.summary();
+        let previews = Arc::clone(&self.previews);
+        let response = tokio::task::spawn_blocking(move || {
+            let root = summary
+                .git
+                .as_ref()
+                .map_or(&summary.cwd, |git| &git.worktree);
+            previews.preview(&summary.cwd, root, request)
+        })
+        .await
+        .map_err(|error| Error::internal_error().data(error.to_string()))??;
+        self.attached_thread(&id)?;
+        Ok(response)
     }
 
     async fn list_threads(
@@ -2330,6 +2368,7 @@ impl Connection {
         if let Some(thread) = live
             && lock(&self.attached).remove(&thread.summary().thread_id)
         {
+            self.previews.detach(&thread.summary().thread_id);
             thread.traces.remove(self.id);
             let client = self.id;
             match request.close {

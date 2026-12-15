@@ -1,0 +1,11 @@
+---
+source: protocol/tests/wire.rs
+expression: "round_trip(&PreviewFileResponse\n{\n    path: \"/work/src/main.rs\".into(), size: 2, outside: false, revision:\n    \"object-revision\".to_owned(), ticket: None, data: Some(\"YQo=\".to_owned()),\n})"
+---
+{
+  "path": "/work/src/main.rs",
+  "size": 2,
+  "outside": false,
+  "revision": "object-revision",
+  "data": "YQo="
+}

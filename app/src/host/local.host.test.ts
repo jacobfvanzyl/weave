@@ -6,7 +6,8 @@
 // its socket after a restart without it. Against a real dev Dispatcher and two dev Hosts that
 // joined it (`testing/dev-dispatcher.ts`); skipped unless the debug `weave` and fake agent are
 // built.
-import { realpathSync } from 'node:fs';
+import { realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { sessionKey } from '@/app/app-controller';
 import { place, remoteThreadBlock } from '@/session/blocks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -110,6 +111,33 @@ describe.skipIf(!devHostAvailable())("this computer's own Host, over its socket"
     await show();
     await store.actions.closeThread(key, { fromView: true });
     await waitFor(() => model().threads.find((thread) => thread.key === key)?.state === 'closed', 'explicit close');
+  }, 60_000);
+
+  it('reads identical file references on the producing Host even when the other Thread has focus', async () => {
+    const name = 'a file.txt';
+    const keys: string[] = [];
+    for (const [hostId, cwd, body] of [[macId, mac.cwd, 'local'], [homelabId, homelab.cwd, 'carried']] as const) {
+      writeFileSync(join(cwd, name), body);
+      const created = await store.actions.createThread({ hostId, cwd, agentId: 'fake' });
+      if (!created) throw new Error('no thread');
+      keys.push(created.key);
+    }
+    store.actions.showThreads?.(keys, keys[1]);
+    await waitFor(() => keys.every((key) => model().open?.[key]?.attached), 'both Threads');
+    const previews = keys.map((key) => store.actions.forThread!(key).previewFile!);
+    expect(host(macId)?.canPreview).toBe(true);
+    expect(host(homelabId)?.canPreview).toBe(true);
+    const [local, carried] = await Promise.all(previews.map((inspect) => inspect(name)));
+    expect(local.data).toBeUndefined();
+    await expect(previews[1](name, { ticket: local.ticket! })).rejects.toThrow(/expired/i);
+    for (const [index, meta] of [local, carried].entries()) {
+      const bytes = await previews[index](name, { ticket: meta.ticket! });
+      expect(atob(bytes.data!)).toBe(index ? 'carried' : 'local');
+      expect(bytes.revision).toBe(meta.revision);
+    }
+    store.actions.showThreads?.([], undefined);
+    await expect(previews[0](name)).rejects.toThrow(/thread|attach/i);
+    for (const key of keys) await store.actions.closeThread(key);
   }, 60_000);
 
   it.skipIf(!devHostHasTerminals())("opens a terminal's stream where the core offers it: on this Mac's socket, or carried", async () => {

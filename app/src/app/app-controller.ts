@@ -1,5 +1,6 @@
 import type { CreateDurableThreadRequest, DurableThread, ThreadPlacements, InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
+import type { PreviewFileResponse, PreviewRead } from '@/host/protocol';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
 import type { DecoderFactory } from '@/screen/player';
@@ -42,6 +43,8 @@ export type HostSummary = {
   error?: string;
   /** Whether it lists entries (`files/list`), for choosing directories and completing paths. */
   canBrowse?: boolean;
+  /** An attached Thread can inspect a path and request its contents on this Host. */
+  canPreview?: boolean;
   /** The Host publishes individual human requests to the Dispatcher. */
   reportsRequests?: boolean;
   /** Whether it renames threads (`thread/rename`). */
@@ -582,6 +585,7 @@ export type ThreadNotice = {
 
 /** What's done in one thread: `AppActions` does them in the thread in front, `forThread` in another. */
 export type ThreadActions = {
+  previewFile?(path: string, read?: PreviewRead): Promise<PreviewFileResponse>;
   /** The person can queue a follow-up even when this agent supports steering. */
   canChooseQueue?: boolean;
   /** With no intent, steer when possible. When idle either choice starts the next turn. */

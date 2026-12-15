@@ -3218,6 +3218,49 @@ export interface FileEntry {
   kind: FileKind;
 }
 /**
+ * Inspect a link on the attached Thread's Host. Bytes require a second request.
+ *
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PreviewFileRequest".
+ */
+export interface PreviewFileRequest {
+  threadId: SessionId;
+  path: string;
+  read?: PreviewRead | null;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PreviewRead".
+ */
+export interface PreviewRead {
+  ticket: string;
+  /**
+   * The person chose the specific outside file shown by inspection.
+   */
+  allowOutside?: boolean;
+}
+/**
+ * This interface was referenced by `HostProtocolSchema`'s JSON-Schema
+ * via the `definition` "PreviewFileResponse".
+ */
+export interface PreviewFileResponse {
+  /**
+   * The absolute, resolved name on this Host.
+   */
+  path: string;
+  size: number;
+  outside: boolean;
+  revision: string;
+  /**
+   * Single use on this connection. Absent at EOF or when over the limit.
+   */
+  ticket?: string | null;
+  /**
+   * One chunk, in standard base64. Never included on inspection.
+   */
+  data?: string | null;
+}
+/**
  * `threads/list`. Without an agent: the threads the Host has a journal for, across
  * agents, most recently active first. With one: that agent's in `cwd`, the Host's own first,
  * then the agent's own listing, paged by its cursor. Blank threads are never listed.
@@ -11132,6 +11175,7 @@ export const HOST_PROTOCOL = {
     "waitForPerson": "wait_for_person",
     "watch": "threads/watch",
     "listFiles": "files/list",
+    "previewFile": "files/preview",
     "rename": "thread/rename",
     "worktrees": "worktrees",
     "worktreeBases": "worktree_bases",
@@ -11160,7 +11204,9 @@ export const HOST_PROTOCOL = {
     "sessions": "sessions"
   },
   "files": {
-    "maxEntries": 2000
+    "maxEntries": 2000,
+    "maxPreviewBytes": 16777216,
+    "previewChunkBytes": 262144
   },
   "threads": {
     "maxTitle": 200
@@ -11212,6 +11258,7 @@ export interface HostRequests {
   "dispatcher/leave": { params: LeaveDispatcherRequest; result: Empty };
   "dispatcher/carry": { params: CarryRequest; result: Empty };
   "files/list": { params: ListFilesRequest; result: ListFilesResponse };
+  "files/preview": { params: PreviewFileRequest; result: PreviewFileResponse };
   "threads/list": { params: ListThreadsRequest; result: ListThreadsResponse };
   "threads/owns": { params: OwnsThreadRequest; result: OwnsThreadResponse };
   "threads/get": { params: GetThreadRequest; result: GetThreadResponse };
