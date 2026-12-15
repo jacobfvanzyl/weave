@@ -10181,13 +10181,17 @@ export interface CredentialsStatusRequest {}
 export interface CredentialsStatus {
   state: CredentialsState;
   /**
+   * Absent without restart support. True while the next service restart can recover the key.
+   */
+  rememberedUntilReboot?: boolean | null;
+  /**
    * How many it keeps.
    */
   count: number;
 }
 /**
  * `credentials/unlock`: give the Dispatcher the passphrase its credentials are encrypted
- * under, which it keeps in memory until it stops or `credentials/lock`. With `create`, set the
+ * under. Only its derived key can survive a service restart, by local opt-in. With `create`, set the
  * passphrase, which only a Dispatcher with none takes. A wrong passphrase is
  * [`crate::errors::UNAUTHENTICATED`]. The passphrase is never stored or logged.
  *
@@ -10196,6 +10200,7 @@ export interface CredentialsStatus {
  */
 export interface UnlockCredentialsRequest {
   passphrase: string;
+  rememberUntilReboot?: boolean;
   create?: boolean;
 }
 /**

@@ -278,7 +278,10 @@ journals and traces) beside the installed one; its log is `daemon.log` there, an
 
 `weave dispatcher` manages the Dispatcher as `daemon` manages the Host
 (`src/commands/dispatcher.rs`). Once `install` has launchd or systemd run it, `start`, `stop` and
-`restart` go through the manager. Otherwise `start` runs `weave dispatcher run` in the background
+`restart` go through the manager. Only the systemd Dispatcher unit enables descriptor
+storage (WVE-298). Take inherited state before creating threads or child processes. Only
+a local `credentials unlock --remember-until-reboot` opts in. Without a service installed,
+`start` runs `weave dispatcher run` in the background
 (`background.rs`, logging to `dispatcher.log`) and waits for it to answer, and `stop` sends SIGTERM
 to whatever listens on its socket (`weave_host::socket::terminate_listener`). It keeps its work as it
 goes, so stopping drains nothing. `run --listen <loopback address> --url <url>` puts its

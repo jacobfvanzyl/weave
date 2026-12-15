@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""Run an isolated Dispatcher through real Linux user service restarts (WVE-298)."""
+import json
+import os
+from pathlib import Path
+import secrets
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+binary = Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/weave").resolve(strict=True)
+unit = f"weave-restart-{uuid.uuid4().hex}.service"
+password = secrets.token_hex(32) + "\n"
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, check=True, timeout=25, capture_output=True, text=True, **kwargs).stdout.strip()
+
+
+def control(*args):
+    return run("systemctl", "--user", *args, unit)
+
+
+def start():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        address = "127.0.0.1:" + str(sock.getsockname()[1])
+    run("systemd-run", "--user", "--quiet", "--collect", "--unit=" + unit,
+        "-p", "FileDescriptorStoreMax=1", "-p", "FileDescriptorStorePreserve=restart",
+        "-p", "NotifyAccess=main", "-p", "RestartForceExitStatus=SIGKILL", "-p", "RestartSec=250ms",
+        "-p", "RuntimeMaxSec=3min", "-p", "StartLimitBurst=8",
+        *["--setenv=" + k + "=" + v for k, v in isolated.items()],
+        binary, "dispatcher", "run", "--listen", address, "--url", "ws://" + address)
+
+
+def credentials(*args, value=""):
+    return run(binary, "credentials", *args, input=value, env={**os.environ, **isolated})
+
+
+def check(expected, retained, previous=None):
+    status = count = None
+    for _ in range(100):
+        try:
+            pid = control("show", "--value", "-p", "MainPID")
+            if pid not in ("0", previous):
+                status = json.loads(credentials("list", "--json"))
+                count = control("show", "--value", "-p", "NFileDescriptorStore")
+                if (status["state"], status.get("rememberedUntilReboot"), count) == (
+                        expected, retained, str(int(retained))):
+                    return pid
+        except subprocess.CalledProcessError:
+            pass
+        time.sleep(0.1)
+    raise AssertionError(f"Expected {expected}, retained={retained}. Last status {status!r}, fd count {count}")
+
+
+with tempfile.TemporaryDirectory(prefix="weave-restart-") as home:
+    isolated = dict(HOME=home, WEAVE_DISPATCHER_DIR=home + "/dispatcher",
+                    XDG_STATE_HOME=home, XDG_CONFIG_HOME=home)
+    start()
+    try:
+        check("unset", False)
+        credentials("unlock", value=password)
+        check("unlocked", False)
+        control("restart")
+        check("locked", False)
+        credentials("unlock", value=password)
+        credentials("unlock", "--remember-until-reboot", value=password)
+        check("unlocked", True)
+        control("restart")
+        pid = check("unlocked", True)
+        control("kill", "--kill-whom=main", "--signal=KILL")
+        check("unlocked", True, pid)
+        credentials("lock")
+        check("locked", False)
+        control("restart")
+        check("locked", False)
+        credentials("unlock", "--remember-until-reboot", value=password)
+        check("unlocked", True)
+        control("stop")
+        start()
+        check("locked", False)
+        print("PASS normal unlock, opt-in, restart, crash recovery, lock and full stop")
+    finally:
+        control("stop")

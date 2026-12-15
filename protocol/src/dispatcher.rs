@@ -1067,7 +1067,7 @@ pub struct Credential {
 pub enum CredentialsState {
     /// No passphrase has been set, so it keeps none.
     Unset,
-    /// It keeps them and has no key to read them with: each start begins so.
+    /// It keeps them and has no key to read them with.
     Locked,
     Unlocked,
 }
@@ -1076,6 +1076,13 @@ pub enum CredentialsState {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct CredentialsStatus {
     pub state: CredentialsState,
+    /// Absent without restart support. True while the next service restart can recover the key.
+    #[serde(
+        default,
+        rename = "rememberedUntilReboot",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remembered_until_reboot: Option<bool>,
     /// How many it keeps.
     pub count: u32,
 }
@@ -1087,7 +1094,7 @@ pub struct CredentialsStatus {
 pub struct CredentialsStatusRequest {}
 
 /// `credentials/unlock`: give the Dispatcher the passphrase its credentials are encrypted
-/// under, which it keeps in memory until it stops or `credentials/lock`. With `create`, set the
+/// under. Only its derived key can survive a service restart, by local opt-in. With `create`, set the
 /// passphrase, which only a Dispatcher with none takes. A wrong passphrase is
 /// [`crate::errors::UNAUTHENTICATED`]. The passphrase is never stored or logged.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonRpcRequest)]
@@ -1095,6 +1102,12 @@ pub struct CredentialsStatusRequest {}
 #[request(method = "credentials/unlock", response = CredentialsStatus)]
 pub struct UnlockCredentialsRequest {
     pub passphrase: String,
+    #[serde(
+        default,
+        rename = "rememberUntilReboot",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub remember_until_reboot: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub create: bool,
 }
@@ -1102,6 +1115,7 @@ pub struct UnlockCredentialsRequest {
 impl std::fmt::Debug for UnlockCredentialsRequest {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("UnlockCredentialsRequest")
+            .field("remember_until_reboot", &self.remember_until_reboot)
             .field("passphrase", &"…")
             .field("create", &self.create)
             .finish()

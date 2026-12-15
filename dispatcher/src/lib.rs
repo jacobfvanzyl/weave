@@ -143,6 +143,8 @@ pub struct DispatcherConfig {
     /// What making the credentials' key from a new passphrase costs (ADR 0036); tests make it
     /// cheap.
     pub credential_cost: credentials::KdfCost,
+    /// Only the systemd service takes restart state from its manager.
+    pub restart_store: Option<credentials::RestartStore>,
     /// How the Dispatcher renews sign-ins by running the vendors' programs (ADR 0036); tests
     /// swap in a fake.
     pub renewer: Arc<dyn signins::Renewer>,
@@ -167,6 +169,7 @@ impl DispatcherConfig {
             clock: Arc::new(SystemClock),
             remote: None,
             credential_cost: credentials::KdfCost::default(),
+            restart_store: None,
             renewer,
             machines: Arc::new(machines::LiveBackend),
             machine_poll: machines::DEFAULT_POLL,
@@ -251,7 +254,7 @@ pub(crate) struct Shared {
 impl Dispatcher {
     /// Open the database and key in `config.paths`, making them if there are none. Hosts that
     /// joined it connect to it once it serves.
-    pub fn open(config: DispatcherConfig) -> Result<Self, String> {
+    pub fn open(mut config: DispatcherConfig) -> Result<Self, String> {
         config
             .paths
             .prepare()
@@ -260,6 +263,7 @@ impl Dispatcher {
         let key = DeviceKey::kept(&config.paths.key(), config.secure_enclave)?;
         let id = store.identity()?;
         let remote = Remote::new("Dispatcher", config.remote.clone());
+        let credentials = credentials::Credentials::open(&store, config.restart_store.take());
         let shared = Arc::new(Shared {
             config,
             store,
@@ -278,7 +282,7 @@ impl Dispatcher {
             bot_watchers: bots::Watchers::default(),
             inbox_watchers: inbox::Watchers::default(),
             webhook_slots: tokio::sync::Semaphore::new(16),
-            credentials: credentials::Credentials::default(),
+            credentials,
             credentials_changed: Notify::new(),
             renewing: tokio::sync::Mutex::new(()),
             renew_backoffs: renewer::Backoffs::default(),
@@ -384,7 +388,9 @@ impl Dispatcher {
         passphrase: String,
         create: bool,
     ) -> Result<CredentialsStatus, Error> {
-        self.shared.unlock_credentials(passphrase, create).await
+        self.shared
+            .unlock_credentials(passphrase, create, false)
+            .await
     }
 
     /// Forget the key to the credentials.
@@ -645,7 +651,9 @@ impl Shared {
         self: &Arc<Self>,
         passphrase: String,
         create: bool,
+        remember: bool,
     ) -> Result<CredentialsStatus, Error> {
+        let generation = self.credentials.generation();
         let shared = Arc::clone(self);
         let passphrase = zeroize::Zeroizing::new(passphrase);
         tokio::task::spawn_blocking(move || {
@@ -654,6 +662,8 @@ impl Shared {
                 &passphrase,
                 create,
                 shared.config.credential_cost,
+                remember,
+                generation,
             )
         })
         .await
@@ -669,11 +679,11 @@ impl Shared {
     }
 
     pub(crate) fn lock_credentials(&self) -> Result<CredentialsStatus, Error> {
-        let status = self.credentials.lock(&self.store)?;
+        let status = self.credentials.lock(&self.store);
         self.push.clear();
         self.edge.changed.notify_one();
         self.credentials_changed.notify_one();
-        Ok(status)
+        status
     }
 
     /// Keep a credential, and give the Hosts what they hold again.

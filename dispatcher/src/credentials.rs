@@ -6,9 +6,12 @@
 //! sealed under a key Argon2id makes from the person's passphrase, so the passphrase could be
 //! changed without sealing every value again. The passphrase and the data key are never
 //! written down: the Dispatcher holds the data key in memory from `credentials/unlock` until it
-//! stops or `credentials/lock`, and a stolen database gives up names, kinds, expiry times and
+//! stops or `credentials/lock`. See `restart` for the systemd opt-in. A stolen database gives up names, kinds, expiry times and
 //! renewal errors and nothing else. Names and kinds are plain, so listing and removing work
 //! while locked.
+
+mod restart;
+pub use restart::RestartStore;
 
 use std::sync::Mutex;
 
@@ -78,9 +81,19 @@ impl Default for KdfCost {
 }
 
 /// The data key, while the Dispatcher is unlocked.
-#[derive(Default)]
 pub(crate) struct Credentials {
-    key: Mutex<Option<Key>>,
+    access: Mutex<Access>,
+}
+
+struct Access {
+    key: Option<Key>,
+    restart: Option<RestartStore>,
+    generation: u64,
+}
+
+fn unseal_key(wrapping: &Key, sealed: &SealedKey) -> Option<Key> {
+    let bytes = opened(wrapping, &sealed.nonce, &sealed.sealed, KEY_BINDING)?;
+    Some(Zeroizing::new(bytes.as_slice().try_into().ok()?))
 }
 
 /// A sign-in opened for renewal: holds a clone of the data key so a rotated refresh token can
@@ -197,12 +210,49 @@ impl Credentials {
             .ok_or_else(|| internal("could not open private credentials".to_owned()))
     }
 
+    /// Authenticate the inherited wrapping key against this database before any worker starts.
+    pub(crate) fn open(store: &Store, mut restart: Option<RestartStore>) -> Self {
+        let key = restart.as_mut().and_then(|cache| {
+            if !cache.present() {
+                return None;
+            }
+            let key = cache
+                .read()
+                .and_then(|wrapping| unseal_key(&wrapping, &store.sealed_key().ok()??));
+            if key.is_none() {
+                tracing::warn!("invalid restart key, starting with credentials locked");
+                if let Err(error) = cache.clear() {
+                    tracing::warn!(%error, "could not remove the stale restart descriptor");
+                }
+            }
+            key
+        });
+        Self {
+            access: Mutex::new(Access {
+                key,
+                restart,
+                generation: 0,
+            }),
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        lock(&self.access).generation
+    }
+
     pub(crate) fn is_unlocked(&self) -> bool {
-        lock(&self.key).is_some()
+        lock(&self.access).key.is_some()
     }
 
     pub(crate) fn status(&self, store: &Store) -> Result<CredentialsStatus, Error> {
-        let state = if lock(&self.key).is_some() {
+        let (unlocked, remembered_until_reboot) = {
+            let access = lock(&self.access);
+            (
+                access.key.is_some(),
+                access.restart.as_ref().map(RestartStore::present),
+            )
+        };
+        let state = if unlocked {
             CredentialsState::Unlocked
         } else if store.sealed_key().map_err(internal)?.is_some() {
             CredentialsState::Locked
@@ -210,7 +260,11 @@ impl Credentials {
             CredentialsState::Unset
         };
         let count = store.credential_count().map_err(internal)?;
-        Ok(CredentialsStatus { state, count })
+        Ok(CredentialsStatus {
+            state,
+            count,
+            remembered_until_reboot,
+        })
     }
 
     /// Take the passphrase and hold the data key it opens. With `create`, make the data key and
@@ -221,9 +275,14 @@ impl Credentials {
         passphrase: &str,
         create: bool,
         cost: KdfCost,
+        remember: bool,
+        generation: u64,
     ) -> Result<CredentialsStatus, Error> {
+        if remember && lock(&self.access).restart.is_none() {
+            return Err(invalid("this Dispatcher cannot keep keys across restarts"));
+        }
         let sealed = store.sealed_key().map_err(internal)?;
-        let key = match (sealed, create) {
+        let (key, wrapping) = match (sealed, create) {
             (Some(_), true) => {
                 return Err(invalid(
                     "the credentials have a passphrase already: unlock with it",
@@ -259,34 +318,47 @@ impl Credentials {
                         "the credentials have a passphrase already: unlock with it",
                     ));
                 }
-                key
+                (key, wrapping)
             }
             (Some(sealed), false) => {
                 let wrapping = derived(passphrase, &sealed.salt, sealed.cost)?;
-                let opened = opened(&wrapping, &sealed.nonce, &sealed.sealed, KEY_BINDING)
+                let key = unseal_key(&wrapping, &sealed)
                     .ok_or_else(|| errors::unauthenticated("that isn't the passphrase"))?;
-                let mut key = Zeroizing::new([0u8; KEY_LENGTH]);
-                if opened.len() != KEY_LENGTH {
-                    return Err(internal(
-                        "the credentials' key is the wrong size".to_owned(),
-                    ));
-                }
-                key.copy_from_slice(&opened);
-                key
+                (key, wrapping)
             }
         };
-        *lock(&self.key) = Some(key);
+        {
+            let mut access = lock(&self.access);
+            if access.generation != generation {
+                return Err(locked());
+            }
+            if remember && let Some(cache) = &mut access.restart {
+                cache
+                    .save(&wrapping)
+                    .map_err(|e| internal(format!("keeping the key for restarts: {e}")))?;
+            }
+            access.key = Some(key);
+        }
         self.status(store)
     }
 
     /// Forget the data key.
     pub(crate) fn lock(&self, store: &Store) -> Result<CredentialsStatus, Error> {
-        *lock(&self.key) = None;
+        {
+            let mut access = lock(&self.access);
+            access.generation = access.generation.wrapping_add(1);
+            access.key = None;
+            if let Some(cache) = &mut access.restart {
+                cache
+                    .clear()
+                    .map_err(|e| internal(format!("clearing the restart key: {e}")))?;
+            }
+        }
         self.status(store)
     }
 
     fn key(&self) -> Result<Key, Error> {
-        lock(&self.key).clone().ok_or_else(locked)
+        lock(&self.access).key.clone().ok_or_else(locked)
     }
 
     /// Keep `value` under `name`, in place of what was there.
@@ -395,7 +467,7 @@ impl Credentials {
 
     /// Backfill `expires_at` on any sign-in stored before migration 15 while unlocked.
     pub(crate) fn backfill_expiries(&self, store: &Store) {
-        let Some(key) = lock(&self.key).clone() else {
+        let Some(key) = lock(&self.access).key.clone() else {
             return;
         };
         let Ok(credentials) = store.credentials() else {
@@ -437,7 +509,7 @@ impl Credentials {
         host_id: &str,
         now: Timestamp,
     ) -> Result<Option<Vec<HeldCredential>>, Error> {
-        let Some(key) = lock(&self.key).clone() else {
+        let Some(key) = lock(&self.access).key.clone() else {
             return Ok(None);
         };
         let mut copies = Vec::new();

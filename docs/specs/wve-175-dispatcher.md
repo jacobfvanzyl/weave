@@ -552,8 +552,17 @@ Dispatcher keeps them, and says so with the `credentials` feature.
   Argon2id makes from the person's passphrase (64 MiB, three passes), with the cost kept beside
   it. Names, kinds and times are plain.
 - **The passphrase is never written down.** The Dispatcher holds the data key in memory from
-  `credentials/unlock` until it stops or `credentials/lock`, so each start begins locked. It has
+  `credentials/unlock` until it stops or `credentials/lock`, so a configured store normally starts locked. It has
   three states: `unset` (no passphrase yet), `locked` and `unlocked`.
+- **Restart recovery** (WVE-298) is opt-in. On Linux, update older systemd units with
+  `weave dispatcher install`, then run `weave credentials unlock --remember-until-reboot`
+  on the Dispatcher's computer. The user manager retains one private socket descriptor.
+  Its queue holds the Argon2 wrapping key in memory across upgrades, restarts and crash
+  recovery. The key must authenticate this database's sealed data key before any worker
+  starts. Missing or invalid recovery state leaves the store locked. This extends trust
+  to the user manager and any replacement binary it launches for the unit.
+  Locking consumes the packet and cancels pending unlocks. A full stop, loss of the user
+  manager or reboot ends recovery. A single systemd restart job preserves it.
 - **While locked** the Dispatcher runs as ever. Credentials are listed and removed; none is set
   or read (`credentialsLocked`).
 - **A new passphrase** has at least 12 characters. Nothing recovers one: a forgotten
@@ -1156,18 +1165,23 @@ new location on completion, and syncs credentials to connected Hosts.
 
 **`projects/cloneCancel`** `{cloneId}` → `{}` — cancels an in-flight `projects/clone` on its Host.
 
-**`credentials/status`** `{}` → `{state, count}`
+**`credentials/status`** `{}` → `{state, count, rememberedUntilReboot?}`
 
 `state` is `unset`, `locked` or `unlocked`; `count`, how many it keeps.
 
-**`credentials/unlock`** `{passphrase, create?}` → `{state, count}`
+**`credentials/unlock`** `{passphrase, create?, rememberUntilReboot?}` → `{state, count, rememberedUntilReboot?}`
+
+Only the local socket accepts `rememberUntilReboot: true`. The CLI checks status first.
+An absent `rememberedUntilReboot` means unsupported. Otherwise the flag reports whether
+systemd is holding a key. Enabling retention requires the passphrase even if the store
+was previously unlocked normally.
 
 Takes the passphrase and holds the key it opens. With `create` it sets the passphrase, which
 only a Dispatcher with none takes (invalid params otherwise, and for one shorter than 12
 characters). A wrong passphrase is `unauthenticated`; one asked for before any is set,
 `credentialsLocked`.
 
-**`credentials/lock`** `{}` → `{state, count}`
+**`credentials/lock`** `{}` → `{state, count, rememberedUntilReboot?}`
 
 **`credentials/list`** `{}` → `{credentials}`
 

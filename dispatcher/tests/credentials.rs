@@ -255,6 +255,7 @@ async fn the_api_manages_credentials_and_never_answers_a_value() {
     assert_eq!(status.state, CredentialsState::Unset);
     let status = client
         .send(UnlockCredentialsRequest {
+            remember_until_reboot: false,
             passphrase: PASSPHRASE.to_owned(),
             create: true,
         })
@@ -295,6 +296,7 @@ async fn the_api_manages_credentials_and_never_answers_a_value() {
     assert_eq!((status.state, status.count), (CredentialsState::Locked, 1));
     let refused = client
         .send(UnlockCredentialsRequest {
+            remember_until_reboot: false,
             passphrase: "not the passphrase at all".to_owned(),
             create: false,
         })
@@ -319,6 +321,7 @@ fn a_request_with_a_secret_prints_without_it() {
     let unlock = format!(
         "{:?}",
         UnlockCredentialsRequest {
+            remember_until_reboot: false,
             passphrase: PASSPHRASE.to_owned(),
             create: false,
         }

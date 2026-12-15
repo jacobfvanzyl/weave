@@ -199,6 +199,9 @@ fn main() -> ExitCode {
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
     unsafe { std::env::remove_var(weave_tui::RESUME_TOKEN_VARIABLE) };
     let _ = RESUME_TOKEN.set(token);
+    // Take systemd's descriptor before the runtime or login shell can inherit it.
+    // SAFETY: still single-threaded, and no other code takes activation descriptors.
+    let restart = unsafe { weave_dispatcher::credentials::RestartStore::take() };
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -210,7 +213,7 @@ fn main() -> ExitCode {
         }
     };
     runtime.block_on(async {
-        match command(Cli::parse()).await {
+        match command(Cli::parse(), restart).await {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("Error: {error:?}");
@@ -220,7 +223,10 @@ fn main() -> ExitCode {
     })
 }
 
-async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
+async fn command(
+    mut cli: Cli,
+    restart: Option<weave_dispatcher::credentials::RestartStore>,
+) -> anyhow::Result<ExitCode> {
     let Some(command) = cli.command.take() else {
         return tui(cli).await;
     };
@@ -259,7 +265,7 @@ async fn command(mut cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Dispatcher(args) => {
             logged(
                 commands::dispatcher::LOG,
-                commands::dispatcher::command(args),
+                commands::dispatcher::command(args, restart),
             )
             .await
         }

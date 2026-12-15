@@ -379,7 +379,7 @@ fn render(
          \n\
          [Service]\n\
          ExecStart={program} {arguments}\n\
-         {variables}\
+         {restart_store}{variables}\
          Restart=always\n\
          RestartSec=2\n\
          KillMode=mixed\n\
@@ -389,6 +389,11 @@ fn render(
          \n\
          [Install]\n\
          WantedBy=default.target\n",
+        restart_store = if arguments == "dispatcher run" {
+            "FileDescriptorStoreMax=1\nFileDescriptorStorePreserve=restart\nNotifyAccess=main\n"
+        } else {
+            ""
+        },
         program = quoted(&executable.display().to_string()).replace('$', "$$"),
         stop = stop.as_secs(),
     )
@@ -468,6 +473,9 @@ mod tests {
             "{unit}"
         );
         assert!(unit.contains("TimeoutStopSec=30\n"), "{unit}");
+        assert!(unit.contains(
+            "FileDescriptorStoreMax=1\nFileDescriptorStorePreserve=restart\nNotifyAccess=main\n"
+        ));
     }
 
     #[test]

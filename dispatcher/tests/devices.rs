@@ -43,6 +43,7 @@ use weave_host_protocol::dispatcher::ListSchedulesRequest;
 use weave_host_protocol::dispatcher::OfferHostRequest;
 use weave_host_protocol::dispatcher::PushEnvironment;
 use weave_host_protocol::dispatcher::RegisterPushRequest;
+use weave_host_protocol::dispatcher::UnlockCredentialsRequest;
 use weave_host_protocol::dispatcher::dispatcher_auth_message;
 use weave_host_protocol::errors;
 use weave_host_protocol::hello::Auth;
@@ -293,6 +294,15 @@ async fn a_device_pairs_once_then_proves_its_key_and_asks_the_dispatcher() {
         .send(ConfigurePushRequest { key: None })
         .await
         .expect_err("no remote key administration");
+    assert!(errors::is(&forbidden, errors::FORBIDDEN));
+    let forbidden = paired
+        .send(UnlockCredentialsRequest {
+            passphrase: "a disposable test passphrase".into(),
+            create: true,
+            remember_until_reboot: true,
+        })
+        .await
+        .expect_err("a remote device cannot opt into restart recovery");
     assert!(errors::is(&forbidden, errors::FORBIDDEN));
     paired
         .send(RegisterPushRequest {

@@ -958,8 +958,35 @@ async fn handlers(
         shared.cancel_project_clone(&request.clone_id).await.map(|()| Empty {}));
     handle!(builder, connection, shared, _request: CredentialsStatusRequest =>
         shared.credentials.status(&shared.store));
-    handle!(builder, connection, shared, request: UnlockCredentialsRequest =>
-        shared.unlock_credentials(request.passphrase, request.create).await);
+    let builder = {
+        let connection = Arc::clone(connection);
+        builder.on_receive_request(
+            async move |request: UnlockCredentialsRequest,
+                        responder: Responder<_>,
+                        cx: ConnectionTo<DispatcherClient>| {
+                let connection = Arc::clone(&connection);
+                cx.spawn(async move {
+                    let remember = request.remember_until_reboot;
+                    let allowed = if remember {
+                        connection.local_first()
+                    } else {
+                        connection.greeted_first()
+                    };
+                    let answer = match allowed {
+                        Ok(()) => {
+                            connection
+                                .shared
+                                .unlock_credentials(request.passphrase, request.create, remember)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    responder.respond_with_result(answer)
+                })
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+    };
     handle!(builder, connection, shared, _request: LockCredentialsRequest =>
         shared.lock_credentials());
     handle!(builder, connection, shared, _request: ListCredentialsRequest =>

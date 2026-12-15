@@ -15720,6 +15720,13 @@ expression: schema()
         "state": {
           "$ref": "#/$defs/CredentialsState"
         },
+        "rememberedUntilReboot": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "Absent without restart support. True while the next service restart can recover the key."
+        },
         "count": {
           "type": "integer",
           "format": "uint32",
@@ -15748,7 +15755,7 @@ expression: schema()
         {
           "type": "string",
           "const": "locked",
-          "description": "It keeps them and has no key to read them with: each start begins so."
+          "description": "It keeps them and has no key to read them with."
         }
       ],
       "description": "Whether the Dispatcher can read the credentials it keeps."
@@ -15759,6 +15766,9 @@ expression: schema()
         "passphrase": {
           "type": "string"
         },
+        "rememberUntilReboot": {
+          "type": "boolean"
+        },
         "create": {
           "type": "boolean"
         }
@@ -15766,7 +15776,7 @@ expression: schema()
       "required": [
         "passphrase"
       ],
-      "description": "`credentials/unlock`: give the Dispatcher the passphrase its credentials are encrypted\nunder, which it keeps in memory until it stops or `credentials/lock`. With `create`, set the\npassphrase, which only a Dispatcher with none takes. A wrong passphrase is\n[`crate::errors::UNAUTHENTICATED`]. The passphrase is never stored or logged."
+      "description": "`credentials/unlock`: give the Dispatcher the passphrase its credentials are encrypted\nunder. Only its derived key can survive a service restart, by local opt-in. With `create`, set the\npassphrase, which only a Dispatcher with none takes. A wrong passphrase is\n[`crate::errors::UNAUTHENTICATED`]. The passphrase is never stored or logged."
     },
     "LockCredentialsRequest": {
       "type": "object",

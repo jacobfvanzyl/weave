@@ -292,7 +292,10 @@ keys both ways, removal, a Host paired before Hosts joined, and one joining over
   key sealed under the key Argon2id makes from the passphrase, with the cost it was made at, and
   `credentials` each value sealed under the data key with XChaCha20-Poly1305, bound to its name
   and kind. `Credentials` holds the data key in memory from `unlock` until `lock` or the
-  Dispatcher stops; the passphrase is never kept, and `Shared::unlock_credentials` makes the key
+  Dispatcher stops. On explicit local opt-in the systemd user manager retains a socket
+  with the wrapping key across restarts (WVE-298, `credentials/restart.rs`). Lock must
+  invalidate every copy. Test with `scripts/test-dispatcher-restart /path/to/weave`
+  on a Linux user manager. The passphrase is never kept, and `Shared::unlock_credentials` makes the key
   off the async threads. Names and kinds are plain, so listing and removing work while locked;
   setting and `value` don't (`credentialsLocked`). `value` is for giving a Host a credential
   and is never answered to a client: the API has no method that returns one, and the two

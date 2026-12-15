@@ -52,10 +52,14 @@ enum CredentialsCommand {
     /// The credentials the Dispatcher keeps, without their values, and whether it can read
     /// them (the default).
     List(ListArgs),
-    /// Give the Dispatcher the passphrase its credentials are encrypted under, which it holds
-    /// in memory until it stops; the first time, set the passphrase.
-    Unlock,
-    /// Have the Dispatcher forget the passphrase, so it reads no credential until unlocked.
+    /// Unlock the credential store, setting its passphrase the first time.
+    Unlock {
+        /// Keep the key in memory across systemd restarts on this computer.
+        /// Locking, stopping the service or rebooting clears it.
+        #[arg(long)]
+        remember_until_reboot: bool,
+    },
+    /// Forget the key, including any copy kept across service restarts.
     Lock,
     /// Sign in to an agent by running its vendor's own program and store the sign-in on the
     /// Dispatcher, which keeps it renewed and gives your Hosts copies that cannot renew.
@@ -141,7 +145,13 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
     let paths = dispatcher::paths()?;
     let dispatcher = if matches!(
         &args.command,
-        Some(CredentialsCommand::Apns { .. } | CredentialsCommand::RemoveApns)
+        Some(
+            CredentialsCommand::Apns { .. }
+                | CredentialsCommand::RemoveApns
+                | CredentialsCommand::Unlock {
+                    remember_until_reboot: true
+                }
+        )
     ) {
         dispatcher::connect_here(&paths).await?
     } else {
@@ -163,6 +173,7 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                         "{}",
                         serde_json::to_string_pretty(&serde_json::json!({
                             "state": status.state,
+                            "rememberedUntilReboot": status.remembered_until_reboot,
                             "credentials": credentials,
                         }))?
                     );
@@ -170,9 +181,13 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                     print!("{}", describe(&status, &credentials, now_ms()));
                 }
             }
-            CredentialsCommand::Unlock => {
-                let status = dispatcher.send(CredentialsStatusRequest {}).await;
-                let create = match status.map_err(said)?.state {
+            CredentialsCommand::Unlock { remember_until_reboot } => {
+                let status = dispatcher.send(CredentialsStatusRequest {}).await.map_err(said)?;
+                if remember_until_reboot && status.remembered_until_reboot.is_none() {
+                    bail!("Remembering a key needs an updated local systemd Dispatcher with file descriptor storage. Run `weave dispatcher install` on Linux to update its unit.");
+                }
+                let create = match status.state {
+                    CredentialsState::Unlocked if remember_until_reboot && status.remembered_until_reboot != Some(true) => false,
                     CredentialsState::Unlocked => {
                         println!("The credentials are unlocked already.");
                         return Ok(());
@@ -187,11 +202,20 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                     .send(UnlockCredentialsRequest {
                         passphrase: passphrase.to_string(),
                         create,
+                        remember_until_reboot,
                     })
                     .await;
                 let status = unlocked.map_err(said)?;
+                if remember_until_reboot && status.remembered_until_reboot != Some(true) {
+                    bail!("The Dispatcher did not retain a key for restarts. Check `weave credentials list`.");
+                }
+                let until = if status.remembered_until_reboot == Some(true) {
+                    "across service restarts until lock, a full stop or reboot"
+                } else {
+                    "until it stops or `weave credentials lock`"
+                };
                 println!(
-                    "{} The Dispatcher reads its {} until it stops or `weave credentials lock`.",
+                    "{} The Dispatcher reads its {} {until}.",
                     if create {
                         "The passphrase is set."
                     } else {
@@ -490,6 +514,9 @@ fn describe(status: &CredentialsStatus, credentials: &[Credential], now_ms: u64)
         CredentialsState::Locked => {
             "Locked: `weave credentials unlock` lets the Dispatcher read them.\n".to_owned()
         }
+        CredentialsState::Unlocked if status.remembered_until_reboot == Some(true) => {
+            "Unlocked across service restarts until lock, a full stop or reboot.\n".to_owned()
+        }
         CredentialsState::Unlocked => "Unlocked.\n".to_owned(),
     };
     if credentials.is_empty() && status.state != CredentialsState::Unset {
@@ -528,7 +555,11 @@ mod tests {
 
     #[test]
     fn credentials_are_listed_with_whether_they_can_be_read() {
-        let status = |state, count| CredentialsStatus { state, count };
+        let status = |state, count| CredentialsStatus {
+            state,
+            count,
+            remembered_until_reboot: None,
+        };
         assert_eq!(
             describe(&status(CredentialsState::Unset, 0), &[], 0),
             "The Dispatcher keeps no credentials yet; `weave credentials unlock` sets the \

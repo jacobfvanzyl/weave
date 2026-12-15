@@ -673,6 +673,7 @@ async fn projects_clone_clones_registers_location_and_enforces_rules() {
 
     // Unlock credentials and add a git token to test locked-store enforcement.
     cli.send(UnlockCredentialsRequest {
+        remember_until_reboot: false,
         passphrase: "test-passphrase-123".to_owned(),
         create: true,
     })

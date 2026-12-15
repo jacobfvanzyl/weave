@@ -28,6 +28,7 @@ use weave_dispatcher::DispatcherConfig;
 use weave_dispatcher::DispatcherPaths;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::computer_name;
+use weave_dispatcher::credentials::RestartStore;
 use weave_dispatcher::socket;
 use weave_host_client::Credentials;
 use weave_host_protocol::dispatcher::DispatcherHello;
@@ -131,7 +132,10 @@ struct JsonArgs {
     json: bool,
 }
 
-pub async fn command(args: DispatcherArgs) -> anyhow::Result<ExitCode> {
+pub async fn command(
+    args: DispatcherArgs,
+    restart_store: Option<RestartStore>,
+) -> anyhow::Result<ExitCode> {
     let paths = dispatcher::paths()?;
     let command = args
         .command
@@ -151,7 +155,7 @@ pub async fn command(args: DispatcherArgs) -> anyhow::Result<ExitCode> {
         );
     }
     let done = match command {
-        DispatcherCommand::Run(args) => run(paths, args).await,
+        DispatcherCommand::Run(args) => run(paths, args, restart_store).await,
         DispatcherCommand::Start => start(&paths).await,
         DispatcherCommand::Stop => {
             if !stop(&paths).await? {
@@ -176,7 +180,11 @@ pub async fn command(args: DispatcherArgs) -> anyhow::Result<ExitCode> {
 /// `weave dispatcher run`: hold the directory's lock, answer on its socket, and keep the
 /// Hosts connected until SIGTERM or SIGINT. Its work is kept as it goes, so stopping it drains
 /// nothing.
-async fn run(paths: DispatcherPaths, args: RunArgs) -> anyhow::Result<()> {
+async fn run(
+    paths: DispatcherPaths,
+    args: RunArgs,
+    restart: Option<RestartStore>,
+) -> anyhow::Result<()> {
     let remote = remote_settings(&args)?;
     let listening = socket::listen(&paths)
         .with_context(|| format!("listening on {}", paths.socket().display()))?;
@@ -185,6 +193,7 @@ async fn run(paths: DispatcherPaths, args: RunArgs) -> anyhow::Result<()> {
     let mut config =
         DispatcherConfig::new(paths.clone()).with_environment(move || environment.vars());
     config.remote = Some(remote);
+    config.restart_store = restart;
     let dispatcher = Dispatcher::open(config)
         .map_err(anyhow::Error::msg)
         .context("opening the Dispatcher's state")?;

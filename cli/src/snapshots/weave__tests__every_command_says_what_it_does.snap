@@ -1515,8 +1515,8 @@ Usage: weave credentials [COMMAND]
 
 Commands:
   list         The credentials the Dispatcher keeps, without their values, and whether it can read them (the default)
-  unlock       Give the Dispatcher the passphrase its credentials are encrypted under, which it holds in memory until it stops; the first time, set the passphrase
-  lock         Have the Dispatcher forget the passphrase, so it reads no credential until unlocked
+  unlock       Unlock the credential store, setting its passphrase the first time
+  lock         Forget the key, including any copy kept across service restarts
   login        Sign in to an agent by running its vendor's own program and store the sign-in on the Dispatcher, which keeps it renewed and gives your Hosts copies that cannot renew
   renew        Renew a sign-in now by running its vendor's program on the Dispatcher, or every sign-in when no name is given
   set          Keep a credential, in place of one of that name. Its value is typed without showing, piped in, or read from a file
@@ -1542,16 +1542,19 @@ Options:
           Print help
 
 $ weave credentials unlock --help
-Give the Dispatcher the passphrase its credentials are encrypted under, which it holds in memory until it stops; the first time, set the passphrase
+Unlock the credential store, setting its passphrase the first time
 
-Usage: weave credentials unlock
+Usage: weave credentials unlock [OPTIONS]
 
 Options:
+      --remember-until-reboot
+          Keep the key in memory across systemd restarts on this computer. Locking, stopping the service or rebooting clears it
+
   -h, --help
           Print help
 
 $ weave credentials lock --help
-Have the Dispatcher forget the passphrase, so it reads no credential until unlocked
+Forget the key, including any copy kept across service restarts
 
 Usage: weave credentials lock
 

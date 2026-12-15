@@ -88,7 +88,10 @@ provider adapter. The Edge handles asynchronous deliveries only.
   queue, oldest receipt, retries, overloads, rejected and expired counts.
   Disconnected figures may be stale. `weave rules history` shows the
   Dispatcher's authenticated results. An HTTP 202 only confirms storage.
-- After a restart run `weave credentials unlock`. The Dispatcher reconnects
+- After a restart run `weave credentials unlock`. To stay unlocked across service
+  restarts, use `weave credentials unlock --remember-until-reboot` locally with
+  the updated Linux systemd unit. Locking, stopping the service or rebooting
+  clears the retained key. The Dispatcher reconnects
   with its stored keys and drains eight at a time. For a bad enrollment
   secret repeat enrollment for the same origin before the first confirmed
   sync. After confirmation the pinned keys are required.

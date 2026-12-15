@@ -3545,6 +3545,7 @@ fn credentials_wire_shapes() {
     insta::assert_json_snapshot!(
         "unlock_credentials_request",
         message(&UnlockCredentialsRequest {
+            remember_until_reboot: false,
             passphrase: "a passphrase of the person's".to_owned(),
             create: true,
         })
@@ -3552,6 +3553,7 @@ fn credentials_wire_shapes() {
     insta::assert_json_snapshot!(
         "credentials_status",
         round_trip(&CredentialsStatus {
+            remembered_until_reboot: None,
             state: CredentialsState::Locked,
             count: 2,
         })
