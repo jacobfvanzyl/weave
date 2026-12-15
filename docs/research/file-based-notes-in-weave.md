@@ -78,6 +78,7 @@ A notebook is a Page with code cells. Adding the first calculation leaves my cur
 | Write directly on Canvas | The new cell has a placement. **Add to Page** puts that same ID at the point I choose in the reading order. |
 | Put a Thread or terminal on Page or Canvas | The cell holds a reference. Every placement works with the same running source. Removing a placement leaves it running. |
 | Reuse a cell from another note | Choose a link, a live reference or an independent copy. The choice applies to this insertion. |
+| Use a measurement in a calculation | Choose the measurement as a [cell input](#use-another-cells-content). The calculation can tell me when its saved result used an older value. |
 
 The title belongs to the note, coordinates belong to placements and strokes belong to ink cells. A Session Block can show the note and close without losing a cell.
 
@@ -257,6 +258,12 @@ Borrow [AFFiNE's page and edgeless interaction](https://blocksuite.io/components
 
 JSON Canvas has no standard freehand stroke node. Export ink as a positioned image with the editable drawing in the package. Preserve unknown fields and unsupported nodes on round trips.
 
+### Use another cell's content
+
+Cells can use other cells as inputs. In *Three prints*, I could select **180 cm** in *Studio* and name it **Wall width**. On Page I pick that value for a calculation. On Canvas I can trace which measurements it uses. Drawing an ordinary arrow or moving the cells has no effect on the calculation.
+
+Try [the worked example](coppermind-cell-inputs.md) and its [separate Coppermind file](notes-example/spacing-inputs.cpr). It proposes recalculating simple formulas locally. When I change the wall to **186 cm**, the spare width becomes **84 cm**. The last Python result stays at **39 cm per side** with **Input changed**. I can see it used **78 cm** and choose whether to run it again. The new measurement reaches a Host only when I send it.
+
 ### Run code on Page
 
 **Insert code** adds a runnable cell after the current cell. Inside a passage, offer **Split and insert here**. I can keep writing below the output, insert ink above it or place the calculation on Canvas. For a full notebook workflow, interleave prose and code on the same Page, share a kernel across its code cells and offer **Run all** in Page order. Each code cell runs once regardless of how many Canvas cards show it. Canvas-only cells are outside that order. Moving cells, switching views and opening the note never start a run. Ordinary Markdown code fences stay inert. **Run all** skips interactive Blocks and answer references.
@@ -310,6 +317,7 @@ Only planning is tracked here.
 | 3 | Reuse cells across notes | Edit the measurement from either note on two devices. Keep the independent copy unchanged. Test detach, a missing source, offline conflicts, a reference cycle and a standalone export. |
 | 4 | Work in the note | Add a Note Block and Project backlinks. Use a full Thread and terminal inline, send a crop, freeze a changing answer and review one proposed edit. [Check recovery and focus](coppermind-weave-references.md#what-to-prove-first) with the same work open elsewhere. |
 | 5 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child, redirect a reference, undo and ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
+| 5a | [Cell inputs](coppermind-cell-inputs.md) | Use a measurement in a formula offline. Correct it, trace the change and freeze one input. Split its source, remove a placement and reconnect a missing source. Check a cycle across notes. Verify that no code runs or context is sent. |
 | 6 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
 
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.

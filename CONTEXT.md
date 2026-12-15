@@ -212,6 +212,9 @@ A live reference that shows a terminal's full interactive Block inside a note. T
 **Answer reference**:
 A cell that automatically keeps the latest completed answer in one Thread until the person freezes it. A frozen answer keeps the chosen words and their source as the Thread continues.
 
+**Cell input**:
+A value or piece of content one cell uses from another. A result can show which inputs it used and whether they have since changed.
+
 **Independent copy**:
 A new cell made from another cell's contents. Each can change or be deleted without affecting the other.
 
