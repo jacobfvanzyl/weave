@@ -6446,12 +6446,10 @@ echo '{"width":390,"contentHeight":100,"contentWidth":390,"messages":["Too wide"
     assert!(reply.get("png").is_none());
     let blocks = &turn.tool_results[0]["content"];
     assert_eq!(blocks[0]["type"], "text");
-    assert_eq!(blocks[1]["mimeType"], "image/png");
-    assert!(
-        blocks[1]["data"]
-            .as_str()
-            .is_some_and(|png| png.starts_with("iVBOR"))
-    );
+    // This agent echoes the complete tool reply in rawOutput. Its private image
+    // must not be relayed to attached clients or retained for replay.
+    assert_eq!(blocks.as_array().expect("blocks").len(), 1);
+    assert!(!turn.tool_results[0].to_string().contains("iVBOR"));
     assert!(turn.tool_results[0].get("structuredContent").is_none());
     let publish = |html: &str| {
         serde_json::json!({
@@ -6528,8 +6526,6 @@ async fn visual_guidance_reaches_the_agent_only_for_the_tools_this_thread_can_ca
 #[tokio::test]
 #[ignore = "requires WEAVE_TEST_VISUAL_HOME with a sandboxed Chromium preview helper"]
 async fn a_visual_previews_in_a_real_browser_through_the_agent_connection() {
-    use base64::Engine;
-
     let world = World::new();
     let mut config = world.config(
         true,
@@ -6555,14 +6551,14 @@ async fn a_visual_previews_in_a_real_browser_through_the_agent_connection() {
         assert_eq!(last["contentHeight"], 220);
         assert_eq!(last["contentWidth"], width);
         assert_eq!(last["messages"][0], "Minutes");
-        let data = seen.tool_results[0]["content"][1]["data"]
-            .as_str()
-            .expect("screenshot");
-        let image = base64::engine::general_purpose::STANDARD
-            .decode(data)
-            .expect("png");
-        let png = image::load_from_memory(&image).expect("valid PNG");
-        assert_eq!((png.width(), png.height()), (width, 220));
+        assert_eq!(
+            seen.tool_results[0]["content"]
+                .as_array()
+                .expect("blocks")
+                .len(),
+            1
+        );
+        assert!(!seen.tool_results[0].to_string().contains("iVBOR"));
     }
     let args = serde_json::json!({
         "title":"Run times","text":"18 min","html":html,"sha256":last["sha256"],"height":last["contentHeight"]

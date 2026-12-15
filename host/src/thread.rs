@@ -492,6 +492,7 @@ pub(crate) struct ThreadHandle {
     pub(crate) summary: Arc<Mutex<Summary>>,
     /// Where newer versions of its agent are looked for.
     pub(crate) feed: Option<Feed>,
+    pub(crate) previews: Arc<crate::visuals::preview::PrivateImages>,
     blank: Arc<AtomicBool>,
 }
 
@@ -666,6 +667,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         traces: Arc::clone(&traces),
         summary: Arc::clone(&summary),
         feed: resolved.feed(),
+        previews: Arc::default(),
         blank: Arc::clone(&blank),
     };
     {
@@ -714,6 +716,7 @@ pub(crate) fn start(shared: &Arc<Shared>, opened: Opened) -> ThreadHandle {
         checkpoint: None,
         policy,
         tool_kinds: ToolKinds::default(),
+        previews: Arc::clone(&handle.previews),
         snapshot,
         agent,
         resolved,
@@ -967,6 +970,7 @@ struct Actor {
     policy: PermissionPolicy,
     /// Each tool call's kind, as reported, for the policy.
     tool_kinds: ToolKinds,
+    previews: Arc<crate::visuals::preview::PrivateImages>,
     snapshot: Snapshot,
     agent: ThreadAgent,
     /// The agent as the Host resolved it when its process started.
@@ -1901,6 +1905,7 @@ impl Actor {
                 }
                 // Output in `_meta` already came through as terminal events.
                 strip_terminal_events(&mut notification.update);
+                self.previews.strip(&mut notification.update);
                 self.tool_kinds.observe(&notification.update);
                 if notification.session_id == self.root {
                     self.snapshot.apply(&notification.update);
