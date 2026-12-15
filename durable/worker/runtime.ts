@@ -26,6 +26,10 @@ export async function runtimeFor(dir: string, bindings: Record<string, string> =
     env: { THREADS: { type: "durable-object", worker: "probe", exportName: name } },
     exports: { [name]: { type: "durable-object", storage: "sqlite" } },
   };
+  if (native && bindings.DIRECTORY_ID) {
+    config.env!.DIRECTORIES = { type: "durable-object", worker: "probe", exportName: "ThreadDirectory" };
+    config.exports!.ThreadDirectory = { type: "durable-object", storage: "sqlite" };
+  }
   for (const [key, value] of Object.entries(bindings)) config.env![key] = { type: "text", value };
   return (port = 0) =>
     new Miniflare({

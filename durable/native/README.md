@@ -73,9 +73,11 @@ to the running Thread.
   The fixtures only allow synthetic input. The local adapter also accepts
   an explicit OpenAI API grant with consent to send data. No hosted
   subscription is enabled. Credentials stay outside journal and settings.
-* Use the owner's private `setHome(id)`, `setHome(null)` and `grantTree(id)`
-  controls. Notify each attached Thread with `sessionEnded(id)`. Views cannot
-  choose a target. Multiple Threads can use the same Session service.
+* The owner can set or detach a home and close through
+  [directory-backed CLI commands](../../protocol/api/README.md#create-move-and-close)
+  or the embedded controls. Keep `grantTree(id)` private to the owner.
+  Notify each attached Thread with `sessionEnded(id)`. Multiple Threads
+  can use the same Session service.
   `closeThread()` cancels work and seals admissions. Disposing a process
   preserves the Thread. The native client currently accepts text only.
 * Pi owns input submissions, the inbox, live generation and committed entries.

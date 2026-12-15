@@ -2,8 +2,9 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { ToolSpec } from "../waits.ts";
 import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
 type McpReply = { isError?: boolean; content: { type: string; text?: string }[] };
-import { obj, str } from "@earendil-works/pi-schema";
-import { catalog as operations } from "../../protocol/api/operations.ts";
+import { compile, obj, opt, str } from "@earendil-works/pi-schema";
+import type { ChildCall } from "../../protocol/api/operations.ts";
+import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
 import { ask, result, unknown } from "../waits.ts";
 
 const path = obj({ path: str() });
@@ -26,28 +27,71 @@ const shell = {
 const api = {
   name: "weave_api",
   description:
-    "Use api.list to discover available Weave operations or call one by method name. These operations take no arguments.",
-  inputSchema: obj({ method: str() }),
+    "Discover operations with api.list. Supply method and args. Only direct children are controllable. Use thread.inspect to obtain the generation before prompt or cancel. Changes require approval.",
+  inputSchema: obj({
+    method: str(),
+    args: opt(
+      obj({
+        key: opt(str()),
+        threadId: opt(str()),
+        generation: opt(str()),
+        text: opt(str()),
+        turnId: opt(str()),
+      }),
+    ),
+  }),
 };
 
-// Resolve from the committed Thread context, never a model-supplied caller,
-// device, Thread ID or Session. No shell or compute lease is involved.
-function selfCall(s: PolicyState, args: JsonObject) {
-  const visible = operations("agent");
-  if (Object.keys(args).length !== 1) return result("Unexpected arguments", true);
-  const { method } = args;
-  if (method === "api.list") return result(JSON.stringify(visible));
-  if (!visible.some((entry) => entry.name === method)) return result("Operation unavailable", true);
-  switch (method) {
-    case "whoami":
-      return result(
-        JSON.stringify({ caller: "agent", threadId: s.threadId, turnId: s.turn?.id, home: s.home }),
-      );
-    case "thread.list":
-      return result(JSON.stringify({ threadIds: [s.threadId] }));
-    default:
-      return result("Operation unavailable", true);
+const validators = new Map<string, { check: (input: unknown) => boolean }>(
+  operations("parent")
+    .filter((op) => childMethods.some((name) => op.name === name))
+    .map((op) => [op.name, compile(op.input)]),
+);
+// Resolve from the committed Thread context. The model never supplies
+// a caller, parent ID or credential. Revalidate persisted calls on recovery.
+export function childCall(args: JsonObject): ChildCall | undefined {
+  const { method, args: input = {} } = args;
+  if (Object.keys(args).some((k) => k !== "method" && k !== "args") || typeof method !== "string") return;
+  if (validators.get(method)?.check(input)) return { method, args: input } as ChildCall;
+}
+
+function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
+  const { args, callId } = c;
+  const child = childCall(args);
+  if (services.children && child) {
+    const { method } = child;
+    c.service = "children";
+    c.target = { grant: s.generation };
+    c.key = s.generation + "/" + callId;
+    if (method === "thread.create" || method === "thread.prompt" || method === "thread.cancel")
+      c.requestId = callId;
+    // Show only the explicitly validated operation. Include the exact
+    // prompt / turn and incarnation that the person would authorize.
+    append({
+      kind: "toolProposed",
+      tool: c.name,
+      callId,
+      summary: method + " " + JSON.stringify(child.args),
+      ...(c.requestId ? { approvalId: callId } : {}),
+    });
+    return;
   }
+  const visible = operations(services.children ? "parent" : "agent");
+  const noArgs =
+    Object.keys(args).length === 1 ||
+    (Object.keys(args).length === 2 &&
+      args.args &&
+      typeof args.args === "object" &&
+      Object.keys(args.args).length === 0);
+  if (noArgs && args.method === "api.list") c.reply = result(JSON.stringify(visible));
+  else if (noArgs && args.method === "whoami")
+    c.reply = result(
+      JSON.stringify({ caller: "agent", threadId: s.threadId, turnId: s.turn?.id, home: s.home }),
+    );
+  else if (child?.method === "thread.list") c.reply = result(JSON.stringify({ threadIds: [s.threadId] }));
+  else c.reply = result("Operation unavailable", true);
+  append({ kind: "toolProposed", tool: c.name, callId, summary: "Read Weave context" });
+  append({ kind: "toolEnded", callId, outcome: c.reply.isError ? "failed" : "succeeded", content: [] });
 }
 
 export function catalog(services: Services) {
@@ -62,12 +106,7 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const refuse = (message: string) => {
     c.reply = result(message, true);
   };
-  if (name === api.name) {
-    c.reply = selfCall(s, args);
-    append({ kind: "toolProposed", tool: name, callId, summary: "Read Weave context" });
-    append({ kind: "toolEnded", callId, outcome: c.reply.isError ? "failed" : "succeeded", content: [] });
-    return;
-  }
+  if (name === api.name) return apiCall(s, c, services, append);
   if (name === ask.name) {
     if (typeof args.question !== "string" || !args.question) return refuse("Empty question");
     c.requestId = callId;

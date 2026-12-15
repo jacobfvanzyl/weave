@@ -31,13 +31,14 @@ async function dispatcher(t: TestContext, dir: string, config: Config) {
     },
   );
   t.after(async () => {
-    if (child.exitCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
       child.kill();
       await once(child, "exit");
     }
   });
   const path = join(dir, "dispatcher.sock");
-  for (let i = 0; i < 500 && child.exitCode === null; i++) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline && child.exitCode === null && child.signalCode === null) {
     try {
       await access(path);
       return path;
@@ -45,7 +46,7 @@ async function dispatcher(t: TestContext, dir: string, config: Config) {
       await delay(10);
     }
   }
-  throw Error("Test Dispatcher didn't start");
+  throw Error("Test Dispatcher failed to start: " + (child.signalCode ?? child.exitCode ?? "socket timeout"));
 }
 
 async function carried(path: string, threadId: string, receive: Send) {
@@ -290,6 +291,9 @@ test(
     assert.equal((await cli("api", "describe", "thread.prompt")).input.additionalProperties, false);
     assert.ok((await run("api", "list")).includes("thread.inspect"));
     assert.equal((await inspect()).state.pending, null);
+    await assert.rejects(run("thread", "create"), /no native Thread directory/);
+    await assert.rejects(run("thread", "set-home", threadId, "a"), /Forbidden/);
+    await assert.rejects(run("thread", "close", threadId), /Forbidden/);
     await owner.grantTree("a");
     const args = JSON.stringify({ threadId, key: "edit-1", text: "edit revised" });
     const file = join(dir, "args.json");
@@ -364,5 +368,219 @@ test(
     await cli("thread", "cancel", threadId, parked.turnId);
     assert.equal((await wait(false)).state.pending, null);
     await assert.rejects(run("thread", "cancel", threadId, parked.turnId), /StaleTurn/);
+  },
+);
+
+async function managed(t: TestContext) {
+  const dir = await mkdtemp(join(tmpdir(), "wve-directory-"));
+  const threadId = "wt-" + randomBytes(16).toString("base64url");
+  const clientSecret = random();
+  const start = await runtimeFor(
+    join(dir, "objects"),
+    { THREAD_ID: threadId, DIRECTORY_ID: threadId, CLIENT_SECRET: clientSecret, BRIDGE_SECRET: random() },
+    true,
+  );
+  let runtime = start();
+  t.after(async () => {
+    await runtime.dispose();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const port = (await runtime.ready).port;
+  const config = {
+    threadId,
+    clientSecret,
+    runtimeVersion: 2,
+    directory: true,
+    origin: "ws://127.0.0.1:" + port,
+  };
+  await dispatcher(t, dir, config);
+  const env = { PATH: process.env.PATH, HOME: dir, SHELL: "/bin/sh", WEAVE_DISPATCHER_DIR: dir };
+  const run = async (...args: string[]) =>
+    (await promisify(execFile)(binary!, args, { env, timeout: 8000 })).stdout.trim();
+  const cli = async (...args: string[]) => JSON.parse(await run(...args));
+  const thread = (...args: string[]) => cli("thread", ...args);
+  const wait = async (id: string, pending = false) => {
+    for (let i = 0; i < 150; i++) {
+      const x = await thread("inspect", id);
+      if (pending ? x.state.pending : !x.state.active && !x.state.queued.length) return x;
+      await delay(20);
+    }
+    throw Error("Timed out waiting for " + id);
+  };
+  const events = async (id: string) =>
+    (await run("thread", "events", id))
+      .split("\n")
+      .map((s) => JSON.parse(s))
+      .map((f) => f.item)
+      .filter(Boolean);
+  return {
+    thread,
+    cli,
+    wait,
+    events,
+    config,
+    restart: async () => {
+      await runtime.dispose();
+      runtime = start(Number(port));
+      await runtime.ready;
+    },
+  };
+}
+
+test(
+  "directory creates on demand, moves and detaches without redirecting work, and seals explicitly",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { thread, cli, wait, restart, events, config } = await managed(t);
+    const { origin, threadId, clientSecret } = config;
+    // A valid per-Thread proof cannot authenticate the directory channel.
+    const ws = new WebSocket(origin + "/v1/threads/" + threadId + "/directory");
+    const [{ data }] = await once(ws, "message");
+    const nonce = random();
+    const proof = createHmac("sha256", clientSecret)
+      .update(["weave-client-v1", "dispatcher", threadId, JSON.parse(data).nonce, nonce].join("\n"))
+      .digest("base64url");
+    const denied = once(ws, "close");
+    ws.send(JSON.stringify({ type: "authenticate", nonce, proof }));
+    assert.equal((await denied)[0].code, 1008);
+    assert.deepEqual(await thread("ls"), { threadIds: [] });
+    const fresh = () => thread("create", "--key", "first");
+    const [created, retry] = await Promise.all([fresh(), fresh()]);
+    assert.deepEqual(retry, created);
+    const id = created.threadId;
+    assert.deepEqual((await thread("ls")).threadIds, [id]);
+    assert.equal((await thread("inspect", id)).state.home, null);
+    const unknown = "wt-d_" + randomBytes(15).toString("base64url");
+    assert.equal(
+      (await fetch(origin.replace("ws:", "http:") + "/v1/threads/" + unknown + "/client")).status,
+      404,
+    );
+    await assert.rejects(thread("inspect", unknown));
+    await assert.rejects(thread("set-home", id, "unknown"), /Invalid/);
+    await thread("set-home", id, "a", "--key", "move");
+    await thread("prompt", id, "edit one", "--key", "work");
+    const pending = await wait(id, true);
+    assert.match(pending.request.summary, /on a/);
+    await thread("set-home", id, "b");
+    await restart();
+    assert.deepEqual(await fresh(), created);
+    await thread("set-home", id, "a", "--key", "move");
+    assert.equal((await thread("inspect", id)).state.home, "b");
+    await assert.rejects(thread("detach-home", id, "--key", "move"), /KeyConflict/);
+    await cli("api", "call", "thread.detachHome", "--args", JSON.stringify({ threadId: id, key: "detach" }));
+    const detached = await thread("inspect", id);
+    assert.equal(detached.state.home, null);
+    assert.deepEqual(detached.request, pending.request);
+    await thread("decide", id, "work", pending.state.pending, "allow");
+    await wait(id);
+    await thread("set-home", id, "a");
+    await thread("prompt", id, "read notes");
+    await wait(id);
+    assert.ok((await events(id)).some((e) => e.text === "Received one"));
+    await thread("prompt", id, "ask ready?");
+    await wait(id, true);
+    await thread("prompt", id, "discard");
+    const close = () => thread("close", id, "--key", "stop");
+    const closed = await close();
+    await wait(id);
+    await restart();
+    assert.deepEqual(await close(), closed);
+    assert.equal((await thread("inspect", id)).state.closed, true);
+    await assert.rejects(thread("prompt", id, "again"), /Forbidden/);
+    assert.ok((await events(id)).some((e) => e.text === "Received one"));
+    assert.deepEqual(await fresh(), created);
+  },
+);
+
+test(
+  "delegation requires approval and is restricted to direct children across restart",
+  { skip: !binary, timeout: 60000 },
+  async (t) => {
+    const { thread, wait, events, restart } = await managed(t);
+    const parent = (await thread("create")).threadId;
+    const stranger = (await thread("create")).threadId;
+    await thread("set-home", parent, "a");
+    const ask = async (id: string, method: string, args?: object) => {
+      await thread("prompt", id, "api " + (args ? JSON.stringify({ method, args }) : method));
+    };
+    const response = async (id = parent) => {
+      return (await wait(id)).lastAssistant;
+    };
+    const read = async (method: string, args?: object, id = parent) => {
+      await ask(id, method, args);
+      return response(id);
+    };
+    const approve = async (allow = true) => {
+      const { state, request } = await wait(parent, true);
+      assert.equal(request.tool, "weave_api");
+      await thread("decide", parent, state.active, state.pending, allow ? "allow" : "deny");
+      return response();
+    };
+    const data = (text: string) => JSON.parse(text.slice("Received ".length));
+    const catalog = data(await read("api.list"));
+    for (const op of catalog)
+      if (op.name === "thread.prompt" || op.name === "thread.cancel")
+        assert.ok(op.input.required.includes("generation"));
+    assert.deepEqual(
+      catalog.map((op: { name: string }) => op.name),
+      ["whoami", "thread.list", "thread.create", "thread.inspect", "thread.prompt", "thread.cancel"],
+    );
+    assert.equal(await read("thread.inspect", { threadId: stranger }), "Received Child unavailable");
+    assert.equal(
+      await read("thread.close", { threadId: stranger, key: "stop" }),
+      "Received Operation unavailable",
+    );
+    assert.match(await read("thread.create", { key: "one", caller: "person" }), /caller: unknown field/);
+    await ask(parent, "thread.create", { key: "one" });
+    assert.equal(await approve(false), "Received Permission denied");
+    assert.deepEqual((await thread("ls")).threadIds, [parent, stranger]);
+    await ask(parent, "thread.create", { key: "one" });
+    await wait(parent, true);
+    await restart();
+    const child = data(await approve()).threadId;
+    assert.ok(child && child !== stranger && child !== parent);
+    await ask(parent, "thread.create", { key: "one" });
+    assert.equal(data(await approve()).threadId, child);
+    assert.deepEqual(data(await read("thread.list")).threadIds, [parent, child]);
+    const inspected = data(await read("thread.inspect", { threadId: child }));
+    assert.equal(inspected.state.home, null);
+    const generation = inspected.state.head.generation;
+    const prompt = { threadId: child, key: "delegate", text: "hello" };
+    assert.equal(await read("thread.prompt", prompt), "Received Operation unavailable");
+    await ask(parent, "thread.prompt", { ...prompt, generation: "stale" });
+    assert.equal(await approve(), "Received staleGeneration");
+    await ask(parent, "thread.prompt", {
+      ...prompt,
+      threadId: stranger,
+      generation: (await thread("inspect", stranger)).state.head.generation,
+    });
+    assert.equal(await approve(), "Received Child unavailable");
+    assert.equal((await events(stranger)).length, 0);
+    await ask(parent, "thread.prompt", { ...prompt, generation });
+    const pending = await wait(parent, true);
+    assert.ok(pending.request.summary.includes(child));
+    assert.equal((await events(child)).length, 0);
+    assert.equal(data(await approve()).turnId, "delegate");
+    await wait(child);
+    await ask(parent, "thread.prompt", { ...prompt, generation });
+    assert.equal(data(await approve()).turnId, "delegate");
+    assert.equal((await events(child)).filter((e) => e.kind === "assistant").length, 1);
+    assert.equal(data(await read("thread.inspect", { threadId: child })).lastAssistant, "Echo hello");
+    assert.equal(await read("thread.create", { key: "grandchild" }, child), "Received Operation unavailable");
+    await ask(parent, "thread.prompt", { ...prompt, key: "question", text: "ask now?", generation });
+    await approve();
+    const q = await wait(child, true);
+    const args = { threadId: child, generation, key: "cancel", turnId: q.state.active };
+    assert.match(
+      await read("thread.decide", { ...args, allow: true, requestId: q.state.pending }),
+      /unknown field/,
+    );
+    await ask(parent, "thread.cancel", args);
+    await approve();
+    assert.equal((await wait(child)).state.pending, null);
+    assert.deepEqual((await thread("ls")).threadIds, [parent, stranger, child]);
+    await thread("close", parent);
+    await thread("prompt", child, "still here");
+    assert.equal((await wait(child)).lastAssistant, "Echo still here");
   },
 );

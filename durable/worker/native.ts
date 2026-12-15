@@ -6,8 +6,25 @@ import { DurableObject } from "cloudflare:workers";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { Thread } from "../native/thread.ts";
 import { fixtures, grant } from "../native/fixture.ts";
-import { authenticate, forObject, upgrade } from "./bridge.ts";
-export { default } from "./bridge.ts";
+import bridge, { authenticate, forObject, upgrade } from "./bridge.ts";
+import { children } from "./children.ts";
+import { control, unavailable, type ChildOperation } from "../native/children.ts";
+import { directory, type NativeEnv, type Parent } from "./directory.ts";
+export { ThreadDirectory } from "./directory.ts";
+
+export default {
+  async fetch(request: Request, env: NativeEnv) {
+    if (!env.DIRECTORY_ID) return bridge.fetch(request, env);
+    const url = new URL(request.url);
+    const missing = () => new Response(null, { status: 404 });
+    if (request.method !== "GET" || url.search || env.PLACEMENTS || env.DIRECTORY_ID !== env.THREAD_ID)
+      return missing();
+    if (url.pathname === `/v1/threads/${env.DIRECTORY_ID}/directory`) return directory(env).fetch(request);
+    const id = /^\/v1\/threads\/(wt-d_[A-Za-z0-9_-]{20})\/client$/.exec(url.pathname)?.[1];
+    if (!id || !(await directory(env).lookup(env.THREADS.idFromName(id).toString()))) return missing();
+    return env.THREADS.getByName(id).fetch(request);
+  },
+};
 
 // Sockets can outlive the JS instance. Keep the last sent watermark with
 // each socket so the first publication after hibernation covers any gap.
@@ -19,15 +36,22 @@ function send(socket: WebSocket, frame: Frame) {
   }
 }
 
-export class NativeThread extends DurableObject<Env> {
+export class NativeThread extends DurableObject<NativeEnv> {
   #thread!: Thread;
+  #parent?: Parent;
   #env: Env;
 
-  constructor(ctx: DurableObjectState, env: Env) {
+  constructor(ctx: DurableObjectState, env: NativeEnv) {
     super(ctx, env);
     this.#env = forObject(ctx, env);
     const store = ctx.storage;
     ctx.blockConcurrencyWhile(async () => {
+      const row = env.DIRECTORY_ID ? await directory(env).lookup(ctx.id.toString()) : null;
+      if (env.DIRECTORY_ID) {
+        if (!row) throw Error("Unreserved Thread");
+        this.#env = { ...env, THREAD_ID: row.id };
+        if (row.parent) this.#parent = { threadId: row.parent, generation: row.generation };
+      }
       if (!ctx.id.equals(env.THREADS.idFromName(this.#env.THREAD_ID))) throw Error("Unknown Thread");
       if (store.sql.exec("SELECT 1 FROM sqlite_master WHERE type='table' AND name='native'").toArray().length)
         throw Error("Thread v1 is read-only. Provision a new object for v2.");
@@ -45,7 +69,10 @@ export class NativeThread extends DurableObject<Env> {
         placement: "worker",
         threadId: this.#env.THREAD_ID,
         grant: grant(),
-        services: fixtures,
+        services: (sql, atomic) => ({
+          ...fixtures(sql, atomic),
+          children: row && !row.parent ? children(env, row.id) : undefined,
+        }),
         sql: (query, ...args) => store.sql.exec(query, ...args).toArray(),
         atomic: (fn) => store.transactionSync(fn),
         alarm: (at) => (at === null ? store.deleteAlarm() : store.setAlarm(at)),
@@ -70,6 +97,16 @@ export class NativeThread extends DurableObject<Env> {
   }
   alarm() {
     return this.#thread.wake();
+  }
+  controlChild(parent: Parent, call: ChildOperation) {
+    if (
+      !this.#parent ||
+      this.#parent.threadId !== parent.threadId ||
+      this.#parent.generation !== parent.generation ||
+      call.args.threadId !== this.#env.THREAD_ID
+    )
+      return unavailable();
+    return control(this.#thread, call);
   }
   setHome(id: string | null) {
     return this.#thread.setHome(id);
@@ -97,6 +134,7 @@ export class NativeThread extends DurableObject<Env> {
         return socket.close(1008, "Client grant required");
       }
       await this.#thread.receive(frame, {
+        owner: !!this.env.DIRECTORY_ID,
         get attached() {
           return socket.deserializeAttachment()?.attached;
         },

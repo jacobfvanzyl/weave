@@ -36,8 +36,9 @@ weave thread events "$id" --follow
 ```
 
 Native Threads require a Dispatcher with a v2 grant. They can run without a Session
-or a compute Host. See [native Thread controls](protocol/api/README.md) for
-scripted calls, approval decisions, retries and replay.
+or a compute Host. With a native directory, `weave thread create` returns a new
+ID. See [native Thread controls](protocol/api/README.md) for home Sessions,
+delegation, approvals, retries and replay.
 
 ### Legacy Host commands
 

@@ -54,23 +54,74 @@ the cursor or head after processing it. Resume with `weave thread events "$id"
 --after "$cursor" --follow` where `cursor` is that JSON object. A stale cursor
 requires a full replay. Stopping the CLI disconnects a view and leaves work running.
 
-## Scope and deployment
+## Create, move and close
 
-Discovery describes the installed client. The Dispatcher resolves the owner and
-the authority admits each command. Local callers use the Dispatcher's Unix
-socket. Remote callers use their paired device key. An agent uses the Pi
-`weave_api` tool directly with `method` set to `api.list`, `whoami` or
-`thread.list`. Its scope is its own Thread, derived inside the authority.
-It cannot supply a role, route, credential or approval decision. These reads
-require no working tree, compute lease or shell.
+On a Dispatcher with a native directory, create a Thread without a home
+Session or a compute instance. Reusing the creation key returns the same ID,
+even after closing the Thread. Use a new key for each new Thread.
 
-This first client targets pre-provisioned Threads. Use a private
-`durable.json` (0600) in the Dispatcher directory. Each native grant contains
-`runtimeVersion` 2, a `threadId`, a WebSocket `origin` and a unique
-`clientSecret` shared with the Worker. Only loopback can use cleartext.
-A single grant or an array is supported. Native grants never allocate
-compute or run a Host collector. Older grants without an explicit version
-continue using the legacy path. Keep secrets out of the repository.
+```sh
+id=$(weave thread create --key review-42 | jq -er .threadId)
+weave thread set-home "$id" "$session"
+weave thread inspect "$id" | jq '{home:.state.home,lastAssistant}'
+weave thread detach-home "$id"
+weave thread close "$id"
+weave thread events "$id"
+```
+
+Set the home again to move. The owner must recognize the Session. Moves
+and detachment affect future selection. Pending approvals keep their original
+target. Only explicit closure seals the Thread and cancels remaining work.
+History stays readable. Closing a parent leaves its children independent.
+The equivalent API operations are `thread.create`, `thread.setHome`,
+`thread.detachHome` and `thread.close`.
+
+## Delegating from Pi
+
+Use `weave_api` with `{"method":"api.list"}` for the calling Thread's
+catalog. `whoami` and `thread.list` need no working tree or shell. The
+runtime determines the caller. Arguments cannot select a role, parent,
+route or credential.
+
+With a directory, a top-level Thread can create a direct child, inspect it,
+submit a prompt and cancel one of its turns. Each write needs a separate
+human approval on the parent. For example, send
+`{"method":"thread.create","args":{"key":"review-42"}}`. Inspect the returned
+ID with `thread.inspect`. Pass its `state.head.generation` along with
+`threadId`, `key` and `text` to `thread.prompt`. A receipt means the prompt
+was admitted. Inspect again for progress and `lastAssistant`. Supply
+`turnId` in place of `text` for `thread.cancel`.
+
+The parent's list contains itself and its own children. Creation keys are
+scoped to the parent's ID and generation. Children start without an inherited
+home or tree grant. They cannot delegate further. Agents cannot move or close
+Threads, answer questions or decide approvals. A child's requests still go to
+the person. As with any prompt, keep credentials out of proposed work.
+
+## Scope and configuration
+
+Discovery in the CLI describes the installed client. The Dispatcher resolves
+the owner and the authority admits each command. Local callers use the
+Dispatcher's Unix socket. Remote callers use their paired device key.
+
+Keep `durable.json` private (0600) in the Dispatcher directory. A static v2
+grant contains `runtimeVersion` 2, a `threadId`, a WebSocket `origin` and a
+unique `clientSecret` shared with the Worker. Static grants, singly or in an
+array, target pre-provisioned Threads and cannot create or manage them.
+Only loopback can use cleartext. Native grants never start a Host collector.
+
+For the opt-in directory, supply **one object** with the same fields and
+`"directory":true`. Its `threadId` names the directory itself. Give it a
+fresh client secret for the whole namespace. Never reuse a static key.
+The [local Worker harness](../../durable/worker/runtime.ts) binds
+`DIRECTORIES` to SQLite-backed `ThreadDirectory`, `THREADS` to `NativeThread`,
+and sets `DIRECTORY_ID` and `THREAD_ID` to the directory ID. `CLIENT_SECRET`
+and `BRIDGE_SECRET` are separate random 32-byte base64url values without
+padding. Do not set `PLACEMENTS`. Keep secrets out of the repository.
+
+The directory keeps creation receipts and parent relationships only. Each
+Thread still has one Pi journal. The current inventory fits in a single
+response and is limited to 4,096 IDs, including closed Threads.
 
 The [local Worker test](../../durable/worker/native-restart.ts) provisions an
 isolated Dispatcher and deterministic model. From the repository root run
@@ -80,6 +131,6 @@ cargo build -p weave-cli
 WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix durable
 ```
 
-Native creation, home management and explicit closure still belong to the
-owner. The app, Bots, `weave run` and plural `weave threads` still use the
+The Worker uses fixture Sessions `a` and `b`, files and compute. It does not
+connect to live Host Sessions. The app, Bots, `weave run` and plural `weave threads` still use the
 legacy Host protocol during migration.

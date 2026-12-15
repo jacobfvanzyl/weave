@@ -40,15 +40,15 @@ export default {
   },
 };
 
-export function upgrade(ctx: DurableObjectState, env: Env, request: Request) {
-  const route = channel(new URL(request.url), env);
+export function upgrade(ctx: DurableObjectState, env: Env, request: Request, directory = false) {
+  const route = directory ? "directory" : channel(new URL(request.url), env);
   if (
     !/^[A-Za-z0-9_-]{43}$/.test(env.BRIDGE_SECRET) ||
     !route ||
-    (route === "client" &&
+    (route !== "operations" &&
       (!/^[A-Za-z0-9_-]{43}$/.test(env.CLIENT_SECRET) || env.CLIENT_SECRET === env.BRIDGE_SECRET)) ||
     !env.THREAD_ID ||
-    !ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID))
+    (!directory && !ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID)))
   ) {
     return new Response(null, { status: 403 });
   }
@@ -68,7 +68,9 @@ export async function authenticate(
   { nonce: challenge, route }: { nonce: string; route: string },
   request: { type: string; nonce: string; proof: string },
 ) {
-  const client = route === "client";
+  const client = route !== "operations";
+  const domain =
+    route === "directory" ? "weave-directory-v1" : client ? "weave-client-v1" : "weave-operation-v1";
   // Consume the challenge before yielding, including on an invalid attempt.
   socket.serializeAttachment("checking");
   if (
@@ -87,11 +89,7 @@ export async function authenticate(
     ["verify", "sign"],
   );
   const input = (role: string) =>
-    encoder.encode(
-      [client ? "weave-client-v1" : "weave-operation-v1", role, env.THREAD_ID, challenge, request.nonce].join(
-        "\n",
-      ),
-    );
+    encoder.encode([domain, role, env.THREAD_ID, challenge, request.nonce].join("\n"));
   const bytes = Uint8Array.from(atob(request.proof.replaceAll("-", "+").replaceAll("_", "/")), (c) =>
     c.charCodeAt(0),
   );
@@ -103,6 +101,8 @@ export async function authenticate(
     .replaceAll("+", "-")
     .replaceAll("/", "_")
     .replaceAll("=", "");
-  socket.serializeAttachment(client ? { client: true } : "ready");
+  socket.serializeAttachment(
+    route === "directory" ? { directory: true } : client ? { client: true } : "ready",
+  );
   socket.send(JSON.stringify({ type: "authenticated", proof }));
 }

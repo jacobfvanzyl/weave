@@ -18,7 +18,7 @@ export function grant(options?: Parameters<typeof fauxProvider>[0]): Grant {
     if (last.role === "user" && typeof last.content === "string") {
       const [verb, ...words] = last.content.split(" ");
       const text = words.join(" ");
-      if (verb === "api") return call("api", { method: text });
+      if (verb === "api") return call("api", text.startsWith("{") ? JSON.parse(text) : { method: text });
       if (verb === "ask") return call("ask", { question: text });
       if (verb === "sleep") return call("wait_until", { until: text });
       if (verb === "run") return call("shell", { command: text });
