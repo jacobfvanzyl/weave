@@ -242,7 +242,9 @@ function remember(hash, browsing = false) {
 }
 function go(target, hash = '') {
   page = target;
-  remember(hash || routes[page], page === 1);
+  // Both comparison and action pickers can advance faster than WebKit allows
+  // history changes. Keep rendering every new selection immediately.
+  remember(hash || routes[page], page === 1 || page === 5);
   render();
   window.scrollTo(0, 0);
 }

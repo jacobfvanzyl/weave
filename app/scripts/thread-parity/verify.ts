@@ -79,6 +79,7 @@ try {
           await button('M21').click();
           await button('Action · Open the current file from Git').click();
           assert.equal(await picker.inputValue(), 'git-file');
+          await page.waitForURL('**#actions/git-file');
         }
         await button('Overview').click();
       }
