@@ -105,15 +105,19 @@ Work with native Threads by ID, through the Dispatcher
 Usage: weave thread <COMMAND>
 
 Commands:
-  ls       List accessible native Thread IDs
-  inspect  Show current state, including the original pending request
-  events   Replay public events and replacement state as JSON lines
-  prompt   Queue a turn and return its receipt. Reads stdin without text
-  steer    Steer a running turn
-  cancel   Stop a turn without closing the Thread
-  answer   Answer a question
-  decide   Decide a pending approval on its original target
-  help     Print this message or the help of the given subcommand(s)
+  ls           List accessible native Thread IDs
+  create       Create an independent Thread without a home or compute
+  set-home     Assign or move the home Session for future work
+  detach-home  Detach the home without stopping work
+  close        Permanently stop the Thread. Keep its history readable
+  inspect      Show current state, including the original pending request
+  events       Replay public events and replacement state as JSON lines
+  prompt       Queue a turn and return its receipt. Reads stdin without text
+  steer        Steer a running turn
+  cancel       Stop a turn without closing the Thread
+  answer       Answer a question
+  decide       Decide a pending approval on its original target
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -125,6 +129,78 @@ List accessible native Thread IDs
 Usage: weave thread ls
 
 Options:
+  -h, --help
+          Print help
+
+$ weave thread create --help
+Create an independent Thread without a home or compute
+
+Usage: weave thread create [OPTIONS]
+
+Options:
+      --key <KEY>
+          Reuse the key to recover the same Thread after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave thread set-home --help
+Assign or move the home Session for future work
+
+Usage: weave thread set-home [OPTIONS] <THREAD_ID> <SESSION_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+  <SESSION_ID>
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread detach-home --help
+Detach the home without stopping work
+
+Usage: weave thread detach-home [OPTIONS] <THREAD_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave thread close --help
+Permanently stop the Thread. Keep its history readable
+
+Usage: weave thread close [OPTIONS] <THREAD_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
   -h, --help
           Print help
 

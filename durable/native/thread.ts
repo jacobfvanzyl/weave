@@ -164,19 +164,22 @@ export class Thread {
       }
       await this.alarm(Date.now() + heartbeat);
       const hash = await digest(b);
-      const receipt = await this.#edit((s, pi) => admit(s, pi, b, hash));
+      const receipt = await this.#edit((s, pi) =>
+        admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined),
+      );
       view.send(this.#frame(receipt));
       await this.#advance();
     });
   }
 
   setHome(home: string | null) {
-    return this.#serial(() =>
-      this.#edit((s) => {
+    return this.#serial(async () => {
+      await this.#edit((s) => {
         if (s.closed || (home !== null && !this.services.session(home))) throw Error("Unavailable Session");
         s.home = home;
-      }),
-    );
+      });
+      await this.#publish();
+    });
   }
 
   grantTree(tree: string | null) {
@@ -189,11 +192,12 @@ export class Thread {
   }
 
   sessionEnded(id: string) {
-    return this.#serial(() =>
-      this.#edit((s) => {
+    return this.#serial(async () => {
+      await this.#edit((s) => {
         if (s.home === id) s.home = null;
-      }),
-    );
+      });
+      await this.#publish();
+    });
   }
 
   closeThread() {

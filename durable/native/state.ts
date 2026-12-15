@@ -110,19 +110,33 @@ export function close(s: PolicyState, { tx, inbox }: Session) {
 
 export async function admit(
   s: PolicyState,
-  { tx, root, append, live, inbox }: Session,
+  pi: Session,
   command: Incoming,
   hash: string,
+  ownerSession?: (id: string) => boolean,
 ): Promise<Body> {
-  const { generation, key, turnId } = command;
+  const { tx, root, append, live, inbox } = pi;
+  const { generation, key } = command;
   const reject = (reason: Rejection): Body => ({ kind: "rejected", key, reason });
   const accepted: Body = { kind: "accepted", key };
   if (generation !== s.generation) return reject("staleGeneration");
-  if (!validCommand(command)) return reject("invalid");
-  const { action } = command;
+  if (command.kind === "manage" && !ownerSession) return reject("forbidden");
   const prior = await tx.doc(Receipt, root.id, key, null);
   if (prior.hash) return prior.hash === hash ? accepted : reject("keyConflict");
   if (s.closed) return reject("forbidden");
+  if (command.kind === "manage") {
+    const { change } = command;
+    if (change.kind === "close") close(s, pi);
+    else if (change.kind === "detachHome") s.home = null;
+    else {
+      if (!change.sessionId || !ownerSession?.(change.sessionId)) return reject("invalid");
+      s.home = change.sessionId;
+    }
+    prior.hash = hash;
+    return accepted;
+  }
+  if (!validCommand(command)) return reject("invalid");
+  const { action, turnId } = command;
   const submit = action.kind === "submit";
   const t = s.turn;
   const queued = inbox.items.findIndex(
@@ -181,6 +195,7 @@ export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
     kind: "state",
     head: { generation: s.generation, entryId: (await tx.latestEntryId(root.id)) ?? 0 },
     closed: s.closed,
+    home: s.home,
     active: (input?.data as InputData | undefined)?.turnId ?? null,
     queued: inbox.items.map((i) => ({ ...i.entry.data, text: i.content })),
     pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,

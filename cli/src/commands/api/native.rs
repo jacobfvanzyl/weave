@@ -19,6 +19,8 @@ use weave_host_client::carry;
 use weave_host_client::carry::Carried;
 use weave_host_client::carry::Via;
 use weave_host_protocol::dispatcher::CarriedStream;
+use weave_host_protocol::dispatcher::DIRECTORY_ROUTE;
+use weave_host_protocol::dispatcher::NATIVE_DIRECTORY;
 use weave_host_protocol::dispatcher::NATIVE_THREADS;
 use weave_host_protocol::dispatcher::ResolveThreadRequest;
 use weave_host_protocol::dispatcher::ThreadPlacementsRequest;
@@ -27,8 +29,11 @@ use weave_host_protocol::threads::is_weave_id;
 use weave_thread_protocol::v2::Action;
 use weave_thread_protocol::v2::Answer;
 use weave_thread_protocol::v2::Body;
+use weave_thread_protocol::v2::Change;
 use weave_thread_protocol::v2::Content;
 use weave_thread_protocol::v2::Cursor;
+use weave_thread_protocol::v2::DirectoryReply;
+use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::Frame;
 use weave_thread_protocol::v2::Item;
 use weave_thread_protocol::v2::Protocol;
@@ -102,39 +107,19 @@ impl View {
     }
 
     async fn send(&mut self, body: Body) -> anyhow::Result<()> {
-        let mut line = serde_json::to_string(&Frame {
-            protocol: Protocol::V2,
-            thread_id: self.id.clone(),
-            body,
-        })?;
-        ensure!(line.len() <= 128 * 1024, "Thread request too large");
-        match &mut self.wire {
-            Carried::Socket(_, w) => {
-                line.push('\n');
-                w.write_all(line.as_bytes()).await?;
-            }
-            Carried::WebSocket(ws) => ws.send(Message::Text(line.into())).await?,
-        }
-        Ok(())
+        write(
+            &mut self.wire,
+            &Frame {
+                protocol: Protocol::V2,
+                thread_id: self.id.clone(),
+                body,
+            },
+        )
+        .await
     }
 
     async fn receive(&mut self) -> anyhow::Result<Body> {
-        let frame: Frame = match &mut self.wire {
-            Carried::Socket(r, _) => {
-                let mut line = String::new();
-                r.take(1024 * 1024 + 1).read_line(&mut line).await?;
-                ensure!(line.ends_with('\n'), "incomplete Thread frame, reattach");
-                serde_json::from_str(&line)?
-            }
-            Carried::WebSocket(ws) => loop {
-                match ws.next().await.context("Thread disconnected")?? {
-                    Message::Text(text) => break serde_json::from_str(&text)?,
-                    Message::Ping(_) => ws.flush().await?,
-                    Message::Pong(_) => {}
-                    _ => bail!("Thread disconnected, reattach"),
-                }
-            },
-        };
+        let frame: Frame = read(&mut self.wire).await?;
         ensure!(frame.thread_id == self.id, "wrong Thread in reply");
         if let Body::ResetRequired { .. } = frame.body {
             bail!("stale cursor, replay without --after");
@@ -143,31 +128,153 @@ impl View {
     }
 }
 
+async fn write(wire: &mut Carried, value: &impl serde::Serialize) -> anyhow::Result<()> {
+    let mut line = serde_json::to_string(value)?;
+    ensure!(line.len() <= 128 * 1024, "Thread request too large");
+    match wire {
+        Carried::Socket(_, w) => {
+            line.push('\n');
+            w.write_all(line.as_bytes()).await?;
+        }
+        Carried::WebSocket(ws) => ws.send(Message::Text(line.into())).await?,
+    }
+    Ok(())
+}
+
+async fn read<T: serde::de::DeserializeOwned>(wire: &mut Carried) -> anyhow::Result<T> {
+    let frame: T = match wire {
+        Carried::Socket(r, _) => {
+            let mut line = String::new();
+            r.take(1024 * 1024 + 1).read_line(&mut line).await?;
+            ensure!(line.ends_with('\n'), "incomplete Thread frame, reattach");
+            serde_json::from_str(&line)?
+        }
+        Carried::WebSocket(ws) => loop {
+            match ws.next().await.context("Thread disconnected")?? {
+                Message::Text(text) => break serde_json::from_str(&text)?,
+                Message::Ping(_) => ws.flush().await?,
+                Message::Pong(_) => {}
+                _ => bail!("Thread disconnected, reattach"),
+            }
+        },
+    };
+    Ok(frame)
+}
+
+async fn directory(via: &Via, request: DirectoryRequest) -> anyhow::Result<DirectoryReply> {
+    timeout(WAIT, async {
+        let (mut wire, opened) = carry::open(
+            via,
+            &client_info("weave-cli"),
+            DIRECTORY_ROUTE,
+            CarriedStream::Host,
+        )
+        .await?;
+        ensure!(
+            opened.host_id == DIRECTORY_ROUTE,
+            "Dispatcher changed directory"
+        );
+        write(&mut wire, &request).await?;
+        match read(&mut wire).await? {
+            DirectoryReply::Error { message } => bail!("Thread directory: {message}"),
+            reply => Ok(reply),
+        }
+    })
+    .await?
+}
+
 enum Operation {
     Inspect,
     Events {
         after: Option<Cursor>,
         follow: bool,
     },
-    Command {
+    Submit {
         generation: Option<String>,
         key: String,
-        turn_id: String,
-        action: Action,
+        mutation: Mutation,
     },
 }
 
 pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
     let prompt = |text| vec![Content::Text { text }];
     let (id, op) = match call {
+        Call::ThreadSetHome {
+            thread_id,
+            session_id,
+            key,
+            generation,
+        } => (
+            thread_id,
+            Operation::Submit {
+                key,
+                generation,
+                mutation: Mutation::Owner(Change::SetHome { session_id }),
+            },
+        ),
+        Call::ThreadDetachHome {
+            thread_id,
+            key,
+            generation,
+        } => (
+            thread_id,
+            Operation::Submit {
+                key,
+                generation,
+                mutation: Mutation::Owner(Change::DetachHome {}),
+            },
+        ),
+        Call::ThreadClose {
+            thread_id,
+            key,
+            generation,
+        } => (
+            thread_id,
+            Operation::Submit {
+                key,
+                generation,
+                mutation: Mutation::Owner(Change::Close {}),
+            },
+        ),
+        Call::ThreadCreate { key } => {
+            let (api, via) = timeout(WAIT, connect()).await??;
+            ensure!(
+                api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
+                "Dispatcher has no native Thread directory"
+            );
+            api.shutdown().await;
+            let reply = directory(&via, DirectoryRequest::Create { key: key.clone() })
+                .await
+                .with_context(|| format!("retry creation with --key {key:?}"))?;
+            let DirectoryReply::Created {
+                key: returned,
+                thread_id,
+            } = reply
+            else {
+                bail!("expected creation receipt")
+            };
+            ensure!(
+                returned == key && is_weave_id(&ThreadId::new(thread_id.clone())),
+                "invalid creation receipt"
+            );
+            println!("{}", json!({"threadId":thread_id,"key":key}));
+            return Ok(ExitCode::SUCCESS);
+        }
         Call::Whoami {} | Call::ThreadList {} => {
-            let (api, _) = timeout(WAIT, connect()).await??;
+            let (api, via) = timeout(WAIT, connect()).await??;
             let hello = api.hello();
             if matches!(call, Call::Whoami {}) {
                 println!(
                     "{}",
                     json!({"caller":"person", "dispatcherId":hello.id, "device":hello.device})
                 );
+            } else if hello.features.iter().any(|s| s == NATIVE_DIRECTORY) {
+                let DirectoryReply::List { thread_ids } =
+                    directory(&via, DirectoryRequest::List {}).await?
+                else {
+                    bail!("expected Thread inventory")
+                };
+                println!("{}", json!({"threadIds":thread_ids}));
             } else {
                 ensure!(
                     hello.features.iter().any(|s| s == NATIVE_THREADS),
@@ -204,13 +311,15 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
         } => (
             thread_id,
-            Operation::Command {
-                turn_id: key.clone(),
-                key,
+            Operation::Submit {
                 generation,
-                action: Action::Submit {
-                    prompt: prompt(text),
-                },
+                mutation: Mutation::Turn(
+                    key.clone(),
+                    Action::Submit {
+                        prompt: prompt(text),
+                    },
+                ),
+                key,
             },
         ),
         Call::ThreadSteer {
@@ -221,13 +330,15 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
         } => (
             thread_id,
-            Operation::Command {
-                key,
+            Operation::Submit {
                 generation,
-                turn_id,
-                action: Action::Steer {
-                    prompt: prompt(text),
-                },
+                mutation: Mutation::Turn(
+                    turn_id,
+                    Action::Steer {
+                        prompt: prompt(text),
+                    },
+                ),
+                key,
             },
         ),
         Call::ThreadCancel {
@@ -237,11 +348,10 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
         } => (
             thread_id,
-            Operation::Command {
-                key,
+            Operation::Submit {
                 generation,
-                turn_id,
-                action: Action::Cancel {},
+                mutation: Mutation::Turn(turn_id, Action::Cancel {}),
+                key,
             },
         ),
         Call::ThreadAnswer {
@@ -253,14 +363,16 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
         } => (
             thread_id,
-            Operation::Command {
-                key,
+            Operation::Submit {
                 generation,
-                turn_id,
-                action: Action::Answer {
-                    request_id,
-                    answer: Answer::Text { text },
-                },
+                mutation: Mutation::Turn(
+                    turn_id,
+                    Action::Answer {
+                        request_id,
+                        answer: Answer::Text { text },
+                    },
+                ),
+                key,
             },
         ),
         Call::ThreadDecide {
@@ -272,14 +384,16 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             generation,
         } => (
             thread_id,
-            Operation::Command {
-                key,
+            Operation::Submit {
                 generation,
-                turn_id,
-                action: Action::Answer {
-                    request_id,
-                    answer: Answer::Decision { allow },
-                },
+                mutation: Mutation::Turn(
+                    turn_id,
+                    Action::Answer {
+                        request_id,
+                        answer: Answer::Decision { allow },
+                    },
+                ),
+                key,
             },
         ),
     };
@@ -290,6 +404,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
     };
     view.send(Body::Attach { after }).await?;
     let mut request = None;
+    let mut last_assistant = None;
     let state = loop {
         let body = timeout(WAIT, view.receive()).await??;
         if matches!(op, Operation::Events { .. }) {
@@ -298,6 +413,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         match body {
             Body::State { .. } => break body,
             Body::Entry { item, .. } => match &item {
+                Item::Assistant { text } => last_assistant = Some(text.clone()),
                 Item::Question { request_id, .. }
                 | Item::ToolProposed {
                     approval_id: Some(request_id),
@@ -318,11 +434,20 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 .map(|(_, item)| item);
             println!(
                 "{}",
-                json!({"threadId": view.id, "state":state, "request":pending_request})
+                json!({"threadId": view.id, "state":state, "request":pending_request,"lastAssistant":last_assistant})
             );
         }
         Operation::Events { follow, .. } => {
-            if follow && !matches!(state, Body::State { closed: true, .. }) {
+            if follow
+                && !matches!(
+                    state,
+                    Body::State {
+                        closed: true,
+                        active: None,
+                        ..
+                    }
+                )
+            {
                 loop {
                     let body = view.receive().await?;
                     ensure!(
@@ -330,54 +455,85 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                         "unexpected Thread event"
                     );
                     println!("{}", serde_json::to_string(&body)?);
-                    if matches!(body, Body::State { closed: true, .. }) {
+                    if matches!(
+                        body,
+                        Body::State {
+                            closed: true,
+                            active: None,
+                            ..
+                        }
+                    ) {
                         break;
                     }
                 }
             }
         }
-        Operation::Command {
+        Operation::Submit {
             key,
             generation,
-            turn_id,
-            action,
+            mutation,
         } => {
-            ensure!(
-                generation.as_ref().is_none_or(|g| g == &head.generation),
-                "Thread generation changed, inspect it before issuing a new command"
-            );
-            let command = Body::Command {
-                generation: head.generation.clone(),
-                key: key.clone(),
-                turn_id: turn_id.clone(),
-                action,
-            };
-            // Never submit again on transport loss. Report even an auto-generated
-            // key so the caller can safely retry against the same authority.
-            let result = timeout(WAIT, async {
-                view.send(command).await?;
-                loop {
-                    match view.receive().await? {
-                        Body::Accepted { key: k } if k == key => return Ok(None),
-                        Body::Rejected { key: k, reason } if k == key => return Ok(Some(reason)),
-                        Body::Entry { .. } | Body::State { .. } => {}
-                        _ => bail!("unexpected Thread command receipt"),
-                    }
-                }
-            })
-            .await;
-            match result {
-                Ok(Ok(None)) => println!(
-                    "{}",
-                    json!({"threadId":view.id,"key":key,"generation":head.generation,"turnId":turn_id,"accepted":true})
-                ),
-                Ok(Ok(Some(reason))) => bail!("command rejected ({reason:?})"),
-                other => bail!(
-                    "missing receipt ({other:?}), retry identical arguments with --key {key:?} --generation {:?}",
-                    head.generation
-                ),
-            }
+            submit(&mut view, head, generation, key, mutation).await?;
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+enum Mutation {
+    Turn(String, Action),
+    Owner(Change),
+}
+
+async fn submit(
+    view: &mut View,
+    head: &Cursor,
+    generation: Option<String>,
+    key: String,
+    mutation: Mutation,
+) -> anyhow::Result<()> {
+    ensure!(
+        generation.as_ref().is_none_or(|g| g == &head.generation),
+        "Thread generation changed, inspect it before issuing a new command"
+    );
+    let mut receipt =
+        json!({"threadId":view.id,"key":key,"generation":head.generation,"accepted":true});
+    let command = match mutation {
+        Mutation::Turn(turn_id, action) => {
+            receipt["turnId"] = json!(turn_id);
+            Body::Command {
+                generation: head.generation.clone(),
+                key: key.clone(),
+                turn_id,
+                action,
+            }
+        }
+        Mutation::Owner(change) => Body::Manage {
+            generation: head.generation.clone(),
+            key: key.clone(),
+            change,
+        },
+    };
+    // Never submit again on transport loss. Report even an auto-generated
+    // key so the caller can safely retry against the same authority.
+    let result = timeout(WAIT, async {
+        view.send(command).await?;
+        loop {
+            match view.receive().await? {
+                Body::Accepted { key: k } if k == key => return Ok(None),
+                Body::Rejected { key: k, reason } if k == key => return Ok(Some(reason)),
+                Body::Entry { .. } | Body::State { .. } => {}
+                _ => bail!("unexpected Thread command receipt"),
+            }
+        }
+    })
+    .await;
+    match result {
+        Ok(Ok(None)) => println!("{receipt}"),
+        Ok(Ok(Some(reason))) => bail!("command rejected ({reason:?})"),
+        other => bail!(
+            "missing receipt ({other:?}), retry identical arguments with --key {key:?} --generation {:?}",
+            head.generation
+        ),
+    }
+    Ok(())
 }

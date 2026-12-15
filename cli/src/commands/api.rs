@@ -53,6 +53,22 @@ pub enum Thread {
     /// List accessible native Thread IDs.
     #[command(alias = "list")]
     Ls,
+    /// Create an independent Thread without a home or compute.
+    Create {
+        /// Reuse the key to recover the same Thread after a lost reply.
+        #[arg(long, default_value_t = format!("create-{}", random_id(16)), hide_default_value = true)]
+        key: String,
+    },
+    /// Assign or move the home Session for future work.
+    SetHome {
+        #[command(flatten)]
+        target: Mutation,
+        session_id: String,
+    },
+    /// Detach the home without stopping work.
+    DetachHome(Mutation),
+    /// Permanently stop the Thread. Keep its history readable.
+    Close(Mutation),
     /// Show current state, including the original pending request.
     Inspect { thread_id: String },
     /// Replay public events and replacement state as JSON lines.
@@ -112,6 +128,39 @@ pub enum Decision {
 pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
     let call = match command {
         Thread::Ls => Call::ThreadList {},
+        Thread::Create { key } => Call::ThreadCreate { key },
+        Thread::SetHome {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            session_id,
+        } => Call::ThreadSetHome {
+            thread_id,
+            key,
+            generation,
+            session_id,
+        },
+        Thread::DetachHome(Mutation {
+            thread_id,
+            key,
+            generation,
+        }) => Call::ThreadDetachHome {
+            thread_id,
+            key,
+            generation,
+        },
+        Thread::Close(Mutation {
+            thread_id,
+            key,
+            generation,
+        }) => Call::ThreadClose {
+            thread_id,
+            key,
+            generation,
+        },
         Thread::Inspect { thread_id } => Call::ThreadInspect { thread_id },
         Thread::Events {
             thread_id,

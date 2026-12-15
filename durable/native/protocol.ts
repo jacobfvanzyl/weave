@@ -8,7 +8,8 @@ export const protocol: Protocol = "weave.thread.v2";
 // Validate the envelope before admission. An invalid action gets a keyed
 // rejection, so leave its contents to validCommand below.
 const envelope = compile({ ...schema, $defs: { ...schema.$defs, Action: {} } });
-export type Incoming = Omit<Command, "action"> & { action: unknown };
+export type Incoming =
+  (Omit<Command, "action"> & { action: unknown }) | Extract<Frame["body"], { kind: "manage" }>;
 type Envelope = Omit<Frame, "body"> & { body: Exclude<Frame["body"], Command> | Incoming };
 const actionSchema = compile({ $defs: schema.$defs, $ref: "#/$defs/Action" });
 const id = (value: unknown): value is string => typeof value === "string" && value.length > 0;
@@ -27,10 +28,11 @@ export function validate(frame: unknown, threadId: string, view: View) {
     if (body.after && !id(body.after.generation)) throw Error("Invalid cursor");
     return body;
   }
-  if (body.kind !== "command" || !view.attached || !id(body.key)) throw Error("Expected attached command");
+  if ((body.kind !== "command" && body.kind !== "manage") || !view.attached || !id(body.key))
+    throw Error("Expected attached command");
   return body;
 }
-export function validCommand(c: Incoming): c is Command {
+export function validCommand(c: Extract<Incoming, { kind: "command" }>): c is Command {
   if (!id(c.turnId) || !actionSchema.check(c.action)) return false;
   const a = c.action as Action;
   if (a.kind === "submit" || a.kind === "steer")
@@ -50,8 +52,10 @@ export function canonical(a: unknown) {
       : v,
   );
 }
-export async function digest({ turnId, action }: Incoming) {
-  const bytes = new TextEncoder().encode(canonical({ turnId, action }));
+export async function digest(c: Incoming) {
+  const bytes = new TextEncoder().encode(
+    canonical(c.kind === "manage" ? { change: c.change } : { turnId: c.turnId, action: c.action }),
+  );
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
     n.toString(16).padStart(2, "0"),
   ).join("");

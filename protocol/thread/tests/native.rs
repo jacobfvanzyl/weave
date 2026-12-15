@@ -30,6 +30,7 @@ fn replay(path: &str) -> Vec<Item> {
                 pending,
                 partial,
                 closed,
+                ..
             } => {
                 assert!(head.entry_id >= pos);
                 idle = active.is_none()

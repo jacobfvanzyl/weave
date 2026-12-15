@@ -14,6 +14,27 @@ pub enum Call {
     Whoami {},
     #[serde(rename = "thread.list")]
     ThreadList {},
+    #[serde(rename = "thread.create")]
+    ThreadCreate { key: String },
+    #[serde(rename = "thread.setHome")]
+    ThreadSetHome {
+        thread_id: String,
+        session_id: String,
+        key: String,
+        generation: Option<String>,
+    },
+    #[serde(rename = "thread.detachHome")]
+    ThreadDetachHome {
+        thread_id: String,
+        key: String,
+        generation: Option<String>,
+    },
+    #[serde(rename = "thread.close")]
+    ThreadClose {
+        thread_id: String,
+        key: String,
+        generation: Option<String>,
+    },
     #[serde(rename = "thread.inspect")]
     ThreadInspect { thread_id: String },
     #[serde(rename = "thread.events")]

@@ -24,6 +24,124 @@
     }
   },
   {
+    "name": "thread.create",
+    "description": "Create a Thread without a home or compute.",
+    "access": "command",
+    "output": "created",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.setHome",
+    "description": "Assign or move the home Session.",
+    "access": "owner",
+    "output": "managed",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "sessionId",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.detachHome",
+    "description": "Detach the home without stopping work.",
+    "access": "owner",
+    "output": "managed",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.close",
+    "description": "Stop work permanently. History stays readable.",
+    "access": "owner",
+    "output": "managed",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "thread.inspect",
     "description": "Read the live state and pending request.",
     "access": "read",

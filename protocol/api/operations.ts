@@ -19,10 +19,13 @@ type Outputs = {
   identity:
     | { caller: "person"; dispatcherId: string; device: { id: string; name: string } | null }
     | { caller: "agent"; threadId: string; turnId?: string; home: string | null };
+  created: { key: string; threadId: string };
+  managed: { accepted: true; threadId: string; key: string; generation: string };
   threadIds: { threadIds: string[] };
   snapshot: {
     threadId: string;
     state: Extract<Body, { kind: "state" }>;
+    lastAssistant: string | null;
     request: Extract<Item, { kind: "question" | "toolProposed" }> | null;
   };
   stream: Extract<Body, { kind: "state" | "entry" }>;
@@ -34,7 +37,7 @@ function operation<
   const O extends (keyof P)[] = [],
 >(
   description: string,
-  access: "self" | "read" | "command" | "decision",
+  access: "self" | "read" | "command" | "decision" | "owner",
   output: R,
   properties: P,
   optional?: O,
@@ -59,6 +62,28 @@ const generation = {
 export const operations = {
   whoami: operation("Identify the authenticated caller and its context.", "self", "identity", {}),
   "thread.list": operation("List native Threads in scope.", "self", "threadIds", {}),
+  "thread.create": operation("Create a Thread without a home or compute.", "command", "created", { key }),
+  "thread.setHome": operation(
+    "Assign or move the home Session.",
+    "owner",
+    "managed",
+    { threadId, sessionId: string, key, generation },
+    ["generation"],
+  ),
+  "thread.detachHome": operation(
+    "Detach the home without stopping work.",
+    "owner",
+    "managed",
+    { threadId, key, generation },
+    ["generation"],
+  ),
+  "thread.close": operation(
+    "Stop work permanently. History stays readable.",
+    "owner",
+    "managed",
+    { threadId, key, generation },
+    ["generation"],
+  ),
   "thread.inspect": operation("Read the live state and pending request.", "read", "snapshot", { threadId }),
   "thread.events": operation(
     "Replay public entries and state as JSON lines. Follow stays attached.",
@@ -114,8 +139,32 @@ export type Args<M extends Method> = Partial<Fields<M>> &
   Pick<Fields<M>, Input<M>["required"][number] & keyof Fields<M>>;
 export type Call = { [M in Method]: { method: M; args: Args<M> } }[Method];
 
-export function catalog(caller: "person" | "agent") {
+export const childMethods = [
+  "thread.list",
+  "thread.create",
+  "thread.inspect",
+  "thread.prompt",
+  "thread.cancel",
+] as const;
+// A delegated mutation must never infer a generation from whichever
+// incarnation happens to reply at execution time.
+type ChildMethod = (typeof childMethods)[number];
+export type ChildCall = {
+  [M in ChildMethod]: { method: M; args: Required<Args<M>> };
+}[ChildMethod];
+export function catalog(caller: "person" | "agent" | "parent") {
   return (Object.keys(operations) as Method[])
-    .filter((name) => caller === "person" || operations[name].access === "self")
-    .map((name) => ({ name, ...operations[name] }));
+    .filter(
+      (name) =>
+        caller === "person" ||
+        operations[name].access === "self" ||
+        (caller === "parent" && childMethods.some((m) => m === name)),
+    )
+    .map((name) => {
+      const op = operations[name];
+      if (caller === "parent" && (name === "thread.prompt" || name === "thread.cancel")) {
+        return { name, ...op, input: { ...op.input, required: Object.keys(op.input.properties) } };
+      }
+      return { name, ...op };
+    });
 }

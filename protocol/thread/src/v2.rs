@@ -52,6 +52,11 @@ pub enum Body {
         turn_id: String,
         action: Action,
     },
+    Manage {
+        generation: String,
+        key: String,
+        change: Change,
+    },
     Accepted {
         key: String,
     },
@@ -70,6 +75,7 @@ pub enum Body {
     State {
         head: Cursor,
         closed: bool,
+        home: Option<String>,
         active: Option<String>,
         pending: Option<String>,
         queued: Vec<Queued>,
@@ -224,4 +230,47 @@ pub enum TurnOutcome {
     Cancelled {},
     Failed { message: String },
     Interrupted {},
+}
+
+/// Owner-only changes are independent of any turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Change {
+    SetHome { session_id: String },
+    DetachHome {},
+    Close {},
+}
+
+/// Separate authenticated directory channel. No Thread has to exist yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum DirectoryRequest {
+    Create { key: String },
+    List {},
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum DirectoryReply {
+    Created { key: String, thread_id: String },
+    List { thread_ids: Vec<String> },
+    Error { message: String },
 }

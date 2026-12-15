@@ -7,6 +7,7 @@ export type Cursor = { generation: string; entryId: number };
 export type Body =
   | { kind: "attach"; after?: Cursor | null }
   | { kind: "command"; generation: string; key: string; turnId: string; action: Action }
+  | { kind: "manage"; generation: string; key: string; change: Change }
   | { kind: "accepted"; key: string }
   | { kind: "rejected"; key: string; reason: Rejection }
   | { kind: "resetRequired"; head: Cursor }
@@ -15,6 +16,7 @@ export type Body =
       kind: "state";
       head: Cursor;
       closed: boolean;
+      home: string | null;
       active: string | null;
       pending: string | null;
       queued: Queued[];
@@ -60,3 +62,12 @@ export type TurnOutcome =
   | { kind: "cancelled" }
   | { kind: "failed"; message: string }
   | { kind: "interrupted" };
+
+/** Owner-only changes are independent of any turn. */
+export type Change = { kind: "setHome"; sessionId: string } | { kind: "detachHome" } | { kind: "close" };
+/** Separate authenticated directory channel. No Thread has to exist yet. */
+export type DirectoryRequest = { kind: "create"; key: string } | { kind: "list" };
+export type DirectoryReply =
+  | { kind: "created"; key: string; threadId: string }
+  | { kind: "list"; threadIds: string[] }
+  | { kind: "error"; message: string };

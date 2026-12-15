@@ -6,7 +6,7 @@ import type { ToolSpec, result, unknown } from "../waits.ts";
 export type Command = Extract<Body, { kind: "command" }>;
 export type Snapshot = Extract<Body, { kind: "state" }>;
 export type Send = (frame: Frame) => void;
-export type View = { attached?: boolean; attach(value: boolean): void; send: Send };
+export type View = { owner?: boolean; attached?: boolean; attach(value: boolean): void; send: Send };
 export type Placement = "worker" | "local";
 export type Settings = {
   model: { provider: string; modelId: string };
@@ -46,7 +46,7 @@ export type Call = {
   name: string;
   args: JsonObject;
   callId: string;
-  service?: "files" | "compute" | "mcp";
+  service?: "files" | "compute" | "mcp" | "children";
   key?: string;
   target?: Target;
   requestId?: string;
@@ -71,6 +71,7 @@ export type Services = {
   session(id: string): Selection | null;
   files: Service;
   compute: Service;
+  children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
   mcp?: Service & { tools: ToolSpec[] };
 };
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];

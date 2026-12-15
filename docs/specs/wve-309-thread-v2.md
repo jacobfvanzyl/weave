@@ -33,7 +33,8 @@ of a Thread and survives a restart.
    Apply the same rules to later batches over the open connection.
 4. Replace the **entire** live view on each state, even with an unchanged
    head. It contains the active turn ID, queued inputs and steers, pending
-   request ID, partial assistant text and closed flag. Show the pending
+   request ID, partial assistant text, nullable home Session ID and closed
+   flag. Show the pending
    request using the matching question or proposal in the journal. An empty
    partial clears a draft. Display committed text once. A reconnect can skip
    intermediate drafts or show revised text.
@@ -64,6 +65,22 @@ compute access, move a Thread, or close it.
   grant before dispatch. An unknown operation outcome fails the turn.
 * Reattach, replay and closing a view never authorize or repeat work. Close
   Thread cancels remaining work and seals the Thread. Its journal stays readable.
+
+## Owner controls (WVE-310)
+
+An authenticated directory client may also send `manage` after attaching.
+It carries `generation`, `key` and one `change` of kind `setHome` (with
+`sessionId`), `detachHome` or `close`. It shares the command receipt space.
+The authority derives owner access from the connection. Ordinary views
+cannot grant themselves that access. A home change replaces `state.home`
+even if the journal head stays unchanged.
+
+Creation precedes attachment. The [directory](../../protocol/api/README.md)
+accepts `create` with a key and `list` on a separately authenticated channel.
+The Dispatcher checks the directory's claim before connecting a dynamic
+Thread. A directory failure cannot transfer authority to a Host. A child
+call uses the child's normal command admission with a pinned generation.
+The relationship is checked independently of any home or compute assignment.
 
 Host v3 and [native v1](wve-308-native-threads.md) keep their own formats.
 Never reinterpret a v1 sequence number as a v2 entry ID.

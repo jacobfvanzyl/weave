@@ -629,3 +629,24 @@ test("Pi discovers its own scope without compute and cannot decide approvals", a
     false,
   );
 });
+
+test("owner commands cannot be forged by an attached view and home changes replace live state", async (t) => {
+  const c = await open(t);
+  const head = c.latest("state").head;
+  const move = {
+    kind: "manage",
+    key: "move",
+    generation: head.generation,
+    change: { kind: "setHome", sessionId: "a" },
+  };
+  await c.send(move);
+  assert.equal(c.latest("rejected").reason, "forbidden");
+  await assert.rejects(c.send({ ...move, owner: true }), /Invalid envelope/);
+  await c.thread.setHome("a");
+  assert.equal(c.latest("state").home, "a");
+  await c.thread.sessionEnded("a");
+  assert.equal(c.latest("state").home, null);
+  assert.deepEqual(c.latest("state").head, head);
+  await c.submit("1", "still here");
+  assert.equal((await c.wait("assistant")).text, "Echo still here");
+});

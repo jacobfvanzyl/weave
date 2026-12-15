@@ -194,6 +194,31 @@
         {
           "type": "object",
           "properties": {
+            "change": {
+              "$ref": "#/$defs/Change"
+            },
+            "generation": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "manage"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "generation",
+            "key",
+            "change"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "key": {
               "type": "string"
             },
@@ -283,6 +308,12 @@
             "head": {
               "$ref": "#/$defs/Cursor"
             },
+            "home": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "state"
@@ -310,6 +341,54 @@
             "closed",
             "queued",
             "partial"
+          ]
+        }
+      ]
+    },
+    "Change": {
+      "description": "Owner-only changes are independent of any turn.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "setHome"
+            },
+            "sessionId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "sessionId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "detachHome"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "close"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
           ]
         }
       ]
