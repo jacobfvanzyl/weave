@@ -6,7 +6,9 @@
 
 **One note, one Coppermind file.** Write locally, sync through the Dispatcher, and use a Host when there is something to run. Keep the drawing editable in PencilKit and readable elsewhere. Use **Page** to read, write, draw and run code. Use **Canvas** to arrange those same cells in space. Apple Files access is out of scope.
 
-The person's Dispatcher stores and indexes the notes. Hosts get only what the person sends. A text cell holds as many paragraphs as I write until I split it. Handwriting and drawings live in their own ink cells. Ink-to-text tools can come later. When I bring a Thread or terminal into a note I get the full interactive Block inline. An answer reference follows the latest answer until I freeze it. The ZIP encoding is still a proposal.
+**[Architecture decision](../adr/0046-devices-save-notes-and-the-dispatcher-keeps-the-library.md).** The device saves first. My Dispatcher stores and indexes the shared library. Mac, iPad and iPhone keep recent and pinned notes offline and fetch others on demand. Hosts get only what I send. Start with the new format and leave old files untouched.
+
+**[Implementation plan](#implementation-plan).** Build local Page capture and recovery, then sync, retrieval and links. The rest of the examples show where those foundations need to lead. Canvas editing, interactive Blocks, cell inputs, agent workflows and notebooks come after the first release.
 
 **First build.** Put one sheet behind **New note** on a physical iPad. Let me write, type a caption, swipe it away, then retrieve it from Recent after a restart in airplane mode. Export one `.cpr` and check its reading copy without Weave. This tests the two things a polished mockup cannot tell us, whether the pen feels right and whether I trust the save.
 
@@ -96,7 +98,7 @@ From the cell handle or a search result, choose how to use *Studio → Wall* in 
 
 **Copy and detach.** Making a copy leaves the original in place. Give copied cells and Section descendants fresh IDs, redirect internal links within the copy and include their assets, editable ink and saved outputs. Keep ordinary links out to other notes. Freeze nested live references as labelled snapshots by default and show what will be included before copying. **Detach** is a proposed shortcut that replaces one reference in place with local content, preserving its local ID and placements. Removing a reference never deletes the source.
 
-**Offline proposal.** With the source cached, edits from either note go to the same local draft and sync against the source revision through the Dispatcher. Display pending changes wherever the cell appears. Check concurrent edits and deletion against that revision on reconnect. If only the packaged preview is available, label it **Last saved**, keep it read-only and offer to copy the available content. Explain when only a rendered image is available. A deleted source leaves a visible broken reference with its last saved preview. Never recreate the source or silently detach it.
+**Offline references.** With the source cached, edits from either note go to the same local draft and sync against the source revision through the Dispatcher. Display pending changes wherever the cell appears. Check concurrent edits and deletion against that revision on reconnect. If only the packaged preview is available, label it **Last saved**, keep it read-only and offer to copy the available content. Explain when only a rendered image is available. A deleted source leaves a visible broken reference with its last saved preview. Never recreate the source or silently detach it.
 
 ### References to work in Weave
 
@@ -146,7 +148,7 @@ Inside a Section, both halves stay together as consecutive children. A card show
 
 The first draft made the Markdown, drawing, canvas and notebook independent files on one Host. That made it easy to edit individual files elsewhere, but moving a note meant finding every companion file and keeping their revisions together. One document makes a useful promise. If I take a copy, I can open exactly what I saw, even if the Host, original thread or linked note has gone away.
 
-**Proposed v3 encoding.** Use a [ZIP container](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) with the Coppermind extension and a versioned `document.json`. This is a new encoding in the existing family. Retain the original `coppermind.document` kind. The container version is independent of React, BlockSuite and PencilKit releases. Old readers will need an upgrade to open this sample.
+**Start with v3.** Use a [ZIP container](https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT) with the Coppermind extension and a versioned `document.json`. Retain the original `coppermind.document` kind. The container version is independent of React, BlockSuite and PencilKit releases. The first writer needs only text, ink, links, reading copies and the manifest. Preserve other supported entries on round trip. Refuse a write that would discard anything the reader cannot preserve.
 
 ### Inspect a real example
 
@@ -201,6 +203,29 @@ Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://git
 
 **Read defensively.** Bound member count, sizes and expansion before and during decoding. Reject duplicate or escaping paths, symlinks, missing required entries and digest mismatches. Digests detect corruption. They confer no trust. Treat embedded content as untrusted data. Render supported fields through the app's inert views. Never execute an imported HTML preview, script or notebook on open. Preserve unknown optional fields and attachments. Refuse destructive resaves of versions the app cannot understand.
 
+## Implementation plan
+
+Use the existing Weave app and Dispatcher. The following are starting implementation choices for [ADR 0046](../adr/0046-devices-save-notes-and-the-dispatcher-keeps-the-library.md). No new service, Host installation or Apple capability is required for note capture.
+
+| Component | Responsibility |
+| --- | --- |
+| React in the [app shell](../../app/src/components/app-shell.tsx) | Mount Notes independently of pairing and Session selection. Start with a Markdown editor per text cell and render the same document in every view. Keep selection, focus, viewport and incomplete typing local to the editor. |
+| iPad native view through [the platform interface](../../app/src/app/platform.ts) | Swift and PencilKit own the active stroke, hit testing and drawing checkpoints. React supplies the cell's visible bounds and shows previews elsewhere. Commit drawing bytes natively. Send the page a revision and preview handle. |
+| Shared Rust document library, proposed `weave-coppermind` | One implementation of document IDs, edit operations, validation, package reading and writing, three-way merge and extraction of searchable content. Link it from the [Tauri core](../../app/src-tauri/Cargo.toml) and [Dispatcher](../../dispatcher/Cargo.toml). Keep UI, transport, storage and Apple APIs outside it. Treat drawing bytes as opaque. |
+| Tauri core on each device | Own one working copy per library and note ID. Persist edits, asset references, the common base, conflicts and pending uploads in app-private storage. Expose typed edit and read operations to React. Recover without a network or web view. |
+| [App Dispatcher client](../../app/src/host/dispatcher.ts) and [protocol](../../protocol/src/dispatcher.rs) | Use the existing authenticated route and generated types. Carry catalogue changes, search, bounded package transfers and conditional writes. Resume from the core's durable queue on reconnect. |
+| [Dispatcher](../../dispatcher/src/api.rs) | Order accepted revisions per note. Keep immutable packages and SQLite metadata. Derive text search and backlinks from accepted content. Send small change notices. |
+
+**Local save and published file.** The device records edits in a SQLite transaction, including a monotonically increasing local edit number. Flush large immutable assets before committing their references. A completed stroke can be durable locally before its PNG is ready. Generate the PNG from that exact drawing revision before packaging. A checkpoint, export or upload assembles one complete `.cpr` from a consistent snapshot. An acknowledgement advances the base only through the submitted edit number. Newer edits remain queued. A crash must never require replaying network requests to recover my writing.
+
+**One writer for each shared revision.** The Dispatcher compares the submitted base revision with the current one. On a mismatch it returns the current revision and leaves both drafts intact. The device fetches that package, runs the [cell merge](#when-two-devices-edit-offline) locally and resubmits against the new base. Only one upload per note is in flight from a device. A lost response retries the exact request before merging anything. The Dispatcher can later use the same conditional write path for saved answers.
+
+### Offline availability
+
+Keep a small local catalogue. Download complete recent and pinned packages in the background on **all three devices**. Prioritise an explicit open. A pin requests a download. Show **Available offline** only after verifying the complete package. Fetching a note includes its embedded previews. Following a link to another note fetches that source separately.
+
+Keep the last good copy while updating it. Evict only clean, closed notes outside Recent and Pinned. Protect drafts, pending writes, unresolved versions and their merge bases regardless of age. Under storage pressure, pause downloads and report what is missing. Offline search covers downloaded content and catalogue titles. Online search covers the shared library. An uncached hit stays visible and can be opened on reconnect.
+
 ## A library shared through the Dispatcher
 
 **The person's Dispatcher stores and indexes the shared library.** A phone can find a sketch the iPad synced even if every Host is asleep. No one chooses a Host, Project, directory or Session to take a note. A Host becomes relevant when the person asks for work to run.
@@ -229,7 +254,14 @@ This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions
 
 **Trust boundary.** The person's Dispatcher may read and index note contents, including saved answers. A newly paired phone can find a passage before downloading every file. Hosts get only what I send. Showing a Host's Block in a note gives it no access to the rest of the Page or Canvas. Keep search results, note bodies and strokes out of logs, push payloads and automatic Host syncs. Scope local data to the pairing. After revocation stop syncing, isolate earlier material and preserve recovery for unsent work. A new Dispatcher never inherits it silently.
 
-**Suggested first contract to test.** Advertise support at hello. Exercise listing and watching changes, fetching a revision, staging chunks, committing with a base revision and request key, and deleting with a base revision. Simulate a lost reply, process restart, a stale edit and a revoked device. Keep local capture and export working against an older Dispatcher. Adding these behaviours would extend [the Dispatcher](../../dispatcher/AGENTS.md).
+**First protocol contract.** Advertise `notes` at hello. A [Dispatcher connection](../../dispatcher/src/api.rs) can authenticate as a Host or a device. Require a current paired device for every library operation, including search, watches and staged transfers. Reject Host credentials and ambiguous identities. Invalidate outstanding work on revocation. Keep capture and export working against an older Dispatcher.
+
+| Operation | Contract to test |
+| --- | --- |
+| List, watch, catch up | Page through a consistent catalogue at a cursor. Changes after it include deletions. A missed notice or expired cursor never discards a draft. |
+| Search, follow a backlink | Return note and cell IDs, revision and a short match. Recheck the target when opening a newer revision. |
+| Fetch, stage | Bind chunks to a specific revision or upload and device. Bound outstanding bytes under the [WebSocket limits](../../remote/src/websocket.rs). Verify sizes and digests. Reject incomplete uploads. |
+| Commit, delete | Compare the base and publish once. Look up an existing receipt before checking a stale base. Reject reuse of a request key for different bytes or intent. A deletion records a tombstone. |
 
 ### When two devices edit offline
 
@@ -262,7 +294,7 @@ JSON Canvas has no standard freehand stroke node. Export ink as a positioned ima
 
 Cells can use other cells as inputs. In *Three prints*, I could select **180 cm** in *Studio* and name it **Wall width**. On Page I pick that value for a calculation. On Canvas I can trace which measurements it uses. Drawing an ordinary arrow or moving the cells has no effect on the calculation.
 
-Try [the worked example](coppermind-cell-inputs.md) and its [separate Coppermind file](notes-example/spacing-inputs.cpr). It proposes recalculating simple formulas locally. When I change the wall to **186 cm**, the spare width becomes **84 cm**. The last Python result stays at **39 cm per side** with **Input changed**. I can see it used **78 cm** and choose whether to run it again. The new measurement reaches a Host only when I send it.
+**Trace** is the default action on a live result. Show its source and inputs. In [the example](coppermind-cell-inputs.md) and its [Coppermind file](notes-example/spacing-inputs.cpr), correcting the wall to **186 cm** makes the spare width **84 cm**. The last Python result stays at **39 cm per side** with **Input changed**. Trace shows it used **78 cm**. The new measurement reaches a Host only when I send it.
 
 ### Run code on Page
 
@@ -292,18 +324,20 @@ After capture and retrieval work well, explore two tools separately. **Copy as t
 Look at [`d2538ed9`](https://github.com/jacobfvanzyl/weave/tree/d2538ed9c6e399a602edd152f24034d9f3595fcb), the parent of the WVE-69 retirement. The later Portal retirement snapshot already lacks this editor.
 
 - Keep [independent page order and canvas placement, vector ink and persisted code output](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/desktop/tests/coppermind-document.test.ts), [autosave when more edits arrive in flight](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/desktop/tests/coppermind-autosave.test.ts), and [kernel environments outside the notes folder](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/portal/src/jupyter.ts#L351-L370) as regression examples.
-- The [old `.cpr` reader](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/packages/client/src/lib/coppermind-document.ts#L196-L274) checked a specific BlockSuite package version. Its v1 migration extracted paragraph text. Detect v1 and v2 JSON separately from ZIP before parsing. Use copies for migration trials. Preserve the source bytes, inventory every section, stroke, attachment, position and output, and report anything unmapped. Never run imported code. Write a new package only after validation. No legacy data has been converted.
+- **Leave old files untouched.** The [old reader](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/packages/client/src/lib/coppermind-document.ts#L196-L274) depended on a specific BlockSuite package version. Recognise an unsupported format and stop before writing. The first release includes no legacy importer or migration.
 
 ## Delivery and decision points
 
-### Questions still open
+### What needs proof before release
 
-| Decision | Proposed starting point | What it changes |
+| Test | Pass condition | If it fails |
 | --- | --- | --- |
-| How do I work in a Thread or terminal without moving it by mistake? | Type directly inside the Block. Use the cell handle for moves and the margin for Page scrolling. | Try drawing from outside the Block across its edge, sending a prompt and switching views with an unsent draft. |
-| How do I keep context if the source goes away? | Keep the exact frozen answer with attribution and offer **Make independent copy**. Show a disconnected or ended Block in place. | Prove that opening a note never launches a replacement agent or shell. |
+| Write, scroll, rotate and resize on a physical iPad | Strokes stay under the Pencil and adjacent text does not jump. | Move the writing surface into a native full-page editor using the same cell model. |
+| Kill the app during capture, packaging and upload. Interrupt publication on the Dispatcher. | Every acknowledged edit reopens. Retrying a lost reply creates one revision. A partial package is never current. | Fix durability before adding more cell types. |
+| Sync a large drawing, edit one caption and reconnect on a second device | Interactive work stays responsive. Measure bytes, delay and peak storage. | Transfer changed members and assemble the same complete file at the destination. |
+| Pin, disconnect, edit and reconnect with all Hosts off | Pinned and recent notes open offline. An older uncached note downloads on demand. Merge preserves both devices' work. Separately verify a Host credential cannot list, watch, search or fetch notes. | Fix sync and access before release. |
 
-Test the ZIP encoding, large-file transfer and Pencil tracking with real files and hardware. Their results can change the design without changing the one-file promise.
+**Publication trial, 15 December.** A temporary Python and SQLite model used two revisions of [Studio](notes-example/studio.cpr). Exiting the writer halfway through upload, after moving the verified file into place, after updating the pointer or just before committing the transaction left revision 1 current. Exiting after commit but before the reply left revision 2 current. In all five cases repeated retries ended with one publication of revision 2. Reusing the same key for different bytes failed. Repeat in the Dispatcher with concurrent devices and actual storage failures. This trial covered process exits only.
 
 ### Candidate increments
 

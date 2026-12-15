@@ -26,6 +26,8 @@ The arithmetic is deliberately simple so the difference is visible. For an actua
 
 ## Writing with results
 
+**Trace is the default.** Tap a live value to see which cell produced it and which inputs it used. Open that cell to change the calculation. Typing over the displayed value never silently disconnects it or writes back to the source.
+
 I want the last line of my note to say “Leave **39 cm** on each side.” I could insert the saved margin as a value in that sentence. Tapping **39 cm** reveals the source and the changed input. It becomes **42 cm** when I rerun the calculation. If I have already drilled the holes, I can freeze just that occurrence. The shopping list can keep following the calculation.
 
 For this to work the Python cell has to offer `margin` as a named output in cm. Choose **Share output → margin → cm** at run time and save the value with that run. The sentence follows that output ID across runs. If a later run omits it, show the last value as unavailable. The example file below stops at the printed result so the distinction is easy to test.

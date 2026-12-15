@@ -184,6 +184,9 @@ _Avoid_: Space, physical display, Surface
 **Note**:
 One document the person can write in, draw on and link to, whether or not they have a Session open.
 
+**Note library**:
+The person's collection of notes shared through their Dispatcher. Each device keeps recent and pinned notes available offline and fetches others when opened.
+
 **Cell**:
 A piece of a note the person can move or link to as a whole, such as a passage of text, a drawing or a calculation with its result.
 _Avoid_: Block
