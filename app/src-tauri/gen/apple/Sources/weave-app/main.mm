@@ -3,9 +3,9 @@
 #include "SaveCopy.h"
 
 // Capture.swift supplies the iPad surface and Rust supplies the .cpr writer.
-using EncodeCapture = bool (*)(const uint8_t *, size_t, const char *);
-extern "C" void weave_open_capture(EncodeCapture);
-extern "C" void weave_capture_install(void (*)(EncodeCapture));
+using SaveCapture = int64_t (*)(const uint8_t *, size_t);
+extern "C" void weave_open_capture(SaveCapture, const uint8_t *, size_t);
+extern "C" void weave_capture_install(void (*)(SaveCapture, const uint8_t *, size_t));
 
 int main(int argc, char * argv[]) {
     @autoreleasepool {

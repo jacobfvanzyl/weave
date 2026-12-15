@@ -3,6 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AppActions, AppController } from '@/app/app-controller';
 import * as platforms from '@/app/platform';
+import { localNotes } from '@/app/notes';
+import { NoteLibrary } from './quick-note';
 import { PairDispatcherForm, PairingScreen } from './pair-dispatcher';
 
 const offer = { url: 'wss://studio.example.ts.net:7342', code: '0123456789ABCDEFGHJKMNPQRS' };
@@ -18,25 +20,25 @@ afterEach(() => {
 });
 
 describe('PairingScreen', () => {
-  it('keeps the iPad prototype off the phone and out of pairing confirmations', () => {
+  it('offers capture on phone and keeps it out of pairing confirmations', () => {
     const app = controller();
-    const ios = { ...platforms.platform(), kind: 'ios' as const, openCapture: vi.fn() };
+    const ios = { ...platforms.platform(), kind: 'ios' as const, notes: localNotes };
     vi.spyOn(platforms, 'platform').mockReturnValue(ios);
     document.documentElement.dataset.deviceIdiom = 'phone';
     const { rerender } = render(<PairingScreen controller={app} />);
-    expect(screen.queryByRole('button', { name: /Quick note/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New note/ })).toBeTruthy();
     document.documentElement.dataset.deviceIdiom = 'pad';
     rerender(<PairingScreen controller={app} offer={offer} />);
-    expect(screen.queryByRole('button', { name: /Quick note/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /New note/ })).toBeNull();
   });
 
   it('opens a local note on iPad without starting a pairing', async () => {
     const openCapture = vi.fn().mockResolvedValue(undefined);
     const app = controller();
     document.documentElement.dataset.deviceIdiom = 'pad';
-    vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), kind: 'ios', openCapture });
-    render(<PairingScreen controller={app} />);
-    await userEvent.click(screen.getByRole('button', { name: /Quick note/ }));
+    vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), kind: 'ios', notes: { ...localNotes, pencil: openCapture } });
+    render(<><PairingScreen controller={app} /><NoteLibrary unpaired /></>);
+    await userEvent.click(screen.getByRole('button', { name: /New note/ }));
     expect(openCapture).toHaveBeenCalledOnce();
     expect(app.actions.pairDispatcher).not.toHaveBeenCalled();
   });

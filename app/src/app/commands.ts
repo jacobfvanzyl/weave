@@ -76,6 +76,8 @@ export const COMMANDS = [
   spec('thread.pin', 'Pin Thread to Home', 'Block'),
   spec('thread.unpin', 'Unpin Thread from Home', 'Block'),
   spec('thread.copyLink', 'Copy Thread Link', 'Block'),
+  spec('note.new', 'New note', 'Go'),
+  spec('notes.recent', 'Recent notes', 'Go'),
   spec('home.open', 'Home', 'Go', 'Mod+Shift+H'),
   spec('history.back', 'Go Back', 'Go', 'Mod+['),
   spec('history.forward', 'Go Forward', 'Go', 'Mod+]'),

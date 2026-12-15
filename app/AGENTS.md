@@ -401,13 +401,23 @@ Dispatcher and Host and prints a URL and code; a simulator reaches it at `ws://1
 `Info.ios.plist` allows for local networking only. A device has one pairing, so pairing it with a
 dev Dispatcher takes it off the person's: use a simulator.
 
-On iPad, **Quick note** on Home or the pairing screen opens the WVE-301 PencilKit
-prototype. It keeps one local draft in Application Support (`coppermind-quick-note.plist`).
-Leave the device's pairing alone. Write with Pencil, type two paragraphs, rotate and
-resize the window, background the app and reopen the note. Check the first stroke,
-palm rejection and scrolling on a physical iPad. Share exports a snapshot through
-`weave-coppermind`. Unzip the exported `.cpr` and compare `read.html` and the PNG
-with the drawing. Export leaves the local draft in place. No sync yet.
+**New note** and **Recent** (WVE-302) work offline from Home and the pairing
+screen. Keep device notes outside the pairing and Session lifecycle. The app
+core in `src-tauri/src/notes/` journals Pages and immutable drawings in the
+private Coppermind directory. SQLite is the recovery source. Done and Export
+publish a complete local `.cpr` through `weave-coppermind`. Only a future
+Dispatcher acknowledgement can advance a merge base. No note sync yet.
+
+The Mac and iPhone edit text and captions and show PNGs. On iPad, Capture.swift
+owns the continuous Page and PencilKit. Recent imports the original WVE-301
+draft by its stable ID and leaves `coppermind-quick-note.plist` untouched.
+Leave the device’s pairing alone. On a physical iPad, launch offline, start
+with a stroke, type two paragraphs, split at the cursor, insert a drawing,
+duplicate it and change one copy. Check palm rejection, growth, scrolling and
+rotation. Lock and force-quit during saving and after the local save indicator.
+Reopen from Recent and compare the last durable edits. Cancel an untouched
+Page and confirm the list is unchanged. Share, unzip the resulting `.cpr` and
+check `read.html`, `note.md` and the PNGs away from Weave.
 
 ## Conventions
 

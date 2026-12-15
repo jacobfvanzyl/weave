@@ -8,6 +8,7 @@ import type { SearchRequest } from '@/app/search-link';
 import { useProjectLinks } from '@/app/project-links';
 import { ProjectLinksDialog } from '@/components/project-links-dialog';
 import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
+import { NoteLibrary } from '@/components/quick-note';
 import { Home } from '@/components/home';
 import { InboxContext } from '@/app/inbox-context';
 import { useInboxNavigation } from './inbox';
@@ -245,8 +246,10 @@ export function AppShell(props: AppShellProps) {
   if (pairing.id !== id) {
     setPairing({ id, generation: pairing.generation + (pairing.id ? 1 : 0) });
   }
-  return <WorkspaceShell key={pairing.generation} {...props}
-    restore={pairing.generation === 0 && Boolean(starting || id)} />;
+  return <>
+    <WorkspaceShell key={pairing.generation} {...props} restore={pairing.generation === 0 && Boolean(starting || id)} />
+    <NoteLibrary unpaired={!starting && !id && !props.pairingOffer} />
+  </>;
 }
 
 function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRequest, onSearchHandled, restore }: AppShellProps & { restore: boolean }) {
@@ -424,7 +427,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   }, [palette, pairedWith]);
 
   // On the Mac the menu bar has the keys; elsewhere a hardware keyboard's reach the page.
-  useCommandKeys(platform().keys === 'page' && !unpaired);
+  useCommandKeys(platform().keys === 'page' && (!unpaired || (!!platform().notes && !pairingOffer)));
   const ordered = useMemo(() => {
     const view = sessionListView(sessions, model.hosts, model.projects);
     return [

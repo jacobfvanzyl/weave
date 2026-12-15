@@ -20,6 +20,7 @@ const icons: Record<string, Parameters<typeof HugeiconsIcon>[0]['icon']> = {
   'block.focusLeft': ArrowLeft01Icon, 'block.focusRight': ArrowRight01Icon, 'block.focusUp': ArrowUp01Icon, 'block.focusDown': ArrowDown01Icon,
   'thread.find': Search01Icon, 'thread.outline': LeftToRightListNumberIcon, 'thread.changes': FileEditIcon,
   'thread.pin': PinIcon, 'thread.unpin': PinOffIcon, 'thread.copyLink': Link01Icon,
+  'note.new': FileEditIcon, 'notes.recent': LeftToRightListNumberIcon,
   'home.open': Home01Icon, 'history.back': ArrowLeft01Icon, 'history.forward': ArrowRight01Icon,
   'work.waiting': AlertCircleIcon, 'sidebar.toggle': SidebarLeftIcon, 'composer.focus': Edit02Icon,
   'view.actualSize': ImageActualSizeIcon, 'view.zoomIn': ZoomInIcon, 'view.zoomOut': ZoomOutIcon,

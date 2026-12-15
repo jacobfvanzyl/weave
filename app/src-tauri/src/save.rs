@@ -44,6 +44,14 @@ pub(crate) async fn save_copy(
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default(),
     );
+    offer(app, name, bytes).await
+}
+
+pub(crate) async fn offer(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<(), &'static str> {
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.run_on_main_thread(move || {
         let _ = tx.send(present(&name, bytes));

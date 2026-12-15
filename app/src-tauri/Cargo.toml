@@ -46,9 +46,10 @@ tracing = "0.1"
 weave-host-client = { path = "../../host-client" }
 weave-host-protocol = { path = "../../protocol" }
 
-[target.'cfg(target_os = "ios")'.dependencies]
+rusqlite = { version = "0.41", features = ["bundled"] }
 weave-coppermind = { path = "../../coppermind" }
 base64 = "0.22"
+tempfile = "3"
 
 # The iPad's and iPhone's clipboard, which has no `pbcopy` (WVE-221).
 [target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
@@ -66,9 +67,9 @@ objc2-core-graphics = { version = "=0.3.2", default-features = false, features =
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [dev-dependencies]
+zip = { version = "9.5", default-features = false, features = ["deflate"] }
 pretty_assertions = "1"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake"] }
-tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 
 # The workspace's, as in its Cargo.toml (which mirrors codex-rs).

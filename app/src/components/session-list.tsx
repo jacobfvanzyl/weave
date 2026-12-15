@@ -1,7 +1,7 @@
 import { Spinner } from '@/components/ui/spinner';
 import { useEffect, useId, useRef, useState, type ReactNode, type TouchEvent } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, Cancel01Icon, FilterHorizontalIcon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon, Home01Icon, LaptopIcon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, Cancel01Icon, FilterHorizontalIcon, FolderAddIcon, GitBranchIcon, GitBranchPlusIcon, Home01Icon, LaptopIcon, PencilEdit02Icon, PinIcon, PinOffIcon, Search01Icon, ServerStack01Icon, Settings02Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostStatus, HostSummary, ProjectSummary, SessionSummary, ThreadActivity } from '@/app/app-controller';
 import { type CommandId, keysLabel, runCommand } from '@/app/commands';
 import { useWorkspace } from '@/app/workspace';
@@ -414,6 +414,12 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
             onClick={() => navigate('home.open')}>
             <HugeiconsIcon icon={Home01Icon} strokeWidth={1.8} />
             {selected && waiting.length > 0 && <span className='absolute top-0.5 right-0.5 size-1.5 rounded-full bg-warning' />}
+          </Button>
+        )}
+        {platform().notes && !home && (
+          <Button size='icon' variant='ghost' aria-label='New note' title='New note'
+            className='shrink-0 rounded-lg' onClick={() => navigate('note.new')}>
+            <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.8} />
           </Button>
         )}
         {!home && <Button size='icon' variant='ghost' aria-label='Quick search' title={`Search work and commands (${keysLabel('Mod+K')})`}

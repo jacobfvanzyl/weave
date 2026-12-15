@@ -13,6 +13,7 @@ import type { HostStoreOptions } from '@/host/host-store';
 import { HOST_PROTOCOL } from '@/host/protocol';
 import { pageStorage } from '@/host/storage';
 import { macNotify } from '@/mac/notify';
+import { localNotes, type Notes } from '@/app/notes';
 import { iosWindowActive, MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, saveCopy, tauriCore } from '@/mac/routes';
 
 /** What the store needs of the device: its pairing, its key, its routes and its client tools. */
@@ -63,8 +64,8 @@ export type Platform = {
   notify?(notice: { title: string; body: string }): void;
   /** Install or update a menu bar item. Pass null to remove it. */
   quickMenu?(status: QuickMenuStatus | null): Promise<void>;
-  /** WVE-301. One native scratchpad on this iPad, independent of pairing. */
-  openCapture?(): Promise<void>;
+  /** This device’s library survives pairing changes. */
+  notes?: Notes;
   /** The device's side of the store: made once, when the app starts. */
   store(): DeviceStore;
 };
@@ -90,6 +91,7 @@ const coreStore = (deviceName: string): DeviceStore => ({
 /** The Mac: its core holds the key and reaches everything, with the pairing the computer's CLI shares. */
 const mac: Platform = {
   kind: 'mac',
+  notes: localNotes,
   terminals: 'page',
   keys: 'menu',
   localHost: true,
@@ -106,7 +108,7 @@ const mac: Platform = {
 /** The iPad and iPhone (WVE-221): the Mac's core, with a pairing of the device's own and no Host beside it. */
 const ios: Platform = {
   kind: 'ios',
-  openCapture: () => tauriCore.invoke<void>('open_capture'),
+  notes: { ...localNotes, pencil: (id) => tauriCore.invoke<void>('open_capture', { id: id ?? null }) },
   windowActive: iosWindowActive,
   terminals: 'page',
   keys: 'page',
