@@ -176,10 +176,53 @@ describe('message actions', () => {
     expect(quote()).not.toBeInTheDocument();
     selectContents(screen.getByText('fixture'));
     await user.click(quote()!);
-    expect(screen.getAllByRole('textbox', { name: 'Message agent' })[0]).toHaveValue('> fixture\n\n');
+    expect(screen.getAllByRole('textbox', { name: 'Message agent' })[0]).toHaveValue('> **fixture**\n\n');
     expect(screen.getAllByRole('textbox', { name: 'Message agent' })[1]).toHaveValue('');
     expect(quote()).not.toBeInTheDocument();
     expect(handlers.send).not.toHaveBeenCalled();
+  });
+
+  it('copies selected Markdown across paragraphs, links and a list without renderer controls, even when read-only', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockRejectedValueOnce(new Error('denied')).mockResolvedValue();
+    const answer = 'See **the result** and [the docs](https://example.com/docs).\n\n3. Check `status`\n4. Read *carefully*';
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', answer)] };
+    const { container } = render(<ChatPane model={model} actions={actions()} readOnly />);
+    const first = screen.getByText('the result').firstChild!;
+    const last = screen.getByText('carefully').firstChild!;
+    act(() => {
+      const range = document.createRange();
+      range.setStart(first, 4);
+      range.setEnd(last, 4);
+      document.getSelection()?.addRange(range);
+      fireEvent(document, new Event('selectionchange'));
+    });
+    const button = () => within(container).getByRole('button', { name: 'Copy selection as Markdown' });
+    expect(screen.queryByRole('button', { name: 'Comment on selection' })).toBeNull();
+    await user.click(button());
+    expect(await screen.findByText('Couldn’t copy')).toBeVisible();
+    expect(document.getSelection()?.isCollapsed).toBe(false);
+    await user.click(button());
+    expect(write).toHaveBeenLastCalledWith('**result** and [the docs](https://example.com/docs).\n\n3. Check `status`\n4. Read *care*');
+    expect(await screen.findByText('Copied')).toBeVisible();
+  });
+
+  it('copies only the selected table cell and footnote label, never the table toolbar or generated backlink', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
+    const text = '| Device | Result |\n|---|---|\n| Mac | **Done** |\n\nDetails.[^a]\n\n[^a]: On the Mac.';
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', text)] };
+    const { container } = render(<ChatPane model={model} actions={actions()} />);
+    const copy = () => user.click(screen.getByRole('button', { name: 'Copy selection as Markdown' }));
+    selectContents(screen.getByText('Done'));
+    await copy();
+    expect(write).toHaveBeenLastCalledWith('**Done**');
+    selectContents(screen.getByText('Details.').closest('p')!);
+    await copy();
+    expect(write).toHaveBeenLastCalledWith('Details.[^a]');
+    selectContents(container.querySelector('table')!);
+    await copy();
+    expect(write).toHaveBeenLastCalledWith('| Device | Result |\n| --- | --- |\n| Mac | **Done** |');
   });
 
   it('keeps indentation and backticks when quoting selected code', async () => {

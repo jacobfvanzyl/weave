@@ -436,7 +436,7 @@ export function ChatPane({
                 )}
               </MessageScrollerContent>
             </MessageScrollerViewport>
-            {!readOnly && <QuoteSelection viewport={find.viewport} insertText={insertText} />}
+            <QuoteSelection viewport={find.viewport} insertText={readOnly ? undefined : insertText} />
             {find.current
               ? <FindTarget hit={find.current} viewport={find.viewport} />
               : <TurnEndHold model={model} running={running} />}

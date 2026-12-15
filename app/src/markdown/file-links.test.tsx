@@ -44,7 +44,7 @@ describe('file references in replies', () => {
       '`git diff src/a.ts` `example.com/index.html` `localhost:3000` `v1.0.0:17` `main.ts` `src/lib`',
     ].join('\n\n');
     const { container } = render(<MessageResponse>{text}</MessageResponse>);
-    expect([...container.querySelectorAll('[data-destination]')].map((el) => el.getAttribute('data-destination'))).toEqual([
+    expect([...container.querySelectorAll('button[data-destination]')].map((el) => el.getAttribute('data-destination'))).toEqual([
       'src/lib/parser.ts', 'test.ts:9', 'Makefile:1', 'file:///repo/Caf%C3%A9.ts#L3', 'C:/src/file.rs:9', '../my docs/notes (v2).md',
     ]);
     expect(container.querySelector('button button')).toBeNull();

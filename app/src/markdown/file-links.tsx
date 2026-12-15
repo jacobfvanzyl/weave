@@ -52,7 +52,10 @@ export function ReplyLink({ node, href, 'data-file-destination': destination, ..
     return <a href={href} data-fragment={href.slice(1)} onClick={scrollToFragment} {...props} />;
   }
   const file = destination && reference(destination);
-  if (!file) return <defaultComponents.a node={node} href={href} {...props} />;
+  if (!file) {
+    const link = <defaultComponents.a node={node} href={href} {...props} />;
+    return href ? <span data-destination={href}>{link}</span> : link;
+  }
   const label = props.children;
   const path = (labels.get(file.path) ?? file.name.normalize()) + file.location;
   const content = label === file.name || label === file.path || label === file.destination ? path : label;
