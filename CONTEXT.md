@@ -200,6 +200,12 @@ A cell that holds other cells in order, including other Sections. The person can
 **Callout**:
 A way to draw attention to a Section. Switching between a plain Section and a callout keeps the same Section and contents.
 
+**Live reference**:
+An editable view of a cell from another note. Editing the content in either note changes the same cell. Moving or removing the reference leaves the source cell in place.
+
+**Independent copy**:
+A new cell made from another cell's contents. Each can change or be deleted without affecting the other.
+
 **Page**:
 The view of a note that shows its cells in reading order. The person can run a code cell here and see the result underneath it.
 _Avoid_: notebook mode

@@ -15,11 +15,12 @@ The review settled the single file, portable handwriting, Dispatcher path and tw
 Follow [Three prints above the desk](notes-example/three-prints.cpr), a self-contained example. [See how to read it](#inspect-a-real-example) without a Weave build.
 
 1. **At the desk, offline.** I tap **New note** on the iPad and draw three prints. In a text cell below it I type three short paragraphs about the mountain print, the sunset and how much space to leave. I lock the iPad. Weave has already saved the strokes and words locally. I gave it no title or folder.
-2. **On my phone.** After the iPad syncs, I find the sketch in **Recent** by its thumbnail. I name it *Three prints above the desk*. Weave suggests my earlier *Studio* note alongside a matching sentence about the wall. I tap **Link** and choose to include a copy of the measurements. From *Studio* I can now find the sketch through its backlinks.
+2. **On my phone.** After the iPad syncs, I find the sketch in **Recent** by its thumbnail. I name it *Three prints above the desk*. Weave suggests my earlier *Studio* note alongside a matching sentence about the wall. I choose **Insert live reference** for *Studio → Wall*. From *Studio* I can now find the sketch through its backlinks.
 3. **On the Mac.** I open the sketch beside a thread. I select the sketch and the measurements and ask “What if I leave 6 cm between frames?” The agent shows which values came from the note and which it assumed. I can keep the explanation, ask for code, or leave the note untouched.
 4. **At the desk again.** I put the sketch, my three paragraphs and the measurements side by side on Canvas. On Page I insert a Python cell under the question, try 6 cm and 8 cm gaps and read the answer under the code. I go back to 6 cm and write down the decision. Moving the sketch on Canvas leaves the calculation where I put it on Page.
+5. **Before ordering.** I keep an independent copy of the 180 cm measurement beside the decision. I measure again and correct the live card on Canvas to 186 cm. *Studio* now says 186 cm too. The copy still says 180 cm, which explains why the saved calculation gave 39 cm per side. I can update the input and run it again when I'm ready.
 
-Steps 1 and 2 must work without a model. Steps 3 and 4 are where Weave can earn the extra complexity.
+Capture, linking, copying and editing a live reference must all work without a model.
 
 ## What you see
 
@@ -72,11 +73,27 @@ A notebook is a Page with code cells. Adding the first calculation leaves my cur
 | Type three paragraphs, paste a list and press Return | I still have one text cell. Paragraphs, headings, links, lists and code fences are Markdown inside it. The handle moves the whole passage. |
 | Draw a picture | The whole drawing is one ink cell. A cropped view can show a detail without cutting up the drawing. |
 | Insert a code cell and run it | The code and its last saved output travel together. The output sits directly under the code on Page. **Keep result** makes an independent snapshot if I want to keep a finding across later runs. |
-| Place a cell on Canvas twice | Both cards show the same edits. Each can move or resize independently. **Make a copy** creates a new cell with its own content. |
+| Place a cell on Canvas twice | Both cards show the same edits. Each can move or resize independently. **Make independent copy** creates a new cell with its own content. |
 | Write directly on Canvas | The new cell has a placement. **Add to Page** puts that same ID at the point I choose in the reading order. |
-| Link to another note or include an excerpt | A link can sit inside a sentence. A freestanding reference cell can carry a snapshot and the source it came from. |
+| Reuse a cell from another note | Choose a link, a live reference or an independent copy. The choice applies to this insertion. |
 
 The title belongs to the note, coordinates belong to placements and strokes belong to ink cells. A Session Block can show the note and close without losing a cell.
+
+### Live references and independent copies
+
+From the cell handle or a search result, choose how to use *Studio → Wall* in *Three prints*. The same choices work for a passage, drawing, Section or calculation.
+
+| Action | What appears in Three prints | What an edit changes |
+| --- | --- | --- |
+| **Link** | A label that opens the source | The label belongs to this note. Follow the link to edit the source. |
+| **Insert live reference** | An editable cell labelled *Live · Studio → Wall*, with **Open source** | Editing here or in Studio changes the same source cell. Moving or removing the reference affects only Three prints. |
+| **Make independent copy** | A new local cell with the current contents | Each note can change or delete its own cell independently. There is no automatic refresh. |
+
+**One owner.** A live reference has a local ID for its place on Page or Canvas and a target identified by the source note ID and cell ID. Keep the source label visible while editing. Only the source owns the text, strokes or code. Rename the note or move the source cell into another Section and the reference still resolves. A reference to a Section shows its ordered children. If following references would revisit a cell on the current path, show a link there and stop expanding.
+
+**Copy and detach.** Making a copy leaves the original in place. Give copied cells and Section descendants fresh IDs, redirect internal links within the copy and include their assets, editable ink and saved outputs. Keep ordinary links out to other notes. Freeze nested live references as labelled snapshots by default and show what will be included before copying. **Detach** is a proposed shortcut that replaces one reference in place with local content, preserving its local ID and placements. Removing a reference never deletes the source.
+
+**Offline proposal.** With the source cached, edits from either note go to the same local draft and sync against the source revision through the Dispatcher. Display pending changes wherever the cell appears. Check concurrent edits and deletion against that revision on reconnect. If only the packaged preview is available, label it **Last saved**, keep it read-only and offer to copy the available content. Explain when only a rendered image is available. A deleted source leaves a visible broken reference with its last saved preview. Never recreate the source or silently detach it.
 
 ### Sections and callouts
 
@@ -116,7 +133,7 @@ The first draft made the Markdown, drawing, canvas and notebook independent file
 
 ### Inspect a real example
 
-[three-prints.cpr](notes-example/three-prints.cpr) contains the end state of the story. Extract the sample with a ZIP reader and open `read.html` in a browser. Its ink is embedded and its calculation is already visible. The reading copy works by itself, including on a computer without Apple frameworks. In the product, **Share readable copy** should do that directly. No Apple Files integration, external folder selection or file management is required.
+[three-prints.cpr](notes-example/three-prints.cpr) contains the end state of the story. Extract the sample with a ZIP reader and open `read.html` in a browser. Compare *Original measurement* (180 cm) with *Studio → Wall* (186 cm). The reading copy works by itself, including on a computer without Apple frameworks. [studio.cpr](notes-example/studio.cpr) is the separate source note. Extract it into a different directory to inspect the original cell. These examples demonstrate the stored relationship. Their reading copies are static. In the product, **Share readable copy** should produce one directly.
 
 From the repository root, this opens a fresh copy on the Mac.
 
@@ -132,14 +149,14 @@ open "$sample_dir/read.html"
 | `assets/prints.drawing` and `assets/prints.png` | Editable [PKDrawing](https://developer.apple.com/documentation/pencilkit/pkdrawing-swift.struct) and the same revision rendered to a portable image |
 | `three-prints.canvas` | [JSON Canvas 1.0](https://jsoncanvas.org/spec/1.0/) nodes, geometry and edges. File nodes point into Markdown for other readers. The loose text node also contains a readable copy of its cell. |
 | `spacing.ipynb` | The source and saved output of the Page’s `margin` cell in [Jupyter format](https://nbformat.readthedocs.io/en/latest/format_description.html). Extract it to run in Jupyter or [Colab](https://research.google.com/colaboratory/faq.html). |
-| `studio.md` | An explicitly included snapshot of the source note. The example uses synthetic IDs for the source and target. The measurements remain readable on their own. |
+| `studio.md` | A readable preview of just the referenced Wall cell at the example revision `studio-r2`. The rest of Studio, including its Light cell, stays in the source file. |
 | `three-prints.md` and `read.html` | Generated reading copies. Markdown uses relative links to packaged files. HTML includes the drawing, measurements and result in one script-free page. |
 
-**Trace one edit.** The sample manifest contains eight cells. This excerpt shows the top level and the Section that holds the first three pieces of content.
+**Trace one edit.** The sample manifest contains nine cells. This excerpt shows the top level and the Section that holds the first three pieces of content.
 
 ```json
 {
-  "page": ["layout", "choice", "todo"],
+  "page": ["layout", "original-width", "choice", "todo"],
   "cells": {
     "layout": {
       "type": "section",
@@ -155,11 +172,13 @@ Changing `cells.layout.appearance` to `plain` keeps the same child IDs, links, C
 
 The `sketch` card and the first child of *Print layout* both point to the ink cell `prints`. Its editable drawing, PNG and caption stay together. The adjacent passage is a separate text cell. The `arrangement` card points at `question`. Edit its third paragraph and the app changes `cells.question.source`. Drag the card and only its geometry in `three-prints.canvas` changes. The measurement reference `wall` and loose thought `thought` live on Canvas alone. A title or heading can change without breaking these bindings.
 
+The Canvas card `wall` points to a local reference with `mode: "live"`. Its `noteId` matches Studio's document ID and its `cellId` selects Studio's `wall` cell. On Page, `original-width` is an ordinary text cell with its own source. It has no write path back to Studio.
+
 The Page's `margin` cell points at `spacing.ipynb`. Look up the code by that same ID inside the file. This keeps one editable source and output for the calculation. Markdown, HTML and the text displayed by external Canvas readers are regenerated from the same revision on save. Editing an extracted copy leaves the note alone. A later import must show changes before replacing anything.
 
 **A portable promise for ink.** Commit the [PencilKit](https://developer.apple.com/documentation/pencilkit) bytes, bounds, scale, paper colour or ruling, caption and a legible PNG together. The Apple device that edits the ink renders the image. A Linux Dispatcher can store and serve it without interpreting the strokes. If rendering fails, keep the original locally and retry. Never publish fresh ink with a stale preview. An older reader can show the image and preserve unsupported strokes verbatim. Reading the image requires no transcription. Offer a PDF for printing later.
 
-**Links and exports.** Give each note and cell a stable ID. A heading link can additionally identify a heading within a cell. Store a link's target and human label independently of titles and filenames. A simple link can show an unavailable target. An embed also carries an explicitly chosen snapshot with source attribution. Refreshing that snapshot is deliberate. Show exactly what a share includes. Leave private source material, old revisions and hidden metadata out of readable exports. A note may link to a Project or thread without belonging to its lifecycle.
+**Links and exports.** Store a link's target and human label independently of titles and filenames. A heading link can also identify a heading within a cell. Package a labelled preview of the referenced cell and its source revision on save or export. A readable export freezes what was shown. Show exactly what a share includes. Leave unrelated source material, old revisions and hidden metadata out. Treat live references in an imported file as previews until the person confirms the source in their library. A note may link to a Project or thread without belonging to its lifecycle.
 
 Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://github.github.com/gfm/) inside text cells. Offer Markdown with relative links and image assets for export. Preserve front matter, tags, aliases, [Obsidian links and block references](https://help.obsidian.md/links), [embeds](https://obsidian.md/help/Linking%2Bnotes%2Band%2Bfiles/Embed%2Bfiles), math and unknown syntax on import where possible. Report lossy conversions. Opening an Obsidian vault in place is outside the first release.
 
@@ -179,6 +198,8 @@ Preserve [CommonMark](https://spec.commonmark.org/0.31.2/) and [GFM](https://git
 The [Dispatcher already pairs devices](../adr/0030-the-dispatcher-is-the-hub-hosts-dial-out-to-it-and-devices-reach-every-host-through-it.md) and [keeps shared state for the inbox](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md). Add a proposed `notes` feature to [its existing API](../specs/wve-175-dispatcher.md#its-api) with explicit device access checks. An authenticated Host alone does not qualify. Library traffic ends at the Dispatcher. Agent and kernel work still travels over the connections it carries to Hosts. No change to the [Host directory listing API](../../protocol/src/files.rs) is needed.
 
 This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions-their-host-keeps-under-projects-the-dispatcher-keeps.md) with a Block whose content exists independently of the Session's Host. The same note can appear in Sessions on different Hosts. Two views on one device share its working copy. Closing the last Block or deleting a worktree leaves the note intact. With the Host away, open it from Notes. With the Dispatcher away, keep taking notes in the [Tauri app](../adr/0033-the-ipad-and-iphone-run-the-macs-tauri-shell-and-capacitor-goes.md) and show which results are available locally.
+
+**Live updates.** Index the source IDs for backlinks. When a source changes, use Dispatcher invalidations to refresh open references. Saving through a reference commits the source note. Moving the card commits the containing note. Other files keep their last packaged previews until their next save or export. This avoids rewriting every referring file or creating an endless chain of saves. If a thread uses a reference, include only the selected content and identify the source revision. A proposed edit must name the note it would change. Opening a reference never runs code.
 
 ### From first stroke to another device
 
@@ -242,9 +263,10 @@ Each row is a candidate increment. Only planning is tracked here.
 | 0 | Test the two largest risks separately | On a physical iPad compare inline PencilKit and full-page writing against Notes. Separately, open one exported file without Weave, verify the handwriting and recover every member. Check that a one-word change preserves unrelated cells, unknown fields and assets. |
 | 1 | **Daily capture** | Cold launch in airplane mode. Write or type in one action, lock, reopen, force-quit after local save and recover exactly. Find yesterday's untitled, uncaptioned sketch among 100 by date and thumbnail. Add a caption and find it by that phrase with recognition unavailable. Export the complete note without a Host or Dispatcher. |
 | 2 | **First release completes here** with finding, linking and handoff | With every Host offline, sync through the Dispatcher alone. Lose the acknowledgement, restart the Dispatcher and retry. Find one copy on Mac and phone, link it to an existing note and follow the backlink. Exercise concurrent edits, delete versus edit, revoked pairing and catalogue recovery. |
-| 3 | Work beside a thread | Add a Note Block, bring in a selected thread excerpt, send a crop and accept one proposed change. Closing the last Block, losing a Session or declining the change preserves the files. |
-| 4 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child and undo, then ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
-| 5 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
+| 3 | Reuse cells across notes | Edit the measurement from either note on two devices. Keep the independent copy unchanged. Test detach, a missing source, offline conflicts, a reference cycle and a standalone export. |
+| 4 | Work beside a thread | Add a Note Block, bring in a selected thread excerpt, send a crop and accept one proposed change. Closing the last Block, losing a Session or declining the change preserves the files. |
+| 5 | Sections and spatial work | Round-trip an external canvas and the sample. Switch a Section between callout and plain, split a child and undo, then ungroup. Follow a child link after each edit. Check reading order and card positions on reimport. Reject a move into a descendant. |
+| 6 | Executable work | Import a notebook as a Page, run a cell inline and export the Page. Interrupt and reconnect, rerun from a clean kernel and inspect the saved snapshot. Open hostile output offline and verify no script or fetch. |
 
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.
 
