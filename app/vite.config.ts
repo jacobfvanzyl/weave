@@ -2,6 +2,7 @@ import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { contentSecurityPolicy } from './src/content-security-policy';
+import { visualViewer } from './scripts/visual-template';
 
 /** The policy goes into the built page only: Vite's dev server runs inline scripts of its own. */
 const contentSecurityPolicyMeta = (): Plugin => ({
@@ -18,7 +19,7 @@ const contentSecurityPolicyMeta = (): Plugin => ({
 
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss(), contentSecurityPolicyMeta()],
+  plugins: [react(), tailwindcss(), contentSecurityPolicyMeta(), visualViewer()],
   resolve: {
     alias: {
       '@': new URL('./src', import.meta.url).pathname,
