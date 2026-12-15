@@ -232,7 +232,11 @@ pub(crate) async fn publish(
 }
 
 impl Publication {
-    pub(crate) fn commit(self, history: &[Record]) -> Result<(Visual, Option<Arc<str>>), String> {
+    pub(crate) fn commit(
+        self,
+        journal: &mut journal::Journal,
+    ) -> Result<(Visual, u64, u64), String> {
+        let history = journal.records();
         // Compare and append in the owning thread. A simultaneous edit cannot pass
         // this check against the same revision.
         let previous = history.iter().rev().find_map(|record| match &record.entry {
@@ -248,16 +252,27 @@ impl Publication {
                 None => "No such Visual on this thread.".to_owned(),
             });
         }
-        let page = match self.body {
-            Body::Memory(bytes) => Some(bytes),
+        let (page, created) = match self.body {
+            Body::Memory(bytes) => (Some(bytes), None),
             Body::File((stage, path)) => {
                 let directory = path.parent().ok_or("Missing Visual directory.")?;
                 journal::create_private_dir(directory)
-                    .and_then(|()| std::fs::rename(&stage.0, path))
+                    .and_then(|()| std::fs::rename(&stage.0, &path))
                     .map_err(|e| format!("Could not save this Visual: {e}"))?;
-                None
+                let shared = history.iter().any(|record| matches!(
+                    &record.entry, Entry::Visual { visual, .. } if visual.sha256 == self.visual.sha256
+                ));
+                (None, (!shared).then_some(path))
             }
         };
-        Ok((self.visual, page))
+        match journal.append_visual(self.visual.clone(), page) {
+            Ok((seq, at)) => Ok((self.visual, seq, at)),
+            Err(error) => {
+                if let Some(path) = created {
+                    let _ = std::fs::remove_file(path);
+                }
+                Err(format!("Could not journal this Visual: {error}"))
+            }
+        }
     }
 }

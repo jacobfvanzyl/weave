@@ -1233,13 +1233,13 @@ impl Actor {
                     let _ = done.send(Err("Only a running turn can publish a Visual.".into()));
                     return;
                 }
+                if done.is_closed() {
+                    return;
+                }
                 let result = publication
-                    .commit(self.journal.records())
-                    .map(|(visual, page)| {
-                        self.record(Entry::Visual {
-                            visual: visual.clone(),
-                            page,
-                        });
+                    .commit(&mut self.journal)
+                    .map(|(visual, seq, at)| {
+                        self.recorded(seq, at);
                         visual
                     });
                 let _ = done.send(result);
@@ -2362,25 +2362,25 @@ impl Actor {
 
     /// Journal `entry` and send it to every attached client. Returns its position and time.
     fn record(&mut self, entry: Entry) -> (u64, u64) {
-        let event = entry.event();
-        let activity = entry.is_activity();
-        let usage = match &entry {
-            Entry::Update { notification } if notification.session_id == self.root => {
-                Some(notification.update.clone())
-            }
-            _ => None,
-        };
         let (seq, at) = self.journal.append(entry);
-        if let Some(recorded) = self.journal.records().last() {
-            self.messages.note_entry(&recorded.entry, at, &self.root);
+        self.recorded(seq, at);
+        (seq, at)
+    }
+
+    fn recorded(&mut self, seq: u64, at: u64) {
+        let Some(record) = self.journal.records().last() else {
+            return;
+        };
+        self.messages.note_entry(&record.entry, at, &self.root);
+        if let Entry::Update { notification } = &record.entry
+            && notification.session_id == self.root
+        {
+            lock(&self.summary).usage.note(&notification.update, at);
         }
-        if let Some(update) = usage {
-            lock(&self.summary).usage.note(&update, at);
-        }
-        if activity {
+        if record.entry.is_activity() {
             lock(&self.summary).last_activity_ms = at;
         }
-        if let Some(event) = event {
+        if let Some(event) = record.entry.event() {
             self.broadcast(&ThreadEventNotification {
                 thread_id: self.root.clone(),
                 seq,
@@ -2388,7 +2388,6 @@ impl Actor {
                 event,
             });
         }
-        (seq, at)
     }
 
     /// Send to every attached client and observer, dropping those that have gone.

@@ -724,6 +724,41 @@ impl Journal {
         (self.head(), at)
     }
 
+    /// Publication promises a handle that can be read again. Unlike an ordinary
+    /// notification this cannot advance the in-memory journal on an I/O error.
+    pub(crate) fn append_visual(
+        &mut self,
+        visual: weave_host_protocol::visuals::Visual,
+        page: Option<std::sync::Arc<str>>,
+    ) -> io::Result<(u64, u64)> {
+        let entry = Entry::Visual { visual, page };
+        if self.path.is_none() {
+            return Ok(self.append(entry));
+        }
+        self.flush();
+        let file = self
+            .file
+            .as_mut()
+            .ok_or_else(|| io::Error::other("journal unavailable"))?;
+        let offset = file.metadata()?.len();
+        let at = now_ms();
+        let record = Record { entry, at };
+        let mut line = serde_json::to_vec(&record).map_err(io::Error::other)?;
+        line.push(b'\n');
+        if let Err(error) = file.write_all(&line).and_then(|()| file.sync_all()) {
+            // Reuse the normal full-journal repair path. Until then avoid
+            // leaving either a torn line or an unacknowledged revision on disk.
+            if let Err(error) = file.set_len(offset) {
+                tracing::warn!(%error, "couldn't truncate failed Visual append");
+            }
+            self.file = None;
+            self.failed_at = Some(Instant::now());
+            return Err(error);
+        }
+        self.records.push(record);
+        Ok((self.head(), at))
+    }
+
     /// Write a journal that fell behind out again, now: as its thread stops.
     pub(crate) fn flush(&mut self) {
         if self.path.is_some() && self.failed_at.is_some() {
@@ -2280,6 +2315,36 @@ mod tests {
             .expect("writable directory");
         journal.flush();
         assert_eq!(read(&path).expect("read").len(), 4);
+    }
+
+    #[test]
+    fn a_visual_never_advances_the_revision_if_the_journal_cannot_commit() {
+        let dir = tempfile::tempdir().unwrap();
+        let id = "s1".into();
+        let mut journal = Journal::create(dir.path(), &id, header("s1")).unwrap();
+        let before = journal.head();
+        let path = path_for(dir.path(), &id);
+        let temporary = path.with_extension("jsonl.tmp");
+        // Simulate both a failed append and a failed rewrite, even as root.
+        break_writes(&mut journal);
+        std::fs::create_dir(&temporary).unwrap();
+        let visual = weave_host_protocol::visuals::Visual {
+            handle: "one".into(),
+            revision: 1,
+            title: "Queue".into(),
+            text: "Four jobs".into(),
+            height: None,
+            bytes: 5,
+            sha256: "a".repeat(64),
+        };
+        assert!(journal.append_visual(visual.clone(), None).is_err());
+        assert_eq!(journal.head(), before);
+        assert_eq!(read(&path).unwrap().len(), 1);
+        std::fs::remove_dir(temporary).unwrap();
+        assert_eq!(journal.append_visual(visual, None).unwrap().0, before + 1);
+        let saved = read(&path).unwrap();
+        assert_eq!(saved.len(), 2);
+        assert!(matches!(&saved[1].entry, Entry::Visual { visual, .. } if visual.revision == 1));
     }
 
     #[test]
