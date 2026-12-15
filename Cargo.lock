@@ -5088,6 +5088,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "weave-thread-protocol"
+version = "0.1.0"
+dependencies = [
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "weave-thread-protocol",
+]
+
+[[package]]
 name = "weave-tui"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,734 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Frame",
+  "description": "A frame always names a Thread. The authenticated transport supplies the caller.",
+  "type": "object",
+  "properties": {
+    "body": {
+      "$ref": "#/$defs/Body"
+    },
+    "protocol": {
+      "$ref": "#/$defs/Protocol"
+    },
+    "threadId": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false,
+  "required": [
+    "protocol",
+    "threadId",
+    "body"
+  ],
+  "$defs": {
+    "Action": {
+      "description": "Queueing reserves the caller's turn ID. A steer targets exactly one running turn.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "submit"
+            },
+            "prompt": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "prompt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "steer"
+            },
+            "prompt": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "prompt"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "answer": {
+              "$ref": "#/$defs/Answer"
+            },
+            "kind": {
+              "type": "string",
+              "const": "answer"
+            },
+            "requestId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "answer"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cancel"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "Answer": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "allow": {
+              "type": "boolean"
+            },
+            "kind": {
+              "type": "string",
+              "const": "decision"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "allow"
+          ]
+        }
+      ]
+    },
+    "Body": {
+      "oneOf": [
+        {
+          "description": "Client. Omit the cursor for initial replay.",
+          "type": "object",
+          "properties": {
+            "after": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Cursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "attach"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "description": "Client. The journal fences delayed commands from a previous incarnation.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/Action"
+            },
+            "journal": {
+              "type": "string"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command"
+            },
+            "turnId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "journal",
+            "key",
+            "turnId",
+            "action"
+          ]
+        },
+        {
+          "description": "Authority. Sent after replay through this position and before live events.",
+          "type": "object",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/Cursor"
+            },
+            "kind": {
+              "type": "string",
+              "const": "attached"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "head"
+          ]
+        },
+        {
+          "description": "Authority. Rebuild from the start before issuing more commands.",
+          "type": "object",
+          "properties": {
+            "head": {
+              "$ref": "#/$defs/Cursor"
+            },
+            "kind": {
+              "type": "string",
+              "const": "resetRequired"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "head"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "journal": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "event"
+            },
+            "record": {
+              "$ref": "#/$defs/Record"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "journal",
+            "record"
+          ]
+        },
+        {
+          "description": "A receipt names the accepted event. It never applies the command again.",
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "accepted"
+            },
+            "position": {
+              "$ref": "#/$defs/Cursor"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key",
+            "position"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "rejected"
+            },
+            "reason": {
+              "$ref": "#/$defs/Rejection"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key",
+            "reason"
+          ]
+        }
+      ]
+    },
+    "Content": {
+      "description": "Only public, replayable material belongs in a Thread. References grant no access.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "text"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "attachment"
+            },
+            "mediaType": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "id",
+            "mediaType"
+          ]
+        }
+      ]
+    },
+    "Cursor": {
+      "type": "object",
+      "properties": {
+        "journal": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "journal",
+        "seq"
+      ]
+    },
+    "Event": {
+      "oneOf": [
+        {
+          "description": "Commit exactly once per accepted request key, before acknowledging.",
+          "type": "object",
+          "properties": {
+            "action": {
+              "$ref": "#/$defs/Action"
+            },
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "commandAccepted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "key",
+            "action"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "turnStarted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "textStarted"
+            },
+            "partId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "partId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "textDelta"
+            },
+            "partId": {
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "partId",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "textEnded"
+            },
+            "partId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "partId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "question"
+            },
+            "question": {
+              "type": "string"
+            },
+            "requestId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId",
+            "question"
+          ]
+        },
+        {
+          "description": "An approval request, when present, is bound to this exact operation.",
+          "type": "object",
+          "properties": {
+            "approvalId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "callId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolProposed"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "tool": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "callId",
+            "tool",
+            "summary"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolStarted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "callId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolOutput"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "callId",
+            "text"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "callId": {
+              "type": "string"
+            },
+            "content": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/Content"
+              }
+            },
+            "kind": {
+              "type": "string",
+              "const": "toolEnded"
+            },
+            "outcome": {
+              "$ref": "#/$defs/ToolOutcome"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "callId",
+            "outcome",
+            "content"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "requestWithdrawn"
+            },
+            "requestId": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "requestId"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "turnEnded"
+            },
+            "outcome": {
+              "$ref": "#/$defs/TurnOutcome"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "outcome"
+          ]
+        }
+      ]
+    },
+    "Protocol": {
+      "type": "string",
+      "enum": [
+        "weave.thread.v1"
+      ]
+    },
+    "Record": {
+      "description": "One immutable journal entry. Sequence is per journal, time is Unix milliseconds.",
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        },
+        "event": {
+          "$ref": "#/$defs/Event"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        },
+        "turnId": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "seq",
+        "at",
+        "turnId",
+        "event"
+      ]
+    },
+    "Rejection": {
+      "type": "string",
+      "enum": [
+        "staleJournal",
+        "keyConflict",
+        "staleTurn",
+        "requestClosed",
+        "forbidden",
+        "invalid"
+      ]
+    },
+    "ToolOutcome": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "succeeded",
+            "failed",
+            "cancelled"
+          ]
+        },
+        {
+          "description": "Execution may have taken effect. Never automatically repeat it.",
+          "type": "string",
+          "const": "unknown"
+        }
+      ]
+    },
+    "TurnOutcome": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "completed"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "cancelled"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            },
+            "message": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "interrupted"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,13 +1,13 @@
 # weave
 
-The `weave` terminal client and the Host it connects to, which runs ACP agents and keeps their threads going for any number of clients.
+Weave keeps the person's Threads and work available across their computers and devices.
 
 ## Language
 
 ### Host and clients
 
 **Host**:
-The long-lived per-user process on one computer that runs agents and owns their threads, outliving the clients connected to it.
+The person's long-lived service on one computer. It makes that computer's resources available to Weave and can be the authority for a Thread.
 _Avoid_: server, Portal, Host Daemon
 
 **Client**:
@@ -23,7 +23,7 @@ A device of the person's that the Dispatcher has paired with, and lets reach the
 _Avoid_: credential, principal, token
 
 **Agent**:
-An ACP agent program the Host can launch, known by an id: a preset, one defined in the Host's configuration, or one from the ACP registry.
+The assistant that works through a turn, using a model and calling tools on the person's behalf.
 _Avoid_: adapter, provider, model
 
 **Agent update**:
@@ -53,11 +53,11 @@ _Avoid_: remote tool, plugin
 ### Threads
 
 **Thread**:
-A conversation with its own identity and history. One Host at a time is responsible for its work, wherever the person views it.
+A conversation with its own identity, history and work. It has one authority, wherever the person views it or its commands run.
 _Avoid_: session (a Session is something else, and ACP's session is the agent's side of a thread), chat, conversation
 
 **Thread authority**:
-The one runtime responsible for accepting work, keeping a Thread’s journal and answering attached clients. Today the Thread’s Host is its authority.
+The one runtime responsible for accepting work, keeping a Thread’s journal and settling pending requests for all attached clients.
 
 **Open thread**:
 A thread the Host holds with its agent running, which clients can attach to and prompt.
@@ -274,11 +274,11 @@ A turn cut off with its agent that cannot resume from a checkpoint. A headless t
 _Avoid_: uncertain, cancelled, aborted
 
 **Queued prompt**:
-A prompt the Host holds in a thread's queue while a turn runs, to start a later turn once the turns before it end. Every client attached to the thread sees it, and it outlives the client that sent it.
+A prompt the Thread authority holds in its queue while a turn runs, to start a later turn once the turns before it end. Every client attached to the thread sees it, and it outlives the client that sent it.
 _Avoid_: follow-up, pending message
 
 **Request key**:
-A name the sender of a request chooses so that sending it again starts nothing more: the Host answers a repeat as it answered the first.
+A name the sender chooses so a repeated request returns the original receipt without starting work twice.
 _Avoid_: idempotency token, nonce
 
 **Pending request**:
@@ -308,7 +308,7 @@ _Avoid_: config sync, profile, stow package
 ### Records
 
 **Journal**:
-The numbered record of everything a thread's attached clients are sent, from which a client catches up after the last position it saw.
+The ordered record of committed events in a Thread. A client catches up from its last position in the same journal.
 _Avoid_: history, log
 
 **Transcript**:
