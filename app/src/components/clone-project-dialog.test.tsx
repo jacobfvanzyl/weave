@@ -58,7 +58,7 @@ function mockController(overrides?: Partial<AppModel>, actionOverrides?: Partial
     model,
     actions: {
       selectThread: noop,
-      createThread: vi.fn(),
+      createFixtureThread: vi.fn(),
       listDirectory: vi.fn(),
       listWorktrees: vi.fn(),
       createWorktree: vi.fn(),

@@ -2,11 +2,10 @@
 /// <reference types="bun" />
 // The app's Host store and a terminal's stream against a real dev Host, whose terminals run in
 // real holders (WVE-153), both reached through a dev Dispatcher it joined
-// (`testing/dev-dispatcher.ts`, ADR 0030). Skipped unless the debug `weave`, its holder and the
-// fake agent are built.
+// (`testing/dev-dispatcher.ts`, ADR 0030). Skipped unless the debug `weave` and its holder are built.
 import { realpathSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { threadKey } from '@/app/app-controller';
+import { sessionKey } from '@/app/app-controller';
 import { HostConnection } from './connection';
 import { DISPATCHER, dispatcherAuthMessage } from './dispatcher';
 import type { HostStore } from './host-store';
@@ -65,17 +64,12 @@ describe.skipIf(!devHostHasTerminals())('terminals through the Host store with a
   it("lists the Session on screen's terminals, live, and starts, renames, streams and ends them", async () => {
     const [paired] = store.snapshot().hosts;
     expect(paired).toMatchObject({ status: 'connected', canTerminals: true });
-    const created = await store.actions.createThread({ hostId: paired.id, cwd: host.cwd, agentId: 'fake' });
-    // Terminals are their Session's: the thread's directory's.
-    store.actions.selectSession?.(created ? created.sessionKey : undefined);
-    const thread = await waitFor(() => store.snapshot().thread, 'the thread');
-    const threadId = thread.key.slice(thread.key.indexOf('/') + 1);
-    expect(thread.key).toBe(threadKey(paired.id, threadId));
-    expect(await waitFor(() => store.snapshot().session?.terminals, "the thread's terminals")).toEqual([]);
+    store.actions.selectSession?.(sessionKey(paired.id, realpathSync(host.cwd)));
+    expect(await waitFor(() => store.snapshot().session?.terminals, "the Session’s terminals")).toEqual([]);
 
     const id = await store.actions.newTerminal();
     const made = await waitFor(() => store.snapshot().session?.terminals?.find((terminal) => terminal.id === id), 'the new terminal');
-    expect(made).toMatchObject({ scope: realpathSync(host.cwd), openedFrom: threadId });
+    expect(made).toMatchObject({ scope: realpathSync(host.cwd) });
 
     // One another client starts in the worktree shows too.
     const { terminal: other } = await local.request('terminals/new', { directory: host.cwd, label: 'other' });

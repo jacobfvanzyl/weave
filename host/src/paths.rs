@@ -49,9 +49,9 @@ impl DaemonPaths {
 
     /// Create the directory, and the socket's, readable only by the user.
     pub fn prepare(&self) -> std::io::Result<()> {
-        crate::journal::create_private_dir(&self.dir)?;
+        crate::storage::create_private_dir(&self.dir)?;
         match self.socket.parent() {
-            Some(parent) => crate::journal::create_private_dir(parent),
+            Some(parent) => crate::storage::create_private_dir(parent),
             None => Ok(()),
         }
     }

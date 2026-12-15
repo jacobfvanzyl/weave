@@ -4,7 +4,7 @@
 // store asks a Host where a directory lies in git, registers it as a Project, offers a clone on
 // the other Host to it, and renames, shrinks and removes it, the list following each time. A
 // Session's first terminal starts in a directory that isn't on screen. Skipped unless the debug
-// `weave` and fake agent are built.
+// `weave` is built.
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';

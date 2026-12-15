@@ -94,7 +94,7 @@ use self::capture::Outbox;
 use self::serving::Inner;
 use self::serving::Serving;
 use crate::sessions::Sessions;
-use crate::thread::lock;
+use crate::storage::lock;
 use crate::tickets::Tickets;
 
 /// How long a stopping Host waits for the helper to put its windows back.

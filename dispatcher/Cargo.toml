@@ -49,9 +49,6 @@ libc = { workspace = true }
 
 [dev-dependencies]
 hpke = { workspace = true, features = ["getrandom"] }
-weave-acp-core = { workspace = true }
-weave-agents = { workspace = true }
-weave-fake-agent = { workspace = true }
 weave-host = { workspace = true }
 futures = { workspace = true }
 pretty_assertions = { workspace = true }

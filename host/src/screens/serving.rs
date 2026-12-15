@@ -33,7 +33,7 @@ use super::ScreenHelper;
 use super::Screens;
 use super::capture::Capture;
 use super::capture::Ending;
-use crate::thread::lock;
+use crate::storage::lock;
 
 /// The helper's frame kinds: capture mode's, then serving's own.
 pub(super) const HELPER_FORMAT: u8 = 0x01;

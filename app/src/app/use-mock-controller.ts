@@ -4,7 +4,7 @@ import { createAcpShowcaseTranscript, createDeskTranscript, createFinishedTurnsT
 import { type AcpTranscript, type AcpTranscriptEvent, createTranscript, reduceAcpEvent } from '@/chat/acp-transcript';
 import { promptBlocks } from '@/chat/prompt-blocks';
 import { discardComposerDraft } from '@/chat/composer-drafts';
-import type { DurableThread, McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
+import type { McpServerStatus, ScreenApplication, ScreenDisplay, ScreenWindow, SessionLayout } from '@/host/protocol';
 import { demoDecoder, demoFrame, demoWindowAt } from '@/screen/demo-frame';
 import { ScreenError } from '@/screen/screens';
 import { appBlock, desktopBlock, screenBlock, screenOf, terminalBlock, threadBlock } from '@/session/blocks';
@@ -30,7 +30,6 @@ import {
   type ThreadActions,
   type ThreadGit,
   type ThreadSummary,
-  durableRoute,
   sessionKey,
   sessionOfKey,
   threadKey,
@@ -870,7 +869,6 @@ const localId = (prefix: string) => `${prefix}-${++nextId}`;
 export function useMockController(scenario: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
   const { turnMs = 1500, bannerMs = 2500 } = options;
   const native = useMemo(() => scenario === 'native' ? nativeFixture() : undefined, [scenario]);
-  const placements = useRef<DurableThread[]>([]);
   const launched = useRef<ScreenWindow[]>([]);
   const state = useRef<MockState>(undefined as unknown as MockState);
   state.current ??= initialState(scenario, Date.now());
@@ -972,7 +970,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
     return summary && {
       key,
       transcript: transcript(key),
-      attached: [...model.hosts, ...model.durableRoutes ?? []].some((host) => host.id === summary.hostId && host.status === 'connected'),
+      attached: model.hosts.some((host) => host.id === summary.hostId && host.status === 'connected'),
       canSteer: steers(summary.agentId),
       queued: state.current.queued[key] ?? [],
       canAttachImages: true,
@@ -1182,31 +1180,7 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
           };
         });
       },
-      async listPlacements() {
-        return {
-          destinations: [MAC, SERVER].map((computeHostId) => ({ computeHostId, available: 8 })),
-          threads: placements.current.filter(({ authority }) => state.current.model.threads.some((t) =>
-            t.hostId === authority.hostId && t.state === 'open')),
-        };
-      },
-      async createDurable({ name, computeHostId }) {
-        const threadId = localId('wt');
-        const hostId = durableRoute(threadId);
-        const thread = { name, computeHostId, authority: { hostId, threadId, runtimeVersion: 1 } };
-        placements.current.push(thread);
-        const created = summary(hostId, threadId, '/', name, 'durable', 0, Date.now(), { agentName: 'Pi Durable' });
-        update((current) => ({
-          ...current,
-          transcripts: { ...current.transcripts, [created.key]: createTranscript(threadId) },
-          model: {
-            ...current.model,
-            durableRoutes: [...current.model.durableRoutes ?? [], { id: hostId, name: 'Durable Thread', status: 'connected' as const }],
-            threads: [created, ...current.model.threads],
-          },
-        }));
-        return thread;
-      },
-      createThread({ hostId, cwd, agentId }) {
+      createFixtureThread({ hostId, cwd, agentId }) {
         const threadId = localId('thread');
         const git = gitOf(state.current.repositories, hostId, cwd);
         const created = summary(hostId, threadId, cwd, '', agentId, 0, Date.now(), git ? { git } : {});
@@ -1711,5 +1685,5 @@ export function useMockController(scenario: MockScenario, options: { turnMs?: nu
   const botList = withBotStates(model);
   // Every Session's layout, as a Host's list has it (WVE-231).
   const known = model.known?.map((listed) => ({ ...listed, layout: layoutOf(state.current, sessionKey(listed.hostId, listed.directory)) }));
-  return { model: { ...model, native, ...(scenario === 'session' ? { canPlaceDurable: true } : {}), ...(known ? { known } : {}), thread, open, ...(session ? { session } : {}), ...(botList ? { bots: botList } : {}) }, actions };
+  return { model: { ...model, native, ...(known ? { known } : {}), thread, open, ...(session ? { session } : {}), ...(botList ? { bots: botList } : {}) }, actions };
 }

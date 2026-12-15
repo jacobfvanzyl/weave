@@ -36,8 +36,8 @@ use weave_host_protocol::dotfiles::PlanDotfilesResponse;
 use weave_host_protocol::dotfiles::PutDotfilesBlobsRequest;
 
 use crate::git::Git;
-use crate::journal::create_private_dir;
-use crate::journal::private_file;
+use crate::storage::create_private_dir;
+use crate::storage::private_file;
 
 /// What this Host persists in `manifest.json`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]

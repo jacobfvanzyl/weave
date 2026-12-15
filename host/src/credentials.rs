@@ -28,8 +28,8 @@ use weave_host_protocol::Timestamp;
 use weave_host_protocol::credentials::CredentialUse;
 use weave_host_protocol::credentials::HeldCredential;
 
-use crate::journal::private_file;
-use crate::thread::lock;
+use crate::storage::lock;
+use crate::storage::private_file;
 
 const KEY_LENGTH: usize = 32;
 const NONCE_LENGTH: usize = 24;

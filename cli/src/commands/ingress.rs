@@ -144,7 +144,7 @@ enum RuleCommand {
 }
 
 #[derive(Args)]
-#[command(group(clap::ArgGroup::new("destination").required(true).args(["bot","inbox","thread","agent"])))]
+#[command(group(clap::ArgGroup::new("destination").required(true).args(["bot","inbox","thread"])))]
 struct AddRule {
     /// A unique name for this rule.
     name: String,
@@ -160,18 +160,9 @@ struct AddRule {
     /// Create a private review in the inbox.
     #[arg(long)]
     inbox: bool,
-    /// Queue a prompt on this native Thread ID. Only a legacy Thread needs --host.
+    /// Queue a prompt on this native Thread ID.
     #[arg(long)]
     thread: Option<String>,
-    /// Start a new headless thread with this agent.
-    #[arg(long,requires_all=["host","cwd"])]
-    agent: Option<String>,
-    /// The Host for a thread or agent.
-    #[arg(long,conflicts_with_all=["inbox","bot"])]
-    host: Option<String>,
-    /// Absolute working directory on the chosen Host.
-    #[arg(long, requires = "agent")]
-    cwd: Option<PathBuf>,
     /// Trusted instructions saved separately from incoming data.
     #[arg(long)]
     prompt: String,
@@ -293,16 +284,11 @@ pub async fn rules(args: Rules) -> anyhow::Result<ExitCode> {
     let action = match args.command.unwrap_or(RuleCommand::List) {
         RuleCommand::List | RuleCommand::History => Action::List,
         RuleCommand::Add(a) => {
-            let destination = match (a.bot, a.thread, a.agent, a.host, a.cwd) {
-                (Some(bot), ..) => Target::Bot { bot },
-                (_, Some(id), _, None, _) => Target::Native { thread: id.into() },
-                (_, Some(id), _, Some(host), _) => Target::Thread {
-                    host,
-                    thread: id.into(),
-                },
-                (_, _, Some(agent), Some(host), Some(cwd)) => Target::Run { host, agent, cwd },
+            let destination = match (a.bot, a.thread) {
+                (Some(bot), _) => Target::Bot { bot },
+                (_, Some(id)) => Target::Native { thread: id.into() },
                 _ if a.inbox => Target::Inbox,
-                _ => anyhow::bail!("Choose a Bot, a thread, a new run or the inbox."),
+                _ => anyhow::bail!("Choose a Bot, Thread or inbox."),
             };
             let rule = Rule {
                 name: a.name,

@@ -39,7 +39,6 @@ use common::World;
 use common::ask;
 use common::host_until;
 use common::start;
-use common::threads;
 
 const TOKEN: &str = "fixture-enrollment-secret-only-for-this-test";
 const KEY: &str = "private webhook key for this test";
@@ -173,11 +172,7 @@ async fn offline_github_survives_locked_restart_and_lost_ack() {
                 connection: "ci".into(),
                 event: "check_run.failed".into(),
                 prompt: "Review this revision.".into(),
-                destination: Target::Run {
-                    host: host.clone(),
-                    cwd: world.dir.path().to_owned(),
-                    agent: "fake".into(),
-                },
+                destination: Target::Inbox,
                 max_age_seconds: 86400,
                 coalesce: false,
             },
@@ -282,15 +277,14 @@ async fn offline_github_survives_locked_restart_and_lost_ack() {
             let report = cli.send(ListConnections {}).await.expect("list");
             assert_eq!(report.receipts.len(), 2);
             assert!(report.receipts.iter().any(|r| r.state == "expired"));
-            if report.receipts.iter().any(|r| r.state == "delivered") {
+            if report.receipts.iter().any(|r| r.state == "inbox") {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     })
     .await
-    .expect("delivered");
-    assert_eq!(threads(&world).await.len(), 1);
+    .expect("inbox");
     cli.send(Configure::RevokeEdge { local_only: false })
         .await
         .expect("revoke");

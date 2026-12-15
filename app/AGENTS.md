@@ -11,10 +11,7 @@ the repository's pinned Linear CLI and tracker conventions from `../docs/agents/
 WVE-199 reworks it, and WVE-203 did the middle of that: the app lists the person's Sessions,
 under their Projects, and shows one as tabs of Blocks, laid out from the document its Host keeps
 (ADR 0031). Terminals are drawn in the page by libghostty-vt in WebAssembly (WVE-205), on every
-device since WVE-221. The
-person's Bots are in the list above the Projects, each opening as the Session at its home
-(WVE-178, ADR 0028 and ADR 0031 as it settled them). Still to come: Block types of the person's
-own (WVE-206).
+device since WVE-221. Bots open the same way as other native Threads (WVE-310).
 
 Settings → Connections (WVE-283, WVE-117) reads `connections/list` only while the panel is open.
 Use the `webhooks` feature check. Keep keys and setup on the Dispatcher. The `inbox` UI
@@ -78,20 +75,12 @@ check also captures connection health on all three layouts.
   `weave.native-thread` Block stores only its Thread ID. Never include it in
   `sessions/add` or close the Thread on unmount. Manage the optional home
   separately and show the original tool proposal when the person approves.
-- For local Host Blocks a Session holds what was given a Block in it, and what its threads started (ADR 0031, WVE-203):
-  its Host keeps that (`sessions/add`, `OpenSession.own`), and the app has it count whatever a
-  local Block shows (`session-view.tsx`). A thread started from a schedule is in no Session,
-  whatever its directory. The app offers it in New Block, under From this directory, after the
-  Session's own. Thread alerts, counts and `weave://thread` links go by `ownThreads` and
-  `threadSessions` (`src/session/sessions.ts`), which count a Bot's current thread as the
-  person's too. The shared inbox (WVE-279) can also show a request outside a Session.
-  Inspect it with `thread/attach` using `observe` and show only the live card, leaving the
-  layout and membership alone. On a Host from before `sessions_add`, everything in a
-  Session's directory still counts as its own.
+- The Host tracks local terminal membership. Tests with static transcripts
+  may expose `createFixtureThread` for historical layouts. Never supply it on a live connection.
 - New Bot on a Dispatcher with a native directory creates a named Thread.
   Use the same conversation and Block as any native Thread. `?mock=native`
   and `bun run ui:check --flow named` exercise this path.
-- A legacy Host Bot is a Session of its own kind (WVE-178): the one at its home on its Host
+- In historical fixtures only, a legacy Host Bot is a Session of its own kind (WVE-178): the one at its home on its Host
   (`botDirectory`, `botSessionKey`), which the Host keeps as any other and knows nothing of. The
   app lists it under Bots only (`sessionSummaries` leaves it out, `botSessionKeys`), and as an
   ordinary Session once the Bot is removed. On screen it has one tab and no tab bar, the Bot's
@@ -120,16 +109,11 @@ check also captures connection health on all three layouts.
   the next refresh. Nothing is offered to a Dispatcher without `projects` (`canManageProjects`).
 - New Session starts from a Project (`new-session-dialog.tsx`): the Projects, most recently worked
   in first, then Add Project and Other directory; a Project gives the Host and directory, so it
-  asks only which Host when the Project is on several, which worktree, and what to start with, an
-  agent's thread or a terminal (`startTerminal`, whose Block is the Session's first). New Block
-  (`session/new-block-menu.tsx`, WVE-229) is a menu, with no search, at what opened it: a Block's
-  split, the tab bar's +, the empty tab's button, or over the Block with the keyboard when a key,
-  the menu bar or the palette opened it. It has New thread, a submenu of the Host's agents, New
-  terminal, Reopen thread (the closed threads) and From this directory (the Session's own that no
-  Block shows, then what else is open in the directory), the last two only when they have
-  something. ⌘N in a Session starts a thread with the agent used last, without asking. What the
-  device chose last (agent, terminal or thread, the Host outside a Project) is the default next
-  time (`src/app/last-choices.ts`), the device's own. Keep these to titles and labels.
+  asks only which Host when the Project is on several, which worktree, and what to start with.
+  A Thread requires a native directory. A terminal requires a Host with a holder.
+  Opening a view in a Session leaves the Thread's home unchanged. New Block and ⌘N
+  open the native Thread picker. Remember only local choices in `src/app/last-choices.ts`.
+  Run `bun run ui:check --flow nativeSession` after building to test Session creation.
 - For a Git Project, the New Session form offers Local or New worktree. Git writes wait until
   Start. See `src/components/use-worktree-choice.ts` and `src/session/worktree.ts`. A retry
   after a partial launch rechecks the existing checkout. Never remove it to retry. Recheck
@@ -251,28 +235,20 @@ bun run mac:test             # the core's tests (a dev Host and Dispatcher) and 
 bun run mac:install          # release build, signed, in ~/Applications; -- --open to open it
 bun run ghostty:web          # the terminal: libghostty-vt in WebAssembly, into src/terminal/web/generated
 bun run mac:terminal-check   # the built app on a dev Host's terminal: what it draws, a flood, a key to its frame
-bun scripts/record-journals.ts [name…]   # record the transcript tests' journals from a dev Host
 ```
 
 The `*.host.test.ts` files run the client against a dev Dispatcher and dev Hosts that joined it
-(`src/host/testing/dev-dispatcher.ts`, `dev-host.ts`): the debug `weave` and fake agent in
-directories of their own, never the installed Host or the person's Dispatcher, with the fake agent
-as `fake`, as `fake-minimal` (no steering, no images) and as `fake-auth` (needs signing in). The
-store pairs with the dev Dispatcher and reaches the Hosts through it, as the app does. The dev
+(`src/host/testing/dev-dispatcher.ts`, `dev-host.ts`) in isolated directories,
+never the installed Host or the person's Dispatcher. The store pairs with the
+dev Dispatcher and reaches the Hosts through it, as the app does. The dev
 Dispatcher runs `weave dispatcher run --listen 127.0.0.1:<free port> --url ws://…`, so turning its
 WebSocket on makes no Tailscale Serve entry: keep it that way, and check `tailscale serve status`
 is unchanged after a run. They skip unless the binaries are built: `(cd .. && cargo build -p
-weave-cli -p weave-fake-agent -p weave-holder -p weave-fake-screen)`; the holder gives the dev Host terminals. They run
+weave-cli -p weave-holder -p weave-fake-screen)`. The holder gives the dev Host terminals. They run
 in Vitest's `node` environment, since happy-dom's WebSocket fails the upgrade.
-`bots.host.test.ts` (WVE-178) adds Bots there, each Bot's home under the dev Host's directory,
-never the person's `~/bots`. `src/host/bots-store.test.ts` runs the store's Bots against a
-scripted Dispatcher, `src/session/bots.test.ts` the rules in `bots.ts`, and
-`src/components/bots/bots.test.tsx` the list, a Bot's Session, its page and New Bot on the mock
-controller, whose `list` scenario has a Bot for each way a row shows.
 
-The transcript's tests read journals recorded from a dev Host (`src/chat/fixtures/journals/`).
-Record them again with `scripts/record-journals.ts` after the Host or fake agent changes what it
-journals, and review the snapshot's diff.
+Transcript rendering tests use static journals in `src/chat/fixtures/journals/`.
+Review changes to these fixtures with the snapshot diffs.
 
 Use `?mock=native` to exercise an approval during a home move. After building,
 run `bun run ui:check --flow native` and repeat with `--browser webkit`.

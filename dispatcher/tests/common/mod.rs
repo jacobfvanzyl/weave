@@ -13,36 +13,25 @@ use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use agent_client_protocol::Channel;
 use agent_client_protocol::Error;
 use futures::future::BoxFuture;
-use pretty_assertions::assert_eq;
 use serde_json::json;
 use tokio::net::UnixListener;
 use tokio::net::UnixStream;
 use tokio::task::AbortHandle;
 use tokio::task::JoinHandle;
-use weave_acp_core::AgentConnection;
-use weave_acp_core::ClientOptions;
-use weave_acp_core::schema::ContentBlock;
-use weave_agents::environment::Environment;
 use weave_dispatcher::Clock;
-use weave_dispatcher::DeliveryState;
 use weave_dispatcher::Dispatcher;
 use weave_dispatcher::DispatcherConfig;
 use weave_dispatcher::DispatcherPaths;
 use weave_dispatcher::SystemClock;
-use weave_dispatcher::Work;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::socket;
-use weave_fake_agent::FakeAgentConfig;
 use weave_host::Daemon;
 use weave_host::DaemonConfig;
 use weave_host::DispatcherSettings;
-use weave_host::Launch;
-use weave_host::Launcher;
 use weave_host::RemoteConfig;
-use weave_host::Withheld;
+use weave_host::environment::Environment;
 use weave_host::remotes::AsWritten;
 use weave_host::remotes::SshHosts;
 use weave_host::screens::ScreenHelper;
@@ -59,11 +48,6 @@ use weave_host_protocol::dispatcher::JoinedDispatcher;
 use weave_host_protocol::hello::ClientCapabilities;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::host::Service;
-use weave_host_protocol::policy::PermissionPolicy;
-use weave_host_protocol::threads::ListThreadsRequest;
-use weave_host_protocol::threads::RunRequest;
-use weave_host_protocol::threads::RunResponse;
-use weave_host_protocol::threads::ThreadListing;
 
 pub const WAIT: Duration = Duration::from_secs(10);
 
@@ -77,9 +61,7 @@ pub const ISOLATED_GIT: &[(&str, &str)] = &[
     ("GIT_COMMITTER_EMAIL", "test@example.com"),
 ];
 
-/// A Host's configuration: the fake agent, and deep enough delegation for a thread another
-/// Host's agent started to start one of its own, which one hop keeps from other Hosts.
-pub const CONFIG: &str = "[agents.fake]\ncommand = \"fake-agent\"\n\n[delegation]\ndepth = 3\n";
+pub const CONFIG: &str = "";
 
 /// One Host's directory, and the Host running from it, which reaches the Dispatcher through its
 /// relay.
@@ -302,7 +284,6 @@ impl World {
         ));
         self.relay.resume();
         self.daemon.resume_dispatcher();
-        self.daemon.resume_queues().await;
     }
 }
 
@@ -310,34 +291,11 @@ pub fn config(dir: PathBuf) -> DaemonConfig {
     config_with(dir, false)
 }
 
-pub fn config_with(dir: PathBuf, journals: bool) -> DaemonConfig {
-    let state = dir.join("agent-state.json");
-    let launcher: Launcher = Arc::new(move |_launch: &Launch, options: ClientOptions, _| {
-        let config = FakeAgentConfig {
-            state_path: Some(state.clone()),
-            mcp_over_acp: true,
-            ..FakeAgentConfig::default()
-        };
-        Box::pin(async move {
-            let (client, agent) = Channel::duplex();
-            tokio::spawn(weave_fake_agent::serve_with(agent, config));
-            AgentConnection::connect(client, options)
-                .await
-                .map_err(|error| Error::internal_error().data(error.to_string()))
-        })
-    });
+pub fn config_with(dir: PathBuf, _journals: bool) -> DaemonConfig {
     DaemonConfig {
-        journals: journals.then(|| dir.join("journals")),
-        sessions: None,
-        idle_grace: Duration::from_secs(60),
         drain_timeout: weave_host::DEFAULT_DRAIN_TIMEOUT,
-        answer_deadline: weave_host::DEFAULT_ANSWER_DEADLINE,
-        blank_grace: Duration::from_secs(60),
-        launcher,
+        sessions: None,
         config_file: Some(dir.join("config.toml")),
-        registry_cache: Some(dir.join("cache")),
-        agents: Default::default(),
-        withheld: Withheld::default(),
         environment: Environment {
             vars: ISOLATED_GIT
                 .iter()
@@ -347,11 +305,7 @@ pub fn config_with(dir: PathBuf, journals: bool) -> DaemonConfig {
         }
         .into(),
         service: Service::InProcess,
-        traces: dir.join("traces"),
         devices: Some(dir.join("devices.json")),
-        upstream: Arc::new(weave_agents::update::Offline),
-        mcp_socket: None,
-        mcp_bridge: vec!["weave-mcp-bridge".to_owned()],
         former_serve: None,
         terminals: None,
         screens: None,
@@ -560,64 +514,6 @@ pub async fn host_until(
     })
     .await
     .expect("the Host in time")
-}
-
-/// Wait until the delivery `id` isn't pending, and read the Host's answer.
-pub async fn delivered(dispatcher: &Dispatcher, id: &str) -> RunResponse {
-    let delivery = tokio::time::timeout(WAIT, async {
-        loop {
-            let delivery = dispatcher.delivery(id).expect("read").expect("there");
-            if delivery.state != DeliveryState::Pending {
-                return delivery;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("delivered in time");
-    assert_eq!(delivery.state, DeliveryState::Delivered, "{delivery:?}");
-    serde_json::from_value(delivery.answer.expect("an answer")).expect("a run's answer")
-}
-
-pub fn run(world: &World, prompt: &str) -> Work {
-    Work::Run(RunRequest {
-        agent_id: "fake".to_owned(),
-        cwd: world.dir.path().to_path_buf(),
-        remote: None,
-        thread_id: None,
-        additional_directories: Vec::new(),
-        mode: None,
-        prompt: vec![ContentBlock::from(prompt.to_owned())],
-        policy: PermissionPolicy::ask(),
-        attach: false,
-        trace: false,
-        key: None,
-        caller: None,
-        origin: None,
-        labels: Vec::new(),
-    })
-}
-
-/// How many threads `world`'s Host has.
-pub async fn thread_count(world: &World) -> usize {
-    let local = world.local().await;
-    let listed = local
-        .send(ListThreadsRequest::default())
-        .await
-        .expect("threads/list");
-    local.shutdown().await;
-    listed.threads.len()
-}
-
-/// The threads on `world`'s Host.
-pub async fn threads(world: &World) -> Vec<ThreadListing> {
-    let local = world.local().await;
-    let listed = local
-        .send(ListThreadsRequest::default())
-        .await
-        .expect("threads/list");
-    local.shutdown().await;
-    listed.threads
 }
 
 /// Terminals in memory: each answers what the Host asks of its owner, sends `fake` as its restore

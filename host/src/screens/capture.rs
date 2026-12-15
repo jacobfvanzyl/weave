@@ -52,7 +52,7 @@ use super::EXIT_NO_WINDOW;
 use super::EXIT_PERMISSION;
 use super::Screens;
 use super::serving::Serving;
-use crate::thread::lock;
+use crate::storage::lock;
 
 /// A FRAME's kind byte, flags and timestamp, before its access unit.
 const FRAME_FIELDS: usize = 10;

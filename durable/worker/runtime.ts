@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
-export async function runtimeFor(dir: string, bindings: Record<string, string> = {}, native = false) {
-  const name = native ? "NativeThread" : "ThreadProbe";
+export async function runtimeFor(dir: string, bindings: Record<string, string> = {}) {
+  const name = "NativeThread";
   const bundle = await build({
-    entryPoints: [join(import.meta.dirname, native ? "native.ts" : "probe.ts")],
+    entryPoints: [join(import.meta.dirname, "native.ts")],
     format: "esm",
     external: ["cloudflare:*"],
     bundle: true,
@@ -26,7 +26,7 @@ export async function runtimeFor(dir: string, bindings: Record<string, string> =
     env: { THREADS: { type: "durable-object", worker: "probe", exportName: name } },
     exports: { [name]: { type: "durable-object", storage: "sqlite" } },
   };
-  if (native && bindings.DIRECTORY_ID) {
+  if (bindings.DIRECTORY_ID) {
     config.env!.DIRECTORIES = { type: "durable-object", worker: "probe", exportName: "ThreadDirectory" };
     config.exports!.ThreadDirectory = { type: "durable-object", storage: "sqlite" };
   }
@@ -39,13 +39,4 @@ export async function runtimeFor(dir: string, bindings: Record<string, string> =
       resourcePersistencePath: dir,
       cf: false,
     });
-}
-
-// Miniflare erases the RPC methods on its namespace proxy.
-export async function probe(runtime: Miniflare, id: string) {
-  const ns = await runtime.getDurableObjectNamespace("THREADS");
-  return ns.getByName(id) as unknown as Pick<
-    import("./probe.ts").ThreadProbe,
-    "submit" | "read" | "complete" | "cancel" | "answer" | "collectorWaiting"
-  >;
 }

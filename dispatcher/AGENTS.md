@@ -11,8 +11,9 @@ WVE-176).
 `triggers.rs` (WVE-310) resolves native Bot names when configuring rules
 and schedules. Migration 27 allows a delivery or schedule without a Host
 and pins the replay cursor before v2 submission. Wake the native worker
-after committing changes. Keep the key stable across retries. The Host
-Bot paths below apply only without a native directory.
+after committing changes. Keep the key stable across retries. Historical
+guidance below on Host Bot homes, Host agent calls, Host Thread observation
+and vendor sign-in refresh is superseded. Dispatch only to native Threads.
 
 `ingress.rs` handles private POSTs on the existing Serve listener and trusted Edge
 receipts. `ingress/event.rs` authenticates bytes and normalizes events. Migration 23 in

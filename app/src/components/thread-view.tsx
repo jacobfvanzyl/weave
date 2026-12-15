@@ -306,8 +306,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
 }) {
   const { model, actions } = controller;
   const summary = model.threads.find(({ key }) => key === thread.key);
-  const host = model.hosts.find(({ id }) => id === summary?.hostId)
-    ?? model.durableRoutes?.find(({ id }) => id === summary?.hostId);
+  const host = model.hosts.find(({ id }) => id === summary?.hostId);
   const others = Math.max(0, (summary?.clients ?? 0) - 1);
   const phone = usePhoneLayout();
   // A subagent whose own transcript shows instead of the thread's.

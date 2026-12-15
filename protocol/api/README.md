@@ -143,8 +143,7 @@ Bot and subsequent occurrences fail.
 
 Dispatcher clients use `nativeTriggersV1` and the existing schedule and
 rule requests. These controls are for authenticated clients. They grant
-no extra tools to Pi. The legacy Host Bot commands and tools are available
-only without a native directory.
+no extra tools to Pi.
 
 ## Delegating from Pi
 
@@ -186,7 +185,7 @@ fresh client secret for the whole namespace. Never reuse a static key.
 The [local Worker harness](../../durable/worker/runtime.ts) binds
 `DIRECTORIES` to SQLite-backed `ThreadDirectory`, `THREADS` to `NativeThread`,
 and sets `DIRECTORY_ID` and `THREAD_ID` to the directory ID. `CLIENT_SECRET`
-and `BRIDGE_SECRET` are separate random 32-byte base64url values without
+is a random 32-byte base64url value without
 padding. Do not set `PLACEMENTS`. Keep secrets out of the repository.
 
 The directory keeps reservations, names, instructions and parent relationships. Each
@@ -202,5 +201,4 @@ WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix dur
 ```
 
 The Worker uses fixture Sessions `a` and `b`, files and compute. It does not
-connect to live Host Sessions. The plural `weave threads`, Host agent
-Blocks and `weave host-run` still use the legacy Host protocol during migration.
+connect to live Host Sessions.

@@ -1,63 +1,37 @@
-//! The Dispatcher's state, in SQLite (ADR 0027): the Hosts it is paired with, the work
-//! written down for them, schedules and their occurrences ([`schedules`]), and the calls Hosts'
-//! agents make to the person's other Hosts and the turns they began there ([`calls`]), and its
-//! own id and the devices paired with it ([`devices`]), the person's Projects ([`projects`]),
-//! and their Bots ([`bots`]). Later issues add other triggers, each as a migration of its own.
+//! Dispatcher storage for machines, devices, Projects and native trigger deliveries.
 
-mod bots;
-mod calls;
 pub(crate) mod credentials;
 mod devices;
 pub(crate) mod dotfiles;
-pub(crate) mod durable;
+
 pub(crate) mod edge;
 pub(crate) mod github;
 mod inbox;
 pub(crate) mod ingress;
-pub(crate) use inbox::directory;
 mod machines;
 pub(crate) mod notifications;
 mod projects;
 pub(crate) mod push;
 mod schedules;
 
-pub(crate) use bots::BotChange;
-pub(crate) use bots::BotError;
-pub(crate) use bots::MOST_BOTS;
-pub(crate) use bots::NewBot;
-pub(crate) use bots::NewThread;
-pub(crate) use bots::Step;
-pub(crate) use bots::StoredBot;
-pub(crate) use bots::too_many;
-
-pub(crate) use calls::Call;
-pub(crate) use calls::Follow;
-
 pub(crate) use devices::StoredDevice;
 
 pub(crate) use projects::Change;
 pub(crate) use projects::ProjectError;
 
-pub(crate) use schedules::BotSchedule;
 pub(crate) use schedules::Fired;
 pub(crate) use schedules::StoredSchedule;
-pub(crate) use schedules::WakeUp;
 
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 
-use agent_client_protocol::v1::schema::ContentBlock;
 use rusqlite::Connection;
 use rusqlite::OptionalExtension as _;
 use rusqlite::params;
 use serde::Deserialize;
 use serde::Serialize;
 use weave_host_protocol::devices::Jwk;
-use weave_host_protocol::queue::AddQueuedRequest;
-use weave_host_protocol::threads::ReportThreadRequest;
-use weave_host_protocol::threads::RunRequest;
-use weave_host_protocol::threads::ServiceOrigin;
 
 use crate::now_ms;
 
@@ -442,8 +416,7 @@ pub(crate) struct StoredHost {
     pub(crate) here: bool,
 }
 
-/// What the Dispatcher asks a Host to do: start a headless turn, add to a thread's queue, or
-/// report to a thread on a turn its agent began on another Host.
+/// Work delivered to the native Pi authority.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Work {
@@ -453,78 +426,8 @@ pub enum Work {
         key: String,
         text: String,
     },
-    Run(RunRequest),
-    Queue(AddQueuedRequest),
-    /// A prompt for the thread `sessionId` names: added to its queue if it's open when first
-    /// sent, otherwise run in it, which opens it. Which it is is written down before it's sent,
-    /// so every send asks the same under its key.
-    Prompt(RunRequest),
-    Report(ReportThreadRequest),
-    /// A prompt for a Bot (WVE-118), settled when first sent, as a thread's prompt is, into
-    /// its current thread, or into `thread/run` starting its first ([`crate::bots`]).
-    Bot(BotPrompt),
 }
 
-/// A prompt for a Bot, whose thread is settled when it's first sent: its current thread then,
-/// or a new one in its home when it has none. It waits while the Bot starts a new thread, and
-/// while another of its prompts starts its first.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BotPrompt {
-    pub bot_id: String,
-    pub prompt: Vec<ContentBlock>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
-    /// What sent it: `bot <name>`, or `schedule <name>` for a Bot's schedule.
-    pub origin: ServiceOrigin,
-}
-
-impl Work {
-    pub(crate) fn key(&self) -> Option<&str> {
-        match self {
-            Self::Native { key, .. } => Some(key),
-            Self::Run(request) | Self::Prompt(request) => request.key.as_deref(),
-            Self::Queue(request) => request.key.as_deref(),
-            Self::Report(request) => request.key.as_deref(),
-            Self::Bot(prompt) => prompt.key.as_deref(),
-        }
-    }
-
-    fn keyed(mut self, key: String) -> Self {
-        match &mut self {
-            Self::Native { key: k, .. } => *k = key,
-            Self::Run(request) | Self::Prompt(request) => request.key = Some(key),
-            Self::Queue(request) => request.key = Some(key),
-            Self::Report(request) => request.key = Some(key),
-            Self::Bot(prompt) => prompt.key = Some(key),
-        }
-        self
-    }
-
-    /// The thread and turn the Host's `answer` to this says it started, if it says.
-    pub(crate) fn started(&self, answer: &serde_json::Value) -> Option<(String, String)> {
-        let text = |name: &str| answer.get(name)?.as_str().map(str::to_owned);
-        match self {
-            Self::Run(_) | Self::Prompt(_) => {
-                Some((answered_thread(answer)?.to_owned(), text("turnId")?))
-            }
-            Self::Queue(request) => Some((request.thread_id.0.to_string(), text("queuedId")?)),
-            Self::Native { thread, key, .. } => Some((thread.clone(), key.clone())),
-            Self::Report(_) | Self::Bot(_) => None,
-        }
-    }
-}
-
-/// The thread a Host's answer to `thread/run` names: its `threadId`, or the `sessionId` a
-/// version-2 Host answered `session/run` with, as answers stored before WVE-200 have it.
-pub(crate) fn answered_thread(answer: &serde_json::Value) -> Option<&str> {
-    ["threadId", "sessionId"]
-        .into_iter()
-        .find_map(|name| answer.get(name)?.as_str())
-}
-
-/// Work written down for a Host before it is sent, so it reaches the Host once however often
-/// it's sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Delivery {
     pub id: String,
@@ -721,19 +624,6 @@ impl Store {
         Ok(removed > 0)
     }
 
-    /// Write `work` down for `host_id`, under its own request key or else one made from the
-    /// delivery's id.
-    pub(crate) fn add_delivery(&self, host_id: &str, work: Work) -> Result<Delivery, String> {
-        insert_delivery(&self.lock(), host_id, work).map_err(|error| match error {
-            rusqlite::Error::SqliteFailure(failure, _)
-                if failure.code == rusqlite::ErrorCode::ConstraintViolation =>
-            {
-                format!("the Dispatcher isn't paired with Host {host_id}")
-            }
-            other => failed(other),
-        })
-    }
-
     pub(crate) fn delivery(&self, id: &str) -> Result<Option<Delivery>, String> {
         self.lock()
             .query_row(
@@ -743,20 +633,6 @@ impl Store {
             )
             .optional()
             .map_err(failed)
-    }
-
-    /// The work written down for `host_id` that it hasn't taken, oldest first.
-    pub(crate) fn pending(&self, host_id: &str) -> Result<Vec<Delivery>, String> {
-        let connection = self.lock();
-        let mut statement = connection
-            .prepare(&format!(
-                "{SELECT_DELIVERY} WHERE host_id = ?1 AND state = 'pending' ORDER BY rowid"
-            ))
-            .map_err(failed)?;
-        let rows = statement
-            .query_map(params![host_id], delivery)
-            .map_err(failed)?;
-        rows.collect::<Result<_, _>>().map_err(failed)
     }
 
     /// Recover pending submissions and accepted occurrences still waiting for
@@ -779,9 +655,7 @@ impl Store {
             .map_err(failed)?;
         query
             .query_map([], |row| {
-                let Work::Native { thread, key, text } = json(1, &row.get::<_, String>(1)?)? else {
-                    return Err(rusqlite::Error::InvalidQuery);
-                };
+                let Work::Native { thread, key, text } = json(1, &row.get::<_, String>(1)?)?;
                 Ok(crate::triggers::Job {
                     id: row.get(0)?,
                     thread,
@@ -856,20 +730,20 @@ impl Store {
             .optional()
             .map_err(failed)?;
         let work = work.and_then(|work| serde_json::from_str::<Work>(&work).ok());
-        let started = work.as_ref().and_then(|work| work.started(answer));
-        if let Some((thread_id, turn_id)) = &started {
-            calls::begun(&transaction, id, thread_id, turn_id).map_err(failed)?;
-            transaction
-                .execute(
-                    "UPDATE receipts SET thread_id=?2,turn_id=?3 WHERE delivery=?1",
-                    params![id, thread_id, turn_id],
-                )
-                .map_err(failed)?;
-        }
-        if let Some(work) = &work {
-            bots::answered(&transaction, id, work, answer).map_err(failed)?;
-        }
-        let (thread_id, turn_id) = started.unzip();
+        let Some(Work::Native {
+            thread: thread_id,
+            key: turn_id,
+            ..
+        }) = work
+        else {
+            return Err("Unknown native delivery".into());
+        };
+        transaction
+            .execute(
+                "UPDATE receipts SET thread_id=?2,turn_id=?3 WHERE delivery=?1",
+                params![id, thread_id, turn_id],
+            )
+            .map_err(failed)?;
         transaction
             .execute(
                 "UPDATE occurrences SET state = 'started', thread_id = ?2, turn_id = ?3 \
@@ -903,20 +777,8 @@ impl Store {
             schedules::end(&transaction, &occurrence, schedules::Ending::Refused(why))
                 .map_err(failed)?;
         }
-        bots::refused(&transaction, id).map_err(failed)?;
-        transaction.commit().map_err(failed)
-    }
 
-    /// Write down which request delivery `id` asks, before it's first sent.
-    pub(crate) fn settle(&self, id: &str, work: &Work) -> Result<(), String> {
-        let work = serde_json::to_string(work).map_err(|error| error.to_string())?;
-        self.lock()
-            .execute(
-                "UPDATE deliveries SET work = ?2 WHERE id = ?1",
-                params![id, work],
-            )
-            .map(drop)
-            .map_err(failed)
+        transaction.commit().map_err(failed)
     }
 }
 
@@ -927,11 +789,7 @@ fn insert_delivery(
     host_id: &str,
     work: Work,
 ) -> rusqlite::Result<Delivery> {
-    let bot_id = match &work {
-        Work::Bot(prompt) => Some(prompt.bot_id.clone()),
-        _ => None,
-    };
-    insert_delivery_as(connection, host_id, bot_id.as_deref(), |_| work)
+    insert_delivery_as(connection, host_id, None, |_| work)
 }
 
 /// Write down for `host_id` the work `make` makes from the delivery's id, under its own request
@@ -944,10 +802,6 @@ fn insert_delivery_as(
 ) -> rusqlite::Result<Delivery> {
     let id = format!("w-{}", random_id());
     let work = make(&id);
-    let work = match work.key() {
-        Some(_) => work,
-        None => work.keyed(format!("dispatcher/{id}")),
-    };
     let delivery = Delivery {
         id,
         host_id: host_id.to_owned(),
@@ -966,7 +820,7 @@ fn insert_delivery_as(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         params![
             delivery.id,
-            (!matches!(delivery.work, Work::Native { .. })).then_some(&delivery.host_id),
+            Option::<String>::None,
             work,
             delivery.state.name(),
             to_sql(delivery.created_at),
@@ -1045,8 +899,8 @@ pub(crate) fn random_id() -> String {
 
 #[cfg(test)]
 mod tests {
+
     use pretty_assertions::assert_eq;
-    use weave_acp_core::schema::ContentBlock;
 
     use super::*;
 
@@ -1062,16 +916,6 @@ mod tests {
             joined_at: None,
             here: false,
         }
-    }
-
-    fn queue(key: Option<&str>) -> Work {
-        Work::Queue(AddQueuedRequest {
-            thread_id: "s-1".into(),
-            prompt: vec![ContentBlock::from("hello".to_owned())],
-            key: key.map(str::to_owned),
-            caller: None,
-            origin: None,
-        })
     }
 
     #[test]
@@ -1094,123 +938,6 @@ mod tests {
             let mode = std::fs::metadata(&path).expect("file").permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-    }
-
-    /// A database from before the Host protocol said thread (WVE-200): its
-    /// columns said session, and so did the work it wrote down and the Hosts' answers.
-    #[test]
-    fn a_version_2_database_says_thread_once_migrated() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("dispatcher.db");
-        let connection = Connection::open(&path).expect("created");
-        for (version, migration) in (1i64..).zip(&MIGRATIONS[..5]) {
-            connection.execute_batch(migration).expect("migrated");
-            connection
-                .pragma_update(None, "user_version", version)
-                .expect("versioned");
-        }
-        connection
-            .execute_batch(
-                r#"
-                INSERT INTO hosts (host_id, name, url, device_id, paired_at)
-                    VALUES ('h1', 'host h1', '', 'd-h1', 1);
-                INSERT INTO deliveries (id, host_id, work, state, created_at, answer) VALUES
-                    ('d-run', 'h1', '{"run": {"agentId": "fake", "cwd": "/code",
-                        "sessionId": "s-1", "prompt": [], "policy": {}, "key": "k-run",
-                        "caller": {"sessionId": "s-9", "host": "h2"}}}',
-                        'delivered', 1, '{"sessionId": "s-1", "turnId": "t-1"}'),
-                    ('d-queue', 'h1', '{"queue": {"sessionId": "s-1", "prompt": [],
-                        "key": "k-queue"}}', 'pending', 2, NULL),
-                    ('d-report', 'h1', '{"report": {"sessionId": "s-9", "about":
-                        {"sessionId": "s-1", "host": "h1"}, "text": "done", "key": "k-report"}}',
-                        'pending', 3, NULL);
-                INSERT INTO schedules (id, name, cron, zone, host_id, run, missed, overlap,
-                        created_at, considered_until)
-                    VALUES ('sc-1', 'daily', '0 9 * * *', 'UTC', 'h1',
-                        '{"agentId": "fake", "cwd": "/code", "prompt": [], "policy": {}}',
-                        'skip', 'skip', 1, 1);
-                INSERT INTO occurrences (id, schedule_id, scheduled_at, late, manual, state,
-                        session_id, turn_id, recorded_at)
-                    VALUES ('o-1', 'sc-1', 1, 0, 0, 'started', 's-1', 't-1', 1);
-                INSERT INTO follows (id, host_id, session_id, turn_id, calling_host, caller,
-                        delegated, created_at)
-                    VALUES ('f-1', 'h1', 's-1', 't-1', 'h2', 's-9', 1, 1);
-                "#,
-            )
-            .expect("version-2 rows");
-        drop(connection);
-
-        let store = Store::open(&path).expect("migrated");
-        let run = store.delivery("d-run").expect("read").expect("there");
-        let Work::Run(request) = &run.work else {
-            panic!("{:?}", run.work);
-        };
-        assert_eq!(request.thread_id, Some("s-1".into()));
-        assert_eq!(
-            request
-                .caller
-                .as_ref()
-                .map(|caller| caller.thread_id.clone()),
-            Some("s-9".into())
-        );
-        let answer = run.answer.expect("an answer");
-        assert_eq!(answered_thread(&answer), Some("s-1"));
-        assert_eq!(
-            run.work.started(&answer),
-            Some(("s-1".to_owned(), "t-1".to_owned()))
-        );
-        let pending = store.pending("h1").expect("pending");
-        let works: Vec<&Work> = pending.iter().map(|delivery| &delivery.work).collect();
-        assert!(
-            matches!(works[..], [Work::Queue(queued), Work::Report(report)]
-                if queued.thread_id == "s-1".into()
-                    && report.thread_id == "s-9".into()
-                    && report.about.thread_id == "s-1".into()),
-            "{works:?}"
-        );
-        let occurrences = store.occurrences(Some("sc-1"), 10).expect("occurrences");
-        assert_eq!(occurrences[0].thread_id, Some("s-1".into()));
-        let follows = store.follows("h1").expect("follows");
-        assert_eq!(follows[0].thread_id, "s-1");
-    }
-
-    #[test]
-    fn work_waits_under_a_key_until_the_host_takes_or_refuses_it() {
-        let store = Store::in_memory();
-        store.put_host(&host("h1")).expect("kept");
-        let made = store.add_delivery("h1", queue(None)).expect("written");
-        assert_eq!(
-            made.work.key(),
-            Some(format!("dispatcher/{}", made.id).as_str())
-        );
-        let own = store
-            .add_delivery("h1", queue(Some("daily@1")))
-            .expect("written");
-        assert_eq!(own.work.key(), Some("daily@1"));
-        assert_eq!(
-            store
-                .pending("h1")
-                .expect("pending")
-                .iter()
-                .map(|delivery| delivery.id.clone())
-                .collect::<Vec<_>>(),
-            vec![made.id.clone(), own.id.clone()]
-        );
-
-        store
-            .delivered(&made.id, &serde_json::json!({"queuedId": "q-1"}))
-            .expect("delivered");
-        store.failed(&own.id, "no such agent").expect("failed");
-        assert_eq!(store.pending_count(None).expect("a count"), 0);
-        let delivered = store.delivery(&made.id).expect("read").expect("there");
-        assert_eq!(delivered.state, DeliveryState::Delivered);
-        assert_eq!(
-            delivered.answer,
-            Some(serde_json::json!({"queuedId": "q-1"}))
-        );
-        let refused = store.delivery(&own.id).expect("read").expect("there");
-        assert_eq!(refused.state, DeliveryState::Failed);
-        assert_eq!(refused.error.as_deref(), Some("no such agent"));
     }
 
     #[test]
@@ -1273,17 +1000,5 @@ mod tests {
         assert!(store.remove_host("h2")?);
         assert!(store.inbox_item(&second.id)?.is_none());
         Ok(())
-    }
-
-    #[test]
-    fn work_is_only_for_a_paired_host_and_goes_with_it() {
-        let store = Store::in_memory();
-        let unpaired = store.add_delivery("h9", queue(None)).expect_err("no Host");
-        assert!(unpaired.contains("isn't paired with Host h9"), "{unpaired}");
-        store.put_host(&host("h1")).expect("kept");
-        store.add_delivery("h1", queue(None)).expect("written");
-        assert!(store.remove_host("h1").expect("removed"));
-        assert_eq!(store.pending_count(None).expect("a count"), 0);
-        assert!(!store.remove_host("h1").expect("nothing to remove"));
     }
 }

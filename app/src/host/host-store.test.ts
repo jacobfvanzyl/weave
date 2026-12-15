@@ -6,15 +6,13 @@ import { appBlock, place, screenOf, terminalBlock, threadBlock, threadOf } from 
 import { sessionSummaries } from '@/session/sessions';
 import { indexWork } from '@/session/work-index';
 import { layoutBlocks, placeBlock, removeBlock } from '@/session/layout';
-import { composerDrafts, discardComposerDraft, firstMessageRecovery, submitComposerDraft, writeComposerDraft } from '@/chat/composer-drafts';
-import { blocksText } from '@/chat/acp-transcript';
 import type { TransportEvents } from './connection';
 import { APP_PROTOCOL } from './connection';
 import { DISPATCHER, type SocketOpener } from './dispatcher';
 import { HOST_PROTOCOL } from './protocol';
 import { webRoutes } from './routes';
 import { HostStore, type HostStoreOptions } from './host-store';
-import type { AgentSummary, DispatcherHost, PendingRequest, ThreadListing, ThreadState } from './protocol';
+import type { AgentSummary, DispatcherHost, ThreadState } from './protocol';
 import { type DispatcherRecord, memoryStorage } from './storage';
 
 const HOST = 'host-1';
@@ -160,32 +158,6 @@ const storeFor = (socket: SocketOpener, options: Partial<HostStoreOptions> = {})
   ...options,
 });
 
-const chunk = (seq: number, text: string) => ({
-  threadId: THREAD, seq, at: 0,
-  event: { kind: 'update', notification: { sessionId: THREAD, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } } } },
-});
-
-const write: PendingRequest = {
-  id: 'p-1',
-  threadId: THREAD,
-  createdAt: 0,
-  kind: 'permission',
-  request: {
-    sessionId: THREAD,
-    toolCall: { toolCallId: 't-1', title: 'Write a.txt' },
-    options: [{ optionId: 'allow', name: 'Allow', kind: 'allow_once' }],
-  },
-};
-
-const tools = (store: HostStore) => store.snapshot().thread!.transcript.entries.filter((entry) => entry.kind === 'tool');
-
-/** What the agent said in the thread on screen. */
-const said = (store: HostStore) => store.snapshot().thread!.transcript.entries
-  .flatMap((entry) => entry.kind === 'message' && entry.role === 'assistant'
-    ? [blocksText(entry.chunks.filter(({ kind }) => kind === 'message').flatMap(({ content }) => content))]
-    : [])
-  .join('');
-
 describe('HostStore', () => {
   it.each(['older Dispatcher', 'browser'] as const)('explains an unavailable screen route before listing windows or issuing tickets (%s)', async (mode) => {
     const host = screenHost();
@@ -262,385 +234,7 @@ describe('HostStore', () => {
     } finally { store.stop(); }
   });
 
-  it('reconstructs text files in the Host queue and preserves mixed attachment order on send', async () => {
-    const host = scriptedHost(() => []);
-    const resource = { uri: 'attachment:///Notes%20%231.md', text: 'Contents of the file', mimeType: 'text/markdown' };
-    const image = { mimeType: 'image/png', data: 'cGhvdG8=' };
-    host.state.agent.initialize.agentCapabilities = { promptCapabilities: { embeddedContext: true, image: true } };
-    host.state.queue = [{
-      id: 'q1', queuedAt: 1, origin: { client: { id: 'c1', name: 'test' } },
-      prompt: [{ type: 'text', text: 'Look here' }, { type: 'resource', resource }, { type: 'image', ...image }],
-    }];
-    const store = storeFor(host.socket);
-    try {
-      await store.start();
-      store.actions.selectThread(threadKey(HOST, THREAD));
-      await settle();
-      const thread = store.snapshot().thread!;
-      expect(thread.canAttachTextFiles).toBe(true);
-      expect(thread.queued).toEqual([{ id: 'q1', text: 'Look here', attachments: [{ resource }, image] }]);
-      await store.actions.send('Look here', thread.queued[0].attachments);
-      expect(host.params['turn/start']).toEqual([{ threadId: THREAD, prompt: host.state.queue[0].prompt }]);
-    } finally { store.stop(); }
-  });
-
-  it('refuses a text resource before contacting an agent without embeddedContext', async () => {
-    const host = scriptedHost(() => []);
-    const store = storeFor(host.socket);
-    try {
-      await store.start();
-      store.actions.selectThread(threadKey(HOST, THREAD));
-      await settle();
-      expect(store.snapshot().thread?.canAttachTextFiles).toBe(false);
-      await expect(store.actions.send('Inspect', [{ resource: { uri: 'attachment:///file.txt', text: 'Private' } }]))
-        .rejects.toThrow("This agent doesn't accept text files.");
-      expect(host.asked).not.toContain('turn/start');
-      expect(host.asked).not.toContain('queue/add');
-      expect(store.snapshot().thread?.transcript.entries).toHaveLength(0);
-    } finally { store.stop(); }
-  });
-
-  it('offers to move a thread to a newer agent only once the Host launches it', async () => {
-    let launches = '0.86.0';
-    const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', source: 'preset', version: launches, installed: true }]);
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    // Out, but not on the Host yet: its new threads launch what this one runs.
-    expect(store.snapshot().thread?.update).toEqual({ agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0' });
-
-    // `weave agents update claude` on the Host: it tells open threads again, and the store looks again.
-    launches = '0.94.0';
-    const listed = host.asked.filter((method) => method === 'agents/list').length;
-    host.notify('agents/updateAvailable', { threadId: THREAD, agentId: 'claude', name: '@agentclientprotocol/claude-agent-acp', running: '0.86.0', latest: '0.94.0' });
-    await settle();
-    expect(host.asked.filter((method) => method === 'agents/list')).toHaveLength(listed + 1);
-    expect(store.snapshot().thread?.update).toMatchObject({ available: '0.94.0' });
-
-    // Moved: the thread runs the newest, and the notice goes.
-    host.notify('thread/event', {
-      threadId: THREAD, seq: 1, at: 0,
-      event: { kind: 'agentReopened', agent: { id: 'claude', name: 'Claude', initialize: { protocolVersion: 1 }, release: { name: 'claude-agent-acp', version: '0.94.0' } }, configOptions: [] },
-    });
-    await settle();
-    expect(store.snapshot().thread?.update).toBeUndefined();
-    store.stop();
-  });
-
-  it('updates the agent on the Host, then moves the thread there', async () => {
-    const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', source: 'preset', version: '0.86.0', installed: true }], {
-      'agents/update': () => ({ result: { version: '0.94.0' } }),
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    const updated = store.actions.updateAgent();
-    expect(store.snapshot().thread?.updating).toBe(true);
-    await updated;
-    expect(host.asked.filter((method) => method === 'agents/update' || method === 'thread/reopen')).toEqual(['agents/update', 'thread/reopen']);
-    expect(host.params['agents/update']).toEqual([{ agentId: 'claude' }]);
-    expect(host.params['thread/reopen']).toEqual([{ threadId: THREAD }]);
-    expect(store.snapshot().thread).not.toHaveProperty('updating');
-    expect(store.snapshot().error).toBeUndefined();
-    store.stop();
-  });
-
-  it('says where to update an agent when the Host won\'t let a device, and moves nothing', async () => {
-    const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', source: 'preset', version: '0.86.0', installed: true }], {
-      'agents/update': () => ({ error: { code: HOST_PROTOCOL.errors.forbidden, message: 'Remote clients can\'t administer the Host' } }),
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    await store.actions.updateAgent();
-    expect(store.snapshot().threadErrors?.[threadKey(HOST, THREAD)]).toBe('Remote clients can\'t administer the Host. That\'s done on the Host\'s computer.');
-    expect(host.asked).not.toContain('thread/reopen');
-    expect(store.snapshot().thread).not.toHaveProperty('updating');
-    store.stop();
-  });
-
-  it('shows what waits once the history before it is in, and ends what stopped waiting meanwhile', async () => {
-    let attach: () => Answer = () => ({ result: {} });
-    const host = scriptedHost(() => [], { 'thread/attach': () => attach() });
-    attach = () => ({ result: { ...host.state, journal: { id: 'j-1', head: 2 }, pending: [write], replay: { from: 1, reset: true } } });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    // Not before the replay: the request belongs after it.
-    expect(tools(store)).toEqual([]);
-    host.notify('thread/event', {
-      threadId: THREAD, seq: 1, at: 0,
-      event: { kind: 'turnStarted', threadId: THREAD, prompt: [{ type: 'text', text: 'write a.txt' }], origin: { client: { name: 'weave-tui', id: 'c9' } } },
-    });
-    host.notify('thread/event', {
-      threadId: THREAD, seq: 2, at: 0,
-      event: { kind: 'update', notification: { sessionId: THREAD, update: { sessionUpdate: 'tool_call', toolCallId: 't-1', title: 'Write a.txt', status: 'pending' } } },
-    });
-    await settle();
-    expect(store.snapshot().thread!.transcript.entries.map(({ kind }) => kind)).toEqual(['message', 'tool']);
-    expect(tools(store)[0]).toMatchObject({ permission: { requestId: 'p-1', status: 'pending' } });
-
-    // Away, and back once the TUI answered it.
-    store.actions.selectThread(undefined);
-    attach = () => ({ result: { ...host.state, journal: { id: 'j-1', head: 2 }, pending: [], replay: { from: 3, reset: false } } });
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    expect(tools(store)[0]).toMatchObject({ permission: { status: 'ended' } });
-    store.stop();
-  });
-
-  it('shows a request again when answering it fails, and says why', async () => {
-    let answer: Answer = { error: { code: -32602, message: 'Invalid params' } };
-    const host = scriptedHost(() => [], {
-      'thread/attach': () => ({ result: { ...host.state, journal: { id: 'j-1', head: 0 }, pending: [write], replay: { from: 1, reset: true } } }),
-      'pending/answer': () => answer,
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    await store.actions.respondToPermission('p-1', 'allow');
-    expect(tools(store)[0]).toMatchObject({ permission: { status: 'pending' } });
-    expect(store.snapshot().threadErrors).toEqual({ [threadKey(HOST, THREAD)]: "Couldn't answer: Invalid params" });
-    expect(store.snapshot().error).toBeUndefined();
-
-    // Resolved without this device hearing how: it no longer waits, and isn't tried again.
-    answer = { error: { code: HOST_PROTOCOL.errors.alreadyResolved, message: 'already resolved' } };
-    await store.actions.respondToPermission('p-1', 'allow');
-    expect(tools(store)[0]).toMatchObject({ permission: { status: 'ended' } });
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    const answers = host.asked.filter((method) => method === 'pending/answer').length;
-    await store.actions.respondToPermission('p-1', 'allow');
-    expect(host.asked.filter((method) => method === 'pending/answer')).toHaveLength(answers);
-    store.stop();
-  });
-
-  it('keeps the list live from a Host that offers threads/watch, and lists once from one that doesn\'t', async () => {
-    const listing = (threadId: string, more: Partial<ThreadListing> = {}): ThreadListing => ({
-      info: { sessionId: threadId, cwd: '/work', title: 'Fix it' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 0, headless: false, ...more,
-    });
-    const host = scriptedHost(() => [], {
-      'host/hello': () => ({
-        result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features: [HOST_PROTOCOL.features.watch], acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } },
-      }),
-      'threads/watch': () => ({ result: { threads: [listing(THREAD)] } }),
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    await settle();
-    expect(host.asked).toContain('threads/watch');
-    expect(host.asked).not.toContain('threads/list');
-
-    host.notify('threads/updated', { thread: listing('s-2', { activity: 'waiting', info: { sessionId: 's-2', cwd: '/elsewhere' } }) });
-    // Closed, the Host lists it without the title it had.
-    host.notify('threads/updated', { thread: listing(THREAD, { state: 'closed', activity: null, info: { sessionId: THREAD, cwd: '/work' } }) });
-    await settle();
-    expect(store.snapshot().threads.map(({ threadId, state, activity, title }) => ({ threadId, state, activity, title }))).toEqual([
-      { threadId: THREAD, state: 'closed', activity: undefined, title: 'Fix it' },
-      { threadId: 's-2', state: 'open', activity: 'waiting', title: undefined },
-    ]);
-    host.notify('threads/removed', { threadId: 's-2' });
-    await settle();
-    expect(store.snapshot().threads.map(({ threadId }) => threadId)).toEqual([THREAD]);
-    store.stop();
-
-    const older = scriptedHost(() => []);
-    const listed = storeFor(older.socket);
-    await listed.start();
-    await settle();
-    expect(older.asked).toContain('threads/list');
-    expect(older.asked).not.toContain('threads/watch');
-    listed.stop();
-  });
 });
-
-describe('HostStore closing and deleting', () => {
-  it('keeps drafts on close and failed deletion, then drops files and late retries after confirmed deletion', async () => {
-    let refuse = true;
-    const host = scriptedHost(() => [], {
-      'thread/delete': () => refuse ? { error: { code: -32603, message: 'Busy' } } : { result: {} },
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    const key = threadKey(HOST, THREAD);
-    try {
-      const draft = { text: 'Secret draft', revision: 1, selection: { items: [
-        { id: 1, name: 'a.jpg', photo: true, size: 1, value: { data: 'AA==', mimeType: 'image/jpeg' as const } },
-      ] } };
-      writeComposerDraft(key, draft);
-      await store.actions.closeThread(key);
-      expect(composerDrafts.get(key)).toBe(draft);
-      await store.actions.deleteThread(key);
-      expect(composerDrafts.get(key)).toBe(draft);
-      const restore = submitComposerDraft(key, draft);
-      let reject!: () => void;
-      const pending = firstMessageRecovery('First draft')(key, () => new Promise<void>((_, fail) => { reject = fail; }));
-      writeComposerDraft(key, { ...composerDrafts.get(key)!, text: draft.text, selection: draft.selection });
-      refuse = false;
-      await store.actions.deleteThread(key);
-      reject();
-      await pending;
-      restore();
-      expect(composerDrafts.has(key)).toBe(false);
-      expect(localStorage.getItem('weave.composerDrafts')).not.toContain('Secret draft');
-    } finally {
-      discardComposerDraft(key);
-      store.stop();
-    }
-  });
-
-  it('says what failed and why when the Host can\'t delete a thread', async () => {
-    const host = scriptedHost(() => [], {
-      'thread/delete': () => ({ error: { code: -32603, message: 'Internal error', data: 'the agent couldn\'t start' } }),
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    await settle();
-    await store.actions.deleteThread(threadKey(HOST, THREAD));
-    // Its Block left the layout when it was asked, so the failure is the app's to say.
-    expect(store.snapshot().error).toBe("Couldn't delete the thread: the agent couldn't start.");
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    expect(store.snapshot().threads.map(({ threadId }) => threadId)).toEqual([THREAD]);
-    store.stop();
-  });
-});
-
-describe("HostStore, a thread's failures", () => {
-  const OTHER = 's-2';
-  const refusal = 'nothing has been sent in the thread, so there\'s nothing to move and it stays as it was';
-  /** A Host with two threads open, each attached as itself. */
-  const twoThreads = (answers: Answers = {}, state: Partial<ThreadState> = {}) => {
-    const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', version: '0.86.0' } as AgentSummary], {
-      'threads/list': () => ({
-        result: {
-          threads: [THREAD, OTHER].map((sessionId) => ({ info: { sessionId, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 1, headless: false })),
-        },
-      }),
-      'thread/attach': (given) => ({ result: { ...host.state, ...state, threadId: (given as { threadId: string }).threadId, replay: { from: 1, reset: true } } }),
-      ...answers,
-    });
-    return host;
-  };
-  const both = async (host: ReturnType<typeof scriptedHost>) => {
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.showThreads?.([threadKey(HOST, THREAD), threadKey(HOST, OTHER)], threadKey(HOST, THREAD));
-    await settle();
-    return store;
-  };
-
-  it('says what failed in the thread it failed in, in the Host\'s words, until it\'s tried again or dismissed', async () => {
-    let refuse = true;
-    const host = twoThreads({
-      'turn/cancel': () => refuse ? { error: { code: -32600, message: 'Invalid request', data: 'the thread has ended' } } : { result: {} },
-    });
-    const store = await both(host);
-    const other = store.actions.forThread!(threadKey(HOST, OTHER));
-    await other.cancelTurn();
-    // The other thread and the app say nothing of it.
-    expect(store.snapshot().threadErrors).toEqual({ [threadKey(HOST, OTHER)]: 'The thread has ended.' });
-    expect(store.snapshot().error).toBeUndefined();
-
-    other.dismissError?.();
-    expect(store.snapshot().threadErrors).toBeUndefined();
-
-    await other.cancelTurn();
-    expect(store.snapshot().threadErrors).toEqual({ [threadKey(HOST, OTHER)]: 'The thread has ended.' });
-    refuse = false;
-    await other.cancelTurn();
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    store.stop();
-  });
-
-  it('lets go of a failure with the thread that leaves the screen', async () => {
-    const host = twoThreads({ 'turn/cancel': () => ({ error: { code: -32600, message: 'Invalid request', data: 'the thread has ended' } }) });
-    const store = await both(host);
-    await store.actions.forThread!(threadKey(HOST, OTHER)).cancelTurn();
-    store.actions.showThreads?.([threadKey(HOST, THREAD)], threadKey(HOST, THREAD));
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    store.stop();
-  });
-
-  it('says why a thread couldn\'t move to its agent\'s new version', async () => {
-    const host = twoThreads({
-      'agents/update': () => ({ result: { version: '0.94.0' } }),
-      'thread/reopen': () => ({ error: { code: -32600, message: 'Invalid request', data: refusal } }),
-    });
-    const store = await both(host);
-    await store.actions.forThread!(threadKey(HOST, OTHER)).updateAgent();
-    expect(store.snapshot().threadErrors).toEqual({
-      [threadKey(HOST, OTHER)]: "Nothing has been sent in the thread, so there's nothing to move and it stays as it was.",
-    });
-    store.stop();
-  });
-
-  it('updates a blank thread in place and offers Move in other blank threads', async () => {
-    let launches = '0.86.0';
-    const host = scriptedHost(() => [{ id: 'claude', name: 'Claude', version: launches } as AgentSummary], {
-      'threads/list': () => ({
-        result: {
-          threads: [THREAD, OTHER].map((sessionId) => ({ info: { sessionId, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 1, headless: false })),
-        },
-      }),
-      'thread/attach': (given) => ({ result: { ...host.state, blank: true, threadId: (given as { threadId: string }).threadId, replay: { from: 1, reset: true } } }),
-      'agents/update': () => {
-        launches = '0.94.0';
-        return { result: { version: '0.94.0' } };
-      },
-      'thread/reopen': () => ({ result: { version: '0.94.0' } }),
-    });
-    const store = await both(host);
-    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update).toMatchObject({ running: '0.86.0', latest: '0.94.0', blank: true });
-    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update?.available).toBeUndefined();
-    await store.actions.forThread!(threadKey(HOST, OTHER)).updateAgent();
-    expect(host.asked).toContain('agents/update');
-    expect(host.params['thread/reopen']).toEqual([{ threadId: OTHER }]);
-    expect(host.asked).not.toContain('thread/create');
-    host.notify('thread/event', {
-      threadId: OTHER, seq: 1, at: 0,
-      event: { kind: 'agentReopened', agent: { id: 'claude', name: 'Claude', initialize: { protocolVersion: 1 }, release: { name: 'claude-agent-acp', version: '0.94.0' } }, configOptions: [] },
-    });
-    await settle();
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.updating).toBeUndefined();
-    expect(store.snapshot().open?.[threadKey(HOST, OTHER)]?.update).toBeUndefined();
-    // The other blank thread can now move without another update.
-    expect(store.snapshot().open?.[threadKey(HOST, THREAD)]?.update).toMatchObject({
-      running: '0.86.0', latest: '0.94.0', available: '0.94.0', blank: true,
-    });
-    store.stop();
-  });
-
-  it('keeps what belongs to no thread for the app', async () => {
-    const host = twoThreads({ 'threads/list': () => ({ error: { code: -32603, message: 'Internal error', data: 'the journals can\'t be read' } }) });
-    const store = storeFor(host.socket);
-    await store.start();
-    await settle();
-    expect(store.snapshot().error).toBe("the journals can't be read");
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    store.stop();
-  });
-});
-
-describe('HostStore journal times', () => {
-  it('dates the transcript\'s entries by when the journal says their events happened', async () => {
-    const host = scriptedHost(() => []);
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    host.notify('thread/event', { ...chunk(1, 'Chunk 1. '), at: 1_000 });
-    host.notify('thread/event', { ...chunk(2, 'Chunk 2. '), at: 2_500 });
-    await settle();
-    expect(store.snapshot().thread!.transcript.entries).toMatchObject([{ kind: 'message', startedAt: 1_000, updatedAt: 2_500 }]);
-    store.stop();
-  });
-});
-
 describe('HostStore and the Dispatcher', () => {
   it('pairs with the Dispatcher and keeps the one record', async () => {
     const host = scriptedHost(() => []);
@@ -700,7 +294,10 @@ describe('HostStore and the Dispatcher', () => {
     const host = scriptedHost(() => []);
     const store = storeFor(host.socket);
     await store.start();
-    expect(store.snapshot().threads).toHaveLength(1);
+    expect(store.snapshot().hosts).toHaveLength(1);
+    expect(host.params['threads/list']).toBeUndefined();
+    expect(host.params['threads/watch']).toBeUndefined();
+    expect(host.params['agents/list']).toBeUndefined();
     host.dispatcher.hosts = [];
     await store.refresh();
     expect(store.snapshot().hosts).toEqual([]);
@@ -767,7 +364,7 @@ describe('HostStore and the Dispatcher', () => {
     await store.start();
     store.actions.selectThread(threadKey(HOST, THREAD));
     await settle();
-    expect(store.snapshot().thread).toBeDefined();
+    expect(store.snapshot().thread).toBeUndefined();
 
     host.close(HOST_PROTOCOL.websocket.closeRevoked, 'the device was revoked');
     await settle(30);
@@ -804,125 +401,6 @@ describe('HostStore and the Dispatcher', () => {
 });
 
 describe('HostStore reconnecting', () => {
-  it('waits for this connection to attach before accepting sends to an already open thread', async () => {
-    const second = delayedReply();
-    let attaching = false;
-    const host = scriptedHost(() => [], { 'thread/attach': () => attaching ? second.result : undefined });
-    const store = storeFor(host.socket, { backoff: [60_000] });
-    try {
-      await store.start();
-      store.actions.selectThread(threadKey(HOST, THREAD));
-      await settle();
-      expect(store.snapshot().thread?.attached).toBe(true);
-      attaching = true;
-      host.close(HOST_PROTOCOL.websocket.closeBehind);
-      await settle();
-      expect(host.connects.opened).toBe(2);
-      expect(store.snapshot().hosts[0].status).toBe('connected');
-      expect(store.snapshot().threads[0].state).toBe('open');
-      expect(store.snapshot().thread?.attached).toBe(false);
-      await expect(store.actions.send('too soon')).rejects.toThrow(/thread to connect/);
-      expect(host.asked).not.toContain('turn/start');
-
-      second.finish({ result: { ...host.state, replay: { from: 1, reset: false } } });
-      await settle();
-      expect(store.snapshot().thread?.attached).toBe(true);
-      await store.actions.send('once');
-      expect(host.params['turn/start']).toHaveLength(1);
-    } finally {
-      store.stop();
-    }
-  });
-
-  it('reconnects at once when it fell behind (4001), and gets only what it missed', async () => {
-    const host = scriptedHost(() => [], {
-      'thread/attach': (given) => {
-        const after = (given as { after?: { seq: number } }).after;
-        return { result: { ...host.state, journal: { id: 'j-1', head: after?.seq ?? 0 }, replay: { from: (after?.seq ?? 0) + 1, reset: !after } } };
-      },
-    });
-    const store = storeFor(host.socket, { backoff: [60_000] });
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    host.notify('thread/event', chunk(1, 'Chunk 1. '));
-    host.notify('thread/event', chunk(2, 'Chunk 2. '));
-    await settle();
-
-    host.close(HOST_PROTOCOL.websocket.closeBehind, 'fell behind; attach again after your position');
-    await settle();
-    // Not after the minute the backoff would wait.
-    expect(host.connects.opened).toBe(2);
-    expect(store.snapshot().hosts[0].status).toBe('connected');
-    expect(host.params['thread/attach']?.at(-1)).toMatchObject({ threadId: THREAD, after: { journal: 'j-1', seq: 2 } });
-    host.notify('thread/event', chunk(2, 'Chunk 2. '));
-    host.notify('thread/event', chunk(3, 'Chunk 3. '));
-    await settle();
-    expect(said(store)).toBe('Chunk 1. Chunk 2. Chunk 3. ');
-    store.stop();
-  });
-
-  it('loads a thread it opens before showing it, and keeps one on screen showing as it catches up', async () => {
-    let head = 2;
-    const host = scriptedHost(() => [], {
-      'thread/attach': (given) => {
-        const after = (given as { after?: { seq: number } }).after;
-        return { result: { ...host.state, journal: { id: 'j-1', head }, replay: { from: (after?.seq ?? 0) + 1, reset: !after } } };
-      },
-    });
-    const store = storeFor(host.socket, { backoff: [60_000] });
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    expect(store.snapshot().thread?.loading).toBe(true);
-    host.notify('thread/event', chunk(1, 'Chunk 1. '));
-    await settle();
-    expect(store.snapshot().thread?.loading).toBe(true);
-    host.notify('thread/event', chunk(2, 'Chunk 2. '));
-    await settle();
-    expect(store.snapshot().thread?.loading).toBeUndefined();
-    expect(said(store)).toBe('Chunk 1. Chunk 2. ');
-
-    // Caught up after a reconnect, it shows throughout.
-    head = 3;
-    host.close(HOST_PROTOCOL.websocket.closeBehind, 'fell behind; attach again after your position');
-    await settle();
-    expect(host.connects.opened).toBe(2);
-    expect(store.snapshot().thread?.loading).toBeUndefined();
-    host.notify('thread/event', chunk(3, 'Chunk 3. '));
-    await settle();
-    expect(store.snapshot().thread?.loading).toBeUndefined();
-    expect(said(store)).toBe('Chunk 1. Chunk 2. Chunk 3. ');
-    store.stop();
-  });
-
-  it("backs off, and doesn't say the thread couldn't open, when an attach falls behind before its answer (4001)", async () => {
-    let attaches = 0;
-    const host = scriptedHost(() => [], {
-      'thread/attach': () => {
-        attaches += 1;
-        if (attaches > 1) return undefined;
-        setTimeout(() => host.close(HOST_PROTOCOL.websocket.closeBehind, 'fell behind; attach again after your position'));
-        return 'silent';
-      },
-    });
-    const store = storeFor(host.socket, { backoff: [60] });
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    // Not again at once, which would ask for the same replay.
-    expect(host.connects.opened).toBe(1);
-    expect(store.snapshot().hosts[0].status).toBe('reconnecting');
-    expect(store.snapshot().error).toBeUndefined();
-
-    await settle(120);
-    expect(host.connects.opened).toBe(2);
-    expect(attaches).toBe(2);
-    expect(store.snapshot().hosts[0].status).toBe('connected');
-    expect(store.snapshot().error).toBeUndefined();
-    store.stop();
-  });
-
   it("says why the Host refused the device's hello, and doesn't try again (4002)", async () => {
     const host = scriptedHost(() => [], {
       'host/hello': () => {
@@ -990,7 +468,7 @@ describe('HostStore reconnecting', () => {
 
   it('replaces a connection that no longer answers when the app comes to the front, and keeps one that does', async () => {
     let silent = false;
-    const host = scriptedHost(() => [], { 'threads/list': () => silent ? 'silent' : undefined });
+    const host = scriptedHost(() => [], { 'host/status': () => silent ? 'silent' : undefined });
     const store = storeFor(host.socket, { probeTimeout: 20 });
     await store.start();
     await store.refresh();
@@ -1004,28 +482,6 @@ describe('HostStore reconnecting', () => {
     expect(host.connects.opened).toBe(2);
     expect(store.snapshot().hosts[0].status).toBe('connected');
     expect(store.snapshot().error).toBeUndefined();
-    store.stop();
-  });
-
-  it('settles a pending thread launch when a failed wake probe replaces its connection', async () => {
-    let silent = false;
-    const host = scriptedHost(() => [], {
-      'threads/list': () => silent ? 'silent' : undefined,
-      'thread/create': () => silent ? 'silent' : { result: host.state },
-    });
-    const store = storeFor(host.socket, { probeTimeout: 20 });
-    await store.start();
-    const launch = { hostId: HOST, cwd: '/work', agentId: 'claude' };
-    silent = true;
-    let failure: unknown;
-    const pending = Promise.resolve(store.actions.createThread(launch)).catch((error) => { failure = error; });
-    const refreshing = store.refresh();
-    silent = false;
-    await refreshing;
-    expect(host.connects.opened).toBe(2);
-    expect(failure).toBeInstanceOf(Error);
-    await pending;
-    await expect(store.actions.createThread(launch)).resolves.toMatchObject({ sessionKey: sessionKey(HOST, '/work') });
     store.stop();
   });
 
@@ -1051,96 +507,6 @@ describe('HostStore reconnecting', () => {
     await settle(30);
     expect(store.snapshot().hosts[0].status).toBe('connected');
     expect(host.connects.opened).toBe(1);
-    store.stop();
-  });
-});
-
-describe('HostStore Visuals', () => {
-  const key = threadKey(HOST, THREAD);
-  const visual = {
-    handle: 'v-a', title: 'Time', text: '18 min', revision: 1, bytes: 13,
-    sha256: 'c320a4623b38fa06c3398158f568a0622e8f6f2151d696391ba25cdb8b5f1d1e',
-  };
-  const hello = { result: {
-    protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
-    features: ['visuals/read'], acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' },
-  } };
-
-  it('drops a previously verified copy when an online read rejects the bytes', async () => {
-    const response = { html: '<b>18 min</b>' };
-    const host = scriptedHost(() => [], { 'host/hello': () => hello, 'visuals/read': () => ({ result: response }) });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(key);
-    await settle();
-    host.notify('thread/event', { threadId: THREAD, seq: 1, at: 0, event: { kind: 'visual', visual } });
-    await settle();
-    const read = store.actions.forThread!(key).readVisual!;
-    await expect(read(visual)).resolves.toEqual(response);
-    response.html = '<b>17 min</b>';
-    await expect(read(visual)).rejects.toThrow(/differs/);
-    host.connects.hang = 1;
-    host.close(1006);
-    await settle();
-    await expect(read(visual)).rejects.toThrow();
-    store.stop();
-  });
-
-  it('remembers only verified published revisions across a link drop', async () => {
-    const html = '<b>18 min</b>';
-    const host = scriptedHost(() => [], { 'host/hello': () => hello, 'visuals/read': () => ({ result: { html } }) });
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(key);
-    await settle();
-    const read = store.actions.forThread!(key).readVisual!;
-    await expect(read(visual)).rejects.toThrow(/published/);
-    host.notify('thread/event', { threadId: THREAD, seq: 1, at: 0, event: { kind: 'visual', visual } });
-    await settle();
-    await expect(read(visual)).resolves.toEqual({ html });
-    expect(host.params['visuals/read']).toEqual([{ threadId: THREAD, handle: visual.handle, revision: 1 }]);
-    host.connects.hang = 1;
-    host.close(1006);
-    await settle();
-    await expect(read(visual)).resolves.toEqual({ html, offline: true });
-    await expect(read({ ...visual, revision: 2 })).rejects.toThrow();
-    expect(host.params['visuals/read']).toHaveLength(1);
-    store.stop();
-  });
-});
-
-describe('HostStore MCP servers', () => {
-  const hello = (features: string[]) => () => ({
-    result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } },
-  });
-
-  it("keeps the open thread's MCP servers as the Host reports them", async () => {
-    const declared = { name: 'weave', source: 'host', transport: 'stdio', state: 'declared' } as const;
-    const host = scriptedHost(() => [], { 'host/hello': hello([HOST_PROTOCOL.features.mcpServers]) });
-    host.state.mcpServers = [declared];
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    expect(store.snapshot().thread?.mcpServers).toEqual([declared]);
-
-    host.notify('thread/changed', { threadId: THREAD, mcpServers: [{ ...declared, state: 'connected' }] });
-    await settle();
-    expect(store.snapshot().thread?.mcpServers?.map(({ state }) => state)).toEqual(['connected']);
-    // A change of something else leaves them.
-    host.notify('thread/changed', { threadId: THREAD, activity: 'running' });
-    await settle();
-    expect(store.snapshot().thread?.mcpServers?.map(({ state }) => state)).toEqual(['connected']);
-    store.stop();
-  });
-
-  it("reports none from a Host that doesn't", async () => {
-    const host = scriptedHost(() => []);
-    const store = storeFor(host.socket);
-    await store.start();
-    store.actions.selectThread(threadKey(HOST, THREAD));
-    await settle();
-    expect(store.snapshot().thread).not.toHaveProperty('mcpServers');
     store.stop();
   });
 });
@@ -1183,9 +549,9 @@ describe('HostStore terminals', () => {
     await settle();
     expect(store.snapshot().session?.terminals?.map(({ id }) => id)).toEqual(['t-2']);
 
-    // A new one is the Session's, in its directory, opened from the thread in front.
+    // A new one is the Session's, in its directory.
     expect(await store.actions.newTerminal()).toBe('t-3');
-    expect(host.params['terminals/new']).toEqual([{ directory: '/work', openedFrom: THREAD }]);
+    expect(host.params['terminals/new']).toEqual([{ directory: '/work' }]);
     expect(store.snapshot().session?.terminals?.map(({ id }) => id)).toEqual(['t-2', 't-3']);
     // Its stream is on the Host's own listener.
     expect(await store.actions.attachTerminal('t-3')).toEqual({ url: 'wss://homelab', ticket: 'k2Vx', carry: { dispatcherId: DISPATCHER_ID, deviceId: 'd-1', keyId: 'k', host: HOST } });
@@ -1534,7 +900,7 @@ describe('HostStore Sessions', () => {
     store.stop();
   });
 
-  it('keeps only Session members in search while disconnected and renegotiates ownership on reconnect', async () => {
+  it('keeps Host threads out of search while disconnected and renegotiates ownership on reconnect', async () => {
     let owns = true;
     const threads = [THREAD, 'outside'].map((sessionId) => ({
       info: { sessionId, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 0, headless: false,
@@ -1552,17 +918,17 @@ describe('HostStore Sessions', () => {
     await store.start();
     store.actions.selectSession?.(KEY);
     await settle();
-    expect(indexed()).toEqual([threadKey(HOST, THREAD)]);
+    expect(indexed()).toEqual([]);
     host.close(1006);
     await settle();
     expect(store.snapshot().hosts[0].status).not.toBe('connected');
     expect(store.snapshot().session?.own?.threads).toEqual([THREAD]);
-    expect(indexed()).toEqual([threadKey(HOST, THREAD)]);
+    expect(indexed()).toEqual([]);
     owns = false;
     await store.actions.reconnectHost(HOST);
     await settle();
     expect(store.snapshot().session?.own).toBeUndefined();
-    expect(indexed()).toEqual([threadKey(HOST, THREAD), threadKey(HOST, 'outside')].sort());
+    expect(indexed()).toEqual([]);
     store.stop();
   });
 
@@ -1675,154 +1041,6 @@ describe('HostStore Sessions', () => {
     store.stop();
   });
 
-  const remoteHost = (resolve: Answers[string]) => scriptedHost(() => [], {
-    'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID,
-      device: { id: 'd-1', name: 'iPad' }, features: [HOST_PROTOCOL.dispatcher.features.threadRuntimeV1] } }),
-    'host/hello': () => ({ result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
-      features: [HOST_PROTOCOL.features.threadRuntimeV1], acp: { protocolVersion: 1 } } }),
-    'threads/resolve': resolve,
-  });
-
-  it('connects a Durable view on demand without treating it as another computer', async () => {
-    const hostId = 'runtime:durable:' + THREAD;
-    const authority = { hostId, threadId: THREAD, runtimeVersion: 1 };
-    const placed = { authority, computeHostId: HOST, name: 'Checks' };
-    const host = scriptedHost(() => [], {
-      'dispatcher/hello': () => ({ result: { protocol: DISPATCHER.protocol, version: '0', id: DISPATCHER_ID,
-        device: { id: 'd-1', name: 'iPad' }, features: ['threadRuntimeV1', 'durablePlacementV1'] } }),
-      'hosts/open': (p) => (p as { host: string }).host === hostId ? { result: { hostId, name: 'Durable Thread' } } : undefined,
-      'host/hello': () => ({ result: { protocol: 3, clientId: 'c1', host: { id: hostId, version: '0', pid: 0, startedAt: 0 },
-        features: ['threadRuntimeV1'], acp: { protocolVersion: 1 } } }),
-      'threads/placements': () => ({ result: { threads: [], destinations: [{ computeHostId: HOST, available: 2 }] } }),
-      'threads/createDurable': () => ({ result: placed }),
-      'threads/resolve': () => ({ result: authority }),
-    });
-    host.dispatcher.hosts = [listed({ connected: false })];
-    const store = storeFor(host.socket);
-    await store.start();
-    expect(store.snapshot().canPlaceDurable).toBe(true);
-    expect((await store.actions.listPlacements!()).destinations).toHaveLength(1);
-    expect(await store.actions.createDurable!({ computeHostId: HOST, name: 'Checks', key: 'one' })).toEqual(placed);
-    expect(host.connects.opened).toBe(0);
-    const key = threadKey(hostId, THREAD);
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    expect(store.snapshot().hosts.map((h) => h.id)).toEqual([HOST]);
-    expect(store.snapshot().durableRoutes?.[0].status).toBe('connected');
-    expect(host.asked).not.toContain('agents/list');
-    expect(host.asked).not.toContain('sessions/watch');
-    expect(store.snapshot().open?.[key].attached).toBe(true);
-    await store.actions.send('hello');
-    expect(host.params['turn/start'][0]).toMatchObject({ threadId: THREAD });
-    store.actions.showThreads?.([], undefined);
-    await settle();
-    expect(store.snapshot().durableRoutes).toBeUndefined();
-    expect(host.asked).not.toContain('thread/close');
-    store.stop();
-  });
-
-  it('resolves a remote view before attaching, detaches even a blank without closing, and resumes at its position', async () => {
-    const resolutions: unknown[] = [];
-    const host = remoteHost((params) => {
-      resolutions.push(params);
-      return { result: { threadId: THREAD, hostId: HOST, runtimeVersion: 1 } };
-    });
-    host.state.blank = true;
-    const store = storeFor(host.socket);
-    await store.start();
-    const key = threadKey(HOST, THREAD);
-    expect(store.snapshot().hosts[0].canViewThreads).toBe(true);
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    expect(resolutions).toEqual([{ threadId: THREAD, hostId: HOST }]);
-    expect(host.params['thread/attach']).toEqual([{ threadId: THREAD }]);
-    host.notify('thread/event', chunk(1, 'first'));
-    await settle();
-    store.actions.showThreads?.([], undefined);
-    await settle();
-    expect(host.params['thread/detach']).toEqual([{ threadId: THREAD, close: 'never' }]);
-    expect(host.asked).not.toContain('thread/close');
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    expect(resolutions).toHaveLength(2);
-    expect(host.params['thread/attach'][1]).toEqual({ threadId: THREAD, after: { journal: 'j-1', seq: 1 } });
-    await store.actions.closeThread(key, { fromView: true });
-    expect(host.params['thread/close']).toEqual([{ threadId: THREAD }]);
-    store.stop();
-  });
-
-  it('does not attach a saved view through an older Dispatcher or fall back to the provider', async () => {
-    const host = scriptedHost(() => []);
-    const store = storeFor(host.socket);
-    await store.start();
-    const key = threadKey(HOST, THREAD);
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    expect(store.snapshot().threadErrors?.[key]).toContain('Update the Dispatcher');
-    expect(host.askedDispatcher).not.toContain('threads/resolve');
-    expect(host.asked).not.toContain('thread/attach');
-    store.stop();
-  });
-
-  it('rejects a different authority and ignores a resolution that arrives after leaving', async () => {
-    const late = delayedReply();
-    let first = true;
-    const host = remoteHost(() => {
-      if (!first) return late.result;
-      first = false;
-      return { result: { threadId: THREAD, hostId: 'another', runtimeVersion: 1 } };
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    const key = threadKey(HOST, THREAD);
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    expect(store.snapshot().threadErrors?.[key]).toContain('owning Host');
-    await expect(store.actions.closeThread(key, { fromView: true })).rejects.toThrow('owning Host');
-    store.actions.showThreads?.([], undefined);
-    store.actions.showThreads?.([key], key, [key]);
-    await settle();
-    store.actions.showThreads?.([], undefined);
-    late.finish({ result: { threadId: THREAD, hostId: HOST, runtimeVersion: 1 } });
-    await settle();
-    expect(host.asked).not.toContain('thread/attach');
-    expect(host.asked).not.toContain('thread/close');
-    store.stop();
-  });
-
-  it('follows every thread on screen, acts in the one named, and leaves those no longer there', async () => {
-    const other = 's-2';
-    const host = scriptedHost(() => [], {
-      'threads/list': () => ({ result: { threads: [THREAD, other].map((id) => ({ info: { sessionId: id, cwd: '/work' }, agentId: 'claude', state: 'open', activity: 'idle', clients: 1, headless: false })) } }),
-      'thread/attach': (params) => ({ result: { threadId: (params as { threadId: string }).threadId, agent: { id: 'claude', name: 'Claude', initialize: { protocolVersion: 1 } }, cwd: '/work', state: 'open', activity: 'idle', clients: 1, blank: false, policy: {}, journal: { id: 'j', head: 0 }, replay: { from: 1, reset: true } } }),
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    const [first, second] = [threadKey(HOST, THREAD), threadKey(HOST, other)];
-    store.actions.showThreads?.([first, second], first);
-    await settle();
-    expect(host.params['thread/attach'].map((params) => (params as { threadId: string }).threadId)).toEqual([THREAD, other]);
-    expect(Object.keys(store.snapshot().open ?? {})).toEqual([first, second]);
-    expect(store.snapshot().selectedKey).toBe(first);
-    expect(store.snapshot().thread?.key).toBe(first);
-
-    // In the thread named, not the one in front.
-    await store.actions.forThread?.(second).cancelTurn();
-    await store.actions.cancelTurn();
-    expect(host.params['turn/cancel']).toEqual([{ threadId: other }, { threadId: THREAD }]);
-
-    // The same threads again attaches nothing; one fewer leaves it.
-    store.actions.showThreads?.([first, second], second);
-    await settle();
-    expect(host.params['thread/attach']).toHaveLength(2);
-    expect(store.snapshot().selectedKey).toBe(second);
-    store.actions.showThreads?.([second], second);
-    await settle();
-    expect(host.params['thread/detach']).toEqual([{ threadId: THREAD, close: 'never' }]);
-    expect(Object.keys(store.snapshot().open ?? {})).toEqual([second]);
-    store.stop();
-  });
-
   it('ends a Session on its Host, for good, and says why the Host wouldn’t', async () => {
     const { host, kept } = sessionsHost({ revision: 2, layout: { version: 1, tabs: [{ id: 't' }] } });
     const store = storeFor(host.socket);
@@ -1926,62 +1144,4 @@ describe('HostStore Sessions', () => {
     store.stop();
   });
 
-  it('keeps a blank thread alive while its Block sits in a Session layout, closes it when removed, and prunes it if it expired', async () => {
-    const detaches: Array<{ threadId: string; close?: string }> = [];
-    let expired = false;
-    const host = scriptedHost(() => [], {
-      'threads/list': () => ({ result: { threads: [] } }),
-      'thread/attach': (params) => {
-        const { threadId } = params as { threadId: string };
-        if (expired) {
-          return { error: { code: HOST_PROTOCOL.errors.unknownThread, message: `the Host has no record of thread ${threadId}; name its agent and directory` } };
-        }
-        return { result: { ...host.state, threadId, blank: true, replay: { from: 1, reset: true } } };
-      },
-      'thread/detach': (params) => {
-        detaches.push(params as { threadId: string; close?: string });
-        return { result: {} };
-      },
-    });
-    const store = storeFor(host.socket);
-    await store.start();
-    await settle();
-
-    const sKey = sessionKey(HOST, '/work');
-    const tKey = threadKey(HOST, THREAD);
-    store.actions.selectSession?.(sKey);
-    const block = threadBlock(THREAD, 'blk-1');
-    store.actions.updateLayout?.(sKey, (layout) => placeBlock(layout, block, { tab: layout.tabs[0].id }));
-    store.actions.showThreads?.([tKey], tKey);
-    await settle();
-    expect(store.snapshot().open?.[tKey]).toBeDefined();
-
-    // Switching away to another tab or Session keeps the blank thread open (`close: 'never'`).
-    store.actions.showThreads?.([], undefined);
-    await settle();
-    expect(detaches).toEqual([{ threadId: THREAD, close: 'never' }]);
-
-    // Switching back reattaches cleanly while the Host still has it.
-    store.actions.showThreads?.([tKey], tKey);
-    await settle();
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    expect(store.snapshot().open?.[tKey]).toBeDefined();
-
-    // Closing the Block removes it from the Session layout first, so leaving now closes the blank thread.
-    store.actions.updateLayout?.(sKey, (layout) => removeBlock(layout, 'blk-1'));
-    store.actions.showThreads?.([], undefined);
-    await settle();
-    expect(detaches[detaches.length - 1]).toEqual({ threadId: THREAD, close: 'ifUnused' });
-
-    // If a blank thread in a Session layout expired on the Host (e.g. after a restart), returning
-    // prunes its dead Block instead of showing an unknown-thread error banner.
-    store.actions.updateLayout?.(sKey, (layout) => placeBlock(layout, threadBlock('expired-1', 'blk-2'), { tab: layout.tabs[0].id }));
-    expired = true;
-    store.actions.showThreads?.([threadKey(HOST, 'expired-1')], threadKey(HOST, 'expired-1'));
-    await settle();
-    expect(store.snapshot().threadErrors).toBeUndefined();
-    const remaining = layoutBlocks(store.snapshot().session!.layout).map(threadOf);
-    expect(remaining).not.toContain('expired-1');
-    store.stop();
-  });
 });

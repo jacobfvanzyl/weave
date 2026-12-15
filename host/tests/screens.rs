@@ -86,7 +86,6 @@ impl World {
                 .with_env("WEAVE_FAKE_SCREEN_DIR", dir.display().to_string())
         });
         Daemon::new(DaemonConfig {
-            traces: dir.join("traces"),
             sessions: Some(dir.join("layouts")),
             screens: helper,
             ssh: Some(std::sync::Arc::new(weave_host::remotes::AsWritten)),

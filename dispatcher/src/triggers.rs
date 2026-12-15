@@ -94,15 +94,13 @@ impl Shared {
         &self,
         mut request: AddScheduleRequest,
     ) -> Result<Schedule, Error> {
-        if request.host.is_some() && self.directory().is_some() {
+        if request.host.is_some() {
             return Err(invalid(
                 "Choose a native Thread with --thread or a Bot with --bot",
             ));
         }
         let mut bot = None;
-        if self.directory().is_some()
-            && let Some(by) = request.bot.take()
-        {
+        if let Some(by) = request.bot.take() {
             if request.thread.is_some() || request.host.is_some() {
                 return Err(invalid("Choose one schedule target"));
             }
@@ -125,14 +123,10 @@ impl Shared {
         mut request: ConfigureConnection,
     ) -> Result<Report, Error> {
         if let ConfigureConnection::Subscribe { rule, .. } = &mut request {
-            if self.directory().is_some()
-                && matches!(rule.destination, Target::Run { .. } | Target::Thread { .. })
-            {
+            if matches!(rule.destination, Target::Run { .. } | Target::Thread { .. }) {
                 return Err(invalid("Choose a native Thread, a Bot or the inbox"));
             }
-            if self.directory().is_some()
-                && let Target::Bot { bot } = &rule.destination
-            {
+            if let Target::Bot { bot } = &rule.destination {
                 rule.destination = Target::Native {
                     thread: self.bot_thread(bot).await?,
                 };

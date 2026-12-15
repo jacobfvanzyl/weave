@@ -3,13 +3,13 @@
 Native `weave run` and `weave bots` use the TypeScript-owned operations
 in `protocol/api/` through `src/commands/api/jobs.rs`. A Bot names a single
 Pi Thread. Keep turn selection, queueing, decisions and receipts on the
-Thread v2 path. The older Host-backed commands below are explicit during
-WVE-310. Never fall back to them from a native operation.
+Thread v2 path. The guidance below for the old ACP CLI, agent launch
+configuration and Host Bots is historical. Use current help snapshots
+for the available commands. Never fall back to a Host agent.
 
 `weave schedules add` and `weave rules add` take `--bot NAME` or
 `--thread ID` on a Dispatcher with a native directory (`nativeTriggersV1`).
-Send the target to the Dispatcher for resolution. Keep the Host-specific
-flags and `weave host-bots` below for installations without a directory.
+Send the target to the Dispatcher for resolution.
 
 The `weave` binary and its subcommands (`weave-cli`), Host autostart and the launchd and systemd
 services included. Read the root `AGENTS.md` first; its Commands section builds and runs it.

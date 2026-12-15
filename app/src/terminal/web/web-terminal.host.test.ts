@@ -1,3 +1,4 @@
+import { sessionKey } from '@/app/app-controller';
 // @vitest-environment node
 /// <reference types="bun" />
 // The page's terminal against a real holder (WVE-205): the stream a dev Host serves, through a
@@ -131,8 +132,7 @@ describe.skipIf(!devHostHasTerminals() || !existsSync(wasm))("the page's termina
 
   it("reads the holder's snapshot, history and all, as the screen its VT gives, and types into it", async () => {
     const [paired] = store.snapshot().hosts;
-    const created = await store.actions.createThread({ hostId: paired.id, cwd: host.cwd, agentId: 'fake' });
-    store.actions.selectSession?.(created ? created.sessionKey : undefined);
+    store.actions.selectSession?.(sessionKey(paired.id, host.cwd));
     await waitFor(() => store.snapshot().session?.terminals, "the Session's terminals");
     const id = await store.actions.newTerminal();
     await waitFor(() => store.snapshot().session?.terminals?.some((terminal) => terminal.id === id), 'the new terminal');

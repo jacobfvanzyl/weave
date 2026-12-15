@@ -12,7 +12,6 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::UntypedMessage;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
@@ -20,15 +19,9 @@ use pretty_assertions::assert_eq;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::task::JoinHandle;
 use tokio_tungstenite::tungstenite::Message;
-use weave_acp_core::schema::ContentBlock;
-use weave_acp_core::schema::PermissionOptionId;
-use weave_acp_core::schema::RequestPermissionOutcome;
-use weave_acp_core::schema::RequestPermissionResponse;
-use weave_acp_core::schema::SelectedPermissionOutcome;
 use weave_dispatcher::Dispatcher;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::socket;
-use weave_host::RemoteConfig;
 use weave_host_client::Credentials;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
@@ -39,12 +32,9 @@ use weave_host_client::carry::Reached;
 use weave_host_client::carry::Via;
 use weave_host_client::remote::DeviceKey;
 use weave_host_client::remote::connect_websocket_as;
-use weave_host_protocol::agents::LogoutAgentRequest;
-use weave_host_protocol::agents::UpdateAgentRequest;
 use weave_host_protocol::devices::DeviceInfo;
 use weave_host_protocol::devices::OfferDeviceRequest;
 use weave_host_protocol::devices::RevokeDeviceRequest;
-use weave_host_protocol::dispatcher::CARRY_FEATURE;
 use weave_host_protocol::dispatcher::CarriedStream;
 use weave_host_protocol::dispatcher::CarryRequest;
 use weave_host_protocol::dispatcher::DISPATCHER_HOST_SUBPROTOCOL;
@@ -54,17 +44,11 @@ use weave_host_protocol::dispatcher::DispatcherStatusRequest;
 use weave_host_protocol::dispatcher::HostCarried;
 use weave_host_protocol::dispatcher::HostCarryRequest;
 use weave_host_protocol::dispatcher::LOCAL_DEVICE;
-use weave_host_protocol::dispatcher::LeaveDispatcherRequest;
 use weave_host_protocol::dispatcher::Reachability;
 use weave_host_protocol::dispatcher::carry_message;
 use weave_host_protocol::errors;
-use weave_host_protocol::events::ThreadEvent;
-use weave_host_protocol::files::ListFilesRequest;
 use weave_host_protocol::hello::ClientCapabilities;
-use weave_host_protocol::host::ShutdownRequest;
 use weave_host_protocol::host::StatusRequest;
-use weave_host_protocol::pending::AnswerPendingRequest;
-use weave_host_protocol::queue::AddQueuedRequest;
 use weave_host_protocol::terminals::AttachTerminalRequest;
 use weave_host_protocol::terminals::NewTerminalRequest;
 use weave_host_protocol::terminals::stream::INPUT;
@@ -72,16 +56,7 @@ use weave_host_protocol::terminals::stream::OUTPUT;
 use weave_host_protocol::terminals::stream::Open;
 use weave_host_protocol::terminals::stream::Opened;
 use weave_host_protocol::terminals::stream::RESTORE;
-use weave_host_protocol::threads::AttachThreadRequest;
-use weave_host_protocol::threads::CreateThreadRequest;
-use weave_host_protocol::threads::GetThreadRequest;
-use weave_host_protocol::threads::JournalPosition;
-use weave_host_protocol::threads::ListThreadsRequest;
-use weave_host_protocol::threads::ThreadId;
-use weave_host_protocol::threads::ThreadState;
-use weave_host_protocol::threads::TurnOrigin;
-use weave_host_protocol::threads::WatchThreadsRequest;
-use weave_host_protocol::turns::StartTurnRequest;
+
 use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_host_protocol::websocket::CLOSE_UNAUTHENTICATED;
 use weave_remote::access::RemoteSettings;
@@ -226,13 +201,6 @@ async fn pair(cli: &DispatcherConnection, name: &str) -> (DeviceInfo, Via) {
     (device, via)
 }
 
-async fn next(events: &mut UnboundedReceiver<HostEvent>) -> HostEvent {
-    tokio::time::timeout(WAIT, events.recv())
-        .await
-        .expect("an event in time")
-        .expect("the connection")
-}
-
 /// Wait for the connection to end.
 async fn disconnected(events: &mut UnboundedReceiver<HostEvent>) {
     tokio::time::timeout(WAIT, async {
@@ -248,235 +216,6 @@ async fn disconnected(events: &mut UnboundedReceiver<HostEvent>) {
 
 /// Events of `thread_id` until its turn ends, from `after`: the turn's origin, and the last
 /// position seen.
-async fn until_turn_ends(
-    events: &mut UnboundedReceiver<HostEvent>,
-    thread_id: &ThreadId,
-    mut answer: impl FnMut(&HostEvent),
-) -> (Option<TurnOrigin>, u64) {
-    let mut origin = None;
-    loop {
-        let event = next(events).await;
-        answer(&event);
-        let HostEvent::Event(notification) = event else {
-            continue;
-        };
-        if notification.thread_id != *thread_id {
-            continue;
-        }
-        match notification.event {
-            ThreadEvent::TurnStarted {
-                origin: started, ..
-            } => origin = Some(started),
-            ThreadEvent::TurnEnded { .. } => return (origin, notification.seq),
-            _ => {}
-        }
-    }
-}
-
-async fn create(connection: &HostConnection, cwd: &str) -> ThreadState {
-    connection
-        .send(CreateThreadRequest {
-            agent_id: "fake".to_owned(),
-            cwd: cwd.into(),
-            additional_directories: Vec::new(),
-            mode: None,
-            policy: None,
-            trace: false,
-            labels: Vec::new(),
-        })
-        .await
-        .expect("thread/create")
-}
-
-async fn prompt(connection: &HostConnection, thread_id: &ThreadId, text: &str) {
-    connection
-        .send(StartTurnRequest {
-            thread_id: thread_id.clone(),
-            prompt: vec![ContentBlock::from(text.to_owned())],
-            key: None,
-        })
-        .await
-        .expect("turn/start");
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_device_works_on_each_host_through_the_dispatcher() {
-    let hub = Hub::new().await;
-    for (world, name) in [(&hub.studio, "studio"), (&hub.mini, "mini")] {
-        let host_id = world.host_id().await;
-        let Reached {
-            connection,
-            mut events,
-            host,
-            ..
-        } = hub.reach(name).await;
-        assert_eq!(
-            (host.host_id.as_str(), host.name.as_str()),
-            (host_id.as_str(), name)
-        );
-        let hello = connection.hello().clone();
-        assert_eq!(hello.host.id, host_id, "the Host's own hello");
-        assert_eq!(
-            hello.device.as_ref(),
-            Some(&hub.device),
-            "the Dispatcher's device"
-        );
-        assert!(
-            hello
-                .features
-                .iter()
-                .any(|feature| feature == CARRY_FEATURE)
-        );
-
-        // It lists, and opens a thread in the same directory under the home there.
-        let listed = connection
-            .send(ListThreadsRequest::default())
-            .await
-            .expect("threads/list");
-        assert!(listed.threads.is_empty());
-        let state = create(&connection, "~").await;
-        assert_eq!(state.cwd, world.home());
-        let missing = connection
-            .send(CreateThreadRequest {
-                agent_id: "fake".to_owned(),
-                cwd: "~/nowhere".into(),
-                additional_directories: Vec::new(),
-                mode: None,
-                policy: None,
-                trace: false,
-                labels: Vec::new(),
-            })
-            .await
-            .expect_err("no such directory there");
-        assert!(
-            missing.message.contains("isn't a directory on this Host"),
-            "{missing}"
-        );
-
-        // It prompts, and the turn's origin names the device, as the journal keeps it.
-        prompt(&connection, &state.thread_id, "hello").await;
-        let (origin, _) = until_turn_ends(&mut events, &state.thread_id, |_| {}).await;
-        let Some(TurnOrigin::Client { device, .. }) = origin else {
-            panic!("a client's turn: {origin:?}");
-        };
-        assert_eq!(device.as_deref(), Some("laptop"));
-
-        // It answers a pending request there.
-        let target = world.home().join("note.txt");
-        prompt(
-            &connection,
-            &state.thread_id,
-            &format!("write {} hello there", target.display()),
-        )
-        .await;
-        let asked = loop {
-            if let HostEvent::PendingAdded(added) = next(&mut events).await {
-                break added.pending.id.clone();
-            }
-        };
-        connection
-            .send(AnswerPendingRequest {
-                thread_id: state.thread_id.clone(),
-                pending_id: asked,
-                permission: Some(RequestPermissionResponse::new(
-                    RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
-                        PermissionOptionId::new("allow"),
-                    )),
-                )),
-                elicitation: None,
-                client_tool: None,
-            })
-            .await
-            .expect("pending/answer");
-        let (_, seen) = until_turn_ends(&mut events, &state.thread_id, |_| {}).await;
-        assert_eq!(
-            std::fs::read_to_string(&target).expect("written").trim(),
-            "hello there"
-        );
-
-        // The connection drops; a turn happens meanwhile, and reconnecting catches up after the
-        // last position seen, with nothing missing or repeated.
-        connection.shutdown().await;
-        let local = world.local().await;
-        local
-            .send(AddQueuedRequest {
-                thread_id: state.thread_id.clone(),
-                prompt: vec![ContentBlock::from("meanwhile".to_owned())],
-                key: None,
-                caller: None,
-                origin: None,
-            })
-            .await
-            .expect("queue/add");
-        tokio::time::timeout(WAIT, async {
-            loop {
-                let got = local
-                    .send(GetThreadRequest {
-                        thread_id: state.thread_id.clone(),
-                        turn_id: None,
-                    })
-                    .await
-                    .expect("threads/get");
-                let local_turn = |turn: &weave_host_protocol::threads::LatestTurn| {
-                    matches!(turn.origin, TurnOrigin::Client { device: None, .. })
-                };
-                if got
-                    .latest_turn
-                    .is_some_and(|turn| turn.state.is_over() && local_turn(&turn))
-                {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("the turn meanwhile ended");
-        local.shutdown().await;
-
-        let Reached {
-            connection,
-            mut events,
-            ..
-        } = hub.reach(name).await;
-        let attached = connection
-            .send(AttachThreadRequest {
-                thread_id: state.thread_id.clone(),
-                after: Some(JournalPosition {
-                    journal: state.journal.id.clone(),
-                    seq: seen,
-                }),
-                agent_id: None,
-                cwd: None,
-                trace: false,
-                observe: false,
-            })
-            .await
-            .expect("thread/attach");
-        assert_eq!(
-            (attached.replay.from, attached.replay.reset),
-            (seen + 1, false)
-        );
-        let mut caught_up = Vec::new();
-        let (origin, _) = until_turn_ends(&mut events, &state.thread_id, |event| {
-            if let HostEvent::Event(notification) = event {
-                caught_up.push(notification.seq);
-            }
-        })
-        .await;
-        assert_eq!(caught_up.first(), Some(&(seen + 1)), "nothing missing");
-        assert!(
-            caught_up.windows(2).all(|pair| pair[1] == pair[0] + 1),
-            "nothing repeated: {caught_up:?}"
-        );
-        assert!(
-            matches!(origin, Some(TurnOrigin::Client { device: None, .. })),
-            "the local client's turn: {origin:?}"
-        );
-        connection.shutdown().await;
-    }
-    hub.stop().await;
-}
-
 #[tokio::test(flavor = "multi_thread")]
 async fn revoking_a_device_closes_its_carried_connections() {
     let hub = Hub::new().await;
@@ -504,9 +243,9 @@ async fn revoking_a_device_closes_its_carried_connections() {
         ..
     } = hub.reach("mini").await;
     connection
-        .send(ListThreadsRequest::default())
+        .send(weave_host_protocol::host::StatusRequest {})
         .await
-        .expect("threads/list");
+        .expect("host status");
 
     hub.cli
         .send(RevokeDeviceRequest {
@@ -521,7 +260,7 @@ async fn revoking_a_device_closes_its_carried_connections() {
 
     phone
         .connection
-        .send(ListThreadsRequest::default())
+        .send(StatusRequest {})
         .await
         .expect("the other device's connection stays");
 
@@ -637,9 +376,7 @@ async fn removing_a_host_closes_what_is_carried_to_it() {
     hub.dispatcher.remove_host("studio").await.expect("removed");
     disconnected(&mut events).await;
     // What's carried to the other stays.
-    mini.send(ListThreadsRequest::default())
-        .await
-        .expect("still carried");
+    mini.send(StatusRequest {}).await.expect("still carried");
     assert!(mini_events.try_recv().is_err());
     let gone = hub
         .try_reach("studio")
@@ -657,7 +394,7 @@ async fn a_client_on_the_dispatchers_computer_goes_through_its_socket() {
     let via = Via::Socket(dispatcher_config(hub.dir.path()).paths.socket());
     let Reached {
         connection,
-        mut events,
+        events: _,
         host,
         ..
     } = carry::reach(
@@ -674,13 +411,6 @@ async fn a_client_on_the_dispatchers_computer_goes_through_its_socket() {
     assert_eq!(
         (device.id.as_str(), device.name),
         (LOCAL_DEVICE, weave_dispatcher::computer_name())
-    );
-    let state = create(&connection, "~").await;
-    prompt(&connection, &state.thread_id, "hello").await;
-    let (origin, _) = until_turn_ends(&mut events, &state.thread_id, |_| {}).await;
-    assert!(
-        matches!(&origin, Some(TurnOrigin::Client { device: Some(name), .. }) if *name == weave_dispatcher::computer_name()),
-        "{origin:?}"
     );
     connection.shutdown().await;
 
@@ -1285,136 +1015,5 @@ async fn a_host_serves_nothing_where_the_dispatcher_proves_no_key() {
         .relay
         .point(&dispatcher_config(hub.dir.path()).paths.hosts_socket());
     hub.reach("studio").await.connection.shutdown().await;
-    hub.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_carried_device_does_everything_but_administer_the_host() {
-    let hub = Hub::new().await;
-    let Reached { connection, .. } = hub.reach("studio").await;
-    for refused in [
-        connection.send(ShutdownRequest {}).await.map(|_| ()),
-        connection.send(LeaveDispatcherRequest {}).await.map(|_| ()),
-        connection
-            .send(LogoutAgentRequest {
-                agent_id: "fake".to_owned(),
-            })
-            .await
-            .map(|_| ()),
-    ] {
-        let error = refused.expect_err("forbidden");
-        assert!(errors::is(&error, errors::FORBIDDEN), "{error}");
-    }
-    // The Host pairs no devices of its own (WVE-197).
-    let devices = UntypedMessage::new("devices/list", serde_json::json!({})).expect("a request");
-    let error = connection.send(devices).await.expect_err("no devices/list");
-    assert_eq!(
-        error.code,
-        agent_client_protocol::Error::method_not_found().code
-    );
-    // Updating an agent isn't administering the Host: it only takes the agent to its newest
-    // version. This one runs the command its configuration gives, so that's the person's to do.
-    let update = connection
-        .send(UpdateAgentRequest {
-            agent_id: "fake".to_owned(),
-        })
-        .await
-        .expect_err("a configured agent");
-    assert!(!errors::is(&update, errors::FORBIDDEN), "{update}");
-    assert!(update.to_string().contains("yours to do"), "{update}");
-    // Nor is asking how it is, watching its threads or listing a directory.
-    let status = connection
-        .send(StatusRequest {})
-        .await
-        .expect("host/status");
-    assert_eq!(status.serve_entry, None);
-    connection
-        .send(WatchThreadsRequest::default())
-        .await
-        .expect("threads/watch");
-    let listed = connection
-        .send(ListFilesRequest {
-            path: Some(hub.studio.home()),
-            hidden: false,
-        })
-        .await
-        .expect("files/list");
-    assert_eq!(listed.path, hub.studio.home());
-    connection.shutdown().await;
-    hub.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_replay_many_times_the_limit_arrives_whole_through_the_dispatcher() {
-    let limit = 64 * 1024;
-    let studio = World::with_websocket(RemoteConfig {
-        behind_limit: limit,
-        ..RemoteConfig::default()
-    })
-    .await;
-    let hub = Hub::with(studio, World::new().await).await;
-
-    // A thread with a long journal: each prompt and the agent's echo of it are twice the limit.
-    let (local, mut local_events) = HostConnection::connect(
-        hub.studio.daemon.connect_in_process(),
-        info("weave"),
-        ClientCapabilities::default(),
-    )
-    .await
-    .expect("a local client");
-    let state = create(&local, &hub.studio.home().display().to_string()).await;
-    for _ in 0..4 {
-        local
-            .send(StartTurnRequest {
-                thread_id: state.thread_id.clone(),
-                prompt: vec![ContentBlock::from("x".repeat(limit * 2))],
-                key: None,
-            })
-            .await
-            .expect("turn/start");
-        until_turn_ends(&mut local_events, &state.thread_id, |_| {}).await;
-    }
-
-    // A phone opening it through the Dispatcher gets all of it, though it all waits to be sent
-    // from the Host at once.
-    let Reached {
-        connection,
-        mut events,
-        closed,
-        ..
-    } = hub.reach("studio").await;
-    let attached = connection
-        .send(AttachThreadRequest {
-            thread_id: state.thread_id.clone(),
-            after: None,
-            agent_id: None,
-            cwd: None,
-            trace: false,
-            observe: false,
-        })
-        .await
-        .expect("thread/attach");
-    let head = attached.state.journal.head;
-    let mut replayed = 0;
-    loop {
-        match next(&mut events).await {
-            HostEvent::Event(notification) => {
-                replayed += serde_json::to_vec(&notification).expect("JSON").len();
-                if notification.seq == head {
-                    break;
-                }
-            }
-            HostEvent::Disconnected(_) => panic!("closed: {:?}", closed.get()),
-            _ => {}
-        }
-    }
-    assert!(replayed > 8 * limit, "{replayed} bytes replayed");
-    connection
-        .send(StatusRequest {})
-        .await
-        .expect("still connected");
-    assert_eq!(closed.get(), None);
-    connection.shutdown().await;
-    local.shutdown().await;
     hub.stop().await;
 }

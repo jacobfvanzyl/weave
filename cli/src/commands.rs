@@ -2,9 +2,7 @@
 //! `command` and `LOG`, the diagnostics it logs to stderr by default (`RUST_LOG` overrides it).
 //! What more than one of them uses lives beside this module, in the crate's root.
 
-pub mod agents;
 pub mod api;
-pub mod bots;
 pub mod credentials;
 pub mod daemon;
 pub mod devices;
@@ -15,11 +13,9 @@ pub mod hosts;
 pub mod inbox;
 pub mod ingress;
 pub mod projects;
-pub mod run;
 pub mod schedules;
 pub mod screens;
 pub mod terminals;
-pub mod threads;
 pub mod worktrees;
 
 /// SIGTERM or SIGINT. A closing terminal's SIGHUP is ignored.

@@ -55,7 +55,7 @@ pub use self::owner::Owner;
 pub use self::owner::Start;
 pub use self::owner::Wire;
 use crate::devices::random_bytes;
-use crate::thread::lock;
+use crate::storage::lock;
 use crate::tickets::Tickets;
 
 /// The variable a terminal's shell has its id in.

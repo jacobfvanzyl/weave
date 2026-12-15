@@ -16,9 +16,8 @@ const start = await runtimeFor(
     THREAD_ID: threadId,
     DIRECTORY_ID: threadId,
     CLIENT_SECRET: clientSecret,
-    BRIDGE_SECRET: randomBytes(32).toString("base64url"),
+
   },
-  true,
 );
 const runtime = start();
 try {

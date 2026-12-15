@@ -1,24 +1,15 @@
-//! Reaching the weave Host, which runs agents so threads outlive clients: the per-user one
-//! over its socket, started on first use, or one inside this process (`--no-daemon`); one of
-//! the person's Hosts on another computer, through the Dispatcher (`--host`, ADR 0030,
-//! WVE-195); and stopping the per-user one. `weave daemon` manages it
-//! ([`crate::commands::daemon`]).
+//! Local and carried connections to machine services.
 
-use std::collections::BTreeMap;
+use anyhow::Context as _;
 use std::io;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::OnceLock;
 use std::time::Duration;
 use std::time::Instant;
 
-use anyhow::Context;
 use anyhow::bail;
 use tokio::sync::mpsc::UnboundedReceiver;
-use weave_acp_core::AgentSpec;
-use weave_host::DaemonConfig;
 use weave_host::DaemonPaths;
-use weave_host::Withheld;
 use weave_host::socket;
 use weave_host_client::ConnectError;
 use weave_host_client::HostConnection;
@@ -32,10 +23,6 @@ use weave_host_protocol::host::DRAIN_FEATURE;
 use weave_host_protocol::host::DrainRequest;
 use weave_host_protocol::host::ShutdownRequest;
 
-use crate::args::AgentChoice;
-use crate::args::COMMAND_AGENT;
-use crate::args::HostLaunch;
-use crate::args::WorkspaceArgs;
 use crate::background;
 use crate::exit;
 use crate::paired;
@@ -60,12 +47,6 @@ pub enum Target {
 }
 
 /// The Host this invocation talks to.
-pub enum Host {
-    Shared(DaemonPaths),
-    InProcess(weave_host::Daemon),
-    Carried(Carry),
-}
-
 /// One of the person's Hosts on another computer, which the Dispatcher carries this client's
 /// connections to (ADR 0030, WVE-195): through the Dispatcher running here, or the one this
 /// computer is paired with ([`crate::paired`]).
@@ -166,40 +147,7 @@ impl Carry {
             }
         }
     }
-
-    /// Reach the Host again, as after it went away: `None` while it can't be yet.
-    async fn again(
-        &self,
-        client: &str,
-    ) -> anyhow::Result<Option<(HostConnection, UnboundedReceiver<HostEvent>)>> {
-        match self.reach(client).await {
-            Ok(connected) => Ok(Some(connected)),
-            Err(error) if error.may_pass() => Ok(None),
-            Err(error) => Err(self.failed(error)),
-        }
-    }
 }
-
-/// How a command reaches its Host again once it goes away, without starting one.
-#[derive(Clone)]
-pub(crate) enum Again {
-    Shared(DaemonPaths),
-    Carried(Carry),
-}
-
-impl Again {
-    /// The Host, if it's there: `None` while it isn't yet.
-    pub(crate) async fn connect(
-        &self,
-        client: &str,
-    ) -> anyhow::Result<Option<(HostConnection, UnboundedReceiver<HostEvent>)>> {
-        match self {
-            Self::Shared(paths) => control_with_events(paths).await,
-            Self::Carried(carry) => carry.again(client).await,
-        }
-    }
-}
-
 impl Target {
     /// The per-user Host, or one in this process with `no_daemon`; with `host`, the person's
     /// Host that names, through the Dispatcher, unless it's this computer's own.
@@ -219,16 +167,6 @@ impl Target {
         }
         Ok(Self::Shared(paths()?))
     }
-
-    /// The Host `--project` names a directory on: the one on another computer, or else this
-    /// computer's.
-    pub fn on(&self) -> crate::projects::On<'_> {
-        match self {
-            Self::Carried(carry) => crate::projects::On::Host(&carry.host),
-            Self::Shared(_) | Self::InProcess => crate::projects::On::Here,
-        }
-    }
-
     /// The Host on another computer, when it's one.
     pub fn carried(&self) -> Option<&Carry> {
         match self {
@@ -236,100 +174,7 @@ impl Target {
             Self::Shared(_) | Self::InProcess => None,
         }
     }
-
-    /// The Host for `launch`. One in this process is given a custom command as an agent of
-    /// its own, and withholds what the workspace asks it to; the shared one can't be.
-    pub fn host(
-        &self,
-        launch: &HostLaunch,
-        workspace: &WorkspaceArgs,
-        config_file: Option<PathBuf>,
-    ) -> anyhow::Result<Host> {
-        let withheld = workspace.withheld();
-        let shared = || {
-            if let AgentChoice::Command(_) = &launch.agent {
-                bail!(
-                    "the weave Host runs agents its config defines: add this one under \
-                     [agents.<id>] with its command, and use --agent <id>; or use --no-daemon"
-                );
-            }
-            if withheld != Withheld::default() {
-                bail!(
-                    "--no-fs and --no-terminal apply with --no-daemon; for the weave Host, set \
-                     fs = false or terminal = false under the agent in the config"
-                );
-            }
-            Ok(())
-        };
-        match self {
-            Self::Shared(paths) => {
-                shared()?;
-                Ok(Host::Shared(paths.clone()))
-            }
-            Self::Carried(carry) => {
-                shared()?;
-                Ok(Host::Carried(carry.clone()))
-            }
-            Self::InProcess => {
-                let mut config = DaemonConfig::in_process(config_file);
-                config.withheld = withheld;
-                if let AgentChoice::Command(words) = &launch.agent
-                    && let Some((command, args)) = words.split_first()
-                {
-                    config.agents =
-                        BTreeMap::from([(COMMAND_AGENT.to_owned(), AgentSpec::new(command, args))]);
-                }
-                Ok(Host::InProcess(weave_host::Daemon::new(config)))
-            }
-        }
-    }
 }
-
-impl Host {
-    /// Connect and say hello as `client`.
-    pub async fn connect(
-        &self,
-        client: &str,
-    ) -> anyhow::Result<(HostConnection, UnboundedReceiver<HostEvent>)> {
-        let connected = match self {
-            Self::Shared(paths) => {
-                HostConnection::connect(
-                    open(paths).await?,
-                    client_info(client),
-                    capabilities(client),
-                )
-                .await
-            }
-            Self::InProcess(daemon) => {
-                HostConnection::connect(
-                    daemon.connect_in_process(),
-                    client_info(client),
-                    capabilities(client),
-                )
-                .await
-            }
-            Self::Carried(carry) => return carry.connect(client).await,
-        };
-        connected.map_err(anyhow::Error::from)
-    }
-
-    /// How to reach the Host again after it goes away; none in-process.
-    pub(crate) fn again(&self) -> Option<Again> {
-        match self {
-            Self::Shared(paths) => Some(Again::Shared(paths.clone())),
-            Self::InProcess(_) => None,
-            Self::Carried(carry) => Some(Again::Carried(carry.clone())),
-        }
-    }
-
-    /// Stop an in-process Host's agents; the shared one keeps running.
-    pub async fn finish(&self) {
-        if let Self::InProcess(daemon) = self {
-            daemon.shutdown().await;
-        }
-    }
-}
-
 pub(crate) fn client_info(name: &str) -> ClientInfo {
     ClientInfo {
         name: name.to_owned(),
@@ -471,9 +316,7 @@ pub(crate) async fn drain(
     {
         return Ok(Some(connection));
     }
-    let except = std::env::var(weave_host::AGENT_PROCESS_VARIABLE)
-        .ok()
-        .filter(|process| !process.is_empty());
+    let except = None;
     let ready = connection
         .send(DrainRequest {
             wait: false,

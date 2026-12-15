@@ -58,21 +58,12 @@ use weave_remote::websocket::WebSocketStream;
 use crate::Shared;
 use crate::devices::random_id;
 use crate::devices::write_private;
-use crate::journal::now_ms;
 use crate::paths::DaemonPaths;
-use crate::thread::Backlog;
-use crate::thread::lock;
+use crate::storage::lock;
+use crate::storage::now_ms;
 
 /// The WebSocket's own close code for a connection that ends as it should.
 const CLOSE_NORMAL: u16 = 1000;
-
-/// A connection to the Dispatcher keeps count of what waits to be sent, which an attach tells of
-/// its replay.
-impl Backlog for websocket::Link {
-    fn replaying(&self, bytes: usize) {
-        websocket::Link::replaying(self, bytes);
-    }
-}
 
 /// How a Host keeps the Dispatcher it joins.
 #[derive(Clone, Debug)]

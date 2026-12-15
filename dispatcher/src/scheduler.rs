@@ -1,30 +1,8 @@
-//! Running schedules (WVE-145): a task that wakes when the next occurrence of any schedule is
-//! due, when schedules change, and at least every half minute by the wall clock, so a computer
-//! waking from sleep finds what came due meanwhile. Each time it considers every schedule
-//! that isn't paused from where it last did:
-//!
-//! - the latest occurrence due since then starts, late if more than a minute has passed, unless
-//!   the schedule skips what it misses;
-//! - the ones before it, within a week, are written down as one skipped occurrence that says
-//!   how many were missed;
-//! - an occurrence that comes while the schedule's previous one is still waiting or running is
-//!   skipped, unless the schedule allows that ([`crate::store`]).
-//!
-//! The cron expressions are croner's five fields, in the schedule's IANA time zone: a time in
-//! an hour a clock change skips runs at the first valid moment after it, and one in an hour it
-//! repeats runs once. A one-off has one time, considered as a cron expression's would be, and
-//! is kept, done, once it has come; but a Bot's own wake-up ([`crate::tools`]) is forgotten a
-//! week after its time, once its occurrence is over.
-//!
-//! It considers the Bots too (WVE-118, [`crate::bots::consider`]): pausing one whose thread has
-//! waited on the person too long, and its daily new thread, both by this clock.
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::ContentBlock;
 use croner::Cron;
 use croner::parser::CronParser;
 use croner::parser::Seconds;
@@ -32,19 +10,12 @@ use croner::parser::Year;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use weave_host_protocol::dispatcher::Missed;
-use weave_host_protocol::threads::RunRequest;
-use weave_host_protocol::threads::ServiceOrigin;
 
 use crate::Shared;
-use crate::bots;
 use crate::now_ms;
-use crate::store::BotPrompt;
 use crate::store::Fired;
 use crate::store::StoredSchedule;
 use crate::store::Work;
-
-/// The label of the threads the Dispatcher starts, beside `schedule:<id>` for a schedule's.
-pub(crate) const LABEL: &str = "dispatcher";
 
 /// How far back missed occurrences are caught up.
 pub(crate) const LOOK_BACK: u64 = 7 * 24 * 60 * 60 * 1000;
@@ -154,20 +125,6 @@ impl Plan {
             .unwrap_or_default()
     }
 
-    /// `at` in the schedule's time zone as RFC 3339: "2026-11-04T09:00:00+02:00".
-    pub(crate) fn rfc3339(&self, at: u64) -> String {
-        self.zoned(at)
-            .map(|zoned| zoned.strftime("%Y-%m-%dT%H:%M:%S%:z").to_string())
-            .unwrap_or_default()
-    }
-
-    /// `at`'s date in the schedule's time zone: "2026-11-04".
-    pub(crate) fn date(&self, at: u64) -> String {
-        self.zoned(at)
-            .map(|zoned| zoned.strftime("%Y-%m-%d").to_string())
-            .unwrap_or_default()
-    }
-
     fn zoned(&self, at: u64) -> Option<jiff::Zoned> {
         let at = Timestamp::from_millisecond(i64::try_from(at).ok()?).ok()?;
         Some(at.to_zoned(self.zone.clone()))
@@ -188,21 +145,11 @@ pub(crate) fn local_zone() -> String {
 pub(crate) async fn run(shared: Arc<Shared>) {
     loop {
         let now = shared.config.clock.now();
-        // The Bots first, so an occurrence due as one pauses is skipped.
         shared.check_health(now);
         if let Err(why) = shared.store.expire_hooks(now) {
             tracing::warn!(%why,"expiring webhook receipts");
         }
-        let bots_next = if shared.directory().is_none() {
-            bots::consider(&shared, now)
-        } else {
-            None
-        };
-        shared.bots_changed();
-        let next = [consider_all(&shared, now), bots_next]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = consider_all(&shared, now);
         let wake = next.unwrap_or(u64::MAX).min(now.saturating_add(30_000));
         tokio::select! {
             () = shared.config.clock.wait_until(wake) => {}
@@ -246,6 +193,12 @@ fn consider_all(shared: &Shared, now: u64) -> Option<u64> {
 /// Start or skip what came due for `schedule` since it was last considered: when it's next
 /// due.
 fn consider(shared: &Shared, schedule: &StoredSchedule, now: u64) -> Result<Option<u64>, String> {
+    if !matches!(
+        &schedule.run,
+        weave_host_protocol::dispatcher::ScheduledRun::Native { .. }
+    ) {
+        return Ok(None);
+    }
     let plan = Plan::of(schedule)?;
     // A one-off's time missed by more than the look-back is said to be, as it won't come again.
     if let Some(at) = schedule.at
@@ -306,31 +259,14 @@ pub(crate) fn fire(
     } else {
         format!("schedule/{}/{at}", schedule.id)
     };
-    // A Bot's own wake-up says so, as does a schedule it added itself, by the Bot's name now;
-    // read before the store's transaction.
-    let bot_name = || {
-        schedule
-            .bot_id
-            .as_deref()
-            .and_then(|bot_id| shared.store.find_bot(bot_id).ok().flatten())
-            .map(|bot| bot.name)
+    let weave_host_protocol::dispatcher::ScheduledRun::Native { thread, prompt, .. } =
+        &schedule.run
+    else {
+        return Err("Host schedules have retired".to_owned());
     };
-    let wake_up = schedule
-        .wake_call
-        .as_ref()
-        .map(|_| bot_name().map_or_else(|| "wake-up".to_owned(), |name| format!("wake-up {name}")));
-    let label = wake_up.clone().unwrap_or_else(|| {
-        match schedule.made_call.as_ref().and_then(|_| bot_name()) {
-            Some(name) => format!("schedule {} by {name}", schedule.name),
-            None => format!("schedule {}", schedule.name),
-        }
-    });
-    let work = |occurrence: &str| {
+    let work = |_: &str| {
         let prefix = late.then(|| {
-            let whose = match &wake_up {
-                Some(_) => "the wake-up you asked for".to_owned(),
-                None => format!("the schedule {}'s", schedule.name),
-            };
+            let whose = format!("the schedule {}'s", schedule.name);
             format!(
                 "This turn is {whose}, due at {} and started late, at {}, because the \
                      Dispatcher couldn't start it on time.",
@@ -338,69 +274,17 @@ pub(crate) fn fire(
                 plan.describe(now)
             )
         });
-        let run = match &schedule.run {
-            weave_host_protocol::dispatcher::ScheduledRun::Native { thread, prompt, .. } => {
-                return Work::Native {
-                    thread: thread.to_string(),
-                    key,
-                    text: prefix
-                        .map_or_else(|| prompt.clone(), |prefix| format!("{prefix}\n{prompt}")),
-                };
-            }
-            weave_host_protocol::dispatcher::ScheduledRun::Host(run) => run,
-        };
-        let mut prompt = run.prompt.clone();
-        if let Some(prefix) = prefix {
-            prompt.insert(0, ContentBlock::from(prefix));
-        }
-        let origin = ServiceOrigin {
-            label: label.clone(),
-            id: occurrence.to_owned(),
-        };
-        // A Bot's goes into its thread, settled when first sent, and a thread it starts is the
-        // Bot's, with its labels.
-        if let Some(bot_id) = &schedule.bot_id {
-            return Work::Bot(BotPrompt {
-                bot_id: bot_id.clone(),
-                prompt,
-                key: Some(key),
-                origin,
-            });
-        }
-        let request = RunRequest {
-            agent_id: run.agent_id.clone(),
-            cwd: run.cwd.clone(),
-            remote: None,
-            thread_id: run.thread.clone(),
-            additional_directories: Vec::new(),
-            mode: run.mode.clone(),
-            prompt,
-            policy: run.policy.clone(),
-            attach: false,
-            trace: false,
-            key: Some(key),
-            caller: None,
-            origin: Some(origin),
-            // A thread it starts says whose it is (WVE-173); one the person named keeps its own.
-            labels: match run.thread {
-                Some(_) => Vec::new(),
-                None => vec![LABEL.to_owned(), format!("schedule:{}", schedule.id)],
-            },
-        };
-        match run.thread {
-            Some(_) => Work::Prompt(request),
-            None => Work::Run(request),
+        Work::Native {
+            thread: thread.to_string(),
+            key,
+            text: prefix.map_or_else(|| prompt.clone(), |prefix| format!("{prefix}\n{prompt}")),
         }
     };
     let fired = shared.store.fire(schedule, at, late, manual, now, work)?;
     match &fired {
         Fired::Started(occurrence, delivery) => {
             tracing::info!(schedule = %schedule.name, occurrence = %occurrence.id, delivery = %delivery.id, late, "a schedule came due");
-            if matches!(delivery.work, Work::Native { .. }) {
-                shared.native_changed.notify_one();
-            } else {
-                shared.wake(&schedule.host_id);
-            }
+            shared.native_changed.notify_one();
         }
         Fired::Skipped(occurrence) => {
             tracing::info!(schedule = %schedule.name, occurrence = %occurrence.id, why = occurrence.why.as_deref().unwrap_or_default(), "skipped a schedule's occurrence");

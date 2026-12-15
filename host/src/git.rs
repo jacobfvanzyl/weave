@@ -14,8 +14,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::environment::LiveEnvironment;
 use agent_client_protocol::Error;
-use weave_agents::environment::LiveEnvironment;
 use weave_host_protocol::errors;
 use weave_host_protocol::worktrees::CreateWorktreeRequest;
 use weave_host_protocol::worktrees::CreateWorktreeResponse;
@@ -28,7 +28,6 @@ use crate::remotes::Remotes;
 use crate::remotes::SshHosts;
 
 mod bases;
-mod review;
 
 /// How long git may take to read something.
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -110,9 +109,9 @@ impl Git {
         environment: &std::collections::BTreeMap<String, String>,
         ssh: Arc<dyn SshHosts>,
     ) -> Self {
-        let environment = weave_agents::environment::Environment {
+        let environment = crate::environment::Environment {
             vars: environment.clone(),
-            ..weave_agents::environment::Environment::default()
+            ..crate::environment::Environment::default()
         };
         Self::live(environment.into(), ssh)
     }
@@ -239,14 +238,6 @@ impl Git {
             _ => written,
         };
         self.remotes.identity(url).await
-    }
-
-    /// Whether `found`, the identity of a checkout here, is the repository `named`, an identity
-    /// another Host or a Project gives: the same, or the same once its host is resolved here,
-    /// as an identity from a Host that didn't resolve SSH hosts may need.
-    pub(crate) async fn same_repository(&self, found: &str, named: &str) -> bool {
-        found.eq_ignore_ascii_case(named)
-            || found.eq_ignore_ascii_case(&self.remotes.resolved(named).await)
     }
 
     /// A remote's locally cached default branch, even when its URL is a path.
@@ -930,19 +921,6 @@ mod tests {
         assert_eq!(
             remote_of(&as_written, &rewritten).await.as_deref(),
             Some("github.com-kp/owner/name")
-        );
-        // A checkout here is the repository an identity from a Host that didn't resolve names.
-        assert!(
-            git.same_repository("github.com/owner/name", "github.com-kp/owner/name")
-                .await
-        );
-        assert!(
-            git.same_repository("github.com/owner/name", "GitHub.com/owner/name")
-                .await
-        );
-        assert!(
-            !git.same_repository("github.com/owner/name", "github.com/owner/fork")
-                .await
         );
     }
 

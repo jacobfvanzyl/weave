@@ -13,7 +13,7 @@ use weave_host_protocol::screens::stream::Message;
 use super::Capture;
 use super::State;
 use super::text;
-use crate::thread::lock;
+use crate::storage::lock;
 
 const LIFETIME: Duration = Duration::from_secs(60);
 // The helper allows six seconds to list, eight to launch. A later explicit

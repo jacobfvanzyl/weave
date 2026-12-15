@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use agent_client_protocol::Error;
-use agent_client_protocol::v1::schema::ContentBlock;
 use http_body_util::BodyExt as _;
 use http_body_util::Full;
 use http_body_util::Limited;
@@ -29,16 +28,11 @@ use weave_host_protocol::ingress::Report;
 use weave_host_protocol::ingress::Rule;
 use weave_host_protocol::ingress::Source;
 use weave_host_protocol::ingress::Target;
-use weave_host_protocol::policy::PermissionPolicy;
-use weave_host_protocol::queue::AddQueuedRequest;
-use weave_host_protocol::threads::RunRequest;
-use weave_host_protocol::threads::ServiceOrigin;
 
 use crate::Dispatcher;
 use crate::Shared;
 use crate::internal;
 use crate::invalid;
-use crate::store::BotPrompt;
 use crate::store::Work;
 use crate::store::ingress::Hook;
 use crate::store::random_id;
@@ -321,25 +315,7 @@ impl Shared {
                 }
                 let host = match &mut rule.destination {
                     Target::Inbox | Target::Native { .. } => None,
-                    Target::Bot { bot } => {
-                        let stored = self.find_bot(bot)?;
-                        *bot = stored.id;
-                        Some(stored.host_id)
-                    }
-                    Target::Thread { host, thread } => {
-                        if thread.0.is_empty() {
-                            return Err(invalid("Give a thread ID."));
-                        }
-                        *host = self.resolve_host(host)?.host_id;
-                        Some(host.clone())
-                    }
-                    Target::Run { host, agent, cwd } => {
-                        if !cwd.is_absolute() || agent.trim().is_empty() {
-                            return Err(invalid("Choose an agent and an absolute directory."));
-                        }
-                        *host = self.resolve_host(host)?.host_id;
-                        Some(host.clone())
-                    }
+                    _ => return Err(invalid("Choose a native Thread, Bot or inbox")),
                 };
                 let key = event::secret(&source, secret).map_err(invalid)?;
                 let route = format!("{}{}", random_id(), random_id());
@@ -487,51 +463,5 @@ pub(crate) fn work(rule: &Rule, event: &Event, id: &str) -> Result<Work, Reject>
             text: format!("{}\n{}", rule.prompt, untrusted(event)),
         });
     }
-    let key = Some(format!("webhook/{id}"));
-    let origin = ServiceOrigin {
-        label: format!("webhook {}", rule.name),
-        id: id.to_owned(),
-    };
-    let prompt = vec![
-        ContentBlock::from(rule.prompt.clone()),
-        ContentBlock::from(untrusted(event)),
-    ];
-    let (agent_id, cwd) = match &rule.destination {
-        Target::Bot { bot } => {
-            return Ok(Work::Bot(BotPrompt {
-                bot_id: bot.clone(),
-                prompt,
-                key,
-                origin,
-            }));
-        }
-        Target::Thread { thread, .. } => {
-            return Ok(Work::Queue(AddQueuedRequest {
-                thread_id: thread.clone(),
-                prompt,
-                key,
-                caller: None,
-                origin: Some(origin),
-            }));
-        }
-        Target::Run { agent, cwd, .. } => (agent.clone(), cwd.clone()),
-        Target::Inbox | Target::Native { .. } => return Err(Reject::Invalid),
-    };
-    let request = RunRequest {
-        thread_id: None,
-        agent_id,
-        cwd,
-        remote: None,
-        additional_directories: Vec::new(),
-        mode: None,
-        prompt,
-        policy: PermissionPolicy::headless(Vec::new()),
-        attach: false,
-        trace: false,
-        key,
-        caller: None,
-        origin: Some(origin),
-        labels: vec!["dispatcher".into(), format!("webhook:{}", rule.name)],
-    };
-    Ok(Work::Run(request))
+    Err(Reject::Invalid)
 }

@@ -1,7 +1,7 @@
 //! Launching a Host on a machine a provider makes (ADR 0036, WVE-238, WVE-239): a machine whose
 //! Host joins with the code it was given, one whose Host never does, a name that is taken, and
 //! the Dispatcher's `machines/*` API reading Fly and Tailscale tokens from its encrypted
-//! credential store and syncing agent sign-ins to the newly joined cloud Host.
+//! credential store and joining a cloud Host.
 
 #![allow(clippy::expect_used)]
 
@@ -246,7 +246,7 @@ async fn a_name_a_host_already_has_makes_no_machine() {
 }
 
 mod dispatcher_api {
-    use std::collections::BTreeMap;
+
     use std::sync::Arc;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -288,7 +288,6 @@ mod dispatcher_api {
     const PASSPHRASE: &str = "correct horse battery staple";
     const FLY_TOKEN: &str = "FlyV1_secret_token_never_echoed";
     const TS_SECRET: &str = "tskey-client-k123456CNTRL-secret_never_echoed";
-    const CLAUDE: &str = r#"{"claudeAiOauth":{"accessToken":"claude-cloud-access","refreshToken":"claude-renewal","expiresAt":4102444800000}}"#;
 
     #[derive(Clone)]
     struct RecordedMachines {
@@ -495,7 +494,7 @@ mod dispatcher_api {
             );
         }
 
-        // Unlock and store fly, tailscale, and claude credentials.
+        // Unlock and store fly and tailscale credentials.
         dispatcher
             .unlock_credentials(PASSPHRASE.to_owned(), true)
             .await
@@ -515,9 +514,6 @@ mod dispatcher_api {
         dispatcher
             .set_credential("tailscale", CredentialKind::Token, None, TS_SECRET)
             .expect("ts secret");
-        dispatcher
-            .set_credential("claude", CredentialKind::SignIn, Some("claude"), CLAUDE)
-            .expect("claude");
 
         // Launch a cloud machine; simulate the cloud Host booting and joining over WebSocket.
         let mut cloud = World::new().await;
@@ -565,23 +561,6 @@ mod dispatcher_api {
                 "weave host cloud-1".to_owned(),
             )]
         );
-
-        // The newly joined cloud Host automatically received the Dispatcher's Claude sign-in.
-        tokio::time::timeout(crate::common::WAIT, async {
-            loop {
-                if cloud.daemon.credential_environment("claude")
-                    == BTreeMap::from([(
-                        "CLAUDE_CODE_OAUTH_TOKEN".to_owned(),
-                        "claude-cloud-access".to_owned(),
-                    )])
-                {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .expect("cloud Host received synced Claude credential");
 
         // List, update in place (keeping the same Host identity), and destroy via the API;
         // verify no secrets appear in any serialized response.
@@ -635,7 +614,6 @@ mod dispatcher_api {
         ] {
             assert!(!payload.contains(FLY_TOKEN), "{payload}");
             assert!(!payload.contains(TS_SECRET), "{payload}");
-            assert!(!payload.contains("claude-cloud-access"), "{payload}");
         }
 
         client.shutdown().await;

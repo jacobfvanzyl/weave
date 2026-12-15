@@ -288,6 +288,26 @@ describe('the list of Sessions', () => {
     expect(within(screen.getByRole('group', { name: 'build' })).getByText(/hasn't connected to the Dispatcher/)).toBeInTheDocument();
   });
 
+  it('starts a Session with a native view and no Host agent picker', async () => {
+    setIdiom('pad');
+    const user = userEvent.setup();
+    function Paired() {
+      const { model, actions } = useMockController('list');
+      const { native } = useMockController('native').model;
+      return <AppShell controller={{ model: { ...model, native }, actions }} />;
+    }
+    render(<Paired />);
+    await user.click(screen.getByRole('button', { name: 'New Session on build' }));
+    const form = screen.getByRole('form', { name: 'New Session' });
+    const choice = within(form).getByLabelText('Start with');
+    expect(within(choice).queryByRole('option', { name: 'Codex' })).toBeNull();
+    await user.selectOptions(choice, 'Thread');
+    await user.click(within(form).getByRole('button', { name: 'Start' }));
+    const session = await screen.findByRole('region', { name: 'Session odin' });
+    expect(await within(session).findByRole('textbox', { name: 'Message Thread' })).toBeInTheDocument();
+    expect(within(session).getByText('No home')).toBeInTheDocument();
+  });
+
   it('starts a Session on a Host from its heading: a thread in a directory, which opens its Session with the thread in it', async () => {
     setIdiom('pad');
     const user = userEvent.setup();
@@ -700,28 +720,6 @@ describe('a Session someone arranged', () => {
     await user.click(tile(/^Fix the reconnect test$/));
     expect(await screen.findByRole('button', { name: 'Allow' })).toBeEnabled();
     expect(screen.getByText('Home · a')).toBeInTheDocument();
-  });
-
-  it('places a Durable Thread independently of its viewing Session and finds it again', async () => {
-    const user = userEvent.setup();
-    const session = open();
-    const picker = async () => {
-      await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
-      await user.click(await screen.findByRole('menuitem', { name: 'Durable threads…' }));
-      return within(await screen.findByRole('dialog', { name: 'Durable threads' }));
-    };
-    const create = await picker();
-    await user.type(await create.findByLabelText('Thread name'), 'Check release');
-    expect(create.getByRole('button', { name: 'Create durable thread' })).toBeDisabled();
-    await user.click(create.getByRole('radio', { name: /build/ }));
-    await user.click(create.getByRole('button', { name: 'Create durable thread' }));
-    const title = 'Durable · Check release · Tools on build';
-    const block = await within(session).findByRole('group', { name: 'Block, ' + title });
-    await user.click(within(block).getByRole('button', { name: 'Close ' + title }));
-    await waitFor(() => expect(block).not.toBeInTheDocument());
-    const reopen = await picker();
-    await user.click(await reopen.findByRole('button', { name: /Check release.*Tools on build/ }));
-    expect(await within(session).findByRole('group', { name: 'Block, ' + title })).toBeInTheDocument();
   });
 
   it('can remove a remote Block and view the same running Thread again until explicitly closed on its Host', async () => {
@@ -1312,31 +1310,12 @@ describe('New Block (WVE-220)', () => {
     return screen.getByRole('region', { name: 'Session weave' });
   };
 
-  it('starts a thread with an agent from its submenu, the agent used last first', async () => {
-    const user = userEvent.setup();
-    const session = openSession();
-    await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
-    // No search, nothing said of what's not there: what's new, then what there is.
-    const menu = await newBlock();
-    expect(within(menu).queryByRole('combobox')).not.toBeInTheDocument();
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New thread', 'New terminal', 'Reopen thread', 'From this directory', 'Thread on another Host', 'Durable threads…']);
-    const agents = await submenu(user, 'New thread');
-    expect(within(agents).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Claude', 'Codex', 'Gemini']);
-    await user.click(within(agents).getByRole('menuitem', { name: 'Codex' }));
-    // Nothing more to ask: the thread is in a Block, with the keyboard.
-    await waitFor(() => expect(within(session).getByRole('group', { name: 'Block, New thread' })).toHaveAttribute('data-focused', 'true'));
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-
-    await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
-    expect(within(await submenu(user, 'New thread')).getAllByRole('menuitem')[0]).toHaveTextContent('Codex');
-  });
-
   it('is driven from the keyboard: the arrows open a submenu, and Return shows what’s picked', async () => {
     const user = userEvent.setup();
     const session = openSession();
     fireEvent.keyDown(window, { code: 'KeyO', ctrlKey: true });
     await newBlock();
-    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowDown}{ArrowRight}');
+    await user.keyboard('{ArrowDown}{ArrowDown}{ArrowDown}{ArrowRight}');
     const directory = await screen.findByRole('menu', { name: 'From this directory' });
     await waitFor(() => expect(within(directory).getAllByRole('menuitem')[0]).toHaveFocus());
     expect(within(directory).getAllByRole('menuitem')[0]).toHaveTextContent('Nightly dependency check');
@@ -1344,15 +1323,4 @@ describe('New Block (WVE-220)', () => {
     expect(await within(session).findByRole('group', { name: 'Block, Nightly dependency check' })).toHaveAttribute('data-focused', 'true');
   });
 
-  it('starts a thread with the agent used last from ⌘N, without asking', async () => {
-    const user = userEvent.setup();
-    const session = openSession();
-    await user.click(within(session).getByRole('button', { name: 'Split Bring Alpha back right' }));
-    await pick(user, 'New thread', 'Gemini');
-    await waitFor(() => expect(within(session).getByRole('group', { name: 'Block, New thread' })).toBeInTheDocument());
-    fireEvent.keyDown(window, { code: 'KeyN', ctrlKey: true });
-    await waitFor(() => expect(within(session).getAllByRole('group', { name: 'Block, New thread' })).toHaveLength(2));
-    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  });
 });

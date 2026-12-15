@@ -224,19 +224,6 @@ impl Store {
         })
     }
 
-    pub(crate) fn caller_event(
-        &self,
-        host: &str,
-        thread: &str,
-        turn: &str,
-        id: &str,
-    ) -> Result<(String, Event), String> {
-        self.lock().query_row("SELECT i.rule,i.event FROM receipts i JOIN rules r ON r.name=i.rule
-            WHERE r.paused=0 AND r.host_id=?1 AND i.thread_id=?2 AND i.turn_id=?3 AND i.id=?4 AND i.state='delivered'",
-            params![host,thread,turn,id],|r|Ok((r.get(0)?,json(1,&r.get::<_,String>(1)?)?)))
-            .map_err(|_|"No active webhook delivery for this turn.".into())
-    }
-
     pub(crate) fn replay_event(&self, id: &str) -> Result<(String, Event), String> {
         self.lock().query_row("SELECT rule,event FROM receipts WHERE id=?1 AND event IS NOT NULL AND state IN ('delivered','failed','inbox','paused','expired','superseded')",
             [id],|r|Ok((r.get(0)?,json(1,&r.get::<_,String>(1)?)?)))
@@ -431,15 +418,14 @@ mod tests {
                 name: "review".into(),
                 connection: "test".into(),
                 event: "check_run.failed".into(),
-                destination: Target::Thread {
-                    host: "h".into(),
-                    thread: "s-1".into(),
+                destination: Target::Native {
+                    thread: "wt-0123456789012345678901".into(),
                 },
                 prompt: "Inspect".into(),
                 max_age_seconds: 60,
                 coalesce,
             },
-            host: Some("h".into()),
+            host: None,
             route: "hook".into(),
             source: Source::Github {
                 repository: "test/repo".into(),
@@ -473,24 +459,24 @@ mod tests {
         for enabled in [false, true] {
             let (_dir, db, h) = fixture(enabled);
             db.admit(&h, "a", &event(1), 10, Admission::Signed).unwrap();
-            let cached = db.pending("h").unwrap().remove(0);
+            let cached = db.native_jobs().unwrap().remove(0);
             db.admit(&h, "b", &event(3), 10, Admission::Signed).unwrap();
             db.admit(&h, "c", &event(2), 10, Admission::Signed).unwrap();
-            assert_eq!(db.pending("h").unwrap().len(), if enabled { 1 } else { 3 });
+            assert_eq!(db.native_jobs().unwrap().len(), if enabled { 1 } else { 3 });
             db.change_hook("review", Some(true)).unwrap();
             assert!(!db.begin_delivery(&cached.id, 10).unwrap());
             db.change_hook("review", Some(false)).unwrap();
             assert_eq!(db.begin_delivery(&cached.id, 10).unwrap(), !enabled);
-            let sent = db.pending("h").unwrap().pop().unwrap();
+            let sent = db.native_jobs().unwrap().pop().unwrap();
             assert!(db.begin_delivery(&sent.id, 10).unwrap());
             db.admit(&h, "d", &event(4), 10, Admission::Signed).unwrap();
             let mut success = event(5);
             success.kind = "check_run.completed".into();
             db.admit(&h, "e", &success, 10, Admission::Signed).unwrap();
-            assert_eq!(db.pending("h").unwrap().len(), if enabled { 1 } else { 4 });
+            assert_eq!(db.native_jobs().unwrap().len(), if enabled { 1 } else { 4 });
             db.expire_hooks(70_000).unwrap();
             assert!(!db.begin_delivery(&sent.id, 70_000).unwrap());
-            assert!(db.pending("h").unwrap().is_empty());
+            assert!(db.native_jobs().unwrap().is_empty());
             let report = db.hooks_report("", true).unwrap();
             assert!(report.receipts.iter().any(|r| r.state == "uncertain"));
             assert!(!report.receipts.iter().any(|r| r.state == "sending"));
@@ -501,24 +487,20 @@ mod tests {
     fn a_receipt_belongs_only_to_the_exact_delivered_turn() {
         let (_dir, db, h) = fixture(false);
         let receipt = db.admit(&h, "a", &event(1), 1, Admission::Signed).unwrap();
-        let delivery = db.pending("h").unwrap().remove(0);
+        let delivery = db.native_jobs().unwrap().remove(0);
         assert!(db.begin_delivery(&delivery.id, 2).unwrap());
-        assert!(db.caller_event("h", "s-1", "t", &receipt).is_err());
-        db.delivered(&delivery.id, &serde_json::json!({"queuedId":"t"}))
+        db.delivered(&delivery.id, &serde_json::json!({"turnId":delivery.key}))
             .unwrap();
-        assert_eq!(
-            db.caller_event("h", "s-1", "t", &receipt).unwrap().0,
-            "review"
-        );
-        for (host, thread, turn) in [
-            ("other", "s-1", "t"),
-            ("h", "s-2", "t"),
-            ("h", "s-1", "later"),
-        ] {
-            assert!(db.caller_event(host, thread, turn, &receipt).is_err());
-        }
-        db.change_hook("review", Some(true)).unwrap();
-        assert!(db.caller_event("h", "s-1", "t", &receipt).is_err());
+        let binding: (String, String) = db
+            .lock()
+            .query_row(
+                "SELECT thread_id,turn_id FROM receipts WHERE id=?1",
+                [&receipt],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(binding, (delivery.thread, delivery.key));
+        assert!(db.native_jobs().unwrap().is_empty());
     }
 
     #[test]
@@ -532,11 +514,11 @@ mod tests {
             db.admit(&h, "last", &event(101), 500, Admission::Signed),
             Err(Reject::Full)
         );
-        let first = db.pending("h").unwrap().remove(0);
+        let first = db.native_jobs().unwrap().remove(0);
         db.failed(&first.id, "refused").unwrap();
         db.admit(&h, "last", &event(101), 500, Admission::Signed)
             .unwrap();
         db.change_hook("review", None).unwrap();
-        assert!(db.pending("h").unwrap().is_empty());
+        assert!(db.native_jobs().unwrap().is_empty());
     }
 }

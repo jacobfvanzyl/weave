@@ -1,25 +1,21 @@
-//! `weave daemon`: managing the per-user weave Host, which runs agents so threads outlive the
-//! client: running it in the foreground, starting and stopping it in the background, installing
-//! it as a service, and saying what it runs.
-
+//! Manage local machine services.
+use anyhow::Context as _;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use anyhow::Context;
 use clap::Args;
 use clap::Subcommand;
-use weave_agents::environment::CAPTURE_TIMEOUT;
-use weave_agents::environment::LiveEnvironment;
 use weave_host::DaemonConfig;
 use weave_host::DaemonPaths;
+use weave_host::environment::CAPTURE_TIMEOUT;
+use weave_host::environment::LiveEnvironment;
 use weave_host::socket;
 use weave_host_protocol::host::HostStatus;
 use weave_host_protocol::host::Service;
 use weave_host_protocol::host::StatusRequest;
-use weave_host_protocol::threads::Activity;
 
 use crate::clock::ago;
 use crate::clock::now_ms;
@@ -39,8 +35,8 @@ const REMOTE_NOTICE: &str = "The config's [remote] does nothing now: Hosts don't
                              clients, which reach them through the Dispatcher, and `weave pair` \
                              pairs a device with it. Remove [remote] from the config.";
 
-/// A Host's stderr is its log, agents' stderr included, as `--log-file` has it.
-pub const LOG: &str = "info,agent_stderr=debug";
+/// A Host's stderr is its log, as `--log-file` has it.
+pub const LOG: &str = "info";
 
 #[derive(Args)]
 pub struct DaemonArgs {
@@ -54,11 +50,9 @@ enum DaemonCommand {
     Run(RunArgs),
     /// Start the Host in the background, if it isn't running.
     Start,
-    /// Stop the Host and its agents once running turns end. Threads it had open can be
-    /// reopened later.
+    /// Stop this machine’s Host. Native Threads keep running.
     Stop(StopArgs),
-    /// Stop the Host if it's running, once running turns end, then start it again: after
-    /// rebuilding weave.
+    /// Restart this machine’s Host after rebuilding weave.
     Restart(StopArgs),
     /// What the Host is running (the default).
     Status(StatusArgs),
@@ -78,18 +72,18 @@ struct StatusArgs {
 
 #[derive(Args)]
 struct StopArgs {
-    /// Don't wait for running turns: stop them now. Threads they're in can be reopened later.
+    /// Skip the drain wait when stopping an older Host.
     #[arg(long)]
     now: bool,
 }
 
 #[derive(Args)]
 struct RunArgs {
-    /// Exit after this many seconds with no threads open and no clients connected.
+    /// Exit after this many seconds with no connected clients.
     #[arg(long, value_name = "SECONDS")]
     idle_exit: Option<u64>,
 
-    /// The config file agents and MCP servers come from. Defaults to
+    /// The Host configuration file. Defaults to
     /// ~/.config/weave/config.toml.
     #[arg(long)]
     config: Option<PathBuf>,
@@ -170,8 +164,6 @@ async fn serve(paths: &DaemonPaths, run: RunArgs) -> anyhow::Result<()> {
     let removing = daemon.clone();
     tokio::spawn(async move { removing.remove_serve_entry().await });
     daemon.resume_dispatcher();
-    let queues = daemon.clone();
-    tokio::spawn(async move { queues.resume_queues().await });
     let streams = daemon.clone();
     let terminal_socket = paths.terminal_socket();
     tokio::spawn(async move {
@@ -320,24 +312,6 @@ fn print_notes(notes: &[String], json: bool) {
 }
 
 fn describe(status: &HostStatus, paths: &DaemonPaths, now_ms: u64) -> String {
-    let running = status
-        .threads
-        .iter()
-        .filter(|thread| {
-            thread
-                .activity
-                .is_some_and(|activity| activity != Activity::Idle)
-        })
-        .count();
-    let threads = match (status.threads.len(), running) {
-        (0, _) => "No threads open.".to_owned(),
-        (1, 0) => "1 thread open; `weave threads` lists it.".to_owned(),
-        (1, _) => "1 thread open, at work; `weave threads` lists it.".to_owned(),
-        (open, 0) => format!("{open} threads open; `weave threads` lists them."),
-        (open, running) => {
-            format!("{open} threads open, {running} at work; `weave threads` lists them.")
-        }
-    };
     let service = match status.service {
         Service::Launchd => "launchd",
         Service::Systemd => "systemd",
@@ -389,23 +363,20 @@ fn describe(status: &HostStatus, paths: &DaemonPaths, now_ms: u64) -> String {
         })
         .unwrap_or_default();
     format!(
-        "weave Host {} (pid {}), up {}, run {service}\n  socket   {}\n  journals {}\n{dispatcher}  agents get {environment}\n\n{threads}\n{serve_entry}",
+        "weave Host {} (pid {}), up {}, run {service}\n  socket   {}\n{dispatcher}  terminals get {environment}\n{serve_entry}",
         status.version,
         status.pid,
         ago(now_ms, status.started_at),
         paths.socket.display(),
-        paths.journals().display(),
     )
 }
 
 #[cfg(test)]
 mod tests {
+
     use pretty_assertions::assert_eq;
-    use weave_acp_core::schema::SessionInfo;
     use weave_host_protocol::PROTOCOL_VERSION;
     use weave_host_protocol::host::EnvironmentSource;
-    use weave_host_protocol::threads::ThreadListing;
-    use weave_host_protocol::threads::ThreadStatus;
 
     use super::*;
 
@@ -432,37 +403,13 @@ mod tests {
             serve_entry: None,
             dispatcher: None,
         };
-        assert!(describe(&status, &paths, 90_000).ends_with("No threads open.\n"));
-        status.threads.push(ThreadListing {
-            info: SessionInfo::new("s1", "/repo").title("Fix the build".to_owned()),
-            agent_id: "claude".into(),
-            state: ThreadStatus::Open,
-            activity: Some(Activity::Waiting),
-            clients: 0,
-            headless: false,
-            last_activity_at: Some(30_000),
-            git: None,
-            started_by: None,
-            started_by_host: None,
-            opened_by: None,
-            opened_at: None,
-            continued_in: None,
-            labels: Vec::new(),
-            context: None,
-            last_compaction: None,
-            last_message: None,
-            last_message_at: None,
-        });
         assert_eq!(
             describe(&status, &paths, 7_230_000),
-            "weave Host 0.1.0 (pid 42), up 2h, run on demand\n  socket   \
-             /state/weave/daemon/daemon.sock\n  journals /state/weave/daemon/threads\n  agents \
-             get your login shell's environment\n\n1 thread open, at work; `weave threads` \
-             lists it.\n"
+            "weave Host 0.1.0 (pid 42), up 2h, run on demand\n  socket   /state/weave/daemon/daemon.sock\n  terminals get your login shell's environment\n"
         );
         status.serve_entry = Some(serve_entry_left());
         assert!(describe(&status, &paths, 7_230_000).ends_with(
-            "lists it.\n\nRemote clients reach this Host through the Dispatcher now, but it \
+            "\nRemote clients reach this Host through the Dispatcher now, but it \
              couldn't remove the Tailscale Serve entry it made for them on HTTPS port 7341: only \
              root may. Remove it with:\n  sudo tailscale serve --https=7341 off\n"
         ));
@@ -492,7 +439,7 @@ mod tests {
             error: "it took longer than 30s: deadline has elapsed".to_owned(),
         });
         assert!(describe(&status, &paths, 7_230_000).contains(
-            "\n  agents get its own environment: it couldn't read your login shell's 2m ago, and \
+            "\n  terminals get its own environment: it couldn't read your login shell's 2m ago, and \
              is trying again (3 tries so far; the last: it took longer than 30s: deadline has \
              elapsed)\n"
         ));

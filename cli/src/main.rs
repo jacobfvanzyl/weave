@@ -2,6 +2,7 @@
 // past the default limit of 128 in a release build on Linux (E0275), as weave-host's own do.
 #![recursion_limit = "256"]
 
+use std::io::IsTerminal;
 mod args;
 mod ask;
 mod background;
@@ -13,17 +14,14 @@ mod exit;
 mod host;
 mod paired;
 mod projects;
-mod recent;
 mod service;
 mod ssh;
-mod start;
 mod turn;
 
-use std::io::IsTerminal;
+use anyhow::Context as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::Context;
 use clap::Parser;
 use clap::Subcommand;
 use tracing_subscriber::EnvFilter;
@@ -31,14 +29,11 @@ use tracing_subscriber::filter::filter_fn;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-use crate::commands::agents;
 use crate::commands::daemon;
 use crate::commands::devices;
 use crate::commands::hosts;
-use crate::commands::run;
 use crate::commands::schedules;
 use crate::commands::terminals;
-use crate::commands::threads;
 use crate::commands::worktrees;
 use crate::exit::Status;
 
@@ -60,23 +55,14 @@ enum Command {
     Thread(commands::api::Thread),
     /// Show your Dispatcher and authenticated device.
     Whoami,
-    /// Run one prompt on a native Thread. Use host-run for legacy agent options.
+    /// Run one prompt on a native Thread.
     Run(commands::api::jobs::Run),
-    /// Legacy ACP headless run on a Host.
-    HostRun(run::RunArgs),
     /// Show the Dispatcher and connected Hosts.
     Status {
         /// Print machine-readable JSON.
         #[arg(long)]
         json: bool,
     },
-    /// Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close
-    /// one.
-    #[command(name = "threads")]
-    Threads(threads::ThreadsArgs),
-    /// The agents weave launches: list them, move them to their newest releases, sign in to or
-    /// out of one, or try one with a prompt.
-    Agents(agents::AgentsArgs),
     /// Schedule a prompt for a Bot or Thread, run it now, or inspect earlier occurrences.
     Schedules(schedules::SchedulesArgs),
     /// Connect the Dispatcher to an optional public webhook Edge.
@@ -90,17 +76,13 @@ enum Command {
     /// Your Projects, which the Dispatcher keeps, each with a location on one or more of your
     /// Hosts: list them, register a directory as one, rename one, or remove one.
     Projects(commands::projects::ProjectsArgs),
-    /// Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git
-    /// act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove
-    /// one.
+    /// Manage encrypted Dispatcher credentials for Git and services.
     Credentials(commands::credentials::CredentialsArgs),
     /// Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across
     /// your Hosts as file-level symlinks.
     Dotfiles(commands::dotfiles::DotfilesArgs),
     /// Named long-lived Pi Threads for messages, schedules and webhook rules.
     Bots(commands::api::jobs::Bots),
-    /// Legacy ACP Bots and their Host schedules.
-    HostBots(commands::bots::BotsArgs),
     /// List requests waiting for you across your Hosts, without marking them seen.
     Inbox(commands::inbox::InboxArgs),
     /// Pair one of your devices, or another computer, with the Dispatcher, through which it
@@ -115,23 +97,15 @@ enum Command {
     Screens(commands::screens::ScreensArgs),
     /// Git worktrees: what worktrunk asks the weave Host before it removes one.
     Worktrees(worktrees::WorktreesArgs),
-    /// Manage the weave Host, which runs agents so their threads outlive clients.
+    /// Manage machine services on this Host.
     Daemon(daemon::DaemonArgs),
     /// The Dispatcher, which starts work on your Hosts while you're away: run, start, stop or
     /// install it, or pair this computer with it where it runs on another.
     Dispatcher(commands::dispatcher::DispatcherArgs),
-    /// `weave agents login`, by the name it had before `agents`, which the Host's and the app's
-    /// sign-in messages gave.
-    #[command(hide = true)]
-    Login(agents::LoginArgs),
-    /// `weave agents logout`, by the name it had before `agents`.
-    #[command(hide = true)]
-    Logout(agents::LogoutArgs),
-    /// The weave Host's MCP server for an agent: relays MCP on stdio to the Host's MCP socket,
-    /// which the environment names. The Host declares it to agents; it isn't for people.
+    /// Relay MCP over stdio to an explicitly configured socket.
     #[command(hide = true)]
     McpBridge,
-    /// Git credential helper for the weave Host's agents and terminals (ADR 0036): asks the
+    /// Git credential helper for the weave Host's terminals (ADR 0036): asks the
     /// Host's local git credential socket for a Project's token. Configured by the Host via
     /// `GIT_CONFIG_*`; it isn't for people.
     #[command(hide = true)]
@@ -177,9 +151,6 @@ async fn command(
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
         Command::Whoami => logged("warn", commands::api::whoami()).await,
         Command::Run(args) => logged("warn", commands::api::jobs::run(args)).await,
-        Command::HostRun(args) => logged(run::LOG, run::command(args)).await,
-        Command::Threads(args) => logged(threads::LOG, threads::command(args)).await,
-        Command::Agents(args) => logged(agents::LOG, agents::command(args)).await,
         Command::Edge(args) => logged("warn", commands::edge::command(args)).await,
         Command::Connections(args) => logged("warn", commands::ingress::connections(args)).await,
         Command::Rules(args) => logged("warn", commands::ingress::rules(args)).await,
@@ -199,7 +170,6 @@ async fn command(
             logged(commands::dotfiles::LOG, commands::dotfiles::command(args)).await
         }
         Command::Bots(args) => logged("warn", commands::api::jobs::bots(args)).await,
-        Command::HostBots(args) => logged(commands::bots::LOG, commands::bots::command(args)).await,
         Command::Inbox(args) => logged(commands::inbox::LOG, commands::inbox::command(args)).await,
         Command::Pair(args) => logged(devices::LOG, devices::pair(args)).await,
         Command::Devices(args) => logged(devices::LOG, devices::command(args)).await,
@@ -216,8 +186,6 @@ async fn command(
             )
             .await
         }
-        Command::Login(args) => logged(agents::LOG, agents::login(args)).await,
-        Command::Logout(args) => logged(agents::LOG, agents::logout(args)).await,
         // Stdout carries MCP; diagnostics go to stderr, the agent's to keep.
         Command::McpBridge => logged("warn", mcp_bridge()).await,
         // Stdout carries git's credential protocol; stay quiet on stderr.
@@ -246,16 +214,16 @@ async fn logged(
 async fn mcp_bridge() -> anyhow::Result<ExitCode> {
     let socket = std::env::var_os(weave_host::mcp::SOCKET_VARIABLE)
         .map(PathBuf::from)
-        .context("the weave Host starts this for its agents; it has no MCP socket to relay to")?;
+        .context("MCP relay requires WEAVE_MCP_SOCKET")?;
     let token = std::env::var(weave_host::mcp::TOKEN_VARIABLE)
-        .context("the weave Host starts this for its agents; it has no token to relay with")?;
+        .context("MCP relay requires WEAVE_MCP_TOKEN")?;
     weave_host::mcp::relay(&socket, &token, tokio::io::stdin(), tokio::io::stdout())
         .await
         .with_context(|| format!("relaying to {}", socket.display()))?;
     Ok(ExitCode::SUCCESS)
 }
 
-/// Diagnostics (including agent stderr at `RUST_LOG=agent_stderr=debug`) go to stderr.
+/// Diagnostics go to stderr.
 fn log_to_stderr(default: &str) {
     tracing_subscriber::fmt()
         .with_env_filter(env_filter(default))
@@ -318,289 +286,25 @@ mod tests {
         use clap::CommandFactory;
         Cli::command().debug_assert();
         let parses = |line: &[&str]| Cli::try_parse_from(line).is_ok();
-        // Prompts come first and the custom agent command last, in run and smoke alike.
-        assert!(parses(&[
+        for removed in ["agents", "host-run", "host-bots", "threads"] {
+            assert!(!parses(&["weave", removed]));
+        }
+        assert!(!parses(&["weave", "credentials", "login", "codex"]));
+        assert!(!parses(&["weave", "credentials", "renew"]));
+        assert!(!parses(&[
             "weave",
-            "host-run",
-            "--approve",
-            "read,edit",
-            "fix",
-            "it",
-            "--",
-            "agent",
-            "--acp"
-        ]));
-        assert!(parses(&[
-            "weave",
-            "agents",
-            "smoke",
-            "hi",
-            "--approve",
-            "all"
+            "credentials",
+            "set",
+            "test",
+            "--kind",
+            "sign-in"
         ]));
         assert!(parses(&["weave", "bots", "add", "odin"]));
         assert!(parses(&["weave", "bots", "send", "odin", "hello", "there"]));
         assert!(!parses(&[
             "weave", "bots", "add", "odin", "--agent", "fake"
         ]));
-        assert!(!parses(&["weave", "run", "--agent", "fake", "hi"]));
-        // Threads are named the same way everywhere.
-        assert!(parses(&["weave", "run", "--resume", "s1", "again"]));
-        assert!(parses(&["weave", "host-run", "--continue", "again"]));
-        assert!(!parses(&["weave", "--continue"]));
-        assert!(!parses(&["weave", "run", "--session", "s1", "again"]));
-        // Signing in takes no workspace.
-        assert!(parses(&[
-            "weave", "agents", "login", "--agent", "claude", "--trace", "t.jsonl"
-        ]));
-        assert!(!parses(&["weave", "agents", "login", "--cwd", "/tmp"]));
-        assert!(parses(&["weave", "inbox", "--json"]));
-        assert!(parses(&["weave", "inbox", "list", "--json"]));
-        // What a command lists by default, it lists by name too.
-        for noun in [
-            "threads",
-            "agents",
-            "schedules",
-            "hosts",
-            "devices",
-            "projects",
-            "bots",
-            "inbox",
-            "credentials",
-        ] {
-            assert!(parses(&["weave", noun]), "{noun}");
-            assert!(parses(&["weave", noun, "list"]), "{noun}");
-        }
-        // And the Host and the Dispatcher say how they are.
-        assert!(parses(&["weave", "daemon"]));
-        assert!(parses(&["weave", "dispatcher"]));
-        assert!(!parses(&["weave", "worktrees"]));
-        assert!(parses(&["weave", "threads"]));
-        assert!(parses(&["weave", "threads", "close", "s1"]));
-        assert!(parses(&["weave", "threads", "list", "--json"]));
-        // "Session" names ADR 0031's Sessions now, so threads' old name is gone (WVE-200).
-        assert!(!parses(&["weave", "sessions", "list"]));
-        // Pairing is the Dispatcher's alone, by the names the person manages (WVE-197).
-        assert!(!parses(&["weave", "dispatcher", "pair"]));
-        assert!(!parses(&["weave", "dispatcher", "devices"]));
-        assert!(parses(&["weave", "pair", "--json"]));
-        assert!(parses(&["weave", "devices", "revoke", "d-1"]));
-        // A Project names the directory, so it can't be given one too (WVE-189).
-        assert!(!parses(&[
-            "weave",
-            "--project",
-            "odin",
-            "--host",
-            "homelab"
-        ]));
-        assert!(!parses(&["weave", "--project", "odin", "--cwd", "/tmp"]));
-        assert!(parses(&["weave", "host-run", "--project", "odin", "hi"]));
-        assert!(!parses(&[
-            "weave",
-            "host-run",
-            "--project",
-            "odin",
-            "--cwd",
-            "/tmp",
-            "hi"
-        ]));
-        assert!(parses(&["weave", "threads", "--project", "odin"]));
-        assert!(parses(&[
-            "weave",
-            "threads",
-            "list",
-            "--project",
-            "odin",
-            "--json"
-        ]));
-        assert!(parses(&[
-            "weave", "projects", "add", "--to", "odin", "--host", "homelab"
-        ]));
-        assert!(!parses(&[
-            "weave", "projects", "add", "--to", "odin", "--name", "x"
-        ]));
-        assert!(parses(&[
-            "weave",
-            "projects",
-            "update",
-            "odin",
-            "--remove-host",
-            "homelab"
-        ]));
-        assert!(parses(&[
-            "weave",
-            "projects",
-            "update",
-            "odin",
-            "--git-credential",
-            "personal-git"
-        ]));
-        assert!(parses(&[
-            "weave",
-            "projects",
-            "update",
-            "odin",
-            "--clear-git-credential"
-        ]));
-        assert!(!parses(&[
-            "weave",
-            "projects",
-            "update",
-            "odin",
-            "--git-credential",
-            "personal-git",
-            "--clear-git-credential"
-        ]));
-        assert!(parses(&[
-            "weave",
-            "projects",
-            "add",
-            "--git-credential",
-            "personal-git"
-        ]));
-        assert!(!parses(&[
-            "weave",
-            "projects",
-            "add",
-            "--to",
-            "odin",
-            "--git-credential",
-            "personal-git"
-        ]));
-        assert!(parses(&["weave", "git-credential", "get"]));
-        assert!(parses(&["weave", "hosts", "launch", "--name", "cloud-1"]));
-        assert!(parses(&["weave", "hosts", "machines"]));
-        assert!(parses(&[
-            "weave",
-            "hosts",
-            "machines",
-            "config",
-            "--fly-app",
-            "weave-hosts",
-            "--tailscale-client-id",
-            "k123456CNTRL"
-        ]));
-        assert!(!parses(&[
-            "weave",
-            "hosts",
-            "machines",
-            "config",
-            "--tailscale-client-id",
-            "k123456CNTRL",
-            "--clear-tailscale-client-id"
-        ]));
-        assert!(parses(&["weave", "hosts", "destroy", "cloud-1"]));
-        // A Bot is named in place of where a schedule runs, and a time in place of a cron
-        // expression (WVE-118).
-        let schedule = |more: &[&str]| {
-            let mut line = vec!["weave", "schedules", "add", "tick"];
-            line.extend_from_slice(more);
-            line.extend_from_slice(&["--", "hi"]);
-            parses(&line)
-        };
-        assert!(schedule(&["--bot", "odin", "--cron", "0 9 * * *"]));
-        assert!(schedule(&["--bot", "odin", "--at", "2026-11-12 09:00"]));
-        assert!(schedule(&[
-            "--host",
-            "studio",
-            "--agent",
-            "claude",
-            "--at",
-            "2026-11-12 09:00"
-        ]));
-        assert!(schedule(&["--thread", "wt-test", "--cron", "@daily"]));
-        assert!(!schedule(&[
-            "--thread", "wt-test", "--agent", "claude", "--cron", "@daily"
-        ]));
-        assert!(!schedule(&["--bot", "odin"]), "a time is needed");
-        assert!(!schedule(&["--host", "studio", "--agent", "claude"]));
-        assert!(!schedule(&["--cron", "0 9 * * *", "--host", "studio"]));
-        assert!(!schedule(&[
-            "--bot",
-            "odin",
-            "--cron",
-            "0 9 * * *",
-            "--at",
-            "2026-11-12 09:00"
-        ]));
-        for alongside in [
-            &["--host", "studio"][..],
-            &["--agent", "claude"],
-            &["--cwd", "/tmp"],
-            &["--project", "odin"],
-            &["--thread", "t-1"],
-            &["--mode", "plan"],
-            &["--approve", "read"],
-            &["--allow-overlap"],
-        ] {
-            let mut more = vec!["--bot", "odin", "--cron", "0 9 * * *"];
-            more.extend_from_slice(alongside);
-            assert!(!schedule(&more), "--bot with {alongside:?}");
-        }
-        assert!(parses(&[
-            "weave",
-            "host-bots",
-            "add",
-            "odin",
-            "--agent",
-            "claude",
-            "--approve",
-            "read,edit",
-            "--new-thread-at",
-            "04:00",
-            "--pause-after",
-            "6h"
-        ]));
-        assert!(!parses(&["weave", "host-bots", "add", "odin"]), "an agent");
-        assert!(parses(&[
-            "weave",
-            "host-bots",
-            "send",
-            "odin",
-            "hello",
-            "there"
-        ]));
-        assert!(parses(&["weave", "host-bots", "new-thread", "odin"]));
-        assert!(!parses(&[
-            "weave",
-            "host-bots",
-            "update",
-            "odin",
-            "--mode",
-            "a",
-            "--no-mode"
-        ]));
-        assert!(!parses(&[
-            "weave",
-            "host-bots",
-            "update",
-            "odin",
-            "--approve",
-            "read",
-            "--no-approve"
-        ]));
     }
-
-    /// Names commands had before, which messages, scripts and open panes still give.
-    #[test]
-    fn commands_answer_to_their_earlier_names() {
-        let command = |line: &[&str]| Cli::try_parse_from(line).ok().and_then(|cli| cli.command);
-        assert!(matches!(
-            command(&["weave", "terminal", "attach", "t-1"]),
-            Some(Command::Terminals(_))
-        ));
-        // As the Host's sign-in error and the app gave it; both run `agents::login`.
-        assert!(matches!(
-            command(&["weave", "login", "--agent", "claude", "--method", "m"]),
-            Some(Command::Login(_))
-        ));
-        assert!(matches!(
-            command(&["weave", "logout", "--agent", "claude"]),
-            Some(Command::Logout(_))
-        ));
-    }
-
-    /// Every command's `--help`, depth first, so a change to the command line shows in review.
     #[test]
     fn every_command_says_what_it_does() {
         use clap::CommandFactory;

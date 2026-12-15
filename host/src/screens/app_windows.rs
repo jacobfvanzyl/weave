@@ -35,7 +35,7 @@ use super::Screens;
 use super::Windows;
 use super::serving::Serving;
 use crate::sessions::Sessions;
-use crate::thread::lock;
+use crate::storage::lock;
 
 /// Returning a window and removing its Mac display can take over a second
 /// while another App Block is streaming. Never extend this on a refresh.

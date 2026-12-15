@@ -54,6 +54,7 @@ pub(crate) fn describe(at: u64, zone_name: &str) -> String {
 }
 
 /// `at`'s date and time in `zone`: "2026-11-04 09:00".
+#[cfg(test)]
 pub(crate) fn stamp(at: u64, zone_name: &str) -> String {
     zoned(at, zone_name)
         .map(|zoned| zoned.strftime("%Y-%m-%d %H:%M").to_string())

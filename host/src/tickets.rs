@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use weave_host_protocol::Timestamp;
 
 use crate::devices::random_bytes;
-use crate::journal::now_ms;
-use crate::thread::lock;
+use crate::storage::lock;
+use crate::storage::now_ms;
 
 /// The tickets given for one kind of stream, each for a `T`: what the stream shows.
 pub(crate) struct Tickets<T> {
@@ -86,10 +86,6 @@ impl<T> Tickets<T> {
     /// Forgets the tickets that expired.
     pub(crate) fn prune(&self) {
         lock(&self.given).retain(|_, ticket| ticket.expires_at > now_ms());
-    }
-
-    pub(crate) fn revoke(&self, matches: impl Fn(&T) -> bool) {
-        lock(&self.given).retain(|_, ticket| !matches(&ticket.of));
     }
 }
 

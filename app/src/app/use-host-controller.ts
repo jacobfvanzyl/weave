@@ -17,7 +17,6 @@ const noSubscription = () => () => {};
 // What the controller does in the moment before its store exists: nothing.
 const idleActions: AppController['actions'] = {
   selectThread() {},
-  createThread() {},
   listDirectory: () => Promise.reject(new Error('The app is still starting.')),
   listWorktrees: () => Promise.reject(new Error('The app is still starting.')),
   createWorktree: () => Promise.reject(new Error('The app is still starting.')),

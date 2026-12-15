@@ -46,7 +46,7 @@ export function RelatedThreads({ controller, thread, open, close, phone }: {
           {links.map(({ key, relation }) => {
             const dest = listed.get(key);
             const id = key.slice(0, key.indexOf('/'));
-            const host = model.hosts.find((value) => value.id === id) ?? model.durableRoutes?.find((value) => value.id === id);
+            const host = model.hosts.find((value) => value.id === id);
             const offline = host && host.status !== 'connected';
             const name = host?.name ?? 'another Host';
             return (

@@ -15,7 +15,6 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use weave_dispatcher::Dispatcher;
-use weave_dispatcher::Work;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::socket;
 use weave_host::remotes::Hostname;
@@ -43,12 +42,10 @@ use weave_remote::access::RemoteSettings;
 use weave_remote::access::Serve;
 
 use crate::common::ISOLATED_GIT;
-use crate::common::WAIT;
 use crate::common::World;
 use crate::common::ask;
 use crate::common::dispatcher_config;
 use crate::common::info;
-use crate::common::run;
 use crate::common::start;
 
 /// A Tailscale Serve that hands out `ws://` URLs to the listener itself.
@@ -590,29 +587,6 @@ async fn clones_through_an_ssh_alias_and_the_plain_host_are_one_project() {
         .project;
     assert_eq!(recorded.remote.as_deref(), Some(alias));
 
-    // A thread opens in studio's clone.
-    let Work::Run(mut request) = run(&setup.studio, "hello") else {
-        panic!("a run");
-    };
-    request.cwd = setup.studio.home().join("odin");
-    let local = setup.studio.local().await;
-    local.send(request).await.expect("thread/run");
-    let healed = tokio::time::timeout(WAIT, async {
-        loop {
-            let project = setup.dispatcher.projects().expect("projects").remove(0);
-            if project.remote.as_deref() == Some(resolved) {
-                return project;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("Odin's remote resolved in time");
-    assert_eq!(healed.id, recorded.id);
-    assert_eq!(located(&healed), located(&recorded));
-    assert!(healed.updated_at >= recorded.updated_at);
-    local.shutdown().await;
-    cli.shutdown().await;
     setup.dispatcher.stop().await;
 }
 

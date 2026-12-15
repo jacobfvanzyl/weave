@@ -1,10 +1,11 @@
 # host
 
-The weave Host (`weave-host`), which `weave daemon` runs: client connections, open threads and
-their agents, journals, permission policies, headless runs, the Host MCP server and its bridge,
-and the connections it opens to the Dispatcher it joined, which carries the person's devices'
-connections to it. No UI. Read the root `AGENTS.md` first;
-the Host protocol is `../docs/specs/wve-85-host-protocol.md`.
+**WVE-310 cutover.** Read the root `AGENTS.md` first. The Host serves
+machine resources. The Dispatcher routes Thread v2 directly to Pi Durable.
+The historical guidance below on ACP, Host Threads, journals, agent tools
+and sign-in is superseded. Use `src/client.rs` for the current handler list
+and `src/config.rs` for machine settings. Preserve the instructions for
+machine resources, authentication and testing.
 
 In the Host, `client` is one client's connection (`host/hello` first, then requests across
 any agents and threads) and `thread` the task that owns an open thread: its agent, its

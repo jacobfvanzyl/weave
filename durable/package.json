@@ -7,7 +7,7 @@
   },
   "scripts": {
     "test": "node --test test/*.test.ts",
-    "test:worker": "vitest run && node --test worker/restart.ts worker/native-restart.ts",
+    "test:worker": "node --test worker/native-restart.ts",
     "typecheck": "tsc -p tsconfig.json && node scripts/generate-thread.ts --check && node scripts/generate-api.ts --check",
     "generate": "node scripts/generate-thread.ts && node scripts/generate-api.ts"
   },
@@ -18,13 +18,10 @@
     "@earendil-works/pi-schema": "1.10.0"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.11.3",
     "@cloudflare/workers-types": "5.20261208.1",
     "@types/node": "26.6.12",
     "esbuild": "0.28.2",
     "miniflare": "5.20261208.1",
-    "typescript": "5.9.3",
-    "vite": "8.4.3",
-    "vitest": "4.1.12"
+    "typescript": "5.9.3"
   }
 }

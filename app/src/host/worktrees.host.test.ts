@@ -2,7 +2,7 @@
 /// <reference types="bun" />
 // The app's Host store making, using and removing a git worktree on a real dev Host, reached
 // through a dev Dispatcher it joined (`testing/dev-dispatcher.ts`). Skipped unless the debug
-// `weave` and fake agent are built.
+// `weave` is built.
 import { mkdir } from 'node:fs/promises';
 import { existsSync, realpathSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,16 +11,6 @@ import { HostConnection } from './connection';
 import type { HostStore } from './host-store';
 import { devStore, startDevDispatcher, type DevDispatcher } from './testing/dev-dispatcher';
 import { devHostAvailable, startDevHost, unixConnector, type DevHost } from './testing/dev-host';
-
-const waitFor = async <T,>(find: () => T | undefined, what: string, ms = 15_000): Promise<T> => {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    const found = find();
-    if (found !== undefined && found !== false) return found;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
-    await Bun.sleep(20);
-  }
-};
 
 /** Git as the person runs it, away from the configuration of whoever runs the tests. */
 const git = (dir: string, ...args: string[]) => {
@@ -76,7 +66,7 @@ describe.skipIf(!devHostAvailable())('worktrees through the Host store with a de
     await dispatcher?.stop();
   });
 
-  it('makes a worktree beside the repository, starts a thread in it, and removes it', async () => {
+  it('makes a worktree beside the repository, and removes it', async () => {
     const [paired] = store.snapshot().hosts;
     expect(paired).toMatchObject({ status: 'connected', canWorktree: true, canListBases: true });
     const hostId = paired.id;
@@ -91,13 +81,6 @@ describe.skipIf(!devHostAvailable())('worktrees through the Host store with a de
     const path = await store.actions.createWorktree({ hostId, repo, branch: 'feature/auth' });
     expect(path).toBe(`${repo}.feature-auth`);
     await expect(store.actions.createWorktree({ hostId, repo, branch: 'feature/auth' })).rejects.toThrow(/checked out/);
-    await store.actions.createThread({ hostId, cwd: path, agentId: 'fake' });
-    const thread = await waitFor(
-      () => store.snapshot().threads.find((summary) => summary.cwd === path),
-      'the thread in the worktree',
-    );
-    expect(thread.git).toEqual({ repo, worktree: path, branch: 'feature/auth' });
-
     const removal = await store.actions.removeWorktree({ hostId, path });
     expect(removal).toEqual({ outcome: 'removed', branch: 'feature/auth', branchDeleted: true });
     expect(existsSync(path)).toBe(false);
@@ -129,9 +112,6 @@ describe.skipIf(!devHostAvailable())('worktrees through the Host store with a de
     expect(git(repo, 'branch', '--show-current')).toBe('main');
     expect(await Bun.file(join(repo, 'README.md')).text()).toBe(text);
     expect(git(repo, 'for-each-ref', 'refs/weave/worktree-base/')).toBe('');
-    const created = await store.actions.createThread({ hostId, cwd: path, agentId: 'fake' });
-    expect(created?.sessionKey).toBe(`${hostId}:${path}`);
-    await waitFor(() => store.snapshot().threads.some((thread) => thread.cwd === path && thread.git?.branch === request.branch), 'the fresh worktree’s thread');
     expect(await store.actions.removeWorktree({ hostId, path })).toMatchObject({ outcome: 'removed' });
   });
 });

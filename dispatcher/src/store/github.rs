@@ -1,14 +1,11 @@
 //! Credentials and a resumable per-connection cursor. Never send these keys to Hosts.
-use rusqlite::OptionalExtension as _;
 use rusqlite::params;
 use weave_host_protocol::ingress::Source;
 
 use super::Store;
 use super::failed;
-use super::from_sql;
 use super::json;
 use super::push::SealedProvider;
-use super::random_id;
 use super::to_sql;
 use crate::github::Cursor;
 
@@ -22,13 +19,6 @@ pub(crate) struct Access {
     pub write: Option<(SealedProvider, String)>,
     pub cursor: Cursor,
     pub failures: u32,
-    pub next_poll: u64,
-}
-
-pub(crate) enum Claim {
-    Done,
-    Busy,
-    Owner(String),
 }
 
 impl Store {
@@ -80,7 +70,7 @@ impl Store {
     pub(crate) fn github(&self, name: &str) -> Result<Access, String> {
         self.lock().query_row(
             "SELECT a.generation,c.source,a.branch,a.read_nonce,a.read_key,a.write_nonce,a.write_key,
-                    a.label,a.cursor,a.failures,a.next_poll
+                    a.label,a.cursor,a.failures
              FROM github_access a JOIN connections c ON c.name=a.connection WHERE c.name=?1",
             [name],|r|{
                 let Source::Github{repository,repository_id}=json(1,&r.get::<_,String>(1)?)?
@@ -91,7 +81,7 @@ impl Store {
                 };
                 Ok(Access{name:name.to_owned(),generation:r.get(0)?,repository,repository_id,branch:r.get(2)?,
                     read:SealedProvider{nonce:r.get(3)?,sealed:r.get(4)?},write,
-                    cursor:json(8,&r.get::<_,String>(8)?)?,failures:r.get(9)?,next_poll:from_sql(r.get(10)?)})
+                    cursor:json(8,&r.get::<_,String>(8)?)?,failures:r.get(9)?})
             }).map_err(|_|"This connection has no GitHub read grant.".to_string())
     }
 
@@ -159,41 +149,5 @@ impl Store {
             .map_err(failed)?
             .collect::<Result<_, _>>()
             .map_err(failed)
-    }
-
-    pub(crate) fn claim_label(&self, effect: &str, now: u64) -> Result<Claim, String> {
-        let lease = random_id();
-        let db = self.lock();
-        let changed=db.execute(
-            "INSERT INTO github_labels(effect,lease,until_ms,state) VALUES (?1,?2,?3,'sending')
-             ON CONFLICT(effect) DO UPDATE SET lease=excluded.lease,until_ms=excluded.until_ms,state='sending'
-             WHERE state!='done' AND until_ms<=?4",
-            params![effect,lease,to_sql(now.saturating_add(120_000)),to_sql(now)]).map_err(failed)?;
-        if changed == 1 {
-            return Ok(Claim::Owner(lease));
-        }
-        let done = db
-            .query_row(
-                "SELECT state='done' FROM github_labels WHERE effect=?1",
-                [effect],
-                |r| r.get::<_, bool>(0),
-            )
-            .optional()
-            .map_err(failed)?;
-        Ok(if done == Some(true) {
-            Claim::Done
-        } else {
-            Claim::Busy
-        })
-    }
-
-    pub(crate) fn finish_label(&self, effect: &str, lease: &str, done: bool) -> Result<(), String> {
-        self.lock()
-            .execute(
-                "UPDATE github_labels SET state=?3,until_ms=0 WHERE effect=?1 AND lease=?2",
-                params![effect, lease, if done { "done" } else { "uncertain" }],
-            )
-            .map_err(failed)?;
-        Ok(())
     }
 }

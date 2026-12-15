@@ -1,4 +1,4 @@
-import type { CreateDurableThreadRequest, DurableThread, ThreadPlacements, InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
+import type { InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
 import type { PreviewFileResponse, PreviewRead, ReviewResponse, ReviewSource, Visual } from '@/host/protocol';
 import type { StreamSocket } from '@/terminal/web/stream';
@@ -528,9 +528,6 @@ export type AppModel = {
   inbox?: import('@/host/inbox').InboxSnapshot;
   /** In the Dispatcher's order; the last it listed while it can't be reached. */
   hosts: HostSummary[];
-  /** Only visible Durable views have routes. They cannot own directories or Sessions. */
-  durableRoutes?: HostSummary[];
-  canPlaceDurable?: boolean;
   threads: ThreadSummary[];
   /** The agents each Host offers, by Host id. */
   agents: Record<string, AgentChoice[]>;
@@ -651,9 +648,8 @@ export type AppActions = ThreadActions & {
    * forgets its layout. Rejects saying why not, as while something in it is running.
    */
   endSession?(sessionKey: string): Promise<void>;
-  listPlacements?(): Promise<ThreadPlacements>;
-  createDurable?(input: CreateDurableThreadRequest): Promise<DurableThread>;
-  createThread(input: { hostId: string; cwd: string; agentId: string }): Promise<CreatedThread | void> | CreatedThread | void;
+  /** Only for static transcript and worktree fixtures. Live clients use model.native. */
+  createFixtureThread?(input: { hostId: string; cwd: string; agentId: string }): Promise<CreatedThread | void> | CreatedThread | void;
   /**
    * The directories in `path` on a Host's computer, or in its user's home without one; rejects
    * saying why the Host couldn't list it.
@@ -780,9 +776,6 @@ export type AppActions = ThreadActions & {
 };
 
 export type AppController = { model: AppModel; actions: AppActions };
-
-/** The Dispatcher reserves this route for one Durable Thread. */
-export const durableRoute = (threadId: string) => 'runtime:durable:' + threadId;
 
 export const threadKey = (hostId: string, threadId: string) => `${hostId}/${threadId}`;
 

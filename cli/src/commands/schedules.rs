@@ -2,10 +2,8 @@
 //! the person's Hosts at the times a cron expression gives, or once, at a time (a one-off), or
 //! prompt one of their Bots then (WVE-118); and what each time did.
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use anyhow::Context as _;
 use anyhow::bail;
 use clap::ArgGroup;
 use clap::Args;
@@ -13,7 +11,6 @@ use clap::Subcommand;
 use clap::ValueEnum;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_host_protocol::dispatcher::AddScheduleRequest;
-use weave_host_protocol::dispatcher::BOTS_FEATURE;
 use weave_host_protocol::dispatcher::ListOccurrencesRequest;
 use weave_host_protocol::dispatcher::ListSchedulesRequest;
 use weave_host_protocol::dispatcher::Missed;
@@ -27,20 +24,15 @@ use weave_host_protocol::dispatcher::ResumeScheduleRequest;
 use weave_host_protocol::dispatcher::RunScheduleRequest;
 use weave_host_protocol::dispatcher::Schedule;
 use weave_host_protocol::dispatcher::ScheduledRun;
-use weave_host_protocol::policy::PermissionPolicy;
 use weave_host_protocol::policy::Unapproved;
-use weave_host_protocol::policy::WAIT_FEATURE;
 use weave_host_protocol::threads::TurnState;
 
-use crate::args::ApproveArgs;
 use crate::args::prompt_text;
 use crate::clock;
 use crate::clock::ago;
 use crate::clock::now_ms;
 use crate::dispatcher;
 use crate::dispatcher::connect;
-use crate::projects;
-use crate::projects::On;
 
 pub const LOG: &str = "warn";
 
@@ -102,70 +94,16 @@ struct AddArgs {
     #[arg(long)]
     zone: Option<String>,
 
-    /// Prompt a named Bot. A native directory pins its Thread ID when you add the schedule.
-    #[arg(
-        long,
-        value_name = "BOT",
-        conflicts_with_all = [
-            "host", "agent", "cwd", "project", "thread", "mode", "approve", "otherwise", "allow_overlap"
-        ]
-    )]
+    /// Prompt a named native Bot.
+    #[arg(long, conflicts_with = "thread", required_unless_present = "thread")]
     bot: Option<String>,
-
-    /// The Host it runs on, by name or id: one `weave hosts` lists.
-    #[arg(long, required_unless_present_any = ["bot","thread"],requires="agent")]
-    host: Option<String>,
-
-    /// The agent on that Host, as `weave agents` lists them there.
-    #[arg(long, requires = "host")]
-    agent: Option<String>,
-
-    /// The directory on that Host it runs in; `~/` starts at the home there. This directory
-    /// when omitted.
-    #[arg(long, requires = "host")]
-    cwd: Option<PathBuf>,
-
-    /// Run in a Project, by its name or id as `weave projects` lists them: in its location on
-    /// that Host, a repository's primary worktree. A Project with no location there is refused.
-    #[arg(
-        long,
-        value_name = "PROJECT",
-        conflicts_with = "cwd",
-        requires = "host"
-    )]
-    project: Option<String>,
-
-    /// Prompt a native Thread by ID. Only legacy Threads need --host and --agent.
+    /// Prompt a native Thread by ID.
     #[arg(long)]
     thread: Option<String>,
-
-    /// The mode a new thread starts in; the agent's configured one when omitted.
-    #[arg(long, conflicts_with = "thread")]
-    mode: Option<String>,
-
-    #[command(flatten)]
-    approve: ApproveArgs,
-
-    /// For each new thread, reject unapproved tools and dismiss questions when unattended
-    /// (default), or wait up to 30 minutes for you. Expiry never approves.
-    #[arg(
-        long,
-        value_name = "reject|wait",
-        hide_possible_values = true,
-        value_parser = crate::args::otherwise(false),
-        conflicts_with = "thread"
-    )]
-    otherwise: Option<Unapproved>,
-
     /// What to do about a time it missed, as while the Dispatcher's computer slept: run the
     /// latest once, late, within a week (the default), or skip it.
     #[arg(long, value_enum, default_value_t = MissedArg::Latest)]
     missed: MissedArg,
-
-    /// Start an occurrence while its previous one is still waiting or running, in a thread of
-    /// its own; by default it's skipped.
-    #[arg(long, conflicts_with = "thread")]
-    allow_overlap: bool,
 
     /// The prompt; read from stdin when omitted or `-`.
     #[arg(last = true)]
@@ -303,17 +241,7 @@ async fn add_request(
     add: AddArgs,
 ) -> anyhow::Result<AddScheduleRequest> {
     let prompt = prompt_text(&add.prompt)?;
-    let native = dispatcher
-        .hello()
-        .features
-        .iter()
-        .any(|f| f == weave_host_protocol::dispatcher::NATIVE_THREADS);
-    if !native && (add.at.is_some() || add.bot.is_some()) {
-        dispatcher::require(dispatcher, BOTS_FEATURE, "Bots and one-off schedules")?;
-    }
-    if add.otherwise == Some(Unapproved::Wait) {
-        dispatcher::require(dispatcher, WAIT_FEATURE, "waiting through detachment")?;
-    }
+    dispatcher::require(dispatcher, NATIVE_TRIGGERS, "native schedules")?;
     let (cron, at, zone) = match &add.at {
         Some(text) => {
             let at = clock::parse_time(text, add.zone.as_deref())?;
@@ -328,60 +256,21 @@ async fn add_request(
         MissedArg::Latest => Missed::Latest,
         MissedArg::Skip => Missed::Skip,
     };
-    if add.host.is_none() {
-        if add.thread.is_some() || native {
-            dispatcher::require(dispatcher, NATIVE_TRIGGERS, "native schedules")?;
-        }
-        if !add.approve.kinds()?.is_empty() {
-            bail!("Native Threads keep their own approval policy");
-        }
-        return Ok(AddScheduleRequest {
-            name: add.name,
-            cron,
-            at,
-            zone,
-            host: None,
-            bot: add.bot,
-            agent_id: None,
-            cwd: None,
-            prompt: vec![prompt.into()],
-            policy: None,
-            mode: None,
-            thread: add.thread.map(Into::into),
-            missed,
-            overlap: Overlap::Skip,
-        });
-    }
-    let (Some(host), Some(agent)) = (add.host, add.agent) else {
-        bail!("a schedule names a Bot with --bot, or a Host and agent with --host and --agent");
-    };
-    let cwd = match (add.cwd, &add.project) {
-        (Some(cwd), _) => cwd,
-        (None, Some(project)) => projects::directory(project, On::Host(&host)).await?,
-        (None, None) => std::env::current_dir().context("reading this directory")?,
-    };
     Ok(AddScheduleRequest {
         name: add.name,
         cron,
         at,
         zone,
-        host: Some(host),
-        bot: None,
-        agent_id: Some(agent),
-        cwd: Some(cwd),
+        host: None,
+        bot: add.bot,
+        agent_id: None,
+        cwd: None,
         prompt: vec![prompt.into()],
-        policy: Some(PermissionPolicy {
-            approve: add.approve.kinds()?,
-            otherwise: add.otherwise.unwrap_or(Unapproved::Reject),
-        }),
-        mode: add.mode,
+        policy: None,
+        mode: None,
         thread: add.thread.map(Into::into),
         missed,
-        overlap: if add.allow_overlap {
-            Overlap::Allow
-        } else {
-            Overlap::Skip
-        },
+        overlap: Overlap::Skip,
     })
 }
 
@@ -556,7 +445,7 @@ mod tests {
                     agent_id: "claude".to_owned(),
                     cwd: "/srv/odin".into(),
                     prompt: Vec::new(),
-                    policy: PermissionPolicy::headless(Vec::new()),
+                    policy: weave_host_protocol::policy::PermissionPolicy::headless(Vec::new()),
                     mode: None,
                     thread: None,
                 },

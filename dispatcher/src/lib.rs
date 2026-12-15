@@ -1,25 +1,4 @@
-//! The Dispatcher (`weave dispatcher`, ADR 0027): the person's program, apart from their Hosts,
-//! that keeps triggers and Bots and starts their work on the Hosts. Hosts join it and keep a
-//! connection open to it (ADR 0030), over which it is a client of each Host with the `service`
-//! role, never a peer and never a Host itself; it runs no agents. Hosts work on without it.
-//!
-//! - [`store`]: its state in SQLite: the Hosts that joined it and the work written down for
-//!   them ([`Delivery`]).
-//! - [`joins`]: Hosts joining with a code, and proving their keys on each connection after.
-//! - [`link`]: each Host's connection, once it has proved itself, over which the Dispatcher
-//!   watches its threads and sends it the work written down for it.
-//! - [`scheduler`]: schedules (WVE-145), whose occurrences start headless turns at their times.
-//! - [`calls`] and [`follows`]: the calls Hosts' agents make to the person's other Hosts
-//!   (ADR 0029), which the Dispatcher sends there, and the turns they began, which it follows
-//!   and reports on to the calling thread.
-//! - [`projects`]: the person's Projects (ADR 0031, WVE-189), each with at most one location on
-//!   each Host.
-//! - [`bots`]: the person's Bots (ADR 0028, WVE-118), whose work goes on in ordinary threads on
-//!   one Host each, and their new threads; and [`tools`], the service tools the Dispatcher
-//!   declares on each Host (WVE-171), with which a Bot's thread asks to be woken, manages its
-//!   own schedules and makes another Bot (WVE-178).
-//! - [`api`]: what the `weave` CLI asks over its socket ([`socket`]), and over its WebSocket
-//!   from the person's other devices once one pairs ([`devices`], WVE-176), which
+//! Dispatcher for devices, machines, native Threads and triggers.
 //!   `weave-remote` serves as it does the Host's.
 //! - [`client`]: the CLI's end of that.
 //!
@@ -30,8 +9,6 @@
 
 mod api;
 mod authority;
-mod bots;
-mod calls;
 mod carry;
 pub mod client;
 pub mod credentials;
@@ -39,8 +16,6 @@ mod devices;
 mod dotfiles;
 mod durable;
 mod edge;
-mod failures;
-mod follows;
 mod github;
 mod inbox;
 pub mod ingress;
@@ -52,10 +27,8 @@ mod projects;
 mod push;
 mod renewer;
 mod scheduler;
-pub mod signins;
 pub mod socket;
 mod store;
-mod tools;
 mod triggers;
 
 use std::collections::HashMap;
@@ -71,11 +44,8 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use weave_host_client::HostHandle;
 use weave_host_client::remote::DeviceKey;
-use weave_host_protocol::dispatcher::AddBotRequest;
-use weave_host_protocol::dispatcher::AddBotResponse;
 use weave_host_protocol::dispatcher::AddProjectRequest;
 use weave_host_protocol::dispatcher::AddScheduleRequest;
-use weave_host_protocol::dispatcher::Bot;
 use weave_host_protocol::dispatcher::Credential;
 use weave_host_protocol::dispatcher::CredentialKind;
 use weave_host_protocol::dispatcher::CredentialsStatus;
@@ -89,31 +59,23 @@ use weave_host_protocol::dispatcher::Project;
 use weave_host_protocol::dispatcher::Reachability;
 use weave_host_protocol::dispatcher::Schedule;
 use weave_host_protocol::dispatcher::ScheduledRun;
-use weave_host_protocol::dispatcher::SendToBotRequest;
-use weave_host_protocol::dispatcher::SentToBot;
 use weave_host_protocol::dispatcher::SetDotfilesRequest;
-use weave_host_protocol::dispatcher::UpdateBotRequest;
 use weave_host_protocol::dispatcher::UpdateProjectRequest;
 use weave_host_protocol::dotfiles::DotfilesMode;
 use weave_host_protocol::hello::ClientInfo;
-use weave_host_protocol::threads::ThreadId;
-use weave_host_protocol::threads::ThreadListing;
 use weave_host_protocol::websocket::CLOSE_REVOKED;
 use weave_remote::access::Remote;
 use weave_remote::access::RemoteSettings;
 
 use crate::link::Link;
-use crate::link::Seen;
 pub use crate::paths::DispatcherPaths;
 pub use crate::scheduler::Clock;
 use crate::scheduler::Plan;
 pub use crate::scheduler::SystemClock;
-pub use crate::store::BotPrompt;
 pub use crate::store::Delivery;
 pub use crate::store::DeliveryState;
 use crate::store::Fired;
 use crate::store::Store;
-use crate::store::StoredBot;
 use crate::store::StoredHost;
 use crate::store::StoredSchedule;
 pub use crate::store::Work;
@@ -146,9 +108,6 @@ pub struct DispatcherConfig {
     pub credential_cost: credentials::KdfCost,
     /// Only the systemd service takes restart state from its manager.
     pub restart_store: Option<credentials::RestartStore>,
-    /// How the Dispatcher renews sign-ins by running the vendors' programs (ADR 0036); tests
-    /// swap in a fake.
-    pub renewer: Arc<dyn signins::Renewer>,
     /// Cloud machine provider and Tailscale auth key minter (ADR 0036, WVE-238); tests swap in
     /// a fake.
     pub machines: Arc<dyn machines::MachineBackend>,
@@ -158,10 +117,6 @@ pub struct DispatcherConfig {
 
 impl DispatcherConfig {
     pub fn new(paths: DispatcherPaths) -> Self {
-        let renewer = Arc::new(signins::VendorRenewer::new(
-            paths.dir.join("renew"),
-            Arc::new(|| std::env::vars().collect()),
-        ));
         Self {
             paths,
             name: format!("Dispatcher on {}", computer_name()),
@@ -171,24 +126,9 @@ impl DispatcherConfig {
             remote: None,
             credential_cost: credentials::KdfCost::default(),
             restart_store: None,
-            renewer,
             machines: Arc::new(machines::LiveBackend),
             machine_poll: machines::DEFAULT_POLL,
         }
-    }
-
-    /// Use `environment`, as it is each time, when running vendor programs to renew sign-ins:
-    /// the login shell's, which the Dispatcher started as a service keeps trying to capture
-    /// when it couldn't at startup (WVE-244).
-    pub fn with_environment(
-        mut self,
-        environment: impl Fn() -> std::collections::BTreeMap<String, String> + Send + Sync + 'static,
-    ) -> Self {
-        self.renewer = Arc::new(signins::VendorRenewer::new(
-            self.paths.dir.join("renew"),
-            Arc::new(environment),
-        ));
-        self
     }
 }
 
@@ -224,18 +164,12 @@ pub(crate) struct Shared {
     /// Rung when a schedule is added, changed or removed.
     schedules_changed: Notify,
     native_changed: Notify,
-    /// The API's connections watching the Bots (`bots/watch`).
-    pub(crate) bot_watchers: bots::Watchers,
     pub(crate) inbox_watchers: inbox::Watchers,
     pub(crate) webhook_slots: tokio::sync::Semaphore,
     /// The key to the person's credentials, while it is unlocked (ADR 0036).
     pub(crate) credentials: credentials::Credentials,
     /// Rung when credentials are unlocked, locked, set, renewed or removed.
     pub(crate) credentials_changed: Notify,
-    /// Serializes sign-in renewals so two never race on a vendor's rotating refresh token.
-    pub(crate) renewing: tokio::sync::Mutex<()>,
-    /// Per-credential renewal retry backoff.
-    pub(crate) renew_backoffs: renewer::Backoffs,
     /// Dotfiles git mirror and per-Host sync serialization (ADR 0037).
     pub(crate) dotfiles: dotfiles::Dotfiles,
     /// In-flight `projects/clone` operations routed to Hosts (WVE-217).
@@ -250,7 +184,6 @@ pub(crate) struct Shared {
     github_task: Mutex<Option<JoinHandle<()>>>,
     edge_task: Mutex<Option<JoinHandle<()>>>,
     durable: Vec<durable::Grant>,
-    durable_changed: Notify,
     durable_task: Mutex<Option<JoinHandle<()>>>,
     edge: edge::Collector,
 }
@@ -270,7 +203,6 @@ impl Dispatcher {
         let credentials = credentials::Credentials::open(&store, config.restart_store.take());
         let shared = Arc::new(Shared {
             durable: durable::configured(&config.paths.dir),
-            durable_changed: Notify::new(),
             config,
             store,
             key,
@@ -286,13 +218,10 @@ impl Dispatcher {
             links: Mutex::new(HashMap::new()),
             schedules_changed: Notify::new(),
             native_changed: Notify::new(),
-            bot_watchers: bots::Watchers::default(),
             inbox_watchers: inbox::Watchers::default(),
             webhook_slots: tokio::sync::Semaphore::new(16),
             credentials,
             credentials_changed: Notify::new(),
-            renewing: tokio::sync::Mutex::new(()),
-            renew_backoffs: renewer::Backoffs::default(),
             dotfiles: dotfiles::Dotfiles::default(),
             project_clones: projects::ProjectClones::default(),
             dotfiles_changed: Notify::new(),
@@ -425,11 +354,6 @@ impl Dispatcher {
         self.shared.remove_credential(name)
     }
 
-    /// Renew a sign-in now by running its vendor's program, save it, and sync connected Hosts.
-    pub async fn renew_credential(&self, name: &str) -> Result<Credential, Error> {
-        self.shared.renew_credential(name).await
-    }
-
     /// Current dotfiles configuration and per-Host sync status (ADR 0037).
     pub fn dotfiles_status(&self) -> Result<DotfilesStatus, Error> {
         self.shared.dotfiles_status()
@@ -527,22 +451,6 @@ impl Dispatcher {
         self.shared.destroy_machine(machine).await
     }
 
-    /// Write `work` down for `host_id` and send it as soon as the Host is connected.
-    pub fn deliver(&self, host_id: &str, work: Work) -> Result<Delivery, Error> {
-        if matches!(work, Work::Native { .. }) {
-            return Err(invalid("Native work must come from a trigger"));
-        }
-        let delivery = self
-            .shared
-            .store
-            .add_delivery(host_id, work)
-            .map_err(internal)?;
-        if let Some(link) = lock(&self.shared.links).get(host_id) {
-            link.wake();
-        }
-        Ok(delivery)
-    }
-
     /// The delivery `id`, as it stands.
     pub fn delivery(&self, id: &str) -> Result<Option<Delivery>, Error> {
         self.shared.store.delivery(id).map_err(internal)
@@ -550,10 +458,6 @@ impl Dispatcher {
 
     pub fn schedules(&self) -> Result<Vec<Schedule>, Error> {
         self.shared.schedules(None)
-    }
-
-    pub fn add_schedule(&self, request: AddScheduleRequest) -> Result<Schedule, Error> {
-        self.shared.add_schedule(request)
     }
 
     /// Forget the schedule `by` names, by id or name, and its occurrences.
@@ -600,58 +504,6 @@ impl Dispatcher {
     pub fn remove_project(&self, by: &str) -> Result<(), Error> {
         self.shared.remove_project(by)
     }
-
-    /// The person's Bots, by name.
-    pub fn bots(&self) -> Result<Vec<Bot>, Error> {
-        self.shared.bots()
-    }
-
-    /// The Bot `by` names, by id or name, ignoring case.
-    pub fn bot(&self, by: &str) -> Result<Bot, Error> {
-        self.shared.bot(by)
-    }
-
-    /// Add a Bot, once its Host has made its home.
-    pub async fn add_bot(&self, request: AddBotRequest) -> Result<AddBotResponse, Error> {
-        self.shared.add_bot(request, None).await
-    }
-
-    /// Add a Bot as `bots/add` does, made by the Bot `creator` names, by id or name, as a Bot's
-    /// own tools add one (WVE-178).
-    pub async fn add_bot_made_by(
-        &self,
-        request: AddBotRequest,
-        creator: &str,
-    ) -> Result<AddBotResponse, Error> {
-        self.shared.add_bot(request, Some(creator)).await
-    }
-
-    pub fn update_bot(&self, request: UpdateBotRequest) -> Result<Bot, Error> {
-        self.shared.update_bot(request)
-    }
-
-    /// Forget the Bot `by` names, its schedules and the prompts waiting for it.
-    pub fn remove_bot(&self, by: &str) -> Result<(), Error> {
-        self.shared.remove_bot(by)
-    }
-
-    /// Write a prompt down for a Bot, and send it as soon as its Host can take it.
-    pub fn send_to_bot(&self, request: SendToBotRequest) -> Result<SentToBot, Error> {
-        self.shared.send_to_bot(request)
-    }
-
-    /// Begin the Bot `by` names' new thread.
-    pub fn new_bot_thread(&self, by: &str) -> Result<Bot, Error> {
-        self.shared.new_bot_thread(by)
-    }
-
-    /// The threads on `host_id` as the Dispatcher last saw them, while it is connected there.
-    pub fn threads(&self, host_id: &str) -> Vec<ThreadListing> {
-        lock(&self.shared.links)
-            .get(host_id)
-            .map(Link::threads)
-            .unwrap_or_default()
-    }
 }
 
 impl Shared {
@@ -679,7 +531,6 @@ impl Shared {
         .await
         .map_err(|error| internal(format!("unlocking the credentials: {error}")))?
         .inspect(|_| {
-            self.renew_backoffs.clear_all();
             self.sync_credentials();
             self.push.wake.notify_one();
             self.credentials_changed.notify_one();
@@ -707,7 +558,6 @@ impl Shared {
         let kept = self
             .credentials
             .set(&self.store, name, kind, agent, value)?;
-        self.renew_backoffs.clear(&kept.name);
         self.sync_credentials();
         self.credentials_changed.notify_one();
         Ok(kept)
@@ -716,18 +566,9 @@ impl Shared {
     /// Forget a credential, and have the Hosts drop it.
     pub(crate) fn remove_credential(self: &Arc<Self>, name: &str) -> Result<(), Error> {
         credentials::Credentials::remove(&self.store, name)?;
-        self.renew_backoffs.clear(name);
         self.sync_credentials();
         self.credentials_changed.notify_one();
         Ok(())
-    }
-
-    /// Renew a sign-in now by running its vendor's program, save it, and sync connected Hosts.
-    pub(crate) async fn renew_credential(
-        self: &Arc<Self>,
-        name: &str,
-    ) -> Result<Credential, Error> {
-        renewer::renew_one(self, name).await
     }
 
     /// Give every connected Host the credentials it is to hold, in place of those it held
@@ -787,24 +628,6 @@ impl Shared {
         lock(&self.links).get(host_id).is_some_and(Link::connected)
     }
 
-    /// How the link to `host_id` stands.
-    pub(crate) fn seen(&self, host_id: &str) -> Seen {
-        lock(&self.links)
-            .get(host_id)
-            .map(Link::seen)
-            .unwrap_or_default()
-    }
-
-    /// The thread `thread_id` on `host_id` as the Dispatcher last saw it.
-    pub(crate) fn thread(&self, host_id: &str, thread_id: &ThreadId) -> Option<ThreadListing> {
-        lock(&self.links).get(host_id)?.listing(thread_id)
-    }
-
-    /// The Hosts the Dispatcher is paired with, as `hosts/list` gives them.
-    pub(crate) fn listed_hosts(&self) -> Result<Vec<DispatcherHost>, Error> {
-        self.hosts()
-    }
-
     /// The Host `by` names, by id or else by name.
     fn resolve_host(&self, by: &str) -> Result<StoredHost, Error> {
         let stored = self.store.hosts().map_err(internal)?;
@@ -829,35 +652,29 @@ impl Shared {
 
     /// The schedules, or only those that prompt the Bot `bot` names, by id or name.
     fn schedules(&self, bot: Option<&str>) -> Result<Vec<Schedule>, Error> {
-        let bot_id = match bot {
-            Some(by) => Some(self.find_bot(by)?.id),
-            None => None,
-        };
+        if bot.is_some() {
+            return Err(invalid("Use the native Bot directory"));
+        }
         let schedules = self.store.schedules().map_err(internal)?;
         let hosts = self.store.hosts().map_err(internal)?;
-        let bots = self.store.bots().map_err(internal)?;
         let now = self.config.clock.now();
         schedules
             .into_iter()
-            .filter(|schedule| bot_id.is_none() || schedule.bot_id == bot_id)
-            .map(|schedule| self.listing(schedule, &hosts, &bots, now))
+            .filter(|s| matches!(s.run, ScheduledRun::Native { .. }))
+            .map(|schedule| self.listing(schedule, &hosts, now))
             .collect()
     }
 
     fn schedule(&self, id: &str) -> Result<Schedule, Error> {
         let schedule = self.resolve_schedule(id)?;
         let hosts = self.store.hosts().map_err(internal)?;
-        let bots = self.store.bots().map_err(internal)?;
-        self.listing(schedule, &hosts, &bots, self.config.clock.now())
+        self.listing(schedule, &hosts, self.config.clock.now())
     }
 
-    /// `schedule` as the API gives it: a Bot's with the Bot's agent, home, policy, mode and
-    /// thread as they are now.
     fn listing(
         &self,
-        mut schedule: StoredSchedule,
+        schedule: StoredSchedule,
         hosts: &[StoredHost],
-        bots: &[StoredBot],
         now: u64,
     ) -> Result<Schedule, Error> {
         let next_at = match &schedule.paused {
@@ -866,23 +683,6 @@ impl Shared {
                 .ok()
                 .and_then(|plan| plan.next_after(now).map(|at| (at, plan.describe(at)))),
         };
-        let bot = schedule
-            .bot_id
-            .as_ref()
-            .and_then(|bot_id| bots.iter().find(|bot| bot.id == *bot_id));
-        if let Some(bot) = bot
-            && let ScheduledRun::Host(run) = &schedule.run
-        {
-            schedule.host_id.clone_from(&bot.host_id);
-            schedule.run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
-                agent_id: bot.agent_id.clone(),
-                cwd: bot.home.clone(),
-                prompt: run.prompt.clone(),
-                policy: bot.policy.clone(),
-                mode: bot.mode.clone(),
-                thread: bot.thread.clone().map(ThreadId::new),
-            });
-        }
         let last = self
             .store
             .occurrences(Some(&schedule.id), 1)
@@ -897,7 +697,7 @@ impl Shared {
                 .unwrap_or_default(),
             bot_name: match &schedule.run {
                 ScheduledRun::Native { bot, .. } => bot.clone(),
-                ScheduledRun::Host(_) => bot.map(|bot| bot.name.clone()),
+                ScheduledRun::Host(_) => return Err(invalid("Host schedules have retired")),
             },
             wake_up: schedule.wake_call.is_some(),
             id: schedule.id,
@@ -918,16 +718,6 @@ impl Shared {
             last,
         })
     }
-
-    fn add_schedule(&self, request: AddScheduleRequest) -> Result<Schedule, Error> {
-        // The synchronous embedding API cannot check a remote authority.
-        if self.directory().is_some() || request.host.is_none() && request.thread.is_some() {
-            return Err(invalid("Use schedules/add for native submissions"));
-        }
-        let schedule = self.new_schedule(request)?;
-        self.save_schedule(schedule)
-    }
-
     fn save_schedule(&self, schedule: StoredSchedule) -> Result<Schedule, Error> {
         self.store.add_schedule(&schedule).map_err(invalid)?;
         tracing::info!(schedule = %schedule.name, "added a schedule");
@@ -984,39 +774,6 @@ impl Shared {
             }
         };
         let (host_id, run, bot_id) = match &request.bot {
-            Some(by) => {
-                if request.host.is_some()
-                    || request.agent_id.is_some()
-                    || request.cwd.is_some()
-                    || request.policy.is_some()
-                    || request.mode.is_some()
-                    || request.thread.is_some()
-                {
-                    return Err(invalid(
-                        "a Bot's schedule names the Bot in place of host, agentId, cwd, policy, \
-                         mode and thread",
-                    ));
-                }
-                if request.overlap == Overlap::Allow {
-                    return Err(invalid(
-                        "a Bot's schedule prompts its thread, so its occurrences can't overlap",
-                    ));
-                }
-                let bot = self
-                    .store
-                    .find_bot(by)
-                    .map_err(internal)?
-                    .ok_or_else(|| invalid(format!("there's no Bot {by}")))?;
-                let run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
-                    agent_id: bot.agent_id,
-                    cwd: bot.home,
-                    prompt: request.prompt,
-                    policy: bot.policy,
-                    mode: bot.mode,
-                    thread: None,
-                });
-                (bot.host_id, run, Some(bot.id))
-            }
             None if request.host.is_none() && request.thread.is_some() => {
                 if request.agent_id.is_some()
                     || request.cwd.is_some()
@@ -1054,32 +811,7 @@ impl Shared {
                     None,
                 )
             }
-            None => {
-                let (Some(host), Some(agent_id), Some(cwd), Some(policy)) =
-                    (request.host, request.agent_id, request.cwd, request.policy)
-                else {
-                    return Err(invalid(
-                        "a schedule names a Bot, or a Host with agentId, cwd and policy",
-                    ));
-                };
-                if request.thread.is_some()
-                    && policy.otherwise == weave_host_protocol::policy::Unapproved::Wait
-                {
-                    return Err(invalid(
-                        "choose waiting on a schedule that starts a new thread",
-                    ));
-                }
-                let host = self.resolve_host(&host)?;
-                let run = ScheduledRun::Host(weave_host_protocol::dispatcher::HostRun {
-                    agent_id,
-                    cwd,
-                    prompt: request.prompt,
-                    policy,
-                    mode: request.mode,
-                    thread: request.thread,
-                });
-                (host.host_id, run, None)
-            }
+            _ => return Err(invalid("Choose a native Thread or Bot")),
         };
         Ok(StoredSchedule {
             id: StoredSchedule::new_id(),
@@ -1231,7 +963,6 @@ impl Shared {
             link.stopped().await;
         }
         tracing::info!(host = %found.host_id, name = %found.name, "forgot a Host");
-        self.bots_changed();
         api::stop_if_unused(self).await;
         Ok(())
     }

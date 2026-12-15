@@ -14,7 +14,6 @@ use super::Store;
 use super::failed;
 use super::from_sql;
 use super::json;
-use super::random_id;
 use super::to_sql;
 
 /// Only use the joined Host's location and the Dispatcher's own Bot records.
@@ -89,7 +88,8 @@ fn read(row: &Row<'_>) -> rusqlite::Result<InboxNotice> {
     })
 }
 
-pub(crate) struct Origin<'a> {
+#[cfg(test)]
+struct Origin<'a> {
     pub host: &'a str,
     pub thread: &'a str,
     pub directory: &'a Path,
@@ -207,7 +207,8 @@ impl Store {
 
     /// The idempotency key belongs to this Host and thread. A retry consumes
     /// no budget, even after dismissal, a lost response or a restart.
-    pub(crate) fn thread_notice(
+    #[cfg(test)]
+    fn thread_notice(
         &self,
         origin: Origin<'_>,
         kind: NotificationKind,
@@ -249,7 +250,7 @@ impl Store {
                 return Err("Review limit reached. Wait before requesting another review.".into());
             }
         }
-        let id = format!("i-{}", random_id());
+        let id = format!("i-{}", super::random_id());
         let name = match kind {
             NotificationKind::Review => "review",
             NotificationKind::Failure => "failure",
@@ -331,68 +332,7 @@ impl Store {
     }
 }
 
-impl Store {
-    pub(crate) fn wants_failures(&self, origin: &Origin<'_>) -> Result<bool, String> {
-        let db = self.lock();
-        if !db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM notification_preferences WHERE kind='failure' AND mode IN ('alerts','inbox'))",
-            [],
-            |r| r.get::<_,bool>(0),
-        ).map_err(failed)? {
-            return Ok(false);
-        }
-        let (bot, project) = scopes(&db, origin.host, origin.thread, Some(origin.directory))?;
-        db.query_row(
-            "SELECT coalesce((SELECT mode FROM notification_preferences
-             WHERE kind='failure' AND mode IS NOT NULL AND scope IN (?1,?2,'global')
-             ORDER BY CASE scope WHEN ?1 THEN 1 WHEN ?2 THEN 2 ELSE 3 END LIMIT 1),'off') != 'off'",
-            params![bot, project],
-            |r| r.get(0),
-        )
-        .map_err(failed)
-    }
-    pub(crate) fn watched_turn(&self, host: &str, thread: &str) -> Result<Option<String>, String> {
-        self.lock()
-            .query_row(
-                "SELECT turn_id FROM watched_turns WHERE host_id=?1 AND thread_id=?2",
-                params![host, thread],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(failed)
-    }
-
-    pub(crate) fn watched_turns(&self, host: &str) -> Result<Vec<(String, String)>, String> {
-        self.lock()
-            .prepare("SELECT thread_id,turn_id FROM watched_turns WHERE host_id=?1")
-            .map_err(failed)?
-            .query_map([host], |r| Ok((r.get(0)?, r.get(1)?)))
-            .map_err(failed)?
-            .collect::<Result<_, _>>()
-            .map_err(failed)
-    }
-
-    pub(crate) fn track_turn(
-        &self,
-        host: &str,
-        thread: &str,
-        turn: Option<&str>,
-    ) -> Result<(), String> {
-        let db = self.lock();
-        match turn {
-            Some(id) => db.execute(
-                "INSERT OR REPLACE INTO watched_turns VALUES(?1,?2,?3)",
-                params![host, thread, id],
-            ),
-            None => db.execute(
-                "DELETE FROM watched_turns WHERE host_id=?1 AND thread_id=?2",
-                params![host, thread],
-            ),
-        }
-        .map(|_| ())
-        .map_err(failed)
-    }
-}
+impl Store {}
 
 #[cfg(test)]
 mod tests {

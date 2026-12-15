@@ -6,22 +6,19 @@ This repository holds the weave Host, its clients (the `weave` CLI, and the app 
 | --- | --- |
 | `protocol/` | The Host protocol (`weave-host-protocol`): wire types, roles, error codes and versions, with golden snapshots, the JSON Schema the app's TypeScript comes from (`tests/schema.rs`, feature `schema`), and the permission policy. No I/O. Specs in `docs/specs/`. |
 | `protocol/thread/` | The native Thread protocol (`weave-thread-protocol`, WVE-308, ADR 0047). TypeScript owns the v2 wire contract in `v2.ts` (WVE-311). Run `npm run generate --prefix durable` to update its Rust bindings and JSON Schema. The v1 reader and replay rules remain in Rust. No ACP dependency or I/O. See `docs/specs/wve-309-thread-v2.md` for the current contract and `docs/specs/wve-308-native-threads.md` for v1. |
-| `host/` | The weave Host (`weave-host`, run as `weave daemon`): client connections, open threads and their agents, journals, permission policies, headless runs, the Host MCP server and its bridge, its connections to the Dispatcher it joined, which carries remote clients' to it (it listens for none itself, WVE-197), the tools services declare and the calls it passes them, and making a repository of its own with its first files for a client (`repos/init`), as the Dispatcher makes a Bot's home (WVE-178). No UI. Read `host/AGENTS.md`. |
-| `agents/` | Which agents there are and how to launch them (`weave-agents`): config, presets, the ACP registry, the login shell's environment, `weave agents update`. Read `agents/AGENTS.md`. |
-| `durable/` | Strict TypeScript for the native Pi Durable Thread authority, local and Durable Object execution (ADR 0047, WVE-309). Pi entries form the journal. Pi owns the queue and stores Weave approvals. Run `npm run typecheck --prefix durable`. See `durable/native/README.md` for recovery and Dispatcher tests. The legacy ACP adapter (ADR 0045, WVE-291) still uses the Host's journal and queue until WVE-310. |
-| `acp-core/` | ACP (`weave-acp-core`): agent launch, the ACP connection, client-side handlers, protocol trace. No UI. Read `acp-core/AGENTS.md`. |
+| `host/` | The weave Host (`weave daemon`) serves machine resources, including Sessions, files, terminals and screens, over local and Dispatcher-carried connections. Read `host/AGENTS.md`. |
+| `durable/` | Strict TypeScript for the native Pi Durable Thread authority, local and Durable Object execution (ADR 0047, WVE-309). Pi owns the journal, queue and approvals. Run `npm run typecheck --prefix durable`. See `durable/native/README.md`. |
 | `coppermind/` | The portable Coppermind document library (`weave-coppermind`, ADR 0046). Reads and writes self-contained capture files. Keep UI, storage and networking in the callers. |
-| `dispatcher/` | The Dispatcher (`weave-dispatcher`, run as `weave dispatcher`, ADR 0027): a client of the person's Hosts, as a service, that keeps triggers and Bots (WVE-118), each Bot on one Host, whose home that Host makes, and starts their work there, and keeps the person's Projects (WVE-189). It declares a Bot's tools on every Host, for its wake-ups and schedules and for making other Bots (WVE-178). Hosts join it and keep a connection open to it (ADR 0030); it never dials them, and carries the person's devices' connections to them (WVE-195). Its state is SQLite. Runs no agents. Read `dispatcher/AGENTS.md`. |
+| `dispatcher/` | The Dispatcher (`weave dispatcher`, ADR 0027) keeps Projects and triggers, routes native Threads and their Bot names, and carries device connections to joined Hosts. Runs no agents. Read `dispatcher/AGENTS.md`. |
 | `edge/` | The optional public webhook Worker (WVE-117). One SQLite-backed Durable Object per Dispatcher. See `edge/README.md` for local tests, deployment and recovery. |
 | `remote/` | The server's end of remote access (`weave-remote`), which the Host and the Dispatcher share: the WebSocket, which the Dispatcher listens on and a Host serves over the connections it opens to it; the Dispatcher's turning it on with pairing and its Tailscale Serve entry, whose `Serve` a Host uses only to remove the one it made before WVE-197; pairing offers and signature checks; and the first requests on a Host's connection to the Dispatcher it joined. Each program keeps its own devices, and only the Dispatcher pairs any. |
-| `host-client/` | A Rust client of the Host (`weave-host-client`): hello, typed requests, the Host's messages in order, opening threads; a WebSocket to the Dispatcher and device credentials, a Host's Secure Enclave key among them; and connections the Dispatcher carries to the person's Hosts (`carry`), the only way a client off a Host's computer reaches it; and the computer's own pairing with the Dispatcher (`paired`), which the CLI and the Mac's app share. |
+| `host-client/` | A Rust client of the Host (`weave-host-client`): hello, typed requests, the Host's messages in order; a WebSocket to the Dispatcher and device credentials, a Host's Secure Enclave key among them; and connections the Dispatcher carries to the person's Hosts (`carry`), the only way a client off a Host's computer reaches it; and the computer's own pairing with the Dispatcher (`paired`), which the CLI and the Mac's app share. |
 | `cli/` | The `weave` binary and its subcommands (`weave-cli`), Host autostart and its launchd and systemd services included. Read `cli/AGENTS.md`. |
 | `protocol/api/` | TypeScript-owned Weave operations (WVE-310). Generate the Rust CLI bindings and discovery catalog with `npm run generate --prefix durable`. |
-| `fake-agent/` | A scripted ACP agent (`weave-fake-agent`) for tests and live runs. Read `fake-agent/AGENTS.md`. |
 | `screen/` | The optional `weave-screen` helper on macOS 14 and later. The Host runs one process to share chosen windows or its dedicated Virtual Desktop. Read `screen/AGENTS.md` before working in it. |
 | `fake-screen/` | A scripted screen helper for isolated Host and Dispatcher tests. It needs no display access. |
 | `holder/` | The holder (`weave-holder`, ADR 0022): keeps one terminal's PTY, shell and screen alive for the Host, with libghostty-vt, which it builds with Zig at the commit `ghostty.toml` pins. Read `holder/AGENTS.md`. |
-| `app/` | The weave app: a React client of the weave Host for the Mac, iPad and iPhone, in one Tauri shell (ADR 0032, ADR 0033, ADR 0039; WVE-91, WVE-204, WVE-221): `app/src-tauri`, a crate outside the Cargo workspace whose core links `weave-host-client`. It lists the person's Sessions under their Projects, which it adds and changes too (WVE-220), and shows each as tabs of Blocks, laid out from the document its Host keeps (ADR 0031, WVE-203), and their Bots above them, each opening as the Session at its home with its thread locked to the top left (WVE-178). It draws terminals in the page, with libghostty-vt built to WebAssembly at the holder's pin (WVE-205). Read `app/AGENTS.md` before working in it. |
+| `app/` | The weave app: a React client of the weave Host for the Mac, iPad and iPhone, in one Tauri shell (ADR 0032, ADR 0033, ADR 0039; WVE-91, WVE-204, WVE-221): `app/src-tauri`, a crate outside the Cargo workspace whose core links `weave-host-client`. It lists the person's Sessions under their Projects, which it adds and changes too (WVE-220), and shows each as tabs of Blocks, laid out from the document its Host keeps (ADR 0031, WVE-203), and opens Bots as named native Threads (WVE-310). It draws terminals in the page, with libghostty-vt built to WebAssembly at the holder's pin (WVE-205). Read `app/AGENTS.md` before working in it. |
 | `trackpad/` | Independent native iPhone/iPad trackpad and Mac companion; WVE-81. Read `trackpad/AGENTS.md` before working in it. |
 | `scripts/` | `update-hosts`: rebuild weave in release, install a copy in `~/.local/bin` and restart the Host, here and on the person's other computers over SSH. `sweep-build`: keep only the latest debug build. |
 | `docs/adr/` | Decisions, from ADR 0008 on. |
@@ -47,42 +44,20 @@ How work goes here:
 The Rust crates form one Cargo workspace at the repository root (`Cargo.toml`), apart from the
 app's Tauri shell (`app/src-tauri`), which keeps its own lockfile and builds with `bun run mac:*`
 and `bun run ios:*` in `app/` (see `app/AGENTS.md`). The workspace builds
-`weave`, a standalone terminal client for ACP agents (Claude, Codex, Gemini or any ACP command),
-and the weave Host it connects to. Work is tracked in WVE issues: read the live issue before
+`weave`, the Rust CLI that also runs the Host and Dispatcher. Read the live issue before
 implementation. Each crate's own guide is the `AGENTS.md` in its directory.
 
 ### Boundaries
 
-ADR 0047 selects Pi Durable as the sole target runtime. The ACP rules below
-cover existing code until WVE-309 connects the native runtime and WVE-310
-migrates consumers and retires ACP. Keep the native Thread contract independent
-of the legacy Host payloads.
-
-- weave speaks ACP v1 stable, as schema 1.17 has it, and implements it completely but for
-  client system prompts (WVE-226). Session compaction and notices, stable since schema 1.11,
-  are advertised by default and withheld per agent (`compaction = false`, `notices = false`);
-  a notice goes to the clients attached then and isn't journaled (`thread/notice`, WVE-230).
-  Two unstable RFDs are in scope too: subagent sessions (draft; `unstable_subagents`,
-  advertised by default, `subagents = false`), and MCP-over-ACP (draft;
-  `unstable_mcp_over_acp`), which carries the Host MCP server to agents that advertise
-  `mcpCapabilities.acp`. The v2 draft and other unstable RFDs stay out of scope unless the
-  issue changes.
-- weave launches agents locally.
-- Agents run in the weave Host (WVE-83, WVE-85; `weave daemon`), a per-user process the CLI
-  starts on first use or launchd or systemd keeps running, so headless work can continue after a client exits. ACP runs only between the Host and its agents, one process
-  per open thread. Clients speak the Host protocol (`docs/adr/0008-weave-daemon-is-the-host.md`,
-  spec `docs/specs/wve-85-host-protocol.md`, types in `protocol/`), which carries ACP's
-  content as its payload. `--no-daemon` (`[daemon] enabled = false`) runs the same Host
-  in-process, so there is one code path. `weave agents smoke`, `login` and `logout` talk to
-  agents directly. Triggers (schedules, webhooks) live in the Dispatcher (`dispatcher/`, ADR 0027),
-  a separate program that starts work on the Hosts as a client of them, as a service, over the
-  connection each Host that joined it keeps open (ADR 0030).
-  Domain terms are in `CONTEXT.md`.
+ADR 0047 selects Pi Durable as the sole Thread runtime. Keep the native Thread
+contract independent of the Host payloads. Triggers live in the Dispatcher.
+A Bot names a native Thread. Never route agent work to a Host on failure.
+Domain terms are in `CONTEXT.md`.
 
 ### Stack
 
 Use Rust 2024, Tokio and insta snapshots. The interactive client is the app.
-The ACP layer is the official `agent-client-protocol`
+Host and Dispatcher JSON-RPC and shared wire types use the official `agent-client-protocol`
 crate, pinned exactly: a minor release may move the schema it pins and change what is
 behind an `unstable_*` feature. The app's shell pins the same version
 (`app/src-tauri/Cargo.toml`); move both together, following the SDK's `md/migration-v*.md`.
@@ -91,17 +66,11 @@ behind an `unstable_*` feature. The app's shell pins the same version
 
 The SDK runs one dispatch loop per connection, and `on_receive_*` handlers run
 inside it. Never await a peer response (`block_task`) inside a handler, because
-that deadlocks. Forward work to the event channel or `cx.spawn` it. Requests
-whose completion must stay ordered with session updates use
-`on_receiving_result`, as `AgentConnection::prompt` does.
+that deadlocks. Forward work to the event channel or `cx.spawn` it.
 
 A `Responder` dropped unanswered answers for itself, with an internal error, or
-request-cancelled if the peer withdrew the request. Answer on every path instead: what waits
-on the person (`acp-core/src/requests.rs`) answers `cancelled` when dropped.
-
-ACP connections start from `Client.v1()` and `Agent.v1()`, with handles from
-`agent_client_protocol::v1` and messages from `v1::schema`. The Host protocol's and the
-Dispatcher's own roles start from `Builder::new(role)`, with the crate root's handles.
+request-cancelled if the peer withdrew the request. Answer on every path.
+The Host protocol and Dispatcher roles start from `Builder::new(role)`.
 
 ### Commands
 
@@ -114,8 +83,8 @@ cargo test
 cargo clippy --all-targets   # Codex's lint set; must be clean
 cargo fmt
 ./target/debug/weave api list                     # discover operations
-./target/debug/weave agents smoke --agent claude   # one headless turn
-./target/debug/weave host-run --no-daemon hello -- ./target/debug/weave-fake-agent   # scripted agent
+npm test --prefix durable
+WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix durable
 ```
 
 `weave-holder`, which keeps the Host's terminals (ADR 0022), builds with the rest. Its first
@@ -181,23 +150,12 @@ The service itself needs systemd as PID 1 and a login over SSH: an Ubuntu or Deb
 
 ### Conformance
 
-- `acp-core/tests/conformance.rs` taps the wire between the client and the fake
-  agent and must see every method in the schema crate's `AGENT_METHOD_NAMES`,
-  `CLIENT_METHOD_NAMES` and `PROTOCOL_LEVEL_METHOD_NAMES`, all 14 `session/update` kinds
-  and all 5 content block types; a second test checks gated methods never reach an agent
-  that didn't advertise them. When the pinned schema adds a stable method, extend the fake
-  agent until this passes again.
+- Run the native Node and Worker suites for Thread changes.
 - Review CLI help snapshots under `cli/src/snapshots` when changing commands.
-- Live acceptance against real adapters is opt-in and uses their logins:
-  `WEAVE_LIVE_AGENTS=claude,codex cargo test -p weave-acp-core --test live_agents -- --ignored --nocapture`.
-- `--trace` writes the ACP SDK trace-viewer format; view it with
-  `agent-client-protocol-trace-viewer trace.jsons` from the SDK repository.
 
 ### Conventions
 
 - Clippy denies `unwrap`/`expect` outside tests. Use one `use` line per item.
-- Never branch on which agent is connected. Handle advertised ACP extensions in `acp-core` during the migration.
 - URL elicitations: show the full URL and its host, default to not opening, and open only
   on explicit consent. Never fetch the URL from the client.
-- Preserve credentials: agents authenticate with their own CLI logins, and this
-  project never reads or stores them.
+- Preserve credentials. Do not read or store vendor CLI logins.

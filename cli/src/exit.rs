@@ -12,9 +12,6 @@ use std::error::Error;
 use std::fmt;
 use std::process::ExitCode;
 
-use weave_acp_core::schema::StopReason;
-use weave_host_protocol::threads::TurnState;
-
 /// What `weave`'s exit status says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -40,26 +37,6 @@ pub enum Status {
 }
 
 impl Status {
-    /// How a turn that ended with `reason` went.
-    pub fn of_stop(reason: StopReason) -> Self {
-        match reason {
-            StopReason::EndTurn => Self::Success,
-            StopReason::Cancelled => Self::Cancelled,
-            _ => Self::Stopped,
-        }
-    }
-
-    /// How a turn that's over, in `state`, went.
-    pub fn of_state(state: TurnState) -> Self {
-        match state {
-            TurnState::Ended | TurnState::Queued | TurnState::Running => Self::Success,
-            TurnState::Waiting => Self::Waiting,
-            TurnState::Stopped => Self::Stopped,
-            TurnState::Cancelled => Self::Cancelled,
-            TurnState::Failed | TurnState::Interrupted => Self::TurnFailed,
-        }
-    }
-
     /// The status `error` exits with: the one it failed with, anywhere in its chain, else 1.
     pub fn of_error(error: &anyhow::Error) -> Self {
         error
@@ -91,6 +68,7 @@ pub fn unreachable(error: impl Into<anyhow::Error>) -> anyhow::Error {
 /// A Host request can lose its connection before the reply, even if another
 /// client already sees the turn running. Only the local transport knows
 /// that it closed. A remote rejection remains a normal request error.
+#[cfg(test)]
 pub fn host_request(error: agent_client_protocol::Error) -> anyhow::Error {
     if agent_client_protocol::is_incoming_transport_closed(&error)
         || agent_client_protocol::is_connection_terminated(&error)
@@ -181,25 +159,5 @@ mod tests {
         let failed = fail(Status::TurnFailed, error);
         assert_eq!(format!("{failed:#}"), "connecting: refused");
         assert_eq!(Status::of_error(&failed), Status::TurnFailed);
-    }
-
-    #[test]
-    fn a_turn_thats_over_exits_with_how_it_went() {
-        assert_eq!(Status::of_state(TurnState::Ended), Status::Success);
-        assert_eq!(Status::of_state(TurnState::Stopped), Status::Stopped);
-        assert_eq!(Status::of_state(TurnState::Cancelled), Status::Cancelled);
-        assert_eq!(Status::of_state(TurnState::Failed), Status::TurnFailed);
-    }
-
-    #[test]
-    fn a_turn_exits_with_how_it_stopped() {
-        assert_eq!(Status::of_stop(StopReason::EndTurn), Status::Success);
-        assert_eq!(Status::of_stop(StopReason::Cancelled), Status::Cancelled);
-        assert_eq!(Status::of_stop(StopReason::MaxTokens), Status::Stopped);
-        assert_eq!(Status::of_stop(StopReason::Refusal), Status::Stopped);
-        assert_eq!(
-            Status::of_stop(StopReason::MaxTurnRequests),
-            Status::Stopped
-        );
     }
 }

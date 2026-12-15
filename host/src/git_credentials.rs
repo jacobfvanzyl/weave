@@ -25,8 +25,8 @@ use tokio::net::UnixListener;
 use tokio::net::UnixStream;
 
 use crate::Shared;
-use crate::journal;
 use crate::socket;
+use crate::storage;
 
 /// The Host's git credential socket, set in agents' and terminals' environments.
 pub const SOCKET_VARIABLE: &str = "WEAVE_GIT_CREDENTIAL_SOCKET";
@@ -95,7 +95,7 @@ async fn handle(shared: Arc<Shared>, mut stream: UnixStream) -> io::Result<()> {
     let response = match serde_json::from_str::<LookupRequest>(line.trim()) {
         Ok(request) if request.protocol.eq_ignore_ascii_case("https") => shared
             .credentials
-            .git_for(&request.host, &request.path, journal::now_ms())
+            .git_for(&request.host, &request.path, storage::now_ms())
             .map(|(username, password)| LookupResponse {
                 username: Some(username),
                 password: Some(password),
@@ -373,7 +373,7 @@ mod tests {
                     username: "x-access-token".to_owned(),
                 },
                 value: "ghp_secret_personal".to_owned(),
-                expires_at: Some(journal::now_ms() + 60_000),
+                expires_at: Some(storage::now_ms() + 60_000),
             }])
             .expect("synced");
 

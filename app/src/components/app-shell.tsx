@@ -204,7 +204,8 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
       {/* No line at its edge beside a Session, whose Blocks have edges: the resize handle shows one
           under the pointer and while it drags. Beside nothing, the line is what sets the list apart. */}
       <Sidebar collapsible='offcanvas' className={cn(Boolean(bot || session) && 'group-data-[side=left]:border-r-0')}>
-        <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts} onNewSession={onNewSession}
+        <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts}
+          onNewSession={(target) => { setOpenMobile(false); onNewSession(target); }}
           onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
           onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={() => { setOpenMobile(false); onNewBot(); }}
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />

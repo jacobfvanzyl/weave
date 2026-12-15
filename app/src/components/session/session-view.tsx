@@ -1,3 +1,4 @@
+import { selectedNative } from '@/host/native-threads';
 // A Session on screen (ADR 0031, WVE-203): its tabs, and in the tab in front its Blocks, docked
 // or floating. The Mac and the iPad lay a tab out as the document has it; the iPhone shows one
 // Block at a time, a tab's Blocks by name to move between. What changes the layout goes to the
@@ -16,11 +17,9 @@ import { InboxContext } from '@/app/inbox-context';
 import { useAppWindowViews } from '@/app/app-window-views';
 import { BlockCommands } from '@/app/block-commands';
 import { useCommand } from '@/app/commands';
-import { lastUsedFirst, loadLastChoices, saveLastChoices } from '@/app/last-choices';
 import { softKeyboard } from '@/app/use-soft-keyboard';
 import { useWorkspace } from '@/app/workspace';
 import { BotHeading } from '@/components/bots/bot-heading';
-import { DurableThreads } from '@/components/session/durable-threads';
 import { WindowPicker } from '@/components/session/window-picker';
 import { type BlockContext, blockType } from '@/components/session/blocks';
 import { type NewBlockAnchor, NewBlockMenu } from '@/components/session/new-block-menu';
@@ -330,11 +329,9 @@ export function SessionView({ controller, session, members, leading, phone = fal
     focusRequest: request?.block === block.id ? request.number : undefined,
     onOpenThread,
     onRemove: () => remove(block),
-    onCloseRemote: (key, name, durable) => setConfirm({
-      title: durable ? 'Close Durable thread permanently?' : 'Close thread on ' + name + '?',
-      description: durable
-        ? 'This stops the thread for everyone. It cannot be reopened. To keep it running, close only the Block.'
-        : 'This ends its turn for everyone viewing the thread. To keep it running, close only the Block.',
+    onCloseRemote: (key, name) => setConfirm({
+      title: 'Close thread on ' + name + '?',
+      description: 'This ends its turn for everyone viewing the thread. To keep it running, close only the Block.',
       action: 'Close thread',
       run: () => {
         void Promise.resolve(actions.closeThread(key, { fromView: true })).then(() => remove(block)).catch((cause: unknown) => setError(describe(cause)));
@@ -406,7 +403,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
   const [nativeTarget, setNativeTarget] = useState<Target>();
-  const [durableTarget, setDurableTarget] = useState<Target>();
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
   // Only build this list while the menu is open. A remote view is never a Session member.
   const remote = useMemo(() => {
@@ -490,30 +486,18 @@ export function SessionView({ controller, session, members, leading, phone = fal
       setError(describe(cause));
     }
   };
-  const created = (thread: CreatedThread, target?: Target) => {
-    if (thread.sessionKey !== session.key) {
-      onCreated?.(thread);
-      return;
-    }
-    showThread(thread.key.slice(thread.key.indexOf('/') + 1), target);
-  };
-
-  /** A thread of `agentId` here, in the Session's directory, shown in a Block at `target`: New Block's one step. */
-  const startThreadWith = async (agentId: string, target: Target = here()) => {
-    setError(undefined);
-    try {
-      const thread = await actions.createThread({ hostId: session.hostId, cwd: session.directory, agentId });
-      saveLastChoices({ agentId });
-      if (thread) created(thread, target);
-    } catch (cause) {
-      setError(describe(cause));
-    }
-  };
-
   // What to show: a thread, as one a link named or one just started from the sidebar, or the
   // terminal the Session was started with.
   useEffect(() => {
     if (!reveal) return;
+    const native = selectedNative(reveal);
+    if (native) {
+      const block = layoutBlocks(layout).find((b) => nativeOf(b) === native) ?? nativeBlock(native);
+      update((current) => layoutBlocks(current).some((b) => nativeOf(b) === native) ? current : place(current, block, here()));
+      setPending({ block: block.id });
+      onRevealed?.();
+      return;
+    }
     const blockId = revealedBlock(reveal);
     if (blockId) {
       const saved = findBlock(layout, blockId);
@@ -708,12 +692,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const found = focused ? findBlock(layout, focused.id) : undefined;
   const docked = Boolean(found?.path);
   const pinned = Boolean(focused && isLocked(focused));
-  // With the agent this device used last, without asking: New Block asks which (WVE-229).
-  useCommand('thread.new', () => {
-    if (model.native) { setNativeTarget(here()); return; }
-    const agent = lastUsedFirst(model.agents[session.hostId] ?? [], loadLastChoices().agentId)[0];
-    if (agent) void startThreadWith(agent.id);
-  }, !bot && (Boolean(model.native) || (model.agents[session.hostId]?.length ?? 0) > 0));
+  useCommand('thread.new', () => setNativeTarget(here()), !bot && Boolean(model.native));
   useCommand('screen.desktop', () => {
     // The command opens the Session's existing desktop if possible. New Block still
     // places an additional view where the person asked for one.
@@ -955,15 +934,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
           setWindowTarget(undefined);
           showScreen(screenBlock(window), windowTarget);
         }} />}
-      {durableTarget && <DurableThreads controller={controller}
-        visible={new Set(layoutBlocks(layout).flatMap((block) => threadReference(block, session.hostId)?.threadId ?? []))}
-        onClose={() => setDurableTarget(undefined)} onPick={({ authority: { hostId, threadId }, computeHostId, name }) => {
-          const block = remoteThreadBlock(hostId, threadId);
-          block.props = { ...block.props, computeHostId, name };
-          update((current) => remoteBlockOfThread(current, hostId, threadId) ? current : place(current, block, durableTarget));
-          setPending({ block: block.id });
-          setDurableTarget(undefined);
-        }} />}
       {nativeTarget && model.native && <NativePicker client={model.native}
         visible={new Set(layoutBlocks(layout).flatMap((block) => nativeOf(block) ?? []))}
         onClose={() => setNativeTarget(undefined)} onPick={(id) => {
@@ -977,10 +947,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
           setNativeTarget(adding?.target ?? here());
           setAdding(undefined);
         } : undefined}
-        onDurable={!bot && model.canPlaceDurable && actions.listPlacements && actions.createDurable ? () => {
-          setDurableTarget(adding?.target ?? here());
-          setAdding(undefined);
-        } : undefined}
         open={adding !== undefined}
         anchor={adding?.anchor}
         onOpenChange={(open) => { if (!open) setAdding(undefined); }}
@@ -991,12 +957,6 @@ export function SessionView({ controller, session, members, leading, phone = fal
         elsewhere={bot ? { threads: [], terminals: elsewhere.terminals } : elsewhere}
         canTerminals={canTerminals}
         screenIssue={host?.screenIssue}
-        agents={bot ? [] : model.agents[session.hostId] ?? []}
-        onNewThread={(agentId) => {
-          const target = adding?.target ?? here();
-          setAdding(undefined);
-          void startThreadWith(agentId, target);
-        }}
         onNewTerminal={() => {
           const target = adding?.target;
           setAdding(undefined);

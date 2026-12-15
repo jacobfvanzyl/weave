@@ -11,7 +11,6 @@ use reqwest::RequestBuilder;
 use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
-use serde_json::json;
 use weave_host_protocol::ingress::Source;
 use zeroize::Zeroizing;
 
@@ -22,7 +21,6 @@ use crate::ingress::revision;
 use crate::internal;
 use crate::invalid;
 use crate::store::github::Access;
-use crate::store::github::Claim;
 use crate::store::random_id;
 
 const MINUTE: u64 = 60_000;
@@ -131,7 +129,6 @@ impl Shared {
                 write,
                 cursor: Cursor::default(),
                 failures: 0,
-                next_poll: 0,
             })
             .map_err(internal)
     }
@@ -478,201 +475,6 @@ pub(crate) async fn run(s: Arc<Shared>) {
         }
     };
     tokio::select! {()=s.stop.cancelled()=>{},()=poll=>{}}
-}
-
-/// The Host supplies the caller. The tool schema deliberately has no fields for
-/// a repository, revision, label, PR, endpoint or credential.
-pub(crate) struct Caller<'a> {
-    pub handle: Option<&'a weave_host_client::HostHandle>,
-    pub host: &'a str,
-    pub thread: &'a str,
-    pub turn: &'a str,
-    pub receipt: &'a str,
-}
-
-impl Caller<'_> {
-    async fn active(&self, s: &Shared) -> ResultOf<()> {
-        if let Some(handle) = self.handle {
-            let result = handle
-                .send(weave_host_protocol::threads::GetThreadRequest {
-                    thread_id: self.thread.to_owned().into(),
-                    turn_id: Some(self.turn.to_owned()),
-                })
-                .await
-                .map_err(|_| Failure::Cancelled)?;
-            let turn = result
-                .latest_turn
-                .filter(|v| v.running)
-                .ok_or(Failure::Cancelled)?;
-            if turn.turn_id.as_deref() != Some(self.turn)
-                || !matches!(turn.origin,weave_host_protocol::threads::TurnOrigin::Service{id,..} if id==self.receipt)
-            {
-                return Err(Failure::Cancelled);
-            }
-        } else if !cfg!(test) {
-            return Err(Failure::Cancelled);
-        }
-        self.current(s)?;
-        Ok(())
-    }
-
-    fn current(&self, s: &Shared) -> ResultOf<(String, Event)> {
-        s.store
-            .caller_event(self.host, self.thread, self.turn, self.receipt)
-            .map_err(|_| Failure::Scope)
-    }
-}
-
-impl Api {
-    async fn tool(&self, s: &Shared, caller: &Caller<'_>, write: bool) -> ResultOf<Value> {
-        let (rule, event) = caller.current(s)?;
-        let h = s
-            .store
-            .hook(&rule, false)
-            .map_err(|_| Failure::Unavailable)?
-            .ok_or(Failure::Scope)?;
-        if !matches!(h.source, Source::Github { .. }) || event.kind != "check_run.failed" {
-            return Err(Failure::Scope);
-        }
-        let a = s
-            .store
-            .github(&h.rule.connection)
-            .map_err(|_| Failure::Scope)?;
-        if a.failures != 0 && a.next_poll > s.config.clock.now() {
-            return Err(Failure::Rate(a.next_poll));
-        }
-        if write && a.write.is_none() {
-            return Err(Failure::Scope);
-        }
-        self.verify_repository(s, &a).await?;
-        let check = event.data["checkId"].as_u64().ok_or(Failure::Invalid)?;
-        let run = self.get(s, &a, &format!("/check-runs/{check}")).await?;
-        let fresh =
-            Event::check(a.repository_id, &a.repository, &run).map_err(|_| Failure::Invalid)?;
-        if fresh.id != event.id
-            || fresh.data["app"] != event.data["app"]
-            || fresh.data["name"] != event.data["name"]
-        {
-            return Err(Failure::Invalid);
-        }
-        if !write {
-            caller.active(s).await?;
-            if !s.store.grant_current(&a.generation) {
-                return Err(Failure::Cancelled);
-            }
-            let excerpt = |field: &str| {
-                run["output"][field]
-                    .as_str()
-                    .map(|v| v.chars().take(2048).collect::<String>())
-            };
-            return Ok(
-                json!({"check":fresh.data,"untrustedOutput":{"title":excerpt("title"),"summary":excerpt("summary")}}),
-            );
-        }
-        let pr = fresh.data["pr"]
-            .as_u64()
-            .filter(|n| event.data["pr"] == *n)
-            .ok_or(Failure::Invalid)?;
-        let sha = sha(&fresh.data)?;
-        let label = &a.write.as_ref().ok_or(Failure::Scope)?.1;
-        let effect = json!([a.repository_id, pr, sha, label]).to_string();
-        let now = s.config.clock.now();
-        let lease = match s
-            .store
-            .claim_label(&effect, now)
-            .map_err(|_| Failure::Unavailable)?
-        {
-            Claim::Busy => return Err(Failure::Busy),
-            Claim::Done => return Ok(json!({"label":label,"pullRequest":pr,"applied":true})),
-            Claim::Owner(lease) => lease,
-        };
-        let result = self.ensure_label(s, &a, caller, pr, sha, label).await;
-        s.store
-            .finish_label(&effect, &lease, result.is_ok())
-            .map_err(|_| Failure::Unavailable)?;
-        result?;
-        Ok(json!({"label":label,"pullRequest":pr,"applied":true}))
-    }
-
-    async fn labeled(
-        &self,
-        s: &Shared,
-        a: &Access,
-        pr: u64,
-        sha: &str,
-        label: &str,
-    ) -> ResultOf<bool> {
-        let pull = self.get(s, a, &format!("/pulls/{pr}")).await?;
-        if pull["number"] != pr
-            || pull["state"] != "open"
-            || pull["head"]["sha"] != sha
-            || pull["head"]["repo"]["id"] != a.repository_id
-            || pull["base"]["repo"]["id"] != a.repository_id
-        {
-            return Err(Failure::Invalid);
-        }
-        labels_contain(&pull["labels"], label)
-    }
-
-    async fn ensure_label(
-        &self,
-        s: &Shared,
-        a: &Access,
-        caller: &Caller<'_>,
-        pr: u64,
-        sha: &str,
-        label: &str,
-    ) -> ResultOf<()> {
-        // Always read first, including after a process crash or an uncertain
-        // response. The only possible mutation is set addition of this label.
-        if self.labeled(s, a, pr, sha, label).await? {
-            return Ok(());
-        }
-        caller.active(s).await?;
-        let request = self
-            .client
-            .post(self.url(a, &format!("/issues/{pr}/labels")))
-            .header("Content-Type", "application/json")
-            .body(json!({"labels":[label]}).to_string());
-        match self.send(s, a, request, true).await {
-            Ok(labels) if labels_contain(&labels, label)? => Ok(()),
-            Ok(_) | Err(Failure::Unavailable | Failure::Invalid) => {
-                if self.labeled(s, a, pr, sha, label).await? {
-                    Ok(())
-                } else {
-                    Err(Failure::Unavailable)
-                }
-            }
-            Err(e) => Err(e),
-        }
-    }
-}
-
-fn labels_contain(labels: &Value, label: &str) -> ResultOf<bool> {
-    Ok(labels.as_array().ok_or(Failure::Invalid)?.iter().any(|l| {
-        l["name"]
-            .as_str()
-            .is_some_and(|n| n.eq_ignore_ascii_case(label))
-    }))
-}
-
-pub(crate) async fn tool(s: &Shared, caller: Caller<'_>, write: bool) -> Result<String, String> {
-    let api = Api::new().map_err(|_| "GitHub is unavailable.")?;
-    match api.tool(s, &caller, write).await {
-        Ok(value) => Ok(value.to_string()),
-        Err(Failure::Scope) => Err("This delivery has no matching GitHub grant.".into()),
-        Err(Failure::Invalid) => Err(
-            "The failed check or open pull request could not be verified at this exact revision."
-                .into(),
-        ),
-        Err(Failure::Busy) => Err("This action is already in progress.".into()),
-        Err(Failure::Rate(at)) => Err(format!(
-            "GitHub access is delayed until {at} (Unix milliseconds)."
-        )),
-        Err(_) => {
-            Err("GitHub could not confirm the result. A retry checks current state first.".into())
-        }
-    }
 }
 
 #[cfg(test)]

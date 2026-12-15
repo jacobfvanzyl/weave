@@ -1,5 +1,6 @@
 //! A loopback provider. Tests never contact a GitHub account.
 #![allow(clippy::unwrap_used)]
+use serde_json::json;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering::SeqCst;
@@ -19,8 +20,6 @@ use crate::DispatcherConfig;
 use crate::DispatcherPaths;
 use crate::credentials::KdfCost;
 use crate::ingress::Reject;
-use crate::store::StoredHost;
-use crate::store::Work;
 
 const SIGNING: &str = "fixture signing secret";
 const REPO: &str = "example/site";
@@ -166,7 +165,7 @@ fn signed(d: &Dispatcher, route: &str, data: &Value) -> Result<String, Reject> {
 }
 
 #[tokio::test]
-async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
+async fn reconcile_exact_revisions_and_recover_missed_native_delivery() {
     let dir = tempfile::tempdir().unwrap();
     let config = DispatcherConfig {
         secure_enclave: false,
@@ -182,19 +181,6 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
         .await
         .unwrap();
     let s = &d.shared;
-    s.store
-        .put_host(&StoredHost {
-            host_id: "h".into(),
-            name: "studio".into(),
-            url: String::new(),
-            device_id: "device".into(),
-            paired_at: 1,
-            refused: None,
-            public_key: None,
-            joined_at: None,
-            here: false,
-        })
-        .unwrap();
     s.configure_connection(ConfigureConnection::Add {
         name: "ci".into(),
         source: Source::Github {
@@ -212,9 +198,8 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
                 prompt: "Review this failure".into(),
                 coalesce: false,
                 max_age_seconds: 600,
-                destination: Target::Thread {
-                    host: "h".into(),
-                    thread: "thread".into(),
+                destination: Target::Native {
+                    thread: "wt-0123456789012345678901".into(),
                 },
             },
             secret: SIGNING.into(),
@@ -226,32 +211,18 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
     assert_eq!(signed(&d, route, &body), Err(Reject::Source));
     body["repository"]["id"] = json!(123);
     let id = signed(&d, route, &body).unwrap();
-    let delivery = s.store.pending("h").unwrap().remove(0);
-    let Work::Queue(request) = delivery.work else {
-        panic!("expected thread")
-    };
-    assert_eq!(request.thread_id.0.to_string(), "thread");
-    assert!(
-        serde_json::to_string(&request.prompt)
-            .unwrap()
-            .contains(&"a".repeat(40))
-    );
+    let delivery = s.store.native_jobs().unwrap().remove(0);
+    assert_eq!(delivery.thread, "wt-0123456789012345678901");
+    assert!(delivery.text.contains(&"a".repeat(40)));
+    assert_eq!(delivery.key, format!("webhook/{id}"));
     assert!(
         s.store
             .begin_delivery(&delivery.id, crate::now_ms())
             .unwrap()
     );
     s.store
-        .delivered(&delivery.id, &json!({"queuedId":"turn"}))
+        .delivered(&delivery.id, &json!({"turnId":delivery.key}))
         .unwrap();
-    let caller = Caller {
-        handle: None,
-        host: "h",
-        thread: "thread",
-        turn: "turn",
-        receipt: &id,
-    };
-    assert_eq!(api.tool(s, &caller, false).await, Err(Failure::Scope));
     let authorize = |write_token: Option<String>, label: Option<String>| {
         s.configure_connection(ConfigureConnection::Authorize {
             name: "ci".into(),
@@ -272,11 +243,6 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
         Some("a".repeat(40))
     );
     assert_eq!(s.connection_report().unwrap().receipts.len(), 1);
-    assert_eq!(
-        api.tool(s, &caller, false).await.unwrap()["check"]["checkId"],
-        42
-    );
-    assert_eq!(api.tool(s, &caller, true).await, Err(Failure::Scope));
     let old = s.store.github("ci").unwrap();
     let status = authorize(Some("write-fixture".into()), Some("review".into())).unwrap();
     assert_eq!(status.connections[0].label.as_deref(), Some("review"));
@@ -299,25 +265,13 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
         s.store.github("ci").unwrap().cursor.head,
         Some("b".repeat(40))
     );
-    let missed = s.store.pending("h").unwrap();
+    let missed = s.store.native_jobs().unwrap();
     assert_eq!(missed.len(), 1);
     assert!(
-        serde_json::to_string(&missed[0].work)
+        serde_json::to_string(&missed[0].text)
             .unwrap()
             .contains(&"b".repeat(40))
     );
-    fake.moved.store(true, SeqCst);
-    assert_eq!(api.tool(s, &caller, true).await, Err(Failure::Invalid));
-    assert_eq!(fake.posts.load(SeqCst), 0);
-    fake.moved.store(false, SeqCst);
-    // The response and the immediate reconciliation both fail. A second
-    // invocation must inspect the PR again before even considering a POST.
-    assert_eq!(api.tool(s, &caller, true).await, Err(Failure::Unavailable));
-    assert_eq!(fake.posts.load(SeqCst), 1);
-    for _ in 0..2 {
-        assert_eq!(api.tool(s, &caller, true).await.unwrap()["applied"], true);
-    }
-    assert_eq!(fake.posts.load(SeqCst), 1);
     assert!(!fake.wrong_token.load(SeqCst));
     assert!(
         !serde_json::to_string(&s.connection_report().unwrap())
@@ -341,17 +295,16 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
     let now = crate::now_ms();
     api.poll(s, "ci").await;
     let failed = s.store.github("ci").unwrap();
-    assert!(failed.next_poll >= now + 120_000);
+    assert!(
+        !s.store
+            .due_github(now + 119_999)
+            .unwrap()
+            .contains(&"ci".into())
+    );
     assert_eq!(
         s.connection_report().unwrap().connections[0].health,
         "rateLimited"
     );
-    // The saved provider deadline also applies to tool calls. Rotating
-    // the grant explicitly resets it, but keeps the branch cursor.
-    assert!(matches!(
-        api.tool(s, &caller, false).await,
-        Err(Failure::Rate(_))
-    ));
     assert!(
         !s.store
             .checkpoint(&failed, "ready", now, now + 60_000)
@@ -380,6 +333,5 @@ async fn reconcile_exact_revisions_and_recover_lost_label_ack() {
         .unwrap();
     assert_eq!(report.connections[0].branch, None);
     assert_eq!(report.rules.len(), 1);
-    assert_eq!(api.tool(s, &caller, false).await, Err(Failure::Scope));
     d.stop().await;
 }

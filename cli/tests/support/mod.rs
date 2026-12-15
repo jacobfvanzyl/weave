@@ -1,5 +1,4 @@
-//! A weave Host inside the test, on a socket in a directory of its own, whose agent `fake` is
-//! the fake agent served in this process; and `weave` run against it as a script would run it.
+//! Host socket for CLI tests.
 //! The Host has a runtime of its own, so the test can lose it as a client loses a Host whose
 //! process ends.
 
@@ -9,18 +8,12 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Output;
-use std::sync::Arc;
 
-use agent_client_protocol::Channel;
-use agent_client_protocol::Error;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::UnboundedReceiver;
-use weave_acp_core::AgentConnection;
-use weave_fake_agent::FakeAgentConfig;
 use weave_host::Daemon;
 use weave_host::DaemonConfig;
 use weave_host::DaemonPaths;
-use weave_host::Launcher;
 use weave_host::socket;
 use weave_host_client::HostConnection;
 use weave_host_client::HostEvent;
@@ -40,7 +33,7 @@ impl TestHost {
         let config_home = dir.path().join("config");
         std::fs::create_dir_all(config_home.join("weave")).expect("config dir");
         let config_file = config_home.join("weave/config.toml");
-        std::fs::write(&config_file, "[agents.fake]\ncommand = \"fake-agent\"\n").expect("config");
+        std::fs::write(&config_file, "").expect("config");
         std::fs::create_dir_all(dir.path().join("work")).expect("work dir");
         let (paths, daemon, runtime) = serve(dir.path());
         Self {
@@ -56,8 +49,7 @@ impl TestHost {
     pub fn restart(&mut self) {
         self.lose();
         let (paths, daemon, runtime) = serve(self.dir.path());
-        let resuming = daemon.clone();
-        runtime.spawn(async move { resuming.resume_queues().await });
+        let _resuming = daemon.clone();
         self.paths = paths;
         self.daemon = daemon;
         self.runtime = Some(runtime);
@@ -118,20 +110,6 @@ impl TestHost {
 fn serve(dir: &Path) -> (DaemonPaths, Daemon, Runtime) {
     let paths = DaemonPaths::in_dir(dir.join("host"));
     let config_file = dir.join("config/weave/config.toml");
-    let state = dir.join("agent-state.json");
-    let launcher: Launcher = Arc::new(move |_, options, _| {
-        let config = FakeAgentConfig {
-            state_path: Some(state.clone()),
-            ..FakeAgentConfig::default()
-        };
-        Box::pin(async move {
-            let (client, agent) = Channel::duplex();
-            tokio::spawn(weave_fake_agent::serve_with(agent, config));
-            AgentConnection::connect(client, options)
-                .await
-                .map_err(|error| Error::internal_error().data(error.to_string()))
-        })
-    });
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -149,10 +127,7 @@ fn serve(dir: &Path) -> (DaemonPaths, Daemon, Runtime) {
         }
     };
     let mut config = DaemonConfig::in_process(Some(config_file));
-    config.journals = Some(paths.journals());
     config.devices = Some(paths.devices());
-    config.traces = dir.join("traces");
-    config.launcher = launcher;
     // SSH hosts as written, so a repository's remote never reads the person's SSH config.
     config.ssh = Some(std::sync::Arc::new(weave_host::remotes::AsWritten));
     let daemon = Daemon::new(config);

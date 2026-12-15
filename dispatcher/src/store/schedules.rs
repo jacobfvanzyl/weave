@@ -68,34 +68,6 @@ impl StoredSchedule {
     }
 }
 
-/// What writing down a Bot's wake-up did.
-#[derive(Debug, PartialEq)]
-pub(crate) enum WakeUp {
-    /// Written down.
-    Added(StoredSchedule),
-    /// The call that asked for it was written down before: the wake-up it made.
-    Again(StoredSchedule),
-    /// The Bot has this many still to come, the most it may have.
-    Full(u32),
-}
-
-/// What writing down a schedule a Bot added itself did.
-#[derive(Debug, PartialEq)]
-pub(crate) enum BotSchedule {
-    /// Written down.
-    Added(StoredSchedule),
-    /// The call that added it was written down before: the schedule it added.
-    Again(StoredSchedule),
-    /// The Bot has this many schedules, wake-ups aside, the most it may have when it adds one.
-    Full(u32),
-}
-
-/// A Bot's wake-up still to come: its time not yet reached by the scheduler, and no occurrence
-/// of it but by hand.
-const TO_COME: &str = "schedules.wake_call IS NOT NULL \
-     AND schedules.considered_until < schedules.at AND NOT EXISTS (SELECT 1 FROM occurrences \
-     WHERE occurrences.schedule_id = schedules.id AND occurrences.manual = 0)";
-
 /// What considering an occurrence did.
 pub(crate) enum Fired {
     /// Written down, with the delivery that starts it.
@@ -128,116 +100,6 @@ const SELECT_OCCURRENCE: &str = "SELECT id, schedule_id, scheduled_at, late, man
 impl Store {
     pub(crate) fn add_schedule(&self, schedule: &StoredSchedule) -> Result<(), String> {
         insert_schedule(&self.lock(), schedule)
-    }
-
-    /// Write down `schedule`, a Bot's wake-up, unless the call that asked for it was written
-    /// down before, or the Bot has `most` still to come already.
-    pub(crate) fn add_wake_up(
-        &self,
-        schedule: &StoredSchedule,
-        most: u32,
-    ) -> Result<WakeUp, String> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().map_err(failed)?;
-        let before = transaction
-            .query_row(
-                &format!("{SELECT_SCHEDULE} WHERE bot_id = ?1 AND wake_call = ?2"),
-                params![schedule.bot_id, schedule.wake_call],
-                self::schedule,
-            )
-            .optional()
-            .map_err(failed)?;
-        if let Some(before) = before {
-            return Ok(WakeUp::Again(before));
-        }
-        let coming: u32 = transaction
-            .query_row(
-                &format!("SELECT count(*) FROM schedules WHERE bot_id = ?1 AND {TO_COME}"),
-                params![schedule.bot_id],
-                |row| row.get(0),
-            )
-            .map_err(failed)?;
-        if coming >= most {
-            return Ok(WakeUp::Full(coming));
-        }
-        insert_schedule(&transaction, schedule)?;
-        transaction.commit().map_err(failed)?;
-        Ok(WakeUp::Added(schedule.clone()))
-    }
-
-    /// Write down `schedule`, which a Bot added itself, unless the call that added it was
-    /// written down before, or the Bot has `most` schedules already, wake-ups aside, its
-    /// person's included.
-    pub(crate) fn add_bot_schedule(
-        &self,
-        schedule: &StoredSchedule,
-        most: u32,
-    ) -> Result<BotSchedule, String> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().map_err(failed)?;
-        let before = transaction
-            .query_row(
-                &format!("{SELECT_SCHEDULE} WHERE bot_id = ?1 AND made_call = ?2"),
-                params![schedule.bot_id, schedule.made_call],
-                self::schedule,
-            )
-            .optional()
-            .map_err(failed)?;
-        if let Some(before) = before {
-            return Ok(BotSchedule::Again(before));
-        }
-        let had: u32 = transaction
-            .query_row(
-                "SELECT count(*) FROM schedules WHERE bot_id = ?1 AND wake_call IS NULL",
-                params![schedule.bot_id],
-                |row| row.get(0),
-            )
-            .map_err(failed)?;
-        if had >= most {
-            return Ok(BotSchedule::Full(had));
-        }
-        insert_schedule(&transaction, schedule)?;
-        transaction.commit().map_err(failed)?;
-        Ok(BotSchedule::Added(schedule.clone()))
-    }
-
-    /// `bot_id`'s wake-ups still to come, soonest first.
-    pub(crate) fn wake_ups(&self, bot_id: &str) -> Result<Vec<StoredSchedule>, String> {
-        let connection = self.lock();
-        let mut statement = connection
-            .prepare(&format!(
-                "{SELECT_SCHEDULE} WHERE bot_id = ?1 AND {TO_COME} ORDER BY at, id"
-            ))
-            .map_err(failed)?;
-        let rows = statement
-            .query_map(params![bot_id], schedule)
-            .map_err(failed)?;
-        rows.collect::<Result<_, _>>().map_err(failed)
-    }
-
-    /// Forget `bot_id`'s wake-up `id` if it's still to come, giving what it was.
-    pub(crate) fn cancel_wake_up(
-        &self,
-        bot_id: &str,
-        id: &str,
-    ) -> Result<Option<StoredSchedule>, String> {
-        let mut connection = self.lock();
-        let transaction = connection.transaction().map_err(failed)?;
-        let found = transaction
-            .query_row(
-                &format!("{SELECT_SCHEDULE} WHERE id = ?1 AND bot_id = ?2 AND {TO_COME}"),
-                params![id, bot_id],
-                schedule,
-            )
-            .optional()
-            .map_err(failed)?;
-        if found.is_some() {
-            transaction
-                .execute("DELETE FROM schedules WHERE id = ?1", params![id])
-                .map_err(failed)?;
-            transaction.commit().map_err(failed)?;
-        }
-        Ok(found)
     }
 
     /// Forget the Bots' wake-ups whose time was before `before` and whose occurrence, if it
@@ -454,38 +316,6 @@ impl Store {
         };
         transaction.commit().map_err(failed)?;
         Ok(fired)
-    }
-
-    /// The occurrences on `host_id` whose turn started and hasn't been seen to end: each one's
-    /// id, thread and turn.
-    pub(crate) fn started(&self, host_id: &str) -> Result<Vec<(String, String, String)>, String> {
-        let connection = self.lock();
-        let mut statement = connection
-            .prepare(
-                "SELECT occurrences.id, occurrences.thread_id, occurrences.turn_id \
-                 FROM occurrences JOIN schedules ON schedules.id = occurrences.schedule_id \
-                 WHERE schedules.host_id = ?1 AND occurrences.state = 'started' \
-                 AND occurrences.thread_id IS NOT NULL AND occurrences.turn_id IS NOT NULL",
-            )
-            .map_err(failed)?;
-        let rows = statement
-            .query_map(params![host_id], |row| {
-                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
-            })
-            .map_err(failed)?;
-        rows.collect::<Result<_, _>>().map_err(failed)
-    }
-
-    /// The occurrence `id`'s turn was interrupted, and its thread continued it in `turn_id`,
-    /// which it ends with.
-    pub(crate) fn continued(&self, id: &str, turn_id: &str) -> Result<(), String> {
-        self.lock()
-            .execute(
-                "UPDATE occurrences SET turn_id = ?2 WHERE id = ?1 AND state = 'started'",
-                params![id, turn_id],
-            )
-            .map(drop)
-            .map_err(failed)
     }
 
     /// The occurrence `id`'s turn is over, as `outcome` says.
@@ -773,10 +603,9 @@ fn named<T: serde::de::DeserializeOwned>(index: usize, name: &str) -> rusqlite::
 
 #[cfg(test)]
 mod tests {
+    use agent_client_protocol::v1::schema::ContentBlock;
     use pretty_assertions::assert_eq;
-    use weave_acp_core::schema::ContentBlock;
     use weave_host_protocol::policy::PermissionPolicy;
-    use weave_host_protocol::queue::AddQueuedRequest;
 
     use super::*;
     use crate::store::StoredHost;
@@ -826,195 +655,12 @@ mod tests {
     }
 
     /// A wake-up of `bot_id`'s at `at`, asked for by the call `call`.
-    fn wake_up(base: &StoredSchedule, bot_id: &str, call: &str, at: u64) -> StoredSchedule {
-        let id = StoredSchedule::new_id();
-        StoredSchedule {
-            name: format!("wake-up-{id}"),
-            id,
-            cron: String::new(),
-            at: Some(at),
-            bot_id: Some(bot_id.to_owned()),
-            wake_call: Some(call.to_owned()),
-            ..base.clone()
-        }
-    }
-
-    #[test]
-    fn a_bots_wake_ups_are_counted_listed_cancelled_and_forgotten_once_done() {
-        let (store, base) = store();
-        let bot = store
-            .add_bot(
-                &crate::store::NewBot {
-                    name: "odin".to_owned(),
-                    host_id: "h1".to_owned(),
-                    agent_id: "fake".to_owned(),
-                    home: "~/odin".into(),
-                    policy: PermissionPolicy::ask(),
-                    mode: None,
-                    new_thread_at: None,
-                    created_by: None,
-                    emoji: None,
-                    color: None,
-                    zone: "UTC".to_owned(),
-                    pause_after: 1000,
-                },
-                1,
-            )
-            .expect("a Bot");
-        let first = wake_up(&base, &bot.id, "c-1", 1000);
-        assert_eq!(
-            store.add_wake_up(&first, 2).expect("written"),
-            WakeUp::Added(first.clone())
-        );
-        // The same call again, as a Host repeating it would: the one it made.
-        let repeat = wake_up(&base, &bot.id, "c-1", 5000);
-        assert_eq!(
-            store.add_wake_up(&repeat, 2).expect("read"),
-            WakeUp::Again(first.clone())
-        );
-        let second = wake_up(&base, &bot.id, "c-2", 500);
-        assert!(matches!(
-            store.add_wake_up(&second, 2).expect("written"),
-            WakeUp::Added(_)
-        ));
-        assert_eq!(
-            store
-                .add_wake_up(&wake_up(&base, &bot.id, "c-3", 700), 2)
-                .expect("read"),
-            WakeUp::Full(2)
-        );
-        let ids = |listed: Vec<StoredSchedule>| -> Vec<String> {
-            listed.into_iter().map(|schedule| schedule.id).collect()
-        };
-        assert_eq!(
-            ids(store.wake_ups(&bot.id).expect("listed")),
-            [second.id.clone(), first.id.clone()],
-            "soonest first, and not the person's schedule"
-        );
-
-        assert_eq!(
-            store
-                .cancel_wake_up(&bot.id, &second.id)
-                .expect("cancelled")
-                .map(|schedule| schedule.id),
-            Some(second.id.clone())
-        );
-        assert_eq!(
-            store.cancel_wake_up(&bot.id, &second.id).expect("asked"),
-            None
-        );
-        assert_eq!(
-            store.cancel_wake_up(&bot.id, &base.id).expect("asked"),
-            None,
-            "the person's own schedule isn't a wake-up"
-        );
-
-        // Its time comes: no longer to come, nor to cancel, and forgotten once it's over.
-        let Fired::Started(occurrence, _) = store
-            .fire(&first, 1000, false, false, 1000, work)
-            .expect("fired")
-        else {
-            panic!("started");
-        };
-        assert_eq!(
-            ids(store.wake_ups(&bot.id).expect("listed")),
-            [] as [String; 0]
-        );
-        assert_eq!(
-            store.cancel_wake_up(&bot.id, &first.id).expect("asked"),
-            None
-        );
-        assert_eq!(
-            store.prune_wake_ups(2000).expect("pruned"),
-            0,
-            "still going"
-        );
-        store
-            .finish(&occurrence.id, TurnState::Ended, None, false)
-            .expect("finished");
-        assert_eq!(store.prune_wake_ups(1000).expect("pruned"), 0, "not yet");
-        assert_eq!(store.prune_wake_ups(2000).expect("pruned"), 1);
-        assert_eq!(store.find_schedule(&first.id).expect("read"), None);
-        assert!(store.find_schedule(&base.id).expect("read").is_some());
-    }
-
-    #[test]
-    fn a_bots_own_schedules_are_counted_with_the_persons_but_not_its_wake_ups() {
-        let (store, base) = store();
-        let bot = store
-            .add_bot(
-                &crate::store::NewBot {
-                    name: "odin".to_owned(),
-                    host_id: "h1".to_owned(),
-                    agent_id: "fake".to_owned(),
-                    home: "~/odin".into(),
-                    policy: PermissionPolicy::ask(),
-                    mode: None,
-                    new_thread_at: None,
-                    created_by: None,
-                    emoji: None,
-                    color: None,
-                    zone: "UTC".to_owned(),
-                    pause_after: 1000,
-                },
-                1,
-            )
-            .expect("a Bot");
-        let named = |name: &str, call: Option<&str>| StoredSchedule {
-            id: StoredSchedule::new_id(),
-            name: name.to_owned(),
-            bot_id: Some(bot.id.clone()),
-            made_call: call.map(str::to_owned),
-            ..base.clone()
-        };
-        store
-            .add_schedule(&named("the person's", None))
-            .expect("the person's own for odin");
-        store
-            .add_wake_up(&wake_up(&base, &bot.id, "c-0", 1000), 5)
-            .expect("a wake-up");
-        let first = named("first", Some("c-1"));
-        assert_eq!(
-            store.add_bot_schedule(&first, 3).expect("written"),
-            BotSchedule::Added(first.clone())
-        );
-        // The same call again, as a Host repeating it would: the one it added.
-        assert_eq!(
-            store
-                .add_bot_schedule(&named("again", Some("c-1")), 3)
-                .expect("read"),
-            BotSchedule::Again(first)
-        );
-        assert!(matches!(
-            store
-                .add_bot_schedule(&named("second", Some("c-2")), 3)
-                .expect("written"),
-            BotSchedule::Added(_)
-        ));
-        assert_eq!(
-            store
-                .add_bot_schedule(&named("third", Some("c-3")), 3)
-                .expect("read"),
-            BotSchedule::Full(3),
-            "the person's counts, the wake-up doesn't"
-        );
-        assert_eq!(
-            store
-                .find_schedule("first")
-                .expect("read")
-                .map(|found| found.made_call),
-            Some(Some("c-1".to_owned()))
-        );
-    }
-
     fn work(occurrence: &str) -> Work {
-        Work::Queue(AddQueuedRequest {
-            thread_id: "s-1".into(),
-            prompt: Vec::new(),
-            key: Some(format!("schedule/{occurrence}")),
-            caller: None,
-            origin: None,
-        })
+        Work::Native {
+            thread: "s-1".into(),
+            key: format!("schedule/{occurrence}"),
+            text: "wake".into(),
+        }
     }
 
     #[test]
@@ -1039,8 +685,11 @@ mod tests {
         let listed = store.occurrences(Some(&schedule.id), 10).expect("listed");
         assert_eq!(listed[0].state, OccurrenceState::Started);
         assert_eq!(listed[0].thread_id, Some("s-1".into()));
-        assert_eq!(listed[0].turn_id.as_deref(), Some("q-1"));
-        assert_eq!(store.started("h1").expect("started").len(), 1);
+        assert_eq!(
+            listed[0].turn_id.as_deref(),
+            Some(format!("schedule/{}", occurrence.id).as_str())
+        );
+        assert_eq!(store.native_jobs().unwrap().len(), 1);
     }
 
     #[test]

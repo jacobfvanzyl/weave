@@ -18,13 +18,13 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use crate::config::OperationConfig;
 use agent_client_protocol::Error;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use weave_agents::config::OperationConfig;
 use weave_host_protocol::operations::OperationAction;
 use weave_host_protocol::operations::OperationRequest;
 use weave_host_protocol::operations::OperationState;
@@ -32,10 +32,10 @@ use weave_host_protocol::operations::OperationStatus;
 use weave_host_protocol::turns::MAX_KEY;
 
 use crate::Shared;
-use crate::admissions::digest;
 use crate::devices::write_private;
-use crate::journal::create_private_dir;
-use crate::thread::lock;
+use crate::storage::create_private_dir;
+use crate::storage::digest;
+use crate::storage::lock;
 
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const MAX_RUNNING: usize = 4;
@@ -170,7 +170,7 @@ impl Operations {
         let config = configured(shared)?.remove(&name).ok_or_else(|| {
             Error::invalid_params().data("This Host does not offer that operation.")
         })?;
-        if shared.draining() || *self.stopping.borrow() || live.len() >= MAX_RUNNING {
+        if *self.stopping.borrow() || live.len() >= MAX_RUNNING {
             return Err(
                 Error::internal_error().data("Host busy or stopping. Retry with the same key.")
             );

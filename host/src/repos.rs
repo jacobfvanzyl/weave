@@ -35,7 +35,7 @@ use weave_host_protocol::worktrees::RepositoryFile;
 
 use crate::Shared;
 use crate::git;
-use crate::thread::lock;
+use crate::storage::lock;
 
 /// Maximum time a single `git clone` may run before the Host gives up.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(30 * 60);

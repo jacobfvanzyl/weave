@@ -23,10 +23,8 @@ use weave_remote::access::Serve;
 
 use crate::common::WAIT;
 use crate::common::World;
-use crate::common::delivered;
 use crate::common::dispatcher_config;
 use crate::common::host_until;
-use crate::common::run;
 use crate::common::start;
 
 /// Wait until `world`'s Host has forgotten the Dispatcher it joined, and removed its record of
@@ -185,15 +183,10 @@ async fn a_host_paired_before_hosts_joined_carries_on_once_it_joins() {
     let (dispatcher, serving) = start(dir.path());
     let old = host_until(&dispatcher, &host_id, |_| true).await;
     assert_eq!(old.status, Reachability::Unjoined);
-    let waiting = dispatcher
-        .deliver(&host_id, run(&studio, "hello"))
-        .expect("work for it, as a schedule naming it writes down");
-
     studio.join(&dispatcher, dir.path(), "studio").await;
     let joined = host_until(&dispatcher, &host_id, |host| host.connected).await;
     assert_eq!((joined.paired_at, joined.url.as_str()), (1, ""));
     assert!(joined.joined_at.is_some());
-    delivered(&dispatcher, &waiting.id).await;
     dispatcher.stop().await;
     serving.abort();
 }

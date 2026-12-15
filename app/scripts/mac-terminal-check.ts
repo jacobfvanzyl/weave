@@ -11,8 +11,8 @@
 //   --isolated uses a disposable shell and test output without reading the process list or
 //   touching the system clipboard. It makes a fresh run directory under --out.
 //
-// Build first: `bun run tauri build --bundles app`, and the debug `weave`, fake agent and holder
-// (`(cd .. && cargo build -p weave-cli -p weave-fake-agent -p weave-holder)`). The app's window
+// Build first: `bun run tauri build --bundles app`, and the debug `weave` and holder
+// (`(cd .. && cargo build -p weave-cli -p weave-holder)`). The app's window
 // comes to the front while it runs, and the clipboard's text is put back after the check wrote
 // to it. Nothing reaches this Mac's own Host or its Dispatcher: the app is given the dev Host's
 // directory and a state directory of its own.
@@ -32,7 +32,7 @@ const output = option('out', '/Volumes/External/Build/weave-mac-terminal-check')
 const isolated = process.argv.includes('--isolated');
 const binary = option('app', resolve(root, 'src-tauri/target/release/bundle/macos/Weave.app/Contents/MacOS/weave-app'));
 
-if (!devHostHasTerminals()) throw new Error('Build the debug weave, fake agent and holder first.');
+if (!devHostHasTerminals()) throw new Error('Build the debug weave and holder first.');
 if (!existsSync(binary)) throw new Error(`No app at ${binary}. Build it with \`bun run tauri build --bundles app\`.`);
 
 const until = async <T>(what: string, find: () => Promise<T | undefined | false> | T | undefined | false, ms = 20_000): Promise<T> => {

@@ -1,15 +1,4 @@
-/// <reference types="bun" />
-// A dev weave Host for integration tests: the repository's debug `weave`, in a directory of its own
-// (`WEAVE_DAEMON_DIR`), so it never touches an installed Host, with the fake agent as `fake`.
-// `fake-minimal` is the fake agent advertising nothing optional, steering included, and
-// `fake-auth` one that needs signing in, and `gone` a command that exits 127 before it starts,
-// as a missing `npx` does (WVE-245). With the debug holder beside `weave`, it has terminals
-// too. The app reaches it through a dev Dispatcher it joins (`dev-dispatcher.ts`), and tests on
-// its computer through its Unix socket (`unixConnector`): a Host listens for nothing else
-// (WVE-197). Its directory is new, so it never touches Tailscale Serve, which only a Host that
-// served remote clients before does, to remove its old entry. Build the binaries first:
-//
-//   (cd .. && cargo build -p weave-cli -p weave-fake-agent -p weave-holder)
+// Each test starts a private machine Host and keeps the installed Host untouched.
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,11 +7,10 @@ import type { Connector } from '../connection';
 
 const repository = resolve(import.meta.dirname, '../../../..');
 export const weave = join(repository, 'target/debug/weave');
-const fakeAgent = join(repository, 'target/debug/weave-fake-agent');
 const fakeScreen = join(repository, 'target/debug/weave-fake-screen');
 
 /** Whether the debug binaries are there; the integration tests skip without them. */
-export const devHostAvailable = () => existsSync(weave) && existsSync(fakeAgent);
+export const devHostAvailable = () => existsSync(weave);
 /** Whether the dev Host has terminals: the debug holder is beside `weave`. */
 export const devHostHasTerminals = () => devHostAvailable() && existsSync(join(repository, 'target/debug/weave-holder'));
 
@@ -68,30 +56,14 @@ export async function startDevHost({ screens = false } = {}): Promise<DevHost> {
   const config = join(root, 'config.toml');
   const cwd = join(root, 'work');
   await Bun.write(join(cwd, 'README.md'), 'A directory for test threads.\n');
-  await writeFile(config, [
-    '[agents.fake]',
-    `command = ${JSON.stringify(fakeAgent)}`,
-    '',
-    '[agents.fake-minimal]',
-    `command = ${JSON.stringify(fakeAgent)}`,
-    'env = { WEAVE_FAKE_AGENT_MINIMAL = "1" }',
-    '',
-    '[agents.fake-auth]',
-    `command = ${JSON.stringify(fakeAgent)}`,
-    `env = { WEAVE_FAKE_AGENT_REQUIRE_AUTH = "1", WEAVE_FAKE_AGENT_STATE = ${JSON.stringify(join(root, 'fake-auth.json'))} }`,
-    '',
-    '[agents.gone]',
-    'command = "/bin/sh"',
-    `args = ["-c", ${JSON.stringify("echo 'loading' >&2; echo 'weave-agent: line 0: exec: npx: not found' >&2; exit 127")}]`,
-    '',
-  ].join('\n'));
+  await writeFile(config, '');
   const daemon = join(root, 'daemon');
   const socket = join(daemon, 'daemon.sock');
   const fixture = join(root, 'screen');
   if (screens) await mkdir(fixture);
   const spawn = () => Bun.spawn([weave, 'daemon', 'run', '--config', config], {
     env: {
-      ...process.env, WEAVE_DAEMON_DIR: daemon, WEAVE_FAKE_AGENT_STATE: join(root, 'fake-agent.json'),
+      ...process.env, WEAVE_DAEMON_DIR: daemon,
       // Never start an installed screen helper or inherit another test's fixture.
       WEAVE_SCREEN_HELPER: screens ? fakeScreen : join(root, 'no-screen-helper'),
       WEAVE_FAKE_SCREEN_DIR: fixture,

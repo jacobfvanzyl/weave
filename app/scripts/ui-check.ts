@@ -52,6 +52,21 @@ function controls(page: Page, id: string, idiom: string, mod: string) {
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
 const flows: Record<string, Flow> = {
+  nativeSession: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('New Session on build').click();
+      const start = role('form', 'New Session').getByLabel('Start with');
+      await start.selectOption({ label: 'Thread' });
+      assert.deepEqual(await start.getByRole('option').allTextContents(), ['Thread']);
+      await capture('start');
+      await button('Start').click();
+      await role('textbox', 'Message Thread').waitFor();
+      await page.getByText('No home', { exact: true }).first().waitFor();
+      await capture('view');
+    },
+  },
   named: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {
@@ -350,31 +365,6 @@ const flows: Record<string, Flow> = {
       else await role('tablist', 'Tabs').getByRole('tab').nth(1).waitFor();
       await capture('added');
       assert.deepEqual(await highlighted(), [true, true], 'Adding a second tab should restore the selected fill and outline');
-    },
-  },
-  durableThread: {
-    mock: 'session',
-    async run({ page, phone, role, button, capture }) {
-      await button('New tab').click();
-      await role('menuitem', 'Durable threads…').click();
-      await role('textbox', 'Thread name').fill('Release checks');
-      await role('radio', /build/).check();
-      await capture('placement');
-      await button('Create durable thread').click();
-      await role('dialog', 'Durable threads').waitFor({ state: 'hidden' });
-      const title = 'Durable · Release checks · Tools on build';
-      await (phone ? page.getByText(title, { exact: true }).first() : role('group', 'Block, ' + title)).waitFor();
-      await capture('view');
-      if (phone) return;
-      await button(title + ' actions').click();
-      await role('menuitem', 'Close thread…').click();
-      const confirm = role('alertdialog', 'Close Durable thread permanently?');
-      await confirm.getByRole('button', { name: 'Keep it open' }).click();
-      await button('Close ' + title).click();
-      await button('New tab').click();
-      await role('menuitem', 'Durable threads…').click();
-      await button(/Release checks.*Tools on build/).waitFor();
-      await capture('discovery');
     },
   },
   remoteThread: {

@@ -1,8 +1,6 @@
 //! `weave credentials`: the person's credentials, which the Dispatcher keeps encrypted and
-//! reads only while it is unlocked (ADR 0036, WVE-239): what lets their agents and git act as
-//! them. Setting the passphrase, unlocking after the Dispatcher starts, locking, signing in
-//! through each vendor's own program, renewing sign-ins, and keeping, listing and removing
-//! credentials. A value is typed without showing, piped in, or read from a file, never given
+//! reads only while it is unlocked (ADR 0036, WVE-239).
+//! A value is typed without showing, piped in, or read from a file, never given
 //! as an argument, and nothing here prints one back.
 
 use std::path::PathBuf;
@@ -14,7 +12,6 @@ use clap::Args;
 use clap::Subcommand;
 use clap::ValueEnum;
 use weave_dispatcher::credentials::SHORTEST_PASSPHRASE;
-use weave_dispatcher::signins;
 use weave_host_protocol::dispatcher::CREDENTIALS_FEATURE;
 use weave_host_protocol::dispatcher::ConfigurePushRequest;
 use weave_host_protocol::dispatcher::Credential;
@@ -27,7 +24,6 @@ use weave_host_protocol::dispatcher::LockCredentialsRequest;
 use weave_host_protocol::dispatcher::PUSH_FEATURE;
 use weave_host_protocol::dispatcher::PushKey;
 use weave_host_protocol::dispatcher::RemoveCredentialRequest;
-use weave_host_protocol::dispatcher::RenewCredentialRequest;
 use weave_host_protocol::dispatcher::SetCredentialRequest;
 use weave_host_protocol::dispatcher::UnlockCredentialsRequest;
 use zeroize::Zeroizing;
@@ -61,12 +57,6 @@ enum CredentialsCommand {
     },
     /// Forget the key, including any copy kept across service restarts.
     Lock,
-    /// Sign in to an agent by running its vendor's own program and store the sign-in on the
-    /// Dispatcher, which keeps it renewed and gives your Hosts copies that cannot renew.
-    Login(LoginArgs),
-    /// Renew a sign-in now by running its vendor's program on the Dispatcher, or every sign-in
-    /// when no name is given.
-    Renew(RenewArgs),
     /// Keep a credential, in place of one of that name. Its value is typed without showing,
     /// piped in, or read from a file.
     Set(SetArgs),
@@ -95,31 +85,10 @@ struct ListArgs {
     json: bool,
 }
 
-#[derive(Args)]
-struct LoginArgs {
-    /// The agent to sign in to (`claude` or `codex`).
-    agent: String,
-    /// What to call the credential on the Dispatcher; the agent's id without one.
-    #[arg(long)]
-    name: Option<String>,
-    /// Use Codex's device-code flow instead of opening a local callback server (automatic over
-    /// SSH on Linux without a display).
-    #[arg(long)]
-    device_auth: bool,
-}
-
-#[derive(Args)]
-struct RenewArgs {
-    /// The sign-in to renew; every sign-in when omitted.
-    name: Option<String>,
-}
-
 #[derive(Clone, Copy, ValueEnum)]
 enum Kind {
     /// A value that doesn't change until you replace it, such as a git token.
     Token,
-    /// What a vendor's own program wrote when you signed in to it.
-    SignIn,
 }
 
 #[derive(Args)]
@@ -128,12 +97,9 @@ struct SetArgs {
     name: String,
     #[arg(long, value_enum, default_value = "token")]
     kind: Kind,
-    /// Read the value from this file, such as a vendor's sign-in file.
+    /// Read the token from this file.
     #[arg(long)]
     file: Option<PathBuf>,
-    /// The agent a sign-in is for, by its id; the credential's name without one.
-    #[arg(long)]
-    agent: Option<String>,
 }
 
 #[derive(Args)]
@@ -229,100 +195,6 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                 locked.map_err(said)?;
                 println!("Locked: the Dispatcher reads no credential until it's unlocked.");
             }
-            CredentialsCommand::Login(LoginArgs {
-                agent,
-                name,
-                device_auth,
-            }) => {
-                if !signins::AGENTS.contains(&agent.as_str()) {
-                    bail!(
-                        "weave can't sign in to {agent}; it can {}",
-                        signins::AGENTS.join(" and ")
-                    );
-                }
-                // Check before opening a browser so the person doesn't sign in only to hit a
-                // locked Dispatcher.
-                let status = dispatcher
-                    .send(CredentialsStatusRequest {})
-                    .await
-                    .map_err(said)?;
-                if status.state != CredentialsState::Unlocked {
-                    bail!(
-                        "the Dispatcher's credentials are locked: `weave credentials unlock` \
-                         opens them"
-                    );
-                }
-                let device_auth = device_auth || headless_linux();
-                let work_root = login_work_root();
-                let agent_for_login = agent.clone();
-                let value = tokio::task::spawn_blocking(move || {
-                    signins::sign_in_interactive(&work_root, &agent_for_login, device_auth)
-                })
-                .await
-                .context("running vendor sign-in")?
-                .map_err(anyhow::Error::msg)?;
-                let credential_name = name.unwrap_or_else(|| agent.clone());
-                let kept = dispatcher
-                    .send(SetCredentialRequest {
-                        name: credential_name,
-                        kind: CredentialKind::SignIn,
-                        value: value.to_string(),
-                        agent: Some(agent.clone()),
-                    })
-                    .await
-                    .map_err(said)?
-                    .credential;
-                println!(
-                    "Signed in to {agent} and kept as {}{}. Your Hosts are given it now.",
-                    kept.name,
-                    expiry_clause(&kept, now_ms()),
-                );
-            }
-            CredentialsCommand::Renew(RenewArgs { name }) => {
-                let names = match name {
-                    Some(name) => vec![name],
-                    None => {
-                        let listed = dispatcher
-                            .send(ListCredentialsRequest {})
-                            .await
-                            .map_err(said)?
-                            .credentials;
-                        let sign_ins: Vec<String> = listed
-                            .into_iter()
-                            .filter(|credential| credential.kind == CredentialKind::SignIn)
-                            .map(|credential| credential.name)
-                            .collect();
-                        if sign_ins.is_empty() {
-                            println!("No sign-ins to renew.");
-                            return Ok(());
-                        }
-                        sign_ins
-                    }
-                };
-                let mut failed = 0usize;
-                for name in names {
-                    match dispatcher
-                        .send(RenewCredentialRequest { name: name.clone() })
-                        .await
-                    {
-                        Ok(answer) => {
-                            let credential = answer.credential;
-                            println!(
-                                "Renewed {}{}. Your Hosts have the new copy.",
-                                credential.name,
-                                expiry_clause(&credential, now_ms()),
-                            );
-                        }
-                        Err(error) => {
-                            failed += 1;
-                            eprintln!("Renewing {name} failed: {}", error.message);
-                        }
-                    }
-                }
-                if failed > 0 {
-                    bail!("renewing {failed} sign-in(s) failed");
-                }
-            }
             CredentialsCommand::Apns {
                 team_id,
                 key_id,
@@ -355,12 +227,7 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                 name,
                 kind,
                 file,
-                agent,
             }) => {
-                let agent = match kind {
-                    Kind::SignIn => Some(agent.unwrap_or_else(|| name.clone())),
-                    Kind::Token => agent,
-                };
                 let value = match file {
                     Some(file) => Zeroizing::new(
                         std::fs::read_to_string(&file)
@@ -379,10 +246,10 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
                         name,
                         kind: match kind {
                             Kind::Token => CredentialKind::Token,
-                            Kind::SignIn => CredentialKind::SignIn,
+
                         },
                         value: value.to_string(),
-                        agent,
+                        agent: None,
                     })
                     .await;
                 let credential = kept.map_err(said)?.credential;
@@ -416,30 +283,6 @@ pub async fn command(args: CredentialsArgs) -> anyhow::Result<ExitCode> {
     done.map(|()| ExitCode::SUCCESS)
 }
 
-/// Where temporary sign-in directories live during `weave credentials login`: outside `/tmp` so
-/// Codex doesn't warn about temp directories, and deleted as soon as the sign-in is sent.
-fn login_work_root() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|home| !home.is_empty())
-                .map(|home| PathBuf::from(home).join(".local/state"))
-        })
-        .unwrap_or_else(std::env::temp_dir)
-        .join("weave/login")
-}
-
-/// True on headless Linux (e.g. an SSH session with no display), where Codex's device-code flow
-/// works without a local browser callback.
-fn headless_linux() -> bool {
-    cfg!(target_os = "linux")
-        && std::env::var_os("DISPLAY").is_none()
-        && std::env::var_os("WAYLAND_DISPLAY").is_none()
-}
-
-/// The Dispatcher's refusal, in its own words.
 fn said(error: agent_client_protocol::Error) -> anyhow::Error {
     anyhow::anyhow!("{}", error.message)
 }
@@ -520,10 +363,7 @@ fn describe(status: &CredentialsStatus, credentials: &[Credential], now_ms: u64)
         CredentialsState::Unlocked => "Unlocked.\n".to_owned(),
     };
     if credentials.is_empty() && status.state != CredentialsState::Unset {
-        said.push_str(
-            "No credentials; `weave credentials login <agent>` or `weave credentials set <name>` \
-             keeps one.\n",
-        );
+        said.push_str("Use `weave credentials set <name>` to store a token.\n");
     }
     let width = credentials
         .iter()
@@ -567,8 +407,7 @@ mod tests {
         );
         assert_eq!(
             describe(&status(CredentialsState::Unlocked, 0), &[], 0),
-            "Unlocked.\nNo credentials; `weave credentials login <agent>` or `weave credentials \
-             set <name>` keeps one.\n"
+            "Unlocked.\nUse `weave credentials set <name>` to store a token.\n"
         );
         let credentials = [
             Credential {

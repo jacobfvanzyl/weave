@@ -1,31 +1,14 @@
-//! The config file as this client reads it: its `[daemon]` section, a
-//! `[remote]` left from before WVE-197, and the Host's (`weave_agents::config`), for running agents
-//! outside the Host.
-
+//! Host configuration and notices for retired settings.
+use anyhow::Context as _;
 use std::net::SocketAddr;
 use std::path::Path;
 
-use anyhow::Context;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 pub struct Config {
-    /// The file as a whole, for its agent and MCP server sections.
-    pub agents: weave_agents::Config,
-    pub daemon: DaemonSettings,
     /// `[remote]`, which does nothing now; the Host's command says so.
     pub remote: Option<RemoteSettings>,
-    /// Worth telling the user: the file read is `tui.toml`, which should be renamed.
-    pub notice: Option<String>,
-}
-
-/// The per-user daemon that runs agents (`weave daemon`).
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DaemonSettings {
-    /// Run agents in the daemon, so threads outlive clients (default true). Without it each
-    /// `weave` runs its own, as `--no-daemon` does.
-    pub enabled: Option<bool>,
 }
 
 /// `[remote]`, where the Host listened for remote clients behind its own Tailscale Serve entry
@@ -62,16 +45,13 @@ impl RemoteSettings {
 impl Config {
     /// Load `path`, or the default location. A missing default file is an empty config.
     pub fn load(path: Option<&Path>) -> anyhow::Result<Self> {
-        let loaded = weave_agents::Config::load(path)?;
+        let loaded = weave_host::config::Config::load(path)?;
         Ok(Self {
-            daemon: section(&loaded.config.daemon, "daemon")?,
             remote: loaded
                 .config
                 .remote
                 .as_ref()
                 .map(|table| section(table, "remote").unwrap_or_default()),
-            agents: loaded.config,
-            notice: loaded.notice,
         })
     }
 }
@@ -89,13 +69,13 @@ mod tests {
     #[test]
     fn a_remote_says_only_where_the_hosts_serve_entry_forwarded() {
         let remote = |text: &str| -> Option<RemoteSettings> {
-            let config: weave_agents::Config = toml::from_str(text).expect("valid");
+            let config: weave_host::config::Config = toml::from_str(text).expect("valid");
             config
                 .remote
                 .as_ref()
                 .map(|table| section(table, "remote").unwrap_or_default())
         };
-        let none: weave_agents::Config = toml::from_str("").expect("empty");
+        let none: weave_host::config::Config = toml::from_str("").expect("empty");
         assert!(none.remote.is_none());
         let former = |text: &str| remote(text).expect("a [remote]").former_listen();
         assert_eq!(

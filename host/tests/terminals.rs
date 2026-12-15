@@ -15,9 +15,9 @@ use serde_json::Value;
 use serde_json::json;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_tungstenite::WebSocketStream;
-use weave_agents::environment::Environment;
 use weave_host::Daemon;
 use weave_host::DaemonConfig;
+use weave_host::environment::Environment;
 use weave_host::terminals::Holders;
 use weave_host::terminals::Launch;
 use weave_host::terminals::Owner;
@@ -68,7 +68,6 @@ fn daemon(dir: &Path, owner: Option<Arc<dyn Owner>>) -> Daemon {
             ..Environment::default()
         }
         .into(),
-        traces: dir.join("traces"),
         terminals: owner,
         nvim_sockets: Some(dir.join("nvim")),
         ssh: Some(Arc::new(weave_host::remotes::AsWritten)),

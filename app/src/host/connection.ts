@@ -1,18 +1,14 @@
 import {
-  HOST_PROTOCOL,
-  type AttachThreadRequest,
-  type Auth,
+  HOST_PROTOCOL, type Auth,
   type ClientCapabilities,
-  type ClientInfo,
-  type CreateThreadRequest,
-  type HelloResponse,
+  type ClientInfo, type HelloResponse,
   type HostMethod,
   type HostNotificationMethod,
   type HostNotifications,
   type HostRequests,
   type Replay,
   type ThreadState,
-  type VersionRange,
+  type VersionRange
 } from './protocol';
 
 /**
@@ -111,9 +107,6 @@ export type NotificationEvent = {
 /** Everything the Host sends, in the order it sent it. */
 export type HostEvent =
   | NotificationEvent
-  /** The answer to `open`, ahead of the events that follow it on the wire. */
-  | { type: 'opened'; tag: number; thread: OpenedThread }
-  | { type: 'openFailed'; tag: number; error: HostError }
   /** The connection ended, with the WebSocket's close code when there was one. */
   | { type: 'disconnected'; code?: number; reason?: string };
 
@@ -195,7 +188,7 @@ export class HostConnection {
     return this.#closed;
   }
 
-  /** Whether the Host offers an optional part of the protocol, such as `turn/steer`. */
+  /** Whether the Host offers an optional part of the protocol, such as terminals. */
   supports(feature: string): boolean {
     return this.#hello.features?.includes(feature) ?? false;
   }
@@ -208,30 +201,7 @@ export class HostConnection {
     }));
   }
 
-  /**
-   * Opens a thread, new or by id. Its answer arrives as an `opened` (or `openFailed`) event with
-   * `tag`, in order with the thread's events, so a client knows whether to reset its transcript
-   * before the replay that follows.
-   */
-  open(open: { create: CreateThreadRequest } | { attach: AttachThreadRequest }, tag: number) {
-    const fail = (error: HostError) => this.#onEvent({ type: 'openFailed', tag, error });
-    if ('create' in open) {
-      this.#send('thread/create', open.create, {
-        resolve: (state) => this.#onEvent({ type: 'opened', tag, thread: { state: state as ThreadState } }),
-        reject: fail,
-      });
-    } else {
-      this.#send('thread/attach', open.attach, {
-        resolve: (answer) => {
-          const { replay, ...state } = answer as HostRequests['thread/attach']['result'];
-          this.#onEvent({ type: 'opened', tag, thread: { state, replay } });
-        },
-        reject: fail,
-      });
-    }
-  }
-
-  /** Ends the connection. The Host detaches it from its threads; nothing else changes. */
+  /** Ends the machine connection. */
   close() {
     if (this.#closed) return;
     this.#transport?.close();

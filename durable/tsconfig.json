@@ -11,7 +11,7 @@
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
     "lib": ["ES2024"],
-    "types": ["node", "@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"],
+    "types": ["node", "@cloudflare/workers-types"],
     "skipLibCheck": true
   },
   "include": ["**/*.ts", "../protocol/thread/v2.ts"]

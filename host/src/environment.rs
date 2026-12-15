@@ -1,4 +1,4 @@
-//! The environment agents start in. A Host started by launchd has almost none of its own, so
+//! The machine environment. A Host started by launchd has almost none of its own, so
 //! the Host captures the user's login shell environment, as a terminal they open gets it, and
 //! lays it over its own.
 
@@ -82,7 +82,7 @@ impl Environment {
             Err(error) => {
                 tracing::warn!(
                     shell = %shell.display(),
-                    "couldn't capture the login shell's environment; agents get the Host's: \
+                    "couldn't capture the login shell's environment; terminals get the Host's: \
                      {error:#}"
                 );
                 Self::process()
@@ -99,8 +99,8 @@ impl Environment {
     }
 }
 
-/// The environment agents start in, as it is now: a Host that couldn't capture the login
-/// shell's when it started keeps trying in the background, and agents started after a try
+/// The machine environment, as it is now: a Host that couldn't capture the login
+/// shell's when it started keeps trying in the background, and terminals started after a try
 /// succeeds get it, with no restart (WVE-244). Clones share it.
 #[derive(Clone, Debug)]
 pub struct LiveEnvironment(Arc<RwLock<Live>>);
@@ -146,7 +146,7 @@ impl LiveEnvironment {
         };
         tracing::warn!(
             shell = %shell.display(),
-            "couldn't capture the login shell's environment; agents get the Host's until a \
+            "couldn't capture the login shell's environment; terminals get the Host's until a \
              try succeeds: {error:#}"
         );
         let live = Self(Arc::new(RwLock::new(Live {
@@ -219,7 +219,7 @@ async fn keep_trying(live: Weak<RwLock<Live>>, shell: PathBuf, retry: Retry) {
                 tracing::info!(
                     shell = %shell.display(),
                     attempts,
-                    "captured the login shell's environment; agents started from now on get it"
+                    "captured the login shell's environment; terminals started from now on get it"
                 );
                 live.environment = environment;
                 live.retrying = None;

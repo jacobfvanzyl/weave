@@ -356,6 +356,5 @@ impl Shared {
             self.inbox_watchers.changed();
         }
         // Its name may have changed as it joined again.
-        self.bots_changed();
     }
 }

@@ -4,8 +4,7 @@
 contract. The Node and Durable Object placements both run `Thread.open`.
 The Dispatcher carries authenticated frames to the Worker. It owns no
 agent, turn queue or transcript. The app, [native CLI](../../protocol/api/README.md)
-and Dispatcher triggers use v2. Host agent Blocks and legacy Host commands
-still use Host v3 during WVE-310.
+and Dispatcher triggers use v2.
 
 ## Changing the contract
 

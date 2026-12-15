@@ -584,7 +584,7 @@ describe('a window’s Block (WVE-236)', () => {
     const session = screen.getByRole('region', { name: 'Session weave' });
     await user.click(within(session).getByRole('button', { name: 'Split Safari — weave — docs right' }));
     const menu = await newBlock();
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New thread', 'New terminal', 'Virtual Desktop', 'Window…', 'Reopen thread', 'From this directory']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['New terminal', 'Virtual Desktop', 'Window…', 'Reopen thread', 'From this directory']);
     const trigger = within(menu).getByRole('menuitem', { name: 'Window…' });
     await user.hover(trigger);
     expect(screen.queryByRole('dialog', { name: 'Choose a window' })).toBeNull();

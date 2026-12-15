@@ -2,10 +2,7 @@
 //! programs that sees every Host: each named, with at most one location on each Host, a
 //! repository by its primary worktree or a directory outside one. Clients find out where a
 //! directory lies in git from its Host and say so here; Hosts know nothing of Projects. Its own
-//! computer and paired devices may change them. Hosts' agents read them, with the Host tool
-//! `list_projects` ([`crate::calls`]), and name one to the thread tools; they change none. A
-//! git Project's remote follows what a Host that resolves remotes reports for a location's
-//! repository through its open threads (WVE-213, [`crate::link`]).
+//! computer and paired devices may change them.
 
 use std::collections::BTreeMap;
 use std::collections::HashMap;
@@ -166,29 +163,6 @@ impl Shared {
         self.sync_credentials();
         self.credentials_changed.notify_one();
         Ok(project)
-    }
-
-    /// Note the remote `host`, a Host that resolves remotes (WVE-213), reports for the
-    /// repository at `repo` there, which a git Project located there follows
-    /// ([`crate::store::Store::reported_remote`]).
-    pub(crate) fn reported_remote(self: &Arc<Self>, host: &StoredHost, repo: &Path, remote: &str) {
-        match self.store.reported_remote(&host.host_id, repo, remote) {
-            Ok(Some(project)) => {
-                tracing::info!(
-                    project = %project.name,
-                    host = %host.host_id,
-                    remote,
-                    "a Project's remote is now what a Host it's on reports"
-                );
-                if project.git_credential.is_some() {
-                    self.sync_credentials();
-                }
-            }
-            Ok(None) => {}
-            Err(why) => {
-                tracing::warn!(host = %host.host_id, %why, "noting a repository's remote failed")
-            }
-        }
     }
 
     pub(crate) fn remove_project(self: &Arc<Self>, by: &str) -> Result<(), Error> {

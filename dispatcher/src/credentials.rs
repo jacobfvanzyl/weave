@@ -1,4 +1,4 @@
-//! The person's credentials (ADR 0036, WVE-239): what lets their agents and git act as them,
+//! The person's credentials (ADR 0036, WVE-239): tokens for Git and other services,
 //! kept encrypted in the Dispatcher's database and read only while it is unlocked.
 //!
 //! Each value is sealed with XChaCha20-Poly1305 under a random data key, bound to the
@@ -38,7 +38,7 @@ use zeroize::Zeroizing;
 use crate::internal;
 use crate::invalid;
 use crate::lock;
-use crate::signins;
+
 use crate::store::Store;
 use crate::store::credentials::SealedKey;
 use crate::store::push::SealedProvider;
@@ -94,15 +94,6 @@ struct Access {
 fn unseal_key(wrapping: &Key, sealed: &SealedKey) -> Option<Key> {
     let bytes = opened(wrapping, &sealed.nonce, &sealed.sealed, KEY_BINDING)?;
     Some(Zeroizing::new(bytes.as_slice().try_into().ok()?))
-}
-
-/// A sign-in opened for renewal: holds a clone of the data key so a rotated refresh token can
-/// still be sealed back into SQLite even if the person locks the Dispatcher mid-flight.
-pub(crate) struct OpenedSignIn {
-    pub(crate) key: Key,
-    pub(crate) agent: String,
-    pub(crate) value: Zeroizing<String>,
-    pub(crate) updated_at: Timestamp,
 }
 
 fn random<const N: usize>() -> Result<[u8; N], Error> {
@@ -381,128 +372,20 @@ impl Credentials {
                 "a credential's value is 1 to {LONGEST_VALUE} bytes"
             )));
         }
-        // A sign-in is for an agent, and is that agent's own file: checked by making the copy
-        // a Host would get of it.
-        let (agent, expires_at) = match (kind, agent) {
-            (CredentialKind::SignIn, Some(agent)) => {
-                let held = signins::copy(name, agent, value).map_err(invalid)?;
-                (Some(agent), held.expires_at)
-            }
-            (CredentialKind::SignIn, None) => {
-                return Err(invalid("a sign-in names the agent it is for"));
-            }
-            (CredentialKind::Token, Some(_)) => {
-                return Err(invalid("only a sign-in is for an agent"));
-            }
-            (CredentialKind::Token, None) => (None, None),
-        };
+        if !matches!(kind, CredentialKind::Token) || agent.is_some() {
+            return Err(invalid(
+                "Agent sign-ins are retired. Store a token without an agent.",
+            ));
+        }
         let key = self.key()?;
         let nonce = random::<NONCE_LENGTH>()?;
         let sealed = seal(&key, &nonce, value.as_bytes(), &binding(name, kind))?;
         store
-            .set_credential(name, kind, agent, expires_at, &nonce, &sealed)
+            .set_credential(name, kind, None, None, &nonce, &sealed)
             .map_err(internal)
     }
 
-    /// Open a sign-in for renewal. Fails with `credentialsLocked` while locked, or invalid
-    /// params when `name` doesn't exist or isn't a sign-in.
-    pub(crate) fn open_for_renewal(
-        &self,
-        store: &Store,
-        name: &str,
-    ) -> Result<OpenedSignIn, Error> {
-        let key = self.key()?;
-        let kept = store
-            .sealed_credential(name)
-            .map_err(internal)?
-            .ok_or_else(|| invalid(format!("no credential called {name}")))?;
-        if kept.kind != CredentialKind::SignIn {
-            return Err(invalid(format!(
-                "{name} isn't a sign-in, so it isn't renewed"
-            )));
-        }
-        let agent = kept
-            .agent
-            .ok_or_else(|| invalid(format!("sign-in {name} names no agent")))?;
-        let plain = opened(
-            &key,
-            &kept.nonce,
-            &kept.sealed,
-            &binding(&kept.name, kept.kind),
-        )
-        .ok_or_else(|| internal(format!("credential {name} doesn't open with this key")))?;
-        let value = std::str::from_utf8(&plain)
-            .map_err(|_| internal(format!("credential {name} isn't text")))?
-            .to_owned();
-        Ok(OpenedSignIn {
-            key,
-            agent,
-            value: Zeroizing::new(value),
-            updated_at: kept.updated_at,
-        })
-    }
-
-    /// Seal a renewed sign-in back under `name` if it hasn't been replaced or removed since
-    /// `expected_updated_at`.
-    pub(crate) fn save_renewed(
-        store: &Store,
-        key: &Key,
-        name: &str,
-        agent: &str,
-        expected_updated_at: Timestamp,
-        value: &str,
-    ) -> Result<Option<Credential>, Error> {
-        let held = signins::copy(name, agent, value).map_err(internal)?;
-        let nonce = random::<NONCE_LENGTH>()?;
-        let sealed = seal(
-            key,
-            &nonce,
-            value.as_bytes(),
-            &binding(name, CredentialKind::SignIn),
-        )?;
-        store
-            .replace_renewed_credential(name, expected_updated_at, held.expires_at, &nonce, &sealed)
-            .map_err(internal)
-    }
-
-    /// Backfill `expires_at` on any sign-in stored before migration 15 while unlocked.
-    pub(crate) fn backfill_expiries(&self, store: &Store) {
-        let Some(key) = lock(&self.access).key.clone() else {
-            return;
-        };
-        let Ok(credentials) = store.credentials() else {
-            return;
-        };
-        for credential in credentials {
-            if credential.expires_at.is_some() {
-                continue;
-            }
-            let (CredentialKind::SignIn, Some(agent)) = (credential.kind, &credential.agent) else {
-                continue;
-            };
-            let Ok(Some(kept)) = store.sealed_credential(&credential.name) else {
-                continue;
-            };
-            let Some(plain) = opened(
-                &key,
-                &kept.nonce,
-                &kept.sealed,
-                &binding(&kept.name, kept.kind),
-            )
-            .and_then(|plain| String::from_utf8(plain.to_vec()).ok().map(Zeroizing::new)) else {
-                continue;
-            };
-            if let Ok(copy) = signins::copy(&credential.name, agent, &plain)
-                && let Some(expires_at) = copy.expires_at
-            {
-                let _ = store.set_credential_expiry(&credential.name, expires_at);
-            }
-        }
-    }
-
-    /// The copies `host_id` holds at `now`: every sign-in (unable to renew), plus the git token
-    /// of each git Project located on `host_id` that names one, scoped to that Project's remote
-    /// with a 7-day cache lifetime. None while locked.
+    /// Short-lived copies for Git Projects located on this Host.
     pub(crate) fn for_host(
         &self,
         store: &Store,
@@ -513,42 +396,6 @@ impl Credentials {
             return Ok(None);
         };
         let mut copies = Vec::new();
-        for credential in store.credentials().map_err(internal)? {
-            let (CredentialKind::SignIn, Some(agent)) = (credential.kind, &credential.agent) else {
-                continue;
-            };
-            let Some(kept) = store
-                .sealed_credential(&credential.name)
-                .map_err(internal)?
-            else {
-                continue;
-            };
-            let opened = opened(
-                &key,
-                &kept.nonce,
-                &kept.sealed,
-                &binding(&kept.name, kept.kind),
-            )
-            .and_then(|plain| String::from_utf8(plain.to_vec()).ok().map(Zeroizing::new));
-            // One that won't open or isn't the agent's file any more is left out, not a
-            // reason to give Hosts none.
-            match opened.map(|value| signins::copy(&credential.name, agent, &value)) {
-                Some(Ok(copy)) => {
-                    if credential.expires_at.is_none()
-                        && let Some(expires_at) = copy.expires_at
-                    {
-                        let _ = store.set_credential_expiry(&credential.name, expires_at);
-                    }
-                    copies.push(copy);
-                }
-                Some(Err(why)) => {
-                    tracing::warn!(credential = %credential.name, %why, "a sign-in can't be given to Hosts");
-                }
-                None => {
-                    tracing::warn!(credential = %credential.name, "a sign-in doesn't open with this key");
-                }
-            }
-        }
         // Git credentials: only for git Projects that have a location on `host_id` and a remote.
         for project in store.projects().map_err(internal)? {
             if project.kind != ProjectKind::Git || project.location(host_id).is_none() {

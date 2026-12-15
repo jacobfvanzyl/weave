@@ -15,7 +15,7 @@ const checkout = `${project}.feature-keyboard`;
 const created = { key: 'mac:thread', sessionKey: `mac:${checkout}` };
 const actions = () => ({
   createWorktree: vi.fn<AppActions['createWorktree']>().mockResolvedValue(checkout),
-  createThread: vi.fn<AppActions['createThread']>().mockResolvedValue(created),
+  createFixtureThread: vi.fn<NonNullable<AppActions['createFixtureThread']>>().mockResolvedValue(created),
   startTerminal: vi.fn<NonNullable<AppActions['startTerminal']>>().mockResolvedValue({ id: 't', sessionKey: created.sessionKey }),
 });
 
@@ -77,7 +77,7 @@ describe('choosing where a new Session runs', () => {
     expect(option).toBeVisible();
     expect(list).toHaveBeenLastCalledWith(expect.objectContaining({ query: '', cursor: 2 }));
     expect(calls.createWorktree).not.toHaveBeenCalled();
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -96,9 +96,9 @@ describe('choosing where a new Session runs', () => {
     expect(listWorktrees).toHaveBeenCalledTimes(2);
     expect(calls.createWorktree).not.toHaveBeenCalled();
     if (allowed) {
-      expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+      expect(calls.createFixtureThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
     } else {
-      expect(calls.createThread).not.toHaveBeenCalled();
+      expect(calls.createFixtureThread).not.toHaveBeenCalled();
       expect(button('Start')).toBeDisabled();
       expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
     }
@@ -122,7 +122,7 @@ describe('choosing where a new Session runs', () => {
     else view.rerender(<Form {...props} offline />);
     view.rerender(<Form {...props} />);
     await act(async () => finish(listed));
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
     if (state === 'reopened') expect(screen.getByRole('combobox', { name: 'Find a Project' })).toBeVisible();
     else {
@@ -140,7 +140,7 @@ describe('choosing where a new Session runs', () => {
     if (pending === 'checkout') {
       calls.createWorktree.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(checkout); }));
     } else {
-      calls.createThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
+      calls.createFixtureThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
     }
     const { user, view, props } = await open({ ...calls, forThread }, { newWorktree: true, onClose, onCreated });
     await user.click(button('Add a first message'));
@@ -154,7 +154,7 @@ describe('choosing where a new Session runs', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(onCreated).not.toHaveBeenCalled();
     expect(forThread).not.toHaveBeenCalled();
-    if (pending === 'checkout') expect(calls.createThread).not.toHaveBeenCalled();
+    if (pending === 'checkout') expect(calls.createFixtureThread).not.toHaveBeenCalled();
     else expect(composerDrafts.get(created.key)?.text).toBe('Keep this draft');
   });
 
@@ -171,7 +171,7 @@ describe('choosing where a new Session runs', () => {
     expect(button('Worktree')).toHaveAccessibleDescription(/fix-reconnect/);
     await user.click(button('Start'));
     expect(calls.createWorktree).not.toHaveBeenCalled();
-    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: expect.stringMatching(/fix-reconnect$/) }));
+    expect(calls.createFixtureThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: expect.stringMatching(/fix-reconnect$/) }));
   });
 
   it('offers an unchecked local branch for a separate checkout and never fetches or starts it while searching', async () => {
@@ -190,7 +190,7 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createWorktree).not.toHaveBeenCalled();
     await user.click(start());
     expect(calls.createWorktree).toHaveBeenCalledWith({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs', requireLocal: true });
-    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+    expect(calls.createFixtureThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
   });
 
   it('returns to the same Project with the intended Host, base, branch, agent and first message', async () => {
@@ -271,14 +271,14 @@ describe('choosing where a new Session runs', () => {
     await user.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('no longer exists');
     expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ requireLocal: true });
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
     await user.click(await screen.findByRole('button', { name: 'Worktree' }));
     await user.click(button('Check out a branch…'));
     await user.type(screen.getByLabelText('Branch to check out'), 'feature/terminal-tabs');
     await user.click(button('Use branch'));
     await user.click(start());
     expect(calls.createWorktree.mock.calls[1][0]).toEqual({ hostId: 'host-mac', repo: project, branch: 'feature/terminal-tabs' });
-    expect(calls.createThread).toHaveBeenCalledOnce();
+    expect(calls.createFixtureThread).toHaveBeenCalledOnce();
   });
 
   it.each(['local', 'remote', 'from here'])('can start from the exact upstream of a %s pick', async (kind) => {
@@ -324,7 +324,7 @@ describe('choosing where a new Session runs', () => {
     await user.click(button('Cancel'));
     expect(onClose).toHaveBeenCalledOnce();
     expect(calls.createWorktree).not.toHaveBeenCalled();
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
   });
 
   it('asks origin for its current default even if the last known branch has been renamed', async () => {
@@ -338,7 +338,7 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createWorktree).toHaveBeenCalledWith({
       hostId: 'host-mac', repo: project, branch: suggested, fetchFrom: 'origin',
     });
-    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
+    expect(calls.createFixtureThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: checkout }));
   });
 
   it('keeps an explicitly chosen origin branch and a typed branch name through reconnect', async () => {
@@ -448,19 +448,19 @@ describe('choosing where a new Session runs', () => {
     await user.click(start());
     expect(await screen.findByRole('alert')).toHaveTextContent('No connection to origin');
     expect(branch()).toHaveValue('feature/keyboard');
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
     await user.click(screen.getByRole('checkbox'));
     expect(button('Start from')).toHaveTextContent('mainLocal');
     await user.click(start());
     expect(calls.createWorktree.mock.calls[1][0]).toEqual({
       hostId: 'host-mac', repo: project, branch: 'feature/keyboard', base: 'refs/heads/main',
     });
-    expect(calls.createThread).toHaveBeenCalledOnce();
+    expect(calls.createFixtureThread).toHaveBeenCalledOnce();
   });
 
   it('keeps a successful checkout selected if the agent could not start', async () => {
     const calls = actions();
-    calls.createThread.mockRejectedValueOnce(new Error('Agent unavailable'));
+    calls.createFixtureThread.mockRejectedValueOnce(new Error('Agent unavailable'));
     const listWorktrees = vi.fn<AppActions['listWorktrees']>().mockResolvedValueOnce(listing()).mockResolvedValue(listing({ branch: 'feature/keyboard' }));
     const { user } = await open({ ...calls, listWorktrees }, { newWorktree: true });
     await user.type(branch(), 'feature/keyboard');
@@ -472,8 +472,8 @@ describe('choosing where a new Session runs', () => {
     expect(button('Worktree')).toHaveTextContent('feature/keyboard');
     await user.click(button('Start'));
     expect(calls.createWorktree).toHaveBeenCalledOnce();
-    expect(calls.createThread).toHaveBeenCalledTimes(2);
-    expect(calls.createThread.mock.calls[1][0].cwd).toBe(checkout);
+    expect(calls.createFixtureThread).toHaveBeenCalledTimes(2);
+    expect(calls.createFixtureThread.mock.calls[1][0].cwd).toBe(checkout);
     expect(listWorktrees).toHaveBeenCalledTimes(2);
   });
 
@@ -527,10 +527,10 @@ describe('choosing where a new Session runs', () => {
     }
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(button('Worktree')).toHaveTextContent('linked-checkout');
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
     await user.click(button('Start'));
     expect(calls.createWorktree).toHaveBeenCalledOnce();
-    expect(calls.createThread.mock.calls[0][0].cwd).toBe(actualPath);
+    expect(calls.createFixtureThread.mock.calls[0][0].cwd).toBe(actualPath);
   });
 
   it('flattens automatic names only when a local weave branch blocks their prefix', async () => {
@@ -567,7 +567,7 @@ describe('choosing where a new Session runs', () => {
 
   it.each(['available', 'removed', 'switched'])('rechecks the created worktree after reconnect when it is %s', async (state) => {
     const calls = actions();
-    calls.createThread.mockRejectedValueOnce(new Error('Connection closed'));
+    calls.createFixtureThread.mockRejectedValueOnce(new Error('Connection closed'));
     const { user, view, props } = await open({
       ...calls,
       listWorktrees: async () => ({
@@ -588,14 +588,14 @@ describe('choosing where a new Session runs', () => {
     if (state === 'available') {
       expect(local).toHaveTextContent('feature/keyboard');
       await user.click(button('Start'));
-      expect(calls.createThread.mock.calls[1][0].cwd).toBe(checkout);
+      expect(calls.createFixtureThread.mock.calls[1][0].cwd).toBe(checkout);
     } else {
       expect(button('Start')).toBeDisabled();
       expect(screen.getByText(/choose a worktree again/i)).toBeVisible();
       await user.click(local);
       await user.click(screen.getByRole('option', { name: /main.*primary/i }));
       await user.click(button('Start'));
-      expect(calls.createThread.mock.calls[1][0].cwd).toBe(project);
+      expect(calls.createFixtureThread.mock.calls[1][0].cwd).toBe(project);
     }
     expect(calls.createWorktree).toHaveBeenCalledOnce();
   });
@@ -612,7 +612,7 @@ describe('choosing where a new Session runs', () => {
     expect(calls.createWorktree.mock.calls[0][0]).toMatchObject({ base: 'refs/remotes/origin/release/v2' });
     expect(calls.createWorktree.mock.calls[0][0]).not.toHaveProperty('fetchFrom');
     expect(calls.startTerminal).toHaveBeenCalledWith({ hostId: 'host-mac', directory: checkout });
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
   });
 
   it('shows a verifiable local base and an upgrade hint on a Host without branch lookup', async () => {
@@ -636,14 +636,14 @@ describe('choosing where a new Session runs', () => {
     const { user } = await open({ ...calls, listWorktrees });
     expect(button('Worktree')).toHaveTextContent('main');
     await user.click(button('Start'));
-    expect(calls.createThread).not.toHaveBeenCalled();
+    expect(calls.createFixtureThread).not.toHaveBeenCalled();
     expect(calls.createWorktree).not.toHaveBeenCalled();
     expect(await screen.findByRole('alert')).toHaveTextContent(/Choose a worktree again/);
     expect(button('Start')).toBeDisabled();
     await user.click(button('Worktree'));
     await user.click(screen.getByRole('option', { name: /unrelated/ }));
     await user.click(button('Start'));
-    expect(calls.createThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: project }));
+    expect(calls.createFixtureThread).toHaveBeenCalledWith(expect.objectContaining({ cwd: project }));
   });
 
   it('supports a directly entered commit even when the Host cannot search branches', async () => {
@@ -712,7 +712,7 @@ describe('choosing where a new Session runs', () => {
     const calls = actions();
     let finish!: () => void;
     if (step === 'switching before send') {
-      calls.createThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
+      calls.createFixtureThread.mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(created); }));
     }
     const send = vi.fn(() => new Promise<void>((_, reject) => { finish = () => reject(new Error('Disconnected')); }));
     function Desk({ dispatcher }: { dispatcher: string }) {

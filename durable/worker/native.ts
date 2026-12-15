@@ -129,9 +129,6 @@ export class NativeThread extends DurableObject<NativeEnv> {
       const state = socket.deserializeAttachment();
       if (state?.nonce) return authenticate(socket, this.#env, state, frame);
       if (!state?.client) {
-        // This fixture has no Host operations. A collector can wait but
-        // cannot submit native commands or read the journal.
-        if (state === "ready" && frame.type === "pull") return socket.send(JSON.stringify({ type: "idle" }));
         return socket.close(1008, "Client grant required");
       }
       await this.#thread.receive(frame, {

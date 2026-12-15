@@ -1,3 +1,5 @@
+import { sessionKey } from '@/app/app-controller';
+import { selection } from '@/host/native-threads';
 // New Session (WVE-220): a Project first, then what the Session starts with. A Session is a
 // directory on one Host, so a Project gives both; "Other directory" is for one no Project has.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
@@ -76,7 +78,7 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
   useEffect(() => { if (error) failure.current?.scrollIntoView?.({ block: 'nearest' }); }, [error]);
   const project = projectId ? projects.find(({ id }) => id === projectId) : undefined;
   const host = connected.find(({ id }) => id === hostId);
-  const agents = model.agents[hostId] ?? [];
+  const agents = model.native?.managed ? [{ id: 'native', name: 'Thread' }] : actions.createFixtureThread ? model.agents[hostId] ?? [] : [];
   const canTerminal = Boolean(host?.canTerminals && actions.startTerminal);
   const cwd = directory.trim();
   const online = Boolean(host && (!projectId || project?.locations.some((there) => there.hostId === hostId && there.path === cwd)));
@@ -86,6 +88,7 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
     const last = loadLastChoices();
     const there = connected.find(({ id }) => id === on);
     if (last.terminal && there?.canTerminals && actions.startTerminal) return TERMINAL;
+    if (model.native?.managed) return 'native';
     return lastUsedFirst(model.agents[on] ?? [], last.agentId)[0]?.id ?? (there?.canTerminals && actions.startTerminal ? TERMINAL : '');
   };
   const onHost = (on: string, at?: string) => {
@@ -95,6 +98,7 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
     setStart((previous) => {
       const available = previous === TERMINAL
         ? !!actions.startTerminal && connected.some((host) => host.id === on && host.canTerminals)
+        : previous === 'native' ? model.native?.managed
         : model.agents[on]?.some((agent) => agent.id === previous);
       return available ? previous : startOn(on);
     });
@@ -200,8 +204,13 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
         if (!active()) return;
         saveLastChoices({ terminal: true, ...(project ? {} : { hostId }) });
         if (started) onStarted?.(started);
-      } else {
-        const created = await actions.createThread({ hostId, cwd: destination, agentId: start });
+      } else if (start === 'native' && model.native?.managed) {
+        const id = await model.native.create(crypto.randomUUID());
+        if (!active()) return;
+        saveLastChoices({ terminal: false, ...(project ? {} : { hostId }) });
+        onCreated?.({ key: selection(id), sessionKey: sessionKey(hostId, destination) });
+      } else if (actions.createFixtureThread) {
+        const created = await actions.createFixtureThread({ hostId, cwd: destination, agentId: start });
         if (created && firstMessage && recover) {
           const { forThread } = actions;
           await recover(created.key, active() && worktree.isCurrent() && forThread
@@ -388,12 +397,12 @@ export function NewSessionDialog({ controller, sessions, target, suspended, onCl
               <div className='grid gap-1.5'>
                 <Label htmlFor='new-session-start'>Start with</Label>
                 <NativeSelect id='new-session-start' value={start} onChange={(event) => setStart(event.target.value)}>
-                  {!available && <option value={start} disabled>{agents.length || canTerminal ? 'Choose an agent' : 'No agents available'}</option>}
+                  {!available && <option value={start} disabled>{agents.length || canTerminal ? 'Choose how to start' : 'No Thread directory or terminal available'}</option>}
                   {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name}</option>)}
                   {canTerminal && <option value={TERMINAL}>Terminal</option>}
                 </NativeSelect>
               </div>
-              {start !== TERMINAL && actions.forThread && (message === undefined ? (
+              {actions.createFixtureThread && start !== 'native' && start !== TERMINAL && actions.forThread && (message === undefined ? (
                 <Button className='w-fit px-1 text-xs text-muted-foreground pointer-coarse:h-10' type='button' variant='ghost' onClick={() => setMessage('')}>
                   <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.7} />Add a first message
                 </Button>

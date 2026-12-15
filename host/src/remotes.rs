@@ -21,7 +21,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 use std::time::Instant;
 
-use weave_agents::environment::LiveEnvironment;
+use crate::environment::LiveEnvironment;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 

@@ -24,14 +24,12 @@ use weave_host_protocol::devices::DeviceId;
 use weave_host_protocol::devices::DeviceInfo;
 use weave_host_protocol::devices::Jwk;
 use weave_host_protocol::devices::auth_message;
-use weave_host_protocol::tools::Tool;
 pub(crate) use weave_remote::pairing::random_bytes;
 pub(crate) use weave_remote::pairing::random_id;
 use weave_remote::pairing::signed;
 
-use crate::journal::now_ms;
-use crate::service_tools;
-use crate::thread::lock;
+use crate::storage::lock;
+use crate::storage::now_ms;
 
 pub(crate) struct Devices {
     /// `devices.json`; none for a Host that keeps it in memory only.
@@ -72,12 +70,6 @@ struct Stored {
     /// A service: the Dispatcher always, and before WVE-197 a service that paired (ADR 0027).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     service: bool,
-    /// The tools it declared, which threads offer (WVE-171).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    tools: Vec<Tool>,
-    /// It reaches the person's other Hosts, as it declared with its tools (ADR 0029).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    hosts: bool,
     /// The Dispatcher the Host joined (ADR 0030), rather than a device that paired before
     /// WVE-197. Written still, so an older weave reading the file doesn't take it for one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -198,8 +190,6 @@ impl Devices {
             paired_at: now_ms(),
             last_seen_at: None,
             service: true,
-            tools: Vec::new(),
-            hosts: false,
             joined: true,
         });
         self.save(&state);
@@ -228,62 +218,6 @@ impl Devices {
         }
     }
 
-    /// Replace the tools the service `device_id` serves with `tools`, and say whether it reaches
-    /// the person's other Hosts: the names agents see, or why they can't be declared. Only the
-    /// Dispatcher the Host joined is a service.
-    pub(crate) fn declare_tools(
-        &self,
-        device_id: &str,
-        tools: Vec<Tool>,
-        hosts: bool,
-    ) -> Result<Vec<String>, String> {
-        let mut state = lock(&self.state);
-        let Some(stored) = state
-            .joined
-            .as_mut()
-            .filter(|stored| stored.id == device_id && stored.service)
-        else {
-            return Err("only a service declares tools".to_owned());
-        };
-        let names = service_tools::named(&service_tools::prefix(&stored.name), &tools)?;
-        stored.tools = tools;
-        stored.hosts = hosts;
-        self.save(&state);
-        Ok(names)
-    }
-
-    /// Every tool the Dispatcher declared, as threads offer them.
-    pub(crate) fn service_tools(&self) -> Vec<service_tools::Offered> {
-        let state = lock(&self.state);
-        state
-            .joined
-            .iter()
-            .filter(|stored| stored.service)
-            .flat_map(|stored| {
-                let prefix = service_tools::prefix(&stored.name);
-                stored.tools.iter().map(move |tool| service_tools::Offered {
-                    tool: Tool {
-                        name: format!("{prefix}__{}", tool.name),
-                        ..tool.clone()
-                    },
-                    own: tool.name.clone(),
-                    service: stored.id.clone(),
-                    service_name: stored.name.clone(),
-                })
-            })
-            .collect()
-    }
-
-    /// The service that reaches the person's other Hosts, if the Dispatcher said so: its id and
-    /// name.
-    pub(crate) fn hosts_service(&self) -> Option<(DeviceId, String)> {
-        lock(&self.state)
-            .joined
-            .as_ref()
-            .filter(|stored| stored.service && stored.hosts)
-            .map(|stored| (stored.id.clone(), stored.name.clone()))
-    }
-
     /// Write `state`, replacing the file whole.
     fn save(&self, state: &State) {
         let Some(path) = &self.path else {
@@ -305,7 +239,7 @@ pub(crate) fn write_private(path: &Path, value: &impl Serialize) -> std::io::Res
     let json = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
     let temporary = path.with_extension("json.tmp");
     let written = (|| {
-        let mut out = crate::journal::private_file(&temporary, true)?;
+        let mut out = crate::storage::private_file(&temporary, true)?;
         out.write_all(&json)?;
         out.sync_all()?;
         std::fs::rename(&temporary, path)
@@ -390,10 +324,6 @@ mod tests {
         let devices = Devices::load(Some(path.clone()));
         assert_eq!(devices.host_id(), "h-1");
         assert!(devices.serve_entry_left());
-        assert_eq!(
-            devices.hosts_service(),
-            Some(("D-1".to_owned(), "Dispatcher".to_owned()))
-        );
         let written = read(&path);
         let kept: Vec<&str> = written["devices"]
             .as_array()
@@ -459,45 +389,6 @@ mod tests {
             Devices::load(Some(path))
                 .verify("D-2", "n3", &signature)
                 .is_none()
-        );
-    }
-
-    #[test]
-    fn the_dispatcher_declares_tools_and_says_it_reaches_the_hosts() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("devices.json");
-        let devices = Devices::load(Some(path.clone()));
-        let tool = Tool {
-            name: "add_schedule".to_owned(),
-            title: "Add a schedule".to_owned(),
-            description: "Add a schedule to the Dispatcher".to_owned(),
-            input_schema: serde_json::json!({"type": "object"}),
-        };
-        assert!(
-            devices
-                .declare_tools("D-1", vec![tool.clone()], true)
-                .is_err(),
-            "only the Dispatcher it joined declares tools"
-        );
-        let (_, jwk) = key();
-        devices.join("D-1", "Dispatcher", jwk);
-        assert_eq!(devices.hosts_service(), None);
-        let names = devices
-            .declare_tools("D-1", vec![tool], true)
-            .expect("declared");
-        assert_eq!(names, vec!["dispatcher__add_schedule".to_owned()]);
-        let reloaded = Devices::load(Some(path));
-        assert_eq!(
-            reloaded.hosts_service(),
-            Some(("D-1".to_owned(), "Dispatcher".to_owned()))
-        );
-        assert_eq!(
-            reloaded
-                .service_tools()
-                .into_iter()
-                .map(|offered| offered.tool.name)
-                .collect::<Vec<_>>(),
-            vec!["dispatcher__add_schedule".to_owned()]
         );
     }
 }

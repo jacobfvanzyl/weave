@@ -19,7 +19,7 @@ use weave_host_protocol::host::ServeEntryLeft;
 use weave_remote::access::Serve;
 
 use crate::devices::Devices;
-use crate::thread::lock;
+use crate::storage::lock;
 
 /// Where the entry a Host made forwarded to, and how to remove it.
 pub struct FormerServe {

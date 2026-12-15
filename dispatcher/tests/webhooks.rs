@@ -2,7 +2,6 @@
 #![allow(clippy::expect_used)]
 
 mod common;
-use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -14,17 +13,12 @@ use weave_dispatcher::Dispatcher;
 use weave_dispatcher::ingress::Reject;
 use weave_host_protocol::ingress::ChangeRule;
 use weave_host_protocol::ingress::ConfigureConnection;
-use weave_host_protocol::ingress::ListConnections;
 use weave_host_protocol::ingress::Rule;
 use weave_host_protocol::ingress::Source;
 use weave_host_protocol::ingress::Target;
 
-use common::WAIT;
-use common::World;
 use common::ask;
-use common::host_until;
 use common::start;
-use common::threads;
 
 const KEY: &[u8] = b"only for an isolated webhook fixture";
 const PASS: &str = "a temporary credential passphrase";
@@ -88,72 +82,6 @@ async fn setup(d: &Dispatcher, dir: &std::path::Path, target: Target) -> String 
         .next()
         .expect("route")
         .to_owned()
-}
-
-#[tokio::test]
-async fn disconnected_edge_retries_a_lost_ack_even_after_restart() {
-    let world = World::new().await;
-    let dir = tempfile::tempdir().expect("dir");
-    let (d, task) = start(dir.path());
-    world.join(&d, dir.path(), "studio").await;
-    let host = world.host_id().await;
-    host_until(&d, &host, |h| h.connected).await;
-    let route = setup(
-        &d,
-        dir.path(),
-        Target::Run {
-            host: host.clone(),
-            agent: "fake".into(),
-            cwd: world.dir.path().to_owned(),
-        },
-    )
-    .await;
-    d.stop().await;
-    task.abort();
-    let _ = task.await;
-    drop(d);
-    let edge = Edge::signed(route, "msg_1", BODY, weave_remote::now_ms());
-    let (d, task) = start(dir.path());
-    assert_eq!(edge.send(&d), Err(Reject::Locked));
-    d.unlock_credentials(PASS.into(), false)
-        .await
-        .expect("unlock");
-    assert_eq!(
-        d.accept_receipt(&edge.route, &edge.headers, b"{}", edge.at),
-        Err(Reject::Signature)
-    );
-    assert_eq!(
-        d.accept_receipt(&edge.route, &edge.headers, &vec![0; 210_000], edge.at),
-        Err(Reject::Large)
-    );
-    let id = edge.send(&d).expect("admit");
-    assert_eq!(edge.send(&d), Ok(id.clone()));
-    let cli = ask(dir.path()).await;
-    tokio::time::timeout(WAIT, async {
-        loop {
-            let report = cli.send(ListConnections {}).await.expect("list");
-            assert_eq!(report.receipts.len(), 1);
-            if report.receipts[0].state == "delivered" {
-                break;
-            }
-            assert_ne!(report.receipts[0].state, "failed");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .expect("started");
-    d.stop().await;
-    task.abort();
-    let _ = task.await;
-    drop(d);
-    let (d, _task) = start(dir.path());
-    d.unlock_credentials(PASS.into(), false)
-        .await
-        .expect("unlock");
-    assert_eq!(edge.send(&d), Ok(id));
-    host_until(&d, &host, |h| h.connected).await;
-    assert_eq!(threads(&world).await.len(), 1);
-    d.stop().await;
 }
 
 #[tokio::test]

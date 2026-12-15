@@ -1,10 +1,6 @@
 //! A client of the weave Host: connecting and saying hello, typed requests, and everything the
 //! Host sends, in the order it sent it.
 //!
-//! Notifications arrive as [`HostEvent`]s on one channel. Opening a thread with
-//! [`HostHandle::open`] answers on that channel too, ahead of the events that follow the
-//! answer on the wire, so a client knows whether to reset its transcript before the replay
-//! arrives.
 //!
 //! Local clients use the Unix socket. Remote ones reach a Host through the Dispatcher, which
 //! carries their connections to any of the person's Hosts ([`carry`]), as a device paired with it
@@ -16,7 +12,6 @@ mod enclave;
 mod key_file;
 pub mod paired;
 pub mod remote;
-pub mod runtime;
 
 use agent_client_protocol::Builder;
 use agent_client_protocol::ConnectTo;
@@ -52,11 +47,7 @@ use weave_host_protocol::sessions::SessionEndedNotification;
 use weave_host_protocol::sessions::SessionUpdatedNotification;
 use weave_host_protocol::terminals::TerminalRemovedNotification;
 use weave_host_protocol::terminals::TerminalUpdatedNotification;
-use weave_host_protocol::threads::AttachThreadRequest;
-use weave_host_protocol::threads::CreateThreadRequest;
-use weave_host_protocol::threads::Replay;
 use weave_host_protocol::threads::ThreadRemovedNotification;
-use weave_host_protocol::threads::ThreadState;
 use weave_host_protocol::threads::ThreadUpdatedNotification;
 use weave_host_protocol::tools::HostCallNotification;
 use weave_host_protocol::tools::ToolCallCancelledNotification;
@@ -101,28 +92,8 @@ pub enum HostEvent {
     ToolCallCancelled(ToolCallCancelledNotification),
     /// Progress while a `repos/clone` request is running on the Host.
     CloneProgress(CloneRepositoryProgressNotification),
-    /// The answer to [`HostHandle::open`], ahead of the events that follow it.
-    Opened {
-        tag: u64,
-        result: Result<Box<OpenedThread>, Error>,
-    },
     /// The connection ended. Carries the reason unless it closed cleanly.
     Disconnected(Option<Error>),
-}
-
-/// A thread opened by [`HostHandle::open`], with this client attached.
-#[derive(Clone, Debug)]
-pub struct OpenedThread {
-    pub state: ThreadState,
-    /// What the replay that follows covers; none for a new thread.
-    pub replay: Option<Replay>,
-}
-
-/// A thread to open: a new one, or one by id.
-#[derive(Clone, Debug)]
-pub enum Open {
-    Create(CreateThreadRequest),
-    Attach(AttachThreadRequest),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +132,6 @@ impl std::ops::Deref for HostConnection {
 #[derive(Clone)]
 pub struct HostHandle {
     cx: ConnectionTo<Host>,
-    events: mpsc::UnboundedSender<HostEvent>,
     hello: HelloResponse,
 }
 
@@ -370,7 +340,7 @@ impl HostConnection {
         };
         Ok((
             Self {
-                handle: HostHandle { cx, events, hello },
+                handle: HostHandle { cx, hello },
                 shutdown,
                 driver,
             },
@@ -487,41 +457,5 @@ impl HostHandle {
         request: Request,
     ) -> Result<Request::Response, Error> {
         self.cx.send_request(request).block_task().await
-    }
-
-    /// Open a thread; the answer arrives as [`HostEvent::Opened`] with `tag`, in order with
-    /// the thread's events.
-    pub fn open(&self, open: Open, tag: u64) -> Result<(), Error> {
-        let events = self.events.clone();
-        match open {
-            Open::Create(request) => {
-                self.cx
-                    .send_request(request)
-                    .on_receiving_result(async move |result| {
-                        let result = result.map(|state| {
-                            Box::new(OpenedThread {
-                                state,
-                                replay: None,
-                            })
-                        });
-                        let _ = events.send(HostEvent::Opened { tag, result });
-                        Ok(())
-                    })
-            }
-            Open::Attach(request) => {
-                self.cx
-                    .send_request(request)
-                    .on_receiving_result(async move |result| {
-                        let result = result.map(|attached| {
-                            Box::new(OpenedThread {
-                                state: attached.state,
-                                replay: Some(attached.replay),
-                            })
-                        });
-                        let _ = events.send(HostEvent::Opened { tag, result });
-                        Ok(())
-                    })
-            }
-        }
     }
 }

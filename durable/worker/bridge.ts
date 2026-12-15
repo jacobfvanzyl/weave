@@ -2,15 +2,9 @@ export type Env = {
   THREADS: DurableObjectNamespace;
   THREAD_ID: string;
   CLIENT_SECRET: string;
-  BRIDGE_SECRET: string;
-  BUILD_HOST?: string;
   PLACEMENTS?: string;
-  placement?: boolean;
 };
-// Independent capabilities. A collector never gains access to the transcript
-// or to pending answers, even when it knows the Thread ID.
 function channel(url: URL, env: Env) {
-  if (url.pathname === `/v1/threads/${env.THREAD_ID}/operations`) return "operations";
   if (url.pathname === `/v1/threads/${env.THREAD_ID}/client` && env.CLIENT_SECRET) return "client";
 }
 // Only provisioned names may instantiate an object. Select the same
@@ -21,7 +15,7 @@ export function forObject(ctx: DurableObjectState, env: Env): Env {
     ctx.id.equals(env.THREADS.idFromName(g.THREAD_ID)),
   );
   if (!grant) throw new Error("Unprovisioned Thread");
-  return { ...grant, THREADS: env.THREADS, placement: true };
+  return { ...grant, THREADS: env.THREADS };
 }
 
 export default {
@@ -43,10 +37,8 @@ export default {
 export function upgrade(ctx: DurableObjectState, env: Env, request: Request, directory = false) {
   const route = directory ? "directory" : channel(new URL(request.url), env);
   if (
-    !/^[A-Za-z0-9_-]{43}$/.test(env.BRIDGE_SECRET) ||
     !route ||
-    (route !== "operations" &&
-      (!/^[A-Za-z0-9_-]{43}$/.test(env.CLIENT_SECRET) || env.CLIENT_SECRET === env.BRIDGE_SECRET)) ||
+    !/^[A-Za-z0-9_-]{43}$/.test(env.CLIENT_SECRET) ||
     !env.THREAD_ID ||
     (!directory && !ctx.id.equals(env.THREADS.idFromName(env.THREAD_ID)))
   ) {
@@ -68,9 +60,8 @@ export async function authenticate(
   { nonce: challenge, route }: { nonce: string; route: string },
   request: { type: string; nonce: string; proof: string },
 ) {
-  const client = route !== "operations";
-  const domain =
-    route === "directory" ? "weave-directory-v1" : client ? "weave-client-v1" : "weave-operation-v1";
+  if (route !== "directory" && route !== "client") return socket.close(1008, "Invalid route");
+  const domain = route === "directory" ? "weave-directory-v1" : "weave-client-v1";
   // Consume the challenge before yielding, including on an invalid attempt.
   socket.serializeAttachment("checking");
   if (
@@ -83,7 +74,7 @@ export async function authenticate(
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
     "raw",
-    encoder.encode(client ? env.CLIENT_SECRET : env.BRIDGE_SECRET),
+    encoder.encode(env.CLIENT_SECRET),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["verify", "sign"],
@@ -102,7 +93,7 @@ export async function authenticate(
     .replaceAll("/", "_")
     .replaceAll("=", "");
   socket.serializeAttachment(
-    route === "directory" ? { directory: true } : client ? { client: true } : "ready",
+    route === "directory" ? { directory: true } : { client: true },
   );
   socket.send(JSON.stringify({ type: "authenticated", proof }));
 }

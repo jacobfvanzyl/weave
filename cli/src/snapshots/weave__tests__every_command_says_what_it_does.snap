@@ -11,28 +11,24 @@ Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
   whoami       Show your Dispatcher and authenticated device
-  run          Run one prompt on a native Thread. Use host-run for legacy agent options
-  host-run     Legacy ACP headless run on a Host
+  run          Run one prompt on a native Thread
   status       Show the Dispatcher and connected Hosts
-  threads      Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
-  agents       The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
   schedules    Schedule a prompt for a Bot or Thread, run it now, or inspect earlier occurrences
   edge         Connect the Dispatcher to an optional public webhook Edge
   connections  Manage external event sources and inspect their health
   rules        Route signed events to a Bot, a thread or your inbox
   hosts        Your Hosts the Dispatcher starts work on: list them, have one join it, or remove one
   projects     Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
-  credentials  Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove one
+  credentials  Manage encrypted Dispatcher credentials for Git and services
   dotfiles     Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across your Hosts as file-level symlinks
   bots         Named long-lived Pi Threads for messages, schedules and webhook rules
-  host-bots    Legacy ACP Bots and their Host schedules
   inbox        List requests waiting for you across your Hosts, without marking them seen
   pair         Pair one of your devices, or another computer, with the Dispatcher, through which it reaches your Hosts. Run it where the Dispatcher runs
   devices      Devices paired with the Dispatcher: list them, or revoke one
   terminals    List the Host's terminals or attach to one here
   screens      Check screen sharing on this Mac, or request access for its Host
   worktrees    Git worktrees: what worktrunk asks the weave Host before it removes one
-  daemon       Manage the weave Host, which runs agents so their threads outlive clients
+  daemon       Manage machine services on this Host
   dispatcher   The Dispatcher, which starts work on your Hosts while you're away: run, start, stop or install it, or pair this computer with it where it runs on another
   help         Print this message or the help of the given subcommand(s)
 
@@ -373,7 +369,7 @@ Options:
           Print help
 
 $ weave run --help
-Run one prompt on a native Thread. Use host-run for legacy agent options
+Run one prompt on a native Thread
 
 Usage: weave run [OPTIONS] [TEXT]...
 
@@ -403,85 +399,6 @@ Options:
   -h, --help
           Print help
 
-$ weave host-run --help
-Legacy ACP headless run on a Host
-
-Usage: weave host-run [OPTIONS] [PROMPT]... [-- <COMMAND>...]
-
-Arguments:
-  [PROMPT]...
-          The prompt; read from stdin when omitted or `-`. Before the agent's arguments, whose custom command comes last, after `--`
-
-  [COMMAND]...
-          A custom agent command and its arguments, given after `--`
-
-Options:
-      --agent <AGENT>
-          Agent to launch: a preset (claude, codex, gemini), one defined in the config file, or an ACP registry agent's id (`weave agents` lists them)
-
-      --trace [<TRACE>]
-          Append a protocol trace of the agent to this file, viewable with agent-client-protocol-trace-viewer. Through the weave Host, which writes the trace in its own directory and says where, give it without a file
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-      --cwd <CWD>
-          Thread working directory. Defaults to the current directory
-
-      --add-dir <DIR>
-          An extra workspace root for the thread; repeatable. Needs agent support
-
-      --no-fs
-          Don't offer the agent fs/read_text_file and fs/write_text_file
-
-      --no-terminal
-          Don't offer the agent terminals for running commands
-
-      --resume <THREAD_ID>
-          Reopen a thread by id
-
-      --continue
-          Reopen the thread last used in this directory (one open in the daemon first), with the agent last used here unless --agent or `--` names one
-
-      --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
-
-      --otherwise <reject|wait>
-          Unapproved tools and questions on a new thread: reject when unattended (default), or wait up to 30 minutes for you, even after detaching. Expiry never approves
-
-      --mode <MODE>
-          The mode a new thread starts in, by the agent's id or name for it, such as Claude's `default`; the agent's configured `mode` when omitted, which approves for itself what `--approve` doesn't
-
-      --detach
-          Leave the turn running in the weave Host and print the thread's id
-
-      --key <KEY>
-          A name of your choosing, such as a UUID: running again with it, after a dropped connection, starts nothing twice and follows the turn the first run started
-
-      --label <LABEL>
-          A label for a new thread, to find it by (`weave threads list --label`); repeatable
-
-      --timeout <DURATION>
-          Stop waiting after this long, exiting 8; the turn goes on. Seconds, or with a unit: 500ms, 90s, 5m, 2h
-
-      --keep-waiting
-          Wait on while the turn waits on a person to answer it, rather than exiting 7
-
-      --json
-          Print the thread's journal events (`thread/event`) as JSON lines instead of the reply's text; with --detach, the Host's answer (`thread/run`)
-
-      --no-daemon
-          Run the agent in this process rather than the weave Host
-
-      --host <HOST>
-          Run it on another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher. A new thread works in this directory's counterpart under the home there, unless --cwd names one there
-
-      --project <PROJECT>
-          Run it in a Project, by its name or id as `weave projects` lists them: in its location on the Host, a repository's primary worktree. On this computer's Host unless --host names another; a Project with no location there is refused
-
-  -h, --help
-          Print help
-
 $ weave status --help
 Show the Dispatcher and connected Hosts
 
@@ -490,462 +407,6 @@ Usage: weave status [OPTIONS]
 Options:
       --json
           Print machine-readable JSON
-
-  -h, --help
-          Print help
-
-$ weave threads --help
-Threads open in the weave Host: list, read, prompt or steer them, stop a turn, or close one
-
-Usage: weave threads [OPTIONS] [COMMAND]
-
-Commands:
-  create         Create a Durable Thread with --durable. Only the named Host may run its operations
-  list           List the threads open in the weave Host (the default)
-  read           Read a thread: how it lists and its latest turn on stderr, and the agent's last message in that turn on stdout
-  prompt         Send a thread a prompt: it starts a turn at once if none runs, or waits in the thread's queue for the running one to end. The prompt's id is its turn's
-  steer          Send a message into a thread's running turn, without starting another; it fails when no turn runs
-  cancel         Stop the turn a thread is running
-  close          Close a thread for everyone. Closing a Durable Thread is final
-  watch          Print the Host's threads as they open, change and close, as JSON lines: a `threads/updated` for each at first, then one for every change, until stopped
-  follow         Follow an open thread as it goes, without being one of its clients: the agent's reply as text, or with --json its journal events (`thread/event`) as JSON lines
-  set-successor  Name the thread an open thread's work goes on in, its successor: clients following it may follow that, and reports to it go there. Named once
-  label          Add labels to an open thread and take others off, and print its labels. Labels mean nothing to the Host: they're for finding threads, and labelled threads are kept past the Host's two weeks
-  help           Print this message or the help of the given subcommand(s)
-
-Options:
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-      --project <PROJECT>
-          List only the threads in this Project, as `weave threads list --project` does
-
-  -h, --help
-          Print help
-
-$ weave threads create --help
-Create a Durable Thread with --durable. Only the named Host may run its operations
-
-Usage: weave threads create [OPTIONS] --compute <HOST_ID> --name <NAME>
-
-Options:
-      --compute <HOST_ID>
-          The Host ID listed by weave threads list --durable for running tools
-
-      --name <NAME>
-          A name for finding this Thread in the app and CLI
-
-      --key <KEY>
-          Reuse this key after a dropped response to recover the same Thread
-
-      --json
-          Print the whole placement as JSON instead of the Thread ID
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads list --help
-List the threads open in the weave Host (the default)
-
-Usage: weave threads list [OPTIONS]
-
-Options:
-      --activity <ACTIVITY>
-          Only the threads doing this
-
-          [possible values: idle, running, waiting]
-
-      --label <LABEL>
-          Only the threads that carry this label; given again, those that carry every one
-
-      --project <PROJECT>
-          Only the threads in this Project, by its name or id as `weave projects` lists them: in its location on the Host, a repository's worktrees included, and not in a Project inside it
-
-      --json
-          Print them as JSON
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads read --help
-Read a thread: how it lists and its latest turn on stderr, and the agent's last message in that turn on stdout
-
-Usage: weave threads read [OPTIONS] <THREAD_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-Options:
-      --turn <TURN_ID>
-          Read this turn rather than the latest, as `threads prompt` named it
-
-      --json
-          Print the Host's answer (`threads/get`) as JSON
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads prompt --help
-Send a thread a prompt: it starts a turn at once if none runs, or waits in the thread's queue for the running one to end. The prompt's id is its turn's
-
-Usage: weave threads prompt [OPTIONS] <THREAD_ID> [PROMPT]...
-
-Arguments:
-  <THREAD_ID>
-
-
-  [PROMPT]...
-          The prompt; read from stdin when omitted or `-`
-
-Options:
-      --json
-          Print the Host's answer (`queue/add`, or `turn/steer`) as JSON; with --wait, the turn's journal events as JSON lines
-
-      --key <KEY>
-          A name of your choosing, such as a UUID: prompting again with it, after a dropped connection, queues nothing twice and answers as the first time did
-
-      --wait
-          Wait for the turn and print the agent's reply, exiting as `weave host-run` does
-
-      --timeout <DURATION>
-          Stop waiting after this long, exiting 8; the turn goes on. Seconds, or with a unit: 500ms, 90s, 5m, 2h
-
-      --keep-waiting
-          Wait on while the turn waits on a person to answer it, rather than exiting 7
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads steer --help
-Send a message into a thread's running turn, without starting another; it fails when no turn runs
-
-Usage: weave threads steer [OPTIONS] <THREAD_ID> [PROMPT]...
-
-Arguments:
-  <THREAD_ID>
-
-
-  [PROMPT]...
-          The prompt; read from stdin when omitted or `-`
-
-Options:
-      --json
-          Print the Host's answer (`queue/add`, or `turn/steer`) as JSON; with --wait, the turn's journal events as JSON lines
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads cancel --help
-Stop the turn a thread is running
-
-Usage: weave threads cancel [OPTIONS] <THREAD_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-Options:
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads close --help
-Close a thread for everyone. Closing a Durable Thread is final
-
-Usage: weave threads close [OPTIONS] <THREAD_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-Options:
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads watch --help
-Print the Host's threads as they open, change and close, as JSON lines: a `threads/updated` for each at first, then one for every change, until stopped
-
-Usage: weave threads watch [OPTIONS]
-
-Options:
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads follow --help
-Follow an open thread as it goes, without being one of its clients: the agent's reply as text, or with --json its journal events (`thread/event`) as JSON lines
-
-Usage: weave threads follow [OPTIONS] <THREAD_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-Options:
-      --turn <TURN_ID>
-          Follow this turn, as `threads prompt` or `host-run --detach` named it, from its start to its end, exiting as `weave host-run` does for it; one that has ended prints at once
-
-      --after <SEQ>
-          Start after this position in its journal rather than with what happens next
-
-      --until-turn-ends
-          Stop when a turn ends, exiting as `weave host-run` does for it: the next turn to start, or without --after, the one running now
-
-      --timeout <DURATION>
-          Stop waiting after this long, exiting 8; the turn goes on. Seconds, or with a unit: 500ms, 90s, 5m, 2h
-
-      --keep-waiting
-          Wait on while the turn waits on a person to answer it, rather than exiting 7
-
-      --json
-          Print its journal events as JSON lines
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads set-successor --help
-Name the thread an open thread's work goes on in, its successor: clients following it may follow that, and reports to it go there. Named once
-
-Usage: weave threads set-successor [OPTIONS] <THREAD_ID> <SUCCESSOR_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-  <SUCCESSOR_ID>
-          The thread its work goes on in
-
-Options:
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave threads label --help
-Add labels to an open thread and take others off, and print its labels. Labels mean nothing to the Host: they're for finding threads, and labelled threads are kept past the Host's two weeks
-
-Usage: weave threads label [OPTIONS] <THREAD_ID>
-
-Arguments:
-  <THREAD_ID>
-
-
-Options:
-      --add <LABEL>
-          A label to add: letters, digits and - _ . : / only
-
-      --remove <LABEL>
-          A label to take off
-
-      --host <HOST>
-          The threads of another of your Hosts, by its id or name as `weave hosts` lists them, through the Dispatcher
-
-      --durable
-          Use the Dispatcher's experimental Durable Threads (scripted model)
-
-  -h, --help
-          Print help
-
-$ weave agents --help
-The agents weave launches: list them, move them to their newest releases, sign in to or out of one, or try one with a prompt
-
-Usage: weave agents [COMMAND]
-
-Commands:
-  list    The agents `--agent` accepts: presets, the config's, and the ACP registry's (the default)
-  update  Move the agents weave launches to their newest releases, after checking each starts
-  login   Sign in to the agent with one of the methods it offers
-  logout  Sign out of the agent, if it supports signing out
-  smoke   Run one prompt headlessly and print every ACP event the agent sends
-  help    Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help
-          Print help
-
-$ weave agents list --help
-The agents `--agent` accepts: presets, the config's, and the ACP registry's (the default)
-
-Usage: weave agents list [OPTIONS]
-
-Options:
-      --refresh
-          Fetch the ACP registry again rather than use the copy cached within the last day
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-  -h, --help
-          Print help
-
-$ weave agents update --help
-Move the agents weave launches to their newest releases, after checking each starts
-
-Usage: weave agents update [OPTIONS] [AGENTS]...
-
-Arguments:
-  [AGENTS]...
-          Only these agents. By default, every preset and the registry agents the config names
-
-Options:
-      --dry-run
-          Say what would change, and change nothing
-
-      --reset
-          Go back to weave's built-in preset versions
-
-      --json
-          Print the report as JSON
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml; the lock is beside it
-
-  -h, --help
-          Print help
-
-$ weave agents login --help
-Sign in to the agent with one of the methods it offers
-
-Usage: weave agents login [OPTIONS] [-- <COMMAND>...]
-
-Arguments:
-  [COMMAND]...
-          A custom agent command and its arguments, given after `--`
-
-Options:
-      --agent <AGENT>
-          Agent to launch: a preset (claude, codex, gemini), one defined in the config file, or an ACP registry agent's id (`weave agents` lists them)
-
-      --trace [<TRACE>]
-          Append a protocol trace of the agent to this file, viewable with agent-client-protocol-trace-viewer. Through the weave Host, which writes the trace in its own directory and says where, give it without a file
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-      --method <METHOD>
-          The sign-in method's id; asked for when omitted
-
-  -h, --help
-          Print help
-
-$ weave agents logout --help
-Sign out of the agent, if it supports signing out
-
-Usage: weave agents logout [OPTIONS] [-- <COMMAND>...]
-
-Arguments:
-  [COMMAND]...
-          A custom agent command and its arguments, given after `--`
-
-Options:
-      --agent <AGENT>
-          Agent to launch: a preset (claude, codex, gemini), one defined in the config file, or an ACP registry agent's id (`weave agents` lists them)
-
-      --trace [<TRACE>]
-          Append a protocol trace of the agent to this file, viewable with agent-client-protocol-trace-viewer. Through the weave Host, which writes the trace in its own directory and says where, give it without a file
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-  -h, --help
-          Print help
-
-$ weave agents smoke --help
-Run one prompt headlessly and print every ACP event the agent sends
-
-Usage: weave agents smoke [OPTIONS] [PROMPT]... [-- <COMMAND>...]
-
-Arguments:
-  [PROMPT]...
-          The prompt to send. Before the agent's arguments, whose custom command comes last, after `--`
-
-  [COMMAND]...
-          A custom agent command and its arguments, given after `--`
-
-Options:
-      --agent <AGENT>
-          Agent to launch: a preset (claude, codex, gemini), one defined in the config file, or an ACP registry agent's id (`weave agents` lists them)
-
-      --trace [<TRACE>]
-          Append a protocol trace of the agent to this file, viewable with agent-client-protocol-trace-viewer. Through the weave Host, which writes the trace in its own directory and says where, give it without a file
-
-      --config <CONFIG>
-          Config file. Defaults to ~/.config/weave/config.toml
-
-      --cwd <CWD>
-          Thread working directory. Defaults to the current directory
-
-      --add-dir <DIR>
-          An extra workspace root for the thread; repeatable. Needs agent support
-
-      --no-fs
-          Don't offer the agent fs/read_text_file and fs/write_text_file
-
-      --no-terminal
-          Don't offer the agent terminals for running commands
-
-      --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
 
   -h, --help
           Print help
@@ -1004,40 +465,16 @@ Options:
           The IANA time zone its times are in, such as Africa/Johannesburg; the Dispatcher's computer's when omitted, or with --at, this computer's
 
       --bot <BOT>
-          Prompt a named Bot. A native directory pins its Thread ID when you add the schedule
-
-      --host <HOST>
-          The Host it runs on, by name or id: one `weave hosts` lists
-
-      --agent <AGENT>
-          The agent on that Host, as `weave agents` lists them there
-
-      --cwd <CWD>
-          The directory on that Host it runs in; `~/` starts at the home there. This directory when omitted
-
-      --project <PROJECT>
-          Run in a Project, by its name or id as `weave projects` lists them: in its location on that Host, a repository's primary worktree. A Project with no location there is refused
+          Prompt a named native Bot
 
       --thread <THREAD>
-          Prompt a native Thread by ID. Only legacy Threads need --host and --agent
-
-      --mode <MODE>
-          The mode a new thread starts in; the agent's configured one when omitted
-
-      --approve <KINDS>
-          Tool kinds to allow, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. Other kinds are rejected by default
-
-      --otherwise <reject|wait>
-          For each new thread, reject unapproved tools and dismiss questions when unattended (default), or wait up to 30 minutes for you. Expiry never approves
+          Prompt a native Thread by ID
 
       --missed <MISSED>
           What to do about a time it missed, as while the Dispatcher's computer slept: run the latest once, late, within a week (the default), or skip it
 
           [default: latest]
           [possible values: latest, skip]
-
-      --allow-overlap
-          Start an occurrence while its previous one is still waiting or running, in a thread of its own; by default it's skipped
 
   -h, --help
           Print help
@@ -1337,7 +774,7 @@ Options:
 $ weave rules add --help
 Bind a private URL and a signing key to one saved destination
 
-Usage: weave rules add [OPTIONS] --connection <CONNECTION> --event <EVENT> --prompt <PROMPT> <--bot <BOT>|--inbox|--thread <THREAD>|--agent <AGENT>> <NAME>
+Usage: weave rules add [OPTIONS] --connection <CONNECTION> --event <EVENT> --prompt <PROMPT> <--bot <BOT>|--inbox|--thread <THREAD>> <NAME>
 
 Arguments:
   <NAME>
@@ -1357,16 +794,7 @@ Options:
           Create a private review in the inbox
 
       --thread <THREAD>
-          Queue a prompt on this native Thread ID. Only a legacy Thread needs --host
-
-      --agent <AGENT>
-          Start a new headless thread with this agent
-
-      --host <HOST>
-          The Host for a thread or agent
-
-      --cwd <CWD>
-          Absolute working directory on the chosen Host
+          Queue a prompt on this native Thread ID
 
       --prompt <PROMPT>
           Trusted instructions saved separately from incoming data
@@ -1901,7 +1329,7 @@ Options:
           Print help
 
 $ weave credentials --help
-Your credentials, which the Dispatcher keeps encrypted: what lets your agents and git act as you. Unlock them after the Dispatcher starts, lock them, or keep, list and remove one
+Manage encrypted Dispatcher credentials for Git and services
 
 Usage: weave credentials [COMMAND]
 
@@ -1909,8 +1337,6 @@ Commands:
   list         The credentials the Dispatcher keeps, without their values, and whether it can read them (the default)
   unlock       Unlock the credential store, setting its passphrase the first time
   lock         Forget the key, including any copy kept across service restarts
-  login        Sign in to an agent by running its vendor's own program and store the sign-in on the Dispatcher, which keeps it renewed and gives your Hosts copies that cannot renew
-  renew        Renew a sign-in now by running its vendor's program on the Dispatcher, or every sign-in when no name is given
   set          Keep a credential, in place of one of that name. Its value is typed without showing, piped in, or read from a file
   apns         Install a Dispatcher-only APNs signing key on this computer
   remove-apns  Disable push delivery and forget the APNs signing key on this computer
@@ -1954,38 +1380,6 @@ Options:
   -h, --help
           Print help
 
-$ weave credentials login --help
-Sign in to an agent by running its vendor's own program and store the sign-in on the Dispatcher, which keeps it renewed and gives your Hosts copies that cannot renew
-
-Usage: weave credentials login [OPTIONS] <AGENT>
-
-Arguments:
-  <AGENT>
-          The agent to sign in to (`claude` or `codex`)
-
-Options:
-      --name <NAME>
-          What to call the credential on the Dispatcher; the agent's id without one
-
-      --device-auth
-          Use Codex's device-code flow instead of opening a local callback server (automatic over SSH on Linux without a display)
-
-  -h, --help
-          Print help
-
-$ weave credentials renew --help
-Renew a sign-in now by running its vendor's program on the Dispatcher, or every sign-in when no name is given
-
-Usage: weave credentials renew [NAME]
-
-Arguments:
-  [NAME]
-          The sign-in to renew; every sign-in when omitted
-
-Options:
-  -h, --help
-          Print help
-
 $ weave credentials set --help
 Keep a credential, in place of one of that name. Its value is typed without showing, piped in, or read from a file
 
@@ -1998,16 +1392,12 @@ Arguments:
 Options:
       --kind <KIND>
           Possible values:
-          - token:   A value that doesn't change until you replace it, such as a git token
-          - sign-in: What a vendor's own program wrote when you signed in to it
+          - token: A value that doesn't change until you replace it, such as a git token
 
           [default: token]
 
       --file <FILE>
-          Read the value from this file, such as a vendor's sign-in file
-
-      --agent <AGENT>
-          The agent a sign-in is for, by its id; the credential's name without one
+          Read the token from this file
 
   -h, --help
           Print help (see a summary with '-h')
@@ -2244,214 +1634,6 @@ Options:
   -h, --help
           Print help
 
-$ weave host-bots --help
-Legacy ACP Bots and their Host schedules
-
-Usage: weave host-bots [COMMAND]
-
-Commands:
-  list        The Bots, what each is doing, and its thread (the default)
-  add         Add a Bot on one of your Hosts, which makes its home first. It has no thread until the first prompt you send it
-  show        A Bot: how it's set up, its threads and its schedules
-  update      Change a Bot. Its current thread keeps its policy and mode
-  remove      Forget a Bot and its schedules. Its threads and its home stay
-  send        Send a Bot a prompt: into its thread, or starting its first
-  new-thread  Start a Bot's new thread: its thread saves what it knows to its home first
-  help        Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help
-          Print help
-
-$ weave host-bots list --help
-The Bots, what each is doing, and its thread (the default)
-
-Usage: weave host-bots list [OPTIONS]
-
-Options:
-      --json
-          Print them as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots add --help
-Add a Bot on one of your Hosts, which makes its home first. It has no thread until the first prompt you send it
-
-Usage: weave host-bots add [OPTIONS] --agent <AGENT> <NAME>
-
-Arguments:
-  <NAME>
-          Its name, unique among your Bots ignoring case
-
-Options:
-      --agent <AGENT>
-          The agent its threads run, by its id on the Bot's Host, as `weave agents` lists them there
-
-      --host <HOST>
-          The Host its threads run on, by its id or name as `weave hosts` lists them; this computer's when omitted, which has to have joined the Dispatcher
-
-      --home <DIR>
-          Its home on that Host: the git repository of its own its threads run in and its memory is kept in, whole or under ~ there; on this computer's Host, from this directory too. ~/bots/<name> when omitted. The Host makes it, with its first memory files, unless one of them is there
-
-      --job <TEXT>
-          What it's for, in your words, which its first AGENTS.md says
-
-      --approve <KINDS>
-          Tool kinds its threads approve without asking you, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. It asks you about the rest unless --otherwise says differently
-
-      --otherwise <ask|reject|wait>
-          For other tools and questions, ask indefinitely (default), reject when unattended, or wait up to 30 minutes for you, even after detaching. Expiry never approves
-
-      --mode <MODE>
-          The mode its threads start in; the agent's configured one when omitted
-
-      --new-thread-at <HH:MM>
-          Start a new thread every day at this time, in --zone, once its thread has had a turn
-
-      --zone <ZONE>
-          The IANA time zone its times are in, such as Africa/Johannesburg; the Dispatcher's computer's when omitted
-
-      --pause-after <DURATION>
-          How long a request in its thread may wait for you before its schedules pause, until it's answered: 90s, 30m, 12h. 12h when omitted
-
-      --emoji <EMOJI>
-          Its avatar's emoji
-
-      --color <COLOR>
-          The colour its avatar is drawn on: white, brown, red, orange, yellow, green, teal, blue, purple, pink or gray
-
-      --json
-          Print the Bot as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots show --help
-A Bot: how it's set up, its threads and its schedules
-
-Usage: weave host-bots show [OPTIONS] <BOT>
-
-Arguments:
-  <BOT>
-          The Bot's name or id
-
-Options:
-      --json
-          Print what the Dispatcher answered as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots update --help
-Change a Bot. Its current thread keeps its policy and mode
-
-Usage: weave host-bots update [OPTIONS] <BOT>
-
-Arguments:
-  <BOT>
-          The Bot's name or id
-
-Options:
-      --name <NAME>
-          Its new name
-
-      --approve <KINDS>
-          Tool kinds its threads approve without asking you, in place of those they do now, comma-separated: read, edit, delete, move, search, execute, think, fetch, switch_mode, other; or all. This leaves --otherwise unchanged
-
-      --otherwise <ask|reject|wait>
-          Change how new threads handle other tools and questions: ask indefinitely, reject when unattended, or wait up to 30 minutes even after detaching. Keeps --approve
-
-      --no-approve
-          Remove all automatic approvals without changing --otherwise
-
-      --mode <MODE>
-          The mode its threads start in
-
-      --no-mode
-          Start its threads in the agent's configured mode
-
-      --new-thread-at <HH:MM>
-          Start a new thread every day at this time, in its zone, once its thread has had a turn
-
-      --no-new-thread-at
-          Start a new thread only when asked
-
-      --zone <ZONE>
-          The IANA time zone its times are in, such as Africa/Johannesburg
-
-      --pause-after <DURATION>
-          How long a request in its thread may wait for you before its schedules pause: 90s, 30m, 12h
-
-      --emoji <EMOJI>
-          Its avatar's emoji
-
-      --color <COLOR>
-          The colour its avatar is drawn on: white, brown, red, orange, yellow, green, teal, blue, purple, pink or gray
-
-      --no-avatar
-          Give it no avatar of its own: neither emoji nor colour
-
-      --json
-          Print the Bot as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots remove --help
-Forget a Bot and its schedules. Its threads and its home stay
-
-Usage: weave host-bots remove [OPTIONS] <BOT>
-
-Arguments:
-  <BOT>
-          The Bot's name or id
-
-Options:
-      --json
-          Print what the Dispatcher answered as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots send --help
-Send a Bot a prompt: into its thread, or starting its first
-
-Usage: weave host-bots send [OPTIONS] <BOT> [PROMPT]...
-
-Arguments:
-  <BOT>
-          The Bot's name or id
-
-  [PROMPT]...
-          The prompt; read from stdin when omitted or `-`
-
-Options:
-      --key <KEY>
-          A name of your choosing, such as a UUID: sending again with it, after a dropped connection, sends nothing twice
-
-      --json
-          Print what the Dispatcher answered as JSON
-
-  -h, --help
-          Print help
-
-$ weave host-bots new-thread --help
-Start a Bot's new thread: its thread saves what it knows to its home first
-
-Usage: weave host-bots new-thread [OPTIONS] <BOT>
-
-Arguments:
-  <BOT>
-          The Bot's name or id
-
-Options:
-      --json
-          Print what the Dispatcher answered as JSON
-
-  -h, --help
-          Print help
-
 $ weave inbox --help
 List requests waiting for you across your Hosts, without marking them seen
 
@@ -2631,15 +1813,15 @@ Options:
           Print help
 
 $ weave daemon --help
-Manage the weave Host, which runs agents so their threads outlive clients
+Manage machine services on this Host
 
 Usage: weave daemon [COMMAND]
 
 Commands:
   run        Serve in the foreground until stopped (for launchd or systemd, or to watch its log)
   start      Start the Host in the background, if it isn't running
-  stop       Stop the Host and its agents once running turns end. Threads it had open can be reopened later
-  restart    Stop the Host if it's running, once running turns end, then start it again: after rebuilding weave
+  stop       Stop this machine’s Host. Native Threads keep running
+  restart    Restart this machine’s Host after rebuilding weave
   status     What the Host is running (the default)
   install    Run the Host as a service (launchd's on macOS, systemd's on Linux): kept running, with no idle exit
   uninstall  Remove the service `install` wrote, stopping the Host
@@ -2656,10 +1838,10 @@ Usage: weave daemon run [OPTIONS]
 
 Options:
       --idle-exit <SECONDS>
-          Exit after this many seconds with no threads open and no clients connected
+          Exit after this many seconds with no connected clients
 
       --config <CONFIG>
-          The config file agents and MCP servers come from. Defaults to ~/.config/weave/config.toml
+          The Host configuration file. Defaults to ~/.config/weave/config.toml
 
   -h, --help
           Print help
@@ -2674,25 +1856,25 @@ Options:
           Print help
 
 $ weave daemon stop --help
-Stop the Host and its agents once running turns end. Threads it had open can be reopened later
+Stop this machine’s Host. Native Threads keep running
 
 Usage: weave daemon stop [OPTIONS]
 
 Options:
       --now
-          Don't wait for running turns: stop them now. Threads they're in can be reopened later
+          Skip the drain wait when stopping an older Host
 
   -h, --help
           Print help
 
 $ weave daemon restart --help
-Stop the Host if it's running, once running turns end, then start it again: after rebuilding weave
+Restart this machine’s Host after rebuilding weave
 
 Usage: weave daemon restart [OPTIONS]
 
 Options:
       --now
-          Don't wait for running turns: stop them now. Threads they're in can be reopened later
+          Skip the drain wait when stopping an older Host
 
   -h, --help
           Print help

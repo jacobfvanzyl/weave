@@ -1,5 +1,5 @@
 [workspace]
-members = ["acp-core", "agents", "cli", "coppermind", "dispatcher", "fake-agent", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote"]
+members = ["cli", "coppermind", "dispatcher", "fake-screen", "holder", "host", "host-client", "protocol", "protocol/thread", "remote"]
 resolver = "3"
 
 [workspace.package]
@@ -9,20 +9,16 @@ rust-version = "1.95"
 publish = false
 
 [workspace.dependencies]
-weave-acp-core = { path = "acp-core" }
-weave-agents = { path = "agents" }
 weave-coppermind = { path = "coppermind" }
 weave-dispatcher = { path = "dispatcher" }
-weave-fake-agent = { path = "fake-agent" }
 weave-host = { path = "host" }
 weave-host-client = { path = "host-client" }
 weave-host-protocol = { path = "protocol" }
 weave-remote = { path = "remote" }
 weave-thread-protocol = { path = "protocol/thread" }
 
-# Subagent sessions and MCP-over-ACP (both drafts) are the only unstable ACP features weave
-# uses; see AGENTS.md. app/src-tauri/Cargo.toml pins the same version.
-agent-client-protocol = { version = "=5.2.0", features = ["process", "unstable_mcp_over_acp", "unstable_subagents"] }
+# Host and Dispatcher JSON-RPC transport and wire types. There is no ACP agent runtime.
+agent-client-protocol = { version = "=5.2.0", features = ["unstable_mcp_over_acp", "unstable_subagents"] }
 anyhow = "1"
 # The Dispatcher's credentials at rest (ADR 0036): a key from the person's passphrase, and
 # authenticated encryption under it.
@@ -31,8 +27,6 @@ base64 = "0.22"
 chacha20poly1305 = "0.11"
 # weave-holder's libghostty-vt bindings, regenerated with its `bindgen` feature.
 bindgen = "0.72"
-# Unpacking ACP registry agents' binary archives, as Codex unpacks its downloads.
-bzip2 = "0.6"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 # A Host's key in the Secure Enclave, through the Security framework, on macOS.
@@ -40,23 +34,18 @@ core-foundation = "0.10"
 crossterm = "0.29.0"
 # Schedules' cron expressions, with DST handled as GitHub Actions does, over jiff's time zones.
 croner = { version = "4", default-features = false, features = ["jiff"] }
-flate2 = "1"
 futures = "0.3"
 # Random challenges, pairing codes and ids for paired devices.
 getrandom = "0.3"
-image = { version = "0.25", default-features = false }
 insta = "1.46.3"
 # Schedules' IANA time zones, from the system's time zone database.
 jiff = "0.2"
-# Stream through Visual markup without treating script or style text as image tags.
-lol_html = "3.0.3"
 # Paired devices' keys: P-256, the curve the Secure Enclave makes keys on.
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 libc = "0.2"
 pretty_assertions = "1"
 # `weave pair`'s QR code, drawn in the terminal.
 qrcode = { version = "0.14", default-features = false }
-# Fetching the ACP agent registry and its agents' archives.
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "system-proxy"] }
 # The Dispatcher's state: triggers, their occurrences and the work waiting for a Host. Bundled,
 # so no system SQLite is needed.
@@ -76,7 +65,6 @@ hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 zeroize = "1"
-tar = "0.4.46"
 tempfile = "3"
 thiserror = "2"
 tokio = "1"
@@ -97,28 +85,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# A screenshot's thumbnail takes ~0.6 s to make unoptimized and ~30 ms optimized, so dev builds
-# optimize the crates that decode, shrink and encode images.
-[profile.dev.package.image]
-opt-level = 3
-[profile.dev.package.png]
-opt-level = 3
-[profile.dev.package.fdeflate]
-opt-level = 3
-[profile.dev.package.miniz_oxide]
-opt-level = 3
-[profile.dev.package.zune-jpeg]
-opt-level = 3
-[profile.dev.package.zune-core]
-opt-level = 3
-[profile.dev.package.image-webp]
-opt-level = 3
-[profile.dev.package.gif]
-opt-level = 3
-[profile.dev.package.weezl]
-opt-level = 3
-[profile.dev.package.moxcms]
-opt-level = 3
 [profile.dev.package.base64]
 opt-level = 3
 

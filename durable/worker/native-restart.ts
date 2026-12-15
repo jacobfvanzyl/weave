@@ -113,8 +113,7 @@ test(
     });
     const start = await runtimeFor(
       join(dir, "objects"),
-      { THREAD_ID: threadId, CLIENT_SECRET: config.clientSecret, BRIDGE_SECRET: random() },
-      true,
+      { THREAD_ID: threadId, CLIENT_SECRET: config.clientSecret },
     );
     runtime = start();
     const { port } = await runtime.ready;
@@ -261,9 +260,8 @@ test(
       {
         THREAD_ID: threadId,
         CLIENT_SECRET: clientSecret,
-        BRIDGE_SECRET: random(),
+
       },
-      true,
     );
     const runtime = start();
     t.after(async () => {
@@ -397,8 +395,7 @@ async function managed(t: TestContext) {
   const clientSecret = random();
   const start = await runtimeFor(
     join(dir, "objects"),
-    { THREAD_ID: threadId, DIRECTORY_ID: threadId, CLIENT_SECRET: clientSecret, BRIDGE_SECRET: random() },
-    true,
+    { THREAD_ID: threadId, DIRECTORY_ID: threadId, CLIENT_SECRET: clientSecret },
   );
   let runtime = start();
   t.after(async () => {
@@ -762,7 +759,7 @@ test(
       dir: dirForSchedules,
     } = await managed(t);
     const id = (await cli("bots", "add", "Scout")).threadId;
-    await assert.rejects(run("host-bots", "list"), /weave bots/);
+    await assert.rejects(run("host-bots", "list"), /unrecognized subcommand/);
     const schedule = (...args: string[]) => run("schedules", ...args);
     const last = async (name: string, state: string) => {
       for (let n = 0; n < 150; n++) {
@@ -778,7 +775,7 @@ test(
     );
     await assert.rejects(
       schedule("add", "legacy", "--host", "mac", "--agent", "claude", "--cron", "@daily", "--", "hello"),
-      /Choose a native Thread/,
+      /unexpected argument/,
     );
     await schedule("add", "review", "--bot", "Scout", "--cron", "@daily", "--", "run build");
     await schedule("add", "next", "--thread", id, "--cron", "@daily", "--", "second");

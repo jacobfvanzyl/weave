@@ -9,7 +9,7 @@ import { createReviewTranscript } from '@/chat/acp-showcase';
 
 const actions = (): AppActions => ({
   selectThread: vi.fn(),
-  createThread: vi.fn(),
+  createFixtureThread: vi.fn(),
   listDirectory: vi.fn(),
   listWorktrees: vi.fn(),
   createWorktree: vi.fn(),
