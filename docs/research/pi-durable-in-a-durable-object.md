@@ -1,10 +1,12 @@
 # Can a Durable Object resume Pi's agent loop?
 
-Local experiment, 2026-12-15, WVE-292. **Yes, with a simulated model.**
+Local and Cloudflare experiments, 2026-12-15, WVE-292.
 Pi Durable 1.10.0 reopened a parked tool call, waited for a person and ran a
 queued follow-up across four separate local Workers runtimes. A second test
 kept a collector WebSocket open across object eviction. A real Dispatcher
-then recovered a lost operation reply from a joined Host. The shipped
+then recovered a lost operation reply from a joined Host. In a separate
+[live-model run](#a-coding-session-with-workers-ai), a turn survived a
+Dispatcher restart while its compute Host was offline. The shipped
 [local ACP adapter](../../durable/README.md) still runs on its owning Host.
 
 ## Reproduce
@@ -199,17 +201,119 @@ Explicit close retired the Thread. We stopped both local services,
 deleted the test Worker and verified the script and namespace were absent.
 No durable deployment configuration or account setting changed in Weave.
 
+## A coding session with Workers AI
+
+On December 15 we ran one isolated Thread for 7 minutes 18 seconds
+(10:59–11:06 UTC). A temporary copy of the probe called
+[Llama 3.3 70B FP8 Fast](https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast/)
+through a Workers AI binding. Pi's faux provider encoded the replies as
+agent events. The model generated the SQL. It had no access to the
+developer's repository, credentials or installed Host.
+
+The real Dispatcher routed five operations to an isolated Mac Host.
+It could inspect a schema, read or replace one report, run tests and
+explain a query plan. The Host fetched the pending SQL by operation key
+from a temporary authenticated endpoint. The normal operation carries
+the name and key. It does not transport arbitrary edits. The test used
+read-only SQLite queries on generated data, with an authorizer and
+execution limits. A separate Python implementation computed the answers.
+
+### What the model solved
+
+All six starting files failed. The model saw feedback from up to five
+datasets per attempt. We then checked each final file on 30 unseen
+datasets, scoring each independently.
+
+| Report | Held-out cases passed | What happened |
+| --- | ---: | --- |
+| Paid order balances | 30/30 | Fixed double counting after a hint to aggregate items and refunds separately. |
+| Customer statements | 0/30 | Counted orders but overstated balances. |
+| Latest tracking scans | 30/30 | Repaired a syntax error after test feedback. |
+| Regional leaders | 0/30 | Grouped by order and excluded refunded orders, changing the rankings. |
+| Daily cash flow | 30/30 | Reused the balance query and computed a running sum. |
+| Customer returns | 30/30 | Fixed a missing zero on the last allowed request. We tested the file independently after the turn failed. |
+
+The first ten Host operations failed with HTTP 403 fetching inputs.
+Changing the test client's user agent fixed that. The next attempt
+returned malformed tool arguments. With a constrained JSON schema the
+model kept reading the file until we cancelled. Even with restricted
+choices it repeated the same faulty join. These four attempts used 31
+of the 48 model requests before a single report passed.
+
+For the final six turns the harness handled inspection, testing and
+plan checks automatically. The remaining 17 model calls generated SQL
+and summaries. We supplied join and ranking
+hints and included earlier working SQL in the last two prompts. Each
+request saw the current task and recent tool results. This measures a
+guided workflow with limited context. Open-ended tool selection stalled.
+
+### Execution and recovery
+
+Of ten turns, three ended normally, one was cancelled and six failed.
+The last turn hit the 48-request cap after writing the correct file.
+The CLI reported a generic failure and an interrupted model attempt.
+Preserving a specific stop reason would make it easier to decide
+whether to retry or just verify an existing edit.
+
+We submitted the leaderboard task with the Host offline, restarted
+the Dispatcher while it was waiting and restored the Host. The same
+turn ran four write/test cycles without resubmission. Its SQL still
+failed. Across the run, the cloud call log matched all 72 distinct
+Host receipts by key and operation, including the ten HTTP failures.
+There were 19 schema inspections, 15 reads, 18 writes, 17 tests and
+three plan checks. Different keys sometimes wrote identical SQL.
+
+The final SQLite database was 512 KiB including test instrumentation.
+The first export reported eight terminal turns and 155 events despite
+being marked complete. A later export passed SQLite integrity checks
+and matched the live head at 173 events and all ten terminal turns.
+
+### Cost of this run
+
+The 48 model responses reported 37,795 input and 2,912 output tokens,
+including failed attempts. They took 115.55 seconds in total, with a
+median of 1.91 seconds. At [Workers AI rates](https://developers.cloudflare.com/workers-ai/platform/pricing/)
+that is about 1,604 neurons or **$0.0176** at list price. The run alone
+fits the daily 10,000-neuron free allocation. Actual billing depends on
+account-wide usage.
+
+Cloudflare analytics for the isolated deployment included diagnostics,
+redeployments and retries. Applying the same public overage rates as
+above gives the following measured subtotal.
+
+| Meter | Usage | USD |
+| --- | ---: | ---: |
+| Worker requests | 120 | 0.000036 |
+| Worker invocation CPU | 94.30 ms | 0.000002 |
+| Object duration | 15.39 GB-s | 0.000192 |
+| SQLite rows read | 26,440 | 0.000026 |
+| SQLite rows written | 10,356 | 0.010356 |
+| Infrastructure subtotal | | 0.010613 |
+
+The namespace query returned varying subsets of minutes. We counted
+each reported minute once. The 11:06 minute showed no writes despite
+the last edit, so the subtotal is incomplete. It also excludes object
+request charges, any separately billed alarm writes, Worker startup CPU,
+retained storage and the Mac. Database writes dominated the measured
+infrastructure cost. The temporary meter itself wrote to SQLite.
+
+We closed the Thread, stopped both isolated services, deleted the
+Worker and verified that its script and namespace were gone.
+
 ## Limits and next decision
 
-Prompts, results and answers are synthetic. Only the isolated Host runs
-a configured command. The model is Pi's faux provider. The checked-in
-runner uses loopback. There is no standing cloud deployment for this probe.
+The checked-in runner uses loopback, synthetic fixtures and Pi's faux
+provider. The Workers AI binding and SQL harness were experimental.
+There is no standing cloud deployment for this probe.
 [Placement](../../durable/README.md#creating-and-finding-durable-threads)
 now lets the app and CLI create and discover multiple Threads. Each grant
 covers one Thread and one compute Host. Production key provisioning,
 rotation and moving existing history remain open.
 
-The simulated interruption precedes the first token. Before rollout, test
-an interrupted live stream and a target machine failure during execution.
+The simulated interruption precedes the first token. The live model
+returned complete JSON responses, and the Host went offline before an
+operation started. Before rollout, test an interrupted live stream and
+a target machine failure during execution. Include a repeated-call
+guard and check whether the agent recovers when a tool returns an error.
 Verify cloud retention and repeat the measurements with a representative
 workload before projecting a monthly budget.
