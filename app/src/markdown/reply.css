@@ -38,3 +38,12 @@
   & [data-footnotes] { @apply border-t border-border pt-3 text-xs/relaxed text-muted-foreground; }
   & a[data-fragment] { @apply text-primary underline-offset-4 hover:underline; }
 }
+
+/* Streamdown owns syntax highlighting. Use the same frame and wrap affordance as a file edit. */
+[data-slot="code-frame"] {
+  & [data-streamdown="code-block"] { @apply m-0 gap-0 rounded-none border-0 bg-transparent p-0; }
+  & [data-streamdown="code-block-header"] { display: none; }
+  & [data-streamdown="code-block-body"] { @apply rounded-none border-0 bg-transparent px-3 pt-1 pb-3; }
+  & pre { background-color: transparent; tab-size: 4; }
+  &[data-wrap="true"] pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+}

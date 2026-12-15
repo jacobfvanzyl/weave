@@ -17,6 +17,7 @@ import { LinkConfirmation } from '@/components/external-link';
 import { cn } from '@/lib/utils';
 import { type AlertKind, alerts } from '@/markdown/alerts';
 import { BlockSource } from '@/markdown/block-source';
+import { ReplyCode } from '@/markdown/code';
 import { ReplyTable } from '@/markdown/table';
 import { scrollToFragment, useReplyFragments } from '@/markdown/fragments';
 import { imagesAsLinks } from '@/markdown/images-as-links';
@@ -91,6 +92,7 @@ const markdownComponents: StreamdownProps['components'] = {
   li: ({ node: _node, ...props }: Rendered<'li'>) => <li {...props} />,
   hr: () => <hr className="border-border" />,
   strong: ({ node: _node, ...props }: Rendered<'strong'>) => <strong className="font-semibold" {...props} />,
+  code: (props: Rendered<'code'>) => <ReplyCode {...props} renderMarkdown={(source) => <MessageResponse>{source}</MessageResponse>} />,
   inlineCode: (props: Rendered<'code'>) => <defaultComponents.code {...props} dir="ltr" />,
   h1: heading('h1', 'text-lg', 1),
   h2: heading('h2', 'text-base', 2),
