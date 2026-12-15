@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { chromium, webkit } from 'playwright-core';
 import { build } from 'vite';
 import { checkReply, equalReplay, inspectReply } from './inspect.js';
+import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
 import { corpus } from './corpus';
 import type { draw, drawThread } from './fixture';
@@ -84,8 +85,8 @@ try {
       for (const sample of selected) {
         const key = name + '-' + sample.id;
         const drawReply = async (id: string, chunks: string[], streaming: boolean) => {
-          await page.evaluate(({ id, chunks, streaming, dark }) => window.draw(id, chunks, streaming, dark),
-            { id, chunks, streaming, dark });
+          await page.evaluate(({ id, chunks, streaming, dark, prompt }) => window.draw(id, chunks, streaming, dark, prompt),
+            { id, chunks, streaming, dark, prompt: Boolean(sample.user) });
           if (!streaming && sample.id === 'diagram') {
             await main.locator('svg').filter({ hasText: 'Draft' }).first().waitFor({ state: 'attached' });
           }
@@ -107,6 +108,8 @@ try {
         await main.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
         const cold = await drawReply(key + '-cold', [sample.steps.join('')], false);
         const replay = equalReplay(final, cold);
+        await checkReading(main, sample.id);
+        if (sample.user) assert.equal(await main.locator('[data-slot="message-response"]').textContent(), sample.steps.join(''));
         const result = { key, stages, final, replay, ...(!replay ? { cold } : {}) };
         results.push(result);
         failures.push(...checkReply(sample.id, result).map((message) => key + ' ' + message));
@@ -118,7 +121,7 @@ try {
         for (const [index, stage] of stages.entries()) {
           const key = name + '-' + id + '-' + index;
           if (stage === 'Expanded') {
-            await main.getByRole('button', { name: /^Worked for/ }).first().click();
+            await main.getByRole('button', { name: /^Worked for/ }).first().press('Enter');
           } else {
             await page.evaluate(({ id, stage, dark }) => window.drawThread(id, stage, dark), { id, stage, dark });
           }
@@ -129,6 +132,7 @@ try {
           const state = await main.evaluate(inspectReply);
           await main.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
           checkScene(id, stage, state.text);
+          if (id === 'turn') await checkWork(main, stage);
           assert(!state.counts.iframe && !state.counts.script && state.overflow <= 1, key);
           timelines.push({ key, state });
         }

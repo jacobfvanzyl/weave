@@ -585,6 +585,21 @@ html[data-surface] *,
 html[data-surface] *::before,
 html[data-surface] *::after { animation: none !important; transition: none !important; }
 
+/* Expanded activity stays dense even when the keyboard or a coarse pointer reveals actions.
+   Keep their hit area beside commentary. Timestamps live on the turn and full answer. */
+[data-slot="work-log-steps"] [data-transcript-entry] > [data-slot="message-content"]:has(> [data-slot="message-footer"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  & > [data-slot="message-footer"] {
+    margin: -0.125rem 0 0;
+    grid-column: 2;
+    grid-row: 1;
+    & > time { display: none; }
+    & > [aria-live] { @apply sr-only; }
+  }
+}
+
 /* The last reply keeps its actions visible. Earlier rows use part of their gap for hover actions
    without moving the next message when the pointer enters (WVE-276). */
 @media (hover: hover) {

@@ -22,7 +22,7 @@ function LiveDuration({ since }: { since: number }) {
     return () => clearInterval(timer);
   }, [since]);
   return (
-    <span ref={ref} className="shrink-0 text-muted-foreground tabular-nums" data-slot="work-log-timer">
+    <span ref={ref} className="ms-auto shrink-0 text-muted-foreground tabular-nums" data-slot="work-log-timer">
       {durationText(Date.now() - since)}
     </span>
   );
@@ -45,9 +45,10 @@ export function ThoughtStepView({
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={bodyId}
+        aria-controls={open ? bodyId : undefined}
+        title={summary}
         onClick={() => setOpen((was) => !was)}
-        className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+        className="flex min-h-6 w-full pointer-coarse:min-h-10 min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs text-muted-foreground outline-none hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <HugeiconsIcon icon={AiBrainIcon} strokeWidth={1.75} className="size-3.5 shrink-0" />
         <span className="min-w-0 flex-1 truncate">{summary ?? 'Thinking'}</span>
@@ -58,7 +59,7 @@ export function ThoughtStepView({
         />
       </button>
       {open && (
-        <div id={bodyId} className="mt-1 ml-5 flex flex-col gap-2 text-xs/relaxed text-muted-foreground">
+        <div id={bodyId} className="mt-1 ms-1.5 mb-2 flex flex-col gap-2 border-s border-border ps-3 text-xs/relaxed text-muted-foreground">
           {message.chunks.map((chunk, index) => (
             <ContentBlocksView
               key={`${chunk.messageId ?? 'thought'}-${index}`}
@@ -105,9 +106,10 @@ export function WorkLogView({
         type="button"
         disabled={!expandable}
         aria-expanded={expandable ? open : undefined}
-        aria-controls={expandable ? stepsId : undefined}
+        aria-controls={open && expandable ? stepsId : undefined}
+        title={working ? row.activeStep : row.summary}
         onClick={() => onOpenChange(!open)}
-        className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none [&_svg:not([data-slot=spinner])]:size-3.5 [&_svg]:shrink-0"
+        className="flex min-h-7 w-full min-w-0 items-center gap-1.5 rounded-md py-1 text-start text-xs text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none pointer-coarse:min-h-10 [&_svg:not([data-slot=spinner])]:size-3.5 [&_svg]:shrink-0"
       >
         {working
           ? <Spinner aria-hidden className="h-4 w-5" />
@@ -118,17 +120,19 @@ export function WorkLogView({
               className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-90')}
             />
           )}
-        <span className={cn('shrink-0 font-medium', working && 'text-foreground')}>{label}</span>
-        {working && row.since !== undefined && <LiveDuration since={row.since} />}
-        {working && row.activeStep && (
-          <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.activeStep}</span>
-        )}
-        {!working && row.summary && (
+        <span className="shrink-0 font-medium text-foreground">{label}</span>
+        {(working ? row.activeStep : row.summary) && (
           <>
             <span aria-hidden="true" className="shrink-0">·</span>
-            <span className="min-w-0 flex-1 truncate">{row.summary}</span>
+            <span className="min-w-0 truncate" dir="auto">{working ? row.activeStep : row.summary}</span>
           </>
         )}
+        {working && row.since !== undefined && <LiveDuration since={row.since} />}
+        {working && expandable && (
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2}
+            className={cn('transition-transform motion-reduce:transition-none', open && 'rotate-90')} />
+        )}
+        {!working && <span className="ms-2 h-px grow bg-border/70" aria-hidden />}
         {row.failedCount > 0 && (
           <span className="ml-auto shrink-0 font-medium text-destructive">{row.failedCount} failed</span>
         )}
@@ -137,7 +141,7 @@ export function WorkLogView({
         <div
           id={stepsId}
           data-slot="work-log-steps"
-          className="mt-1 ml-1.5 flex min-w-0 flex-col gap-1.5 border-l border-border/70 pl-3"
+          className="mt-1 ms-1.5 flex min-w-0 flex-col gap-1.5 border-s border-border/80 ps-3"
         >
           {row.steps.map((step) => (
             <div key={step.id} className="min-w-0">

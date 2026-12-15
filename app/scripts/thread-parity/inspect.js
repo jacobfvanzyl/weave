@@ -4,8 +4,13 @@ export function inspectReply(root) {
   const all = (selector) => Array.from(root.querySelectorAll(selector));
   const label = (element) => element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent.trim();
   const text = (root.innerText || '').trim();
+  // A fresh mount gets its own document-unique namespace. Compare local targets on replay.
+  const local = (el, value) => {
+    const scope = el.closest('[data-fragment-scope]')?.getAttribute('data-fragment-scope');
+    return scope && value.startsWith(scope) ? value.slice(scope.length) : value;
+  };
   const headings = all('h1,h2,h3,h4,h5,h6,[role="heading"]').map((el) =>
-    [el.getAttribute('aria-level') || el.tagName, el.textContent, el.id]);
+    [el.getAttribute('aria-level') || el.tagName, el.textContent, local(el, el.id)]);
   const controls = all('button,summary,[role="button"]').map(label).filter(Boolean);
   /** @type {Record<string, number>} */
   const counts = {};
@@ -26,7 +31,10 @@ export function inspectReply(root) {
     text, headings, controls, counts, paintedBold,
     listStarts: all('ol').map((list) => list.start),
     alignments: all('td').slice(0, 3).map((cell) => getComputedStyle(cell).textAlign),
-    links: all('a[href]').map((a) => [a.textContent, a.getAttribute('href')]),
+    links: all('a[href]').map((a) => {
+      const href = a.getAttribute('href');
+      return [a.textContent, href.startsWith('#') ? '#' + local(a, href.slice(1)) : href];
+    }),
     missingFragments: all('a[href^="#"]').map((a) => a.getAttribute('href').slice(1))
       .filter((id) => id && !ids.has(id.replace(/^(user-content-)+/, ''))),
     font: [style.fontFamily.split(',')[0], style.fontSize, style.lineHeight],

@@ -86,12 +86,14 @@ function MessageEntryView({
   insertText?: (text: string) => void;
 }) {
   const isUser = message.role === 'user';
+  const author = isUser ? 'You' : 'Assistant';
   const note = [message.steer ? 'Steered into the turn' : undefined, message.origin ? `From ${message.origin}` : undefined]
     .filter(Boolean)
     .join(' · ');
   return (
-    <Message align={isUser ? 'end' : 'start'} data-transcript-entry={message.id}>
+    <Message role="article" aria-label={author} align={isUser ? 'end' : 'start'} data-transcript-entry={message.id}>
       <MessageContent>
+        <h3 className="sr-only">{author}</h3>
         {note && <span className="text-xs text-muted-foreground" data-slot="message-origin">{note}</span>}
         <BubbleGroup className={cn(isUser && 'w-full')}>
           {message.chunks.map((chunk, index) => {
@@ -119,7 +121,7 @@ function MessageEntryView({
                 className={isUser ? 'w-max max-w-[90%]' : 'w-full'}
               >
                 <BubbleContent className={isUser ? 'squircle min-h-10.5 min-w-11 w-max border-0 px-3.5 py-2.5' : 'w-full'}>
-                  <ContentBlocksView blocks={chunk.content} isStreaming={isStreaming && index === message.chunks.length - 1} />
+                  <ContentBlocksView blocks={chunk.content} prompt={isUser} isStreaming={isStreaming && index === message.chunks.length - 1} />
                 </BubbleContent>
               </Bubble>
             );

@@ -104,6 +104,28 @@ describe('the source of message actions and Find', () => {
 });
 
 describe('message actions', () => {
+  it('keeps the authored layout, numbering and literal syntax in a prompt, including after replay', () => {
+    const text = 'Review this.\n  Keep this line.\n\n3. Start\n9. Finish\n\n~single~ <kbd>Enter</kbd> $x^2$';
+    const model = { ...createTranscript('find-test'), entries: [message('question', 'user', text)] };
+    const view = render(<ChatPane model={model} actions={actions()} />);
+    const prompt = () => view.container.querySelector('[data-slot="bubble-content"]');
+    expect(prompt()?.textContent).toBe(text);
+    view.rerender(<ChatPane key="reopened" model={model} actions={actions()} />);
+    expect(prompt()?.textContent).toBe(text);
+  });
+
+  it('navigates by author and then by the headings of their reply within the Thread', () => {
+    const model = { ...createTranscript('find-test'), entries: [
+      message('question', 'user', 'Recap'), message('reply', 'assistant', '# Results\n\n### Details'),
+    ] };
+    render(<ChatPane model={model} actions={actions()} />);
+    expect(screen.getByRole('heading', { name: 'You', level: 3 })).toBeInTheDocument();
+    const reply = within(screen.getByRole('article', { name: 'Assistant' }));
+    expect(reply.getByRole('heading', { name: 'Assistant', level: 3 })).toBeInTheDocument();
+    expect(reply.getByRole('heading', { name: 'Results', level: 4 })).toBeInTheDocument();
+    expect(reply.getByRole('heading', { name: 'Details', level: 6 })).toBeInTheDocument();
+  });
+
   it('copies source Markdown via the device, reports both outcomes and shows journal time', async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValueOnce().mockRejectedValueOnce(new Error('denied'));

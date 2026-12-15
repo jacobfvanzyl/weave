@@ -1,6 +1,9 @@
+import { createCjkPlugin } from '@streamdown/cjk';
 import { createCodePlugin } from '@streamdown/code';
-import { memo, useMemo, type ComponentProps, type MouseEvent } from 'react';
+import { memo, useMemo, type ComponentProps } from 'react';
 import {
+  Block,
+  type BlockProps,
   defaultComponents,
   defaultRehypePlugins,
   defaultRemarkPlugins,
@@ -8,9 +11,12 @@ import {
   Streamdown,
   type StreamdownProps,
 } from 'streamdown';
+import '@/markdown/reply.css';
+import { withInsights } from '@/chat/conventions/insight';
 import { LinkConfirmation } from '@/components/external-link';
 import { cn } from '@/lib/utils';
 import { type AlertKind, alerts } from '@/markdown/alerts';
+import { scrollToFragment, useReplyFragments } from '@/markdown/fragments';
 import { imagesAsLinks } from '@/markdown/images-as-links';
 import { inlineHtml, sanitize } from '@/markdown/inline-html';
 import { mathPlugin, withMath } from '@/markdown/math';
@@ -25,6 +31,7 @@ const rehypePlugins = [defaultRehypePlugins.raw, sanitize, defaultRehypePlugins.
 
 /** Catppuccin Latte for light and Mocha for dark. */
 const plugins: StreamdownProps['plugins'] = {
+  cjk: createCjkPlugin(),
   code: createCodePlugin({ themes: ['catppuccin-latte', 'catppuccin-mocha'] }),
   math: mathPlugin,
   mermaid: mermaidPlugin,
@@ -43,22 +50,9 @@ const linkSafety: StreamdownProps['linkSafety'] = { enabled: true, renderModal: 
 /** What Streamdown passes a component besides the element's own props: its Markdown node. */
 type Rendered<T extends keyof React.JSX.IntrinsicElements> = ComponentProps<T> & ExtraProps;
 
-/** Scrolls to the element a fragment link names, within the same message: footnotes and their way back. */
-function scrollToFragment(event: MouseEvent<HTMLAnchorElement>) {
-  event.preventDefault();
-  const id = decodeURIComponent(event.currentTarget.hash.slice(1));
-  const message = event.currentTarget.closest('[data-slot="message-response"]');
-  const target = [...(message?.querySelectorAll('[id]') ?? [])].find((element) => element.id === id);
-  target?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-}
-
-/**
- * Tables read as part of the text, as the TUI draws them: a bold heading ruled column by column,
- * plain rows, only as wide as they need, and no frame or buttons around them. A column's alignment
- * arrives as the cell's style, which wins over the heading's `text-left`.
- */
 /** Each alert kind's label and colour, after GitHub's. */
 const ALERTS: Record<AlertKind, { label: string; className: string }> = {
+  insight: { label: 'Insight', className: 'border-primary [&>[data-slot=alert-label]]:text-primary [&>p]:whitespace-pre-line' },
   note: { label: 'Note', className: 'border-info [&>[data-slot=alert-label]]:text-info' },
   tip: { label: 'Tip', className: 'border-success [&>[data-slot=alert-label]]:text-success' },
   important: { label: 'Important', className: 'border-primary [&>[data-slot=alert-label]]:text-primary' },
@@ -72,10 +66,26 @@ const ALERTS: Record<AlertKind, { label: string; className: string }> = {
  */
 const heading = (Tag: 'h1' | 'h2' | 'h3' | 'h4' | 'h5' | 'h6', size: string, level: number) =>
   ({ node: _node, className, ...props }: Rendered<typeof Tag>) => (
-    <Tag className={cn('mt-6 mb-2 font-heading font-semibold tracking-tight', size, className)} data-streamdown={`heading-${level}`} {...props} />
+    <Tag aria-level={Math.min(6, level + 3)} className={cn('font-heading font-semibold tracking-tight text-balance', size, className)} data-streamdown={`heading-${level}`} {...props} />
   );
 
+// Use actual paragraph boxes for vertical rhythm. Streamdown's automatic direction
+// wrapper otherwise uses display: contents, which loses the gap between paragraphs.
+function ReplyBlock({ dir, ...props }: BlockProps) {
+  return <div dir={dir} data-reply-block=""><Block {...props} /></div>;
+}
+
 const markdownComponents: StreamdownProps['components'] = {
+  ol: ({ node, start = 1, ...props }: Rendered<'ol'>) => {
+    const count = node?.children.filter((item) => item.type === 'element' && item.tagName === 'li').length ?? 1;
+    const digits = String(start + count - 1).length;
+    return <ol {...props} start={start} style={{ paddingInlineStart: `calc(${digits}ch + 1em)` }} />;
+  },
+  ul: ({ node: _node, ...props }: Rendered<'ul'>) => <ul {...props} />,
+  li: ({ node: _node, ...props }: Rendered<'li'>) => <li {...props} />,
+  hr: () => <hr className="border-border" />,
+  strong: ({ node: _node, ...props }: Rendered<'strong'>) => <strong className="font-semibold" {...props} />,
+  inlineCode: (props: Rendered<'code'>) => <defaultComponents.code {...props} dir="ltr" />,
   h1: heading('h1', 'text-lg', 1),
   h2: heading('h2', 'text-base', 2),
   h3: heading('h3', 'text-sm', 3),
@@ -85,14 +95,14 @@ const markdownComponents: StreamdownProps['components'] = {
   // A link within the message, such as a footnote's, scrolls to its target; every other link
   // asks before it opens.
   a: ({ node, href, ...props }: Rendered<'a'>) => href?.startsWith('#')
-    ? <a href={href} onClick={scrollToFragment} {...props} />
+    ? <a href={href} data-fragment={href.slice(1)} onClick={scrollToFragment} {...props} />
     : <defaultComponents.a node={node} href={href} {...props} />,
   // A GitHub alert, which `alerts` marks with its kind: labelled and coloured, not a plain quote.
   blockquote: ({ node, className, children, ...props }: Rendered<'blockquote'> & { 'data-alert'?: AlertKind }) => {
     const alert = props['data-alert'] && ALERTS[props['data-alert']];
-    if (!alert) return <defaultComponents.blockquote node={node} className={className} {...props}>{children}</defaultComponents.blockquote>;
+    if (!alert) return <blockquote className={cn('border-s-2 border-muted-foreground/45 ps-3', className)} {...props}>{children}</blockquote>;
     return (
-      <blockquote className={cn('my-4 border-l-4 pl-4 [&>p:last-child]:mb-0', alert.className, className)} {...props}>
+      <blockquote role="note" aria-label={alert.label} className={cn('border-s-2 ps-3', alert.className, className)} {...props}>
         <p className="mb-1 font-semibold" data-slot="alert-label">{alert.label}</p>
         {children}
       </blockquote>
@@ -126,28 +136,30 @@ const markdownComponents: StreamdownProps['components'] = {
 export const MessageResponse = memo(
   ({ className, children, isAnimating = false, ...props }: MessageResponseProps) => {
     const markdown = useMemo(
-      () => (typeof children === 'string' ? withMath(children, { streaming: isAnimating }) : children),
+      () => (typeof children === 'string' ? withMath(withInsights(children), { streaming: isAnimating }) : children),
       [children, isAnimating],
     );
+    const { root, scope } = useReplyFragments(markdown);
     return (
-      <Streamdown
-        className={cn(
-          'min-w-0 max-w-full text-sm/relaxed [overflow-wrap:break-word] [&>*:first-child]:mt-0 [&>*:last-child]:mb-0',
-          className,
-        )}
-        data-slot="message-response"
-        remarkPlugins={remarkPlugins}
-        rehypePlugins={rehypePlugins}
-        linkSafety={linkSafety}
-        plugins={plugins}
-        mermaid={mermaid}
-        controls={controls}
-        isAnimating={isAnimating}
-        {...props}
-        components={{ ...markdownComponents, ...props.components }}
-      >
-        {markdown}
-      </Streamdown>
+      <div ref={root} data-slot="message-response" data-fragment-scope={scope}
+        className={cn('min-w-0 max-w-full text-sm/relaxed [overflow-wrap:break-word]', className)}>
+        <Streamdown
+          BlockComponent={ReplyBlock}
+          className="reply-body space-y-0"
+          dir="auto"
+          remarkPlugins={remarkPlugins}
+          rehypePlugins={rehypePlugins}
+          linkSafety={linkSafety}
+          plugins={plugins}
+          mermaid={mermaid}
+          controls={controls}
+          isAnimating={isAnimating}
+          {...props}
+          components={{ ...markdownComponents, ...props.components }}
+        >
+          {markdown}
+        </Streamdown>
+      </div>
     );
   },
 );

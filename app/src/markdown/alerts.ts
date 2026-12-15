@@ -5,11 +5,11 @@ type MarkdownNode = {
   data?: { hProperties?: Record<string, unknown> };
 };
 
-/** GitHub's alert kinds, as a blockquote's first line names them: `> [!NOTE]`. */
-export const ALERT_KINDS = ['note', 'tip', 'important', 'warning', 'caution'] as const;
+/** GitHub alerts and the Insight convention, normalized to the same blockquote form. */
+export const ALERT_KINDS = ['note', 'tip', 'important', 'warning', 'caution', 'insight'] as const;
 export type AlertKind = (typeof ALERT_KINDS)[number];
 
-const MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\n|$)/i;
+const MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INSIGHT)\][ \t]*(?:\n|$)/i;
 
 /**
  * A blockquote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]`,

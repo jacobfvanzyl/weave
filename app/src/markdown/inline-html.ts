@@ -6,7 +6,7 @@ import { ALERT_KINDS } from './alerts';
 type MarkdownNode = { type: string; value?: string; children?: MarkdownNode[] };
 
 /** The HTML agents commonly write in Markdown, and the only HTML the app parses. */
-const ALLOWED = new Set(['br', 'kbd', 'sup', 'sub', 'ins', 'del', 'details', 'summary']);
+const ALLOWED = new Set(['br', 'kbd', 'sup', 'sub', 'ins', 'del', 'details', 'summary', 'mark', 'ruby', 'rt', 'rp']);
 
 /** Tags that open and close, unlike `br`. */
 const PAIRED = [...ALLOWED].filter((name) => name !== 'br');

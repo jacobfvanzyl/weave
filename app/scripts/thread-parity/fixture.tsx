@@ -14,10 +14,10 @@ document.body.append(node);
 document.querySelector('#root')?.remove();
 const root = createRoot(node);
 
-export function draw(id: string, chunks: string[], streaming: boolean, dark: boolean) {
+export function draw(id: string, chunks: string[], streaming: boolean, dark: boolean, prompt: boolean) {
   applyAppearance({ theme: dark ? 'dark' : 'light', largeText: false, compact: false, wide: false });
   const blocks = chunks.map((text) => ({ type: 'text' as const, text }));
-  flushSync(() => root.render(<ContentBlocksView key={id} blocks={blocks} isStreaming={streaming} />));
+  flushSync(() => root.render(<ContentBlocksView key={id} blocks={blocks} prompt={prompt} isStreaming={streaming} />));
 }
 
 // Pass an ordinary tool result through the real ACP reducer. A foreign provider's structured

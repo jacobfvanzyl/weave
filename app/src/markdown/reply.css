@@ -1,0 +1,40 @@
+@reference "../styles.css";
+
+/* A block can contain the whole document when it has reference links or notes.
+   Keep the rhythm the same when those arrive late. */
+.reply-body {
+  & > [data-reply-block] + [data-reply-block],
+  & > [data-reply-block] > * + *,
+  & blockquote > * + * { margin-block-start: 0.75rem; }
+  & > [data-reply-block] + [data-reply-block]:has(> :first-child:is(h1,h2,h3,h4,h5,h6)),
+  & > [data-reply-block] > * + :is(h1,h2,h3,h4,h5,h6) { margin-block-start: 1.35rem; }
+  & > [data-reply-block]:has(> :last-child:is(h1,h2,h3,h4,h5,h6)) + [data-reply-block],
+  & :is(h1,h2,h3,h4,h5,h6) + *,
+  & [data-slot="alert-label"] + * { margin-block-start: 0.375rem; }
+  & :is(h1,h2,h3,h4,h5,h6,li,a)[id] { scroll-margin-block: 1.25rem; }
+  & :focus-visible[id] { @apply rounded-sm outline-2 outline-offset-2 outline-ring/60; }
+  & :is(ul,ol) { list-style-position: outside; }
+  & ol { list-style-type: decimal; }
+  & ul { list-style-type: disc; padding-inline-start: 1.4em; }
+  & ul ul { list-style-type: circle; }
+  & li::marker { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  & li + li, & li > :is(ul,ol), & li > p + p { margin-block-start: 0.3rem; }
+  & .task-list-item { list-style: none; }
+  & .task-list-item > input:first-child,
+  & .task-list-item > p:first-child > input:first-child {
+    margin-inline: -1.35em 0.18em;
+    accent-color: var(--primary);
+  }
+  & [data-streamdown="inline-code"] {
+    @apply bg-muted/75 px-1 py-0.5;
+    box-decoration-break: clone;
+    unicode-bidi: isolate;
+  }
+  & mark { @apply rounded-sm bg-warning/20 px-0.5 text-inherit; }
+  & kbd { @apply rounded-sm border bg-muted/60 px-1 py-0.5 font-mono text-xs; }
+  & details { @apply border-s-2 border-border ps-3; }
+  & summary { @apply cursor-pointer font-medium text-foreground; }
+  & details[open] > * + * { margin-block-start: 0.5rem; }
+  & [data-footnotes] { @apply border-t border-border pt-3 text-xs/relaxed text-muted-foreground; }
+  & a[data-fragment] { @apply text-primary underline-offset-4 hover:underline; }
+}

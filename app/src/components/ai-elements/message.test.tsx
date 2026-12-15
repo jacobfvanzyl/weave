@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { MessageResponse } from './message';
@@ -11,6 +11,22 @@ describe('MessageResponse', () => {
     expect(screen.getByRole('cell', { name: '2 min 17 sec' })).toHaveStyle({ textAlign: 'right' });
     expect(table.closest('[data-streamdown="table-wrapper"]')?.querySelector('button')).toBeNull();
     expect(table.querySelector('thead')).not.toHaveClass('bg-muted/80');
+  });
+
+  it('aligns paragraphs and lists by their writing direction and isolates paths from RTL punctuation', () => {
+    render(<MessageResponse>{'Read.\n\nافتح `src/app.ts:42` ثم أعد المحاولة.\n\n- בדיקת קובץ `main.rs`\n- עוד בדיקה'}</MessageResponse>);
+    expect(screen.getByText('Read.').closest('[dir]')).toHaveAttribute('dir', 'ltr');
+    const path = screen.getByText('src/app.ts:42');
+    expect(path.closest('p')?.closest('[dir]')).toHaveAttribute('dir', 'rtl');
+    expect(screen.getByRole('list').closest('[dir]')).toHaveAttribute('dir', 'rtl');
+    expect(path).toHaveAttribute('dir', 'ltr');
+  });
+
+  it('bolds Chinese and Japanese phrases ending in punctuation, but leaves escaped text and code alone', () => {
+    const { container } = render(<MessageResponse>{'**已返回总部工作。**下一步。 **確認。**次。\n\n`**示例。**之后` \\*\\*原样。\\*\\*'}</MessageResponse>);
+    expect([...container.querySelectorAll('strong')].map((element) => element.textContent)).toEqual(['已返回总部工作。', '確認。']);
+    expect(screen.getByText('**示例。**之后')).toBeInTheDocument();
+    expect(container).toHaveTextContent('**原样。**');
   });
 
   it('wraps at word boundaries unless an unbroken token would overflow', () => {
@@ -79,6 +95,43 @@ describe('MessageResponse', () => {
     }
   });
 
+  it('resolves duplicate headings in the same reply after streaming and keeps focus out of other Blocks', async () => {
+    const user = userEvent.setup();
+    const start = '[retry](#result-1) [invalid](#%zz)\n\n## **Result**\n\n';
+    const done = start + '## Result';
+    const pane = (live: boolean) => <>
+      <MessageResponse>{done}</MessageResponse>
+      <section aria-label="Second"><MessageResponse isAnimating={live}>{live ? start : done}</MessageResponse></section>
+    </>;
+    const { rerender } = render(pane(true));
+    rerender(pane(false));
+    const second = within(screen.getByRole('region', { name: 'Second' }));
+    const link = second.getByRole('link', { name: 'retry' });
+    const target = second.getAllByRole('heading', { name: 'Result' })[1];
+    await user.click(link);
+    expect(target).toHaveFocus();
+    expect(link).toHaveAttribute('href', '#' + target.id);
+    expect(new Set(screen.getAllByRole('heading').map((heading) => heading.id)).size).toBe(4);
+    await user.click(second.getByRole('link', { name: 'invalid' }));
+    expect(window.location.hash).toBe('');
+  });
+
+  it('keeps repeated note references and their return links local to each reply', async () => {
+    const user = userEvent.setup();
+    const text = 'One[^a] and two[^a].\n\n[^a]: Proof';
+    render(<><MessageResponse>{text}</MessageResponse>
+      <section aria-label="Later"><MessageResponse>{text}</MessageResponse></section></>);
+    const later = within(screen.getByRole('region', { name: 'Later' }));
+    const second = later.getAllByRole('link', { name: '1' })[1];
+    await user.click(second);
+    const note = later.getByRole('listitem');
+    expect(note).toHaveFocus();
+    expect(document.getElementById(note.id)).toBe(note);
+    await user.click(later.getAllByRole('link', { name: /Back to reference/ })[1]);
+    expect(second).toHaveFocus();
+    expect(document.getElementById(second.id)).toBe(second);
+  });
+
   it('scrolls to a footnote and back within the message, without asking to open a link', async () => {
     const user = userEvent.setup();
     const scrolled: string[] = [];
@@ -90,7 +143,7 @@ describe('MessageResponse', () => {
       await user.click(screen.getByRole('link', { name: '1' }));
       expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
       await user.click(screen.getByRole('link', { name: /Back to reference/ }));
-      expect(scrolled).toEqual(['user-content-fn-1', 'user-content-fnref-1']);
+      expect(scrolled).toEqual([expect.stringMatching(/-user-content-fn-1$/), expect.stringMatching(/-user-content-fnref-1$/)]);
     } finally {
       scrollIntoView.mockRestore();
     }

@@ -13,6 +13,17 @@ describe('GitHub alerts', () => {
     expect(container).not.toHaveTextContent('[!');
   });
 
+  it('groups complete Insight notes, preserving the body, and leaves examples and incomplete notes literal', () => {
+    const note = '★ Insight ─────\nFirst **line**.\nSecond line.\n─────';
+    const { container, rerender } = render(<MessageResponse isAnimating>{note.split('\n─────')[0]}</MessageResponse>);
+    expect(container).toHaveTextContent('★ Insight');
+    rerender(<MessageResponse>{note + '\n\nThen continue.\n\n```text\n' + note + '\n```'}</MessageResponse>);
+    const aside = screen.getByRole('note', { name: 'Insight' });
+    expect(aside).toHaveTextContent('First line. Second line.');
+    expect(aside).not.toHaveTextContent('Then continue.');
+    expect(container.querySelector('pre')).toHaveTextContent('★ Insight');
+  });
+
   it('leaves a quote that only mentions a marker a quote', () => {
     const { container } = render(<MessageResponse>{'> [!NOTE] on the same line\n\n> Plain.'}</MessageResponse>);
     expect(container.querySelector('blockquote[data-alert]')).not.toBeInTheDocument();
@@ -21,6 +32,13 @@ describe('GitHub alerts', () => {
 });
 
 describe('inline HTML', () => {
+  it('supports plain highlights and pronunciation guides without accepting attributes or active markup', () => {
+    const { container } = render(<MessageResponse>{'Read <mark>this</mark>. <ruby>東京<rt>とうきょう</rt></ruby>\n\n<mark style="display:none">Unsafe</mark>'}</MessageResponse>);
+    expect(container.querySelector('mark')).toHaveTextContent('this');
+    expect(container.querySelector('ruby rt')).toHaveTextContent('とうきょう');
+    expect(container).toHaveTextContent('<mark style="display:none">Unsafe</mark>');
+  });
+
   it('renders the HTML agents write in Markdown', () => {
     const { container } = render(
       <MessageResponse>

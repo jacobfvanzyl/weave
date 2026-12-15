@@ -163,14 +163,22 @@ export function ContentBlockView({ block, isStreaming = false }: { block: Conten
 }
 
 /** A message's blocks; `isStreaming` while more of it is arriving, which only its last block can take. */
-export function ContentBlocksView({ blocks, isStreaming = false }: { blocks: ContentBlock[]; isStreaming?: boolean }) {
+export function ContentBlocksView({ blocks, isStreaming = false, prompt = false }: {
+  blocks: ContentBlock[];
+  isStreaming?: boolean;
+  prompt?: boolean;
+}) {
   const renderBlocks = coalesceContentBlocks(blocks);
   const images = renderBlocks.filter((block) => block.type === 'image');
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {renderBlocks.map((block, index) => block.type === 'image'
         ? null
-        : (
+        : prompt && block.type === 'text' ? (
+          // A prompt can itself be an example of syntax, including broken Markdown.
+          <div key={index} data-slot="message-response" dir="auto"
+            className="text-sm/relaxed whitespace-pre-wrap [overflow-wrap:anywhere] [unicode-bidi:plaintext]">{block.text}</div>
+        ) : (
           <ContentBlockView
             key={`${block.type}-${index}`}
             block={block}

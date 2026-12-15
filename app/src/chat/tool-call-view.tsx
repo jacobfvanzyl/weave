@@ -189,9 +189,10 @@ export function ToolCallView({
             <button
               type="button"
               aria-expanded={open}
-              aria-controls={detailsId}
+              aria-controls={open ? detailsId : undefined}
+              title={tool.title}
               onClick={() => setOpen((was) => !was)}
-              className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
+              className="flex min-h-6 w-full min-w-0 items-center gap-2 rounded-sm py-0.5 text-left text-xs outline-none pointer-coarse:min-h-10 hover:bg-muted/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
             >
               {rowInner}
             </button>
