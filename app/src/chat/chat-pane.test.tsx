@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import type { ElicitationSchema } from '@/host/protocol';
 import { describe, expect, it, vi } from 'vitest';
 import { createAcpShowcaseTranscript } from './acp-showcase';
-import { createTranscript, formElicitation, reduceAcpEvent } from './acp-transcript';
+import { createTranscript, formElicitation, reduceAcpEvent, type AcpTranscriptEvent } from './acp-transcript';
 import { ChatPane, type ChatPaneActions } from './chat-pane';
 
 const actions = (): ChatPaneActions => ({
@@ -65,6 +65,47 @@ describe('ChatPane', () => {
     expect(userBubble).not.toHaveClass('w-fit');
     expect(userBubbleContent).toHaveClass('squircle', 'w-max', 'max-w-full');
     expect(userBubbleContent).not.toHaveClass('w-fit');
+  });
+
+  it.each([false, true])('keeps inspected images in folded work and out of the reply gallery (replay %s)', async (replayed) => {
+    const user = userEvent.setup();
+    const image = (uri: string) => ({ type: 'image', mimeType: 'image/png', uri, data: btoa(uri) } as const);
+    const events: AcpTranscriptEvent[] = [
+      { type: 'prompt', replayed, prompt: [{ type: 'text', text: 'Compare these frames.' }] },
+      { type: 'session/update', replayed, update: {
+        sessionUpdate: 'tool_call', toolCallId: 'frame', title: 'Inspect original', kind: 'read', status: 'completed',
+        content: [{ type: 'content', content: image('inspected.png') }],
+      } },
+      { type: 'session/update', replayed, update: { sessionUpdate: 'agent_message_chunk', messageId: 'answer', content: image('left.png') } },
+      { type: 'session/update', replayed, update: { sessionUpdate: 'agent_message_chunk', messageId: 'answer', content: image('right.png') } },
+      { type: 'turn/ended', stopReason: 'end_turn' },
+    ];
+    const handlers = actions();
+    const transcript = (count: number) => (
+      <ChatPane model={events.slice(0, count).reduce(reduceAcpEvent, createTranscript('frame-review'))} actions={handlers} />
+    );
+    const { rerender } = render(transcript(replayed ? events.length : 3));
+    if (!replayed) {
+      expect(screen.getByRole('button', { name: 'Show left.png' })).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Show right.png' })).toBeNull();
+      rerender(transcript(events.length));
+    }
+    const inspected = () => screen.queryByRole('button', { name: 'Show inspected.png' });
+    const work = screen.getByRole('button', { name: /Worked/ });
+    expect(inspected()).toBeNull();
+    await user.click(work);
+    await user.click(screen.getByRole('button', { name: /Inspect original/ }));
+    await user.click(screen.getByRole('button', { name: 'Show inspected.png' }));
+    const original = within(await screen.findByRole('dialog', { name: 'inspected.png' }));
+    expect(original.queryByRole('button', { name: 'Next image' })).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(work);
+    expect(inspected()).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Show left.png' }));
+    const reply = within(await screen.findByRole('dialog', { name: 'left.png' }));
+    expect(reply.getByText('1 of 2')).toBeVisible();
+    await user.keyboard('{ArrowRight}');
+    expect(await screen.findByRole('dialog', { name: 'right.png' })).toBeVisible();
   });
 
   it('renders every ACP transcript family without flattening rich payloads', () => {
