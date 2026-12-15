@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import { CopyIcon, useCopy } from './copy';
+import { replyPanel } from './reply-panel';
 import { inertSvg } from './mermaid';
 
 /** Export the inert drawing on screen. Streamdown mounts it asynchronously and owns pan and
@@ -66,11 +67,11 @@ export function Diagram({ raw, children, arriving }: { raw: string; children: Re
           </Dialog>
         )}
       </div>
-      {(source || arriving) && (
-        <pre aria-label="Mermaid source" className="max-h-96 overflow-auto px-3 pb-3 font-mono text-xs/relaxed whitespace-pre-wrap wrap-anywhere">
-          {code}
-        </pre>
-      )}
+      <pre aria-label="Mermaid source" data-reply-panel="" hidden={!source && !arriving}
+        ref={replyPanel(() => setSource(true))}
+        className="max-h-96 overflow-auto px-3 pb-3 font-mono text-xs/relaxed whitespace-pre-wrap wrap-anywhere">
+        {(source || arriving) && code}
+      </pre>
       {!arriving && <div ref={drawing} hidden={source}>{children}</div>}
     </div>
   );

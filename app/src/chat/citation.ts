@@ -1,3 +1,4 @@
+import { panelPath, primaryResponses } from '@/markdown/reply-panel';
 import { renderedText } from './message-range';
 import { quoteMessage } from './message-text';
 
@@ -10,6 +11,7 @@ export type Citation = {
   messageId: string;
   chunk: number;
   part: number;
+  panels?: number[];
   offset: number;
   text: string;
   markdown: string;
@@ -23,6 +25,7 @@ export function isCitation(value: unknown): value is Citation {
     && typeof c.offset === 'number' && Number.isSafeInteger(c.offset) && c.offset >= 0
     && typeof c.chunk === 'number' && Number.isSafeInteger(c.chunk) && c.chunk >= 0
     && typeof c.part === 'number' && Number.isSafeInteger(c.part) && c.part >= 0
+    && (c.panels === undefined || (Array.isArray(c.panels) && c.panels.every((i) => Number.isSafeInteger(i) && i >= 0)))
     && typeof c.text === 'string' && c.text.length > 0 && c.text.length <= CITATION_LIMIT
     && typeof c.markdown === 'string' && typeof c.comment === 'string' && c.comment.length <= CITATION_LIMIT;
 }
@@ -38,7 +41,11 @@ export function draftPrompt(draft: { text: string; citations?: Citation[] }) {
 export function citeSelection(part: HTMLElement, range: Range, markdown: string): Citation | undefined {
   const bubble = part.closest<HTMLElement>('[data-source-message]');
   if (!bubble?.dataset.sourceMessage || !markdown.trim()) return;
-  const { text, pieces } = renderedText(part);
+  const parts = primaryResponses(bubble);
+  const index = parts.findIndex((item) => item.contains(part));
+  if (index < 0) return;
+  const { root, indices } = panelPath(parts[index], range);
+  const { text, pieces } = renderedText(root);
   const inside = pieces.filter(({ node }) => range.intersectsNode(node));
   const from = inside[0];
   const to = inside.at(-1);
@@ -51,7 +58,7 @@ export function citeSelection(part: HTMLElement, range: Range, markdown: string)
     id: crypto.randomUUID(),
     messageId: bubble.dataset.sourceMessage,
     chunk: Number(bubble.dataset.sourceChunk),
-    part: [...bubble.querySelectorAll('[data-slot="message-response"]')].indexOf(part),
+    part: index, panels: indices.length ? indices : undefined,
     offset, text: selected, markdown, comment: '',
   };
 }

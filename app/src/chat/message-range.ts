@@ -40,7 +40,7 @@ export function paint(range: Range, key: 'weave-find' | 'weave-citation') {
 }
 
 export function revealRange(view: HTMLElement, message: HTMLElement, range?: Range) {
-  const inner = range?.startContainer.parentElement?.closest<HTMLElement>('[data-streamdown="code-block-body"], [data-streamdown="table-wrapper"]');
+  const inner = range?.startContainer.parentElement?.closest<HTMLElement>('[data-streamdown="code-block-body"], [data-streamdown="table-wrapper"], [data-reply-panel]');
   if (range && inner) {
     const rect = range.getBoundingClientRect();
     const box = inner.getBoundingClientRect();

@@ -249,6 +249,44 @@ describe('message actions', () => {
     expect(handlers.send).toHaveBeenCalledTimes(1);
   });
 
+  it('restores the cited Markdown preview after replay even when another fence has the same words', async () => {
+    const user = userEvent.setup();
+    const text = ['first.md', 'second.md'].map((file) => '```md ' + file + '\n# Summary\n\nA **shared passage**.\n```').join('\n\n');
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', text)] };
+    const handlers = actions();
+    const view = render(<ChatPane model={model} actions={handlers} />);
+    const previews = () => screen.getAllByRole('button', { name: 'Preview Markdown' });
+    await user.click(previews()[1]);
+    selectContents(screen.getByText('shared passage', { selector: 'strong' }));
+    await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+    await user.keyboard('Review this.{Enter}');
+    view.rerender(<ChatPane key="replay" model={model} actions={handlers} />);
+    expect(previews()[1]).toHaveAttribute('aria-pressed', 'false');
+    await user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    expect(previews()[0]).toHaveAttribute('aria-pressed', 'false');
+    expect(previews()[1]).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('shared passage', { selector: 'strong' }).closest('[data-citation-current]')).toHaveFocus();
+    expect(screen.queryByText(/no longer available/)).toBeNull();
+  });
+
+  it('reveals only the closed disclosure containing the cited sentence', async () => {
+    const user = userEvent.setup();
+    const text = ['One', 'Two'].map((title) => '<details>\n<summary>' + title + '</summary>\n\nThe **same** text.\n\n</details>').join('\n\n');
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', text)] };
+    const view = render(<ChatPane model={model} actions={actions()} />);
+    const [first, second] = view.container.querySelectorAll('details');
+    await user.click(within(second).getByText('Two'));
+    selectContents(within(second).getByText('same'));
+    await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+    await user.keyboard('Second one.{Enter}');
+    await user.click(within(second).getByText('Two'));
+    expect(second.open).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    expect(first.open).toBe(false);
+    expect(second.open).toBe(true);
+    expect(second.closest('[data-citation-current]')).toHaveFocus();
+  });
+
   it('jumps back into the right folded passage and reports a missing source without guessing', async () => {
     const user = userEvent.setup();
     const handlers = actions();

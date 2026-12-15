@@ -1,4 +1,5 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { openPanel, panelsIn, primaryResponses } from '@/markdown/reply-panel';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import type { Citation } from './citation';
 import type { TimelineMessage, TimelineRow } from './timeline';
@@ -23,9 +24,7 @@ export function citationRow(rows: TimelineRow[], citation: Citation) {
 
 /** A replay can have new syntax spans. Only relocate a shifted excerpt if there's one
  * unambiguous match in the same reply part. Never search the rest of the Thread. */
-function locate(bubble: HTMLElement, citation: Citation) {
-  const part = bubble.querySelectorAll('[data-slot="message-response"]')[citation.part];
-  if (!part) return;
+function locate(part: HTMLElement, citation: Citation) {
   const { text, pieces } = renderedText(part);
   let start = citation.offset;
   if (!text.startsWith(citation.text, start)) {
@@ -39,14 +38,26 @@ function locate(bubble: HTMLElement, citation: Citation) {
  * scroll position back from the reader. Without CSS Highlights the article is outlined. */
 export function CitationTarget({ jump, viewport }: { jump: CitationJump; viewport: RefObject<HTMLDivElement | null> }) {
   const { scrollToMessage } = useMessageScroller();
+  const [opening, setOpening] = useState<{ jump: CitationJump; panel: HTMLElement }>();
   useLayoutEffect(() => {
     const view = viewport.current;
     const { citation } = jump;
     const bubble = view && [...view.querySelectorAll<HTMLElement>('[data-source-message]')]
       .find(({ dataset }) => dataset.sourceMessage === citation.messageId && Number(dataset.sourceChunk) === citation.chunk);
     const message = bubble?.closest<HTMLElement>('[data-transcript-entry]');
-    const initial = bubble && locate(bubble, citation);
-    if (!view || !bubble || !message || !initial) {
+    let part = bubble && primaryResponses(bubble)[citation.part];
+    for (const index of citation.panels ?? []) {
+      if (!part) break;
+      part = panelsIn(part)[index];
+      if (part && !openPanel(part)) {
+        if (opening?.jump === jump && opening.panel === part) jump.unavailable();
+        else setOpening({ jump, panel: part });
+        return;
+      }
+    }
+    const root = part;
+    const initial = root && locate(root, citation);
+    if (!view || !root || !message || !initial) {
       jump.unavailable();
       return;
     }
@@ -63,13 +74,13 @@ export function CitationTarget({ jump, viewport }: { jump: CitationJump; viewpor
       }
     };
     highlight(initial);
-    const observer = new MutationObserver(() => highlight(locate(bubble, citation)));
+    const observer = new MutationObserver(() => highlight(locate(root, citation)));
     observer.observe(message, { characterData: true, childList: true, subtree: true });
     return () => {
       observer.disconnect();
       clear?.();
       delete message.dataset.citationCurrent;
     };
-  }, [jump, scrollToMessage, viewport]);
+  }, [jump, opening, scrollToMessage, viewport]);
   return null;
 }

@@ -6,6 +6,7 @@ import { useCodeWrapDefault } from '@/app/appearance';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useBlockSource } from './block-source';
+import { replyPanel } from './reply-panel';
 import { Diagram } from './diagram';
 import { CopyIcon, useCopy } from './copy';
 
@@ -79,7 +80,7 @@ function SourceCode({ raw, language, meta, renderMarkdown, incomplete }: {
         <span aria-live="polite" className={cn('ms-auto shrink-0', result && !result.ok && 'text-destructive')}>{result?.label}</span>
         {canPreview && (
           <Button type="button" variant="ghost" size="icon" aria-label="Preview Markdown" title="Preview Markdown"
-            aria-pressed={preview} aria-controls={showPreview ? previewId : undefined}
+            aria-pressed={preview} aria-controls={previewId}
             className="aria-pressed:bg-accent aria-pressed:text-foreground pointer-coarse:size-10"
             onClick={() => setPreview(!preview)}>
             <HugeiconsIcon icon={ViewIcon} strokeWidth={1.75} />
@@ -97,12 +98,13 @@ function SourceCode({ raw, language, meta, renderMarkdown, incomplete }: {
       <div className={cn('grid min-w-0 grid-cols-1', showPreview && '@2xl/code:grid-cols-2')}>
         <CodeBlock code={raw} language={grammar(language, title)} isIncomplete={incomplete}
           startLine={Number(start) || undefined} lineNumbers={Boolean(start)} />
-        {showPreview && (
-          <section id={previewId} aria-label="Markdown preview"
+        {canPreview && (
+          <section id={previewId} aria-label="Markdown preview" data-reply-panel="" hidden={!showPreview}
+            ref={replyPanel(() => setPreview(true))}
             className="max-h-96 min-w-0 overflow-auto border-t bg-chat-background p-3 @2xl/code:border-s @2xl/code:border-t-0">
-            <InPreview value>
+            {showPreview && <InPreview value>
               <Document text={code} renderMarkdown={renderMarkdown} />
-            </InPreview>
+            </InPreview>}
           </section>
         )}
       </div>
