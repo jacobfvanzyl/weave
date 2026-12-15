@@ -88,7 +88,10 @@ check also captures connection health on all three layouts.
   Inspect it with `thread/attach` using `observe` and show only the live card, leaving the
   layout and membership alone. On a Host from before `sessions_add`, everything in a
   Session's directory still counts as its own.
-- A Bot is a Session of its own kind (WVE-178): the one at its home on its Host
+- New Bot on a Dispatcher with a native directory creates a named Thread.
+  Use the same conversation and Block as any native Thread. `?mock=native`
+  and `bun run ui:check --flow named` exercise this path.
+- A legacy Host Bot is a Session of its own kind (WVE-178): the one at its home on its Host
   (`botDirectory`, `botSessionKey`), which the Host keeps as any other and knows nothing of. The
   app lists it under Bots only (`sessionSummaries` leaves it out, `botSessionKeys`), and as an
   ordinary Session once the Bot is removed. On screen it has one tab and no tab bar, the Bot's

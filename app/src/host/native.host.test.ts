@@ -7,7 +7,7 @@ import { expect, it } from 'vitest';
 import { sessionKey } from '@/app/app-controller';
 import { nativeBlock, place } from '@/session/blocks';
 import { devStore, startDevDispatcher } from './testing/dev-dispatcher';
-import { devHostAvailable, startDevHost, until } from './testing/dev-host';
+import { devHostAvailable, startDevHost, until, weave } from './testing/dev-host';
 
 const durable = fileURLToPath(new URL('../../../durable/', import.meta.url));
 const worker = join(durable, 'worker/native-local.ts');
@@ -76,6 +76,25 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
         reopened.manage({ kind: 'close' });
         await until(() => Boolean(reopened.snapshot().state?.closed), 'seal the Thread');
         expect(reopened.snapshot().entries.some(({ item }) => item.kind === 'input')).toBe(true);
+        const bot = await client.createBot('bot', 'Keeper', 'Check the changelog');
+        expect(await client.createBot('bot', 'Keeper', 'Check the changelog')).toBe(bot);
+        await client.loadBots();
+        expect(client.bots().get(bot)).toBe('Keeper');
+        expect(await client.list()).toEqual([id, bot]);
+        const named = client.view(bot);
+        subscriptions.push(named.subscribe(() => {}));
+        await until(() => named.snapshot().online, 'open a Bot as a Thread');
+        named.command({ kind: 'submit', prompt: [{ kind: 'text', text: 'hello' }] });
+        await until(() => named.snapshot().entries.some(({ item }) => item.kind === 'assistant' && item.text === 'Echo hello'), 'receive a Bot reply');
+        const sent = Bun.spawn([weave, 'bots', 'send', 'keeper', '--json', 'from the CLI'], {
+          env: { ...process.env, WEAVE_DISPATCHER_DIR: dispatcher.dir, XDG_STATE_HOME: join(dispatcher.dir, 'state') },
+          stdout: 'pipe', stderr: 'inherit',
+        });
+        const receipt = await new Response(sent.stdout).json();
+        expect(await sent.exited).toBe(0);
+        expect(receipt).toMatchObject({ threadId: bot, text: 'Echo from the CLI', outcome: { kind: 'completed' } });
+        await until(() => named.snapshot().entries.some(({ item }) => item.kind === 'assistant' && item.text === 'Echo from the CLI'), 'see the CLI turn on the paired device');
+        expect(named.snapshot().entries.filter(({ item }) => item.kind === 'input')).toHaveLength(2);
       } finally { await host.stop(); }
     } finally {
       for (const unsubscribe of subscriptions) unsubscribe();

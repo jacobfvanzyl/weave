@@ -52,6 +52,22 @@ function controls(page: Page, id: string, idiom: string, mod: string) {
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
 const flows: Record<string, Flow> = {
+  named: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('New Bot').click();
+      await role('textbox', 'Name').fill('Keeper');
+      await role('textbox', 'Standing instructions (optional)').fill('Review the weekly release notes and flag missing tests.');
+      await capture('create');
+      await button('Create Bot').click();
+      await page.getByText('Message Keeper', { exact: true }).waitFor();
+      await role('textbox', 'Message Thread').fill('Review the reconnect fix');
+      await button('Send').click();
+      await page.getByRole('paragraph').filter({ hasText: 'Review the reconnect fix' }).waitFor();
+      await capture('thread');
+    },
+  },
   native: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {

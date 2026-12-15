@@ -39,6 +39,37 @@ export class NativeThreads {
   // Labels are derived from conversations this device has already read.
   // Never persist a copy of the journal or open every Thread for a preview.
   #titles = new Map<string, string>();
+  #bots = new Map<string, string>();
+  bots = () => this.#bots;
+  #loading?: Promise<void>;
+  loadBots() {
+    return this.#loading ??= this.#readBots().finally(() => { this.#loading = undefined; });
+  }
+  async #readBots() {
+    if (!this.managed) return;
+    const reply = await this.#request({ kind: 'bots' });
+    if (reply.kind !== 'bots' || !Array.isArray(reply.bots) ||
+      !reply.bots.every((bot) => threadId(bot.threadId) && typeof bot.name === 'string')) {
+      throw new Error('Invalid named Thread list.');
+    }
+    // Names are immutable. A refresh in flight must not drop a new name.
+    const names = new Map(this.#bots);
+    for (const bot of reply.bots) names.set(bot.threadId, bot.name);
+    this.#bots = names;
+    this.#listeners.forEach((notify) => notify());
+  }
+
+  async createBot(key: string, name: string, instructions: string) {
+    const reply = await this.#request({ kind: 'createBot', key, name, instructions });
+    if (reply.kind !== 'bot' || reply.key !== key || !threadId(reply.bot.threadId) || reply.bot.name !== name) {
+      throw new Error('Invalid Bot receipt.');
+    }
+    const id = reply.bot.threadId;
+    this.#bots = new Map(this.#bots).set(id, name);
+    ++this.#revision;
+    this.#inventory([id, ...(this.#ids ?? []).filter((old) => old !== id)]);
+    return id;
+  }
   #ids?: string[];
   #revision = 0;
   ids = () => this.#ids;

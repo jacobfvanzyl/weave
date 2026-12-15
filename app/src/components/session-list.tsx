@@ -470,7 +470,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
         {dispatcher && !away && !model.native && model.hosts.length === 0 && (phone
           ? <div className='min-w-0 px-2'><FirstHost /></div>
           : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
-        {model.native && <NativeList client={model.native} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
+        {model.native && <NativeList client={model.native} onNewBot={onNewBot} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
         {home ? <Home model={model} inline /> : (
           <>
             {phone && !query && pinned.length > 0 && (
@@ -479,8 +479,8 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
                 <ul>{pinned.map((item) => <WorkRow key={item.id} item={item} />)}</ul>
               </section>
             )}
-            {model.bots && (model.hosts.length > 0 || model.bots.length > 0) && (
-              <BotList bots={model.bots} unread={model.unread} canAdd={Boolean(model.canAddBots && onNewBot)} canStart={canStart} query={query}
+            {model.bots && ((!model.native?.managed && model.hosts.length > 0) || model.bots.length > 0) && (
+              <BotList legacy={model.native?.managed} bots={model.bots} unread={model.unread} canAdd={Boolean(!model.native?.managed && model.canAddBots && onNewBot)} canStart={canStart} query={query}
                 selected={selectedBot} fold={botsFold} onOpen={(id) => onOpenBot?.(id)} onNewBot={() => onNewBot?.()} />
             )}
             {/* What's the person's own to arrange, apart from their Bots: the Projects, under a heading

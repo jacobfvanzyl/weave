@@ -1,5 +1,5 @@
 import { NativeThread } from './native-thread';
-import { NativePicker } from './native-threads';
+import { NativePicker, NewNamedThread } from './native-threads';
 import { selectedNative, selection } from '@/host/native-threads';
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
@@ -206,7 +206,7 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
       <Sidebar collapsible='offcanvas' className={cn(Boolean(bot || session) && 'group-data-[side=left]:border-r-0')}>
         <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} selected={selected} selectedBot={selectedBot(selected)} onOpenHosts={onOpenHosts} onNewSession={onNewSession}
           onAddProject={onAddProject} onCloneProject={onCloneProject} onEndSession={onEndSession} onOpen={open} frontTab={frontTab}
-          onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={onNewBot}
+          onOpenTab={(tab) => { onOpenTab(tab); setOpenMobile(false); }} onOpenBot={(id) => open(botSelection(id))} onNewBot={() => { setOpenMobile(false); onNewBot(); }}
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
       </Sidebar>
       <SidebarInset className='min-h-0 min-w-0 overflow-hidden'>
@@ -492,7 +492,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     if (phone) changeSidebar((current) => ({ ...current, view: 'home' }));
     select();
   }, !unpaired && (!!selected || (phone && sidebar.view !== 'home' && model.hosts.length > 0)));
-  useCommand('bot.new', () => setNewBot(true), !unpaired && canStart && !!model.canAddBots && !!actions.addBot);
+  useCommand('bot.new', () => setNewBot(true), !unpaired && (!!model.native?.managed || (canStart && !!model.canAddBots && !!actions.addBot)));
 
   const quickMenu = useQuickMenu(platform().quickMenu, {
     paired: !model.starting && !unpaired, waiting: workspace.waiting.length, canStart, canWorktree,
@@ -555,7 +555,10 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
       )}
       <BotPage controller={controller} bot={bot} open={botPage && bot !== undefined} onOpenChange={setBotPage} phone={phone}
         onOpenThread={openThread} onBringIn={bringIn} onRemoved={removed} />
-      <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />
+      {model.native?.managed
+        ? newBot && <NewNamedThread client={model.native} onClose={() => setNewBot(false)}
+            onPick={(id) => { setNewBot(false); select(selection(id)); }} />
+        : <NewBotDialog controller={controller} open={newBot} onClose={() => setNewBot(false)} onAdded={(added) => setSelected(botSelection(added.id))} />}
     </ResizableSidebarProvider>
     </WorkspaceContext.Provider>
     </InboxContext.Provider>

@@ -1,8 +1,8 @@
 # weave
 
-Weave brings your [ACP](https://agentclientprotocol.com) agents, terminals and Mac
-windows together on Mac, iPad and iPhone. Each Host runs your work on its own computer.
-The Dispatcher connects your devices to those Hosts and keeps your Projects and Bots.
+Weave connects your devices to long-lived Pi Threads, terminals and Mac
+windows. The Dispatcher routes your requests to Thread authorities and Hosts
+and keeps your Projects. A Bot is a named Thread.
 
 ## The app
 
@@ -51,14 +51,33 @@ the target on each approval, especially after a move. The current test
 Worker accepts synthetic Session IDs `a`, `b` and `files`. An ordinary Host
 Session can display a Thread but cannot yet supply its working tree.
 
+### Headless runs and Bots
+
+With a native directory, `weave run` starts a Thread and waits for its
+reply. A Bot is a long-lived Pi Thread with a name and optional standing
+instructions. Choose **New Bot** in the app’s Threads section or run
+
+```bash
+weave run --key summary-1 "Summarize the plan"
+weave bots add Scout --instructions "Review changes for missing tests."
+weave bots send Scout "Review the reconnect change"
+id=$(weave bots show Scout | jq -r .threadId)
+weave run --resume "$id" "Which test should we add first?"
+```
+
+All three ways of messaging Scout use the same conversation and approval
+queue. See [headless results and retries](protocol/api/README.md#headless-runs-and-bots).
+
 ### Legacy Host commands
 
-Host agent Blocks, Bots and headless Host commands still use ACP during WVE-310.
+During WVE-310 use `weave host-run` for legacy ACP options such as
+`--agent` and `weave host-bots` for Host Bots and their existing schedules.
+These commands and Host agent Blocks still use ACP.
 
 ```bash
 weave agents
 weave agents login --agent codex
-weave run --agent claude "Summarize this project"
+weave host-run --agent claude "Summarize this project"
 weave threads
 ```
 
@@ -72,7 +91,7 @@ which must be installed.
 
 Agents sign in with their own CLIs. See `weave agents login --help`.
 
-`weave run` sends one prompt and prints the reply: in a thread of its own, or in one
+`weave host-run` sends one prompt and prints the reply: in a thread of its own, or in one
 selected with `--resume <id>` or `--continue`. Nobody is there to answer the
 agent, so `--approve` lists the tool kinds it may use (`read`, `edit`, `execute`, …, or
 `all`) and everything else is refused. `--detach` leaves the turn running and prints the
@@ -138,7 +157,7 @@ name = "docs"
 url = "https://mcp.example.com"
 ```
 
-See `weave run --help` for workspace, daemon and tracing options.
+See `weave host-run --help` for workspace, daemon and tracing options.
 
 ### Run a configured operation on another Host
 

@@ -60,7 +60,12 @@ function Conversation({ id, client, leading, block }: Props & { client: NativeTh
   const history = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const first = entries.find(({ item }) => item.kind === 'input')?.item;
-  const name = first?.kind === 'input' ? first.text : '';
+  // A restored phone view can open before the sidebar has mounted.
+  useEffect(() => {
+    if (!client.ids()) void client.loadBots().catch(() => {});
+  }, [client]);
+  const bot = useSyncExternalStore(client.subscribe, client.bots).get(id);
+  const name = bot ?? (first?.kind === 'input' ? first.text : '');
   useEffect(() => { client.remember(id, name); }, [client, id, name]);
   useEffect(() => { reply(''); }, [state?.pending]);
   useEffect(() => {
@@ -103,7 +108,7 @@ function Conversation({ id, client, leading, block }: Props & { client: NativeTh
         onScroll={(e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48; }}>
         <div className='mx-auto flex max-w-3xl flex-col gap-4 px-5 py-6 text-sm/relaxed wrap-anywhere'>
           {!entries.length && online && !state?.closed && <div className='py-10 text-center'>
-            <h2 className='font-medium'>Start a conversation</h2>
+            <h2 className='font-medium'>{bot ? 'Message ' + bot : 'Start a conversation'}</h2>
             <p className='mt-1 text-xs text-muted-foreground'>A Thread can run without a Session. Set a home when the work needs one.</p>
           </div>}
           {entries.map(({ item, cursor }) => item === request ? null : <Event key={cursor.entryId} item={item} />)}

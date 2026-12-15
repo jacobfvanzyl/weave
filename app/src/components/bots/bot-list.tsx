@@ -72,7 +72,8 @@ function botsFoldState(bots: readonly BotSummary[], unread: ReadonlySet<string>)
  * The Bots, by name, above the Projects: shown whenever the Dispatcher keeps Bots, with New Bot
  * where it makes their homes (`bots_home`). Filtered with the Sessions, by name and Host.
  */
-export function BotList({ bots, unread, canAdd, canStart, query, selected, fold, onOpen, onNewBot }: {
+export function BotList({ legacy, bots, unread, canAdd, canStart, query, selected, fold, onOpen, onNewBot }: {
+  legacy?: boolean;
   bots: readonly BotSummary[];
   unread: ReadonlySet<string>;
   /** The Dispatcher makes a new Bot's home. */
@@ -91,10 +92,11 @@ export function BotList({ bots, unread, canAdd, canStart, query, selected, fold,
   if (filter && shown.length === 0) return null;
   const open = fold?.open ?? true;
   const state = !open ? botsFoldState(bots, unread) : undefined;
+  const title = legacy ? 'Host Bots' : 'Bots';
   return (
-    <SidebarGroup role='group' aria-label='Bots' data-slot='bot-list' className='py-1.5'>
+    <SidebarGroup role='group' aria-label={title} data-slot='bot-list' className='py-1.5'>
       {/* A section's title, as Projects' and Hosts' are, with its chevron aligned with Project headings. */}
-      <SectionHeading name='Bots' fold={fold} indicator={state ? <BotStateIndicator state={state} /> : undefined} />
+      <SectionHeading name={title} fold={fold} indicator={state ? <BotStateIndicator state={state} /> : undefined} />
       {canAdd && (
         <SidebarGroupAction aria-label='New Bot' title='New Bot' className='top-3 right-2.5 text-muted-foreground' disabled={!canStart} onClick={onNewBot}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={2} />

@@ -18,6 +18,7 @@ export function nativeFixture() {
   ];
   const pending: State = { ...initial(), active: 'test', pending: 'permit', home: 'a' };
   const threads = new Map([[first, { items, state: pending }]]);
+  const bots = new Map<string, string>();
   const keys = new Map<string, string>();
   const client = new NativeThreads(true, (id) => async (events) => ({
     close() {},
@@ -25,10 +26,15 @@ export function nativeFixture() {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
+        if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
         const threadId = keys.get(request.key) ?? 'wt-' + crypto.randomUUID().slice(0, 22);
         keys.set(request.key, threadId);
         if (!threads.has(threadId)) threads.set(threadId, { items: [], state: initial() });
+        if (request.kind === 'createBot') {
+          bots.set(threadId, request.name);
+          return events.message(JSON.stringify({ kind: 'bot', bot: { threadId, name: request.name }, key: request.key }));
+        }
         return events.message(JSON.stringify({ kind: 'created', key: request.key, threadId }));
       }
       const { items, state } = thread;
