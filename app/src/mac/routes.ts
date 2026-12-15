@@ -22,6 +22,13 @@ export const onIos = () => isTauri() && (globalThis as { __WEAVE_DEVICE__?: stri
 /** Whether the page runs in the Mac's app. */
 export const onMac = () => isTauri() && !onIos();
 
+/** WKWebView cancels normal download links. Send just the displayed bytes and a suggested name. */
+export async function saveCopy(file: File) {
+  await invoke<void>('save_copy', new Uint8Array(await file.arrayBuffer()), {
+    headers: { 'x-weave-name': encodeURIComponent(file.name) },
+  });
+}
+
 // WKWebView can report document.hasFocus() as false until the first touch.
 // On iOS Tao checks the window scene's foreground activation state.
 export const iosWindowActive = () => getCurrentWindow().isFocused();

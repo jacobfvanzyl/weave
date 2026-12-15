@@ -13,7 +13,7 @@ import type { HostStoreOptions } from '@/host/host-store';
 import { HOST_PROTOCOL } from '@/host/protocol';
 import { pageStorage } from '@/host/storage';
 import { macNotify } from '@/mac/notify';
-import { iosWindowActive, MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, tauriCore } from '@/mac/routes';
+import { iosWindowActive, MAC_KEY, macKey, macRoutes, macStorage, onIos, onMac, saveCopy, tauriCore } from '@/mac/routes';
 
 /** What the store needs of the device: its pairing, its key, its routes and its client tools. */
 export type DeviceStore = Pick<HostStoreOptions, 'storage' | 'keyFor' | 'newKey' | 'socket' | 'routes' | 'clientTools' | 'deviceName'>;
@@ -57,6 +57,8 @@ export type Platform = {
   writeClipboard(text: string): Promise<void>;
   /** Hands an explicitly chosen link to the system. Never navigate this window. */
   openExternal(value: string): Promise<void>;
+  /** Show the system picker to save a copy. A browser uses its own download link. */
+  saveCopy?(file: File): Promise<void>;
   /** Shows a notification that isn't a thread's, as a terminal's program asks: the Mac's, while the app isn't in front. */
   notify?(notice: { title: string; body: string }): void;
   /** Install or update a menu bar item. Pass null to remove it. */
@@ -97,6 +99,7 @@ const mac: Platform = {
   quickMenu: (status) => tauriCore.invoke<void>('set_quick_menu', { status }),
   writeClipboard: macClipboard,
   openExternal: coreOpen,
+  saveCopy,
   store: () => coreStore('Mac'),
 };
 
@@ -112,6 +115,7 @@ const ios: Platform = {
   titleBar: 'none',
   writeClipboard: macClipboard,
   openExternal: coreOpen,
+  saveCopy,
   store: () => coreStore(document.documentElement.dataset.deviceIdiom === 'phone' ? 'iPhone' : 'iPad'),
 };
 

@@ -18,6 +18,8 @@ mod push;
 #[cfg(target_os = "macos")]
 mod quick_menu;
 pub mod relay;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod save;
 pub mod terminals;
 
 use std::sync::Arc;
@@ -376,6 +378,8 @@ pub fn run() {
             screen_layer_close,
             open_external,
             clipboard_write,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            save::save_copy,
             terminal_check_poll,
             terminal_check_report,
             set_menu,

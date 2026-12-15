@@ -1,4 +1,5 @@
 import { HOST_PROTOCOL } from '@/host/protocol';
+import { platform } from '@/app/platform';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImageGallery } from '@/chat/image-gallery';
 import { Button, buttonVariants } from '@/components/ui/button';
@@ -43,16 +44,26 @@ function useObjectURL(file: File) {
 }
 
 export function SaveCopy({ file, url }: { file: File; url?: string }) {
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const save = platform().saveCopy;
   const canShare = !!navigator.share && navigator.canShare?.({ files: [file] });
   return (
     <div className="flex flex-wrap items-center justify-end gap-1">
-      {error && <span role="alert">Couldn’t share this file.</span>}
+      {error && <span role="alert">{error}</span>}
       {canShare && <Button variant="ghost" size="sm" onClick={() => {
-        setError(false);
-        void navigator.share({ files: [file] }).catch((error) => { if (error.name !== 'AbortError') setError(true); });
+        setError('');
+        void navigator.share({ files: [file] }).catch((error) => { if (error.name !== 'AbortError') setError('Couldn’t share this file.'); });
       }}>Share</Button>}
-      {url && <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={url} download={file.name}>Save copy</a>}
+      {save ? (
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={async () => {
+          setSaving(true);
+          setError('');
+          try { await save(file); }
+          catch { setError('Couldn’t save this copy.'); }
+          finally { setSaving(false); }
+        }}>Save copy</Button>
+      ) : url && <a className={buttonVariants({ variant: 'ghost', size: 'sm' })} href={url} download={file.name}>Save copy</a>}
     </div>
   );
 }
