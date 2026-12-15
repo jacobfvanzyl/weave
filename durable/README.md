@@ -6,7 +6,7 @@ through an ACP form and can sleep until a deadline. The Host keeps the queue,
 policy, pending answers and transcript. Ordinary ACP agents work as before.
 
 Use Node 22.19 or newer on the Host. In this checkout run
-`npm ci --prefix durable --ignore-scripts`. Give the Host access to Node on
+`npm ci --prefix durable --omit=dev --ignore-scripts`. Give the Host access to Node on
 its PATH. Add a config agent in `~/.config/weave/config.toml`, using your own
 absolute paths and a model ID supported by the pinned OpenAI Responses provider.
 
@@ -70,3 +70,18 @@ cargo test -p weave-host --test daemon checkpointed_turn -- --ignored
 
 These use Pi's simulated model, temporary storage and isolated Host state.
 The production entry point has no test-mode switch.
+
+## Local Durable Object experiment
+
+To run the [WVE-292 compatibility proof](../docs/research/pi-durable-in-a-durable-object.md)
+with the development dependencies installed, run
+
+```sh
+npm ci --prefix durable --ignore-scripts
+npm run test:worker --prefix durable
+```
+
+The probe in `worker/` uses local Workers runtimes, a scripted model and
+synthetic operation receipts. It needs no account, API key or running Host.
+It has no deployment target. Choosing `--agent durable` still runs the local
+ACP adapter.
