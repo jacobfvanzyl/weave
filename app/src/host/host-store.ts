@@ -180,6 +180,8 @@ type HostEntry = {
 
 /** A thread this client follows: where its journal is up to, what it shows, and what waits to be sent. */
 type Followed = {
+  /** Verified pages for link loss only. Lifetime is this Host's copy of this journal. */
+  visuals?: Map<string, string>;
   /** A view in a Session on a different Host. Detaching it can never close the Thread. */
   remoteView?: boolean;
   hostId: string;
@@ -1032,6 +1034,43 @@ export class HostStore {
   /** What's done in one thread, in the one `pick` gives when it's done. */
   #threadActions(pick: () => Followed | undefined): ThreadActions {
     return {
+      readVisual: async visual => {
+        const thread = pick();
+        const { handle, revision, sha256, bytes } = visual;
+        if (!thread || !thread.transcript.entries.some(entry =>
+          entry.kind === 'visual' && entry.revisions.some(page => page.handle === handle &&
+            page.revision === revision && page.sha256 === sha256 && page.bytes === bytes))) {
+          throw new Error('This revision is not published in this thread.');
+        }
+        const key = JSON.stringify([handle, revision, sha256]);
+        const host = this.#hosts.get(thread.hostId);
+        const cached = thread.visuals?.get(key);
+        if (cached && host && !host.stopped && ['reconnecting', 'unreachable', 'connecting'].includes(host.status)) {
+          return { html: cached, offline: true };
+        }
+        const tag = thread.tag;
+        const html = await this.#threadRead(pick, HOST_PROTOCOL.features.readVisual, async (connection, threadId) => {
+          const page = await connection.request('visuals/read', { threadId, handle, revision });
+          if (!page.html || page.html.length > 4 * 1024 * 1024) throw new Error('Invalid Visual size.');
+          const data = new TextEncoder().encode(page.html);
+          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+          const hash = Array.from(digest, n => n.toString(16).padStart(2, '0')).join('');
+          if (data.length !== bytes || data.length > 4 * 1024 * 1024 || hash !== sha256) {
+            throw new Error('The page differs from the published revision.');
+          }
+          return page.html;
+        }).catch((error: unknown) => {
+          // A positive refusal on this connection invalidates a cached copy.
+          // Losing the connection itself leaves a previous verified page usable.
+          if (thread.tag === tag && thread.attached && host?.status === 'connected') thread.visuals?.delete(key);
+          throw error;
+        });
+        const saved = thread.visuals ??= new Map();
+        saved.delete(key);
+        saved.set(key, html);
+        if (saved.size > 4) saved.delete(saved.keys().next().value!);
+        return { html };
+      },
       previewFile: (path, read) => this.#threadRead(pick, HOST_PROTOCOL.features.previewFile,
         (connection, threadId) => connection.request('files/preview', { threadId, path, ...(read && { read }) })),
       reviewChanges: (source, path) => this.#threadRead(pick, HOST_PROTOCOL.features.worktreeReview,
@@ -1576,6 +1615,9 @@ export class HostStore {
 
   /** Stops trying until the person asks, saying why. */
   #halt(entry: HostEntry, status: HostStatus, error: string) {
+    for (const followed of this.#followed.values()) {
+      if (followed.hostId === entry.hostId) followed.visuals = undefined;
+    }
     entry.status = status;
     entry.stopped = true;
     entry.error = error;
@@ -2132,6 +2174,7 @@ export class HostStore {
   #opened(followed: Followed, thread: OpenedThread) {
     followed.attached = true;
     const { reset } = followed.follower.opened(thread);
+    if (reset) followed.visuals = undefined;
     const { state } = thread;
     const base = reset ? createTranscript(state.threadId) : followed.transcript;
     // A thread on screen that catches up after a reconnect keeps showing; one that opens, or

@@ -104,6 +104,8 @@ export function transcriptEvents(notification: ThreadEventNotification, reading:
   const { event } = notification;
   const live = !reading.history;
   switch (event.kind) {
+    case 'visual':
+      return [{ type: 'visual', visual: event.visual }];
     case 'update':
       return [{
         type: 'session/update',

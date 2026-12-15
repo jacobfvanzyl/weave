@@ -2,7 +2,7 @@ import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { findPattern } from '@/lib/find';
-import type { TranscriptMessage } from './acp-transcript';
+import type { TranscriptMessage, TranscriptVisual } from './acp-transcript';
 
 export function phrasePattern(query: string) {
   return new RegExp(findPattern(query).source.replace(/\s+/gu, '\\s+'), 'giu');
@@ -69,9 +69,9 @@ function* spans(text: string, pattern: RegExp, runs?: Run[]): Generator<Span> {
 
 /** Merge in source order, keeping hidden destinations and explicit syntax searchable.
  * Don't retain an array of matches, even for a single letter in a long Thread. */
-export function* sourceMatches(message: TranscriptMessage, source: string, pattern: RegExp, query: string): Generator<Span> {
+export function* sourceMatches(message: TranscriptMessage | TranscriptVisual, source: string, pattern: RegExp, query: string): Generator<Span> {
   const raw = spans(source, pattern);
-  if (message.role !== 'assistant' || query.length < 2 || source.length > 65_536 || !/[*_~\x60[]/.test(source)) {
+  if (message.kind === 'visual' || message.role !== 'assistant' || query.length < 2 || source.length > 65_536 || !/[*_~\x60[]/.test(source)) {
     yield* raw;
     return;
   }

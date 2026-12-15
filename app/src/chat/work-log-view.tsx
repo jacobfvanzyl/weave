@@ -102,7 +102,7 @@ export function WorkLogView({
       data-working={working || undefined}
       data-open={open || undefined}
     >
-      <button
+      {!row.continuationOf && <button
         type="button"
         disabled={!expandable}
         aria-expanded={expandable ? open : undefined}
@@ -136,7 +136,7 @@ export function WorkLogView({
         {row.failedCount > 0 && (
           <span className="ml-auto shrink-0 font-medium text-destructive">{row.failedCount} failed</span>
         )}
-      </button>
+      </button>}
       {open && expandable && (
         <div
           id={stepsId}

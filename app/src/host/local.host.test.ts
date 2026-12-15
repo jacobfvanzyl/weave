@@ -113,6 +113,50 @@ describe.skipIf(!devHostAvailable())("this computer's own Host, over its socket"
     await waitFor(() => model().threads.find((thread) => thread.key === key)?.state === 'closed', 'explicit close');
   }, 60_000);
 
+  it('reads and replays only the Visual each Thread actually published over the socket and Dispatcher', async () => {
+    const threads: string[] = [];
+    for (const [hostId, cwd] of [[macId, mac.cwd], [homelabId, homelab.cwd]]) {
+      const thread = await store.actions.createThread({ hostId, cwd, agentId: 'fake' });
+      if (!thread) throw new Error('No thread');
+      threads.push(thread.key);
+    }
+    store.actions.showThreads?.(threads, threads[1]);
+    await waitFor(() => threads.every(key => model().open?.[key]?.attached), 'both Visual Threads');
+    const publish = async (key: string, value: number) => {
+      const actions = store.actions.forThread!(key);
+      const latest = () => model().open?.[key]?.transcript.entries.find(entry => entry.kind === 'visual')?.revisions.at(-1);
+      const previous = latest();
+      const page = {
+        handle: previous?.handle, revision: previous?.revision,
+        html: '<b>' + value + ' min</b>', title: 'Replay time', text: value + ' minutes',
+      };
+      await actions.send('/tool html_render ' + JSON.stringify(page));
+      const current = await waitFor(() => {
+        const entry = latest();
+        return entry && entry.revision === (previous?.revision ?? 0) + 1
+          && model().open?.[key]?.transcript.turn.status !== 'running' && entry;
+      }, 'published Visual');
+      expect(current.text).toBe(page.text);
+      expect(current).not.toHaveProperty('html');
+      await expect(actions.readVisual!(current)).resolves.toEqual({ html: page.html });
+      return current;
+    };
+    const [one, other] = await Promise.all(threads.map((key, i) => publish(key, i ? 15 : 18)));
+    const second = await publish(threads[0], 21);
+    expect(second.handle).toBe(one.handle);
+    const read = store.actions.forThread!(threads[0]).readVisual!;
+    await expect(read(other)).rejects.toThrow(/not published/i);
+    await expect(read(one)).resolves.toEqual({ html: '<b>18 min</b>' });
+    store.actions.showThreads?.([], undefined);
+    await expect(read(one)).rejects.toThrow();
+    store.actions.showThreads?.(threads, threads[0]);
+    await waitFor(() => threads.every(key => model().open?.[key]?.attached), 'both Visual Threads to reopen');
+    const reopened = model().open?.[threads[0]]?.transcript.entries.filter(entry => entry.kind === 'visual');
+    expect(reopened).toMatchObject([{ revisions: [one, second] }]);
+    await expect(store.actions.forThread!(threads[0]).readVisual!(second)).resolves.toEqual({ html: '<b>21 min</b>' });
+    for (const key of threads) await store.actions.closeThread(key);
+  }, 90_000);
+
   it('reads identical file references on the producing Host even when the other Thread has focus', async () => {
     const name = 'a file.txt';
     const keys: string[] = [];

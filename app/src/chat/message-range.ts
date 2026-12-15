@@ -1,7 +1,7 @@
 import { skippedText } from '@/markdown/selection';
 
 export function responseParts(message: HTMLElement) {
-  return [...message.querySelectorAll('[data-slot="bubble"] [data-slot="message-response"]')];
+  return [...message.querySelectorAll('[data-slot="bubble"] [data-slot="message-response"], [data-visual-text]')];
 }
 
 /** Stable text across token spans, including clickable labels but never their controls. */

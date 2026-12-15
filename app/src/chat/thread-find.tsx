@@ -3,7 +3,7 @@ import { useBlockCommand } from '@/app/block-commands';
 import { FindBar } from '@/components/find-bar';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { FIND_LIMIT } from '@/lib/find';
-import type { TranscriptMessage } from './acp-transcript';
+import type { TranscriptMessage, TranscriptVisual } from './acp-transcript';
 import { paint, rangeAt, renderedText, responseParts, revealRange } from './message-range';
 import { phrasePattern, sourceMatches } from './find-source';
 import { messageText } from './message-text';
@@ -33,8 +33,10 @@ export function findMessages(rows: readonly TimelineRow[], query: string, index:
   let position = -1;
   let current: Hit | undefined;
   const pattern = phrasePattern(query);
-  const search = (rowId: string, message: TranscriptMessage) => {
-    const text = messageText(message);
+  const search = (rowId: string, message: TranscriptMessage | TranscriptVisual) => {
+    const text = message.kind === 'visual'
+      ? message.revisions.at(-1)!.title + '\n' + message.revisions.at(-1)!.text
+      : messageText(message);
     const first = count;
     let selected: { from: number; to: number } | undefined;
     for (const found of sourceMatches(message, text, pattern, query)) {
@@ -52,7 +54,7 @@ export function findMessages(rows: readonly TimelineRow[], query: string, index:
     }
   };
   for (const row of rows) {
-    if (row.kind === 'message') search(row.id, row.entry);
+    if (row.kind === 'message' || row.kind === 'visual') search(row.id, row.entry);
     if (row.kind === 'work-log') {
       for (const step of row.steps) if (step.kind === 'commentary') search(row.id, step.entry);
     }

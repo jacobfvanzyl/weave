@@ -25,6 +25,10 @@ function outline(transcript: AcpTranscript, root = transcript, depth = 0): strin
   const indent = '  '.repeat(depth);
   const lines = transcript.entries.flatMap((entry): string[] => {
     switch (entry.kind) {
+      case 'visual': {
+        const latest = entry.revisions.at(-1)!;
+        return [`Visual ${latest.title} (v${latest.revision}) ${latest.text}`];
+      }
       case 'message':
         return [`${entry.role}${entry.steer ? ' (steer)' : ''}${entry.origin ? ` (from ${entry.origin})` : ''}: ${text(entry)}`];
       case 'tool': {

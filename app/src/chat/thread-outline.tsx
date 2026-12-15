@@ -15,10 +15,14 @@ import { useMessageJump } from './use-message-jump';
 
 const time = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 
-/** Only the exchanged messages on the main timeline. Never expand a work log or serialize
+/** Exchanged messages and Visual conclusions on the main timeline. Never expand a work log or serialize
  * an attachment, hidden reasoning, tool output, or an unanswered form onto the clipboard. */
 export function conversationMarkdown(rows: readonly TimelineRow[]) {
   return rows.flatMap((row) => {
+    if (row.kind === 'visual') {
+      const { title, text } = row.entry.revisions.at(-1)!;
+      return [`## ${title}\n\n${text}`];
+    }
     if (row.kind !== 'message') return [];
     const text = messageText(row.entry);
     if (!text.trim()) return [];

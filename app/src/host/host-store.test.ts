@@ -1055,6 +1055,60 @@ describe('HostStore reconnecting', () => {
   });
 });
 
+describe('HostStore Visuals', () => {
+  const key = threadKey(HOST, THREAD);
+  const visual = {
+    handle: 'v-a', title: 'Time', text: '18 min', revision: 1, bytes: 13,
+    sha256: 'c320a4623b38fa06c3398158f568a0622e8f6f2151d696391ba25cdb8b5f1d1e',
+  };
+  const hello = { result: {
+    protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 },
+    features: ['visuals/read'], acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' },
+  } };
+
+  it('drops a previously verified copy when an online read rejects the bytes', async () => {
+    const response = { html: '<b>18 min</b>' };
+    const host = scriptedHost(() => [], { 'host/hello': () => hello, 'visuals/read': () => ({ result: response }) });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectThread(key);
+    await settle();
+    host.notify('thread/event', { threadId: THREAD, seq: 1, at: 0, event: { kind: 'visual', visual } });
+    await settle();
+    const read = store.actions.forThread!(key).readVisual!;
+    await expect(read(visual)).resolves.toEqual(response);
+    response.html = '<b>17 min</b>';
+    await expect(read(visual)).rejects.toThrow(/differs/);
+    host.connects.hang = 1;
+    host.close(1006);
+    await settle();
+    await expect(read(visual)).rejects.toThrow();
+    store.stop();
+  });
+
+  it('remembers only verified published revisions across a link drop', async () => {
+    const html = '<b>18 min</b>';
+    const host = scriptedHost(() => [], { 'host/hello': () => hello, 'visuals/read': () => ({ result: { html } }) });
+    const store = storeFor(host.socket);
+    await store.start();
+    store.actions.selectThread(key);
+    await settle();
+    const read = store.actions.forThread!(key).readVisual!;
+    await expect(read(visual)).rejects.toThrow(/published/);
+    host.notify('thread/event', { threadId: THREAD, seq: 1, at: 0, event: { kind: 'visual', visual } });
+    await settle();
+    await expect(read(visual)).resolves.toEqual({ html });
+    expect(host.params['visuals/read']).toEqual([{ threadId: THREAD, handle: visual.handle, revision: 1 }]);
+    host.connects.hang = 1;
+    host.close(1006);
+    await settle();
+    await expect(read(visual)).resolves.toEqual({ html, offline: true });
+    await expect(read({ ...visual, revision: 2 })).rejects.toThrow();
+    expect(host.params['visuals/read']).toHaveLength(1);
+    store.stop();
+  });
+});
+
 describe('HostStore MCP servers', () => {
   const hello = (features: string[]) => () => ({
     result: { protocol: 3, clientId: 'c1', host: { id: HOST, version: '0', pid: 1, startedAt: 0 }, features, acp: { protocolVersion: 1 }, device: { id: 'd-1', name: 'iPad' } },

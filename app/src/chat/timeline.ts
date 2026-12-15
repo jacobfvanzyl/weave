@@ -20,6 +20,7 @@ import type {
   TranscriptSubagent,
   TranscriptSubagentRow,
   TranscriptToolCall,
+  TranscriptVisual,
   TurnEnd,
 } from './acp-transcript';
 import { isPrompt } from './acp-transcript';
@@ -51,6 +52,8 @@ export type WorkLogRow = {
   id: string;
   mode: 'working' | 'worked' | 'continued' | 'stopped';
   steps: WorkLogStep[];
+  /** A published page divides the steps in the DOM, but they share one fold button. */
+  continuationOf?: string;
   /** Count of tool calls by ACP category ("2 commands, 1 edit"), if any. */
   summary?: string;
   failedCount: number;
@@ -64,6 +67,7 @@ export type WorkLogRow = {
 
 /** One top-level row rendered directly in the thread's scroller. */
 export type TimelineRow =
+  | { kind: 'visual'; id: string; entry: TranscriptVisual }
   | { kind: 'message'; id: string; entry: TimelineMessage }
   | WorkLogRow
   | { kind: 'tool'; id: string; entry: TranscriptToolCall; normalized: NormalizedToolCall }
@@ -135,6 +139,8 @@ function splitAnswerMessage(message: TranscriptMessage): { preWork?: TimelineMes
 /** Convert an entry directly into its top-level `TimelineRow`. */
 function entryToRow(entry: TranscriptEntry): TimelineRow {
   switch (entry.kind) {
+    case 'visual':
+      return { kind: 'visual', id: entry.id, entry };
     case 'message':
       return { kind: 'message', id: entry.id, entry };
     case 'tool':
@@ -292,6 +298,7 @@ function projectOpenEntries(entries: readonly TranscriptEntry[], running: boolea
  */
 function isPinnedInFinishedTurn(entry: TranscriptEntry, runningSubagents: ReadonlySet<string>): boolean {
   switch (entry.kind) {
+    case 'visual':
     case 'compaction':
     case 'diagnostic':
       return true;
@@ -402,6 +409,17 @@ function projectFinishedTurn(
     let emittedPrimaryLog = false;
     let bucket: WorkLogStep[] = [];
     let beforeBucket: TranscriptEntry | undefined = anchor;
+    let group: WorkLogRow | undefined;
+    let following: WorkLogStep[] = [];
+    const endGroup = () => {
+      if (group && following.length) {
+        const all = buildWorkLog(group.id, group.mode, [...group.steps, ...following]);
+        group.summary = all.summary;
+        group.failedCount = all.failedCount;
+      }
+      group = undefined;
+      following = [];
+    };
 
     const flushBucket = () => {
       if (bucket.length === 0) return;
@@ -412,13 +430,19 @@ function projectFinishedTurn(
       const id = isPrimary ? `work-${anchor.id}` : `work-${bucket[0].id}`;
       const mode: WorkLogRow['mode'] = isPrimary ? baseMode : 'worked';
       const took = isPrimary ? (segmentTook ?? bucketTook) : bucketTook;
-      rows.push(buildWorkLog(id, mode, bucket, { took }));
+      const log = buildWorkLog(id, mode, bucket, { took });
+      if (group) {
+        log.continuationOf = group.id;
+        following.push(...bucket);
+      } else group = log;
+      rows.push(log);
       bucket = [];
     };
 
     for (const { entry, pinned } of segmentEntries) {
       if (pinned) {
         flushBucket();
+        if (entry.kind !== 'visual') endGroup();
         rows.push(entryToRow(entry));
         beforeBucket = entry;
         continue;
@@ -428,11 +452,13 @@ function projectFinishedTurn(
         bucket.push(step);
       } else {
         flushBucket();
+        endGroup();
         rows.push(entryToRow(entry));
         beforeBucket = entry;
       }
     }
     flushBucket();
+    endGroup();
   }
 
   return rows;

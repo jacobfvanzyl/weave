@@ -8,6 +8,7 @@ import type { ReportedEdit } from './changes';
 import { FindTarget, useThreadFind } from './thread-find';
 import { deriveTimelineRows, type TimelineMessage, type TimelineRow, type WorkLogStep } from './timeline';
 import { ThoughtStepView, WorkLogView } from './work-log-view';
+import { VisualEntry } from './visual-entry';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptAttachment, QueuedPrompt } from '@/app/app-controller';
 import { RequestDeadline } from '@/components/request-deadline';
@@ -61,6 +62,7 @@ import {
 import { cn } from '@/lib/utils';
 
 export type ChatPaneActions = {
+  readVisual?: import('@/app/app-controller').ThreadActions['readVisual'];
   setDraftText?(threadId: string, text: string): void;
   /** Starts a turn, or while one runs, steers it or queues the message. */
   send(text: string, attachments?: PromptAttachment[], intent?: 'queue'): Promise<void> | void;
@@ -204,16 +206,22 @@ const EntryView = memo(function EntryView({
   entry,
   transcript,
   actions,
+  attached,
+  finding,
   isStreaming,
   insertText,
 }: {
   entry: TranscriptEntry;
   transcript: AcpTranscript;
   actions: ChatPaneActions;
+  attached: boolean;
+  finding: boolean;
   isStreaming: boolean;
   insertText?: (text: string) => void;
 }) {
   switch (entry.kind) {
+    case 'visual':
+      return <VisualEntry entry={entry} read={actions.readVisual} attached={attached} finding={finding} />;
     case 'message':
       return <MessageEntryView message={entry} isStreaming={isStreaming} insertText={insertText} />;
     case 'tool':
@@ -240,6 +248,7 @@ const EntryView = memo(function EntryView({
 }, (previous, next) =>
   previous.entry === next.entry
   && previous.isStreaming === next.isStreaming
+  && (previous.entry.kind !== 'visual' || (previous.attached === next.attached && previous.finding === next.finding))
   && (previous.entry.kind === 'message' ? previous.insertText === next.insertText : previous.actions === next.actions)
   // Only messages between threads read the transcript around them, for its subagents' names.
   && (previous.entry.kind !== 'session-message' || previous.transcript.subagents === next.transcript.subagents));
@@ -342,10 +351,14 @@ export function ChatPane({
   // each folds again when the thread is shown again.
   const [opened, setOpened] = useState<{ threadId: string; logs: ReadonlySet<string> }>(() => ({ threadId: model.threadId, logs: new Set() }));
   const openLogs = opened.threadId === model.threadId ? opened.logs : undefined;
+  const folds = useMemo(() => new Map(rows.flatMap(row =>
+    row.kind === 'work-log' && row.continuationOf ? [[row.id, row.continuationOf] as const] : [])), [rows]);
+  const foldId = (id: string) => folds.get(id) ?? id;
+  const revealedLog = find.current && foldId(find.current.rowId);
   const setLogOpen = (id: string, open: boolean) => setOpened((current) => {
     const logs = new Set(current.threadId === model.threadId ? current.logs : []);
-    if (open) logs.add(id);
-    else logs.delete(id);
+    if (open) logs.add(foldId(id));
+    else logs.delete(foldId(id));
     return { threadId: model.threadId, logs };
   });
   const [jump, setJump] = useState<CitationJump>();
@@ -370,7 +383,8 @@ export function ChatPane({
   const thread = root ?? model;
   const context = useMemo<TranscriptContextValue>(() => ({ title, root: thread, openSubagent: onOpenSubagent }), [title, thread, onOpenSubagent]);
   const renderEntry = (entry: TranscriptEntry) => (
-    <EntryView entry={entry} transcript={model} actions={actions} isStreaming={entry.id === streamingId}
+    <EntryView entry={entry} transcript={model} actions={actions} attached={attached} isStreaming={entry.id === streamingId}
+      finding={find.current?.messageId === entry.id}
       insertText={readOnly ? undefined : insertText} />
   );
   const renderStep = (step: WorkLogStep) => {
@@ -385,15 +399,17 @@ export function ChatPane({
   };
   const renderRow = (row: TimelineRow) => {
     if (row.kind === 'work-log') {
-      const revealed = row.id === find.current?.rowId;
+      const id = foldId(row.id);
+      const revealed = id === revealedLog;
       return (
         <WorkLogView
           row={row}
-          open={revealed || Boolean(openLogs?.has(row.id))}
+          open={revealed || Boolean(openLogs?.has(id))}
           onOpenChange={(open) => {
             if (revealed && !open) find.close();
-            if (!open && activeJump?.rowId === row.id) setJump(undefined);
-            if (!open && target && row.steps.some(({ id }) => id === target.entryId)) setTarget(undefined);
+            if (!open && activeJump && foldId(activeJump.rowId) === id) setJump(undefined);
+            if (!open && target && rows.some(r => r.kind === 'work-log' && foldId(r.id) === id &&
+              r.steps.some(step => step.id === target.entryId))) setTarget(undefined);
             setLogOpen(row.id, open);
           }}
           renderStep={renderStep}
@@ -426,7 +442,8 @@ export function ChatPane({
           <MessageScroller className="flex-1">
             <MessageScrollerViewport ref={find.viewport} aria-label={title ? `Messages in ${title}` : undefined}>
               <MessageScrollerContent className="mx-auto w-full max-w-4xl gap-4 px-3 py-5 sm:px-5">
-                {rows.map((row) => (
+                {rows.map((row) => row.kind === 'work-log' && row.continuationOf &&
+                  !openLogs?.has(row.continuationOf) && row.continuationOf !== revealedLog ? null : (
                   <MessageScrollerItem
                     key={row.id}
                     messageId={row.id}

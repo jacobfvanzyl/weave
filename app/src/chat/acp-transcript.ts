@@ -20,6 +20,7 @@ import type {
   ToolCallLocation,
   ToolCallStatus,
   ToolKind,
+  Visual,
 } from '@/host/protocol';
 
 export type TranscriptMessageChunk = {
@@ -115,6 +116,12 @@ export type TranscriptClientTool = {
   status: RequestStatus;
 };
 
+export type TranscriptVisual = {
+  id: string;
+  kind: 'visual';
+  revisions: Visual[];
+};
+
 export type TranscriptDiagnostic = {
   id: string;
   kind: 'diagnostic';
@@ -166,6 +173,7 @@ export type EntryTimes = {
 };
 
 export type TranscriptEntry = (
+  | TranscriptVisual
   | TranscriptMessage
   | TranscriptToolCall
   | TranscriptPlan
@@ -178,6 +186,7 @@ export type TranscriptEntry = (
 ) & EntryTimes;
 
 type TranscriptEntryInput =
+  | Omit<TranscriptVisual, 'id'>
   | Omit<TranscriptMessage, 'id'>
   | Omit<TranscriptToolCall, 'id'>
   | Omit<TranscriptPlan, 'id'>
@@ -255,6 +264,7 @@ export type AcpTranscript = {
 };
 
 export type AcpTranscriptEvent =
+  | { type: 'visual'; visual: Visual }
   /** An agent's update, for this thread or, with `threadId`, one of its subagents. */
   | { type: 'session/update'; update: SessionUpdate; threadId?: string; replayed?: boolean }
   /**
@@ -1134,6 +1144,16 @@ export const reduceAcpEvent = (
   event: AcpTranscriptEvent,
 ): AcpTranscript => {
   switch (event.type) {
+    case 'visual': {
+      const { visual } = event;
+      const index = model.entries.findIndex(entry =>
+        entry.kind === 'visual' && entry.revisions[0].handle === visual.handle);
+      const entry = model.entries[index];
+      if (entry?.kind !== 'visual') return appendEntry(model, { kind: 'visual', revisions: [visual] });
+      if (entry.revisions.some(previous => previous.revision === visual.revision)) return model;
+      const revisions = [...entry.revisions, visual].sort((a, b) => a.revision - b.revision);
+      return replaceEntry(model, index, { ...entry, revisions });
+    }
     case 'session/update':
       return inThread(model, event.threadId, (transcript) => reduceSessionUpdate(transcript, event.update, event.replayed));
     case 'prompt':

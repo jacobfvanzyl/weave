@@ -1,9 +1,10 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ElicitationSchema } from '@/host/protocol';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAcpShowcaseTranscript } from './acp-showcase';
 import { createTranscript, formElicitation, reduceAcpEvent, type AcpTranscriptEvent } from './acp-transcript';
+import { follow, recordings } from './fixtures/recordings';
 import { ChatPane, type ChatPaneActions } from './chat-pane';
 
 const actions = (): ChatPaneActions => ({
@@ -15,6 +16,113 @@ const actions = (): ChatPaneActions => ({
   respondToElicitation: vi.fn(),
   setMode: vi.fn(),
   setConfigOption: vi.fn(),
+});
+
+const firstVisual = {
+  handle: 'v-1', revision: 1, title: 'Run times', text: 'B was slowest at 18 minutes.',
+  sha256: 'a'.repeat(64), bytes: 20,
+};
+const revisedVisual = { ...firstVisual, revision: 2, text: 'C now takes 21 minutes.', sha256: 'b'.repeat(64) };
+const pageModel = () => [firstVisual, revisedVisual].reduce((model, visual) =>
+  reduceAcpEvent(model, { type: 'visual', visual }), createTranscript('charts'));
+
+describe('Visuals in the thread', () => {
+  // The built iframe is exercised by the two actual engines in visual-sandbox.ts.
+  // Keep happy-dom from trying to load the viewer from a nonexistent dev server.
+  beforeEach(() => {
+    const { navigation } = (window as unknown as import('happy-dom').Window).happyDOM.settings;
+    const previous = navigation.disableChildFrameNavigation;
+    navigation.disableChildFrameNavigation = true;
+    return () => { navigation.disableChildFrameNavigation = previous; };
+  });
+
+  it('keeps the frame when the same bytes reconnect and unmounts on a different revision or refusal', async () => {
+    const user = userEvent.setup();
+    const readVisual = vi.fn().mockResolvedValue({ html: '<p>21 min</p>' });
+    const handlers = { ...actions(), readVisual };
+    const model = pageModel();
+    const pane = (attached: boolean) => <ChatPane model={model} actions={handlers} attached={attached} />;
+    const view = render(pane(true));
+    const frame = await screen.findByTitle('Run times, revision 2');
+    expect(frame).toHaveAttribute('sandbox', 'allow-scripts');
+    expect(frame).toHaveAttribute('src', './assets/visual.html');
+    expect(frame).not.toHaveAttribute('srcdoc');
+    expect(readVisual).toHaveBeenCalledWith(revisedVisual);
+    readVisual.mockResolvedValueOnce({ html: '<p>21 min</p>', offline: true });
+    view.rerender(pane(false));
+    expect(await screen.findByText('Offline copy')).toBeVisible();
+    expect(screen.getByTitle('Run times, revision 2')).toBe(frame);
+    view.rerender(pane(true));
+    await waitFor(() => expect(screen.queryByText('Offline copy')).not.toBeInTheDocument());
+    expect(screen.getByTitle('Run times, revision 2')).toBe(frame);
+    readVisual.mockRejectedValueOnce(new Error('Unavailable'));
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Revision of Run times' }), '1');
+    expect(await screen.findByText('B was slowest at 18 minutes.')).toBeVisible();
+    expect(readVisual).toHaveBeenLastCalledWith(firstVisual);
+    expect(frame).not.toBeInTheDocument();
+    expect(screen.getByRole('figure').querySelector('iframe')).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Retry Visual' })).toBeVisible();
+  });
+
+  it('offers one summary for all the work and unfolds the steps on either side without moving the Visual', async () => {
+    const recording = structuredClone(recordings.narrate);
+    recording.events.splice(9, 0, { ...recording.events[8], event: { kind: 'visual', visual: firstVisual } });
+    recording.events.forEach((event, i) => { event.seq = i + 1; });
+    const { container } = render(<ChatPane model={follow(recording, 'replayed')} actions={actions()} />);
+    const toggles = () => container.querySelectorAll<HTMLButtonElement>('[data-slot=work-log] > button');
+    const order = () => [...container.querySelectorAll('[data-slot=work-log-steps],[data-slot=visual]')]
+      .map(element => element.getAttribute('data-slot'));
+    const chart = screen.getByRole('figure', { name: 'Run times' });
+    expect(toggles()).toHaveLength(1);
+    expect(order()).toEqual(['visual']);
+    fireEvent.click(toggles()[0]);
+    expect(order()).toEqual(['work-log-steps', 'visual', 'work-log-steps']);
+    expect(toggles()).toHaveLength(1);
+    expect(screen.getByText(/It reads them from the old path/)).toBeVisible();
+    fireEvent.click(toggles()[0]);
+    expect(order()).toEqual(['visual']);
+    expect(screen.getByRole('figure', { name: 'Run times' })).toBe(chart);
+  });
+
+  it('expands with the keyboard, bounds zoom, then returns focus to the original page', async () => {
+    const user = userEvent.setup();
+    const readVisual = vi.fn().mockResolvedValue({ html: '<p>21 min</p>' });
+    render(<ChatPane model={pageModel()} actions={{ ...actions(), readVisual }} />);
+    const expand = await screen.findByRole('button', { name: 'Expand Run times' });
+    const frame = screen.getByTitle('Run times, revision 2');
+    expand.focus();
+    await user.keyboard('{Enter}');
+    const dialog = within(await screen.findByRole('dialog', { name: 'Run times' }));
+    const out = dialog.getByRole('button', { name: 'Zoom out' });
+    const zoom = dialog.getByRole('button', { name: 'Reset zoom' });
+    const up = dialog.getByRole('button', { name: 'Zoom in' });
+    expect(zoom).toHaveTextContent('100%');
+    for (let index = 0; index < 2; index++) await user.click(out);
+    expect(out).toBeDisabled();
+    expect(zoom).toHaveTextContent('50%');
+    for (let index = 0; index < 6; index++) await user.click(up);
+    expect(up).toBeDisabled();
+    expect(zoom).toHaveTextContent('200%');
+    await user.click(zoom);
+    expect(zoom).toHaveTextContent('100%');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(expand).toHaveFocus());
+    expect(frame).toBeInTheDocument();
+    expect(readVisual).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a searchable, selectable history when no page is available', async () => {
+    const user = userEvent.setup();
+    render(<ChatPane model={pageModel()} actions={actions()} readOnly />);
+    const figure = screen.getByRole('figure', { name: 'Run times' });
+    expect(within(figure).getByText('C now takes 21 minutes.')).toBeVisible();
+    const history = within(figure).getByRole('combobox', { name: 'Revision of Run times' });
+    expect(history).toHaveValue('2');
+    await user.selectOptions(history, '1');
+    expect(within(figure).getByText('B was slowest at 18 minutes.')).toBeVisible();
+    expect(figure.querySelector('iframe')).toBeNull();
+    expect(screen.getAllByRole('figure')).toHaveLength(1);
+  });
 });
 
 describe('ChatPane', () => {

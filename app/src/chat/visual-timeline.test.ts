@@ -1,0 +1,49 @@
+import { describe, expect, it } from 'vitest';
+import type { ThreadEventNotification, Visual } from '@/host/protocol';
+import { follow, recordings } from './fixtures/recordings';
+import { deriveTimelineRows } from './timeline';
+import { findMessages } from './thread-find';
+import { conversationMarkdown } from './thread-outline';
+
+const chart: Visual = {
+  handle: 'v-times', revision: 1, title: 'Minutes', text: 'B took 18 minutes.',
+  height: 190, bytes: 211, sha256: 'a'.repeat(64),
+};
+const revision = { ...chart, revision: 2, text: 'Now C takes 21 minutes.', sha256: 'b'.repeat(64) };
+
+function published(...insertions: [number, Visual][]) {
+  const recording = structuredClone(recordings.narrate);
+  recording.events = recording.events.flatMap((notification): ThreadEventNotification[] => [
+    notification,
+    ...insertions.filter(([seq]) => seq === notification.seq).map(([, visual]) => ({
+      ...notification, event: { kind: 'visual' as const, visual },
+    })),
+  ]).map((notification, i) => ({ ...notification, seq: i + 1 }));
+  return recording;
+}
+
+describe('a published Visual', () => {
+  it('finds and copies the latest public conclusion, without the history or storage details', () => {
+    const model = follow(published([9, chart], [21, revision]), 'replayed');
+    const rows = deriveTimelineRows(model.entries, false, model);
+    expect(findMessages(rows, 'takes 21')).toMatchObject({ count: 1, current: { rowId: rows[2].id } });
+    expect(findMessages(rows, 'B took 18').count).toBe(0);
+    expect(findMessages(rows, 'v-times').count).toBe(0);
+    const copy = conversationMarkdown(rows);
+    expect(copy).toContain('## Minutes\n\nNow C takes 21 minutes.');
+    expect(copy).not.toContain(chart.text);
+    expect(copy).not.toContain(chart.handle);
+    expect(copy).not.toContain(revision.sha256);
+  });
+
+  it.each(['live', 'replayed'] as const)('keeps a single original position through folds and revisions (%s)', how => {
+    const journal = published([9, chart], [19, revision], [21, revision]);
+    const model = follow(journal, how);
+    const rows = deriveTimelineRows(model.entries, false, model);
+    expect(rows.map(row => row.kind)).toEqual(['message', 'work-log', 'visual', 'work-log', 'message']);
+    expect(rows[2]).toMatchObject({ entry: { revisions: [chart, revision] } });
+    const live = follow(journal, how, notification => notification.seq > 10);
+    const open = deriveTimelineRows(live.entries, true, live);
+    expect(open.at(-1)).toMatchObject({ id: rows[2].id, kind: 'visual', entry: { revisions: [chart] } });
+  });
+});

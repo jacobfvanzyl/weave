@@ -1,6 +1,6 @@
 import type { CreateDurableThreadRequest, DurableThread, ThreadPlacements, InboxItem, BotColor, CreateElicitationResponse, McpServerStatus, Missed, OccurrenceState, PermissionPolicy, ProgramStatus, ScreenWindow, SessionBlock, SessionLayout, TextResourceContents, TurnState } from '@/host/protocol';
 import type { AcpTranscript } from '@/chat/acp-transcript';
-import type { PreviewFileResponse, PreviewRead, ReviewResponse, ReviewSource } from '@/host/protocol';
+import type { PreviewFileResponse, PreviewRead, ReviewResponse, ReviewSource, Visual } from '@/host/protocol';
 import type { StreamSocket } from '@/terminal/web/stream';
 import type { ScreenLayers } from '@/screen/layer';
 import type { DecoderFactory } from '@/screen/player';
@@ -586,6 +586,7 @@ export type ThreadNotice = {
 
 /** What's done in one thread: `AppActions` does them in the thread in front, `forThread` in another. */
 export type ThreadActions = {
+  readVisual?(visual: Visual): Promise<{ html: string; offline?: boolean }>;
   previewFile?(path: string, read?: PreviewRead): Promise<PreviewFileResponse>;
   reviewChanges?(source: ReviewSource, path?: string): Promise<ReviewResponse>;
   /** The person can queue a follow-up even when this agent supports steering. */
