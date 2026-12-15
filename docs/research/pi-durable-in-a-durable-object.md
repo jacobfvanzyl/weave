@@ -100,11 +100,110 @@ submission IDs. The authenticated collector still sees only operations.
 A separate [client grant](../specs/wve-175-dispatcher.md#carried-access-to-the-durable-object-wve-292-experimental)
 carries the person's Host protocol connections through the Dispatcher.
 
+## Isolated Cloudflare run (2026-12-15)
+
+We ran revision `5b6cb40a` with one temporary Worker on workers.dev,
+one SQLite namespace and one fresh Thread grant. The public webhook
+Worker and the installed Weave services were separate. The Dispatcher
+and Host were local processes with temporary state. Only the Dispatcher
+opened connections to the Worker, over WSS.
+
+To repeat the test, bundle [the probe](../../durable/worker/probe.mjs)
+with the same esbuild options as [the local runtime](../../durable/worker/runtime.mjs).
+Use a fresh Worker name, compatibility date 2026-10-23, SQLite class
+`ThreadProbe`, and a `THREADS` binding to that class. Provision just one
+entry in the `PLACEMENTS` secret as in [the fixture](../../durable/worker/local.mjs),
+with independent collector and client keys. Use the matching private
+`durable.json` with the Worker's WSS origin. Disable preview URLs and
+invocation logs. Never supply real prompts, repository access or a
+model credential. The Worker receives the synthetic messages, operation
+receipt and answer. Only the fixture Host runs a command.
+
+The CLI created a Thread twice with the same key and got the same ID.
+Eight sequential prompts each returned the expected echo. The ninth
+prompt requested a build while the Host was disconnected. The Dispatcher
+retried three times. Once the Host rejoined, the command appended a
+single line to a temporary file and returned `done`. The Thread then
+waited for approval with no client attached. A read-only export during
+that wait contained 44 SQLite pages of 4 KiB each.
+
+We left the collector connected throughout 10:32–10:35 UTC. After a
+Dispatcher restart a newly paired app client (HostStore in Node) recovered
+the question, supplied a synthetic answer and saw the turn finish. The
+file still had one line. This exercised the approval protocol, with no
+real release or paid model call.
+
+The first client after a later idle period sometimes received HTTP 500
+(1101). Pi woke while reopening its root, before the collector could
+read the restored client journal. We reproduced the failure in a
+[forced eviction test](../../durable/worker/probe.test.mjs). The
+[probe](../../durable/worker/probe.mjs) now handles these early wakes
+in the existing recovery pass. We
+redeployed the probe to the same temporary namespace and kept its history.
+
+### What ten more turns cost
+
+At 10:44 UTC we sent ten short, sequential echo prompts via
+`weave threads prompt --durable --wait`. Each used a new client connection.
+The temporary test bundle counted SQLite cursor rows, alarm sets and
+WebSocket messages in memory. Two authenticated counter reads bracketed
+the batch. We scoped [Cloudflare analytics](https://developers.cloudflare.com/durable-objects/observability/metrics-and-analytics/)
+to the new namespace and script, grouped by UTC minute. The first
+responses were incomplete. We checked the periodic counters against
+the in-object measurements instead of adding successive snapshots.
+
+| Meter | Observed in the test minute | Pro-rated USD |
+| --- | --- | ---: |
+| SQLite writes | 660 rows | 0.000660 |
+| Alarms | 31 sets including recovery, none fired | 0.000031 |
+| SQLite reads | 2,667 rows including 16 on recovery | 0.00000267 |
+| Object duration | 678,160 µs active, 0.08680448 GB-s | 0.00000109 |
+| Object requests | 12 fetches plus 50 inbound messages at 20:1 | 0.00000218 |
+| Worker requests | 10 upgrades and 2 counter reads | 0.00000360 |
+| Worker CPU | 14.63 ms of invocation CPU | 0.00000029 |
+
+**About $0.00070 per ten turns, or $0.07 per thousand at this mix.**
+This is a unit-cost estimate at [Durable Objects](https://developers.cloudflare.com/durable-objects/platform/pricing/)
+and [Workers](https://developers.cloudflare.com/workers/platform/pricing/)
+paid overage rates. The sample alone fits the free allowances. Paid
+allowances and whole billing units apply across the account, so this
+isn't an invoice. We counted each alarm set as one additional write.
+We used the counter deltas for the ten upgrades and 50 messages because
+the invocation dataset returned varying partial counts. Including the
+separately reported 190 ms of Worker startup CPU at the same rate would
+add about $0.000004. Storage, the Host and any model charges are separate.
+
+The ten turns took about 28 seconds end to end. They wrote 66 rows
+each, the same as in two earlier batches. Reads rose with history
+(2,029, 2,347 and 2,667 in the respective minutes, including recovery
+and diagnostic traffic). Longer transcripts and tool-heavy turns need
+their own measurements.
+
+### Idle and cleanup
+
+Neither the pending approval window nor 10:45–10:47 UTC after the fix
+showed Worker requests or reported object compute or writes. This is
+zero observed incremental compute in five idle minutes, with limited
+analytics resolution. On the first request after the second wait the
+instance ID had changed, the collector was still waiting, and no alarm
+was scheduled. The CLI read the last answer on its first try.
+
+The database grew from 236 to 252 KiB during the measured batch. Holding
+252 KiB for a month at $0.20 per decimal GB-month would cost about
+$0.000052 beyond the included storage. A database export immediately
+after the batch still showed 29 completed turns. A later export showed
+39 and matched the live size. Check the journal head before relying on
+an export for recovery.
+
+Explicit close retired the Thread. We stopped both local services,
+deleted the test Worker and verified the script and namespace were absent.
+No durable deployment configuration or account setting changed in Weave.
+
 ## Limits and next decision
 
 Prompts, results and answers are synthetic. Only the isolated Host runs
-a configured command. The model is Pi's faux provider. Both routes run on
-loopback. There is no deployment, public ingress or model credential.
+a configured command. The model is Pi's faux provider. The checked-in
+runner uses loopback. There is no standing cloud deployment for this probe.
 [Placement](../../durable/README.md#creating-and-finding-durable-threads)
 now lets the app and CLI create and discover multiple Threads. Each grant
 covers one Thread and one compute Host. Production key provisioning,
@@ -112,4 +211,5 @@ rotation and moving existing history remain open.
 
 The simulated interruption precedes the first token. Before rollout, test
 an interrupted live stream and a target machine failure during execution.
-Verify cloud retention and measure idle and active costs on isolated resources.
+Verify cloud retention and repeat the measurements with a representative
+workload before projecting a monthly budget.
