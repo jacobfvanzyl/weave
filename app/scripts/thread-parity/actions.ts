@@ -133,4 +133,30 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   assert(!await button('Copy diagram as SVG').count());
   await activate(button('Copy diagram source'));
   assert.equal(await lastWrite(), 'flowchart LR\n  A[Draft] --> B[');
+
+  await render('paths');
+  const base = button('client/app.ts:17');
+  const range = button('server/app.ts:38–41');
+  const reference = page.getByRole('dialog', { name: 'File reference' });
+  const close = async () => {
+    if (touch) await reference.getByRole('button', { name: 'Close' }).tap();
+    else await page.keyboard.press('Escape');
+    await reference.waitFor({ state: 'hidden' });
+  };
+  await base.waitFor();
+  await button('src/lib/parser.ts').waitFor();
+  await capture('files');
+  await activate(range);
+  await reference.getByText('/demo/server/app.ts#L38-L41').waitFor();
+  await activate(reference.getByRole('button', { name: 'Copy path' }));
+  assert.equal(await lastWrite(), '/demo/server/app.ts');
+  await activate(reference.getByRole('button', { name: 'Copy destination' }));
+  assert.equal(await lastWrite(), '/demo/server/app.ts#L38-L41');
+  await reference.screenshot({ path: join(out, name + '-file.png'), animations: 'disabled' });
+  await close();
+  if (!touch) assert(await range.evaluate((node) => document.activeElement === node));
+  await activate(button('the overview'));
+  await activate(reference.getByRole('button', { name: 'Copy destination' }));
+  assert.equal(await lastWrite(), './docs/overview.md');
+  await close();
 }

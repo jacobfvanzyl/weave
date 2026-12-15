@@ -71,6 +71,7 @@ const sanitizeSchema: Schema = {
   tagNames: [...new Set([...MARKDOWN, ...ALLOWED])],
   attributes: {
     ...defaultSchema.attributes,
+    a: [...(defaultSchema.attributes?.a ?? []), 'dataFileDestination'],
     blockquote: [...(defaultSchema.attributes?.blockquote ?? []), ['dataAlert', ...ALERT_KINDS]],
   },
 };

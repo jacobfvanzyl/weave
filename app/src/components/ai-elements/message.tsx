@@ -19,7 +19,9 @@ import { type AlertKind, alerts } from '@/markdown/alerts';
 import { BlockSource } from '@/markdown/block-source';
 import { ReplyCode } from '@/markdown/code';
 import { ReplyTable } from '@/markdown/table';
-import { scrollToFragment, useReplyFragments } from '@/markdown/fragments';
+import { FileLabels, ReplyLink, useFileLabels } from '@/markdown/file-links';
+import { fileReferences } from '@/markdown/file-reference';
+import { useReplyFragments } from '@/markdown/fragments';
 import { imagesAsLinks } from '@/markdown/images-as-links';
 import { inlineHtml, sanitize } from '@/markdown/inline-html';
 import { mathPlugin, withMath } from '@/markdown/math';
@@ -27,7 +29,7 @@ import { MermaidSource, mermaidPlugin } from '@/markdown/mermaid';
 
 export type MessageResponseProps = StreamdownProps;
 
-const remarkPlugins = [...Object.values(defaultRemarkPlugins), inlineHtml, imagesAsLinks, alerts];
+const remarkPlugins = [...Object.values(defaultRemarkPlugins), inlineHtml, imagesAsLinks, fileReferences, alerts];
 // `raw` parses only the HTML `inlineHtml` kept; sanitizing to Markdown's elements and that HTML,
 // and hardening links, follow.
 const rehypePlugins = [defaultRehypePlugins.raw, sanitize, defaultRehypePlugins.harden];
@@ -100,11 +102,7 @@ const markdownComponents: StreamdownProps['components'] = {
   h4: heading('h4', 'text-sm', 4),
   h5: heading('h5', 'text-sm', 5),
   h6: heading('h6', 'text-sm', 6),
-  // A link within the message, such as a footnote's, scrolls to its target; every other link
-  // asks before it opens.
-  a: ({ node, href, ...props }: Rendered<'a'>) => href?.startsWith('#')
-    ? <a href={href} data-fragment={href.slice(1)} onClick={scrollToFragment} {...props} />
-    : <defaultComponents.a node={node} href={href} {...props} />,
+  a: ReplyLink,
   // A GitHub alert, which `alerts` marks with its kind: labelled and coloured, not a plain quote.
   blockquote: ({ node, className, children, ...props }: Rendered<'blockquote'> & { 'data-alert'?: AlertKind }) => {
     const alert = props['data-alert'] && ALERTS[props['data-alert']];
@@ -140,25 +138,28 @@ export const MessageResponse = memo(
       [children, isAnimating],
     );
     const { root, scope } = useReplyFragments(markdown);
+    const fileLabels = useFileLabels(root, markdown);
     return (
       <div ref={root} data-slot="message-response" data-fragment-scope={scope}
         className={cn('min-w-0 max-w-full text-sm/relaxed [overflow-wrap:break-word]', className)}>
-        <Streamdown
-          BlockComponent={ReplyBlock}
-          className="reply-body space-y-0"
-          dir="auto"
-          remarkPlugins={remarkPlugins}
-          rehypePlugins={rehypePlugins}
-          linkSafety={linkSafety}
-          plugins={plugins}
-          mermaid={mermaid}
-          controls={controls}
-          isAnimating={isAnimating}
-          {...props}
-          components={{ ...markdownComponents, ...props.components }}
-        >
-          {markdown}
-        </Streamdown>
+        <FileLabels value={fileLabels}>
+          <Streamdown
+            BlockComponent={ReplyBlock}
+            className="reply-body space-y-0"
+            dir="auto"
+            remarkPlugins={remarkPlugins}
+            rehypePlugins={rehypePlugins}
+            linkSafety={linkSafety}
+            plugins={plugins}
+            mermaid={mermaid}
+            controls={controls}
+            isAnimating={isAnimating}
+            {...props}
+            components={{ ...markdownComponents, ...props.components }}
+          >
+            {markdown}
+          </Streamdown>
+        </FileLabels>
       </div>
     );
   },
