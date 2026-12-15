@@ -73,7 +73,8 @@
     .shot{display:block;padding:0;border:1px solid var(--line);width:100%;overflow:hidden;border-radius:10px;background:transparent;cursor:zoom-in}
     .shot:hover:not(:disabled){background:transparent;border-color:var(--accent)}
     .shot img{display:block;width:100%;height:auto}
-    .narrow figure{width:min(100%,364px);justify-self:center}
+    .narrow figure,.action-pair figure:last-child{width:min(100%,364px);justify-self:center}
+    .action-pair{grid-template-columns:minmax(0,2fr) minmax(0,1fr)}
     .narrow{max-width:764px;margin:auto;width:100%}
     .matrix{width:100%;border-collapse:collapse;table-layout:fixed}
     td,th{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}
@@ -194,6 +195,13 @@ function heading(title, detail) {
 const types = Object.fromEntries(states.map((state) => [state, rows.filter((r) => r.state === state).length]));
 const topics = [...new Set(rows.map((r) => r.topic))];
 const pages = ['Overview', 'Compare', 'Cases', 'Agent trials', 'Test runs'];
+const routes = ['overview', 'compare', 'cases', 'trials', 'runs'];
+const actions = book.actions?.checkpoints ?? [];
+let action = actions[0];
+if (actions.length) {
+  pages.push('Reply actions');
+  routes.push('actions');
+}
 const filters = { q: '', state: '', next: '', topic: '', review: '', release: '' };
 let tick = false;
 let page = 0, index = 0, example = 'paths', layout = innerWidth < 760 ? 'narrow' : 'wide', engine = 1, step = -1;
@@ -234,7 +242,7 @@ function remember(hash, browsing = false) {
 }
 function go(target, hash = '') {
   page = target;
-  remember(hash || ['overview','compare','cases','trials','runs'][page], page === 1);
+  remember(hash || routes[page], page === 1);
   render();
   window.scrollTo(0, 0);
 }
@@ -312,6 +320,43 @@ function zoom(image, title) {
   modal.querySelector('strong').textContent = title;
   modal.showModal();
 }
+function picture(image, title) {
+  const img = el('img');
+  img.src = pictures[image];
+  img.alt = title;
+  const open = button(img, () => zoom(img.src, title), 'shot');
+  open.setAttribute('aria-label','Inspect ' + title);
+  return open;
+}
+const engines = [['1','Chromium'],['2','WebKit']];
+function addViewControls(controls) {
+  controls.append(select('Weave engine',engines,String(engine),(value) => { engine = Number(value); render(); }));
+  if (book.tickScale) controls.append(select('Zoom', [['0', 'Actual size'], ['1', '+1 tick · ' + (book.tickScale * 100).toFixed(1) + '%']],
+    tick ? '1' : '0', (value) => { tick = value === '1'; render(); }));
+}
+function showAction(next) {
+  action = next;
+  go(5, 'actions/' + action.id);
+}
+function replyActions() {
+  const choice = select('Reply action',actions.map((item) => [item.id,item.title]),action.id,
+    (id) => showAction(actions.find((item) => item.id === id)));
+  choice.className = 'grow';
+  const controls = div('filters', choice);
+  addViewControls(controls);
+  const renderer = engines[engine-1][1];
+  const prefix = data[engine].name + '/actions/' + (tick ? 'tick-' : '');
+  function figure(input) {
+    const title = [input, renderer, tick ? '+1 zoom' : 'Actual size', action.title].join(' · ');
+    const image = prefix + input.toLowerCase() + '-' + action.id;
+    return el('figure','',div('between',el('h3','',input),quiet(input === 'Keyboard' ? 'Wide · dark' : 'Narrow · light')),
+      picture(image,title));
+  }
+  main.append(heading('Reply actions', 'Weave ' + data[1].revision.slice(0,8) + ' · Both input modes use the app controls and a private test clipboard. Each image shows one step of the completed run.'),
+    controls,div('between',el('p','',action.detail),row(quiet('Cases'),...action.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')))),
+    div('pair action-pair',figure('Keyboard'),figure('Touch')),
+    quiet('These are Weave checks. Compare shows both apps. Touch uses a browser touch context and a scripted text selection. Physical selection handles and paste in other apps need a device check.'));
+}
 function comparison() {
   const fixture = fixtures.find((f) => f.id === example);
   const selected = step === -1 ? (example === 'turn' ? 1 : example === 'visual' ? 0 : fixture.stages.length - 1) : step;
@@ -321,11 +366,7 @@ function comparison() {
   const names = ['T3 Code · Chromium', 'Weave · ' + (engine === 1 ? 'Chromium' : 'WebKit')];
   function figure(record, i) {
     const title = names[i] + (tick ? ' · +1 zoom' : '') + ' · ' + fixture.title + ' · ' + stage.label;
-    const img = el('img');
-    img.src = pictures[record.image];
-    img.alt = title;
-    const open = button(img, () => zoom(img.src, title), 'shot');
-    open.setAttribute('aria-label','Inspect ' + title);
+    const open = picture(record.image, title);
     return el('figure','',div('between',el('h3','',names[i]), quiet(record.state.height + ' px tall')),
       open, el('figcaption','',record.state.font.join('  /  ')));
   }
@@ -342,10 +383,8 @@ function comparison() {
   choice.className = 'grow';
   const controls = div('filters',choice,
     select('Width and theme',layouts.map((l) => [l.name,l.width + ' px · ' + (l.dark ? 'Dark' : 'Light')]),
-      layout,(value) => { layout = value; render(); }),
-    select('Weave engine',[['1','Chromium'],['2','WebKit']],String(engine),(value) => { engine = Number(value); render(); }));
-  if (book.tickScale) controls.append(select('Zoom', [['0', 'Actual size'], ['1', '+1 tick · ' + (book.tickScale * 100).toFixed(1) + '%']],
-    tick ? '1' : '0', (value) => { tick = value === '1'; render(); }));
+      layout,(value) => { layout = value; render(); }));
+  addViewControls(controls);
   const position = fixtures.indexOf(fixture);
   controls.append(row(button('← Previous', () => compare(fixtures[(position + fixtures.length - 1) % fixtures.length].id)),
     button('Next →', () => compare(fixtures[(position + 1) % fixtures.length].id))));
@@ -356,7 +395,7 @@ function comparison() {
     ? 'T3 promotes a completed tool result and loads the real sandboxed frame from a local Blob. Weave receives the reference as ordinary ACP tool output. No real attachment, model or network is involved.'
     : example === 'turn'
       ? 'T3 uses synthetic timeline entries with generic tool labels. Weave follows its recorded fake-agent journal. Both use the same words and action order. Compare grouping and visibility. Timestamps and provider detail differ.'
-      : (fixture.role === 'Prompt' ? 'The sent-prompt Markdown options are active in T3. Both roles share the Weave renderer. ' : '') +
+      : (fixture.role === 'Prompt' ? 'T3 uses its prompt-specific Markdown options. Weave preserves the literal prompt. ' : '') +
         'Equal source in the real message renderers with 12 px outer padding. T3 math is ' + (fixture.math ? 'enabled' : 'off') +
         '. Weave uses its defaults. The complete reply was checked against a fresh mount.';
   const complete = fixture.stages.length === 1 || selected === fixture.stages.length - 1 || fixture.role === 'Timeline';
@@ -436,6 +475,8 @@ function caseCard(item) {
     div('columns',div('',el('h4','','Reproduce in T3'),prose(item.trigger)),
       div('',el('h4','','What to check in Weave'),prose(item.verify))));
   if (examples.length) card.append(row(...examples.map((f) => button('Compare · ' + f.title, () => compare(f.id), 'flat'))));
+  const related = actions.filter((a) => a.cases.includes(item.id));
+  if (related.length) card.append(row(...related.map((a) => button('Action · ' + a.title, () => showAction(a), 'flat'))));
   card.append(div('scope',references(item),review(item)));
   return card;
 }
@@ -543,7 +584,7 @@ function results() {
 function render() {
   $('nav').replaceChildren(...pages.map((label,i) => button(label, () => go(i, i === 1 ? example : ''), '', i===page)));
   main.replaceChildren();
-  [overview,comparison,ledger,trials,results][page]();
+  [overview,comparison,ledger,trials,results,replyActions][page]();
 }
 for (const height of [8,14,21,12,24,18,12,7]) {
   const bar = el('i');
@@ -561,7 +602,11 @@ function route() {
     index = 0;
     page = 2;
   }
-  else page = ['overview','compare','cases','trials','runs'].indexOf(key);
+  else if (actions.length && key.startsWith('actions/')) {
+    action = actions.find((item) => 'actions/' + item.id === key) ?? actions[0];
+    page = 5;
+  }
+  else page = routes.indexOf(key);
   if (page < 0) page = 0;
   render();
 }

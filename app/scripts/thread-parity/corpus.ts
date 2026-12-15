@@ -15,3 +15,7 @@ for (const file of ['inspect.js', 'fixture.tsx', 't3-fixture.tsx', 't3-scenes.ts
   hash.update(readFileSync(join(import.meta.dir, file)));
 }
 export const corpus = hash.digest('hex');
+
+// Action-only changes leave the paired T3 and Weave rendering inputs unchanged.
+export const actionCorpus = createHash('sha256').update(corpus)
+  .update(readFileSync(join(import.meta.dir, 'actions.ts'))).digest('hex');

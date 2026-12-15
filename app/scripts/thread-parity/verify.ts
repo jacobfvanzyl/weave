@@ -12,6 +12,7 @@ import { scenes } from './scenes';
 const dir = Bun.argv[2];
 assert(dir, 'Pass the directory containing review.html');
 const url = pathToFileURL(resolve(dir, 'review.html')).href;
+const expectActions = Bun.argv.includes('--actions');
 const scratch = mkdtempSync(join(tmpdir(), 'parity-review-'));
 try {
   for (const [engine, width, height, colorScheme] of [[chromium, 1280, 920, 'dark'], [webkit, 375, 800, 'light']] as const) {
@@ -39,6 +40,34 @@ try {
       await page.goto(url);
       await page.locator('.bar').first().waitFor();
       await fits('overview');
+      const actions = button('Reply actions');
+      if (expectActions) assert.equal(await actions.count(), 1, 'Missing Weave action evidence');
+      if (await actions.count()) {
+        await actions.click();
+        const picker = page.getByLabel('Reply action', { exact: true });
+        const options = await picker.locator('option').allTextContents();
+        assert.equal(options.length, 11);
+        const zoom = page.getByLabel('Zoom', { exact: true });
+        for (const scale of await zoom.count() ? ['0', '1'] : ['0']) {
+          if (await zoom.count()) await zoom.selectOption(scale);
+          for (const renderer of ['Chromium', 'WebKit']) {
+            await page.getByLabel('Weave engine').selectOption({ label: renderer });
+            for (const label of options) {
+              await picker.selectOption({ label });
+              const names = await page.locator('figure img').evaluateAll(async (images) =>
+                Promise.all((images as HTMLImageElement[]).map(async (img) => { await img.decode(); return img.alt; })));
+              assert.deepEqual(names, ['Keyboard', 'Touch'].map((device) =>
+                [device, renderer, scale === '1' ? '+1 zoom' : 'Actual size', label].join(' · ')));
+            }
+          }
+        }
+        await picker.selectOption('replayed-jump');
+        await fits('actions');
+        await button('M04').click();
+        await button('Action · Jump after replay').click();
+        assert.equal(await picker.inputValue(), 'replayed-jump');
+        await button('Overview').click();
+      }
       await page.getByText('Recommended delivery order', { exact:true }).click();
       await button('Review 13 cases').click();
       await page.getByLabel('Search ID, behavior or file').fill('S34');

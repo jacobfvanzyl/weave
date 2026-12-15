@@ -1,8 +1,25 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { samples } from './samples';
 import { narration } from './scenes';
+
+// The offline review links these checkpoints back to the cases they exercise.
+// Each picture is taken in both input modes. Assertions continue after the picture.
+export const checkpoints = [
+  { id: 'table', title: 'Copy a table', cases: ['R18'], detail: 'Copy Markdown, CSV, HTML, aligned chat text and spreadsheet cells. Compare the clipboard payloads and check a denied retry.' },
+  { id: 'code', title: 'Copy code', cases: ['R21', 'R22'], detail: 'Read the filename, measure syntax contrast and copy the original source. Wrap a long line, toggle back and check the bytes again.' },
+  { id: 'preview', title: 'Preview Markdown', cases: ['R23'], detail: 'Open the document alongside or below its source. Copy the complete source, including front matter.' },
+  { id: 'diagram', title: 'Inspect a diagram', cases: ['R29', 'R30', 'R31'], detail: 'Switch between source and drawing. Check the SVG and source separately. A syntax error keeps the source available.' },
+  { id: 'fullscreen', title: 'Expand a diagram', cases: ['R30', 'N18'], detail: 'Enlarge the diagram and reset the viewport. Check that the drawing fits. Close the dialog and verify keyboard focus.' },
+  { id: 'files', title: 'Distinguish file links', cases: ['F01'], detail: 'Identify both app.ts destinations from their directories and line numbers.' },
+  { id: 'file', title: 'Inspect a destination', cases: ['F01'], detail: 'Copy the path separately from its line range. Close and return focus without accessing the file.' },
+  { id: 'selection', title: 'Select a passage', cases: ['M03', 'M04'], detail: 'Select backwards in a running turn, copy the passage and open its comment using the selection toolbar.' },
+  { id: 'citation', title: 'Comment on a passage', cases: ['M04', 'M05'], detail: 'Type a comment while a draft already contains text. Complete the edit and check that the original draft is unchanged.' },
+  { id: 'jump', title: 'Jump into folded work', cases: ['M04', 'N18'], detail: 'Activate the citation after the turn ends. Work expands, focus moves to the source and the selected words are highlighted.' },
+  { id: 'replayed-jump', title: 'Jump after replay', cases: ['M04', 'M05', 'N18'], detail: 'Reopen the Thread, jump back to the same words and edit the comment again. Discard it after confirmation and keep the rest of the draft.' },
+] as const;
 
 declare global {
   interface Window { copied: string[]; rich: string[]; deny: boolean }
@@ -14,7 +31,12 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   const name = touch ? 'touch' : 'keyboard';
   const activate = (control: Locator) => touch ? control.tap() : control.press('Enter');
   const button = (name: string) => main.getByRole('button', { name, exact: true });
-  const capture = (id: string) => main.screenshot({ path: join(out, name + '-' + id + '.png'), animations: 'disabled' });
+  const pictures: Record<string, string> = {};
+  async function capture(id: typeof checkpoints[number]['id'], target = main) {
+    const key = name + '-' + id;
+    const png = await target.screenshot({ path: join(out, key + '.png'), animations: 'disabled' });
+    pictures[key] = createHash('sha256').update(png).digest('hex');
+  }
   const lastWrite = () => page.evaluate(() => window.copied.at(-1));
   const render = async (id: string) => {
     const steps = samples.find((item) => item.id === id)!.steps;
@@ -154,7 +176,7 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   assert.notEqual(await transform(), initial);
   await activate(fullscreen.getByRole('button', { name: 'Reset zoom and pan' }));
   assert.equal(await transform(), initial);
-  await fullscreen.screenshot({ path: join(out, name + '-fullscreen.png'), animations: 'disabled' });
+  await capture('fullscreen', fullscreen);
   const fits = await fullscreen.evaluate((root) => {
     const svg = root.querySelector<SVGSVGElement>('[role="img"] svg')!;
     const drawing = svg.getBoundingClientRect();
@@ -192,7 +214,7 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   assert.equal(await lastWrite(), '/demo/server/app.ts');
   await activate(reference.getByRole('button', { name: 'Copy destination' }));
   assert.equal(await lastWrite(), '/demo/server/app.ts#L38-L41');
-  await reference.screenshot({ path: join(out, name + '-file.png'), animations: 'disabled' });
+  await capture('file', reference);
   await close();
   if (!touch) assert(await range.evaluate((node) => document.activeElement === node));
   await activate(button('the overview'));
@@ -269,4 +291,5 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   await activate(page.getByRole('button', { name: 'Discard comment' }));
   await button('Jump to source').waitFor({ state: 'hidden' });
   assert.equal(await composer.inputValue(), 'One more thing.');
+  return pictures;
 }

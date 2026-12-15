@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { casebook, checkSources } from './casebook';
-import { corpus, type Reply, type Timeline, type Observation } from './corpus';
+import { checkpoints } from './actions';
+import { actionCorpus, corpus, type Reply, type Timeline, type Observation } from './corpus';
 import { checkReply } from './inspect.js';
 import { tickScale } from './zoom';
 import { measures } from './measurements';
@@ -18,13 +19,17 @@ const { values } = parseArgs({
   options: {
     out: { type: 'string' }, checkout: { type: 'string' }, captures: { type: 'string' },
     'weave-tests': { type: 'string' }, 'weave-retry': { type: 'string' }, 't3-retry': { type: 'string' },
-    'linux-assets': { type: 'string' },
+    'linux-assets': { type: 'string' }, actions: { type: 'boolean' },
   },
 });
 const book = casebook();
 if (values.checkout) checkSources(book.refs, resolve(values.checkout));
 const ids = new Set(book.rows.map(({ id }) => id));
 const examples = [...scenes, ...samples];
+for (const action of checkpoints) {
+  for (const id of action.cases) assert(ids.has(id), 'Unknown action case ' + id);
+}
+assert.equal(new Set(checkpoints.map((action) => action.id)).size, checkpoints.length);
 assert.deepEqual(Object.keys(measures).sort(), examples.map(({ id }) => id).sort());
 for (const group of Object.values(measures)) {
   for (const m of group) for (const id of m.cases) assert(ids.has(id), 'Unknown case ' + id);
@@ -134,6 +139,36 @@ const data = engines.map((name) => {
 assert.equal(data[1].revision, data[2].revision, 'Use the same Weave revision for both engines');
 assert.equal(data[1].modified, data[2].modified, 'Inconsistent Weave build states');
 
+// The action run exercises Weave only. Keep its pictures out of the paired measurements.
+// A partial run, a different zoom or a screenshot left over from another run cannot qualify.
+function collectActions() {
+  const files: Record<string, string> = {};
+  for (const { name, revision, modified } of data.slice(1)) {
+    for (const tick of hasTick ? [false, true] : [false]) {
+      const dir = join(root, name + (tick ? '-tick' : '') + '-actions');
+      const result = json(join(dir, 'results.json'));
+      assert.equal(result.corpus, corpus, 'Stale fixtures in ' + dir);
+      assert.equal(result.actions?.corpus, actionCorpus, 'Incomplete or stale action run. Re-run ' + dir);
+      assert.equal(result.revision, revision, 'Action and reply revisions differ in ' + dir);
+      assert.equal(result.modified, modified, 'Inconsistent action build in ' + dir);
+      assert.equal(result.engine, name.split('-')[1], 'Unexpected browser in ' + dir);
+      assert.equal(result.scale, tick ? tickScale : 1, 'Unexpected action zoom in ' + dir);
+      assert.deepEqual(result.failures, [], 'Action failure in ' + dir);
+      for (const { id } of checkpoints) for (const input of ['keyboard', 'touch']) {
+        const key = input + '-' + id;
+        const png = readFileSync(join(dir, key + '.png'));
+        const digest = createHash('sha256').update(png).digest('hex');
+        assert.equal(result.actions.pictures[key], digest, 'Mismatched action screenshot ' + key + ' in ' + dir);
+        const image = name + '/actions/' + (tick ? 'tick-' : '') + key;
+        files[image] = digest;
+        pictures[image] = 'data:image/png;base64,' + png.toString('base64');
+      }
+    }
+  }
+  return { corpus: actionCorpus, checkpoints, files };
+}
+const actions = values.actions ? collectActions() : undefined;
+
 const fixtures = examples.map((item) => ({
   id: item.id, title: item.title, cases: [...new Set(measures[item.id].flatMap((m) => m.cases))],
   labels: measures[item.id].map((m) => m.label),
@@ -152,8 +187,9 @@ const fixtures = examples.map((item) => ({
 const candidate = data[1].revision;
 const reviewId = createHash('sha256').update(JSON.stringify([
   book, corpus, candidate, fixtures, hasTick, data[1].modified ? data.slice(1) : null,
+  ...(actions ? [actions.corpus, data[1].modified ? actions.files : null] : []),
 ])).digest('hex');
-const report = { ...book, corpus, reviewId, data, runs, layouts, fixtures, tickScale: hasTick ? tickScale : null,
+const report = { ...book, corpus, reviewId, data, actions, runs, layouts, fixtures, tickScale: hasTick ? tickScale : null,
   renders: layouts.length * samples.length * data.length * (hasTick ? 2 : 1) };
 const embed = (name: string, value: unknown) => {
   const template = readFileSync(join(import.meta.dir, name), 'utf8');

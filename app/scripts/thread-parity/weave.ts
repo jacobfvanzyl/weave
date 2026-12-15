@@ -12,7 +12,7 @@ import { tickLayouts, tickScale } from './zoom';
 import { checkActions } from './actions';
 import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
-import { corpus } from './corpus';
+import { actionCorpus, corpus } from './corpus';
 import type { draw, drawThread } from './fixture';
 import { checkScene, scenes } from './scenes';
 
@@ -41,6 +41,10 @@ const modified = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src', 'in
   'bun.lock', 'vite.config.ts'], { cwd: app }).stdout.length > 0;
 const out = resolve(values.out, 'weave-' + engine + (values.tick ? '-tick' : '') + (values.actions ? '-actions' : values.sample ? '-' + values.sample : ''));
 mkdirSync(out, { recursive: true });
+// A failed retry may have overwritten some pictures. Publish the index only on completion.
+const indexFile = join(out, 'results.json');
+rmSync(indexFile, { force: true });
+const actions = values.actions ? { corpus: actionCorpus, pictures: {} } : undefined;
 const dist = mkdtempSync(join(tmpdir(), 'weave-reply-'));
 const results = [];
 const timelines = [];
@@ -91,8 +95,8 @@ try {
       await page.waitForFunction(() => typeof window.draw === 'function');
       assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
       assert(Math.abs(await page.evaluate(() => devicePixelRatio) - scale) < 0.001, 'Unexpected page scale');
-      if (values.actions) {
-        await checkActions(page, out, name === 'narrow');
+      if (actions) {
+        Object.assign(actions.pictures, await checkActions(page, out, name === 'narrow'));
         await context.close();
         continue;
       }
@@ -157,7 +161,7 @@ try {
   }
 } finally {
   rmSync(dist, { recursive: true, force: true });
-  await Bun.write(join(out, 'results.json'), JSON.stringify({ revision, modified, corpus, engine, scale, results, timelines, failures }, null, 2));
 }
+await Bun.write(indexFile, JSON.stringify({ revision, modified, corpus, engine, scale, actions, results, timelines, failures }, null, 2));
 console.log('Weave', engine, values.actions ? 'keyboard and touch actions' : results.length + ' renders and replays', 'in', out);
 assert.deepEqual(failures, []);

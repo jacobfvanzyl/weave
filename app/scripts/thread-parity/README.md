@@ -36,8 +36,15 @@ The [actions](actions.ts) use keyboard activation in a wide dark Block and taps
 in a narrow light Block. They check copied content and denied writes with a private
 clipboard, code contrast and wrapping, Markdown preview, an inert diagram and its
 fallback, file destinations, selections and jumps in the folded and replayed
-timeline. Keep the PNGs in the separate `*-actions` directories. The checks use
+timeline. Keep each `*-actions` directory with its `results.json`. The checks use
 browser ranges for text selection. They do not operate OS selection handles.
+
+Pass `--actions` to both `report.ts` and `verify.ts` below to include and require
+the **Reply actions** tab. Collect both browsers at each zoom in the report. The
+tab pairs keyboard and touch captures from Weave and links to the relevant cases.
+Use `#actions/replayed-jump` for a direct link. The paired T3 examples stay under
+**Compare**. A failed run invalidates its index. The report checks the build,
+fixture, action script, scale, browser and PNG hashes before embedding the images.
 
 ## Add the T3 reference
 
@@ -171,11 +178,11 @@ Host and holder for snapshot, resize and live output regressions.
 
 ```sh
 bun --no-install scripts/thread-parity/report.ts --checkout "$T3" \
-  --captures "$OUT" --out "$OUT/review" --weave-tests "$OUT/app.json"
-bun --no-install scripts/thread-parity/verify.ts "$OUT/review"
+  --captures "$OUT" --out "$OUT/review" --weave-tests "$OUT/app.json" --actions
+bun --no-install scripts/thread-parity/verify.ts "$OUT/review" --actions
 ```
 
-Omit `--weave-tests` if you skipped the app tests. Supply only results from the same build as the captures. The files in Vitest JSON do not record Git revisions. The suite results are optional as a group. Keep failed results and supply focused reruns separately with `--weave-retry <json>` or `--t3-retry <json>`. Keep the same workspace-relative test paths. For example the December rerun used `node_modules/.bin/vp test run src/components/files/FilePreviewPanel.browser.test.tsx --maxWorkers=1 --browser.connectTimeout=300000 --reporter=json --outputFile.json="$OUT/retry.json"` from T3's `apps/web`. A reported failure stays visible. The report refuses missing captures, mismatched input fingerprints, stale pins, wrong widths and failed fixture invariants.
+Omit both `--actions` flags for a rendering-only review. Omit `--weave-tests` if you skipped the app tests. Supply only results from the same build as the captures. The files in Vitest JSON do not record Git revisions. The suite results are optional as a group. Keep failed results and supply focused reruns separately with `--weave-retry <json>` or `--t3-retry <json>`. Keep the same workspace-relative test paths. For example the December rerun used `node_modules/.bin/vp test run src/components/files/FilePreviewPanel.browser.test.tsx --maxWorkers=1 --browser.connectTimeout=300000 --reporter=json --outputFile.json="$OUT/retry.json"` from T3's `apps/web`. A reported failure stays visible. The report refuses missing captures, mismatched input fingerprints, stale pins, wrong widths and failed fixture invariants.
 
 Open `review.html` directly. Recommended delivery order on the overview groups cases into six suggested changes. Filter within one of those groups or click Clear for the entire ledger. Use the overview to pick a group or try `#visual`, `#turn`, `#paths`, `#R13`, `#trials` and `#runs`. Choose the Weave browser, width, stage and exact input. Click the image to inspect it at the original size. A shaded measurement indicates a difference. The casebook decides whether that matters. Inspect the pinned evidence for the precise action to perform. For a manual trial, record the device, exact builds, agent, settings, actual outcome and evidence. Export the review as JSON before closing. Local file storage varies by browser. The export includes notes and results, so keep private content out of it. Import checks the candidate and reference commits, casebook, fixtures and recorded observations for modified builds. `evidence.json` contains the source index, measured structure and a test summary, excluding the PNGs. `verify.ts` exercises the offline report, filters, example navigation, responsive layout and review round-trip in two new browser contexts.
 
