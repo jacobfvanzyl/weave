@@ -57,7 +57,8 @@ impl Shared {
         };
         // A client grant pins one Thread, independently of its compute Host.
         // It remains a claim during an outage. Never fall back to a second owner.
-        let durable = self.durable_grant(&thread_id)?;
+        let dynamic = self.directory_grant(&thread_id).await?;
+        let durable = dynamic.as_ref().or(self.durable_grant(&thread_id)?);
         if let Some(expected) = &host_id
             && durable.is_none_or(|g| &g.route() != expected)
             && !candidates.iter().any(|(id, _)| id == expected)

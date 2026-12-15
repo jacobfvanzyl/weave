@@ -281,6 +281,9 @@ pub(crate) fn features(shared: &Shared) -> Vec<String> {
     if shared.durable.iter().any(|g| g.runtime_version == 2) {
         features.push(weave_host_protocol::dispatcher::NATIVE_THREADS.to_owned());
     }
+    if shared.directory().is_some() {
+        features.push(weave_host_protocol::dispatcher::NATIVE_DIRECTORY.to_owned());
+    }
     if shared.has_placements() {
         features.push(weave_host_protocol::dispatcher::DURABLE_PLACEMENT.to_owned());
     }

@@ -53,11 +53,13 @@ const WAIT: Duration = Duration::from_secs(15);
 pub(crate) const ORIGIN: &str = "runtime:durable";
 const INVALID: &str = "invalid durable.json";
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Grant {
     #[serde(skip)]
     placement: bool,
+    #[serde(default)]
+    directory: bool,
     origin: String,
     pub(crate) thread_id: ThreadId,
     #[serde(default = "legacy_version")]
@@ -120,6 +122,14 @@ fn load(dir: &Path) -> ResultOf<Option<Vec<Grant>>> {
         vec![serde_json::from_slice(&bytes).map_err(|_| INVALID)?]
     };
     if grants.is_empty() || grants.len() > 32 {
+        return Err(INVALID);
+    }
+    // A directory key grants access to a whole namespace. Never infer
+    // this scope from an existing client grant or mix it into a pool.
+    if grants
+        .iter()
+        .any(|g| g.directory && (pool || g.runtime_version != 2))
+    {
         return Err(INVALID);
     }
     let mut ids = std::collections::HashSet::new();
@@ -212,6 +222,40 @@ impl Grant {
 }
 
 impl Shared {
+    pub(crate) fn directory(&self) -> Option<&Grant> {
+        self.durable.iter().find(|g| g.directory)
+    }
+
+    // Ask the directory about an ID before opening its object. An outage
+    // must never be mistaken for evidence that another owner is safe.
+    pub(crate) async fn directory_grant(&self, id: &ThreadId) -> Result<Option<Grant>, Error> {
+        let Some(directory) = self.directory() else {
+            return Ok(None);
+        };
+        if !is_weave_id(id) || !id.to_string().starts_with("wt-d_") {
+            return Ok(None);
+        }
+        let unavailable = || invalid("Native directory unavailable");
+        let wait = self.config.reach_timeout;
+        let mut socket = directory.client(wait).await.map_err(|_| unavailable())?;
+        send(&mut socket, json!({"kind":"owns","threadId":id}))
+            .await
+            .map_err(|_| unavailable())?;
+        let Reply::Ownership { owns } = timeout(wait, receive(&mut socket))
+            .await
+            .map_err(|_| unavailable())?
+            .map_err(|_| unavailable())?
+        else {
+            return Err(unavailable());
+        };
+        let _ = socket.close(None).await;
+        Ok(owns.then(|| Grant {
+            directory: false,
+            thread_id: id.clone(),
+            ..directory.clone()
+        }))
+    }
+
     pub(crate) fn has_placements(&self) -> bool {
         self.durable.iter().any(|g| g.placement)
     }
@@ -239,7 +283,7 @@ impl Shared {
         let mut threads: Vec<_> = self
             .durable
             .iter()
-            .filter(|g| g.runtime_version == 2)
+            .filter(|g| g.runtime_version == 2 && !g.directory)
             .map(|g| g.description(g.thread_id.to_string()))
             .collect();
         let hosts = self.store.hosts().map_err(internal)?;
@@ -371,6 +415,7 @@ async fn run(shared: &Shared, grant: &Grant) {
 enum Reply {
     Challenge { nonce: String },
     Authenticated { proof: String },
+    Ownership { owns: bool },
     Idle,
     Closed,
     Operation { task: u64, args: Args },
@@ -424,6 +469,12 @@ enum Channel {
 async fn connect(grant: &Grant, channel: Channel) -> ResultOf<Socket> {
     let (route, domain, key, limit) = match channel {
         Channel::Operations => ("operations", "weave-operation-v1", &grant.secret, 16384),
+        Channel::Client if grant.directory => (
+            "directory",
+            "weave-directory-v1",
+            grant.client_secret.as_ref().ok_or(INVALID)?,
+            1024 * 1024,
+        ),
         Channel::Client => (
             "client",
             "weave-client-v1",
@@ -515,7 +566,7 @@ async fn collect(shared: &Shared, grant: &Grant, delay: &mut u64) -> ResultOf<()
 
 impl Grant {
     pub(crate) fn owns(&self, id: &ThreadId) -> bool {
-        self.client_secret.is_some() && self.thread_id == *id
+        !self.directory && self.client_secret.is_some() && self.thread_id == *id
     }
 
     pub(crate) async fn client(&self, wait: Duration) -> ResultOf<Socket> {
@@ -612,6 +663,12 @@ mod tests {
                 .route()
                 .ends_with(&grants[0].thread_id.to_string())
         );
+        v2["directory"] = json!(true);
+        save(&json!([v2]));
+        assert!(load(dir.path()).is_err());
+        save(&v2);
+        let directory = configured(dir.path());
+        assert!(!directory[0].owns(&directory[0].thread_id));
         v2["operations"] = json!(["build"]);
         save(&v2);
         assert!(load(dir.path()).is_err());

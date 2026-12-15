@@ -444,19 +444,38 @@ async fn open(
         if request.stream != CarriedStream::Host {
             return Err(Error::invalid_params().data("Durable Threads have no device streams."));
         }
-        let grant = shared
-            .durable
-            .iter()
-            .find(|g| g.route() == request.host)
-            .ok_or_else(offline)?;
-        let (_, socket) = shared
-            .route_thread(ResolveThreadRequest {
-                thread_id: grant.thread_id.clone(),
-                host_id: Some(request.host.clone()),
-            })
-            .await
-            .map_err(|_| offline())?;
-        let socket = socket.ok_or_else(offline)?;
+        let socket = if let Some(directory) = shared.directory()
+            && request.host == weave_host_protocol::dispatcher::DIRECTORY_ROUTE
+        {
+            directory
+                .client(shared.config.reach_timeout)
+                .await
+                .map_err(|_| offline())?
+        } else {
+            let thread_id = if shared.directory().is_some() {
+                let id = request
+                    .host
+                    .strip_prefix("runtime:durable:")
+                    .ok_or_else(offline)?;
+                weave_host_protocol::threads::ThreadId::new(id.to_owned())
+            } else {
+                shared
+                    .durable
+                    .iter()
+                    .find(|g| g.route() == request.host)
+                    .ok_or_else(offline)?
+                    .thread_id
+                    .clone()
+            };
+            let (_, socket) = shared
+                .route_thread(ResolveThreadRequest {
+                    thread_id,
+                    host_id: Some(request.host.clone()),
+                })
+                .await
+                .map_err(|_| offline())?;
+            socket.ok_or_else(offline)?
+        };
         return Ok((
             OpenedHost {
                 host_id: request.host.clone(),
