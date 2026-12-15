@@ -1,6 +1,7 @@
 # Native Thread protocol v2
 
-[ADR 0047](../adr/0047-native-thread-protocol.md) · [Rust types](../../protocol/thread/src/v2.rs) ·
+[ADR 0047](../adr/0047-native-thread-protocol.md) · [TypeScript contract](../../protocol/thread/v2.ts) ·
+[Generated Rust bindings](../../protocol/thread/src/v2.rs) ·
 [JSON Schema](../../protocol/thread/thread.v2.schema.json) · [Recovery trace](../../durable/native/README.md)
 
 A client opening a Thread needs the committed conversation and what is happening

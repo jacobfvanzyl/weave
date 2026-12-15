@@ -1,14 +1,8 @@
-//! A public view of Pi entries and a replaceable live snapshot. A cursor
-//! belongs to one Thread generation. Private entries leave gaps in its IDs.
+// Generated from protocol/thread/v2.ts by npm run generate --prefix durable.
 use serde::Deserialize;
 use serde::Serialize;
 
-use crate::Action;
-use crate::Answer;
-use crate::Content;
 use crate::MAX_SAFE;
-use crate::ToolOutcome;
-use crate::TurnOutcome;
 use crate::safe_integer;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,6 +16,7 @@ pub struct Frame {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
 pub enum Protocol {
     #[serde(rename = "weave.thread.v2")]
     V2,
@@ -159,4 +154,73 @@ pub enum Item {
         turn_id: String,
         outcome: TurnOutcome,
     },
+}
+
+/// Queueing reserves the caller's turn ID. A steer targets exactly one running turn.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Action {
+    Submit { prompt: Vec<Content> },
+    Steer { prompt: Vec<Content> },
+    Answer { request_id: String, answer: Answer },
+    Cancel {},
+}
+
+/// Only public, replayable material belongs in a Thread. References grant no access.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Content {
+    Text { text: String },
+    Attachment { id: String, media_type: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Answer {
+    Text { text: String },
+    Decision { allow: bool },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ToolOutcome {
+    Succeeded,
+    Failed,
+    Cancelled,
+    /// Execution may have taken effect. Never automatically repeat it.
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TurnOutcome {
+    Completed {},
+    Cancelled {},
+    Failed { message: String },
+    Interrupted {},
 }

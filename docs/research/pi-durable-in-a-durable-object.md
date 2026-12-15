@@ -22,10 +22,10 @@ cargo test --test durable -- --ignored --nocapture
 The lockfile pins the test runtime. We used Node 26.12.1, workerd 1.20261208.1
 and compatibility date 2026-10-23. No account or deployment is needed.
 
-[The probe](../../durable/worker/probe.mjs) opens one object by name for
+[The probe](../../durable/worker/probe.ts) opens one object by name for
 each synthetic Thread. Pi owns the tables with the `pi_` prefix. Weave's
 test table holds the operation or question by Pi task ID. Both use the
-same asynchronous SQLite adapter. The [shared tool definitions](../../durable/waits.mjs)
+same asynchronous SQLite adapter. The [shared tool definitions](../../durable/waits.ts)
 write the intent before parking. A collector can only see operations whose
 tasks have committed the sleep. A repeated pull can return the same operation.
 The target still needs its durable receipt for the original Host and key.
@@ -38,7 +38,7 @@ for an external signal leaves no alarm scheduled.
 
 ## What survived
 
-- [Workers tests](../../durable/worker/probe.test.mjs) use Cloudflare's
+- [Workers tests](../../durable/worker/probe.test.ts) use Cloudflare's
   [eviction and alarm helpers](https://developers.cloudflare.com/durable-objects/examples/testing-with-durable-objects/).
   Reopening a Thread and repeating its turn ID recovered the original
   submission. Another Thread could use the same turn ID independently.
@@ -55,7 +55,7 @@ for an external signal leaves no alarm scheduled.
   only one reached the model. Cancelling a wait
   prevented a late result from continuing the turn. An unknown outcome
   stopped the loop.
-- [The restart test](../../durable/worker/restart.mjs) bundles the Worker
+- [The restart test](../../durable/worker/restart.ts) bundles the Worker
   without Node compatibility and starts a new Miniflare runtime against the
   same temporary storage at each step. The first runtime parks a build
   and queues a follow-up. The second receives the result and asks for
@@ -96,7 +96,7 @@ The client answered once, received the reply and saw the queued turn complete.
 The target file held one line. Separate Worker tests retained attached views
 over eviction and accepted one of two simultaneous answers.
 
-[The object](../../durable/worker/thread.mjs) owns the Weave journal and
+[The object](../../durable/worker/thread.ts) owns the Weave journal and
 admission queue for this path. It associates Weave turn IDs with Pi
 submission IDs. The authenticated collector still sees only operations.
 A separate [client grant](../specs/wve-175-dispatcher.md#carried-access-to-the-durable-object-wve-292-experimental)
@@ -110,11 +110,11 @@ Worker and the installed Weave services were separate. The Dispatcher
 and Host were local processes with temporary state. Only the Dispatcher
 opened connections to the Worker, over WSS.
 
-To repeat the test, bundle [the probe](../../durable/worker/probe.mjs)
-with the same esbuild options as [the local runtime](../../durable/worker/runtime.mjs).
+To repeat the test, bundle [the probe](../../durable/worker/probe.ts)
+with the same esbuild options as [the local runtime](../../durable/worker/runtime.ts).
 Use a fresh Worker name, compatibility date 2026-10-23, SQLite class
 `ThreadProbe`, and a `THREADS` binding to that class. Provision just one
-entry in the `PLACEMENTS` secret as in [the fixture](../../durable/worker/local.mjs),
+entry in the `PLACEMENTS` secret as in [the fixture](../../durable/worker/local.ts),
 with independent collector and client keys. Use the matching private
 `durable.json` with the Worker's WSS origin. Disable preview URLs and
 invocation logs. Never supply real prompts, repository access or a
@@ -138,8 +138,8 @@ real release or paid model call.
 The first client after a later idle period sometimes received HTTP 500
 (1101). Pi woke while reopening its root, before the collector could
 read the restored client journal. We reproduced the failure in a
-[forced eviction test](../../durable/worker/probe.test.mjs). The
-[probe](../../durable/worker/probe.mjs) now handles these early wakes
+[forced eviction test](../../durable/worker/probe.test.ts). The
+[probe](../../durable/worker/probe.ts) now handles these early wakes
 in the existing recovery pass. We
 redeployed the probe to the same temporary namespace and kept its history.
 

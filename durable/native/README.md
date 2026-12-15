@@ -6,6 +6,30 @@ The Dispatcher carries authenticated frames to the Worker. It owns no
 agent, queue or transcript. Existing app and CLI commands still speak Host
 v3 and use their existing history readers until WVE-310.
 
+## Changing the contract
+
+Edit [the TypeScript definitions](../../protocol/thread/v2.ts) for v2 (WVE-311).
+Clients can import its types without pulling in Pi, Node or Cloudflare.
+The [generator](../scripts/generate-thread.ts) translates records, tagged
+unions and string literals into Rust. It treats numbers as nonnegative
+integers in the JSON safe range. The existing Rust schema test emits JSON
+Schema from those bindings. The authority uses that schema to validate
+incoming frames and actions. Admission still checks the Thread, generation,
+request key and supported prompt content.
+
+From the repository root, use the pinned Rust toolchain with rustfmt and run
+
+```sh
+npm ci --prefix durable --ignore-scripts
+npm run generate --prefix durable
+npm run typecheck --prefix durable
+cargo test -p weave-thread-protocol
+```
+
+Commit both generated files with any contract change. Typecheck compares
+the Rust bindings with the TypeScript source. The Rust tests compare the
+published schema with the bindings. V1 keeps its own Rust reader and schema.
+
 ## Try the recovery trace
 
 Use the pinned Rust toolchain and Node 22.19 or newer. From the repository
@@ -64,7 +88,7 @@ to the running Thread.
 ## File and compute providers
 
 The service factory supplies a Session resolver, files, compute and optional
-MCP tools. The deterministic implementation in `fixture.mjs` exercises the
+MCP tools. The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
 contract on a single synthetic file. WVE-293 and WVE-294 own the persistent
 tree and compute backends.
 

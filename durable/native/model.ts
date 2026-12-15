@@ -1,8 +1,10 @@
+import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { Grant, Placement } from "./types.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
-export function configure({ provider, apiKey, settings }, placement) {
+export function configure({ provider, apiKey, settings }: Grant, placement: Placement) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
   const model = { provider: settings.model.provider, modelId: settings.model.modelId };
   if (
@@ -29,29 +31,29 @@ export function configure({ provider, apiKey, settings }, placement) {
   return {
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
-    install(reserve) {
+    install(reserve: () => Promise<boolean>) {
       models.streamSimple = (m, context, options) => {
         // Pi consumes the iterator before calling result(). Reserve durably
         // before opening the provider stream, including on a recovered run.
-        let events;
-        return {
-          async *[Symbol.asyncIterator]() {
-            if (!(await reserve())) throw Error("Request limit reached");
-            if (options?.signal?.aborted) throw Error("Request aborted");
-            events = stream(m, context, {
-              ...options,
-              apiKey,
-              maxTokens,
-              maxRetries: 0,
-              async onPayload(body, model) {
-                const payload = (await options?.onPayload?.(body, model)) ?? body;
-                return paid ? { ...payload, max_output_tokens: maxTokens } : payload;
-              },
-            });
-            yield* events;
-          },
-          result: () => events.result(),
+        let events: ReturnType<typeof stream>;
+        const deferred = createAssistantMessageEventStream();
+        deferred[Symbol.asyncIterator] = async function* () {
+          if (!(await reserve())) throw Error("Request limit reached");
+          if (options?.signal?.aborted) throw Error("Request aborted");
+          events = stream(m, context, {
+            ...options,
+            apiKey,
+            maxTokens,
+            maxRetries: 0,
+            async onPayload(body, model) {
+              const payload = (await options?.onPayload?.(body, model)) ?? body;
+              return paid ? { ...(payload as object), max_output_tokens: maxTokens } : payload;
+            },
+          });
+          yield* events;
         };
+        deferred.result = () => events.result();
+        return deferred;
       };
       return models;
     },

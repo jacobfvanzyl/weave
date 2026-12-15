@@ -1,17 +1,20 @@
-const text = (text) => ({ type: "text", text });
+import type { EntryRecord } from "@earendil-works/pi-durable";
+import type { Peer, Update } from "./legacy.ts";
+const text = (text: string) => ({ type: "text", text });
 
 // Only committed entries enter the Weave journal. A reconnect may replay the
 // entire unfinished turn. Its entry and part IDs are stable across processes.
-export function publish(entry, peer) {
+export function publish(
+  entry: Pick<EntryRecord, "id" | "model"> & Partial<Pick<EntryRecord, "kind" | "data">>,
+  peer: Pick<Peer, "update">,
+) {
   if (entry.kind === "weave.steer") {
-    peer.update(
-      { steer: entry.data.tag },
-      { sessionUpdate: "user_message_chunk", content: text(entry.data.text) },
-    );
+    const data = entry.data as { tag: number; text: string };
+    peer.update({ steer: data.tag }, { sessionUpdate: "user_message_chunk", content: text(data.text) });
   }
   let part = 0;
-  const send = (update) => peer.update({ event: entry.id + "/" + part++ }, update);
-  const message = (value) => send({ sessionUpdate: "agent_message_chunk", content: text(value) });
+  const send = (update: Update) => peer.update({ event: entry.id + "/" + part++ }, update);
+  const message = (value: string) => send({ sessionUpdate: "agent_message_chunk", content: text(value) });
   for (const m of entry.model ?? []) {
     if (m.role === "assistant") {
       if (["aborted", "error"].includes(m.stopReason)) {

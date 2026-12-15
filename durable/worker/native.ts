@@ -1,15 +1,17 @@
+import type { Frame } from "../../protocol/thread/v2.ts";
+import type { Env } from "./bridge.ts";
 // Native-only, separately provisioned workerd test placement. Neither the
 // Host v3 grant nor a client connection selects the protocol or provider.
 import { DurableObject } from "cloudflare:workers";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
-import { Thread } from "../native/thread.mjs";
-import { fixtures, grant } from "../native/fixture.mjs";
-import { authenticate, forObject, upgrade } from "./bridge.mjs";
-export { default } from "./bridge.mjs";
+import { Thread } from "../native/thread.ts";
+import { fixtures, grant } from "../native/fixture.ts";
+import { authenticate, forObject, upgrade } from "./bridge.ts";
+export { default } from "./bridge.ts";
 
 // Sockets can outlive the JS instance. Keep the last sent watermark with
 // each socket so the first publication after hibernation covers any gap.
-function send(socket, frame) {
+function send(socket: WebSocket, frame: Frame) {
   socket.send(JSON.stringify(frame));
   if (frame.body.kind === "state") {
     const state = socket.deserializeAttachment();
@@ -17,11 +19,11 @@ function send(socket, frame) {
   }
 }
 
-export class NativeThread extends DurableObject {
-  #thread;
-  #env;
+export class NativeThread extends DurableObject<Env> {
+  #thread!: Thread;
+  #env: Env;
 
-  constructor(ctx, env) {
+  constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.#env = forObject(ctx, env);
     const store = ctx.storage;
@@ -63,26 +65,26 @@ export class NativeThread extends DurableObject {
     });
   }
 
-  fetch(request) {
+  fetch(request: Request) {
     return upgrade(this.ctx, this.#env, request);
   }
   alarm() {
     return this.#thread.wake();
   }
-  setHome(id) {
+  setHome(id: string | null) {
     return this.#thread.setHome(id);
   }
-  grantTree(id) {
+  grantTree(id: string | null) {
     return this.#thread.grantTree(id);
   }
-  sessionEnded(id) {
+  sessionEnded(id: string) {
     return this.#thread.sessionEnded(id);
   }
   closeThread() {
     return this.#thread.closeThread();
   }
 
-  async webSocketMessage(socket, message) {
+  async webSocketMessage(socket: WebSocket, message: string | ArrayBuffer) {
     try {
       if (typeof message !== "string" || message.length > 128 * 1024) throw Error();
       const frame = JSON.parse(message);
@@ -106,7 +108,7 @@ export class NativeThread extends DurableObject {
     }
   }
 
-  webSocketClose(socket, code) {
+  webSocketClose(socket: WebSocket, code: number) {
     if (code === 1006 || socket.readyState === WebSocket.CLOSED) return;
     if (code === 1005) socket.close();
     else socket.close(code);

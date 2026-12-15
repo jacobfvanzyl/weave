@@ -1,22 +1,33 @@
+export type Env = {
+  THREADS: DurableObjectNamespace;
+  THREAD_ID: string;
+  CLIENT_SECRET: string;
+  BRIDGE_SECRET: string;
+  BUILD_HOST?: string;
+  PLACEMENTS?: string;
+  placement?: boolean;
+};
 // Independent capabilities. A collector never gains access to the transcript
 // or to pending answers, even when it knows the Thread ID.
-function channel(url, env) {
+function channel(url: URL, env: Env) {
   if (url.pathname === `/v1/threads/${env.THREAD_ID}/operations`) return "operations";
   if (url.pathname === `/v1/threads/${env.THREAD_ID}/client` && env.CLIENT_SECRET) return "client";
 }
 // Only provisioned names may instantiate an object. Select the same
 // credentials again by object identity on every cold start or hibernation.
-export function forObject(ctx, env) {
+export function forObject(ctx: DurableObjectState, env: Env): Env {
   if (!env.PLACEMENTS) return env;
-  const grant = JSON.parse(env.PLACEMENTS).find((g) => ctx.id.equals(env.THREADS.idFromName(g.THREAD_ID)));
+  const grant = JSON.parse(env.PLACEMENTS).find((g: Env) =>
+    ctx.id.equals(env.THREADS.idFromName(g.THREAD_ID)),
+  );
   if (!grant) throw new Error("Unprovisioned Thread");
   return { ...grant, THREADS: env.THREADS, placement: true };
 }
 
 export default {
-  fetch(request, env) {
+  fetch(request: Request, env: Env) {
     const url = new URL(request.url);
-    const grant = env.PLACEMENTS ? JSON.parse(env.PLACEMENTS).find((g) => channel(url, g)) : env;
+    const grant = env.PLACEMENTS ? JSON.parse(env.PLACEMENTS).find((g: Env) => channel(url, g)) : env;
     if (
       !/^wt-[A-Za-z0-9_-]{22}$/.test(grant?.THREAD_ID) ||
       !channel(url, grant) ||
@@ -29,7 +40,7 @@ export default {
   },
 };
 
-export function upgrade(ctx, env, request) {
+export function upgrade(ctx: DurableObjectState, env: Env, request: Request) {
   const route = channel(new URL(request.url), env);
   if (
     !/^[A-Za-z0-9_-]{43}$/.test(env.BRIDGE_SECRET) ||
@@ -51,7 +62,12 @@ export function upgrade(ctx, env, request) {
   return new Response(null, { status: 101, webSocket: client });
 }
 
-export async function authenticate(socket, env, { nonce: challenge, route }, request) {
+export async function authenticate(
+  socket: WebSocket,
+  env: Env,
+  { nonce: challenge, route }: { nonce: string; route: string },
+  request: { type: string; nonce: string; proof: string },
+) {
   const client = route === "client";
   // Consume the challenge before yielding, including on an invalid attempt.
   socket.serializeAttachment("checking");
@@ -70,7 +86,7 @@ export async function authenticate(socket, env, { nonce: challenge, route }, req
     false,
     ["verify", "sign"],
   );
-  const input = (role) =>
+  const input = (role: string) =>
     encoder.encode(
       [client ? "weave-client-v1" : "weave-operation-v1", role, env.THREAD_ID, challenge, request.nonce].join(
         "\n",

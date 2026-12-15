@@ -1,18 +1,23 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { Harness, TaskId } from "@earendil-works/pi-durable";
+import type { Peer, ToolResponse } from "./legacy.ts";
+import type { ToolSpec } from "./waits.ts";
+type External = { task: TaskId; name: string; args: string; started: number; result: string | null };
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { setTimeout as delay } from "node:timers/promises";
-import { ask, ready, result, unknown, waitingTools } from "./waits.mjs";
+import { ask, ready, result, unknown, waitingTools } from "./waits.ts";
 
-export function tools(db, catalog) {
+export function tools(db: DatabaseSync, catalog: ToolSpec[]) {
   const insert = db.prepare("INSERT OR IGNORE INTO external(task,name,args) VALUES (?,?,?)");
   return waitingTools(catalog, (task, name, args) => insert.run(task, name, JSON.stringify(args)));
 }
 
-function output(reply) {
-  const text = reply.content.map((c) => (c.type === "text" ? c.text : JSON.stringify(c))).join("\n");
+function output(reply: Partial<ToolResponse>) {
+  const text = reply.content!.map((c) => (c.type === "text" ? c.text : JSON.stringify(c))).join("\n");
   return result(text, !!reply.isError);
 }
 
-async function invoke(call, peer, signal) {
+async function invoke(call: External, peer: Peer, signal: AbortSignal) {
   const args = JSON.parse(call.args);
   if (call.name === ask.name) {
     const answer = await peer.ask(call.task, args.question);
@@ -46,8 +51,14 @@ async function invoke(call, peer, signal) {
   }
 }
 
-export async function deliver(db, task, harness, peer, signal) {
-  const call = db.prepare("SELECT * FROM external WHERE task=?").get(task);
+export async function deliver(
+  db: DatabaseSync,
+  task: TaskId,
+  harness: Harness,
+  peer: Peer,
+  signal: AbortSignal,
+) {
+  const call = db.prepare("SELECT * FROM external WHERE task=?").get(task) as External | undefined;
   if (!call) return; // A clock wait wakes itself.
   let stored = call.result;
   if (!stored) {
@@ -57,7 +68,11 @@ export async function deliver(db, task, harness, peer, signal) {
       reply = await invoke(call, peer, signal);
     } catch (e) {
       signal.throwIfAborted();
-      reply = unknown(call.name + " did not return a confirmed result. Outcome unknown. " + e.message);
+      reply = unknown(
+        call.name +
+          " did not return a confirmed result. Outcome unknown. " +
+          (e instanceof Error ? e.message : String(e)),
+      );
     }
     signal.throwIfAborted();
     stored = JSON.stringify(reply);

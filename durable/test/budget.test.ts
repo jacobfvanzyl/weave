@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
-import { limit } from "../storage.mjs";
+import { limit } from "../storage.ts";
 
 test("the Responses request uses only the explicit key and bounded output, including on a 503", async () => {
   const db = new DatabaseSync(":memory:");
@@ -12,7 +12,8 @@ test("the Responses request uses only the explicit key and bounded output, inclu
   models.setProvider(openaiProvider());
   const model = models.getModel("openai", "gpt-5-mini");
   limit(models, db, "test", "fake-model-key");
-  const sent = [];
+  assert.ok(model);
+  const sent: Request[] = [];
   const request = () =>
     models.streamSimple(
       model,
@@ -31,7 +32,7 @@ test("the Responses request uses only the explicit key and bounded output, inclu
     const result = await request().result();
     assert.equal(sent.length, 1, result.errorMessage);
     assert.equal(sent[0].headers.get("authorization"), "Bearer fake-model-key");
-    assert.equal((await sent[0].json()).max_output_tokens, 327);
+    assert.equal(((await sent[0].json()) as { max_output_tokens: number }).max_output_tokens, 327);
     assert.throws(request, /budget exhausted/);
     assert.equal(sent.length, 1);
   } finally {
@@ -46,10 +47,10 @@ test("an agent cannot start on a subscription login or implicit budget", async (
   const { join } = await import("node:path");
   const dir = mkdtempSync(join(tmpdir(), "weave-durable-key-"));
   const path = join(dir, "model.key");
-  const start = (env) =>
+  const start = (env: NodeJS.ProcessEnv) =>
     spawnSync(process.execPath, ["weave-durable.mjs"], { env, input: "", encoding: "utf8" });
   try {
-    const env = { WEAVE_DURABLE_MODEL: "gpt-5-mini", OPENAI_API_KEY: "ambient" };
+    const env: NodeJS.ProcessEnv = { WEAVE_DURABLE_MODEL: "gpt-5-mini", OPENAI_API_KEY: "ambient" };
     assert.notEqual(start(env).status, 0);
     env.WEAVE_DURABLE_KEY_FILE = path;
     writeFileSync(path, "fake-key", { mode: 0o600 });

@@ -1,11 +1,17 @@
+import type { TaskId, JsonObject, ToolExecutionApi } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
+export type ToolSpec = { name: string; description: string; inputSchema: Record<string, unknown> };
 import { defineExtension, defineSignal, defineTool, createRegistry } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 
 export const ready = defineSignal({ name: "weave.result", version: 1, schema: str() });
-export const result = (text, isError = false) => ({ output: [{ type: "text", text }], isError });
+export const result = (text: string, isError = false) => ({
+  output: [{ type: "text" as const, text }],
+  isError,
+});
 // Ask Pi to end the round rather than invite the model to issue the same effect
 // again. The adapter also reports the uncertainty as a failed Weave turn.
-export const unknown = (text) => ({ ...result(text, true), control: { terminate: true } });
+export const unknown = (text: string) => ({ ...result(text, true), control: { terminate: true as const } });
 export const ask = {
   name: "weave_ask",
   description: "Ask the person a question and wait for their answer.",
@@ -26,7 +32,10 @@ const sleep = defineTool({
 
 // Only this local phase is replay-safe. It records the intent and parks the
 // task. No MCP call or human request runs until the park has committed.
-export function waitingTools(catalog, record) {
+export function waitingTools(
+  catalog: ToolSpec[],
+  record: (task: TaskId, name: string, args: JsonObject, api: ToolExecutionApi, ctx: Context) => unknown,
+) {
   const registry = createRegistry();
   const calls = [ask, ...catalog].map(({ name, description, inputSchema }) =>
     defineTool({
@@ -37,7 +46,7 @@ export function waitingTools(catalog, record) {
       async execute(args, api, ctx) {
         const state = await api.readSignal(ready, "result", ctx);
         if (state?.kind === "value") return JSON.parse(state.value);
-        await record(api.taskId, name, args, api, ctx);
+        await record(api.taskId, name, args as JsonObject, api, ctx);
         return { kind: "sleep", checkpoint: {}, signals: [ready.key("result")] };
       },
     }),

@@ -1,15 +1,74 @@
+import type { ThreadProbe } from "./probe.ts";
+type Stub = DurableObjectStub<TestProbe>;
+// The Cloudflare RPC mapper cannot expand Pi's recursive JSON tool arguments.
+// Test only the fields on the model messages the probe exposes here.
+type TestProbe = Omit<ThreadProbe, "read"> & { read(after?: number): Promise<View> };
+type View = Omit<Awaited<ReturnType<ThreadProbe["read"]>>, "entries"> & {
+  entries: {
+    model?:
+      | readonly {
+          role: string;
+          content: string | readonly { type: string; text?: string }[];
+          toolName?: string;
+        }[]
+      | undefined;
+  }[];
+};
+function lastText(view: View) {
+  const content = messages(view).at(-1)?.content;
+  return typeof content === "string" ? content : content?.[0]?.text;
+}
+type ResponseFrame = { type: string; nonce: string; task: number };
+type Notification = {
+  method: string;
+  params: {
+    seq: number;
+    pending: { id: string; request: { message: string } };
+    event: { kind: string; notification: { update: { content?: { text: string } } } };
+  };
+};
+type Reply = {
+  error: { code: number };
+  result: {
+    host: { id: string };
+    threads: unknown[];
+    journal: { id: string; head: number };
+    queuedId: string;
+    seq: number;
+    turnId: string;
+    started: boolean;
+    activity: string;
+    pending: unknown[];
+    latestTurn: { error: { message: string } };
+    replay: unknown;
+    queue: { id: string }[];
+    removed: { id: string };
+    queuePaused?: string;
+  };
+};
+
+declare global {
+  namespace Cloudflare {
+    interface Env {
+      THREADS: DurableObjectNamespace<TestProbe>;
+      THREAD_ID: string;
+      BRIDGE_SECRET: string;
+      CLIENT_SECRET: string;
+    }
+  }
+}
 import { env } from "cloudflare:workers";
 import { evictDurableObject, reset, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
-import { ClientThread } from "./thread.mjs";
+import { ClientThread } from "./thread.ts";
 
 // The bridge is pinned to one object, shared by all the socket fixtures.
 beforeEach(async () => {
   await reset();
 });
 
-const alarm = (stub) => runInDurableObject(stub, (_, ctx) => ctx.storage.getAlarm());
-const messages = (view) => view.entries.flatMap((e) => e.model ?? []);
+const alarm = (stub: Stub) => runInDurableObject(stub, (_, ctx) => ctx.storage.getAlarm());
+const messages = (view: View) => view.entries.flatMap((e) => e.model ?? []);
 const receipt = { name: "build", host: "h-linux", key: "check", state: "succeeded", output: "Build passed" };
 
 it("isolates Threads and keeps the first admission across eviction", async () => {
@@ -30,7 +89,7 @@ it("isolates Threads and keeps the first admission across eviction", async () =>
   expect(await a.read()).toEqual(before);
   expect((await b.read()).entries).toEqual([]);
   await b.submit("turn", "other");
-  expect(messages(await b.read()).at(-1).content[0].text).toBe("Echo other");
+  expect(lastText(await b.read())).toBe("Echo other");
   expect(await a.read()).toEqual(before);
 });
 
@@ -52,7 +111,7 @@ it("binds receipts to the Host and key, then accepts only one answer", async () 
   const winner = ["yes", "no"][attempts.indexOf("delivered")];
   const final = await thread.read();
   expect(final.pending).toEqual([]);
-  expect(messages(final).at(-1).content[0].text).toBe("Received " + winner);
+  expect(lastText(final)).toBe("Received " + winner);
   expect(messages(final).filter((m) => m.toolName === "weave_ask")).toHaveLength(1);
 });
 
@@ -71,7 +130,7 @@ it("preserves a deadline through eviction and ignores an early wake-up", async (
   });
   expect(await runDurableObjectAlarm(thread)).toBe(true);
   const after = await thread.read();
-  expect(messages(after).at(-1).content[0].text).toBe("Received Deadline reached");
+  expect(lastText(after)).toBe("Received Deadline reached");
   expect(after.wake).toEqual({ active: false });
   expect(await alarm(thread)).toBeNull();
   expect(await runDurableObjectAlarm(thread)).toBe(false);
@@ -90,7 +149,7 @@ it("cancels a parked operation and refuses a late result after eviction", async 
   expect((await thread.read()).pending).toEqual([]);
   expect(await alarm(thread)).toBeNull();
   await thread.submit("next", "hello");
-  expect(messages(await thread.read()).at(-1).content[0].text).toBe("Echo hello");
+  expect(lastText(await thread.read())).toBe("Echo hello");
 });
 
 it("stops after an uncertain operation without asking again", async () => {
@@ -109,24 +168,24 @@ it("stops after an uncertain operation without asking again", async () => {
   expect(await thread.complete(call.task, receipt)).toBe("closed");
 });
 
-const upgrade = (thread, route = "operations") =>
+const upgrade = (thread: Stub, route = "operations") =>
   thread.fetch(`https://example.test/v1/threads/${env.THREAD_ID}/${route}`, {
     headers: { Upgrade: "websocket" },
   });
-const nextFrame = (socket) =>
-  new Promise((resolve) => {
-    socket.addEventListener("message", (e) => resolve(JSON.parse(e.data)), { once: true });
+const nextFrame = (socket: WebSocket) =>
+  new Promise<ResponseFrame>((resolve) => {
+    socket.addEventListener("message", (e) => resolve(JSON.parse(String(e.data))), { once: true });
   });
-const closed = (socket) =>
+const closed = (socket: WebSocket) =>
   new Promise((resolve) => socket.addEventListener("close", (e) => resolve(e.code), { once: true }));
 
-async function connect(thread, route = "operations", wrongKey = false) {
-  const socket = (await upgrade(thread, route)).webSocket;
+async function connect(thread: Stub, route = "operations", wrongKey = false) {
+  const socket = (await upgrade(thread, route)).webSocket!;
   const isClient = route === "client";
   const first = nextFrame(socket);
   socket.accept();
   const { nonce } = await first;
-  const send = (request) => socket.send(JSON.stringify(request));
+  const send = (request: object) => socket.send(JSON.stringify(request));
   const client = "x".repeat(43);
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -136,7 +195,7 @@ async function connect(thread, route = "operations", wrongKey = false) {
     false,
     ["sign"],
   );
-  const proof = async (role) => {
+  const proof = async (role: string) => {
     const data = encoder.encode(
       `weave-${isClient ? "client" : "operation"}-v1\n${role}\n${env.THREAD_ID}\n${nonce}\n${client}`,
     );
@@ -146,7 +205,7 @@ async function connect(thread, route = "operations", wrongKey = false) {
       .replaceAll("/", "_")
       .replaceAll("=", "");
   };
-  const request = async (request) => {
+  const request = async (request: object) => {
     const frame = nextFrame(socket);
     send(request);
     return frame;
@@ -156,7 +215,7 @@ async function connect(thread, route = "operations", wrongKey = false) {
     const end = closed(socket);
     send(auth);
     expect(await end).toBe(1008);
-    return;
+    return { socket, send, request, auth };
   }
   expect(await request(auth)).toEqual({ type: "authenticated", proof: await proof("worker") });
   return { socket, send, request, auth };
@@ -168,7 +227,7 @@ it("rejects another Thread, an unauthenticated pull and a replayed proof", async
   const { socket, auth } = await connect(thread);
   socket.close();
   for (const request of [{ type: "pull" }, auth]) {
-    const other = (await upgrade(thread)).webSocket;
+    const other = (await upgrade(thread)).webSocket!;
     other.accept();
     const close = closed(other);
     other.send(JSON.stringify(request));
@@ -222,12 +281,12 @@ it("arms recovery for an interrupted model attempt and retries once", async () =
   expect(await attempts()).toBe(0);
   expect(await alarm(thread)).toBe(retry);
   await runInDurableObject(thread, (instance) => {
-    instance.now = () => retry;
+    instance.now = () => retry!;
   });
   expect(await runDurableObjectAlarm(thread)).toBe(true);
   const final = await thread.read();
   expect(messages(final).filter((m) => m.role === "user")).toHaveLength(1);
-  expect(messages(final).at(-1).content[0].text).toBe("Echo retry");
+  expect(lastText(final)).toBe("Echo retry");
   expect(await alarm(thread)).toBeNull();
   expect(await thread.submit("turn", "retry")).toBe(id);
   expect(await thread.read()).toEqual(final);
@@ -263,22 +322,22 @@ it.each(["failed", "cancelled", "refused"])("reports %s without asking for appro
   });
 });
 
-const prompt = (text) => [{ type: "text", text }];
-async function client(thread) {
+const prompt = (text: string) => [{ type: "text", text }];
+async function client(thread: Stub) {
   const { socket, send } = await connect(thread, "client");
   let seq = 0;
-  const frames = [];
-  const pending = new Map();
+  const frames: Notification[] = [];
+  const pending = new Map<number, (value: Reply) => void>();
   socket.addEventListener("message", (event) => {
-    const frame = JSON.parse(event.data);
+    const frame = JSON.parse(String(event.data));
     if (frame.id == null) frames.push(frame);
     else {
-      pending.get(frame.id)(frame);
+      pending.get(frame.id)!(frame);
       pending.delete(frame.id);
     }
   });
-  const call = (method, params = {}) =>
-    new Promise((resolve) => {
+  const call = (method: string, params = {}) =>
+    new Promise<Reply>((resolve) => {
       const id = ++seq;
       pending.set(id, resolve);
       send({ jsonrpc: "2.0", id, method, params: { threadId: env.THREAD_ID, ...params } });
@@ -335,7 +394,7 @@ it("keeps the view, request key and pending answer across eviction and orders re
   expect(await operation.request({ type: "complete", task: call.task, receipt })).toEqual({ type: "ack" });
   const queued = (await one.call("queue/add", { key: "follow", prompt: prompt("next") })).result;
   expect(queued.started).toBe(false);
-  const pending = one.frames.find((f) => f.method === "pending/added").params.pending;
+  const pending = one.frames.find((f) => f.method === "pending/added")!.params.pending;
   expect(pending.request.message).toBe("Build passed. Approve release?");
   await evictDurableObject(thread);
   const two = await client(thread);
@@ -351,7 +410,7 @@ it("keeps the view, request key and pending answer across eviction and orders re
   const answer = { pendingId: pending.id, elicitation: { action: "accept", content: { answer: "yes" } } };
   const both = await Promise.all([one.call("pending/answer", answer), two.call("pending/answer", answer)]);
   expect(both.filter((r) => r.result)).toHaveLength(1);
-  expect(both.find((r) => r.error).error.code).toBe(-32066);
+  expect(both.find((r) => r.error)!.error.code).toBe(-32066);
   expect((await one.call("threads/get", { turnId: start.turnId })).result.latestTurn).toMatchObject({
     state: "ended",
     message: "Received yes",
@@ -370,7 +429,7 @@ it("keeps the view, request key and pending answer across eviction and orders re
       .map((e) => e.event.notification.update.content?.text)
       .filter(Boolean),
   ).toEqual(["Received yes", "Echo next"]);
-  expect(two.frames.find((f) => f.method === "thread/event").params.seq).toBe(2);
+  expect(two.frames.find((f) => f.method === "thread/event")!.params.seq).toBe(2);
   const reset = (await one.call("thread/attach", { after: { journal: "different", seq: 9999 } })).result;
   expect(reset.replay).toEqual({ from: 1, reset: true });
   for (const peer of [one, two, operation]) peer.socket.close();
@@ -424,7 +483,7 @@ it("recovers both sides of the gap between Weave admission and Pi's submission a
   await runInDurableObject(thread, (_, ctx) => {
     const journal = new ClientThread(ctx, env.THREAD_ID);
     journal.commit((s) => {
-      delete s.turn.submission;
+      delete s.turn!.submission;
     });
   });
   await evictDurableObject(thread);

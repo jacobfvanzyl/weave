@@ -7,6 +7,10 @@ use weave_thread_protocol::Frame;
 #[test]
 fn published_schema_matches_rust() {
     check::<Frame>("thread.schema.json");
+}
+
+#[test]
+fn published_v2_schema_matches_bindings() {
     check::<weave_thread_protocol::v2::Frame>("thread.v2.schema.json");
 }
 

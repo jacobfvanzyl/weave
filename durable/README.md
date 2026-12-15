@@ -1,6 +1,12 @@
 # Pi Durable
 
-For native Weave Threads, see [the WVE-309 runtime and recovery tests](native/README.md).
+For native Weave Threads, see [the v2 contract, generation and recovery tests](native/README.md).
+
+Node runs the strict TypeScript sources directly. The remaining `.mjs`
+entry points forward existing launch commands to those sources. For
+development, install the pinned dependencies with
+`npm ci --prefix durable --ignore-scripts` and run
+`npm run typecheck --prefix durable` with the repository Rust toolchain on PATH.
 
 ## Local ACP adapter
 

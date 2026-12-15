@@ -39,9 +39,9 @@ commits tool intent and distinguishes safe replay from interruption. Its
 conversation view has a bounded window. A consumer can fall behind that window.
 Even a complete Pi entry history would omit work Weave has accepted but
 has yet to submit to Pi. The
-[existing Worker](../../durable/worker/thread.mjs) already separates the
+[existing Worker](../../durable/worker/thread.ts) already separates the
 Weave journal from Pi's cursor. The
-[local adapter](../../durable/updates.mjs) can emit multiple updates per entry.
+[local adapter](../../durable/updates.ts) can emit multiple updates per entry.
 
 Accordingly the Thread authority assigns sequence numbers to **committed
 Weave events**. Pi's entry and part identifiers are internal deduplication

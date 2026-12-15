@@ -1,20 +1,28 @@
+import type { Binding, Config, Control, Peer, Prompt } from "./legacy.ts";
+import type { ConversationWatch, EntryId, LiveState } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { Harness } from "@earendil-works/pi-durable";
-import { limit, open } from "./storage.mjs";
-import { deliver, tools } from "./tools.mjs";
-import { publish } from "./updates.mjs";
+import { limit, open } from "./storage.ts";
+import { deliver, tools } from "./tools.ts";
+import { publish } from "./updates.ts";
 
-function input(prompt) {
+function input(prompt: Prompt) {
   if (!prompt.every((p) => p.type === "text")) throw Error("Durable turns currently accept text only");
   return prompt.map((p) => p.text).join("\n");
 }
 
-export async function run(session, config, peer, request, control) {
+export async function run(
+  session: Binding,
+  config: Config,
+  peer: Peer,
+  request: { turnId: string; prompt: Prompt; cancelled?: boolean },
+  control: Control,
+) {
   const { turnId, cancelled } = request;
   const content = input(request.prompt);
   const { storage, db, release } = await open(session);
-  let harness, watch;
+  let harness: Harness | undefined, watch: ConversationWatch | undefined;
   const stop = new AbortController();
   const active = new Set();
   try {
@@ -26,7 +34,7 @@ export async function run(session, config, peer, request, control) {
     if (!budget && db.prepare("SELECT 1 FROM turn WHERE done=0").get()) {
       throw Error("Another durable turn has not settled");
     }
-    const catalog = budget ? JSON.parse(budget.tools) : (await peer.mcp("tools/list")).tools;
+    const catalog = budget ? JSON.parse(String(budget.tools)) : (await peer.mcp("tools/list")).tools;
     limit(models, db, turnId, config.apiKey);
     harness = await Harness.open(
       storage,
@@ -55,19 +63,24 @@ export async function run(session, config, peer, request, control) {
     }
     // Observe changes as wakeups only. Fetch ordered history including everything
     // outside Pi's live window. A coalesced watch can never erase unseen output.
-    let next = budget.first_entry;
+    let next = Number(budget!.first_entry);
     let uncertain = false;
     let truncated = false;
     let pending = Promise.resolve();
-    const failure = Promise.withResolvers();
-    function advance(view) {
+    const failure = Promise.withResolvers<never>();
+    function advance(view?: ConversationWatch["value"]) {
       pending = pending.then(async () => {
         for (;;) {
-          const page = await root.entries({ order: "ascending", minEntryId: next }, 64, undefined, context);
+          const page = await root.entries(
+            { order: "ascending", minEntryId: next as EntryId },
+            64,
+            undefined,
+            context,
+          );
           for (const entry of page.items) {
             if (entry.byTaskId && entry.model?.some((m) => m.role === "toolResult" && m.isError)) {
               const call = db.prepare("SELECT result FROM external WHERE task=?").get(entry.byTaskId);
-              if (call?.result && JSON.parse(call.result).control?.terminate) uncertain = true;
+              if (call?.result && JSON.parse(String(call.result)).control?.terminate) uncertain = true;
             }
             for (const m of entry.model ?? []) {
               if (m.role === "assistant") truncated = m.stopReason === "length";
@@ -77,10 +90,11 @@ export async function run(session, config, peer, request, control) {
           }
           if (!page.next) break;
         }
-        for (const slot of view?.docs["pi.live"]?.tools ?? []) {
-          if (slot.status !== "sleeping" || active.has(slot.taskId) || stop.signal.aborted) continue;
+        for (const slot of (view?.docs["pi.live"] as LiveState | undefined)?.tools ?? []) {
+          if (!slot.taskId || slot.status !== "sleeping" || active.has(slot.taskId) || stop.signal.aborted)
+            continue;
           active.add(slot.taskId);
-          deliver(db, slot.taskId, harness, peer, stop.signal).catch((e) => {
+          deliver(db, slot.taskId, harness!, peer, stop.signal).catch((e) => {
             if (!stop.signal.aborted) failure.reject(e);
           });
         }
@@ -100,7 +114,7 @@ export async function run(session, config, peer, request, control) {
     }
     watch = await root.watch(context);
     await advance(watch.value);
-    watch.start((call) => (call.kind === "value" ? advance(call.value) : undefined));
+    watch.start(async (call) => (call.kind === "value" ? advance(call.value) : undefined));
     const submission = await root.submit(
       { type: "input", content, requestId: turnId, whenBusy: "reject" },
       context,
@@ -121,7 +135,7 @@ export async function run(session, config, peer, request, control) {
         );
         return { outcome: "injected" };
       } catch (error) {
-        if (error.name === "ConversationIdle") return { outcome: "promptRequired" };
+        if (error instanceof Error && error.name === "ConversationIdle") return { outcome: "promptRequired" };
         throw error;
       }
     };
@@ -141,7 +155,7 @@ export async function run(session, config, peer, request, control) {
       throw Error(
         "Incomplete durable turn: " +
           settled.reason +
-          (used.spent >= budget.requests ? " (request budget exhausted)" : ""),
+          (Number(used!.spent) >= Number(budget!.requests) ? " (request budget exhausted)" : ""),
       );
     }
     return { stopReason: truncated ? "max_tokens" : "end_turn" };

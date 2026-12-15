@@ -1,3 +1,5 @@
+import type { Binding } from "./legacy.ts";
+import type { createModels } from "@earendil-works/pi-ai/models";
 // Weave metadata lives beside Pi's tables. Pi's migration runner is deliberately
 // reached only after the adapter format and the session binding have been checked.
 import { randomUUID } from "node:crypto";
@@ -12,7 +14,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlit
 const version = createRequire(import.meta.url)("@earendil-works/pi-durable/package.json").version;
 const format = "weave-1/pi-1.10.0";
 
-function directory(id) {
+function directory(id: string) {
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw Error("Invalid durable session ID");
   const state =
     process.env.WEAVE_DURABLE_DIR ??
@@ -21,7 +23,7 @@ function directory(id) {
   return join(state, id);
 }
 
-export function session(cwd, model, existing) {
+export function session(cwd: string, model: string, existing?: string) {
   const id = existing ?? randomUUID();
   const dir = directory(id);
   const path = join(dir, "session.sqlite");
@@ -45,7 +47,7 @@ export function session(cwd, model, existing) {
   return binding;
 }
 
-function validate({ path, cwd, model }) {
+function validate({ path, cwd, model }: Binding) {
   if (!statSync(path, { throwIfNoEntry: false })?.isFile()) throw Error("Missing durable session");
   const db = new DatabaseSync(path, { readOnly: true });
   try {
@@ -67,10 +69,10 @@ function validate({ path, cwd, model }) {
 
 // Pi requires a single writer. SQLite releases this separate lock even on SIGKILL.
 // Hold it only during the turn, so an idle ACP session can be reopened in place.
-export async function open(session) {
+export async function open(session: Binding) {
   const { path, dir } = session;
   const lock = new DatabaseSync(join(dir, "writer.sqlite"));
-  let db, pi;
+  let db: DatabaseSync | undefined, pi;
   try {
     lock.exec("PRAGMA busy_timeout=2000; BEGIN EXCLUSIVE");
     // The previous writer could have migrated after session/resume.
@@ -84,7 +86,7 @@ export async function open(session) {
       storage,
       db,
       release() {
-        db.close();
+        db!.close();
         lock.close();
       },
     };
@@ -98,7 +100,12 @@ export async function open(session) {
 
 // Reserve an entire request's output allowance before transport. A crash can
 // waste a reservation, but neither a restart nor a settings change refunds it.
-export function limit(models, db, turn, apiKey) {
+export function limit(
+  models: ReturnType<typeof createModels>,
+  db: DatabaseSync,
+  turn: string,
+  apiKey?: string,
+) {
   const stream = models.streamSimple.bind(models);
   models.streamSimple = (model, context, options) => {
     const budget = db
@@ -108,7 +115,7 @@ export function limit(models, db, turn, apiKey) {
       )
       .get(turn);
     if (!budget) throw Error("Weave turn request budget exhausted");
-    const maxTokens = Math.floor(budget.tokens / budget.requests);
+    const maxTokens = Math.floor(Number(budget.tokens) / Number(budget.requests));
     return stream(model, context, {
       ...options,
       apiKey,
@@ -116,7 +123,7 @@ export function limit(models, db, turn, apiKey) {
       maxRetries: 0,
       async onPayload(body, model) {
         const payload = (await options?.onPayload?.(body, model)) ?? body;
-        return { ...payload, max_output_tokens: maxTokens };
+        return { ...(payload as object), max_output_tokens: maxTokens };
       },
     });
   };

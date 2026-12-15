@@ -5,7 +5,7 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   plugins: [
     cloudflareTest({
-      main: "./worker/probe.mjs",
+      main: "./worker/probe.ts",
       remoteBindings: false,
       miniflare: {
         compatibilityDate: "2026-10-23",
@@ -19,5 +19,5 @@ export default defineConfig({
       },
     }),
   ],
-  test: { include: ["worker/*.test.mjs"] },
+  test: { include: ["worker/*.test.ts"] },
 });

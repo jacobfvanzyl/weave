@@ -1,35 +1,41 @@
+import type { JsonObject } from "@earendil-works/pi-durable";
+import type { ToolSpec } from "../waits.ts";
+import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
+type McpReply = { isError?: boolean; content: { type: string; text?: string }[] };
 import { obj, str } from "@earendil-works/pi-schema";
-import { ask, result, unknown } from "../waits.mjs";
+import { ask, result, unknown } from "../waits.ts";
 
 const path = obj({ path: str() });
-const files = [
-  ["list", "List a relative directory.", path],
-  ["read", "Read a file.", path],
-  ["search", "Search for literal text.", obj({ query: str() })],
-  ["edit", "Replace a file at the current revision.", obj({ path: str(), text: str() })],
-  ["diff", "Show the last change to a file.", path],
-  ["history", "List file revisions.", path],
-].map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
+const files = (
+  [
+    ["list", "List a relative directory.", path],
+    ["read", "Read a file.", path],
+    ["search", "Search for literal text.", obj({ query: str() })],
+    ["edit", "Replace a file at the current revision.", obj({ path: str(), text: str() })],
+    ["diff", "Show the last change to a file.", path],
+    ["history", "List file revisions.", path],
+  ] as const
+).map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
 const shell = {
   name: "weave_shell",
   description: "Run a shell command in the selected working tree.",
   inputSchema: obj({ command: str() }),
 };
 
-export function catalog(services) {
+export function catalog(services: Services) {
   return [...files, shell, ...(services.mcp?.tools ?? [])];
 }
 
 // The private target is a versioned grant reference, never a credential.
 // Selection runs once. All later phases, including reconciliation and
 // publication, receive that same value, independent of the current home.
-export function propose(s, append, c, services) {
+export function propose(s: PolicyState, append: Append, c: Call, services: Services) {
   const { name, args, callId } = c;
-  const refuse = (message) => {
+  const refuse = (message: string) => {
     c.reply = result(message, true);
   };
   if (name === ask.name) {
-    if (!args.question) return refuse("Empty question");
+    if (typeof args.question !== "string" || !args.question) return refuse("Empty question");
     c.requestId = callId;
     append({ kind: "question", requestId: callId, question: args.question });
     return;
@@ -39,17 +45,20 @@ export function propose(s, append, c, services) {
   const service = services[c.service];
   if (
     file &&
-    (args.path?.startsWith("/") || args.path?.split("/").includes("..") || args.path?.includes("\0"))
+    ((args.path != null && typeof args.path !== "string") ||
+      args.path?.startsWith("/") ||
+      args.path?.split("/").includes("..") ||
+      args.path?.includes("\0"))
   )
     return refuse("Use a path inside the working tree");
   if (!service) return refuse("Tool unavailable");
   const context = s.home ? services.session(s.home) : { tree: s.tree };
   if (c.service !== "mcp" && !context?.tree) return refuse("Select a working tree first");
-  if (c.service === "compute" && !context.compute) return refuse("Select a compute policy first");
+  if (c.service === "compute" && !context?.compute) return refuse("Select a compute policy first");
   const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;
   const target = service.resolve({ home: s.home, ...context, name, args, minimumRevision });
   if (!target) return refuse("Target unavailable");
-  if (c.service !== "mcp" && (target.tree !== context.tree || target.revision == null))
+  if (c.service !== "mcp" && (target.tree !== context?.tree || target.revision == null))
     return refuse("Invalid working tree binding");
   c.target = target;
   c.key = s.generation + "/" + callId;
@@ -58,13 +67,13 @@ export function propose(s, append, c, services) {
     kind: "toolProposed",
     tool: name,
     callId,
-    summary: service.describe(c),
+    summary: service.describe(c as Operation),
     ...(c.requestId ? { approvalId: c.requestId } : {}),
   });
 }
 
-export function finish(s, append, receipt) {
-  const c = s.turn.call;
+export function finish(s: PolicyState, append: Append, receipt?: Receipt | null) {
+  const c = s.turn!.call as Operation;
   if (receipt?.state === "publish") {
     c.publication = receipt;
     return;
@@ -73,11 +82,14 @@ export function finish(s, append, receipt) {
     s.revisions = (s.revisions ?? []).filter((r) => r.tree !== c.target.tree);
     s.revisions.push({ tree: c.target.tree, revision: receipt.revision });
   }
-  const known = ["succeeded", "failed", "cancelled"].includes(receipt?.state);
-  const outcome = known ? receipt.state : "unknown";
+
+  const outcome =
+    receipt && (receipt.state === "failed" || receipt.state === "succeeded" || receipt.state === "cancelled")
+      ? receipt.state
+      : "unknown";
   append({ kind: "toolEnded", callId: c.callId, outcome, content: [] });
-  if (!known) {
-    s.turn.uncertain = true;
+  if (outcome === "unknown" || !receipt) {
+    s.turn!.uncertain = true;
     c.reply = unknown("Operation outcome unknown. Do not repeat this call.");
   } else {
     c.reply = result(receipt.text || outcome, outcome !== "succeeded");
@@ -86,7 +98,11 @@ export function finish(s, append, receipt) {
 
 // MCP tools come from a trusted, explicitly granted catalog. Without a
 // receipt API a lost reply is uncertain, even if the peer reconnects.
-export function mcpService(tools, peer, grant) {
+export function mcpService(
+  tools: ToolSpec[],
+  peer: { mcp(method: string, p: { name: string; arguments: JsonObject }): McpReply | Promise<McpReply> },
+  grant: string,
+): Service & { tools: ToolSpec[] } {
   return {
     tools,
     resolve: ({ name }) => (tools.some((t) => t.name === name) ? { grant } : null),

@@ -1,5 +1,6 @@
 //! Native Thread protocol (WVE-308, WVE-309). No transport, model SDK or journal I/O.
-//! See docs/specs/wve-308-native-threads.md for ordering and admission rules.
+//! The crate root retains v1. Generate v2 from protocol/thread/v2.ts with
+//! `npm run generate --prefix durable`. See docs/specs/wve-309-thread-v2.md.
 
 mod replay;
 pub mod v2;

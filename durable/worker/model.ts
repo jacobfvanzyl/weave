@@ -1,3 +1,4 @@
+import type { FauxResponseFactory } from "@earendil-works/pi-ai/providers/faux";
 // Only these scripted scenarios run in the probe. No API keys, MCP or network.
 import { createModels } from "@earendil-works/pi-ai/models";
 import {
@@ -13,14 +14,15 @@ export const operation = {
   inputSchema: obj({ host: str(), name: str(), key: str() }),
 };
 
-const call = (name, args) => message(fauxToolCall(name, args), { stopReason: "toolUse" });
+const call = (name: string, args: Record<string, string>) =>
+  message(fauxToolCall(name, args), { stopReason: "toolUse" });
 
 export function model(host = "h-linux") {
   const models = createModels();
   const fake = fauxProvider();
-  const reply = ({ messages }) => {
-    const last = messages.at(-1);
-    if (last.role === "user") {
+  const reply: FauxResponseFactory = ({ messages }) => {
+    const last = messages.at(-1)!;
+    if (last.role === "user" && typeof last.content === "string") {
       if (last.content.startsWith("build ")) {
         return call(operation.name, { host, name: "build", key: last.content.slice(6) });
       }
@@ -29,6 +31,8 @@ export function model(host = "h-linux") {
       }
       return message("Echo " + last.content);
     }
+    if (last.role !== "toolResult" || last.content[0].type !== "text")
+      throw Error("Unexpected fixture input");
     const text = last.content[0].text;
     if (last.toolName === operation.name && !last.isError) {
       return call("weave_ask", { question: text + ". Approve release?" });

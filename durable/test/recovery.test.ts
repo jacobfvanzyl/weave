@@ -1,3 +1,4 @@
+import type { TestContext } from "node:test";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -10,9 +11,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 
 const cap = "weave/turnCheckpointV1";
-const prompt = (text) => [{ type: "text", text }];
-function start(t, dir, env = {}) {
-  const child = spawn(process.execPath, ["test/agent.mjs"], {
+const prompt = (text: string) => [{ type: "text", text }];
+function start(t: TestContext, dir: string, env: NodeJS.ProcessEnv = {}) {
+  const child = spawn(process.execPath, ["test/agent.ts"], {
     env: { WEAVE_DURABLE_DIR: dir, ...env },
     stdio: ["pipe", "pipe", "inherit"],
   });
@@ -22,9 +23,9 @@ function start(t, dir, env = {}) {
     child.kill();
     await exit;
   });
-  const send = (msg) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
-  const request = (id, method, params) => send({ id, method, params });
-  const updates = [];
+  const send = (msg: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
+  const request = (id: number, method: string, params: object) => send({ id, method, params });
+  const updates: { _meta: Record<string, { steer?: number }>; update: { sessionUpdate: string } }[] = [];
   async function read() {
     for (;;) {
       const line = await lines.next();
@@ -46,7 +47,7 @@ function start(t, dir, env = {}) {
       return msg;
     }
   }
-  async function setup(sessionId) {
+  async function setup(sessionId?: string): Promise<string> {
     request(1, "initialize", { clientCapabilities: { _meta: { [cap]: true } } });
     assert.equal((await read()).result._meta[cap], true);
     request(2, sessionId ? "session/resume" : "session/new", {
@@ -58,7 +59,7 @@ function start(t, dir, env = {}) {
     assert.ifError(msg.error);
     return sessionId ?? msg.result.sessionId;
   }
-  function run(sessionId, value, turnId = "turn") {
+  function run(sessionId: string, value: string, turnId = "turn") {
     request(3, "session/prompt", { sessionId, prompt: prompt(value), _meta: { [cap]: { turnId } } });
   }
   return {
@@ -76,7 +77,7 @@ function start(t, dir, env = {}) {
 }
 // Wait for a *committed* state, rather than sleeping a guessed amount of time
 // and killing the process before it has actually got to the crash point.
-async function checkpoint(dir, id, query) {
+async function checkpoint(dir: string, id: string, query: string) {
   const db = new DatabaseSync(join(dir, id, "session.sqlite"), { readOnly: true });
   try {
     // The adapter may still hold the schema lock while creating Pi's tables.
@@ -92,7 +93,10 @@ async function checkpoint(dir, id, query) {
   }
 }
 
-function check(name, fn) {
+function check(
+  name: string,
+  fn: (spawn: (env?: NodeJS.ProcessEnv) => ReturnType<typeof start>, dir: string) => Promise<void>,
+) {
   test(name, { timeout: 30000 }, async (t) => {
     const dir = mkdtempSync(join(tmpdir(), "weave-durable-"));
     try {
@@ -102,7 +106,10 @@ function check(name, fn) {
     }
   });
 }
-const answer = (id, value) => ({ id, result: { action: "accept", content: { answer: value } } });
+const answer = (id: number, value: string) => ({
+  id,
+  result: { action: "accept", content: { answer: value } },
+});
 
 check("a question and an admitted steer survive SIGKILL", async (spawn, dir) => {
   const a = spawn();
@@ -132,7 +139,7 @@ check("a question and an admitted steer survive SIGKILL", async (spawn, dir) => 
     .map((line) => JSON.parse(line));
   assert.equal(requests.length, 2);
   assert.equal(requests[0].max, 1000);
-  const messages = requests.at(-1).messages;
+  const messages: { content: unknown }[] = requests.at(-1).messages;
   assert.equal(messages.filter((m) => m.content === "steered once").length, 1);
   assert.match(JSON.stringify(messages), /first/);
   assert.doesNotMatch(JSON.stringify(messages), /late/);

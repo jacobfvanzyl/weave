@@ -1,12 +1,13 @@
+import type { MiniflareWorkerConfig } from "miniflare";
 // Shared local workerd setup for the restart and Dispatcher tests.
 import { join } from "node:path";
 import { build } from "esbuild";
 import { Miniflare } from "miniflare";
 
-export async function runtimeFor(dir, bindings = {}, native = false) {
+export async function runtimeFor(dir: string, bindings: Record<string, string> = {}, native = false) {
   const name = native ? "NativeThread" : "ThreadProbe";
   const bundle = await build({
-    entryPoints: [join(import.meta.dirname, native ? "native.mjs" : "probe.mjs")],
+    entryPoints: [join(import.meta.dirname, native ? "native.ts" : "probe.ts")],
     format: "esm",
     external: ["cloudflare:*"],
     bundle: true,
@@ -14,7 +15,7 @@ export async function runtimeFor(dir, bindings = {}, native = false) {
     conditions: ["workerd", "worker", "browser"],
     write: false,
   });
-  const config = {
+  const config: MiniflareWorkerConfig = {
     name: "probe",
     compatibilityDate: "2026-10-23",
     manifest: {
@@ -25,7 +26,7 @@ export async function runtimeFor(dir, bindings = {}, native = false) {
     env: { THREADS: { type: "durable-object", worker: "probe", exportName: name } },
     exports: { [name]: { type: "durable-object", storage: "sqlite" } },
   };
-  for (const [key, value] of Object.entries(bindings)) config.env[key] = { type: "text", value };
+  for (const [key, value] of Object.entries(bindings)) config.env![key] = { type: "text", value };
   return (port = 0) =>
     new Miniflare({
       port,
@@ -34,4 +35,13 @@ export async function runtimeFor(dir, bindings = {}, native = false) {
       resourcePersistencePath: dir,
       cf: false,
     });
+}
+
+// Miniflare erases the RPC methods on its namespace proxy.
+export async function probe(runtime: Miniflare, id: string) {
+  const ns = await runtime.getDurableObjectNamespace("THREADS");
+  return ns.getByName(id) as unknown as Pick<
+    import("./probe.ts").ThreadProbe,
+    "submit" | "read" | "complete" | "cancel" | "answer" | "collectorWaiting"
+  >;
 }

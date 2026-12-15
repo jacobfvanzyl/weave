@@ -1,8 +1,59 @@
+import type { SubmissionId, SubmissionRecord, TaskId } from "@earendil-works/pi-durable";
+import type { Pending, ThreadProbe } from "./probe.ts";
+import type { Prompt } from "../legacy.ts";
+type Origin = { client: { name: string; id: string } };
+type Queued = { id: string; origin: Origin; prompt: Prompt };
+type State = {
+  journal: string;
+  head: number;
+  cursor: number;
+  paused?: string;
+  closing?: Origin;
+  closed?: boolean;
+  cancel?: boolean;
+  pending?: ReturnType<typeof question>;
+  answer?: { task: TaskId; text: string | null };
+  turn?: Queued & { startedAt: number; submission?: SubmissionId; message?: string; uncertain?: boolean };
+};
+type Log = (event: object) => number;
+type Notify = (method: string, params: object) => void;
+type Params = {
+  auth?: { method: string };
+  protocol: { min: number; max: number };
+  client?: { name: string };
+  threadId: string;
+  agentId?: string;
+  activity?: string;
+  cwd?: string;
+  repo?: string;
+  labels?: string[];
+  cursor?: string;
+  turnId?: string;
+  trace?: boolean;
+  after: { seq: number; journal: string };
+  observe?: boolean;
+  key?: string;
+  prompt: Prompt;
+  caller?: unknown;
+  origin?: unknown;
+  queuedId?: string;
+  pendingId?: string;
+  elicitation: { action: string; content?: { answer?: string } };
+  permission?: unknown;
+  clientTool?: unknown;
+};
+type Loop = {
+  submit(key: string, text: string): Promise<{ id: SubmissionId }>;
+  answer(task: TaskId, text: string | null): Promise<unknown>;
+  abort(): Promise<void>;
+  status(id: SubmissionId): Promise<SubmissionRecord>;
+  read: ThreadProbe["read"];
+};
 // One pre-provisioned Thread, speaking the carried subset of Host protocol v3.
 // The journal sequence belongs to Weave. A Pi entry can yield zero or several
 // events, and a prompt can be accepted before Pi sees it.
-import { publish } from "../updates.mjs";
-import { ask } from "../waits.mjs";
+import { publish } from "../updates.ts";
+import { ask } from "../waits.ts";
 
 const runtime = "runtime:durable";
 const agent = {
@@ -15,20 +66,21 @@ const cwd = "/";
 const maxQueuedBytes = 512 * 1024; // Leave room for the rest of a 1 MiB attach frame.
 const encode = JSON.stringify;
 class Refusal extends Error {
-  constructor(code, message) {
+  code: number;
+  constructor(code: number, message: string) {
     super(message);
     this.code = code;
   }
 }
-function check(valid, message, code = -32602) {
+function check(valid: unknown, message: string, code = -32602): asserts valid {
   if (!valid) throw new Refusal(code, message);
 }
 
-function send(socket, data) {
+function send(socket: WebSocket, data: object) {
   if (socket.readyState === WebSocket.OPEN) socket.send(encode({ jsonrpc: "2.0", ...data }));
 }
 
-function question(threadId, call) {
+function question(threadId: string, call: Pending) {
   return {
     id: String(call.task),
     threadId,
@@ -48,7 +100,12 @@ function question(threadId, call) {
 }
 
 export class ClientThread {
-  constructor(ctx, threadId, placement) {
+  runtime: string;
+  ctx: DurableObjectState;
+  threadId: string;
+  startedAt: number;
+  sql: SqlStorage;
+  constructor(ctx: DurableObjectState, threadId: string, placement?: boolean) {
     this.runtime = placement ? runtime + ":" + threadId : runtime;
     this.ctx = ctx;
     this.threadId = threadId;
@@ -65,8 +122,8 @@ export class ClientThread {
     );
   }
 
-  get state() {
-    return JSON.parse(this.sql.exec("SELECT data FROM thread_state WHERE id=1").one().data);
+  get state(): State {
+    return JSON.parse(this.sql.exec<{ data: string }>("SELECT data FROM thread_state WHERE id=1").one().data);
   }
 
   get views() {
@@ -75,7 +132,7 @@ export class ClientThread {
       .filter((s) => s.readyState === WebSocket.OPEN && s.deserializeAttachment()?.attached);
   }
 
-  presence(state) {
+  presence(state: State) {
     return {
       activity: state.pending ? "waiting" : state.turn ? "running" : "idle",
       clients: this.views.filter((s) => !s.deserializeAttachment().observe).length,
@@ -90,13 +147,13 @@ export class ClientThread {
 
   // Acknowledge only after committing admission, its request key and events.
   // Leave no gap between the attach snapshot, replay and subscribing to live events.
-  commit(change) {
-    const notices = [];
+  commit<T>(change: (s: State, record: Log, notify: Notify) => T) {
+    const notices: object[] = [];
     const result = this.ctx.storage.transactionSync(() => {
       const state = this.state;
-      const notify = (method, params) =>
+      const notify: Notify = (method, params) =>
         notices.push({ method, params: { threadId: this.threadId, ...params } });
-      const record = (event) => {
+      const record: Log = (event) => {
         const at = Date.now();
         const seq = ++state.head;
         this.sql.exec("INSERT INTO journal VALUES (?,?,?)", seq, at, encode(event));
@@ -112,7 +169,7 @@ export class ClientThread {
     return result;
   }
 
-  snapshot(state) {
+  snapshot(state: State) {
     const { turn, pending, paused, head, journal } = state;
     const threadId = this.threadId;
     return {
@@ -125,7 +182,7 @@ export class ClientThread {
       journal: { id: journal, head },
       turns: turn ? [{ threadId, startedAt: turn.startedAt, origin: turn.origin, turnId: turn.id }] : [],
       queue: this.sql
-        .exec("SELECT data FROM queue ORDER BY rowid")
+        .exec<{ data: string }>("SELECT data FROM queue ORDER BY rowid")
         .toArray()
         .map((row) => JSON.parse(row.data)),
       queuePaused: paused,
@@ -133,7 +190,7 @@ export class ClientThread {
     };
   }
 
-  hello(socket, link, p) {
+  hello(socket: WebSocket, link: { id?: string }, p: Params) {
     check(!link.id && p.auth?.method === "dispatcher", "Expected Dispatcher authentication", -32060);
     check(p.protocol?.min <= 3 && p.protocol.max >= 3, "Expected Host protocol v3", -32061);
     const name = p.client?.name;
@@ -149,7 +206,7 @@ export class ClientThread {
     };
   }
 
-  latest(state, id) {
+  latest(state: State, id?: string) {
     check(id === undefined || typeof id === "string", "Invalid turn ID");
     if (state.turn && (id === undefined || id === state.turn.id)) {
       const { id: turnId, origin, prompt, startedAt, message } = state.turn;
@@ -164,7 +221,7 @@ export class ClientThread {
       };
     }
     if (id !== undefined) {
-      const [row] = this.sql.exec("SELECT data FROM queue WHERE id=?", id).toArray();
+      const [row] = this.sql.exec<{ data: string }>("SELECT data FROM queue WHERE id=?", id).toArray();
       if (row) {
         const { prompt, origin, queuedAt } = JSON.parse(row.data);
         return { turnId: id, prompt, origin, startedAt: queuedAt, running: false, state: "queued" };
@@ -172,17 +229,17 @@ export class ClientThread {
     }
     const [row] = (
       id === undefined
-        ? this.sql.exec("SELECT data FROM finished ORDER BY rowid DESC LIMIT 1")
-        : this.sql.exec("SELECT data FROM finished WHERE id=?", id)
+        ? this.sql.exec<{ data: string }>("SELECT data FROM finished ORDER BY rowid DESC LIMIT 1")
+        : this.sql.exec<{ data: string }>("SELECT data FROM finished WHERE id=?", id)
     ).toArray();
     check(row || id === undefined, "Unknown turn", -32080);
     return row && JSON.parse(row.data);
   }
 
-  message(socket, request) {
+  message(socket: WebSocket, request: { id?: number | string; method: string; params: Params }) {
     const { id, method, params: p } = request ?? {};
     if (id == null) return;
-    const reply = (result) => send(socket, { id, result });
+    const reply = (result: unknown) => send(socket, { id, result });
     try {
       const link = socket.deserializeAttachment();
       check(p && typeof p === "object", "Expected request parameters");
@@ -243,7 +300,10 @@ export class ClientThread {
           "SELECT * FROM journal WHERE seq >= ? ORDER BY seq",
           from,
         )) {
-          send(socket, { method: "thread/event", params: { threadId, seq, at, event: JSON.parse(event) } });
+          send(socket, {
+            method: "thread/event",
+            params: { threadId, seq, at, event: JSON.parse(String(event)) },
+          });
         }
         return this.changed();
       }
@@ -255,7 +315,7 @@ export class ClientThread {
     }
   }
 
-  start(state, record, item, queued) {
+  start(state: State, record: Log, item: Queued, queued: boolean) {
     const { id, prompt, origin } = item;
     state.turn = { id, prompt, origin, startedAt: Date.now() };
     return record({
@@ -268,15 +328,15 @@ export class ClientThread {
     });
   }
 
-  next(state, record) {
+  next(state: State, record: Log) {
     if (state.turn || state.paused || state.closed) return;
     const [row] = this.sql
-      .exec("DELETE FROM queue WHERE rowid=(SELECT MIN(rowid) FROM queue) RETURNING data")
+      .exec<{ data: string }>("DELETE FROM queue WHERE rowid=(SELECT MIN(rowid) FROM queue) RETURNING data")
       .toArray();
     if (row) this.start(state, record, JSON.parse(row.data), true);
   }
 
-  command(s, record, notify, method, p, origin) {
+  command(s: State, record: Log, notify: Notify, method: string, p: Partial<Params>, origin: Origin) {
     const resume = () => {
       if (s.paused) record({ kind: "queueResumed", by: origin });
       delete s.paused;
@@ -298,7 +358,7 @@ export class ClientThread {
           const [prior] = this.sql.exec("SELECT * FROM requests WHERE key=?", key).toArray();
           if (prior) {
             check(prior.input === input, "Key already used", -32076);
-            return JSON.parse(prior.reply);
+            return JSON.parse(String(prior.reply));
           }
         }
         const queue = method === "queue/add";
@@ -314,7 +374,7 @@ export class ClientThread {
             .exec("SELECT COALESCE(SUM(length(CAST(data AS BLOB))),0) AS size FROM queue")
             .one().size;
           const data = encode(item);
-          check(bytes + new TextEncoder().encode(data).length <= maxQueuedBytes, "Thread queue full");
+          check(Number(bytes) + new TextEncoder().encode(data).length <= maxQueuedBytes, "Thread queue full");
           this.sql.exec("INSERT INTO queue VALUES (?,?)", id, data);
           seq = record({ kind: "queued", queuedId: id, prompt, origin });
           this.next(s, record);
@@ -326,7 +386,9 @@ export class ClientThread {
       }
       case "queue/remove": {
         check(typeof p.queuedId === "string", "Expected queuedId");
-        const [row] = this.sql.exec("DELETE FROM queue WHERE id=? RETURNING data", p.queuedId).toArray();
+        const [row] = this.sql
+          .exec<{ data: string }>("DELETE FROM queue WHERE id=? RETURNING data", p.queuedId)
+          .toArray();
         if (!row) return {};
         record({ kind: "unqueued", queuedId: p.queuedId, by: origin });
         if (!this.hasQueue()) delete s.paused;
@@ -339,15 +401,16 @@ export class ClientThread {
       case "pending/answer": {
         check(s.pending && s.pending.id === p.pendingId, "Already resolved", -32066);
         const action = p.elicitation?.action;
-        const text = action === "accept" ? p.elicitation.content?.answer : action;
+        const text = action === "accept" ? p.elicitation?.content?.answer : action;
         check(
           !p.permission &&
             !p.clientTool &&
+            action &&
             ["accept", "decline", "cancel"].includes(action) &&
             typeof text === "string",
           "Invalid elicitation answer",
         );
-        s.answer = { task: Number(s.pending.id), text: action === "accept" ? text : null };
+        s.answer = { task: Number(s.pending.id) as TaskId, text: action === "accept" ? text : null };
         notify("pending/resolved", { pendingId: s.pending.id, outcome: "answered", by: origin.client.id });
         delete s.pending;
         return {};
@@ -369,7 +432,7 @@ export class ClientThread {
     return this.sql.exec("SELECT 1 FROM queue LIMIT 1").toArray().length > 0;
   }
 
-  close(s, record) {
+  close(s: State, record: Log) {
     record({ kind: "closed", reason: "Closed by client", by: s.closing });
     s.closed = true;
     delete s.closing;
@@ -386,14 +449,14 @@ export class ClientThread {
   // The same path runs after a command, alarm, Pi wake or constructor recovery.
   // Never wait here for a model, operation or person. Pi deduplicates submission
   // by turn ID and accepts a result signal only on the original sleeping task.
-  async advance(pi) {
+  async advance(pi: Loop) {
     while (true) {
       const { turn, answer, cancel, cursor } = this.state;
       if (!turn) return;
       if (turn.submission == null) {
         const submission = await pi.submit(turn.id, turn.prompt.map((p) => p.text).join("\n"));
         this.commit((s) => {
-          s.turn.submission = submission.id;
+          s.turn!.submission = submission.id;
         });
         turn.submission = submission.id;
       }
@@ -406,7 +469,7 @@ export class ClientThread {
       }
       const status = await pi.status(turn.submission);
       let after = cursor;
-      let page;
+      let page: Awaited<ReturnType<Loop["read"]>>;
       do {
         page = await pi.read(after);
         if (page.entries.length) {
@@ -414,15 +477,16 @@ export class ClientThread {
             for (const entry of page.entries) {
               publish(entry, {
                 update: (_, update) => {
-                  if (update.sessionUpdate === "agent_message_chunk") s.turn.message = update.content.text;
-                  if (update.sessionUpdate === "tool_call") delete s.turn.message;
+                  if (update.sessionUpdate === "agent_message_chunk")
+                    s.turn!.message = (update.content as { text: string }).text;
+                  if (update.sessionUpdate === "tool_call") delete s.turn!.message;
                   record({ kind: "update", notification: { sessionId: this.threadId, update } });
                 },
               });
               s.cursor = entry.id;
             }
           });
-          after = page.entries.at(-1).id;
+          after = page.entries.at(-1)!.id;
         }
       } while (page.entries.length === 64);
       if (status.status === "placed" || status.status === "queued") {
@@ -441,15 +505,15 @@ export class ClientThread {
           delete s.pending;
         }
         const cancelled = cancel || status.reason === "aborted";
-        const failed = !cancelled && (s.turn.uncertain || status.status !== "done");
-        const failure = s.turn.uncertain
+        const failed = !cancelled && (s.turn!.uncertain || status.status !== "done");
+        const failure = s.turn!.uncertain
           ? "Operation outcome unknown. Check the Host receipt before retrying."
           : "Durable turn failed";
         const outcome = failed
           ? { error: { code: -32603, message: failure } }
           : { response: { stopReason: cancelled ? "cancelled" : "end_turn" } };
         record({ kind: "turnEnded", threadId: this.threadId, ...outcome });
-        const { id: turnId, origin, prompt, startedAt, message } = s.turn;
+        const { id: turnId, origin, prompt, startedAt, message } = s.turn!;
         const state = cancelled ? "cancelled" : failed ? "failed" : "ended";
         this.sql.exec(
           "INSERT INTO finished VALUES (?,?)",

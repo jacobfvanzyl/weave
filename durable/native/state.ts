@@ -1,5 +1,16 @@
+import type {
+  Conversation,
+  EntryRecord,
+  LiveState,
+  SubmissionId,
+  SubmissionRecord,
+  Tx,
+} from "@earendil-works/pi-durable";
+import type { Body, Item, Queued, Rejection, TurnOutcome } from "../../protocol/thread/v2.ts";
+import type { Append, PolicyState, Settings, Snapshot, Turn } from "./types.ts";
+import type { Incoming } from "./protocol.ts";
 import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
-import { canonical, validCommand, visible } from "./protocol.mjs";
+import { canonical, validCommand, visible } from "./protocol.ts";
 
 const latest = {
   version: 1,
@@ -7,11 +18,16 @@ const latest = {
   history: "latest",
   fork: "initial",
   checkpointWhen: () => true,
-};
-const Policy = defineDoc({ ...latest, kind: "weave.thread", initial: () => ({}) });
-const Receipt = defineDocFamily({ ...latest, kind: "weave.receipt", family: true, initial: () => ({}) });
+} as const;
+const Policy = defineDoc({ ...latest, kind: "weave.thread", initial: () => ({}) as PolicyState });
+const Receipt = defineDocFamily({
+  ...latest,
+  kind: "weave.receipt",
+  family: true,
+  initial: () => ({}) as { hash?: string },
+});
 
-export function bind(s, threadId, settings) {
+export function bind(s: PolicyState, threadId: string, settings: PolicyState["settings"]) {
   if (!s.generation)
     Object.assign(s, {
       threadId,
@@ -25,11 +41,12 @@ export function bind(s, threadId, settings) {
     throw Error("Cannot change the identity or model grant of an existing Thread");
 }
 
-function terminal(turn, sub, settings, answer) {
-  const failed = (message) => ({ kind: "failed", message });
+function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?: EntryRecord): TurnOutcome {
+  const failed = (message: string): TurnOutcome => ({ kind: "failed", message });
   if (turn.uncertain) return failed("Operation outcome unknown. Check the original receipt.");
   if (turn.cancel) return { kind: "cancelled" };
-  if (answer?.model?.[0]?.stopReason === "length") return failed("Model output limit reached.");
+  if (answer?.model?.[0]?.role === "assistant" && answer.model[0].stopReason === "length")
+    return failed("Model output limit reached.");
   if (sub.status === "done") return { kind: "completed" };
   return failed(turn.spent >= settings.requests ? "Request limit reached." : "Model turn failed.");
 }
@@ -37,29 +54,40 @@ function terminal(turn, sub, settings, answer) {
 // Keep only policy for the current run. Pi may start the next follow-up in
 // the same commit that settled the previous input. Use the submission ID,
 // never the order of watch notifications, to bind a turn to its budget.
-export async function session(tx, root, change) {
+type InputData = Omit<Queued, "text">;
+type Inbox = {
+  items: {
+    id: SubmissionId;
+    mode: "steer" | "followUp";
+    content: string;
+    entry: { kind: string; data: InputData };
+  }[];
+};
+type Session = { tx: Tx; root: Conversation; append: Append; live: LiveState; inbox: Inbox };
+export type Change<T> = (s: PolicyState, pi: Session) => T | Promise<T>;
+export async function session<T>(tx: Tx, root: Conversation, change: Change<T>): Promise<T> {
   const s = await tx.doc(Policy, root.id);
   const live = await tx.doc(LiveDoc, root.id);
-  const inbox = await tx.doc(InboxDoc, root.id);
-  const entries = [];
-  const append = (item) => entries.push({ turnId: s.turn.id, ...item });
+  const inbox = (await tx.doc(InboxDoc, root.id)) as Inbox;
+  const entries: Item[] = [];
+  const append: Append = (item) => entries.push({ turnId: s.turn!.id, ...item });
   const current = live.run?.inputs[0];
   let input;
   if (current && current !== s.turn?.submission) {
     const sub = await tx.submission(current);
-    input = await tx.entry(sub.entry);
+    input = (await tx.entry(sub!.entry!))!.data as InputData;
     // A steer placed at a final boundary gets another Pi generation but
     // retains the same Weave turn, including its remaining request budget.
-    if (input.data.kind === "steer" && s.turn?.id === input.data.turnId) s.turn.submission = current;
+    if (input.kind === "steer" && s.turn?.id === input.turnId) s.turn.submission = current;
   }
   if (s.turn && s.turn.submission !== current) {
-    const sub = await tx.submission(s.turn.submission);
+    const sub = (await tx.submission(s.turn.submission))!;
     const answer = sub.answer ? await tx.entry(sub.answer) : undefined;
     append({ kind: "turnEnded", outcome: terminal(s.turn, sub, s.settings, answer) });
     delete s.turn;
   }
   if (current && !s.turn) {
-    s.turn = { id: input.data.turnId, submission: current, spent: 0 };
+    s.turn = { id: input!.turnId, submission: current, spent: 0 };
   }
   if (live.tools?.length) {
     for (const item of inbox.items) if (item.entry.data.kind === "steer") item.mode = "steer";
@@ -69,23 +97,29 @@ export async function session(tx, root, change) {
   return value;
 }
 
-function withdraw(tx, inbox, index) {
+function withdraw(tx: Tx, inbox: Inbox, index: number) {
   const [item] = inbox.items.splice(index, 1);
   tx.settleSubmission(item.id, { status: "unanswered", reason: "aborted" });
 }
 
-export function close(s, { tx, inbox }) {
+export function close(s: PolicyState, { tx, inbox }: Session) {
   s.closed = true;
   while (inbox.items.length) withdraw(tx, inbox, 0);
   if (s.turn) s.turn.cancel = true;
 }
 
-export async function admit(s, { tx, root, append, live, inbox }, command, hash) {
-  const { generation, key, turnId, action } = command;
-  const reject = (reason) => ({ kind: "rejected", key, reason });
-  const accepted = { kind: "accepted", key };
+export async function admit(
+  s: PolicyState,
+  { tx, root, append, live, inbox }: Session,
+  command: Incoming,
+  hash: string,
+): Promise<Body> {
+  const { generation, key, turnId } = command;
+  const reject = (reason: Rejection): Body => ({ kind: "rejected", key, reason });
+  const accepted: Body = { kind: "accepted", key };
   if (generation !== s.generation) return reject("staleGeneration");
   if (!validCommand(command)) return reject("invalid");
+  const { action } = command;
   const prior = await tx.doc(Receipt, root.id, key, null);
   if (prior.hash) return prior.hash === hash ? accepted : reject("keyConflict");
   if (s.closed) return reject("forbidden");
@@ -117,16 +151,16 @@ export async function admit(s, { tx, root, append, live, inbox }, command, hash)
     await root.admit(tx, {
       type: "input",
       requestId: submit ? "turn/" + turnId : "steer/" + key,
-      content: action.prompt.map((p) => p.text).join("\n"),
+      content: action.prompt.map((p) => (p.kind === "text" ? p.text : "")).join("\n"),
       whenBusy: submit ? "followUp" : "steer",
-      ...(submit ? { onAbort: "keep" } : { whenIdle: "reject" }),
+      ...(submit ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
       entry: { kind: "weave.input", data: { kind: submit ? "input" : "steer", turnId } },
     });
     // Pi consumes steers AND a follow-up at a final boundary. While a
     // generation can still end, put the steer first in Pi's one-at-a-time
     // follow-ups. A tool boundary promotes it back to an ordinary steer.
     if (!submit && !live.tools?.length) {
-      const item = inbox.items.pop();
+      const item = inbox.items.pop()!;
       item.mode = "followUp";
       const index = inbox.items.findIndex((i) => i.entry.data.kind === "input");
       inbox.items.splice(index < 0 ? inbox.items.length : index, 0, item);
@@ -136,20 +170,20 @@ export async function admit(s, { tx, root, append, live, inbox }, command, hash)
   return accepted;
 }
 
-export async function snapshot(tx, root) {
+export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
   const s = await tx.doc(Policy, root.id);
   const live = await tx.doc(LiveDoc, root.id);
-  const inbox = await tx.doc(InboxDoc, root.id);
+  const inbox = (await tx.doc(InboxDoc, root.id)) as Inbox;
   const current = live.run?.inputs[0];
-  const input = current && (await tx.entry((await tx.submission(current)).entry));
-  const c = s.turn?.submission === current && s.turn?.call;
+  const input = current && (await tx.entry((await tx.submission(current))!.entry!));
+  const c = s.turn?.submission === current ? s.turn?.call : undefined;
   return {
     kind: "state",
     head: { generation: s.generation, entryId: (await tx.latestEntryId(root.id)) ?? 0 },
     closed: s.closed,
-    active: input?.data.turnId ?? null,
+    active: (input?.data as InputData | undefined)?.turnId ?? null,
     queued: inbox.items.map((i) => ({ ...i.entry.data, text: i.content })),
-    pending: c?.requestId && !c.answer && !s.turn.cancel ? c.requestId : null,
+    pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,
     partial: visible(live.generation?.message),
   };
 }

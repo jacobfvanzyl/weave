@@ -1,21 +1,33 @@
+import type { LiveState, Conversation, ConversationWatch, EntryId } from "@earendil-works/pi-durable";
+import type { Body, Frame, Cursor } from "../../protocol/thread/v2.ts";
+import type { Change } from "./state.ts";
+import type { Call, Operation, Receipt, Runtime, Send, Services, Snapshot, View } from "./types.ts";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
-import { ready, result, waitingTools } from "../waits.mjs";
-import { digest, project, protocol, validate } from "./protocol.mjs";
-import { admit, bind, close, session, snapshot } from "./state.mjs";
-import { configure } from "./model.mjs";
-import { catalog, finish, propose } from "./tools.mjs";
+import { ready, result, waitingTools } from "../waits.ts";
+import { digest, project, protocol, validate } from "./protocol.ts";
+import { admit, bind, close, session, snapshot } from "./state.ts";
+import { configure } from "./model.ts";
+import { catalog, finish, propose } from "./tools.ts";
 
 const heartbeat = 60_000;
-const copy = (value) => JSON.parse(JSON.stringify(value));
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 export class Thread {
   #tail = Promise.resolve();
   #busy = false;
   #stopping = false;
-  #last;
+  #last?: Pick<Snapshot, "head">;
+  private threadId!: string;
+  private services!: Services;
+  private alarm!: Runtime["alarm"];
+  private background!: Runtime["background"];
+  private broadcast!: Send;
+  private pi!: Harness;
+  private root!: Conversation;
+  private watch!: ConversationWatch;
 
-  static async open(options) {
+  static async open(options: Runtime) {
     const thread = new Thread();
     const { storage, grant, placement, services, sql, alarm, background, broadcast, threadId } = options;
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
@@ -26,8 +38,8 @@ export class Thread {
       await api.commit(
         (tx) =>
           session(tx, thread.root, (s, { append }) => {
-            if (s.turn.cancel || s.turn.call) return;
-            const call = { task, name, args, callId: String(task) };
+            if (!s.turn || s.turn.cancel || s.turn.call) return;
+            const call: Call = { task, name, args, callId: String(task) };
             propose(s, append, call, tools);
             s.turn.call = call;
           }),
@@ -61,21 +73,32 @@ export class Thread {
     thread.root = await thread.pi.root(context, { agent: model.agent });
     await thread.#edit((s) => bind(s, threadId, model.binding));
     thread.watch = await thread.root.watch(context, { min: 1 });
-    thread.watch.start((call) => {
-      if (call.kind === "value" && call.value.docs["pi.live"]?.generation?.message && !thread.#stopping)
-        background(thread.#serial(() => thread.#publish()));
+    thread.watch.start(async (call) => {
+      if (
+        call.kind === "value" &&
+        (call.value.docs["pi.live"] as LiveState | undefined)?.generation?.message &&
+        !thread.#stopping
+      )
+        background(
+          thread.#serial(async () => {
+            await thread.#publish();
+          }),
+        );
     });
     await thread.wake();
     return thread;
   }
 
-  #serial(fn) {
+  #serial<T>(fn: () => Promise<T>) {
     const value = this.#tail.then(fn);
-    this.#tail = value.catch(() => {});
+    this.#tail = value.then(
+      () => {},
+      () => {},
+    );
     return value;
   }
 
-  #edit(change) {
+  #edit<T>(change: Change<T>) {
     return this.pi.commit((tx) => session(tx, this.root, change), context);
   }
 
@@ -87,16 +110,16 @@ export class Thread {
     });
   }
 
-  #frame(body) {
+  #frame(body: Body): Frame {
     return { protocol, threadId: this.threadId, body };
   }
 
-  async #history(after, head, send) {
+  async #history(after: number, head: Cursor, send: Send) {
     let cursor;
     if (after >= head.entryId) return;
     do {
       const page = await this.root.entries(
-        { order: "ascending", minEntryId: after + 1, maxEntryId: head.entryId },
+        { order: "ascending", minEntryId: (after + 1) as EntryId, maxEntryId: head.entryId as EntryId },
         64,
         cursor,
         context,
@@ -125,7 +148,7 @@ export class Thread {
     return state;
   }
 
-  receive(frame, view) {
+  receive(frame: unknown, view: View) {
     return this.#serial(async () => {
       const b = validate(frame, this.threadId, view);
       if (b.kind === "attach") {
@@ -147,7 +170,7 @@ export class Thread {
     });
   }
 
-  setHome(home) {
+  setHome(home: string | null) {
     return this.#serial(() =>
       this.#edit((s) => {
         if (s.closed || (home !== null && !this.services.session(home))) throw Error("Unavailable Session");
@@ -156,7 +179,7 @@ export class Thread {
     );
   }
 
-  grantTree(tree) {
+  grantTree(tree: string | null) {
     return this.#serial(() =>
       this.#edit((s) => {
         if (s.closed) throw Error("Thread closed");
@@ -165,7 +188,7 @@ export class Thread {
     );
   }
 
-  sessionEnded(id) {
+  sessionEnded(id: string) {
     return this.#serial(() =>
       this.#edit((s) => {
         if (s.home === id) s.home = null;
@@ -195,13 +218,17 @@ export class Thread {
       if (!t) return inbox.items.length ? { resume: true } : {};
       const c = t.call;
       // Let an already started operation settle on its pinned target.
-      if (t.cancel && !(c?.started && !c.reply)) return { abort: live.run.taskId };
+      if (t.cancel && !(c?.started && !c.reply)) return { abort: live.run!.taskId };
       if (!c || (c.requestId && !c.answer)) return {};
       if ((await tx.task(c.task))?.state.status !== "sleeping") return {};
       let reply = c.reply;
       if (!reply && c.answer?.kind === "text") reply = result(c.answer.text);
-      if (!reply && c.answer?.allow === false) reply = result("Permission denied", true);
-      if (!reply) return { dispatch: copy(c), retry: c.retry };
+      if (!reply && c.answer?.kind === "decision" && !c.answer.allow)
+        reply = result("Permission denied", true);
+      if (!reply) {
+        if (!c.service || !c.key || !c.target) throw Error("Unbound tool");
+        return { dispatch: copy(c as Operation), retry: c.retry };
+      }
       await tx.signal(c.task, ready, "result", JSON.stringify(reply));
       delete t.call;
       return { signal: true };
@@ -224,19 +251,19 @@ export class Thread {
   // Never hold the command queue across provider I/O. Persist start before
   // dispatch and a command receipt before publishing its changes. After
   // eviction only reconciliation or publication can run, never start again.
-  async #dispatch(c) {
-    if (this.#busy || c.retry > Date.now()) return;
+  async #dispatch(c: Operation) {
+    if (this.#busy || (c.retry ?? 0) > Date.now()) return;
     const service = this.services[c.service];
     const phase = c.publication ? "publish" : c.started ? "reconcile" : "start";
     if (!c.started) {
       await this.#edit((s, { append }) => {
-        s.turn.call.started = true;
+        s.turn!.call!.started = true;
         append({ kind: "toolStarted", callId: c.callId });
       });
     }
     this.#busy = true;
     const work = async () => {
-      let receipt;
+      let receipt: Receipt | null | undefined;
       try {
         if (phase === "start" && (await service?.authorized(c)) !== true)
           receipt = { state: "failed", text: "Original grant unavailable" };
@@ -249,10 +276,10 @@ export class Thread {
         if (this.#stopping) return;
         await this.#edit((s, { append }) => {
           if (receipt?.state === "retry") {
-            s.turn.call.retry = Date.now() + 1000;
+            s.turn!.call!.retry = Date.now() + 1000;
             return;
           }
-          delete s.turn.call.retry;
+          delete s.turn!.call!.retry;
           finish(s, append, receipt);
         });
         await this.#advance();

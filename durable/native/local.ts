@@ -1,21 +1,26 @@
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { Options, Sql, Atomic } from "./types.ts";
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import { openNodeSqliteDatabase } from "@earendil-works/pi-durable/storage/sqlite/node";
-import { Thread } from "./thread.mjs";
+import { Thread } from "./thread.ts";
 
-export async function local(dir, options) {
+export async function local(dir: string, options: Options) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if ((statSync(dir).mode & 0o077) !== 0) throw Error("Expected a private Thread directory");
   const lock = new DatabaseSync(join(dir, "writer.sqlite"));
-  let db, storage, timer, thread;
+  let db: DatabaseSync,
+    storage: SqliteStorage | undefined,
+    timer: ReturnType<typeof setTimeout> | undefined,
+    thread: Thread;
   function release() {
     clearTimeout(timer);
     db?.close();
     lock.close();
   }
-  function alarm(at) {
+  function alarm(at: number | null) {
     clearTimeout(timer);
     if (at !== null)
       timer = setTimeout(
@@ -29,8 +34,8 @@ export async function local(dir, options) {
     const piPath = join(dir, "pi.sqlite");
     if (existsSync(journalPath)) throw Error("Thread v1 is read-only. Use a new directory for v2.");
     db = new DatabaseSync(piPath);
-    const sql = (query, ...args) => db.prepare(query).all(...args);
-    const atomic = (fn) => {
+    const sql: Sql = (query, ...args) => db.prepare(query).all(...args);
+    const atomic: Atomic = (fn) => {
       db.exec("BEGIN IMMEDIATE");
       try {
         const value = fn();
@@ -55,7 +60,7 @@ export async function local(dir, options) {
     };
   } catch (e) {
     try {
-      await storage?.close();
+      await storage?.close(BACKGROUND_CONTEXT);
     } finally {
       release();
     }
