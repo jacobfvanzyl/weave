@@ -31,11 +31,14 @@ import {
   toolCallSummaryText,
 } from './conventions';
 
+/** When the final message splits, both rows still point at the original journal chunks. */
+export type TimelineMessage = TranscriptMessage & { source?: { messageId: string; firstChunk: number } };
+
 /** One chronological step inside a collapsible `WorkLogRow`. */
 export type WorkLogStep =
   | { kind: 'tool'; id: string; entry: TranscriptToolCall & EntryTimes; normalized: NormalizedToolCall }
   | { kind: 'thought'; id: string; entry: TranscriptMessage & EntryTimes; summary?: string }
-  | { kind: 'commentary'; id: string; entry: TranscriptMessage & EntryTimes }
+  | { kind: 'commentary'; id: string; entry: TimelineMessage & EntryTimes }
   | { kind: 'plan'; id: string; entry: TranscriptPlan & EntryTimes }
   | { kind: 'subagent'; id: string; entry: TranscriptSubagentRow & EntryTimes }
   | { kind: 'session-message'; id: string; entry: TranscriptSessionMessage & EntryTimes }
@@ -61,7 +64,7 @@ export type WorkLogRow = {
 
 /** One top-level row rendered directly in the thread's scroller. */
 export type TimelineRow =
-  | { kind: 'message'; id: string; entry: TranscriptMessage }
+  | { kind: 'message'; id: string; entry: TimelineMessage }
   | WorkLogRow
   | { kind: 'tool'; id: string; entry: TranscriptToolCall; normalized: NormalizedToolCall }
   | { kind: 'plan'; id: string; entry: TranscriptPlan }
@@ -109,21 +112,21 @@ const hasAnswerContent = (entry: TranscriptEntry): entry is TranscriptMessage =>
   && entry.chunks.slice(afterThinking(entry)).some((chunk) =>
     chunk.kind === 'message' && chunk.content.some((block) => block.type !== 'text' || block.text.trim() !== ''));
 
-const splitCache = new WeakMap<TranscriptMessage, { preWork?: TranscriptMessage; answer: TranscriptMessage }>();
+const splitCache = new WeakMap<TranscriptMessage, { preWork?: TimelineMessage; answer: TimelineMessage }>();
 
 /**
  * Split a turn's final message when leading thinking (or pre-thinking text) precedes the final
  * answer chunks. Cached per `TranscriptMessage` identity so React views stay stable.
  */
-function splitAnswerMessage(message: TranscriptMessage): { preWork?: TranscriptMessage; answer: TranscriptMessage } {
+function splitAnswerMessage(message: TranscriptMessage): { preWork?: TimelineMessage; answer: TimelineMessage } {
   const cached = splitCache.get(message);
   if (cached) return cached;
   const at = afterThinking(message);
   const parts = at === 0
     ? { answer: message }
     : {
-        preWork: { ...message, id: `${message.id}:work`, chunks: message.chunks.slice(0, at) },
-        answer: { ...message, chunks: message.chunks.slice(at) },
+        preWork: { ...message, source: { messageId: message.id, firstChunk: 0 }, id: `${message.id}:work`, chunks: message.chunks.slice(0, at) },
+        answer: { ...message, source: { messageId: message.id, firstChunk: at }, chunks: message.chunks.slice(at) },
       };
   splitCache.set(message, parts);
   return parts;

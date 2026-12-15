@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { AlertCircleIcon, Copy01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import { platform } from '@/app/platform';
@@ -39,7 +39,11 @@ export function useCopy() {
       if (attempt === current.current) setResult({ ok: false, label: 'Couldn’t copy' });
     }
   }
-  return { copy, result };
+  const reset = useCallback(() => {
+    ++current.current;
+    setResult(undefined);
+  }, []);
+  return { copy, result, reset };
 }
 
 export function CopyIcon({ result }: { result?: Result }) {

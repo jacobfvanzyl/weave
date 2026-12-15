@@ -350,6 +350,7 @@ export function Composer({
   focusRequest,
   discardDraftOnUnmount,
   draftKey,
+  onJump,
 }: {
   title?: string;
   ref?: Ref<ComposerHandle>;
@@ -367,6 +368,7 @@ export function Composer({
   focusRequest?: number;
   discardDraftOnUnmount?: boolean;
   draftKey?: string;
+  onJump(citation: Citation, unavailable: () => void): void;
 }) {
   const fieldId = useId();
   const moveCaret = useRef<number>(undefined);
@@ -538,6 +540,7 @@ export function Composer({
             <ul aria-label="Citations" className="mx-2.5 mt-2.5 max-h-[min(17rem,30dvh)] space-y-1 overflow-y-auto overscroll-contain">
               {draft.citations.map((citation) => (
                 <CitationEditor key={citation.id} citation={citation} editing={editing === citation.id}
+                  jump={(unavailable) => onJump(citation, unavailable)}
                   edit={() => setEditing(citation.id)}
                   remove={() => {
                     update({ citations: draftRef.current.citations?.filter((item) => item.id !== citation.id) });

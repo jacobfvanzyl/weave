@@ -34,7 +34,7 @@ function props(id = 'thread') {
       send: vi.fn<() => void | Promise<void>>(), setDraftText: vi.fn(), setMode: vi.fn(), setConfigOption: vi.fn(),
       respondToPermission: vi.fn(), respondToElicitation: vi.fn(), cancelTurn: vi.fn(),
     },
-    canSteer: false, canAttachImages: true, queuePaused: false, model, queued: [],
+    onJump: vi.fn(), canSteer: false, canAttachImages: true, queuePaused: false, model, queued: [],
   };
 }
 

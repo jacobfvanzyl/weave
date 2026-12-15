@@ -29,7 +29,7 @@ describe('composer drafts', () => {
   it('restores an editable citation after a web view restart and after rejection, without persisting file handles', async () => {
     const before = await import('./composer-drafts');
     const citations = [{
-      id: 'c', messageId: 't:entry:3', part: 0, offset: 4, text: 'fixture', markdown: '**fixture**', comment: 'Check again',
+      id: 'c', messageId: 't:entry:3', chunk: 0, part: 0, offset: 4, text: 'fixture', markdown: '**fixture**', comment: 'Check again',
     }];
     before.writeComposerDraft('host/t', {
       revision: 2, text: '', citations,

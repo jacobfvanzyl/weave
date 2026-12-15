@@ -1,4 +1,4 @@
-import { skippedText } from '@/markdown/selection';
+import { renderedText } from './message-range';
 import { quoteMessage } from './message-text';
 
 export const CITATION_LIMIT = 8_000;
@@ -8,6 +8,7 @@ export const CITATION_LIMIT = 8_000;
 export type Citation = {
   id: string;
   messageId: string;
+  chunk: number;
   part: number;
   offset: number;
   text: string;
@@ -20,6 +21,7 @@ export function isCitation(value: unknown): value is Citation {
   const c = value as Partial<Citation>;
   return typeof c.id === 'string' && typeof c.messageId === 'string'
     && typeof c.offset === 'number' && Number.isSafeInteger(c.offset) && c.offset >= 0
+    && typeof c.chunk === 'number' && Number.isSafeInteger(c.chunk) && c.chunk >= 0
     && typeof c.part === 'number' && Number.isSafeInteger(c.part) && c.part >= 0
     && typeof c.text === 'string' && c.text.length > 0 && c.text.length <= CITATION_LIMIT
     && typeof c.markdown === 'string' && typeof c.comment === 'string' && c.comment.length <= CITATION_LIMIT;
@@ -33,26 +35,13 @@ export function draftPrompt(draft: { text: string; citations?: Citation[] }) {
   ].filter(Boolean).join('\n\n');
 }
 
-/** Stable text across token spans, including clickable labels but never their controls. */
-export function renderedText(part: Element) {
-  const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
-  const pieces: { node: Node; start: number; end: number }[] = [];
-  let text = '';
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    if (!node.textContent || node.parentElement?.closest(skippedText)) continue;
-    const start = text.length;
-    text += node.textContent;
-    pieces.push({ node, start, end: text.length });
-  }
-  return { text, pieces };
-}
-
 export function citeSelection(part: HTMLElement, range: Range, markdown: string): Citation | undefined {
-  const entry = part.closest<HTMLElement>('[data-transcript-entry]');
-  if (!entry?.dataset.transcriptEntry || !markdown.trim()) return;
+  const bubble = part.closest<HTMLElement>('[data-source-message]');
+  if (!bubble?.dataset.sourceMessage || !markdown.trim()) return;
   const { text, pieces } = renderedText(part);
-  const from = pieces.find(({ node }) => range.intersectsNode(node));
-  const to = pieces.findLast(({ node }) => range.intersectsNode(node));
+  const inside = pieces.filter(({ node }) => range.intersectsNode(node));
+  const from = inside[0];
+  const to = inside.at(-1);
   if (!from || !to) return;
   const offset = from.start + (from.node === range.startContainer ? range.startOffset : 0);
   const end = to.node === range.endContainer ? to.start + range.endOffset : to.end;
@@ -60,8 +49,9 @@ export function citeSelection(part: HTMLElement, range: Range, markdown: string)
   if (!selected.trim() || selected.length > CITATION_LIMIT) return;
   return {
     id: crypto.randomUUID(),
-    messageId: entry.dataset.transcriptEntry,
-    part: [...entry.querySelectorAll('[data-slot="bubble"] [data-slot="message-response"]')].indexOf(part),
+    messageId: bubble.dataset.sourceMessage,
+    chunk: Number(bubble.dataset.sourceChunk),
+    part: [...bubble.querySelectorAll('[data-slot="message-response"]')].indexOf(part),
     offset, text: selected, markdown, comment: '',
   };
 }

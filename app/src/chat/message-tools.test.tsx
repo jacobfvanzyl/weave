@@ -207,19 +207,19 @@ describe('message actions', () => {
     expect(await screen.findByText('Copied')).toBeVisible();
   });
 
-  it('copies only the selected table cell and footnote label, never the table toolbar or generated backlink', async () => {
+  it('copies a selected table cell or passage with only its referenced footnotes and no toolbar or backlinks', async () => {
     const user = userEvent.setup();
     const write = vi.spyOn(platform(), 'writeClipboard').mockResolvedValue();
-    const text = '| Device | Result |\n|---|---|\n| Mac | **Done** |\n\nDetails.[^a]\n\n[^a]: On the Mac.';
+    const text = '| Device | Result |\n|---|---|\n| Mac | **Done** |\n\nDetails.[^a] Again.[^a]\n\nOther.[^b]\n\n[^a]: On the **Mac**.\n\n[^b]: Not selected.';
     const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', text)] };
     const { container } = render(<ChatPane model={model} actions={actions()} />);
     const copy = () => user.click(screen.getByRole('button', { name: 'Copy selection as Markdown' }));
     selectContents(screen.getByText('Done'));
     await copy();
     expect(write).toHaveBeenLastCalledWith('**Done**');
-    selectContents(screen.getByText('Details.').closest('p')!);
+    selectContents(screen.getByText(/Details\./).closest('p')!);
     await copy();
-    expect(write).toHaveBeenLastCalledWith('Details.[^a]');
+    expect(write).toHaveBeenLastCalledWith('Details.[^a] Again.[^a]\n\n[^a]: On the **Mac**.');
     selectContents(container.querySelector('table')!);
     await copy();
     expect(write).toHaveBeenLastCalledWith('| Device | Result |\n| --- | --- |\n| Mac | **Done** |');
@@ -247,6 +247,85 @@ describe('message actions', () => {
     expect(screen.queryByRole('list', { name: 'Citations' })).toBeNull();
     expect(handlers.setDraftText).toHaveBeenLastCalledWith('find-test', '');
     expect(handlers.send).toHaveBeenCalledTimes(1);
+  });
+
+  it('jumps back into the right folded passage and reports a missing source without guessing', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const view = render(<ChatPane model={history()} actions={handlers} />);
+    const work = () => screen.getByRole('button', { name: /Worked/ });
+    const jump = () => user.click(screen.getByRole('button', { name: 'Jump to source' }));
+    await user.click(work());
+    selectContents(screen.getByText(/Checking the first/).querySelector('strong')!);
+    await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+    await user.keyboard('Read it again.{Enter}');
+    view.rerender(<ChatPane key="replay" model={history()} actions={handlers} />);
+    expect(work()).toHaveAttribute('aria-expanded', 'false');
+    await jump();
+    expect(work()).toHaveAttribute('aria-expanded', 'true');
+    const target = view.container.querySelector('[data-citation-current]');
+    expect(target).toHaveAttribute('data-transcript-entry', 'intermediate');
+    expect(target).toHaveFocus();
+    await user.click(work());
+    expect(work()).toHaveAttribute('aria-expanded', 'false');
+    const model = history();
+    model.entries = model.entries.filter(({ id }) => id !== 'intermediate');
+    view.rerender(<ChatPane key="partial-replay" model={model} actions={handlers} />);
+    await jump();
+    expect(screen.getByText('The cited passage is no longer available.')).toBeInTheDocument();
+    expect(view.container.querySelector('[data-citation-current]')).toBeNull();
+    expect(screen.getByText('Read it again.')).toBeInTheDocument();
+    expect(handlers.send).not.toHaveBeenCalled();
+  });
+
+  it('tracks the same passage when a streamed message splits into commentary and a final answer', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const model = history();
+    const reply: TranscriptMessage = {
+      ...message('mixed', 'assistant', ''),
+      chunks: [
+        { kind: 'message', content: [{ type: 'text', text: 'The **first** check.' }] },
+        { kind: 'thought', content: [{ type: 'text', text: 'Private.' }] },
+        { kind: 'message', content: [{ type: 'text', text: 'The **last** check.' }] },
+      ],
+    };
+    model.entries = [model.entries[0], reply];
+    const view = render(<ChatPane model={{ ...model, turn: { status: 'running' } }} actions={handlers} />);
+    for (const phrase of ['first', 'last']) {
+      selectContents(screen.getByText(phrase, { selector: 'strong' }));
+      await user.click(screen.getByRole('button', { name: 'Comment on selection' }));
+      await user.keyboard('Source?{Enter}');
+    }
+    view.rerender(<ChatPane key="cold" model={model} actions={handlers} />);
+    const [first, last] = screen.getAllByRole('button', { name: 'Jump to source' });
+    await user.click(first);
+    expect(view.container.querySelector('[data-citation-current]')).toHaveTextContent('The first check.');
+    await user.click(last);
+    expect(view.container.querySelector('[data-citation-current]')).toHaveTextContent('The last check.');
+    expect(handlers.setDraftText).toHaveBeenLastCalledWith('find-test', '> **first**\n\nSource?\n\n> **last**\n\nSource?');
+  });
+
+  it('preserves the selection on clipboard failure and limits comments without disabling copy or quote', async () => {
+    const user = userEvent.setup();
+    const write = vi.spyOn(platform(), 'writeClipboard').mockRejectedValueOnce(new Error('clipboard denied')).mockResolvedValue();
+    const long = 'A'.repeat(8_001);
+    const text = 'A short answer.\n\n' + long;
+    const model = { ...createTranscript('find-test'), entries: [message('answer', 'assistant', text)] };
+    render(<ChatPane model={model} actions={actions()} />);
+    const copy = () => user.click(screen.getByRole('button', { name: 'Copy selection as Markdown' }));
+    selectContents(screen.getByText(long));
+    expect(screen.getByRole('button', { name: 'Selection is too long to cite' })).toBeDisabled();
+    await copy();
+    expect(await screen.findByText('Couldn’t copy')).toBeVisible();
+    expect(document.getSelection()?.toString()).toBe(long);
+    await copy();
+    expect(write).toHaveBeenLastCalledWith(long);
+    selectContents(screen.getByText('A short answer.'));
+    expect(screen.getByRole('button', { name: 'Comment on selection' })).toBeEnabled();
+    expect(screen.queryByText('Copied')).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Quote selection' }));
+    expect(composer()).toHaveValue('> A short answer.\n\n');
   });
 
   it('keeps a comment in the originating draft across folding and replay, and sends only its Markdown', async () => {

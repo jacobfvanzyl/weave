@@ -4,6 +4,7 @@ import { FindBar } from '@/components/find-bar';
 import { useMessageScroller } from '@/components/ui/message-scroller';
 import { FIND_LIMIT, findPattern } from '@/lib/find';
 import type { TranscriptMessage } from './acp-transcript';
+import { paint, rangeAt, renderedText, responseParts, revealRange } from './message-range';
 import { messageText } from './message-text';
 import type { TimelineRow } from './timeline';
 import './thread-find.css';
@@ -60,42 +61,16 @@ function renderedRange(message: HTMLElement, match: string, occurrence: number, 
   const pattern = findPattern(match);
   let visible = 0;
   let range: Range | undefined;
-  for (const part of message.querySelectorAll('[data-slot="bubble"] [data-slot="message-response"]')) {
-    const walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
-    const pieces: { node: Node; start: number; end: number }[] = [];
-    let text = '';
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node.parentElement?.closest('button, [hidden], [aria-hidden="true"], .sr-only')) continue;
-      const start = text.length;
-      text += node.textContent;
-      if (text.length > start) pieces.push({ node, start, end: text.length });
-    }
+  for (const part of responseParts(message)) {
+    const { text, pieces } = renderedText(part);
     for (const found of text.matchAll(pattern)) {
       if (visible++ !== occurrence) continue;
-      const end = found.index + found[0].length;
-      const from = pieces.find((piece) => piece.end > found.index);
-      const to = pieces.find((piece) => piece.end >= end);
-      if (!from || !to) return;
-      range = document.createRange();
-      range.setStart(from.node, found.index - from.start);
-      range.setEnd(to.node, end - to.start);
+      range = rangeAt(pieces, found.index, found.index + found[0].length);
     }
   }
   // E.g. a URL and its label may both match. Show the exact Markdown excerpt instead of
   // painting the wrong visible occurrence after a hidden one.
   if (visible === occurrences) return range;
-}
-
-/** The highlight registry is document-wide. Each pane removes only its own range. */
-function paint(range: Range) {
-  const key = 'weave-find';
-  const highlight = CSS.highlights.get(key) ?? new Highlight();
-  highlight.add(range);
-  CSS.highlights.set(key, highlight);
-  return () => {
-    highlight.delete(range);
-    if (!highlight.size) CSS.highlights.delete(key);
-  };
 }
 
 /** Jump once per navigation, never on every event while the agent is working. */
@@ -124,23 +99,12 @@ export function FindTarget({ hit, viewport }: { hit: Hit; viewport: RefObject<HT
         return;
       }
       message.dataset.findCurrent = 'text';
-      clear = paint(range);
+      clear = paint(range, 'weave-find');
       return range;
     };
     const supported = globalThis.CSS?.highlights && typeof Highlight !== 'undefined';
     const range = supported ? highlight() : undefined;
-    const inner = range?.startContainer.parentElement?.closest<HTMLElement>('[data-streamdown="code-block-body"], [data-streamdown="table-wrapper"]');
-    if (range && inner) {
-      const rect = range.getBoundingClientRect();
-      const box = inner.getBoundingClientRect();
-      if (rect.left < box.left || rect.right > box.right) inner.scrollLeft += rect.left - box.left - 16;
-      if (rect.top < box.top || rect.bottom > box.bottom) inner.scrollTop += rect.top - box.top - box.height / 2;
-    }
-    const bounds = range?.getBoundingClientRect() ?? message.getBoundingClientRect();
-    const frame = view.getBoundingClientRect();
-    if (bounds.top < frame.top || bounds.bottom > frame.bottom) {
-      view.scrollTop += bounds.top - frame.top - Math.max(0, (frame.height - bounds.height) / 2);
-    }
+    revealRange(view, message, range);
     const observer = supported ? new MutationObserver(highlight) : undefined;
     observer?.observe(message, { characterData: true, childList: true, subtree: true });
     return () => {

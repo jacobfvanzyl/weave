@@ -39,12 +39,18 @@ export function QuoteSelection({ viewport, insertText, onCite }: {
 }) {
   const [selected, setSelected] = useState<ReturnType<typeof passage>>();
   const bar = useRef<HTMLDivElement>(null);
-  const { copy, result } = useCopy();
+  const { copy, result, reset } = useCopy();
   useEffect(() => {
     const view = viewport.current;
     if (!view) return;
     const sync = () => {
       if (!bar.current?.contains(document.activeElement)) setSelected(passage(view));
+    };
+    const changed = () => {
+      const next = passage(view);
+      if (!next && bar.current?.contains(document.activeElement)) return;
+      reset();
+      setSelected(next);
     };
     const keyDown = (event: KeyboardEvent) => {
       const toolbar = bar.current;
@@ -58,24 +64,26 @@ export function QuoteSelection({ viewport, insertText, onCite }: {
         toolbar.querySelector('button')?.focus({ preventScroll: true });
       }
     };
-    document.addEventListener('selectionchange', sync);
+    document.addEventListener('selectionchange', changed);
     document.addEventListener('keydown', keyDown);
     view.addEventListener('scroll', sync, true);
     window.addEventListener('resize', sync);
     return () => {
-      document.removeEventListener('selectionchange', sync);
+      document.removeEventListener('selectionchange', changed);
       document.removeEventListener('keydown', keyDown);
       view.removeEventListener('scroll', sync, true);
       window.removeEventListener('resize', sync);
     };
-  }, [viewport]);
+  }, [viewport, reset]);
   if (!selected) return null;
   const markdown = () => selectionMarkdown(selected.part, selected.range);
   return (
     <div ref={bar} role="group" aria-label="Selection actions"
       className="absolute z-10 flex max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-0.5 rounded-lg border bg-popover p-1 text-popover-foreground shadow-md pointer-coarse:right-3 pointer-coarse:bottom-3 pointer-coarse:translate-x-0"
       style={window.matchMedia('(pointer: coarse)').matches ? undefined : { left: selected.left, top: selected.top }}
-      onPointerDown={(event) => event.preventDefault()}>
+      // Preserve the selection during mouse focus. Canceling a touch pointerdown
+      // also suppresses the subsequent click in WebKit.
+      onMouseDown={(event) => event.preventDefault()}>
       <Button type="button" variant="ghost" aria-label="Copy selection as Markdown" className="pointer-coarse:h-10"
         onClick={() => void copy(markdown())}>
         <CopyIcon result={result} />

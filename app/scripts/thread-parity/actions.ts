@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Locator, Page } from 'playwright-core';
 import { samples } from './samples';
+import { narration } from './scenes';
 
 declare global {
   interface Window { copied: string[]; deny: boolean }
@@ -159,4 +160,74 @@ export async function checkActions(page: Page, out: string, touch: boolean) {
   await activate(reference.getByRole('button', { name: 'Copy destination' }));
   assert.equal(await lastWrite(), './docs/overview.md');
   await close();
+
+  // Start on the real live journal and select backwards. Run the same draft through
+  // completion and a cold replay. The fixture rejects any attempt to send it.
+  const thread = (stage: string) => page.evaluate(({ stage, dark }) => window.drawThread('turn', stage, dark, true),
+    { stage, dark: !touch });
+  await thread('Running');
+  const composer = main.getByRole('textbox', { name: 'Message agent' });
+  const comment = main.getByRole('textbox', { name: 'Citation comment' });
+  await composer.fill('One more thing.');
+  const source = main.getByText(narration.first, { exact: true });
+  await source.scrollIntoViewIfNeeded();
+  const phrase = 'where it loads its fixtures';
+  await source.evaluate((node, text) => {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let part = walker.nextNode(); part; part = walker.nextNode()) {
+      const start = part.textContent!.indexOf(text);
+      if (start < 0) continue;
+      document.getSelection()!.setBaseAndExtent(part, start + text.length, part, start);
+      return;
+    }
+    throw Error('Missing narrated passage');
+  }, phrase);
+  const toolbar = main.getByRole('group', { name: 'Selection actions' });
+  await toolbar.waitFor();
+  await capture('selection');
+  if (!touch) {
+    await page.keyboard.press('Tab');
+    assert(await button('Copy selection as Markdown').evaluate((node) => document.activeElement === node));
+  }
+  await activate(button('Copy selection as Markdown'));
+  await page.waitForFunction((text) => window.copied.at(-1) === text, phrase);
+  assert.equal(await lastWrite(), phrase);
+  if (touch) await button('Comment on selection').tap();
+  else {
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    assert(await button('Comment on selection').evaluate((node) => document.activeElement === node));
+    await page.keyboard.press('Enter');
+  }
+  await comment.waitFor();
+  assert(await comment.evaluate((node) => document.activeElement === node), 'Editing a selection focuses the comment');
+  await comment.fill('Can we test a missing fixture?');
+  await capture('citation');
+  if (touch) await button('Done').tap();
+  else await comment.press('Enter');
+  assert.equal(await composer.inputValue(), 'One more thing.');
+  const log = main.getByRole('button', { name: /Worked/ });
+  for (const stage of ['Folded', 'Reopened']) {
+    await thread(stage);
+    await log.waitFor();
+    assert.equal(await log.getAttribute('aria-expanded'), 'false');
+    await button('Jump to source').waitFor();
+    assert.equal(await composer.inputValue(), 'One more thing.');
+    await activate(button('Jump to source'));
+    await main.locator('[data-citation-current]').waitFor();
+    assert.equal(await log.getAttribute('aria-expanded'), 'true');
+    assert(await source.evaluate((node) => node.closest('[data-transcript-entry]') === document.activeElement));
+    const painted = await page.evaluate(() => {
+      if (!CSS.highlights || typeof Highlight === 'undefined') return null;
+      return [...(CSS.highlights.get('weave-citation') ?? [])].map((item) => item.toString());
+    });
+    if (painted) assert.deepEqual(painted, [phrase]);
+    await capture(stage === 'Reopened' ? 'replayed-jump' : 'jump');
+  }
+  await activate(button('Edit comment'));
+  assert.equal(await comment.inputValue(), 'Can we test a missing fixture?');
+  await activate(button('Remove citation'));
+  await activate(page.getByRole('button', { name: 'Discard comment' }));
+  await button('Jump to source').waitFor({ state: 'hidden' });
+  assert.equal(await composer.inputValue(), 'One more thing.');
 }

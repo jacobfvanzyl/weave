@@ -13,3 +13,14 @@
   outline: 1px solid color-mix(in srgb, var(--warning) 48%, transparent);
   outline-offset: 4px;
 }
+
+::highlight(weave-citation) {
+  background-color: color-mix(in srgb, var(--primary) 28%, transparent);
+  color: var(--foreground);
+}
+
+[data-transcript-entry][data-citation-current="source"] [data-slot="bubble"] {
+  border-radius: var(--radius);
+  outline: 2px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  outline-offset: 4px;
+}

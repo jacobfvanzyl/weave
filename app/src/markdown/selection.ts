@@ -18,6 +18,8 @@ export function selectionMarkdown(part: HTMLElement, range: Range): string {
   if (!part.dataset.fragmentScope) return range.toString(); // The person's literal prompt.
   const common = range.commonAncestorContainer;
   const cell = (common instanceof Element ? common : common.parentElement)?.closest('td,th');
+  const references = new Set<string>();
+  const definitions = new Set<string>();
   function selected(node: Node): string {
     if (!range.intersectsNode(node)) return '';
     if (node.nodeType === Node.TEXT_NODE) {
@@ -37,7 +39,10 @@ export function selectionMarkdown(part: HTMLElement, range: Range): string {
     const children = blocks || rows ? node.children : node.childNodes;
     const body = [...children].map(selected).filter(Boolean).join(blocks ? '\n\n' : rows ? '\n' : '');
     if (!body) return '';
-    if (node.matches('[data-footnote-ref]')) return '[^' + node.dataset.fragment?.replace(/^user-content-fn-/, '') + ']';
+    if (node.matches('[data-footnote-ref]') && node.dataset.fragment) {
+      references.add(node.dataset.fragment);
+      return '[^' + node.dataset.fragment.replace(/^user-content-fn-/, '') + ']';
+    }
     if (node.matches('[data-destination], [data-fragment]')) {
       const url = node.dataset.destination ?? '#' + node.dataset.fragment;
       return '[' + body + '](' + (/[\s()]/.test(url) ? '<' + url + '>' : url) + ')';
@@ -51,7 +56,10 @@ export function selectionMarkdown(part: HTMLElement, range: Range): string {
       case 'blockquote': return lines(body, '> ');
       case 'ul': case 'ol': return node.parentElement?.matches('li') ? '\n' + body : body;
       case 'li': {
-        if (node.dataset.noteId) return '[^' + node.dataset.noteId.replace(/^user-content-fn-/, '') + ']: ' + body.trim();
+        if (node.dataset.noteId) {
+          definitions.add(node.dataset.noteId);
+          return '[^' + node.dataset.noteId.replace(/^user-content-fn-/, '') + ']: ' + body.trim().replaceAll('\n', '\n    ');
+        }
         const list = node.parentElement!;
         const marker = list instanceof HTMLOListElement
           ? (list.start || 1) + [...list.children].indexOf(node) + '. ' : '- ';
@@ -63,5 +71,19 @@ export function selectionMarkdown(part: HTMLElement, range: Range): string {
       default: return /^h[1-6]$/.test(node.localName) ? '#'.repeat(Number(node.localName[1])) + ' ' + body : body;
     }
   }
-  return selected(cell ?? part);
+  const result = [selected(cell ?? part)];
+  if (!references.size) return result[0];
+  // Keep only referenced notes in this reply, once each. A definition can cite another
+  // definition. Use a separate Range so the browser's selection stays untouched.
+  const notes = new Map([...part.querySelectorAll<HTMLElement>('li[data-note-id]')]
+    .filter((item) => item.closest('[data-slot="message-response"]') === part)
+    .map((item) => [item.dataset.noteId, item]));
+  range = document.createRange();
+  for (const id of references) {
+    const note = notes.get(id);
+    if (!note || definitions.has(id)) continue;
+    range.selectNodeContents(note);
+    result.push(selected(note));
+  }
+  return result.filter(Boolean).join('\n\n');
 }

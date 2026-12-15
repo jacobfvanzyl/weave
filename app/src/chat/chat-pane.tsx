@@ -1,13 +1,14 @@
 import { Composer, type ComposerHandle } from './composer';
 import type { ComposerFiles } from './composer-paths';
 import { MessageActions } from './message-actions';
+import { citationRow, CitationTarget, type CitationJump } from './citation-target';
 import { QuoteSelection } from './quote-selection';
 import { RequestNavigation, useRequestTargets } from './request-navigation';
 import type { ReportedEdit } from './changes';
 import { FindTarget, useThreadFind } from './thread-find';
-import { deriveTimelineRows, type TimelineRow, type WorkLogStep } from './timeline';
+import { deriveTimelineRows, type TimelineMessage, type TimelineRow, type WorkLogStep } from './timeline';
 import { ThoughtStepView, WorkLogView } from './work-log-view';
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { PromptAttachment, QueuedPrompt } from '@/app/app-controller';
 import { RequestDeadline } from '@/components/request-deadline';
 import type { CreateElicitationResponse } from '@/host/protocol';
@@ -25,7 +26,6 @@ import type {
   TranscriptClientTool,
   TranscriptCompaction,
   TranscriptEntry,
-  TranscriptMessage,
 } from './acp-transcript';
 import { isPrompt } from './acp-transcript';
 import { ContentBlocksView } from './content-block-view';
@@ -81,7 +81,7 @@ function MessageEntryView({
   isStreaming,
   insertText,
 }: {
-  message: TranscriptMessage & EntryTimes;
+  message: TimelineMessage & EntryTimes;
   isStreaming: boolean;
   insertText?: (text: string) => void;
 }) {
@@ -91,7 +91,7 @@ function MessageEntryView({
     .filter(Boolean)
     .join(' · ');
   return (
-    <Message role="article" aria-label={author} align={isUser ? 'end' : 'start'} data-transcript-entry={message.id}>
+    <Message role="article" tabIndex={-1} aria-label={author} align={isUser ? 'end' : 'start'} data-transcript-entry={message.id}>
       <MessageContent>
         <h3 className="sr-only">{author}</h3>
         {note && <span className="text-xs text-muted-foreground" data-slot="message-origin">{note}</span>}
@@ -115,6 +115,8 @@ function MessageEntryView({
             }
             return (
               <Bubble
+                data-source-message={message.source?.messageId ?? message.id}
+                data-source-chunk={(message.source?.firstChunk ?? 0) + index}
                 key={`${chunk.messageId ?? 'message'}-${index}`}
                 align={isUser ? 'end' : 'start'}
                 variant={isUser ? 'sidebar' : 'ghost'}
@@ -343,6 +345,13 @@ export function ChatPane({
     else logs.delete(id);
     return { threadId: model.threadId, logs };
   });
+  const [jump, setJump] = useState<CitationJump>();
+  const activeJump = jump?.threadId === model.threadId && !find.current ? jump : undefined;
+  useEffect(() => {
+    if (!jump) return;
+    const timer = setTimeout(() => setJump(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [jump]);
   // A Changes sheet can point into a collapsed group. Open just that work log and tool,
   // leaving other disclosures and the composer's draft alone.
   const [target, setTarget] = useState<ReportedEdit>();
@@ -380,6 +389,7 @@ export function ChatPane({
           open={revealed || Boolean(openLogs?.has(row.id))}
           onOpenChange={(open) => {
             if (revealed && !open) find.close();
+            if (!open && activeJump?.rowId === row.id) setJump(undefined);
             if (!open && target && row.steps.some(({ id }) => id === target.entryId)) setTarget(undefined);
             setLogOpen(row.id, open);
           }}
@@ -409,7 +419,7 @@ export function ChatPane({
           <div className="flex min-h-0 flex-1 items-center justify-center" data-slot="chat-loading">
             <Spinner aria-label="Loading the thread" className="h-8 w-11" />
           </div>
-        ) : <MessageScrollerProvider autoScroll={!find.current}>
+        ) : <MessageScrollerProvider autoScroll={!find.current && !activeJump}>
           <MessageScroller className="flex-1">
             <MessageScrollerViewport ref={find.viewport} aria-label={title ? `Messages in ${title}` : undefined}>
               <MessageScrollerContent className="mx-auto w-full max-w-4xl gap-4 px-3 py-5 sm:px-5">
@@ -440,6 +450,7 @@ export function ChatPane({
               onCite={readOnly ? undefined : (citation) => composer.current?.cite(citation)} />
             {find.current
               ? <FindTarget hit={find.current} viewport={find.viewport} />
+              : activeJump ? <CitationTarget jump={activeJump} viewport={find.viewport} />
               : <TurnEndHold model={model} running={running} />}
           </MessageScroller>
           {closeOutline && <ThreadOutline rows={rows} viewport={find.viewport} close={closeOutline}
@@ -467,6 +478,17 @@ export function ChatPane({
           ref={composer}
           focused={focused}
           draftKey={draftKey}
+          onJump={(citation, unavailable) => {
+            const row = citationRow(rows, citation);
+            if (!row) {
+              setJump(undefined);
+              unavailable();
+              return;
+            }
+            if (find.bar) find.close();
+            if (row.kind === 'work-log') setLogOpen(row.id, true);
+            setJump({ threadId: model.threadId, rowId: row.id, citation, unavailable });
+          }}
           model={model}
           actions={actions}
           attached={attached}

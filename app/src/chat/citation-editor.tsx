@@ -9,14 +9,16 @@ import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { CITATION_LIMIT, type Citation } from './citation';
 
-export function CitationEditor({ citation, editing, change, edit, done, remove }: {
+export function CitationEditor({ citation, editing, change, edit, done, remove, jump }: {
   citation: Citation;
   editing: boolean;
   change(comment: string): void;
   edit(): void;
   done(): void;
   remove(): void;
+  jump(unavailable: () => void): void;
 }) {
+  const [missing, setMissing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   useLayoutEffect(() => {
@@ -25,8 +27,15 @@ export function CitationEditor({ citation, editing, change, edit, done, remove }
   return (
     <li className="flex min-w-0 flex-col rounded-xl border border-border/70 bg-muted/45 px-2.5 py-1">
       <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
-        <HugeiconsIcon aria-hidden icon={QuoteUpIcon} className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
-        <span className="min-w-0 flex-1 truncate" title={citation.text} dir="auto">{citation.text}</span>
+        <button type="button" aria-label="Jump to source" title={citation.text}
+          className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded text-start hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-10"
+          onClick={() => {
+            setMissing(false);
+            jump(() => setMissing(true));
+          }}>
+          <HugeiconsIcon aria-hidden icon={QuoteUpIcon} className="size-3.5 shrink-0 text-primary" strokeWidth={1.8} />
+          <span className="truncate" dir="auto">{citation.text}</span>
+        </button>
         {editing ? (
           <Button variant="ghost" size="sm" type="button" className="text-primary pointer-coarse:h-10" onClick={done}>Done</Button>
         ) : (
@@ -40,6 +49,7 @@ export function CitationEditor({ citation, editing, change, edit, done, remove }
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} />
         </Button>
       </div>
+      {missing && <span role="status" className="text-xs text-muted-foreground">The cited passage is no longer available.</span>}
       {confirming && (
         <AlertDialog open onOpenChange={setConfirming}>
           <AlertDialogContent>
