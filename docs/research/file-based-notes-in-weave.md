@@ -1,6 +1,6 @@
 # Notes in Weave
 
-[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026
+[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026 · Revised 15 December 2026
 
 **Capture an idea anywhere in Pencil or text, then find it and connect it later.** That is the first release. A useful test is whether I reach for Weave when I have ten seconds, no keyboard, no network and no idea which Project this belongs to.
 
@@ -44,10 +44,20 @@ On the Mac, use the keyboard and split the note beside its sources. On iPad, let
 
 To sketch beside a calculation, put an ink cell next to it on Canvas or immediately above or below it on Page. The two can share a Section. Text, images, code and results have no ink layer. Reflowing a paragraph or rerunning code leaves the drawing intact.
 
-- **Insert drawing** adds an ink cell after the current cell. Between paragraphs, offer **Split and insert here**. Undo restores the passage in one step. Grow the drawing as writing approaches its edge, without shifting the page under the tip. In a focused text field, respect the system Scribble setting for text input.
+- **Insert drawing** adds an ink cell after the current cell. Between paragraphs, offer **Split and insert here**. Undo restores the passage in one step. In a focused text field, respect the system Scribble setting for text input.
 - Pencil writes, fingers navigate and pinch, a resting palm does nothing. Honour the system drawing preference and provide explicit finger drawing. Include pen, highlighter, eraser, lasso, undo and redo, plain, ruled and grid paper. Respect double-tap and squeeze preferences where available. Every gesture needs a visible alternative. See [Apple's Pencil and Scribble guidance](https://developer.apple.com/design/human-interface-guidelines/apple-pencil-and-scribble).
 - Lasso strokes to move them within the drawing. Use the cell handle to move or link the entire drawing. Offer an optional typed caption for accessibility and search. Keep capture, editing, sync and export independent of handwriting recognition.
 - Prototype [PencilKit](https://developer.apple.com/documentation/pencilkit) inside the real Tauri shell first. Use one native `PKCanvasView` for the active ink cell, inert previews elsewhere, and local native checkpoints. Avoid streaming touch samples through React or the Host. Test scroll, clipping, keyboard, floating Blocks, rotation, split view and undo ownership. A [Swift plugin](https://v2.tauri.app/develop/plugins/develop-mobile/) is a way in. It does not prove an inline view will stay aligned. Compare a native full-page editor if it drifts. A modal sketch attachment alone falls short.
+
+### How ink grows
+
+**On Page, the writing surface fills the available width and grows downwards.** As the Pencil approaches the bottom, add space below the tip and move the following cells down. Keep the line being written still. Inside a Section the available width is the width of its contents.
+
+**On Canvas, the same drawing can grow in any direction.** Extend the active cell as a stroke crosses an edge. If I add another print to the left of the three in the sample, the first three stay where I drew them. Leave nearby cards in place. Once I finish editing that cell, a fresh stroke on empty Canvas starts a new one.
+
+**Proposed fit when switching views.** Keep strokes in the drawing's own coordinates. Its bounds can extend left or above the original origin. Fit the entire drawing to the Page width at a uniform scale and offer zoom for small details. Defer any change of scale until the Pencil lifts. A narrower window changes the view only. Save the full drawing and its full preview in the same ink cell, regardless of the zoom or crop on a particular device.
+
+**Check on iPad.** Write through the bottom edge with a paragraph below. Extend the sketch left and above on Canvas, then return to Page in narrow Split View. Check the last stroke, the positions of the original prints on Canvas and the paragraph below the drawing. Reopen the exported note and check that its portable image includes all the ink.
 
 ## One note, two views
 
@@ -239,5 +249,7 @@ Each row is a candidate increment. Only planning is tracked here.
 **Suggested measurements.** Target under one second from tapping New note in a running app to usable paper. Measure cold launch separately. On the same iPad, compare first-stroke loss, visible lag and unwanted marks against Apple Notes over a ten-minute page, with the palm down, fast scrolling, a hardware keyboard and split view. Log saves and recovery after every interruption. For suggested links, check whether the right earlier note appears in the first five results across a small set of real recall questions. Only add embeddings if they win enough of the misses to justify indexing private content.
 
 **What the sample establishes.** On macOS, 46 synthetic PencilKit strokes were saved, reopened and rendered. The sample carries one three-paragraph text cell and one code cell with output directly below it in both reading copies. The reading copy embeds the PNG and works by itself. Try changing the gap in an extracted copy of `spacing.ipynb` from 6 to 8 cm. Fresh Python kernels returned 39 and 37 cm respectively. The saved choice in the note stays at 39 cm. These checks exercise the example only. Physical Pencil feel, crash recovery, sync and interoperability with other apps still require trials.
+
+**Ink geometry check, 15 December.** In memory on macOS, extending the sample downwards preserved its writing scale. Adding two offset copies of its strokes extended the drawing beyond the original edges. All 138 stroke bounds fit at Page widths of 320, 590 and 1,024 points using uniform scaling. The original 46 strokes kept their Canvas positions when the bounds grew left and up. This checks the coordinate calculations. Pencil tracking and scrolling still need the iPad trial.
 
 **What would change the recommendation?** If updating one caption in a large note is slow, keep the one-file contract and transfer changed members only. If a shared library must remain unreadable to its Dispatcher, move search to devices and revisit recovery before designing sync. Neither question needs to delay a local capture experiment.
