@@ -4,7 +4,6 @@ import { HugeiconsIcon } from '@hugeicons/react';
 import {
   AiAudioIcon,
   AiFile01Icon,
-  AiImageIcon,
   Link01Icon,
 } from '@hugeicons/core-free-icons';
 import {
@@ -16,7 +15,8 @@ import {
 } from '@/components/ui/attachment';
 import { LinkConfirmation } from '@/components/external-link';
 import { MessageResponse } from '@/components/ai-elements/message';
-import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
+import { ImageGallery, type Picture } from './image-gallery';
+import { EmbeddedFile } from '@/review/file-contents';
 import { FileAttachment } from './file-attachment';
 import { ATTACHMENT_URI } from './prompt-text-files';
 
@@ -88,7 +88,7 @@ function EmbeddedResourceView({ block }: { block: Extract<ContentBlock, { type: 
   }
 
   return (
-    <Attachment size="sm">
+    <Attachment size="sm" className="w-full max-w-lg">
       <AttachmentMedia>
         <HugeiconsIcon icon={AiFile01Icon} strokeWidth={1.75} />
       </AttachmentMedia>
@@ -97,34 +97,14 @@ function EmbeddedResourceView({ block }: { block: Extract<ContentBlock, { type: 
         <AttachmentDescription>
           {resource.mimeType || 'Binary resource'} · {resource.blob.length} encoded bytes
         </AttachmentDescription>
+        <EmbeddedFile name={fileName(resource.uri)} data={resource.blob} />
       </AttachmentContent>
     </Attachment>
   );
 }
 
-/** An image in a prompt or message, as a thumbnail that opens it whole. */
-function ImageThumbnail({ block }: { block: Extract<ContentBlock, { type: 'image' }> }) {
-  const [open, setOpen] = useState(false);
-  const src = `data:${block.mimeType};base64,${block.data}`;
-  const name = block.uri ? fileName(block.uri) : 'Image';
-  return (
-    <>
-      <button
-        type="button"
-        aria-label={`Show ${name}`}
-        className="size-20 shrink-0 overflow-hidden rounded-md border bg-muted outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
-        onClick={() => setOpen(true)}
-      >
-        <img alt="" src={src} className="size-full object-cover" loading="lazy" decoding="async" />
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="w-[min(48rem,calc(100%-2rem))] max-w-none p-2 sm:max-w-none">
-          <DialogTitle className="sr-only">{name}</DialogTitle>
-          <img alt={name} src={src} className="max-h-[80vh] w-full rounded-md object-contain" />
-        </DialogContent>
-      </Dialog>
-    </>
-  );
+function picture(block: Extract<ContentBlock, { type: 'image' }>): Picture {
+  return { src: 'data:' + block.mimeType + ';base64,' + block.data, name: block.uri ? fileName(block.uri) : 'Image' };
 }
 
 /** A content block; `isStreaming` while it is the end of a message still arriving. */
@@ -137,7 +117,7 @@ export function ContentBlockView({ block, isStreaming = false }: { block: Conten
         </MessageResponse>
       );
     case 'image':
-      return <ImageThumbnail block={block} />;
+      return <ImageGallery pictures={[picture(block)]} />;
     case 'audio':
       return (
         <Attachment size="sm" className="w-full max-w-sm">
@@ -146,12 +126,7 @@ export function ContentBlockView({ block, isStreaming = false }: { block: Conten
           </AttachmentMedia>
           <AttachmentContent>
             <AttachmentTitle>Audio</AttachmentTitle>
-            <audio
-              aria-label="Audio content"
-              className="mt-1 h-7 w-full"
-              controls
-              src={`data:${block.mimeType};base64,${block.data}`}
-            />
+            <EmbeddedFile name={'Audio.' + (block.mimeType.split('/')[1]?.match(/^[a-z0-9]+/i)?.[0] ?? 'bin')} data={block.data} audio={block.mimeType} />
           </AttachmentContent>
         </Attachment>
       );
@@ -169,27 +144,27 @@ export function ContentBlocksView({ blocks, isStreaming = false, prompt = false 
   prompt?: boolean;
 }) {
   const renderBlocks = coalesceContentBlocks(blocks);
-  const images = renderBlocks.filter((block) => block.type === 'image');
+  const groups: (Exclude<ContentBlock, { type: 'image' }> | Picture[])[] = [];
+  const attachments: Picture[] = [];
+  for (const block of renderBlocks) {
+    const previous = groups.at(-1);
+    if (block.type !== 'image') groups.push(block);
+    else if (prompt) attachments.push(picture(block));
+    else if (Array.isArray(previous)) previous.push(picture(block));
+    else groups.push([picture(block)]);
+  }
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      {renderBlocks.map((block, index) => block.type === 'image'
-        ? null
+      {groups.map((block, index) => Array.isArray(block)
+        ? <ImageGallery key={index} pictures={block} />
         : prompt && block.type === 'text' ? (
           // A prompt can itself be an example of syntax, including broken Markdown.
           <div key={index} data-slot="message-response" dir="auto"
             className="text-sm/relaxed whitespace-pre-wrap [overflow-wrap:anywhere] [unicode-bidi:plaintext]">{block.text}</div>
         ) : (
-          <ContentBlockView
-            key={`${block.type}-${index}`}
-            block={block}
-            isStreaming={isStreaming && index === renderBlocks.length - 1}
-          />
+          <ContentBlockView key={index} block={block} isStreaming={isStreaming && index === groups.length - 1} />
         ))}
-      {images.length > 0 && (
-        <div className="flex flex-wrap gap-1.5" data-slot="image-thumbnails">
-          {images.map((block, index) => <ContentBlockView key={`image-${index}`} block={block} />)}
-        </div>
-      )}
+      {attachments.length > 0 && <ImageGallery small pictures={attachments} />}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { defaultComponents, type ExtraProps } from 'streamdown';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { useCopy } from './copy';
+import { OpenFile } from '@/review/file-target';
 import { labelsFor, reference, type FileReference } from './file-reference';
 import { scrollToFragment } from './fragments';
 
@@ -48,6 +49,7 @@ type LinkProps = ComponentProps<'a'> & ExtraProps & { 'data-file-destination'?: 
 
 export function ReplyLink({ node, href, 'data-file-destination': destination, ...props }: LinkProps) {
   const labels = useContext(FileLabels);
+  const open = useContext(OpenFile);
   if (!destination && href?.startsWith('#')) {
     return <a href={href} data-fragment={href.slice(1)} onClick={scrollToFragment} {...props} />;
   }
@@ -59,10 +61,16 @@ export function ReplyLink({ node, href, 'data-file-destination': destination, ..
   const label = props.children;
   const path = (labels.get(file.path) ?? file.name.normalize()) + file.location;
   const content = label === file.name || label === file.path || label === file.destination ? path : label;
+  const trigger = {
+    title: file.destination, 'data-file-path': file.path, 'data-destination': file.destination, dir: 'ltr',
+    className: 'inline max-w-full cursor-pointer rounded bg-primary/10 px-1 text-start font-mono text-primary wrap-anywhere hover:bg-primary/20 focus-visible:ring-2',
+  };
+  if (open && !/^[a-z]:[\\/]/i.test(file.path)) {
+    return <button type="button" aria-haspopup="dialog" {...trigger} onClick={(event) => open(file, event.currentTarget)}>{content}</button>;
+  }
   return (
     <Dialog>
-      <DialogTrigger title={file.destination} data-file-path={file.path} data-destination={file.destination} dir="ltr"
-        className="inline max-w-full cursor-pointer rounded bg-primary/10 px-1 text-start font-mono text-primary wrap-anywhere hover:bg-primary/20 focus-visible:ring-2">
+      <DialogTrigger {...trigger}>
         {content}
       </DialogTrigger>
       <DialogContent className="grid-cols-1 motion-reduce:animate-none sm:max-w-md">

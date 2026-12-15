@@ -293,6 +293,7 @@ export function ChatPane({
   focused = true,
   discardDraftOnUnmount,
   draftKey,
+  composerRef,
   loading = false,
   attached = true,
 }: {
@@ -320,6 +321,7 @@ export function ChatPane({
   focused?: boolean;
   discardDraftOnUnmount?: boolean;
   draftKey?: string;
+  composerRef?: React.RefObject<ComposerHandle | null>;
   /**
    * Its history is still replaying as it opens: a spinner shows until it's in, and then the
    * transcript, at its end, without having been laid out a frame at a time.
@@ -331,7 +333,8 @@ export function ChatPane({
     () => loading ? [] : deriveTimelineRows(model.entries, running, { turnEnds: model.turnEnds, subagents: model.subagents }),
     [loading, model.entries, model.turnEnds, model.subagents, running],
   );
-  const composer = useRef<ComposerHandle>(null);
+  const localComposer = useRef<ComposerHandle>(null);
+  const composer = composerRef ?? localComposer;
   const insertText = useCallback((text: string) => composer.current?.insertText(text), []);
   const find = useThreadFind(rows, focused, findRequest, loading);
   const requests = useRequestTargets(loading ? undefined : model);

@@ -123,7 +123,7 @@ export function useComposerAttachments(key: string, draft: ComposerDraft, images
   }, [items, pending, enabled, reads, setSelection]);
 
   const report = (message: string) => setSelection((current) => ({ ...current, error: message }));
-  const add = (files: FileList | null) => {
+  const add = (files: FileList | readonly File[] | null) => {
     if (!files?.length) return;
     if (files.length > MAX_PROMPT_ATTACHMENTS) return report(tooMany);
     const added = [...files].map((file) => ({

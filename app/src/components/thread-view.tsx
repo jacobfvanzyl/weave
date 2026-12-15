@@ -14,6 +14,9 @@ import { useUpdateNotice } from '@/app/use-update-notice';
 import { InboxContext, InboxThread } from '@/app/inbox-context';
 import { allSubagents, findSubagent, threadLabel, waitsForAnswer } from '@/chat/acp-transcript';
 import { ChatPane } from '@/chat/chat-pane';
+import { FileViewer } from '@/review/file-viewer';
+import { PhotoDraft } from '@/chat/image-gallery';
+import type { ComposerHandle } from '@/chat/composer';
 import { ActivityIndicator } from '@/components/activity-indicator';
 import { DeleteThreadDialog } from '@/components/delete-thread-dialog';
 import { PathLabel } from '@/components/path-label';
@@ -299,6 +302,8 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   const phone = usePhoneLayout();
   // A subagent whose own transcript shows instead of the thread's.
   const [watching, setWatching] = useState<string>();
+  const composer = useRef<ComposerHandle>(null);
+  const draftPhoto = useCallback((file: File) => composer.current?.attach(file), []);
   useLayoutEffect(() => setWatching(undefined), [thread.key]);
   const subagent = watching ? findSubagent(thread.transcript, watching) : undefined;
   const openSubagent = useCallback((threadId: string) => setWatching(threadId), []);
@@ -381,6 +386,9 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
   ];
   return (
     <InboxThread.Provider value={thread.attached && host?.status === 'connected' ? thread.key : undefined}>
+    <PhotoDraft.Provider value={!subagent && thread.canAttachImages ? draftPhoto : undefined}>
+    <FileViewer key={thread.key} host={host?.name ?? 'Host'} online={thread.attached && host?.status === 'connected'}
+      preview={!subagent && host?.canPreview ? actions.previewFile : undefined}>
     <section aria-label={summary?.title || 'New thread'} data-slot='thread-view' className='relative flex min-h-0 min-w-0 flex-1' {...swipe}>
       <div className='flex min-h-0 min-w-0 flex-1 flex-col'>
         {chrome === 'full'
@@ -512,6 +520,7 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
               <ChatPane
                 key={thread.key}
                 draftKey={thread.key}
+                composerRef={composer}
                 focusRequest={focusRequest}
                 title={summary?.title}
                 focused={focused}
@@ -536,6 +545,8 @@ export function ThreadView({ controller, thread, focused = true, focusRequest, l
         </div>
       </div>
     </section>
+    </FileViewer>
+    </PhotoDraft.Provider>
     </InboxThread.Provider>
   );
 }

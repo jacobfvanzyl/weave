@@ -7,6 +7,7 @@ import {
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Spinner } from '@/components/ui/spinner';
 import type { TextResourceContents } from '@/host/protocol';
+import { DocumentView } from '@/review/document-view';
 import { documentName } from './prompt-text-files';
 
 function describeFile(name: string, text: string) {
@@ -47,12 +48,9 @@ export function FileAttachment({ resource, pendingName, remove }: {
       {resource && (
         <Dialog>
           <DialogTrigger render={<AttachmentTrigger type="button" aria-label={`Preview ${name}`} />} />
-          <DialogContent className="w-[min(48rem,calc(100%-2rem))] gap-3 sm:max-w-none">
+          <DialogContent className="flex h-[min(42rem,calc(var(--app-height,100dvh)-2rem))] w-[min(52rem,calc(100%-1rem))] flex-col gap-2 overflow-hidden p-3 sm:max-w-none">
             <DialogTitle className="truncate pr-6" title={name}>{name}</DialogTitle>
-            <pre tabIndex={0} role="region" aria-label="File contents"
-              className="max-h-[min(65vh,calc(var(--app-height)-7rem))] min-w-0 overflow-auto overscroll-contain rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre-wrap wrap-anywhere select-text focus-visible:ring-2 focus-visible:ring-ring/40">
-              {resource.text}
-            </pre>
+            <DocumentView literal name={name} text={resource.text} />
           </DialogContent>
         </Dialog>
       )}

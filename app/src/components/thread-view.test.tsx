@@ -56,6 +56,44 @@ const transcript = (...events: AcpTranscriptEvent[]) => events.reduce(reduceAcpE
 describe('ThreadView', () => {
   beforeEach(() => localStorage.clear());
 
+  it('opens the requested lines on this Host, finds text, and discards the view on disconnect', async () => {
+    const user = userEvent.setup();
+    const handlers = actions();
+    const text = 'one\r\ntwo\r\nthree\r\nFOUR\r\nfour\r\n';
+    const meta = { path: '/work/project/src/a.ts', size: text.length, revision: 'v1', outside: false };
+    const inspect = vi.fn().mockResolvedValueOnce({ ...meta, ticket: 'first' })
+      .mockResolvedValueOnce({ ...meta, data: btoa(text) });
+    handlers.previewFile = inspect;
+    const thread: OpenThread = {
+      key: 'h/main', attached: true, canSteer: true, queued: [],
+      transcript: transcript({ type: 'session/update', threadId: 'main', update: {
+        sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '[a.ts](src/a.ts#L2-L3)' },
+      } }),
+    };
+    const view = (status: HostSummary['status']) =>
+      <ThreadView controller={controller(thread, handlers, { canPreview: true, status })} thread={thread} />;
+    const { rerender } = render(view('connected'));
+    const link = await screen.findByRole('button', { name: 'a.ts:2–3' });
+    expect(inspect).not.toHaveBeenCalled();
+    link.focus();
+    await user.keyboard('{Enter}');
+    const file = within(await screen.findByRole('dialog', { name: 'a.ts' }));
+    const lines = await file.findByRole('region', { name: 'File contents' });
+    expect(inspect.mock.calls).toEqual([['src/a.ts'], ['src/a.ts', { ticket: 'first' }]]);
+    expect([...lines.querySelectorAll<HTMLElement>('[data-selected]')].map((line) => line.dataset.line)).toEqual(['2', '3']);
+    await user.type(file.getByRole('searchbox', { name: 'Find in file' }), 'four');
+    expect(file.getByText('1 of 2')).toBeVisible();
+    await user.keyboard('{Enter}');
+    expect(file.getByText('2 of 2')).toBeVisible();
+    expect(lines.querySelector('mark')?.textContent).toBe('four');
+    rerender(view('reconnecting'));
+    expect(file.queryByRole('region', { name: 'File contents' })).toBeNull();
+    expect(file.getByText(/mac is offline/i)).toBeVisible();
+    expect(file.getByRole('button', { name: 'Copy destination' })).toBeEnabled();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(link).toHaveFocus());
+  });
+
   it('completes paths on this thread’s connected Host only when it offers files/list', async () => {
     const user = userEvent.setup();
     const handlers = actions();

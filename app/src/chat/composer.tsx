@@ -332,7 +332,7 @@ function UnsentMessages({ messages, occupied, preparing, restore, discard }: {
   );
 }
 
-export type ComposerHandle = { insertText(text: string): void; cite(citation: Citation): void };
+export type ComposerHandle = { insertText(text: string): void; cite(citation: Citation): void; attach(file: File): void };
 
 export function Composer({
   title,
@@ -442,6 +442,10 @@ export function Composer({
     if (caret === text.length) field.scrollTop = field.scrollHeight;
   }, [draft]);
   useImperativeHandle(ref, () => ({
+    attach(file) {
+      attachments.add([file]);
+      textareaRef.current?.focus({ preventScroll: true });
+    },
     cite(citation) {
       update({ citations: [...(draftRef.current.citations ?? []), citation] });
       setEditing(citation.id);
