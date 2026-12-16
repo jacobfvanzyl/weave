@@ -155,3 +155,51 @@ pub fn refresh(
     ensure!(rows.is_empty() || default, "missing default Working Tree");
     Ok(json!({"state":history.state(),"rows":rows}))
 }
+
+/// Restore exactly the selected revision and its original, out-of-band
+/// Git base. Never take data from the caller's currently attached directory.
+pub fn export_checkout(
+    store: &dyn PublicationStore,
+    slot: &Slot,
+    revision: pandofs::format::RevisionId,
+    since: Option<BlobId>,
+    destination: &Path,
+) -> Result<()> {
+    let history = History::load(store, since)?;
+    let version = history.revision(revision)?;
+    ensure!(
+        !version.conflicted() && version.change.tree == slot.tree,
+        "not a clean revision of this Working Tree"
+    );
+    let key = slot.key();
+    let meta = history.revision(
+        *history
+            .heads()
+            .get(&key)
+            .context("missing Project record")?,
+    )?;
+    ensure!(
+        meta.change.root == slot.metadata && meta.operation == format!("import-{}", slot.tree),
+        "wrong Git base"
+    );
+    let companion = pandofs::inspect(store, slot.metadata)?;
+    ensure!(
+        companion.items.len() == 3
+            && companion
+                .items
+                .iter()
+                .all(|item| matches!(item.node, Node::File { .. })
+                    && matches!(item.path.as_str(), "record.json" | "git.json" | "base.pack")),
+        "no approved Git base"
+    );
+    let snapshot = pandofs::inspect(store, version.change.root)?;
+    ensure!(
+        !snapshot.items.iter().any(|item| item
+            .path
+            .split('/')
+            .any(|part| part.eq_ignore_ascii_case(".git"))),
+        "unexpected Git metadata"
+    );
+    pandofs::restore(store, slot.metadata, &destination.join("archive"))?;
+    pandofs::restore(store, version.change.root, &destination.join("checkout"))
+}

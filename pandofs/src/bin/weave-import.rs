@@ -9,6 +9,7 @@ use anyhow::Result;
 use anyhow::ensure;
 use pandofs::format::BlobId;
 use pandofs::format::DirectoryId;
+use pandofs::format::RevisionId;
 use pandofs::revisions;
 use serde::Deserialize;
 use serde_json::json;
@@ -39,6 +40,12 @@ enum Request {
         proposal: BlobId,
         since: Option<BlobId>,
     },
+    ExportCheckout {
+        slot: Slot,
+        revision: RevisionId,
+        destination: PathBuf,
+        since: Option<BlobId>,
+    },
     Refresh {
         project: String,
         since: Option<BlobId>,
@@ -56,6 +63,15 @@ fn main() -> Result<()> {
     let store = connect(&spec)?;
     let request = serde_json::from_reader(io::stdin().lock())?;
     let result = match request {
+        Request::ExportCheckout {
+            slot,
+            revision,
+            destination,
+            since,
+        } => {
+            catalog::export_checkout(&*store, &slot, revision, since, &destination)?;
+            json!({"restored":revision})
+        }
         Request::Preview { source, exclude } => json!(pandofs::preview(&source, &exclude)?),
         Request::Prepare {
             source,

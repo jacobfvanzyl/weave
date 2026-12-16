@@ -15,6 +15,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { RevisionId } from "@pandofs/contracts/sdk";
+import { git } from "./git.ts";
 import { PandoReplica, PermanentAttachments, TreeCatalog, WorkingTree } from "./index.ts";
 
 const [moto, temp, linux] = process.argv.slice(2);
@@ -97,10 +98,24 @@ test("shared authority survives interrupted transfer, lost publication, disconne
   mkdirSync(directory);
   writeFileSync(directory + "/source", "initial");
   writeFileSync(directory + "/untouched", Buffer.alloc(1024 * 1024, 12));
+  await git(directory, "init", "--quiet", "--template=", "-b", "main");
+  await git(directory, "add", ".");
+  await git(
+    directory,
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=fixture@example.invalid",
+    "commit",
+    "-qm",
+    "fixture",
+  );
+  const original = (await git(directory, "rev-parse", "HEAD")).trim();
+  writeFileSync(directory + "/source", "uncommitted");
   const { approval, tree } = await catalog.preview({
     project,
     role: "default",
-    source: { kind: "folder", directory },
+    source: { kind: "git", repository: directory, ref: "refs/heads/main" },
   });
   const approve = () => catalog.approve(project, tree, approval);
   control("interrupt");
@@ -112,6 +127,7 @@ test("shared authority survives interrupted transfer, lost publication, disconne
   rmSync(directory, { recursive: true });
   control("lose");
   const entry = await catalog.publish(project, tree);
+  assert.equal(entry.provenance.kind === "git" && entry.provenance.commit, original);
   assert.equal(existsSync(root + "/lose"), false);
   assert.deepEqual(await catalog.publish(project, tree), entry);
   const access = await service.issue(project, tree, {

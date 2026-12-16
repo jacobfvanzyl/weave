@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { Operation, Receipt } from "../durable/native/types.ts";
 import { nativeFiles, TreeCatalog } from "./index.ts";
+import { git } from "./git.ts";
 import { fixture, mode, project } from "./catalog-fixture.ts";
 
 test("a Project shares its default and explicitly selects independent alternatives", async (t) => {
@@ -552,4 +553,106 @@ test("catalog recovery verifies the observed history and refuses rollback", asyn
   writeFileSync(pointer, saved);
   await assert.rejects(f.catalog.refresh(project), /incomplete/);
   assert.deepEqual(f.catalog.select(project), entry);
+});
+
+test("fresh checkout recovery restores a shallow Git base and later dirty state without local history or secrets", async (t) => {
+  const f = fixture(t);
+  const parent = f.init();
+  f.write("run", "#!/bin/sh\n");
+  chmodSync(f.directory + "/run", 0o755);
+  f.git("add", "run");
+  f.git("commit", "-qm", "selected base");
+  const base = f.git("rev-parse", "HEAD");
+  f.git("remote", "add", "origin", "https://user:fixture-token@example.invalid/repo.git");
+  f.write("source", "staged");
+  f.git("add", "source");
+  const staged = f.git("rev-parse", ":source");
+  f.write("source", "dirty");
+  f.write("kept", "untracked");
+  f.write("omit", "unselected");
+  rmSync(f.directory + "/to-delete");
+  const v = await f.catalog.preview({
+    ...f.folder,
+    source: { kind: "checkout", directory: f.directory, include: ["kept"] },
+  });
+  assert.equal(v.git?.kind, "shallow");
+  assert.equal(v.git?.kind === "shallow" && v.git.target, base);
+  assert.ok(v.git?.kind === "shallow" && v.git.files.some((item) => item.path === "to-delete"));
+  await f.catalog.approve(project, v.tree, v.approval);
+  const entry = await f.catalog.publish(project, v.tree);
+  assert.equal(f.git("rev-parse", ":source"), staged);
+  rmSync(f.directory, { recursive: true });
+  const { files } = await f.access(v.tree);
+  assert.equal(await files.head(), 1);
+  const later = await files.edit(1, "source", Buffer.from("updated by Pi"), "after-import");
+  const fresh = new DatabaseSync(f.root + "/fresh.db");
+  t.after(() => fresh.close());
+  const catalog = new TreeCatalog(fresh, {
+    mode,
+    repository: f.repository,
+    binary: resolve("target/debug/weave-import"),
+  });
+  assert.deepEqual(await catalog.refresh(project), [entry]);
+  const checkout = await catalog.restoreCheckout(project, v.tree, files.id(later), f.root);
+  assert.equal((await git(checkout, "rev-parse", "HEAD")).trim(), base);
+  assert.equal((await git(checkout, "branch", "--show-current")).trim(), "main");
+  assert.equal((await git(checkout, "rev-list", "--count", "HEAD")).trim(), "1");
+  for (const oid of [parent, staged]) await assert.rejects(git(checkout, "cat-file", "-e", oid));
+  assert.equal((await git(checkout, "remote")).trim(), "");
+  assert.doesNotMatch(readFileSync(checkout + "/.git/config", "utf8"), /fixture-token/);
+  assert.equal((await git(checkout, "show", ":source")).trim(), "initial");
+  assert.equal(readFileSync(checkout + "/source", "utf8"), "updated by Pi");
+  assert.equal(readFileSync(checkout + "/kept", "utf8"), "untracked");
+  assert.ok(statSync(checkout + "/run").mode & 0o111);
+  assert.equal(await git(checkout, "status", "--porcelain"), " M source\n D to-delete\n?? kept\n");
+  const original = await catalog.restoreCheckout(project, v.tree, entry.initialRevision, f.root);
+  assert.equal(readFileSync(original + "/source", "utf8"), "dirty");
+  assert.equal(readFileSync(checkout + "/source", "utf8"), "updated by Pi");
+});
+
+test("an annotated tag is retained exactly and changing only the tag invalidates review", async (t) => {
+  const f = fixture(t);
+  const commit = f.init();
+  f.git("tag", "-a", "release", "-m", "original");
+  const request = {
+    ...f.folder,
+    source: { kind: "git", repository: f.directory, ref: "refs/tags/release" },
+  } as const;
+  const old = await f.catalog.preview(request);
+  f.git("tag", "-fam", "replacement", "release");
+  await assert.rejects(f.catalog.approve(project, old.tree, old.approval), /changed/);
+  const target = f.git("rev-parse", "refs/tags/release");
+  const plan = await f.catalog.preview(request);
+  assert.equal(plan.git?.kind === "shallow" && plan.git.target, target);
+  await f.catalog.approve(project, plan.tree, plan.approval);
+  const entry = await f.catalog.publish(project, plan.tree);
+  rmSync(f.directory, { recursive: true });
+  const dir = await f.catalog.restoreCheckout(project, plan.tree, entry.initialRevision, f.root);
+  assert.equal((await git(dir, "rev-parse", "HEAD")).trim(), commit);
+  assert.equal((await git(dir, "rev-parse", "refs/tags/release")).trim(), target);
+  assert.equal((await git(dir, "branch", "--show-current")).trim(), "");
+  assert.equal(await git(dir, "status", "--porcelain"), "");
+});
+
+test("excluded base objects never return through Git, even if already deleted locally", async (t) => {
+  const f = fixture(t);
+  f.init();
+  f.write(".env", "fixture-private");
+  f.write("hidden", "excluded");
+  f.git("add", ".env", "hidden");
+  f.git("commit", "-qm", "protected");
+  rmSync(f.directory + "/.env");
+  const plan = await f.catalog.preview({
+    ...f.folder,
+    source: { kind: "checkout", directory: f.directory },
+    exclude: ["hidden"],
+  });
+  assert.deepEqual(plan.git, { kind: "omitted", excluded: [".env", "hidden"] });
+  await f.catalog.approve(project, plan.tree, plan.approval);
+  const entry = await f.catalog.publish(project, plan.tree);
+  await assert.rejects(f.catalog.restoreCheckout(project, plan.tree, entry.initialRevision, f.root));
+  const { files } = await f.access(plan.tree);
+  assert.equal((await files.read(await files.head(), "source")).toString(), "initial");
+  for (const path of ["hidden", ".env", ".git", "base.pack"])
+    await assert.rejects(files.read(1, path), { code: "missing" });
 });

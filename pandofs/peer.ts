@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
+import { git } from "./git.ts";
 import { PermanentAttachments, TreeCatalog } from "./index.ts";
 
 const [moto, project] = process.argv.slice(2);
@@ -23,7 +24,14 @@ const catalog = new TreeCatalog(db, {
   binary: resolve("weave-import"),
 });
 await catalog.refresh(project);
-const { tree } = catalog.select(project);
+const { tree, initialRevision, provenance } = catalog.select(project);
+const recovered = await catalog.restoreCheckout(project, tree, initialRevision, resolve("owner"));
+assert.equal(
+  (await git(recovered, "rev-parse", "HEAD")).trim(),
+  provenance.kind === "git" && provenance.commit,
+);
+assert.equal(await git(recovered, "status", "--porcelain"), "");
+assert.equal(readFileSync(recovered + "/source", "utf8"), "initial");
 db.close();
 let owner = new PermanentAttachments(options);
 try {

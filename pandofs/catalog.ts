@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RevisionId } from "@pandofs/contracts/sdk";
+import { archiveGit, restoreGit } from "./git-archive.ts";
 import { serveFiles } from "./authority.ts";
 import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
@@ -254,9 +255,10 @@ export class TreeCatalog {
         const paths = { source: directory, exclude: selection.excluded.map((e) => e.path) };
         const { snapshot, approval: native } = await this.#call<Snapshot>({ action: "preview", ...paths });
         const { project, role } = input;
-        const review = { project, role, tree, ...selection, snapshot };
         const companion = await mkdtemp(join(realpathSync(tmpdir()), "weave-registration-"));
         try {
+          const git = await archiveGit(directory, companion, selection.provenance, paths.exclude);
+          const review = { project, role, tree, ...selection, snapshot, git };
           const record = { version: 1, project, role, tree, provenance: selection.provenance };
           await writeFile(join(companion, "record.json"), JSON.stringify(record), {
             flag: "wx",
@@ -293,6 +295,41 @@ export class TreeCatalog {
         }
       },
     );
+  }
+
+  // Owner-only export to a new directory outside every attachment. The
+  // recovered index describes the Git base, even for a later dirty revision.
+  async restoreCheckout(project: string, tree: string, revision: RevisionId, privateDirectory: string) {
+    const r = this.#row(project, tree);
+    const { provenance } = entry(r);
+    if (provenance.kind === "folder") throw Error("No Git base for a folder");
+    const stat = lstatSync(privateDirectory);
+    if (
+      !isAbsolute(privateDirectory) ||
+      realpathSync(privateDirectory) !== privateDirectory ||
+      !stat.isDirectory() ||
+      stat.mode & 0o077
+    )
+      throw Error("Use a private recovery directory");
+    const root = await mkdtemp(join(privateDirectory, "weave-recovery-"));
+    const checkout = join(root, "checkout");
+    const archive = join(root, "archive");
+    try {
+      const result = await this.#call<{ restored: RevisionId }>({
+        action: "exportCheckout",
+        slot: slot(r),
+        revision,
+        destination: root,
+        since: this.#trusted(),
+      });
+      if (result.restored !== revision) throw Error("Unexpected restored revision");
+      await restoreGit(checkout, archive, provenance);
+      await rm(archive, { recursive: true, force: true });
+      return checkout;
+    } catch (error) {
+      await rm(root, { recursive: true, force: true });
+      throw error;
+    }
   }
 
   async preview(request: ImportRequest) {

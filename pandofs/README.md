@@ -46,7 +46,9 @@ cursor and publication receipt answer different questions.
 After `pandofs/build --test`, run the optional S3 test with
 `uv run --script pandofs/shared.py`. Add
 `--homelab-replica /absolute/path/to/linux/weave-replica` to include the
-homelab. Build that helper from this Cargo lockfile for Linux x86_64.
+homelab. Build the helper and its sibling `weave-import` from this
+Cargo lockfile for Linux x86_64 and keep them together. The Linux fixture
+needs Python 3, Node 24 and Git.
 The fixture uses an in-memory Moto server, a temporary loopback SSH
 forward and a private directory on Linux. It tests a failed transfer, a
 lost conditional write reply, offline edits, restart, conflicting bases,
@@ -113,8 +115,7 @@ const { tree } = catalog.select(project);
   selected ref into a fresh temporary directory. A changed commit invalidates
   approval even with identical content. Git metadata stays out of the tree.
   The catalog keeps the commit, ref and a sanitized network origin when
-  available. Retaining original Git objects and enabling Git operations
-  across machines are follow-up work.
+  available. The selected Git base is separate from file synchronization.
 
 Approval checks the preview again, reserves the default slot if needed and
 asks PandoFS to pin the verified snapshot. After interruption, reopen the
@@ -125,6 +126,47 @@ and unchanged source. If that is impossible, preserve the source and review
 a new import. `discard(project, tree)` can abandon a preview or incomplete
 upload before the proposal is recorded. It never deletes source files or
 PandoFS data. See [recovery tests](catalog.test.ts).
+
+### Git recovery and ownership
+
+Inspect `review.git` as well as the working files. A shallow archive includes
+the selected commit, its message and authorship, any selected annotated tag,
+all of the commit's trees and the listed base blobs. Those blobs can differ
+from the working bytes, including files deleted locally. The approval covers
+both snapshots. A changed tag alone requires a new review. Object selection
+does not walk parents or copy unrelated refs, staged-only blobs, reflogs,
+hooks or repository configuration. The archive lives in the private import
+record and never appears in a replica or a Pi grant.
+
+If a base path is protected or excluded, the review reports `kind: "omitted"`
+with every affected path. Only the selected working files and provenance
+can be imported in that case. A complete Git object graph would otherwise
+restore the omitted content. Inspect the whole selection for sensitive
+material before approval. Filename rules cannot guarantee secret detection.
+
+The owner can call
+`catalog.restoreCheckout(project, tree, revisionHash, privateDirectory)`.
+Choose a physical mode-0700 parent outside all synchronized directories.
+Recovery creates a new independent checkout, verifies the selected Git
+objects with `git fsck`, and builds the index from the original commit.
+The requested PandoFS revision supplies the working bytes. Dirty edits,
+deletions and selected untracked files remain visible in `git status`.
+A branch ref restores its name. A tag or commit restores detached HEAD.
+`refs/weave/import` always retains the original target. Recovery configures
+no remote or credentials. The parent history is unavailable offline.
+
+Ordinary saves publish PandoFS revisions without making Git commits.
+Recovered checkouts are independent exports. Their stages, commits,
+branch switches, rebases and pushes have no automatic effect on Weave.
+Multi-Computer Git mutations remain disabled. Enabling them requires a
+designated Git writer with an exclusive, fenced lease on the chosen ref.
+It must bind staging to reviewed paths and an exact revision, check the
+index and expected ref before committing, and publish resulting files
+against that same base. Switching branches or rebasing must first preserve
+dirty work and stop other writers. Push requires its own authorization
+for the remote, destination ref and expected remote object. An uncertain
+push must be reconciled with the remote before retry. No live Git directory
+belongs in an attached tree.
 
 ## Native Pi file tools
 

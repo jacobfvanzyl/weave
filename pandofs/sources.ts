@@ -1,9 +1,8 @@
 // Weave chooses the selection. PandoFS validates it and reads the bytes.
-import { execFile } from "node:child_process";
+import { decode, git } from "./git.ts";
 import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, sep } from "node:path";
-import { promisify } from "node:util";
 
 export type Source =
   | { kind: "folder"; directory: string }
@@ -11,48 +10,6 @@ export type Source =
   | { kind: "git"; repository: string; ref: string };
 export type Provenance =
   { kind: "folder" } | { kind: "checkout" | "git"; commit: string; ref: string; origin?: string };
-
-const run = promisify(execFile);
-const decode = (bytes: Buffer) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-async function git(cwd: string, ...args: string[]) {
-  try {
-    const { stdout } = await run(
-      "git",
-      [
-        "--no-optional-locks",
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "credential.helper=",
-        "-c",
-        "http.followRedirects=false",
-        ...args,
-      ],
-      {
-        cwd,
-        encoding: "buffer",
-        maxBuffer: 32 << 20,
-        timeout: 60_000,
-        env: {
-          PATH: process.env.PATH,
-          GIT_CONFIG_NOSYSTEM: "1",
-          GIT_CONFIG_GLOBAL: "/dev/null",
-          GIT_TERMINAL_PROMPT: "0",
-          GIT_NO_LAZY_FETCH: "1",
-          GIT_ALLOW_PROTOCOL: "https:file",
-          GIT_NO_REPLACE_OBJECTS: "1",
-          GIT_ATTR_NOSYSTEM: "1",
-        },
-      },
-    );
-    return decode(stdout);
-  } catch {
-    // The underlying error includes argv, config or server output.
-    throw Error("Git import failed. Check the repository, ref and file names.");
-  }
-}
 
 // Keep only a conventional host and repository path. Drop credentials,
 // query parameters, fragments and arbitrary local paths from provenance.
@@ -100,7 +57,7 @@ async function gitInfo(directory: string, source: Exclude<Source, { kind: "folde
   return { provenance, tracked, base };
 }
 
-const sensitive =
+export const sensitive =
   /^(?:\.git|\.ssh|\.aws|\.gnupg|\.env(?:\..*)?|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519)|.*\.(?:pem|key|p12|pfx))$/i;
 const generated =
   /^(?:node_modules|\.cache|\.venv|\.DS_Store|DerivedData|\.turbo|\.next|target|dist|build)$/i;
