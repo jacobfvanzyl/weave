@@ -139,3 +139,39 @@ pending PandoFS. No installed service, CLI or app selects this path by default.
 ```sh
 WEAVE_TEST_COMPUTE_HOST="$PWD/target/debug/weave-compute-host" node --test durable/test/host.test.ts
 ```
+
+## Disposable Docker Computers (WVE-327)
+
+The [Docker provider](../../durable/compute/docker/index.ts) takes the same
+placement, database and replica as a permanent Host. Select a managed
+Linux Computer and pass a trusted Docker context and local image ID
+(`sha256:…`). Only the Node provider needs Docker access. It uses
+`docker exec -i` for the same private connector. The image must contain
+the Host and holder for its architecture, bash and a writable workspace.
+Use a compatible glibc base with no secrets or declared volumes.
+
+Preparation creates one container per logical Computer. Defaults are one
+CPU and 512 MiB. Set whole CPU and MiB limits on the Compute Profile.
+Each container has a 256 PID limit, a non-root user, no added mounts,
+no network and all capabilities dropped. The service and shell share a
+Unix account inside the container. Trust the image and workload accordingly.
+There is no wall-clock or storage quota. Commands can use only tools and
+files already available inside the container.
+
+An unreconciled process or unpublished exit keeps its lease. The provider
+checks a random ownership label, name, immutable container ID and image ID
+before removal on final release. It keeps a deletion receipt across lost
+replies. Closing the provider only disconnects. Revision checks still use
+a synthetic replica, so keep this path limited to disposable fixtures.
+
+Build with a context containing just the two Linux binaries and the
+[Dockerfile](../../durable/compute/docker/Dockerfile). The optional
+broken-image test needs a separate local image without the Host executable.
+
+```sh
+docker --context bazzite build --network none -t weave-compute:fixture "$context_dir"
+WEAVE_TEST_DOCKER_CONTEXT=bazzite \
+  WEAVE_TEST_DOCKER_IMAGE=$(docker --context bazzite image inspect weave-compute:fixture --format '{{.Id}}') \
+  WEAVE_TEST_DOCKER_BROKEN_IMAGE=$(docker --context bazzite image inspect "$base" --format '{{.Id}}') \
+  node --test durable/test/docker.test.ts
+```
