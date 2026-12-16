@@ -7,6 +7,7 @@ import type { WriterReplica } from "../durable/compute/leased.ts";
 import type { ReservationProof } from "../durable/compute/receipts.ts";
 import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts";
 import { invoke } from "./helper.ts";
+export { PermanentAttachments, type PermanentAttachment, type ConflictReview } from "./attachments.ts";
 export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
 export { TreeClient, TreeError };
 export { nativeFiles, type FileGrant } from "./files.ts";

@@ -2,9 +2,15 @@ import { spawn } from "node:child_process";
 
 // Both helpers take structured requests over private pipes. Keep native
 // diagnostics (which may contain local paths) out of application errors.
-export function invoke<T>(binary: string, args: string[], request: object, message: string): Promise<T> {
+export function invoke<T>(
+  binary: string,
+  args: string[],
+  request: object,
+  message: string,
+  signal?: AbortSignal,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, { stdio: ["pipe", "pipe", "ignore"] });
+    const child = spawn(binary, args, { stdio: ["pipe", "pipe", "ignore"], signal });
     const failed = () => reject(Error(message));
     const chunks: Buffer[] = [];
     child.stdout.on("data", (chunk) => chunks.push(chunk));

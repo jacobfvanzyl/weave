@@ -118,7 +118,78 @@ base and bytes. An uncertain outcome stops automatic retries. The
 [integration tests](catalog.test.ts) exercise these paths with a local Pi
 Thread and synthetic data.
 
-## Using the adapter
+## Permanent Computer directories
+
+[PermanentAttachments](attachments.ts) is the trusted local supervisor for
+ordinary editing. Give it a private directory (mode 0700), the canonical
+absolute repository path and the absolute path to `weave-replica`. Supply
+an owner-authorized tree from the catalog. Keep the repository, supervisor
+database and all replicas separate.
+
+```ts
+const attachments = new PermanentAttachments({
+  mode: "--unencrypted-dev", privateDirectory, repository, binary: replicaHelper
+});
+const copy = await attachments.attach(tree, newAbsoluteDirectory);
+// The supervisor continues to watch without a Session, Thread or Host.
+const current = await attachments.inspect(copy.id);
+// At supervisor shutdown, keep both the directory and its watch intent.
+await attachments.close();
+```
+
+The new directory must be absent under a physical parent. The hidden
+`.weave-<id>` sibling holds PandoFS state, cached objects, displaced files
+and unpublished changes. Keep both directories. Use one supervisor per
+Computer and reopen its database on startup. It resumes watched replicas
+by identity, including while offline. Closing the supervisor stops its
+workers. Changes made while stopped are scanned on restart.
+
+Only put synthetic files in the directory. Import exclusions apply to the
+initial selection. Subsequent saves, including ignored files, are eligible
+for publication. Keep credentials, Git metadata and machine caches outside.
+
+- `list()` returns saved identities, watch intent, worker state and the
+  last report, if any. `inspect(id)` rescans local state. `published` is the
+  last known upstream head, `base` the common revision, and `applied` the
+  verified revision on disk. Check `dirty`, `pending`, `failed` and
+  `conflict` before assuming the copy is current. IDs are PandoFS revision
+  hashes. Use `WorkingTree.position` to look up a Weave revision number.
+- `pause(id)` and `resume(id)` persist the desired watch state. `sync(id)`
+  runs one pass even when paused. The native watcher uses FSEvents or
+  inotify, polls for remote changes and rescans periodically. Offline
+  checkpoints remain local until the authority accepts them.
+- Before a coordinated local write, use
+  `await attachments.waitApplied(id, revision, timeoutMs, signal)`.
+  The last two arguments are optional. It checks an exact clean revision
+  under the replica lock. Seeing the file appear or observing a later
+  revision is insufficient. Another writer can change it after the check.
+  The wait allows concurrent sync, stops on cancellation or supervisor
+  close, and times out after 10 seconds by default (maximum 60 seconds).
+- PandoFS merges independent saves. On conflict, use
+  `review(id, status.published)` to inspect the ambiguous paths and three
+  snapshot identities. After explicit review, call
+  `resolve(id, review.revision, take)` with `"local"` or `"remote"` for
+  **all** ambiguities. Local is
+  the replica that submitted the conflict. Remote is the previously
+  published version. Both choices keep disjoint edits. A stale review
+  fails. Resync paused copies explicitly after resolution.
+- Stop editors before `detach(id)`. It pauses the watch, syncs final
+  edits and requires verified detachment. On failure retain both directories
+  for inspection or retry. No operation removes either directory. A lost
+  initial attachment reply leaves a `creating` record for inspection.
+  `discard(id)` only clears that record when neither path exists.
+
+PandoFS can atomically exchange files or whole directories. A save after
+an exchange and before final verification can stop synchronization with
+both copies retained. Reopen paths after updates. Writes to previously
+open, displaced descriptors remain in the private sibling. If recovery
+stalls, pause the worker and preserve both directories for manual comparison.
+Use a separate replica
+with a writer reservation for running commands. This development supervisor
+uses a local PandoFS repository and runs only while its owner is open.
+There is no installed background service or cross-machine transport here.
+
+## Command replicas
 
 See [the fixture](test.ts) for a complete example.
 

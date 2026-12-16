@@ -1,5 +1,7 @@
-//! Trusted, one-shot development adapter. Never run inside the workload.
+//! Trusted development adapter. Never run inside the workload.
 //! Weave persists the writer and checkpoint records before the next call.
+mod permanent;
+
 use std::env;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -151,9 +153,12 @@ fn run(
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     ensure!(
-        args.len() == 5 && args[0] == "--unencrypted-dev",
+        (5..=7).contains(&args.len()) && args[0] == "--unencrypted-dev",
         "development fixtures only"
     );
+    if args.len() > 5 {
+        return permanent::run(&args);
+    }
     let action = serde_json::from_reader(io::stdin().lock())?;
     let response = run(
         Path::new(&args[1]),
