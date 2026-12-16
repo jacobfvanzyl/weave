@@ -402,6 +402,18 @@ See [the fixture](test.ts) for a complete example.
    A lost launch or detach acknowledgement without proof requires manual
    reconciliation. Never infer success from a path or rerun a command.
 
+PandoFS keeps the live writer reservation in its replica journal, including
+over restart. Weave retains one release receipt in the private state
+directory. It binds the writer to the final pending operation and root
+before releasing the reservation. Verify pending publication against
+PandoFS and retain the returned revision for lost replies. Never adopt a
+different writer's queue or publish subsequent local changes under the
+earlier command. As with any writable handoff, stop all local writers
+before release and keep the directory quiescent through confirmation.
+An expired command or disconnected viewer never proves those writers
+stopped. These reservations have no automatic expiry. An old reservation
+cannot release or publish work after another writer takes its place.
+
 ## Boundaries
 
 Both attachment lifetimes currently use a permanent Mac or Linux Host.

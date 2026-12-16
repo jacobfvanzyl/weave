@@ -1,8 +1,10 @@
 //! Trusted development adapter. Never run inside the workload.
 //! Weave persists the writer and checkpoint records before the next call.
 mod permanent;
+mod release;
 
 use std::env;
+use std::fs::File;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -15,6 +17,7 @@ use pandofs::format::RevisionId;
 use pandofs::replica;
 use pandofs::replica::Pending;
 use pandofs::replica::Writer;
+use release::Release;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
@@ -57,6 +60,10 @@ fn run(
         let s = replica::attach(state, "work", tree, &*open()?, None, None)?;
         return Ok(json!({"replica":s.replica, "directory":s.directory}));
     }
+    // Serialize each journal transition with its Weave release receipt.
+    // PandoFS holds its own journal lock within these operations.
+    let guard = File::open(state)?;
+    guard.try_lock()?;
     let s = replica::status(state)?;
     ensure!(s.replica == identity && s.tree == tree, "wrong replica");
     ensure!(
@@ -96,16 +103,12 @@ fn run(
             final_capture,
         } => {
             ensure!(writer.replica == identity && !s.detached, "wrong writer");
-            // A lost release response is recoverable before any sync. The
-            // supervisor serializes all access, including ordinary watch.
-            let captured = if final_capture && s.writer.is_none() {
-                s
-            } else if final_capture {
-                writer.release(state)?
+            let pending = if final_capture {
+                Release::capture(state, writer, &s)?.pending
             } else {
-                writer.checkpoint(state)?
+                writer.checkpoint(state)?.pending.pop_back()
             };
-            Ok(json!({"pending":captured.pending.back()}))
+            Ok(json!({"pending":pending}))
         }
         Action::Publish {
             writer,
@@ -116,9 +119,18 @@ fn run(
                 writer.replica == identity && !s.detached,
                 "invalid attachment"
             );
+            let mut release = if final_capture {
+                let record = Release::load(state, &writer)?;
+                record.check(&s, pending.as_ref())?;
+                if let Some(revision) = record.published {
+                    return Ok(json!({"revision":revision}));
+                }
+                Some(record)
+            } else {
+                None
+            };
             let store = open()?;
             let status = if final_capture {
-                ensure!(s.writer.is_none(), "writer remains");
                 replica::sync(state, &*store)?
             } else {
                 writer.publish(state, &*store)?
@@ -130,13 +142,14 @@ fn run(
                 replica::publication(&*store, tree, identity, &pending, None)?
                     .context("unverified publication")?;
             }
-            if final_capture {
+            if let Some(record) = &mut release {
                 ensure!(
                     !status.dirty
                         && status.base == status.published
                         && status.applied == status.published,
                     "unverified checkout"
                 );
+                record.confirm(state, status.base)?;
             }
             Ok(json!({"revision":status.base}))
         }

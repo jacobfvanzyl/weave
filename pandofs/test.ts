@@ -95,6 +95,7 @@ async function fixture(
     });
   provider = open();
   return {
+    attached,
     get provider() {
       return provider!;
     },
@@ -336,4 +337,83 @@ test("a different Host directory cannot stand in for the approved checkout", asy
   assert.equal((await f.start("wrong", "touch never")).state, "failed");
   assert.equal(existsSync(f.dir + "/seed/never"), false);
   assert.ok(!f.status().writer);
+});
+
+test("a superseded writer cannot claim a later command's release or publish its queue", async (t) => {
+  const f = await fixture(t);
+  const old = await f.attached.reserve(f.edit);
+  assert.equal(await f.attached.checkpointWriter(old, true, () => {}), f.edit);
+  const next = await f.attached.reserve(f.edit);
+  const retry = structuredClone(next);
+  writeFileSync(f.work + "/next", "next");
+  // Simulate loss of Weave's save after the PandoFS writer was released.
+  await assert.rejects(
+    f.attached.checkpointWriter(next, true, () => {
+      throw Error("lost release");
+    }),
+    /lost release/,
+  );
+  assert.equal(f.status().pending.length, 1);
+  await assert.rejects(
+    f.attached.checkpointWriter(old, true, () => {}),
+    /incomplete/,
+  );
+  await assert.rejects(f.attached.refused(old), /incomplete/);
+  assert.equal(await f.tree.head(), f.edit);
+  const approved = await f.attached.checkpointWriter(retry, true, () => {});
+  assert.equal((await f.tree.read(approved, "next")).toString(), "next");
+});
+
+test("a delayed final publication never captures new edits after the writer stopped", async (t) => {
+  const f = await fixture(t);
+  const proof = await f.attached.reserve(f.edit);
+  writeFileSync(f.work + "/script", "from command");
+  await assert.rejects(
+    f.attached.checkpointWriter(proof, true, () => {
+      throw Error("lost release");
+    }),
+    /lost release/,
+  );
+  writeFileSync(f.work + "/other", "after release");
+  await assert.rejects(
+    f.attached.checkpointWriter(proof, true, () => {}),
+    /incomplete/,
+  );
+  assert.equal(await f.tree.head(), f.edit);
+  assert.equal(f.status().pending.length, 1);
+  assert.equal(readFileSync(f.work + "/other", "utf8"), "after release");
+});
+
+test("a lost final acknowledgement replays its receipt even after a new direct save", async (t) => {
+  const f = await fixture(t);
+  const proof = await f.attached.reserve(f.edit);
+  writeFileSync(f.work + "/script", "published");
+  const original = await f.attached.checkpointWriter(proof, true, () => {});
+  const newer = await f.tree.edit(original, "newer", Buffer.from("independent"), "direct");
+  assert.equal(await f.attached.checkpointWriter(structuredClone(proof), true, () => {}), original);
+  assert.equal(await f.tree.head(), newer);
+  assert.equal(existsSync(f.work + "/newer"), false);
+  await f.attached.ready(newer);
+  assert.equal(readFileSync(f.work + "/newer", "utf8"), "independent");
+});
+
+test("cancelling offline preserves the final edits and only publishes after reconnect", async (t) => {
+  const f = await fixture(t, "disposable");
+  const key = "cancelled";
+  const lease = await f.lease(key, "echo once >>progress; printf ready; read -r line");
+  const handle = await f.provider.spawn(lease);
+  await until(async () => (await f.provider.observe(handle, 0)).next === 5);
+  renameSync(f.repository, f.repository + ".offline");
+  await f.provider.cancel(handle);
+  await f.exit(key);
+  await assert.rejects(commands(f.provider).publish({ key }));
+  assert.equal(f.status().detached, false);
+  assert.equal(f.status().pending.length, 1);
+  renameSync(f.repository + ".offline", f.repository);
+  await f.restart();
+  const receipt = await commands(f.provider).publish({ key });
+  assert.equal(receipt.state, "cancelled");
+  assert.equal((await f.tree.read(receipt.revision!, "progress")).toString(), "once\n");
+  assert.equal(f.status().detached, true);
+  assert.deepEqual(await commands(f.provider).publish({ key }), receipt);
 });
