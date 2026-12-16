@@ -18,6 +18,7 @@ import { test, type TestContext } from "node:test";
 import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 
+import { assertNotStored } from "./catalog-fixture.ts";
 import { host, placement, until } from "./host-fixture.ts";
 const mode = "--unencrypted-dev";
 
@@ -157,7 +158,14 @@ test("live checkpoint preserves the cwd through a concurrent save, restart and e
   const f = await fixture(t, "disposable");
   const lease = await f.lease(
     "job",
-    "printf live >progress; cat source; read -r line; printf output >generated; exit 7",
+    [
+      "mkdir -p .git target/cache",
+      "printf local-shell-config >.git/config",
+      "printf local-shell-env >.env.test",
+      "printf live >progress; cat source; read -r line",
+      "printf local-shell-output >target/cache/log",
+      "printf output >generated; exit 7",
+    ].join("; "),
   );
   const handle = await f.provider.spawn(lease);
   await until(async () => (await f.provider.observe(handle, 0)).next === 8);
@@ -175,6 +183,10 @@ test("live checkpoint preserves the cwd through a concurrent save, restart and e
   assert.equal(result.state, "failed");
   assert.match(result.text!, /^Exit 7/);
   assert.equal(f.status().detached, true);
+  for (const root of [f.repository, f.dir + "/state"]) {
+    assertNotStored(root, "local-shell-config", "local-shell-env", "local-shell-output");
+  }
+  assert.equal(readFileSync(f.work + "/.git/config", "utf8"), "local-shell-config");
   assert.equal((await f.tree.read(result.revision!, "generated")).toString(), "output");
   assert.equal((await f.tree.read(result.revision!, "concurrent")).toString(), "other");
   assert.deepEqual(await commands(f.provider).publish({ key: "job" }), result);

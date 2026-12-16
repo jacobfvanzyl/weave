@@ -14,11 +14,13 @@ export function serveFiles(
   mode: "--unencrypted-dev",
   repository: Repository,
   binary: string,
+  supervisor: string,
   select: (project: string, tree: string) => string,
 ) {
-  if (mode !== "--unencrypted-dev" || !isAbsolute(binary)) throw Error("Expected a development backend");
+  if (mode !== "--unencrypted-dev" || !isAbsolute(binary) || !isAbsolute(supervisor))
+    throw Error("Expected a development backend");
   const service = fileURLToPath(new URL("./authority.mjs", import.meta.url));
-  const child = spawn("bun", ["--no-env-file", service, mode, binary, storeSpec(repository)], {
+  const child = spawn("bun", ["--no-env-file", service, mode, binary, storeSpec(repository), supervisor], {
     env: { PATH: process.env.PATH },
     stdio: ["pipe", "pipe", "ignore"],
   });

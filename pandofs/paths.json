@@ -23,7 +23,7 @@
   ],
   "prefixes": [".env."],
   "suffixes": [".key", ".p12", ".pem", ".pfx"],
-  "generatedDirectories": [
+  "directories": [
     ".cache",
     ".next",
     ".turbo",

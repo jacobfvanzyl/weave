@@ -65,5 +65,14 @@ with tempfile.TemporaryDirectory(prefix="weave-shared-") as root:
             if args.homelab_replica:
                 command.append(str(args.homelab_replica.resolve(strict=True)))
             subprocess.run(command, cwd=Path(__file__).parent, check=True)
+            # Include unreferenced objects left behind by interrupted requests.
+            checked = 0
+            for page in client.get_paginator("list_objects_v2").paginate(Bucket="weave-shared"):
+                for item in page.get("Contents", []):
+                    with client.get_object(Bucket="weave-shared", Key=item["Key"])["Body"] as body:
+                        assert b"machine-only-wve293-" not in body.read()
+                    checked += 1
+            assert checked
+            print(f"Inspected {checked} objects including abandoned uploads. No local-only markers.")
         finally:
             server.shutdown()

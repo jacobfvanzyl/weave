@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 This opt-in adapter connects the [compute contract](../protocol/compute/README.md)
-to PandoFS at `557df69bfe294487ada5100121f2f2c396f946d8`. Use synthetic
+to [PandoFS at `4536735`](https://github.com/jacobfvanzyl/pandofs/tree/45367351443f164b7e3e1b8fc735dfa767f69dcc). Use synthetic
 fixtures only. This preview requires `--unencrypted-dev`. It does not select
 a storage service for installed Weave or change Pi's
 `weave_shell` arguments.
@@ -23,6 +23,28 @@ locked checkout. The regular build includes the trusted Rust helpers, scoped Bun
 and Node library. Tests start a loopback development service and a private
 Host in temporary directories. No installed daemon,
 cloud account or personal project is needed.
+
+## Storage and coordination
+
+The [storage investigation](../docs/research/2026-12-15-working-tree-storage-and-sync.md)
+compares the synchronization, staging and conflict behavior of existing
+tools. We use PandoFS native watchers and reconciliation. A Mutagen session
+needs a live peer with a filesystem. It cannot establish that the object
+store accepted a specific revision or that an offline Computer applied it.
+The immutable snapshots and content-based reuse resemble restic. PandoFS
+currently stores one object per distinct file payload. Changing a large
+file uploads its new contents in full. Unchanged files are reused, including
+after a rename. Evaluate chunking against large-file workloads before
+changing that storage format.
+
+PandoFS uses a conditional update of one repository reference to accept
+a proposal. This also publishes a Project registration and its initial
+tree together. A per-tree Durable Object could serialize competing writers
+and fan out notifications, but would still need a way to coordinate
+multi-tree proposals and recover lost receipts. The current development
+store shares one publication point across trees. Concurrent submissions
+can require a retry. Pi and Computer supervisors use their scoped API and
+replica interfaces without depending on a coordinator's placement.
 
 ## One shared development repository
 
@@ -58,8 +80,10 @@ is offline. The same Thread later opens with a fixture Session and
 explicit compute policy. Only shell approval starts the real local
 Host helper with a disposable checkout. The command exits 7, Pi reads
 its published file, and both machines confirm the exact revision.
-Stopping the fixture discards the bucket. This tests protocol behavior
-and recovery while the bucket survives, not a cloud durability guarantee.
+Each Computer keeps its own synthetic Git configuration, environment
+and caches. The test checks every bucket object for private markers,
+including objects unreachable from the final revision. Stopping the fixture
+discards the bucket. This verifies recovery while the bucket survives.
 
 ## Importing a Working Tree
 
@@ -111,8 +135,9 @@ const { tree } = catalog.select(project);
   directories are omitted. Review the selection. Name rules cannot find
   every credential.
 - [Reserved names](paths.json) apply to imports, the Git base archive,
-  grants and direct SDK requests. The authority checks each component
-  case-insensitively, including both paths of a rename. A protected name
+  grants, direct SDK requests and writable replicas. The authority uses
+  the same Unicode case folding as PandoFS for these ASCII names. It
+  checks every component, including both paths of a rename. A protected name
   such as `.env` returns `forbidden` even when absent. Files such as
   `.gitignore` are ordinary project data. A generated directory name
   alone does not make a tracked source file disposable.
@@ -176,8 +201,9 @@ index and expected ref before committing, and publish resulting files
 against that same base. Switching branches or rebasing must first preserve
 dirty work and stop other writers. Push requires its own authorization
 for the remote, destination ref and expected remote object. An uncertain
-push must be reconciled with the remote before retry. No live Git directory
-belongs in an attached tree.
+push must be reconciled with the remote before retry. A live `.git`
+directory stays on the Computer. A local Git operation can still change
+ordinary files, and the watcher will see those changes as ordinary saves.
 
 ## Native Pi file tools
 
@@ -308,9 +334,32 @@ Computer and reopen its database on startup. It resumes watched replicas
 by identity, including while offline. Closing the supervisor stops its
 workers. Changes made while stopped are scanned on restart.
 
-Only put synthetic files in the directory. Import exclusions apply to the
-initial selection. Subsequent saves, including ignored files, are eligible
-for publication. Keep credentials, Git metadata and machine caches outside.
+### Which files stay local
+
+Use only synthetic files. [The shared rules](paths.json) use the
+[PandoFS local path policy](https://linear.app/jacobfvanzyl/issue/WVE-330)
+to keep Git metadata, environment files, machine settings and common build
+caches local in both ordinary and command directories. The trusted helper derives exceptions
+from the original approved tree, even on a fresh Computer. A tracked
+`src/dist` directory can still receive new shared files. Private names
+such as `src/dist/.env` remain private. A file named `build` is ordinary
+project data. The file authority also checks the complete staged manifest
+before accepting an edit, including the effect of renaming a parent.
+
+PandoFS records the rules in the private replica journal. Every scan and
+publication uses them, including offline saves, watch recovery and the
+last checkpoint on cancellation. A private-only edit creates no shared
+revision. Keep both paths of a legacy unfiltered attachment and review
+its pending work separately. The new supervisor refuses to publish it.
+
+The Git index, explicit import omissions and untracked-file selection
+govern initial import. Neither these choices nor `.gitignore` create
+persistent deny rules. An otherwise ordinary file written later is
+eligible for publication. A name filter cannot detect private data in a shared
+file, a hard link under another name or a copied credential. Local-only
+files have no shared backup. Never use real credentials in this preview.
+
+### Progress and recovery
 
 - `list()` returns saved identities, watch intent, worker state and the
   last report, if any. `inspect(id)` rescans local state. `published` is the
@@ -329,6 +378,14 @@ for publication. Keep credentials, Git metadata and machine caches outside.
   revision is insufficient. Another writer can change it after the check.
   The wait allows concurrent sync, stops on cancellation or supervisor
   close, and times out after 10 seconds by default (maximum 60 seconds).
+- When `failed` is true, `blocked` can identify a local path conflict.
+  The private supervisor reports a relative `path` and one of four kinds.
+  `ancestor` means a parent would disappear and `occupied` means a local
+  entry blocks an incoming name. Preserve or relocate that entry safely
+  before retrying `sync(id)`. For `restricted` or `spelling`, fix the
+  incoming name or use a distinct intermediate name on the originating
+  replica. No detach is allowed until the revision is verified. These
+  diagnostics stay on the affected Computer. Pi never receives them.
 - PandoFS merges independent saves. On conflict, use
   `review(id, status.published)` to inspect the ambiguous paths and three
   snapshot identities. After explicit review, call
@@ -355,13 +412,14 @@ for publication. Keep credentials, Git metadata and machine caches outside.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-PandoFS can atomically exchange files or whole directories. A save after
-an exchange and before final verification can stop synchronization with
-both copies retained. Reopen paths after updates. Writes to previously
-open, displaced descriptors remain in the private sibling. If recovery
-stalls, pause the worker and preserve both directories for manual comparison.
-Use a separate replica
-with a writer reservation for running commands. The supervisor runs while its owner is open. There is no installed background service.
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/45367351443f164b7e3e1b8fc735dfa767f69dcc/docs/storage/replicas.md#keeping-selected-entries-local)
+keeps common directories in place and moves changed entries atomically,
+one at a time. A reader can observe a partial update before verification.
+After a crash, PandoFS checks both sides of every move before continuing.
+A late edit to a displaced file can stop recovery. Pause the worker and
+preserve both directories for inspection. Reopen paths after updates.
+Use a separate replica with a writer reservation for commands. The
+supervisor runs while its owner is open. No background service is installed.
 
 ## Command replicas
 

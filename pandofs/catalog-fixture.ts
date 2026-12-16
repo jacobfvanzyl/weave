@@ -1,5 +1,14 @@
+import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  readFileSync,
+  readdirSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
@@ -82,4 +91,14 @@ export function fixture(t: TestContext) {
       return { files: new WorkingTree(grant.client, db), grant, server };
     },
   };
+}
+
+// Check all objects including abandoned uploads that no revision references.
+// A scoped SDK read alone cannot prove that private bytes were never stored.
+export function assertNotStored(root: string, ...markers: string[]) {
+  for (const file of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile()) continue;
+    const data = readFileSync(resolve(file.parentPath, file.name));
+    for (const marker of markers) assert.ok(!data.includes(marker), "Found a local-only marker in storage");
+  }
 }

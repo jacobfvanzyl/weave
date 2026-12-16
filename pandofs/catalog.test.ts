@@ -6,7 +6,7 @@ import { test, type TestContext } from "node:test";
 import type { Operation, Receipt } from "../durable/native/types.ts";
 import { nativeFiles, TreeCatalog } from "./index.ts";
 import { git } from "./git.ts";
-import { fixture, mode, project } from "./catalog-fixture.ts";
+import { assertNotStored, fixture, mode, project } from "./catalog-fixture.ts";
 
 test("a Project shares its default and explicitly selects independent alternatives", async (t) => {
   const f = fixture(t);
@@ -661,6 +661,30 @@ test("excluded base objects never return through Git, even if already deleted lo
   );
   for (const path of [".env", ".git"]) await assert.rejects(files.read(1, path), { code: "forbidden" });
   for (const path of ["hidden", "base.pack"]) await assert.rejects(files.read(1, path), { code: "missing" });
+});
+
+test("import and direct requests honor the same Unicode aliases as the writable replica", async (t) => {
+  const f = fixture(t);
+  const secret = ".\u017f\u017fh"; // Long s folds to ASCII s.
+  const cache = "di\ufb06"; // The st ligature folds to two letters.
+  const ordinary = "d\u0131st"; // Dotless i remains distinct.
+  for (const path of [secret, cache, ordinary]) mkdirSync(f.directory + "/" + path);
+  f.write(secret + "/local", "fixture-hidden-identity");
+  f.write(cache + "/local", "fixture-hidden-output");
+  f.write(ordinary + "/shared", "ordinary project data");
+  const plan = await f.catalog.preview(f.folder);
+  assert.deepEqual(plan.excluded, [
+    { path: secret, reason: "private" },
+    { path: cache, reason: "generated" },
+  ]);
+  await f.catalog.approve(project, plan.tree, plan.approval);
+  await f.catalog.publish(project, plan.tree);
+  const { files } = await f.access(plan.tree);
+  assert.equal((await files.read(await files.head(), ordinary + "/shared")).toString(), "ordinary project data");
+  await assert.rejects(files.edit(1, ".\u00dfh", Buffer.from("fixture-hidden-patch"), "alias"), {
+    code: "forbidden",
+  });
+  assertNotStored(f.repository, "fixture-hidden-identity", "fixture-hidden-output", "fixture-hidden-patch");
 });
 
 test("private paths stay outside grants, patches and renames even for a direct SDK caller", async (t) => {

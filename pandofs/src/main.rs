@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 use weave_replica::connect;
+use weave_replica::paths;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -57,13 +58,14 @@ fn run(
     let open = || connect(repository);
     if matches!(action, Action::Attach) {
         ensure!(identity.is_empty(), "existing binding");
-        let s = replica::attach(state, "work", tree, &*open()?, None, None)?;
+        let s = paths::attach(state, "work", tree, &*open()?)?;
         return Ok(json!({"replica":s.replica, "directory":s.directory}));
     }
     // Serialize each journal transition with its Weave release receipt.
     // PandoFS holds its own journal lock within these operations.
     let guard = File::open(state)?;
     guard.try_lock()?;
+    paths::require_policy(state)?;
     let s = replica::status(state)?;
     ensure!(s.replica == identity && s.tree == tree, "wrong replica");
     ensure!(

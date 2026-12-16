@@ -45,6 +45,8 @@ type Status = {
   transferred: number;
   detached: boolean;
   failed: boolean;
+  // Machine-local only. Never include the path in a Thread tool response.
+  blocked: { kind: "ancestor" | "occupied" | "restricted" | "spelling"; path: string } | null;
 };
 export type PermanentAttachment = Row & {
   status?: Status;
@@ -144,7 +146,7 @@ export class PermanentAttachments {
     const status = this.#last.get(row.id);
     return {
       ...row,
-      status: status ? { ...status } : undefined,
+      status: status ? structuredClone(status) : undefined,
       worker: this.#workers.get(row.id)?.phase ?? "stopped",
     };
   }
@@ -272,7 +274,11 @@ export class PermanentAttachments {
   async #status(row: Row, action: "inspect" | "sync" | "detach") {
     const status = await this.#call<Status>(row, { action });
     if (status.replica !== row.replica) throw Error("Wrong replica");
-    if (action === "inspect") status.failed = this.#last.get(row.id)?.failed ?? false;
+    if (action === "inspect") {
+      const last = this.#last.get(row.id);
+      status.failed = last?.failed ?? false;
+      status.blocked = last?.blocked ?? null;
+    }
     this.#last.set(row.id, status);
     return this.#view(row);
   }

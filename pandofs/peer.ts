@@ -1,7 +1,7 @@
 // Runs in a private, temporary Linux directory under the SSH test harness.
 // The only authority used by this Computer is its forwarded loopback store.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
@@ -36,10 +36,20 @@ db.close();
 let owner = new PermanentAttachments(options);
 try {
   const peer = await owner.attach(tree, resolve("checkout"));
+  mkdirSync("checkout/.git");
+  writeFileSync("checkout/.git/config", "machine-only-wve293-linux-git");
+  writeFileSync("checkout/.env", "machine-only-wve293-linux-env");
+  mkdirSync("checkout/.cache");
+  writeFileSync("checkout/.cache/output", "machine-only-wve293-linux-cache");
   console.log(tree);
   for await (const line of createInterface({ input: process.stdin })) {
     const { revision, action } = JSON.parse(line);
     await owner.waitApplied(peer.id, revision, 30000);
+    assert.equal(readFileSync("checkout/.git/config", "utf8"), "machine-only-wve293-linux-git");
+    assert.equal(readFileSync("checkout/.env", "utf8"), "machine-only-wve293-linux-env");
+    assert.equal(readFileSync("checkout/.cache/output", "utf8"), "machine-only-wve293-linux-cache");
+    for (const name of ["target", ".env.test", "node_modules"]) assert.ok(!existsSync("checkout/" + name));
+
     if (action === "reply") {
       assert.equal(readFileSync("checkout/from-mac", "utf8"), "mac");
       assert.equal(readFileSync("checkout/notes", "utf8"), "Pi");

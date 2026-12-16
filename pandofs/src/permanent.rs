@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 use weave_replica::connect;
+use weave_replica::paths;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -43,12 +44,22 @@ enum Action {
     },
 }
 
-fn report(s: &Status, failed: bool) -> Value {
+// Disclose a relative path only to this machine's private supervisor.
+// Other errors can contain credentials or full paths and stay opaque.
+fn report(s: &Status, failure: Option<&anyhow::Error>) -> Value {
+    let blocked = failure.and_then(|e| e.downcast_ref::<replica::LocalPathConflict>());
     json!({
         "replica":s.replica, "base":s.base, "published":s.published, "applied":s.applied,
         "dirty":s.dirty, "pending":s.pending.len(), "conflict":s.conflict,
-        "detached":s.detached, "transferred":s.transferred, "failed":failed
+        "detached":s.detached, "transferred":s.transferred, "failed":failure.is_some(),"blocked":blocked
     })
+}
+
+fn observed(state: &Path, result: Result<Status>) -> Result<(Status, Option<anyhow::Error>)> {
+    match result {
+        Ok(status) => Ok((status, None)),
+        Err(error) => Ok((replica::status(state)?, Some(error))),
+    }
 }
 
 fn follow(state: &Path, repository: &str, replica: &str) -> Result<()> {
@@ -72,14 +83,13 @@ fn follow(state: &Path, repository: &str, replica: &str) -> Result<()> {
             if stopping.load(Ordering::Acquire) {
                 return false;
             }
-            let failed = result.is_err();
-            let Ok(s) = result.or_else(|_| replica::status(state)) else {
+            let Ok((s, failure)) = observed(state, result) else {
                 return false;
             };
             if s.replica != replica || s.writer.is_some() || s.detached {
                 return false;
             }
-            println!("{}", report(&s, failed));
+            println!("{}", report(&s, failure.as_ref()));
             true
         },
     )
@@ -100,8 +110,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let open = || connect(repository);
     if matches!(action, Some(Action::Attach)) {
         ensure!(identity.is_empty(), "existing binding");
-        let s = replica::attach(state, directory, tree, &*open()?, None, None)?;
-        println!("{}", report(&s, false));
+        let s = paths::attach(state, directory, tree, &*open()?)?;
+        println!("{}", report(&s, None));
         return Ok(());
     }
 
@@ -111,6 +121,7 @@ pub fn run(args: &[String]) -> Result<()> {
     if !matches!(action, Some(Action::Inspect | Action::Wait { .. })) {
         guard.try_lock()?;
     }
+    paths::require_policy(state)?;
     let s = if let Some(Action::Wait {
         revision,
         timeout_ms,
@@ -139,7 +150,7 @@ pub fn run(args: &[String]) -> Result<()> {
         "not an ordinary permanent attachment"
     );
     if matches!(action, Some(Action::Inspect | Action::Wait { .. })) {
-        println!("{}", report(&s, false));
+        println!("{}", report(&s, None));
         return Ok(());
     }
     ensure!(!s.detached, "detached replica");
@@ -150,13 +161,12 @@ pub fn run(args: &[String]) -> Result<()> {
         Action::Attach | Action::Inspect | Action::Wait { .. } => unreachable!(),
         Action::Sync | Action::Detach => {
             let pass = replica::reconnect(state, connect(repository));
-            let failed = pass.is_err();
-            let mut synced = pass.or_else(|_| replica::status(state))?;
-            if matches!(action, Action::Detach) && !failed && !synced.conflict {
+            let (mut synced, failure) = observed(state, pass)?;
+            if matches!(action, Action::Detach) && failure.is_none() && !synced.conflict {
                 replica::detach_verified(state, &*open()?, identity, synced.applied)?;
                 synced.detached = true;
             }
-            report(&synced, failed)
+            report(&synced, failure.as_ref())
         }
         Action::Review { revision } => {
             let store = open()?;

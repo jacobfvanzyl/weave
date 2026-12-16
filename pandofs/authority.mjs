@@ -1,10 +1,12 @@
 // Private Bun child. Grants travel only over its owner's pipes. The loopback
 // HTTP endpoint exposes PandoFS data operations and no administration.
 import { createInterface } from "node:readline";
+import { invoke } from "./helper.ts";
 import { privatePath } from "./paths.ts";
 import { DevelopmentGrants, Failure, NativeBackend, TreeService, listen } from "./dist/development.mjs";
-const [mode, binary, spec] = Bun.argv.slice(2);
-if (mode !== "--unencrypted-dev" || !binary || !spec) throw Error("Expected a development repository");
+const [mode, binary, spec, supervisor] = Bun.argv.slice(2);
+if (mode !== "--unencrypted-dev" || !binary || !spec || !supervisor)
+  throw Error("Expected a development repository");
 const store = spec.startsWith("/") ? { local: spec } : JSON.parse(spec);
 // Enforce the same policy at the authority, even for direct SDK callers.
 // DevelopmentGrants.publish reauthorizes immediately before admitting a write.
@@ -18,8 +20,28 @@ class ProjectGrants extends DevelopmentGrants {
       throw new Failure("forbidden");
   }
 }
+// A directory rename may move a reviewed generated directory under an
+// unreviewed name. Validate the immutable candidate before admission.
+// TreeService still rechecks the grant and expected parent at publication.
+class ProjectBackend extends NativeBackend {
+  async execute(tree, request) {
+    const result = await super.execute(tree, request);
+    if (request.kind === "stage") {
+      const allowed = await invoke(
+        supervisor,
+        [mode, spec],
+        { action: "allowed", tree, root: result.root },
+        "Manifest unavailable",
+      ).catch(() => {
+        throw new Failure("unavailable");
+      });
+      if (allowed !== true) throw new Failure("forbidden");
+    }
+    return result;
+  }
+}
 const grants = new ProjectGrants();
-const server = listen(new TreeService(new NativeBackend(binary, store, mode), grants));
+const server = listen(new TreeService(new ProjectBackend(binary, store, mode), grants));
 const read = ["head", "changes", "stat", "read", "browse", "glob", "search"];
 const write = [...read, "patch", "rename", "delete"];
 const active = new Map();

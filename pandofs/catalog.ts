@@ -130,6 +130,7 @@ export class TreeCatalog {
       this.#local.mode,
       this.#local.repository,
       binary,
+      this.#local.binary,
       (project, tree) => this.select(project, tree).tree,
     );
   }

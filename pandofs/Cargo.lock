@@ -627,7 +627,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "pandofs"
 version = "0.1.0"
-source = "git+ssh://git@github.com/jacobfvanzyl/pandofs.git?rev=557df69bfe294487ada5100121f2f2c396f946d8#557df69bfe294487ada5100121f2f2c396f946d8"
+source = "git+ssh://git@github.com/jacobfvanzyl/pandofs.git?rev=45367351443f164b7e3e1b8fc735dfa767f69dcc#45367351443f164b7e3e1b8fc735dfa767f69dcc"
 dependencies = [
  "anyhow",
  "caseless",

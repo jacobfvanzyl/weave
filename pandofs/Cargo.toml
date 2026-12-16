@@ -11,7 +11,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "557df69bfe294487ada5100121f2f2c396f946d8", features = ["s3"] }
+pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "45367351443f164b7e3e1b8fc735dfa767f69dcc", features = ["s3"] }
 
 [profile.dev]
 debug = false

@@ -18,6 +18,7 @@ use weave_replica::catalog::Slot;
 use weave_replica::conflicts;
 use weave_replica::connect;
 use weave_replica::copies;
+use weave_replica::paths;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -41,6 +42,10 @@ enum Request {
         tree: String,
         proposal: BlobId,
         since: Option<BlobId>,
+    },
+    Allowed {
+        tree: String,
+        root: DirectoryId,
     },
     Conflict {
         tree: String,
@@ -103,6 +108,9 @@ fn main() -> Result<()> {
             seconds,
             since,
         } => copy.attach(&*store, seconds, since)?,
+        Request::Allowed { tree, root } => {
+            json!(paths::policy(&*store, &tree)?.allows_root(&*store, root)?)
+        }
         Request::Conflict {
             tree,
             since,

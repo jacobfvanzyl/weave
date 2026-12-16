@@ -152,6 +152,11 @@ test("shared authority survives interrupted transfer, lost publication, disconne
   const remote = linux ? await peer(t, tree) : undefined;
   await owner.pause(machine.id);
   control("offline");
+  mkdirSync(machine.directory + "/.git");
+  writeFileSync(machine.directory + "/.git/config", "machine-only-wve293-mac-git");
+  writeFileSync(machine.directory + "/.env", "machine-only-wve293-mac-env");
+  mkdirSync(machine.directory + "/target");
+  writeFileSync(machine.directory + "/target/compiled", "machine-only-wve293-mac-build");
   writeFileSync(machine.directory + "/from-mac", "mac");
   const local = await owner.sync(machine.id);
   assert.equal(local.failed, true);
@@ -216,7 +221,14 @@ test("shared authority survives interrupted transfer, lost publication, disconne
     environment: placement.environment,
     profile: placement.profile,
   };
-  const command = "cat notes; printf result >>computed; exit 7";
+  const command = [
+    "cat notes",
+    "mkdir node_modules",
+    "printf machine-only-wve293-shell >node_modules/fixture",
+    "printf machine-only-wve293-shell-env >.env.test",
+    "printf result >>computed",
+    "exit 7",
+  ].join("; ");
   let provider: HostProvider | undefined;
   let child: ReturnType<typeof spawn> | undefined;
   let attempts = 0;
@@ -289,10 +301,17 @@ test("shared authority survives interrupted transfer, lost publication, disconne
     await remote("finish", files.id(revision));
     t.diagnostic("Mac and restarted Linux watcher applied the same shell revision " + files.id(revision));
   }
+  assert.equal(readFileSync(machine.directory + "/.git/config", "utf8"), "machine-only-wve293-mac-git");
+  assert.equal(readFileSync(machine.directory + "/.env", "utf8"), "machine-only-wve293-mac-env");
+  assert.equal(readFileSync(machine.directory + "/target/compiled", "utf8"), "machine-only-wve293-mac-build");
+  assert.ok(!existsSync(machine.directory + "/node_modules"));
   await owner.detach(machine.id);
   const restored = await owner.attach(tree, root + "/restored");
   await owner.waitApplied(restored.id, files.id(revision));
   assert.deepEqual(readFileSync(restored.directory + "/untouched"), Buffer.alloc(1024 * 1024, 12));
+  for (const path of [".git", ".env", ".env.test", "target", "node_modules", ".cache"]) {
+    assert.ok(!existsSync(restored.directory + "/" + path));
+  }
   await owner.detach(restored.id);
   assert.equal(
     readFileSync(root + "/uploads", "utf8")
