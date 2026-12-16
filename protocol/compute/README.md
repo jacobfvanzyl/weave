@@ -36,6 +36,13 @@ Possession of a handle alone grants no access.
 
 ## What runs today
 
+Every execution provider takes a [resolved Environment plan](environments.md)
+alongside its matching placement (WVE-321). Personal defaults, a reusable
+Environment and Project requirements produce one version before command
+approval. Only the owner may grant trust to Project setup. Providers run
+setup once, check installed tools before launch and keep the installation
+outside the Working Tree. A plain ID and version cannot authorize setup.
+
 The [simulator](../../durable/compute/simulated.ts) uses a single synthetic file,
 one writer at a time per Computer and explicit test controls for output,
 edits and exit. A managed Computer disappears after its last release.
@@ -44,8 +51,8 @@ memory. The restart test restarts Pi while that provider remains alive.
 It exercises neither machine restarts nor a real shell, provider or filesystem.
 
 The opt-in [command bridge](../../durable/compute/commands.ts) supplies
-start, reconcile and publish for the existing Pi shell tool. A service
-must also resolve and describe the placement and authorize the bound target.
+start, reconcile and publish for the existing Pi shell tool. Use
+`shellService(provider, policy)` to bind a grant to the approved placement.
 The bridge returns a preview of up to 32 KiB of output bytes. The
 [Node tests](../../durable/test/native.test.ts) select this bridge explicitly.
 The default local and Worker fixtures stay synthetic.
@@ -54,8 +61,8 @@ The default local and Worker fixtures stay synthetic.
 
 The [Node provider](../../durable/compute/sprites/index.ts) implements the
 same contract. Give it one private SQLite database per logical managed Linux
-Computer and a trusted placement. Pass `commands(provider)` to the Pi compute
-service. Keep a single provider owner for that database. Call `close()`
+Computer, a resolved plan and a trusted placement. Keep a single provider
+owner for that database. Call `close()`
 before closing SQLite or handing ownership to a replacement. The database
 contains command text, provider identities and output. Keep it outside the
 Working Tree and Pi journal. The API token stays in the transport.
@@ -80,7 +87,8 @@ publication receipts remain readable after cleanup.
 
 The [loopback fixture](../../durable/test/local-sprites.ts) supplies HTTP,
 WebSocket and simulated revision acknowledgements. It never runs a shell.
-The provider assumes a prepared Environment and a replica at `/workspace`.
+The provider prepares its Environment through a separate exec socket and
+assumes a replica at `/workspace`.
 Machine-side capability checks, filesystem containment including symlinks,
 and PandoFS synchronization still need a real attachment implementation.
 No app, CLI or default Thread path selects the live endpoint.
@@ -96,9 +104,9 @@ WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix dur
 ## Permanent Computers (WVE-320)
 
 The [Node Host provider](../../durable/compute/host.ts) takes a trusted
-connector argv, a permanent placement, a private SQLite database and a
-replica. Keep one provider owner per database. Give Pi `commands(provider)`
-after authorization. A Mac and a Linux machine use the same private
+connector argv, a resolved plan, a permanent placement, a private SQLite
+database and a replica. Keep one provider owner per database. Give Pi
+`shellService(provider, policy)`. A Mac and a Linux machine use the same private
 [Host service](../../host/src/compute/mod.rs). This opt-in binary serves
 one directory without enabling new methods on paired connections.
 
@@ -145,11 +153,11 @@ WEAVE_TEST_COMPUTE_HOST="$PWD/target/debug/weave-compute-host" node --test durab
 ## Disposable Docker Computers (WVE-327)
 
 The [Docker provider](../../durable/compute/docker/index.ts) takes the same
-placement, database and replica as a permanent Host. Select a managed
+plan, placement, database and replica as a permanent Host. Select a managed
 Linux Computer and pass a trusted Docker context and local image ID
 (`sha256:…`). Only the Node provider needs Docker access. It uses
 `docker exec -i` for the same private connector. The image must contain
-the Host and holder for its architecture, bash and a writable workspace.
+the Host and holder for its architecture, Bash, coreutils and a writable workspace.
 Use a compatible glibc base with no secrets or declared volumes.
 
 Preparation creates one container per logical Computer. Defaults are one
@@ -169,6 +177,8 @@ a synthetic replica, so keep this path limited to disposable fixtures.
 Build with a context containing just the two Linux binaries and the
 [Dockerfile](../../durable/compute/docker/Dockerfile). The optional
 broken-image test needs a separate local image without the Host executable.
+The fixture expects x86_64 by default. For an ARM64 image set
+`WEAVE_TEST_DOCKER_ARCH=aarch64` and `DOCKER_DEFAULT_PLATFORM=linux/arm64`.
 
 ```sh
 docker --context bazzite build --network none -t weave-compute:fixture "$context_dir"

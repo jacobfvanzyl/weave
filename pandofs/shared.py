@@ -70,7 +70,9 @@ with tempfile.TemporaryDirectory(prefix="weave-shared-") as root:
             for page in client.get_paginator("list_objects_v2").paginate(Bucket="weave-shared"):
                 for item in page.get("Contents", []):
                     with client.get_object(Bucket="weave-shared", Key=item["Key"])["Body"] as body:
-                        assert b"machine-only-wve293-" not in body.read()
+                        content = body.read()
+                        assert b"machine-only-wve293-" not in content
+                        assert b"local-host-setup" not in content
                     checked += 1
             assert checked
             print(f"Inspected {checked} objects including abandoned uploads. No local-only markers.")

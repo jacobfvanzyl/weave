@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { DockerProvider } from "../compute/docker/index.ts";
 import type { Connector } from "../compute/host.ts";
 import { commands } from "../compute/commands.ts";
-import { exercise } from "./machine.ts";
+import { exercise, plain } from "./machine.ts";
+import { example, exerciseEnvironment, operation, replica } from "./environment-machine.ts";
 
 const context = process.env.WEAVE_TEST_DOCKER_CONTEXT;
 const image = process.env.WEAVE_TEST_DOCKER_IMAGE;
@@ -17,10 +18,10 @@ const placement = {
   computer: {
     id: "disposable",
     lifetime: "managed" as const,
-    capabilities: { os: "linux", arch: "x86_64", tools: ["bash"] },
+    capabilities: { os: "linux", arch: process.env.WEAVE_TEST_DOCKER_ARCH ?? "x86_64", tools: ["bash"] },
   },
   tree: "fixture",
-  environment: { id: "base", version: "1" },
+  environment: plain.environment,
   profile: { id: "small", trust: "isolated", requires: { os: "linux" }, maxCpus: 1, maxMemoryMiB: 256 },
 };
 function docker(...args: string[]) {
@@ -36,6 +37,65 @@ function find(db: DatabaseSync) {
 function absent(id: string) {
   assert.equal(docker("ps", "-aq", "--filter", "id=" + id), "");
 }
+
+test(
+  "Docker uses the same checked Environment across real container restarts",
+  { skip: !context || !image },
+  async (t) => {
+    const temp = mkdtempSync(join(tmpdir(), "weave-environment-"));
+    t.after(() => rmSync(temp, { recursive: true, force: true }));
+    let id: string | undefined;
+    await exerciseEnvironment(
+      t,
+      join(temp, "state.db"),
+      placement,
+      (options) => new DockerProvider({ ...options, context: context!, image: image! }),
+      async (db) => {
+        const owned = find(db);
+        assert.ok(owned);
+        id ??= owned;
+        assert.equal(id, owned);
+        assert.equal(docker("restart", "--timeout", "2", owned), owned);
+      },
+    );
+    assert.ok(id);
+    absent(id);
+  },
+);
+
+test(
+  "setup failure disposes the owned container before any Project command can run",
+  { skip: !context || !image },
+  async (t) => {
+    const db = new DatabaseSync(":memory:");
+    const plan = example(placement.tree, "echo private-setup; exit 7");
+    const target = { ...placement, environment: plan.environment };
+    const provider = new DockerProvider({
+      context: context!,
+      image: image!,
+      db,
+      placement: target,
+      plan,
+      replica,
+    });
+    t.after(async () => {
+      await provider.close();
+      db.close();
+    });
+    const release = provider.release.bind(provider);
+    let id: string | undefined;
+    provider.release = async (lease) => {
+      id = find(db);
+      await release(lease);
+    };
+    const result = await commands(provider).start(operation(target, "never", "echo not-run"));
+    assert.deepEqual(result, { state: "failed", text: "Environment preparation failed" });
+    assert.equal(await provider.reconcile("never"), null);
+    assert.ok(id);
+    absent(id);
+    assert.equal(db.prepare("SELECT directory FROM preparation").get(), undefined);
+  },
+);
 
 test(
   "disposable Docker Computer passes the Host contract and removes only its own container",
@@ -93,6 +153,7 @@ test(
     const provider = new DockerProvider({
       context: context!,
       image: broken!,
+      plan: plain,
       db,
       placement,
       replica: { revision: () => 1, checkpoint: () => 1 },
@@ -136,6 +197,7 @@ test(
       new DockerProvider({
         context: context!,
         image: image!,
+        plan: plain,
         db,
         placement,
         replica: { revision: () => 1, checkpoint: () => 1 },

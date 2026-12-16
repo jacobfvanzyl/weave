@@ -10,11 +10,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import { PublicationConflict, type Execution } from "../../protocol/compute/index.ts";
 import { SpritesProvider } from "../compute/sprites/index.ts";
+import { resolveEnvironment } from "../compute/environment.ts";
 
+const plain = resolveEnvironment({ tree: "a", environment: { id: "base", version: "1" } });
 export const request: Execution = {
   key: "turn/call",
   computer: "linux",
-  environment: { id: "base", version: "1" },
+  environment: plain.environment,
   tree: "a",
   directory: "my dir",
   revision: 3,
@@ -27,7 +29,7 @@ export const request: Execution = {
   },
   program: { mode: "command", command: "echo 'a & b'" },
 };
-const { computer, environment, profile, tree, revision } = request;
+const { computer, profile, tree, revision } = request;
 export async function until(check: () => boolean | Promise<boolean>) {
   for (let i = 0; i < 300; i++) {
     if (await check()) return;
@@ -37,7 +39,7 @@ export async function until(check: () => boolean | Promise<boolean>) {
 }
 
 // Real HTTP and WebSocket frames, no command interpreter, external network or account.
-export async function localSprites(t: TestContext, maxRuntimeMs = 60000) {
+export async function localSprites(t: TestContext, maxRuntimeMs = 60000, plan = plain) {
   const dir = mkdtempSync(join(tmpdir(), "weave-sprites-"));
   const file = join(dir, "provider.sqlite");
   let db = new DatabaseSync(file);
@@ -55,6 +57,8 @@ export async function localSprites(t: TestContext, maxRuntimeMs = 60000) {
     loseHandshake: false,
     expired: false,
     conflict: false,
+    preparations: [] as { url: URL; stdin: string }[],
+    setup: "ok" as "ok" | "drop" | "incomplete" | "failed" | "replaced" | "hang",
     sprite: null as null | { id: string; name: string; status: string; config: Record<string, unknown> },
     exec: [] as URL[],
     resume: [] as URL[],
@@ -106,6 +110,29 @@ export async function localSprites(t: TestContext, maxRuntimeMs = 60000) {
     verify(req.headers);
     const url = new URL(req.url!, "http://localhost");
     const path = "/v1/sprites/" + state.sprite?.name + "/exec";
+    if (url.pathname === path && url.searchParams.get("dir") === "/var/tmp") {
+      return sockets.handleUpgrade(req, socket, head, (ws) => {
+        let stdin = "";
+        ws.on("message", (data: Buffer, binary) => {
+          assert.ok(binary);
+          if (data[0] === 0) {
+            stdin += data.subarray(1).toString();
+            return;
+          }
+          assert.deepEqual(data, Buffer.from([4]));
+          state.preparations.push({ url, stdin });
+          if (state.setup === "hang") return;
+          if (state.setup === "drop") return ws.terminate();
+          if (state.setup === "replaced") state.sprite!.id = "different-owner";
+          if (state.setup !== "incomplete") {
+            ws.send(Buffer.from("\x01weave-"));
+            ws.send(Buffer.from("\x01ready\n"));
+          }
+          ws.send(Buffer.from([3, state.setup === "failed" ? 7 : 0]));
+        });
+        ws.send(JSON.stringify({ type: "session_info", session_id: "private-setup", tty: false }));
+      });
+    }
     if (url.pathname === path) state.exec.push(url);
     else {
       assert.equal(url.pathname, path + "/abc123");
@@ -135,13 +162,14 @@ export async function localSprites(t: TestContext, maxRuntimeMs = 60000) {
       db,
       access,
       maxRuntimeMs,
+      plan,
       placement: {
         computer: {
           id: computer,
           capabilities: { os: "linux", arch: "amd64", tools: ["bash"] },
           lifetime: "managed",
         },
-        environment,
+        environment: plan.environment,
         tree,
         profile,
       },
@@ -170,7 +198,9 @@ export async function localSprites(t: TestContext, maxRuntimeMs = 60000) {
   return {
     provider,
     state,
-    db,
+    get db() {
+      return db;
+    },
     async restart() {
       await provider.close();
       db.close();

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::Context;
 use anyhow::Result;
+use anyhow::ensure;
 use serde_json::json;
 use tokio::io::AsyncRead;
 use tokio::io::AsyncReadExt;
@@ -22,7 +23,6 @@ use weave_host_protocol::terminals::TerminalSize;
 use super::Program;
 use super::Record;
 use crate::devices::write_private;
-use crate::storage::create_private_dir;
 use crate::storage::lock;
 use crate::terminals::Control;
 use crate::terminals::Holders;
@@ -67,35 +67,74 @@ async fn drain(mut pipe: impl AsyncRead + Unpin, record: &Output, stream: &str) 
     }
 }
 
+// The private controller supplies a bounded stdin program, never shell
+// arguments or a filename in the checkout. Only a complete acknowledgement
+// and successful exit qualify. Setup output is not part of a process log.
+pub(super) async fn bootstrap(state: &Path, script: &str) -> Result<()> {
+    let mut child = Command::new("/bin/bash")
+        .args(["--noprofile", "--norc", "-s"])
+        .current_dir(state)
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .kill_on_drop(true)
+        .spawn()?;
+    let outcome = tokio::time::timeout(Duration::from_secs(120), async {
+        let mut input = child.stdin.take().context("missing stdin")?;
+        input.write_all(script.as_bytes()).await?;
+        drop(input);
+        let mut proof = Vec::new();
+        child
+            .stdout
+            .take()
+            .context("missing stdout")?
+            .take(13)
+            .read_to_end(&mut proof)
+            .await?;
+        ensure!(proof == b"weave-ready\n", "incomplete setup");
+        ensure!(child.wait().await?.success(), "setup failed");
+        Ok(())
+    })
+    .await;
+    if let Some(group) = child.id().and_then(|pid| i32::try_from(pid).ok()) {
+        // SAFETY: the unreaped child leads its own process group.
+        unsafe {
+            libc::killpg(group, libc::SIGKILL);
+        }
+        let _ = child.wait().await;
+    }
+    outcome?
+}
+
 pub(super) async fn start(
     state: &Path,
     cwd: PathBuf,
     id: String,
-    program: Program,
+    start: super::Start,
     path: PathBuf,
-    fenced: bool,
 ) -> Result<Running> {
+    let fenced = start.root.is_some();
+    let program = start.program;
     let record = Output::default();
     let out = Arc::clone(&record);
     let (cancel, mut cancelled) = watch::channel(false);
-    let mut env = BTreeMap::from([
+    let system_path = "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin";
+    let home = state.join(start.environment);
+    let env = BTreeMap::from([
         (
             "PATH".into(),
-            "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin".into(),
+            format!("{}/bin:{system_path}", home.display()),
         ),
-        ("HOME".into(), cwd.display().to_string()),
+        ("HOME".into(), home.display().to_string()),
+        (
+            "XDG_CACHE_HOME".into(),
+            home.join(".cache").display().to_string(),
+        ),
         ("PWD".into(), cwd.display().to_string()),
         ("TERM".into(), "xterm-256color".into()),
     ]);
-    if fenced {
-        // Caches and user-level tool configuration belong to this Host,
-        // outside snapshots and any directory exchange.
-        let home = state.join("home");
-        let cache = home.join(".cache");
-        create_private_dir(&cache)?;
-        env.insert("HOME".into(), home.display().to_string());
-        env.insert("XDG_CACHE_HOME".into(), cache.display().to_string());
-    }
     let background = matches!(program, Program::Background { .. });
     let mut input = None;
     let mut terminal = None;

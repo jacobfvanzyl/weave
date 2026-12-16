@@ -7,6 +7,9 @@ import { commands } from "../compute/commands.ts";
 import { Connection, type Connector, type HostProvider } from "../compute/host.ts";
 import type { ComputerOptions } from "../compute/leased.ts";
 import type { Placement } from "../compute/placement.ts";
+import { resolveEnvironment } from "../compute/environment.ts";
+
+export const plain = resolveEnvironment({ tree: "fixture", environment: { id: "plain", version: "1" } });
 
 export async function until(check: () => Promise<boolean>) {
   for (let i = 0; i < 150; i++) {
@@ -25,7 +28,7 @@ export async function exercise(
 ) {
   let db = new DatabaseSync(file);
   const replica = { revision: () => 1, checkpoint: () => 1 };
-  let provider = make({ db, placement, replica });
+  let provider = make({ db, placement, replica, plan: plain });
   t.after(async () => {
     await provider.close();
     db.close();
@@ -34,7 +37,7 @@ export async function exercise(
     await provider.close();
     db.close();
     db = new DatabaseSync(file);
-    provider = make({ db, placement, replica });
+    provider = make({ db, placement, replica, plan: plain });
   }
   const { computer, tree, environment, profile } = placement;
   function request(key: string, program: Program, directory = ""): Execution {

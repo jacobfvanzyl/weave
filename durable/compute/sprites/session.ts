@@ -137,10 +137,10 @@ export class Session {
     this.#delay = Math.min(2000, this.#delay * 2);
   }
 
-  async open(directory?: string) {
+  async open(launch?: { directory: string; environment: string }) {
     const run = this.#run;
     const machine = this.#store.machine!;
-    if (directory === undefined) {
+    if (!launch) {
       if (!run.session || (run.disconnected !== undefined && Date.now() - run.disconnected >= 30000)) {
         this.#disconnected();
         return;
@@ -153,10 +153,9 @@ export class Session {
       }
     }
     if (this.#closed) return;
-    const request =
-      directory === undefined
-        ? { session: run.session!, offset: this.#store.offset(run.handle.id) }
-        : { directory, program: this.#entry.request.program };
+    const request = launch
+      ? { ...launch, program: this.#entry.request.program }
+      : { session: run.session!, offset: this.#store.offset(run.handle.id) };
     let ws: WebSocket;
     try {
       ws = this.#api.connect(machine, request);

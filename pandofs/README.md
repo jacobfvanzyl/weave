@@ -439,7 +439,10 @@ See [the fixture](test.ts) for a complete example.
    path. PandoFS creates a sibling named `work`. Keep the store, SQLite
    database and Host state outside it. Persist `attachment` before launch.
    Serve its directory with `weave-compute-host`. Pass the replica,
-   connector, placement and database to `HostProvider`. Do not run an
+   connector, [resolved Environment plan](../protocol/compute/environments.md),
+   matching placement and database to `HostProvider`. Resolve the plan
+   before command approval. Setup runs in a private directory outside
+   the attachment, before acquiring a writer. Do not run an
    independent watcher, sync or second supervisor against this attachment.
 3. Pass the provider to `commands`. The provider reconciles local edits
    and checks the approved revision again before launch. A local save or

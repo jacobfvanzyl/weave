@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { Service } from "../durable/native/types.ts";
-import { host, placement, until } from "./host-fixture.ts";
+import { host, nativeComputer, until } from "./host-fixture.ts";
 import { spawn } from "node:child_process";
 import {
   existsSync,
@@ -216,12 +216,14 @@ test("shared authority survives interrupted transfer, lost publication, disconne
   await thread.wait("turnEnded", 2);
   assert.match((await thread.wait("assistant", 2)).text, /mac/);
   const machineState = root + "/machine";
+  const { placement, plan } = nativeComputer(tree);
   const binding = {
     computer: placement.computer.id,
     environment: placement.environment,
     profile: placement.profile,
   };
   const command = [
+    'test "$(cat "$XDG_CACHE_HOME/installed")" = local-host-setup || exit 1',
     "cat notes",
     "mkdir node_modules",
     "printf machine-only-wve293-shell >node_modules/fixture",
@@ -257,7 +259,8 @@ test("shared authority survives interrupted transfer, lost publication, disconne
       provider = new HostProvider({
         connector: [host, "connect", machineState],
         replica,
-        placement: { ...placement, tree },
+        placement,
+        plan,
         db,
       });
       return commands(provider).start(op);

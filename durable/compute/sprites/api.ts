@@ -1,6 +1,7 @@
 // Node transport. Keep deployment credentials, URLs and upstream errors on this side.
 import WebSocket from "ws";
 import type { Execution } from "../../../protocol/compute/index.ts";
+import { systemPath } from "../bootstrap.ts";
 
 export type Access = {
   endpoint: { loopbackPort: number } | "https://api.sprites.dev";
@@ -143,7 +144,10 @@ export class Api {
 
   connect(
     machine: Identity,
-    request: { session: string; offset: number } | { program: Execution["program"]; directory: string },
+    request:
+      | { session: string; offset: number }
+      | { bootstrap: true }
+      | { program: Execution["program"]; directory: string; environment: string },
   ) {
     const url = new URL(this.#base + "/" + machine.name + "/exec");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -153,12 +157,27 @@ export class Api {
       url.pathname += "/" + request.session;
       query.set("output_offset", String(request.offset));
     } else {
-      const { program, directory } = request;
-      const argv = program.mode === "terminal" ? [program.shell] : ["/bin/bash", "-c", program.command];
-      query.set("dir", directory);
+      const program = "program" in request ? request.program : null;
+      const argv = !program
+        ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
+        : program.mode === "terminal"
+          ? [program.shell]
+          : ["/bin/bash", "-c", program.command];
+      if ("environment" in request) {
+        const home = "/var/tmp/" + request.environment;
+        argv.unshift(
+          "/usr/bin/env",
+          "-i",
+          "HOME=" + home,
+          "PATH=" + home + "/bin:" + systemPath,
+          "XDG_CACHE_HOME=" + home + "/.cache",
+          "TERM=xterm-256color",
+        );
+      }
+      query.set("dir", "directory" in request ? request.directory : "/var/tmp");
       query.set("path", argv[0]);
       for (const arg of argv) query.append("cmd", arg);
-      if (program.mode === "terminal") {
+      if (program?.mode === "terminal") {
         query.set("tty", "true");
         query.set("rows", String(program.size.rows));
         query.set("cols", String(program.size.columns));

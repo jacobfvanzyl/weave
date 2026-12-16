@@ -19,7 +19,7 @@ import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 
 import { assertNotStored } from "./catalog-fixture.ts";
-import { host, placement, until } from "./host-fixture.ts";
+import { host, nativeComputer, until } from "./host-fixture.ts";
 const mode = "--unencrypted-dev";
 
 async function fixture(
@@ -67,6 +67,7 @@ async function fixture(
   await catalog.approve(project, preview.tree, preview.approval);
   await catalog.publish(project, preview.tree);
   const { tree: id } = catalog.select(project);
+  const { placement, plan } = nativeComputer(id);
   const authority = catalog.serve(resolve("target/debug/examples/tree_backend"));
   t.after(() => authority.close());
   const { client } = await authority.issue(project, id, {
@@ -91,7 +92,8 @@ async function fixture(
     new HostProvider({
       connector: [host, "connect", machine],
       replica: new PandoReplica(config(), attached.attachment),
-      placement: { ...placement, tree: id },
+      placement,
+      plan,
       db,
     });
   provider = open();
@@ -160,6 +162,7 @@ test("live checkpoint preserves the cwd through a concurrent save, restart and e
     "job",
     [
       "mkdir -p .git target/cache",
+      'test "$(cat "$XDG_CACHE_HOME/installed")" = local-host-setup || exit 1',
       "printf local-shell-config >.git/config",
       "printf local-shell-env >.env.test",
       "printf live >progress; cat source; read -r line",
@@ -184,7 +187,7 @@ test("live checkpoint preserves the cwd through a concurrent save, restart and e
   assert.match(result.text!, /^Exit 7/);
   assert.equal(f.status().detached, true);
   for (const root of [f.repository, f.dir + "/state"]) {
-    assertNotStored(root, "local-shell-config", "local-shell-env", "local-shell-output");
+    assertNotStored(root, "local-shell-config", "local-shell-env", "local-shell-output", "local-host-setup");
   }
   assert.equal(readFileSync(f.work + "/.git/config", "utf8"), "local-shell-config");
   assert.equal((await f.tree.read(result.revision!, "generated")).toString(), "output");
@@ -319,11 +322,7 @@ test("a refused unsafe working directory releases its reservation without runnin
       tree: f.tree.client.tree,
       revision: f.edit,
       directory: "missing",
-      placement: {
-        computer: placement.computer.id,
-        environment: placement.environment,
-        profile: placement.profile,
-      },
+      placement: f.provider.binding().placement,
     },
   });
   assert.equal(result.state, "failed");

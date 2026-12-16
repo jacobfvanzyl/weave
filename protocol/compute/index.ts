@@ -80,6 +80,12 @@ export interface ComputeProvider {
 // Only a provider that can prove it never started the process may signal refusal.
 // Transport errors are ambiguous and must be reconciled by request key.
 export class SpawnRefused extends Error {}
+// Safe to surface to the caller. Never forward provider output or scripts.
+export class EnvironmentUnavailable extends SpawnRefused {
+  constructor() {
+    super("Environment preparation failed");
+  }
+}
 
 // A changed tree requires reconciliation, not another attempt at the same write.
 export class PublicationConflict extends Error {}

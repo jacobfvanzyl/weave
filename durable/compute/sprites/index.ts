@@ -3,11 +3,14 @@ import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access } from "./api.ts";
 import { Session } from "./session.ts";
+import type { Bootstrap } from "../bootstrap.ts";
+import { prepare } from "./prepare.ts";
 export type { Replica } from "../leased.ts";
 
 export class SpritesProvider extends LeasedProvider {
   #api: Api;
   #sessions = new Map<string, Session>();
+  #lifetime = new AbortController();
 
   constructor(options: ComputerOptions & { access: Access; maxRuntimeMs: number }) {
     if ("reserve" in options.replica) throw Error("Sprites cannot verify a native attachment");
@@ -31,6 +34,7 @@ export class SpritesProvider extends LeasedProvider {
   }
 
   protected disconnect() {
+    this.#lifetime.abort();
     for (const session of this.#sessions.values()) session.close();
   }
   protected forget(r: Reservation) {
@@ -66,9 +70,20 @@ export class SpritesProvider extends LeasedProvider {
   protected async ready() {
     await this.#api.ready(this.store.machine!, true);
   }
+  protected async prepareEnvironment(step: Bootstrap) {
+    const claim = step.create ? "/bin/mkdir -m 700 " + step.directory + " || exit 1\n" : "";
+    const machine = this.store.machine!;
+    await prepare(this.#api, machine, claim + step.script, this.#lifetime.signal);
+    // An exec URL addresses a name. Confirm the same owned, running Sprite
+    // still has the expected limits after a potentially long setup.
+    await this.#api.ready(machine);
+  }
   protected async dispatch(r: Reservation) {
     const session = this.#track(r);
-    await session.open("/workspace" + (r.request.directory ? "/" + r.request.directory : ""));
+    await session.open({
+      directory: "/workspace" + (r.request.directory ? "/" + r.request.directory : ""),
+      environment: this.environmentDirectory,
+    });
     if (!r.run?.session) throw Error("Unconfirmed process");
   }
   #live(handle: ProcessHandle) {

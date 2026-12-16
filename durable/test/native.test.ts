@@ -11,7 +11,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { local } from "../native/local.ts";
 import { PublicationConflict, type ProcessHandle } from "../../protocol/compute/index.ts";
 import { SimulatedProvider, type SimulatedTrees } from "../compute/simulated.ts";
-import { commands } from "../compute/commands.ts";
+import { commands, shellService } from "../compute/commands.ts";
+import { example } from "./environment-machine.ts";
 import { localSprites, request as spriteRequest, until } from "./local-sprites.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 
@@ -727,6 +728,48 @@ test("Pi reconciles a lost spawn reply and retries only publication after a move
   assert.deepEqual({ acquisitions, starts, uploads }, { acquisitions: 1, starts: 1, uploads: 2 });
 });
 
+test("Pi pins the resolved Environment before approval and refuses a changed setup on recovery", async (t) => {
+  const { tree, revision } = spriteRequest;
+  const original = example(tree);
+  const changed = example(tree, "echo different-project-setup");
+  const first = await localSprites(t, 60000, original);
+  const second = await localSprites(t, 60000, changed);
+  let selected = first;
+  const c = await open(t, (sql, atomic) => {
+    const services = fixtures(sql, atomic);
+    sql("UPDATE trees SET revision=? WHERE id=?", revision, tree);
+    services.session = () => ({ tree, environment: original.environment.id, compute: "small" });
+    services.compute = shellService(selected.provider, services.compute);
+    return services;
+  });
+  await c.thread.setHome(tree);
+  await c.submit("first", "run check");
+  const pending = await c.wait("toolProposed");
+  assert.ok(pending.summary.includes(original.environment.version));
+  assert.equal(first.state.creates, 0);
+  selected = second;
+  await c.restart();
+  await c.command("stale", "first", answer(pending.approvalId));
+  await c.wait("turnEnded");
+  assert.equal((await c.wait("toolEnded")).outcome, "failed");
+  assert.equal(first.state.creates + second.state.creates, 0);
+  await c.submit("second", "run check");
+  const fresh = await c.wait("toolProposed", 2);
+  assert.ok(fresh.summary.includes(changed.environment.version));
+  assert.equal(second.state.creates, 0);
+  await c.command("approved", "second", answer(fresh.approvalId));
+  await until(() => second.state.input.length === 1);
+  assert.equal(second.state.preparations.length, 2);
+  assert.match(second.state.preparations[0].stdin, /different-project-setup/);
+  second.state.socket!.send(Buffer.from([3, 0]));
+  await c.wait("turnEnded", 2);
+  assert.equal((await c.wait("toolEnded", 2)).outcome, "succeeded");
+  assert.doesNotMatch(
+    JSON.stringify(c.frames),
+    /different-project-setup|CANARY|local-test-token|private-sprite/,
+  );
+});
+
 test("Pi runs approved shell work through the local Sprites transport without exposing provider identity", async (t) => {
   const { provider, state } = await localSprites(t);
   const { computer, environment, profile, tree, revision } = spriteRequest;
@@ -750,7 +793,7 @@ test("Pi runs approved shell work through the local Sprites transport without ex
   assert.equal(state.creates, 0);
   await c.command("run", "1", answer(approval));
   await until(() => state.input.length === 1);
-  assert.deepEqual(state.exec[0].searchParams.getAll("cmd"), ["/bin/bash", "-c", "check"]);
+  assert.deepEqual(state.exec[0].searchParams.getAll("cmd").slice(-3), ["/bin/bash", "-c", "check"]);
   state.socket!.send(Buffer.from([1, 111, 107]));
   state.socket!.send(Buffer.from([3, 0]));
   await c.wait("turnEnded");

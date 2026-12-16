@@ -1,10 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import { SpawnRefused } from "../../protocol/compute/index.ts";
+import { EnvironmentUnavailable, SpawnRefused } from "../../protocol/compute/index.ts";
 import type { ComputeProvider, Execution, Lease, ProcessHandle, Size } from "../../protocol/compute/index.ts";
 import { validate } from "./placement.ts";
 import type { Placement } from "./placement.ts";
 import { Receipts, type Reservation, type ReservationProof } from "./receipts.ts";
+import { bindEnvironment, type Definition, type EnvironmentPlan } from "./environment.ts";
+import { bootstrap, type Bootstrap } from "./bootstrap.ts";
 
 // Native attachments require a machine that can verify the reserved
 // directory and wait for writers to stop. Other providers use fixtures.
@@ -27,6 +29,7 @@ export type Replica =
 
 export interface ComputerOptions {
   placement: Placement;
+  plan: EnvironmentPlan;
   db: DatabaseSync;
   replica: Replica;
 }
@@ -38,10 +41,12 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected readonly placement: Placement;
   protected closed = false;
   protected readonly replica: Replica;
+  readonly #definition: Definition;
   #tail = Promise.resolve();
 
   constructor(options: ComputerOptions, binding: string) {
     this.placement = structuredClone(options.placement);
+    this.#definition = bindEnvironment(this.placement, options.plan);
     this.replica = options.replica;
     const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
     this.store = new Receipts(options.db, this.placement, key);
@@ -52,6 +57,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   abstract resize(handle: ProcessHandle, size: Size): Promise<void>;
   abstract cancel(handle: ProcessHandle): Promise<void>;
   protected abstract provision(): Promise<void>;
+  protected abstract prepareEnvironment(step: Bootstrap): Promise<void>;
   protected abstract ready(): Promise<void>;
   protected abstract dispatch(entry: Reservation): Promise<void>;
   protected abstract cleanup(): Promise<void>;
@@ -60,6 +66,25 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected forget(_entry: Reservation) {}
   protected abstract disconnect(): void;
   protected runtime = 0;
+
+  // The logical placement is known before acquiring or contacting a machine.
+  binding() {
+    const { tree, computer, environment, profile } = this.placement;
+    return structuredClone({ tree, placement: { computer: computer.id, environment, profile } });
+  }
+
+  protected get environmentDirectory() {
+    return this.store.preparation(false).directory;
+  }
+
+  async #prepareEnvironment(allowCreate: boolean) {
+    try {
+      const intent = this.store.preparation(allowCreate);
+      await this.prepareEnvironment(bootstrap(this.#definition, intent));
+    } catch {
+      throw new EnvironmentUnavailable();
+    }
+  }
 
   // Serialize lifecycle changes across network awaits. Output and exit
   // notifications continue independently while another lease prepares.
@@ -110,6 +135,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (r.state === "attached") return;
       if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
       await this.provision();
+      await this.#prepareEnvironment(r.state === "acquired");
       r.state = "prepared";
       this.store.save(r);
     });
@@ -148,8 +174,11 @@ export abstract class LeasedProvider implements ComputeProvider {
         throw new SpawnRefused("Replica busy");
       try {
         await this.ready();
+        // A restart or disk change can occur even after a lease attached.
+        await this.#prepareEnvironment(false);
         await this.#check(r);
-      } catch {
+      } catch (error) {
+        if (error instanceof EnvironmentUnavailable) throw error;
         throw new SpawnRefused("Computer or revision unavailable");
       }
       if (this.closed) throw new SpawnRefused("Provider closed");

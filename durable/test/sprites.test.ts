@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { SpawnRefused, type ComputeProvider } from "../../protocol/compute/index.ts";
 import { commands } from "../compute/commands.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
+import { example } from "./environment-machine.ts";
 const { computer, environment, profile, tree, revision, directory, key } = request;
 const op = {
   key,
@@ -18,6 +19,103 @@ async function attached(provider: ComputeProvider, execution = request) {
   return lease;
 }
 
+test("Sprite prepares once over private stdin, checks after wake and restores the same prefix for execution", async (t) => {
+  const plan = example(tree);
+  const { provider, state, restart, db } = await localSprites(t, 60000, plan);
+  const execution = { ...request, environment: plan.environment };
+  await assert.rejects(provider.acquire(request), /placement/);
+  assert.equal(state.creates, 0);
+  const lease = await provider.acquire(execution);
+  state.setup = "drop";
+  await assert.rejects(provider.prepare(lease), /preparation/);
+  await assert.rejects(provider.attach(lease), /not prepared/);
+  assert.equal(state.exec.length, 0);
+  const prefix = String(db.prepare("SELECT directory FROM preparation").get()?.directory);
+  state.setup = "ok";
+  const recovered = await restart();
+  await recovered.prepare(lease);
+  await recovered.attach(lease);
+  const again = await restart();
+  await again.attach(lease);
+  await again.prepare(lease);
+  assert.equal(state.preparations.length, 2);
+  state.sprite!.status = "cold";
+  const run = await again.spawn(lease);
+  assert.equal(state.starts, 2);
+  assert.equal(state.preparations.length, 3);
+  for (const [i, { url, stdin }] of state.preparations.entries()) {
+    assert.deepEqual(url.searchParams.getAll("cmd"), [
+      "/usr/bin/env",
+      "-i",
+      "/bin/bash",
+      "--noprofile",
+      "--norc",
+      "-s",
+    ]);
+    assert.equal(stdin.includes(prefix), true);
+    assert.equal(stdin.includes("printf P"), i === 0);
+    assert.doesNotMatch(stdin, /local-test-token|\/workspace/);
+    if (i > 0) assert.doesNotMatch(stdin, /mkdir|chmod|CANARY|--noprofile/);
+  }
+  assert.doesNotMatch(JSON.stringify([state.sprite, state.exec]), /fixture-tool|printf P|local-test-token/);
+  assert.ok(state.exec[0].searchParams.getAll("cmd").includes("HOME=/var/tmp/" + prefix));
+  assert.equal(state.exec[0].searchParams.get("dir"), "/workspace/my dir");
+  state.socket!.send(Buffer.from([3, 0]));
+  await until(async () => !!(await again.reconcile(key))?.exit);
+  assert.equal((await again.observe(run, 0)).output.length, 0);
+  assert.equal((await commands(again).publish(op)).state, "succeeded");
+  assert.equal(state.deletes, 1);
+});
+
+test("a partial or failed Sprite setup cannot run a command or destroy a replacement", async (t) => {
+  for (const mode of ["incomplete", "failed", "replaced"] as const) {
+    await t.test(mode, async (t) => {
+      const plan = example(tree);
+      const { provider, state } = await localSprites(t, 60000, plan);
+      state.setup = mode;
+      const start = commands(provider).start({
+        ...op,
+        target: { ...op.target, placement: { ...op.target.placement, environment: plan.environment } },
+      });
+      if (mode === "replaced") await assert.rejects(start, /ownership/);
+      else assert.deepEqual(await start, { state: "failed", text: "Environment preparation failed" });
+      assert.equal(state.preparations.length, 1);
+      assert.equal(state.exec.length, 0);
+      assert.equal(state.deletes, mode === "replaced" ? 0 : 1);
+    });
+  }
+});
+
+test("closing during setup abandons the private connection and never replays a Project script", async (t) => {
+  const plan = example(tree);
+  const { provider, state, restart } = await localSprites(t, 60000, plan);
+  const lease = await provider.acquire({ ...request, environment: plan.environment });
+  state.setup = "hang";
+  const pending = assert.rejects(provider.prepare(lease), /Environment preparation failed/);
+  await until(() => state.preparations.length === 1);
+  await provider.close();
+  await pending;
+  state.setup = "failed";
+  const recovered = await restart();
+  await assert.rejects(recovered.prepare(lease), /Environment preparation failed/);
+  assert.equal(state.preparations.length, 2);
+  assert.doesNotMatch(state.preparations[1].stdin, /printf P|mkdir|chmod/);
+  assert.equal(state.exec.length, 0);
+  await recovered.release(lease);
+  assert.equal(state.deletes, 1);
+});
+
+test("a replacement between a successful check and launch receives no command", async (t) => {
+  const { provider, state } = await localSprites(t);
+  const lease = await attached(provider);
+  state.setup = "replaced";
+  await assert.rejects(provider.spawn(lease), SpawnRefused);
+  assert.equal(state.exec.length, 0);
+  await provider.detach(lease);
+  await assert.rejects(provider.release(lease), /ownership/);
+  assert.equal(state.deletes, 0);
+});
+
 test("shell uses a bounded private Computer, reattaches at a byte offset and publishes exactly once", async (t) => {
   const { provider, state, restart, db } = await localSprites(t);
   const bridge = commands(provider);
@@ -32,7 +130,7 @@ test("shell uses a bounded private Computer, reattaches at a byte offset and pub
     ephemeral_disk: false,
   });
   const query = state.exec[0].searchParams;
-  assert.deepEqual(query.getAll("cmd"), ["/bin/bash", "-c", op.args.command]);
+  assert.deepEqual(query.getAll("cmd").slice(-3), ["/bin/bash", "-c", op.args.command]);
   assert.equal(query.get("dir"), "/workspace/my dir");
   await until(() => state.input.length > 0);
   assert.deepEqual(state.input, [Buffer.from([4])]);
@@ -194,6 +292,33 @@ test("failed preparation cleans up owned resources only, even when a create repl
       assert.equal(state.deletes, failure === "collision" ? 0 : 1);
       assert.equal(state.exec.length, 0);
     });
+});
+
+test("an interrupted cleanup cannot transfer an installation to a new Sprite", async (t) => {
+  const fixture = await localSprites(t);
+  const { provider, state, restart, db } = fixture;
+  const first = await attached(provider);
+  const directory = () => fixture.db.prepare("SELECT directory FROM preparation").get()?.directory;
+  const prefix = directory();
+  assert.ok(prefix);
+  await provider.detach(first);
+  // Remote deletion succeeded but SQLite could not forget the installation.
+  db.exec(`CREATE TRIGGER interrupt BEFORE DELETE ON preparation
+    BEGIN SELECT RAISE(ABORT, 'interrupted'); END`);
+  await assert.rejects(provider.release(first), /interrupted/);
+  assert.equal(state.deletes, 1);
+  assert.equal(directory(), prefix);
+  assert.ok(JSON.parse(String(db.prepare("SELECT machine FROM computer").get()?.machine))?.deleting);
+  db.exec("DROP TRIGGER interrupt");
+  const recovered = await restart();
+  await recovered.release(first);
+  assert.equal(directory(), undefined);
+  const second = await attached(recovered, { ...request, key: "second" });
+  assert.notEqual(directory(), prefix);
+  assert.match(state.preparations[1].stdin, /mkdir/);
+  await recovered.detach(second);
+  await recovered.release(second);
+  assert.equal(state.deletes, 2);
 });
 
 test("publication survives a lost deletion reply without deleting twice", async (t) => {

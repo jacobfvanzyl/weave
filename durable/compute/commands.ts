@@ -1,8 +1,42 @@
 // Opt-in bridge for the existing Pi weave_shell service. The caller supplies
 // placement and grant checks. Only start can create a new process.
-import { PublicationConflict, SpawnRefused } from "../../protocol/compute/index.ts";
+import { EnvironmentUnavailable, PublicationConflict, SpawnRefused } from "../../protocol/compute/index.ts";
 import type { ComputeProvider, Lease, Output } from "../../protocol/compute/index.ts";
-import type { Operation, Receipt } from "../native/types.ts";
+import { isDeepStrictEqual } from "node:util";
+import type { Operation, Receipt, Service, Target } from "../native/types.ts";
+import type { LeasedProvider } from "./leased.ts";
+
+// Bind an already resolved Computer to one grant. The caller owns policy,
+// including selecting the grant and rechecking it when approval arrives.
+// A new provider cannot substitute a different installation after restart.
+export function shellService(
+  provider: LeasedProvider,
+  policy: Pick<Service, "resolve" | "describe" | "authorized">,
+): Service {
+  const { tree, placement } = provider.binding();
+  const { environment } = placement;
+  const bridge = commands(provider);
+  const matches = (target: Target) => target.tree === tree && isDeepStrictEqual(target.placement, placement);
+  return {
+    resolve(selection) {
+      const target = policy.resolve(selection);
+      if (
+        !target ||
+        target.tree !== tree ||
+        (target.environment && target.environment !== environment.id) ||
+        (target.placement && !matches(target))
+      )
+        return null;
+      return { ...target, placement: structuredClone(placement) };
+    },
+    describe: (op) => policy.describe(op) + " · " + environment.id + "@" + environment.version,
+    authorized: (op) => matches(op.target) && policy.authorized(op),
+    start: (op) =>
+      matches(op.target) ? bridge.start(op) : { state: "failed", text: "Placement unavailable" },
+    reconcile: (op) => (matches(op.target) ? bridge.reconcile(op) : null),
+    publish: (op) => (matches(op.target) ? bridge.publish(op) : null),
+  };
+}
 
 // Keep a bounded preview in the tool result. Decode each byte stream independently.
 function preview(output: readonly Output[]) {
@@ -48,16 +82,23 @@ export function commands(provider: ComputeProvider) {
       try {
         await provider.prepare(lease);
         await provider.attach(lease);
-      } catch {
+      } catch (error) {
         await release(lease);
-        return { state: "failed", text: "Computer or revision unavailable" };
+        return {
+          state: "failed",
+          text: error instanceof EnvironmentUnavailable ? error.message : "Computer or revision unavailable",
+        };
       }
       try {
         await provider.spawn(lease);
       } catch (error) {
         if (error instanceof SpawnRefused) {
           await release(lease);
-          return { state: "failed", text: "Command refused before execution" };
+          return {
+            state: "failed",
+            text:
+              error instanceof EnvironmentUnavailable ? error.message : "Command refused before execution",
+          };
         }
         // The process may own the only copy of an edit. Keep the lease.
       }

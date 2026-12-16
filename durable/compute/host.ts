@@ -10,6 +10,7 @@ import {
   type Size,
 } from "../../protocol/compute/index.ts";
 import { LeasedProvider, type ComputerOptions } from "./leased.ts";
+import type { Bootstrap } from "./bootstrap.ts";
 import { checkSize } from "./placement.ts";
 import type { Reservation } from "./receipts.ts";
 
@@ -19,7 +20,14 @@ type Page = {
   gap: boolean;
   exit: Exit | null;
 };
-type Hello = { writerFence?: number; version: number; os: string; arch: string; identity: string };
+type Hello = {
+  environment?: number;
+  writerFence?: number;
+  version: number;
+  os: string;
+  arch: string;
+  identity: string;
+};
 
 export class Connection {
   #child: ChildProcessWithoutNullStreams;
@@ -57,7 +65,7 @@ export class Connection {
     const line = JSON.stringify({ action, id, ...params }) + "\n";
     if (Buffer.byteLength(line) > 256 * 1024) throw Error("Host request too large");
     const response = await new Promise<string | undefined>((resolve) => {
-      const timer = setTimeout(() => this.close(), 20000);
+      const timer = setTimeout(() => this.close(), action === "bootstrap" ? 130000 : 20000);
       this.#reply = (value) => {
         clearTimeout(timer);
         this.#reply = undefined;
@@ -115,6 +123,7 @@ export class HostProvider extends LeasedProvider {
       const identity = this.store.host();
       if (
         hello.version !== 1 ||
+        hello.environment !== 1 ||
         ("reserve" in this.replica && hello.writerFence !== 1) ||
         hello.os !== os ||
         hello.arch !== arch ||
@@ -144,6 +153,10 @@ export class HostProvider extends LeasedProvider {
   protected async ready() {
     await this.connect();
   }
+  protected async prepareEnvironment(step: Bootstrap) {
+    const link = await this.connect();
+    await link.call("bootstrap", "", step);
+  }
   protected async cleanup() {
     this.disconnect();
   }
@@ -167,7 +180,7 @@ export class HostProvider extends LeasedProvider {
       this.store.save(entry);
     }
     const result = await link.call<{ refused: true } | null>("spawn", run.handle.id, {
-      start: { directory, program, root: run.reservation?.root },
+      start: { directory, program, root: run.reservation?.root, environment: this.environmentDirectory },
     });
     if (result?.refused) {
       if ("reserve" in this.replica && run.reservation) await this.replica.refused(run.reservation);

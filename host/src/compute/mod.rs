@@ -4,7 +4,9 @@ mod process;
 
 use std::fs::File;
 use std::io::Write;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
@@ -58,6 +60,8 @@ struct Root {
 struct Start {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root: Option<Root>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    environment: String,
     directory: String,
     program: Program,
 }
@@ -66,10 +70,23 @@ struct Start {
 #[serde(tag = "action", rename_all = "camelCase")]
 enum Action {
     Hello,
-    Spawn { start: Start },
-    Observe { cursor: usize },
-    Write { data: String },
-    Resize { size: Size },
+    Bootstrap {
+        directory: String,
+        create: bool,
+        script: String,
+    },
+    Spawn {
+        start: Start,
+    },
+    Observe {
+        cursor: usize,
+    },
+    Write {
+        data: String,
+    },
+    Resize {
+        size: Size,
+    },
     Screen,
     Cancel,
     Finish,
@@ -119,10 +136,36 @@ impl Record {
     }
 }
 
+// Keep the verified directory open through launch. A replica reservation can
+// take time, during which an unrelated directory could take the same name.
+struct Installation {
+    client: u64,
+    directory: String,
+    handle: File,
+}
+
+impl Installation {
+    fn present(&self, state: &Path) -> bool {
+        let Ok(original) = self.handle.metadata() else {
+            return false;
+        };
+        state
+            .join(&self.directory)
+            .symlink_metadata()
+            .is_ok_and(|current| {
+                current.is_dir()
+                    && current.mode() & 0o077 == 0
+                    && current.dev() == original.dev()
+                    && current.ino() == original.ino()
+            })
+    }
+}
+
 struct Service {
     identity: String,
     state: PathBuf,
     root: PathBuf,
+    verified: Option<Installation>,
     live: Option<Running>,
     controller: Option<u64>,
 }
@@ -155,8 +198,48 @@ impl Service {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
-                json!({"version":1,"writerFence":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
+                json!({"version":1,"writerFence":1,"environment":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
             );
+        }
+        if let Action::Bootstrap {
+            directory,
+            create,
+            script,
+        } = action
+        {
+            self.verified = None;
+            ensure!(!self.state.join("writer").exists(), "busy");
+            let name = directory.strip_prefix("weave-env-").context("bad prefix")?;
+            ensure!(
+                name.len() == 36 && name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
+                "invalid environment directory"
+            );
+            let prefix = self.state.join(&directory);
+            if create {
+                std::fs::DirBuilder::new().mode(0o700).create(&prefix)?;
+            }
+            let handle = File::options()
+                .read(true)
+                .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+                .open(&prefix)?;
+            let installation = Installation {
+                client,
+                directory,
+                handle,
+            };
+            ensure!(installation.present(&self.state), "not private");
+            let result = process::bootstrap(&self.state, &script).await;
+            // Never remove a namesake or an existing installation.
+            ensure!(
+                installation.present(&self.state),
+                "environment directory replaced"
+            );
+            if result.is_err() && create {
+                std::fs::remove_dir_all(&prefix)?;
+            }
+            result?;
+            self.verified = Some(installation);
+            return Ok(Value::Null);
         }
         ensure!(
             id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
@@ -201,22 +284,23 @@ impl Service {
             if writer.exists() {
                 return Ok(json!({"refused":true}));
             }
+            // A new service or connection must repeat the read-only checks.
+            // Never silently fall back to the machine's default environment.
+            let Some(installation) = self.verified.take() else {
+                return Ok(json!({"refused":true}));
+            };
+            if installation.client != client
+                || installation.directory != start.environment
+                || !installation.present(&self.state)
+            {
+                return Ok(json!({"refused":true}));
+            }
             let mut file = private_file(&intent, true)?;
             file.write_all(hash.as_bytes())?;
             file.sync_all()?;
             write_private(&writer, &id)?;
             File::open(&self.state)?.sync_all()?;
-            self.live = Some(
-                process::start(
-                    &self.state,
-                    cwd,
-                    id,
-                    start.program,
-                    result,
-                    start.root.is_some(),
-                )
-                .await?,
-            );
+            self.live = Some(process::start(&self.state, cwd, id, start, result).await?);
             self.controller = None;
             return Ok(Value::Null);
         }
@@ -344,6 +428,7 @@ pub async fn serve(state: &Path, root: &Path) -> Result<()> {
         identity,
         state,
         root,
+        verified: None,
         live: None,
         controller: None,
     }));

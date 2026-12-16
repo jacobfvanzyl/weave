@@ -14,7 +14,13 @@ export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts
 export { TreeClient, TreeError, type Repository };
 export { nativeFiles, type FileGrant } from "./files.ts";
 export { HostProvider } from "../durable/compute/host.ts";
-export { commands } from "../durable/compute/commands.ts";
+export { commands, shellService } from "../durable/compute/commands.ts";
+export {
+  reviewEnvironment,
+  resolveEnvironment,
+  type Requirements,
+  type ProjectTrust,
+} from "../durable/compute/environment.ts";
 
 export class WorkingTree {
   readonly client: TreeClient;

@@ -47,7 +47,14 @@ export class Receipts {
     this.#db = db;
     db.exec(`
       CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT);
+      CREATE TABLE IF NOT EXISTS preparation (id INTEGER PRIMARY KEY CHECK(id=1), directory TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS computer (id INTEGER PRIMARY KEY CHECK(id=1),binding TEXT, machine TEXT);
+      -- Forget all evidence for a disposed machine in the same atomic write.
+      CREATE TRIGGER IF NOT EXISTS forget_installation AFTER UPDATE OF machine ON computer
+        WHEN NEW.machine IS NULL BEGIN
+          DELETE FROM host;
+          DELETE FROM preparation;
+        END;
       CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, request_key TEXT UNIQUE, active INTEGER, receipt TEXT);
       CREATE TABLE IF NOT EXISTS output (id TEXT, offset INTEGER, stream TEXT, bytes BLOB, PRIMARY KEY(id,offset));
     `);
@@ -72,9 +79,19 @@ export class Receipts {
   }
 
   bind(machine: Identity | null) {
-    this.#db.prepare("UPDATE computer SET machine=?").run(JSON.stringify(machine));
-    if (!machine) this.#db.exec("DELETE FROM host");
+    this.#db.prepare("UPDATE computer SET machine=?").run(machine && JSON.stringify(machine));
     this.machine = machine;
+  }
+
+  // Write intent before sending any script. Even a lost response or a provider
+  // crash can only lead to a read-only check of this same private directory.
+  preparation(allowCreate: boolean) {
+    const directory = this.#db.prepare("SELECT directory FROM preparation WHERE id=1").get()?.directory;
+    if (typeof directory === "string") return { directory, create: false };
+    if (!allowCreate) throw Error("No Environment receipt");
+    const name = "weave-env-" + crypto.randomUUID();
+    this.#db.prepare("INSERT INTO preparation VALUES(1,?)").run(name);
+    return { directory: name, create: true };
   }
 
   save(r: Reservation) {
