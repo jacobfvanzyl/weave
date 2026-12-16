@@ -32,6 +32,7 @@ export type Target = Selection & {
   home?: string | null;
   grant?: string;
   revision?: number;
+  revisionId?: string;
   placement?: Pick<Execution, "computer" | "profile" | "environment">;
 };
 export type Resolve = Selection & {
@@ -57,6 +58,7 @@ export type Call = {
   target?: Target;
   requestId?: string;
   answer?: Answer;
+  pinning?: boolean;
   started?: boolean;
   retry?: number;
   publication?: Receipt;
@@ -75,8 +77,11 @@ export type Service = {
 };
 export type Services = {
   session(id: string): Selection | null;
-  files: Service;
-  compute: Service;
+  files: Service & {
+    // Select the grant synchronously. Resolve its revision outside Pi's commit.
+    pin?(target: Target): Promise<{ revision: number; revisionId: string }>;
+  };
+  compute?: Service;
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
   mcp?: Service & { tools: ToolSpec[] };
 };

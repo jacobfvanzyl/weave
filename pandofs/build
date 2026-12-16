@@ -12,7 +12,7 @@ mkdir -p dist
 jq -n --arg sdk "$source_dir/sdk/index.ts" '{
   extends:"../../durable/tsconfig.json",
   compilerOptions:{noUnusedParameters:false,erasableSyntaxOnly:false,module:"ESNext",moduleResolution:"Bundler",types:["node"],
-    typeRoots:["../../durable/node_modules/@types"],paths:{"@pandofs/contracts/sdk":[$sdk]}},
+    typeRoots:["../../durable/node_modules/@types"],paths:{"@pandofs/contracts/sdk":[$sdk],"diff":["../../durable/node_modules/diff"]}},
   include:["../*.ts"]
 }' >dist/tsconfig.json
 if [[ ${1:-} == --test ]]; then

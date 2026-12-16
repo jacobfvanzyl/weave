@@ -77,6 +77,47 @@ a new import. `discard(project, tree)` can abandon a preview or incomplete
 upload before the proposal is recorded. It never deletes source files or
 PandoFS data. See [recovery tests](catalog.test.ts).
 
+## Native Pi file tools
+
+Use [nativeFiles](files.ts) in the local Thread's service factory. Keep
+the scoped clients and grant map private to that Thread. A detached
+Thread can use `thread.grantTree(tree)` after the owner authorizes the tree.
+
+```ts
+const grants = new Map<string, FileGrant>();
+grants.set(tree, { id: grantVersion, files: new WorkingTree(client, db), writable: true });
+const services = () => ({
+  session: (id: string) => sessions.get(id) ?? null,
+  files: nativeFiles(id => grants.get(id)),
+});
+```
+
+Use a non-secret version ID for each immutable grant and change it when
+scope or permissions change. Reopen the same revision index on restart.
+The service checks the original grant on each call. PandoFS enforces the
+client's tree, prefix, permissions and expiry. All paths are relative to
+the selected Session directory or the root for an explicit tree.
+No shell, Host, replica or lease is required.
+
+| Pi tools | Behavior |
+| --- | --- |
+| `weave_list`, `weave_stat`, `weave_glob`, `weave_search` | Inspect an immutable revision. Search returns literal matches with byte offsets. |
+| `weave_read` | Read up to 32 KiB of UTF-8. Continue at the exclusive end offset with the same revision. |
+| `weave_history`, `weave_diff` | Inspect a path over 24 revisions at a time. Pass `earlier` as the next `revision`. Compare text files up to 256 KiB with `from` or show the latest change in the window. |
+| `weave_checkpoint` | Return the current durable revision. No extra snapshot or Git commit is needed. |
+| `weave_edit`, `weave_patch` | Create or replace a file, or replace one unique text match. Insert up to 256 KiB into a file of up to 8 MiB. |
+| `weave_rename`, `weave_delete` | Move without overwriting, or remove a file, link or empty directory. |
+| `weave_restore` | Copy one regular file's earlier contents into a new revision. The parent must exist. The 256 KiB replacement limit applies. This does not restore metadata or roll back other paths. |
+
+Every mutation needs approval. Pi checks `expectedRevision` or the last
+observed revision for that tree when available, then binds the operation
+to the precise PandoFS revision before asking. A concurrent save invalidates
+a stale write. A move leaves the approved target unchanged. After a lost
+reply, PandoFS can return the original receipt for the same operation key,
+base and bytes. An uncertain outcome stops automatic retries. The
+[integration tests](catalog.test.ts) exercise these paths with a local Pi
+Thread and synthetic data.
+
 ## Using the adapter
 
 See [the fixture](test.ts) for a complete example.

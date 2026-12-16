@@ -2,13 +2,14 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import type { ToolSpec } from "../waits.ts";
 import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
 type McpReply = { isError?: boolean; content: { type: string; text?: string }[] };
-import { compile, obj, opt, str } from "@earendil-works/pi-schema";
+import { compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
+import { fileRead, relativePath } from "./file-policy.ts";
 import { ask, result, unknown } from "../waits.ts";
 
 const path = obj({ path: str() });
-const files = (
+const basicFiles = (
   [
     ["list", "List a relative directory.", path],
     ["read", "Read a file.", path],
@@ -18,6 +19,51 @@ const files = (
     ["history", "List file revisions.", path],
   ] as const
 ).map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
+const revision = opt(int({ minimum: 1 }));
+const mutation = { path: str(), expectedRevision: revision };
+const scopedFiles = (
+  [
+    ["list", "List a relative directory. Use . for the root.", obj({ path: str(), revision })],
+    ["stat", "Inspect a path at the current or an earlier revision.", obj({ path: str(), revision })],
+    [
+      "read",
+      "Read UTF-8 text. Optional offset and length count bytes.",
+      obj({
+        path: str(),
+        revision,
+        offset: opt(int({ minimum: 0 })),
+        length: opt(int({ minimum: 1, maximum: 32768 })),
+      }),
+    ],
+    ["glob", "Find paths by glob relative to a directory.", obj({ path: str(), pattern: str(), revision })],
+    [
+      "search",
+      "Find literal text, optionally under a relative path.",
+      obj({ query: str(), path: opt(str()), revision }),
+    ],
+    [
+      "history",
+      "Show recent changes to a file, optionally ending at a revision.",
+      obj({ path: str(), revision }),
+    ],
+    [
+      "diff",
+      "Compare a file with an earlier revision. Defaults to the last change.",
+      obj({ path: str(), from: revision, revision }),
+    ],
+    ["checkpoint", "Return the current immutable Working Tree revision.", obj({})],
+    ["edit", "Create or replace a UTF-8 file.", obj({ ...mutation, text: str() })],
+    ["patch", "Replace one unique exact text match.", obj({ ...mutation, oldText: str(), text: str() })],
+    ["rename", "Move a path without overwriting the destination.", obj({ ...mutation, to: str() })],
+    ["delete", "Remove a path from the Working Tree.", obj(mutation)],
+    [
+      "restore",
+      "Restore one file's contents from an earlier revision.",
+      obj({ ...mutation, revision: int({ minimum: 1 }) }),
+    ],
+  ] as const
+).map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
+const fileTools = (services: Services) => (services.files.pin ? scopedFiles : basicFiles);
 const shell = {
   name: "weave_shell",
   description: "Run a shell command in the selected working tree.",
@@ -95,7 +141,7 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
 }
 
 export function catalog(services: Services) {
-  return [...files, shell, api, ...(services.mcp?.tools ?? [])];
+  return [...fileTools(services), ...(services.compute ? [shell] : []), api, ...(services.mcp?.tools ?? [])];
 }
 
 // The private target is a versioned grant reference, never a credential.
@@ -113,16 +159,10 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
     append({ kind: "question", requestId: callId, question: args.question });
     return;
   }
-  const file = files.some((f) => f.name === name);
+  const file = fileTools(services).some((f) => f.name === name);
   c.service = file ? "files" : name === shell.name ? "compute" : "mcp";
   const service = services[c.service];
-  if (
-    file &&
-    ((args.path != null && typeof args.path !== "string") ||
-      args.path?.startsWith("/") ||
-      args.path?.split("/").includes("..") ||
-      args.path?.includes("\0"))
-  )
+  if (file && [args.path, args.to].some((p) => p !== undefined && !relativePath(p)))
     return refuse("Use a path inside the working tree");
   if (!service) return refuse("Tool unavailable");
   const context = s.home ? services.session(s.home) : { tree: s.tree };
@@ -131,16 +171,26 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;
   const target = service.resolve({ home: s.home, ...context, name, args, minimumRevision });
   if (!target) return refuse("Target unavailable");
-  if (c.service !== "mcp" && (target.tree !== context?.tree || target.revision == null))
+  const pin = file && !!services.files.pin;
+  if (c.service !== "mcp" && (target.tree !== context?.tree || (!pin && target.revision == null)))
     return refuse("Invalid working tree binding");
   c.target = target;
   c.key = s.generation + "/" + callId;
-  if (!file || name === "weave_edit") c.requestId = callId;
+  if (pin) {
+    c.pinning = true;
+    return;
+  }
+  present(c as Operation, service, append);
+}
+
+export function present(c: Operation, service: Service, append: Append) {
+  const { name, callId } = c;
+  if (c.service !== "files" || !fileRead(name)) c.requestId = callId;
   append({
     kind: "toolProposed",
     tool: name,
     callId,
-    summary: service.describe(c as Operation),
+    summary: service.describe(c),
     ...(c.requestId ? { approvalId: c.requestId } : {}),
   });
 }

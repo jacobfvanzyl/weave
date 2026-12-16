@@ -8,7 +8,8 @@ import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate } from "./protocol.ts";
 import { admit, bind, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
-import { catalog, finish, propose } from "./tools.ts";
+import { fileRead } from "./file-policy.ts";
+import { catalog, finish, present, propose } from "./tools.ts";
 
 const heartbeat = 60_000;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -16,6 +17,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 export class Thread {
   #tail = Promise.resolve();
   #busy = false;
+  #pinKey?: string;
   #stopping = false;
   #last?: Pick<Snapshot, "head">;
   private threadId!: string;
@@ -226,6 +228,7 @@ export class Thread {
       if (t.cancel && !(c?.started && !c.reply)) return { abort: live.run!.taskId };
       if (!c || (c.requestId && !c.answer)) return {};
       if ((await tx.task(c.task))?.state.status !== "sleeping") return {};
+      if (c.pinning) return { pin: copy(c as Operation) };
       let reply = c.reply;
       if (!reply && c.answer?.kind === "text") reply = result(c.answer.text);
       if (!reply && c.answer?.kind === "decision" && !c.answer.allow)
@@ -242,15 +245,54 @@ export class Thread {
     // An abort can leave retained follow-ups in an idle Pi inbox.
     if (step.resume) await this.root.submit({ type: "continue" }, context);
     if (step.signal) this.pi.resume();
+    if (step.pin && this.#pinKey !== step.pin.key) this.#pin(step.pin);
     if (step.dispatch) await this.#dispatch(step.dispatch);
     await this.#publish();
     const { active, at } = this.pi.wake();
     const when = Math.min(
-      active || this.#busy ? Date.now() + heartbeat : Infinity,
+      active || this.#busy || step.pin ? Date.now() + heartbeat : Infinity,
       at ?? Infinity,
       this.#busy ? Infinity : (step.retry ?? Infinity),
     );
     await this.alarm(Number.isFinite(when) ? when : null);
+  }
+
+  // This read can be repeated after eviction. The tree, directory and
+  // grant are already durable. Never reselect from the current Session.
+  #pin(c: Operation) {
+    this.#pinKey = c.key;
+    const files = this.services.files;
+    const work = async () => {
+      const binding = await files.pin?.(c.target).catch(() => undefined);
+      await this.#serial(async () => {
+        if (this.#stopping || this.#pinKey !== c.key) return;
+        this.#pinKey = undefined;
+        await this.#edit((s, { append }) => {
+          const saved = s.turn?.call;
+          if (!saved?.pinning || saved.key !== c.key || s.turn?.cancel) return;
+          delete saved.pinning;
+          const minimum = s.revisions?.find((r) => r.tree === c.target.tree)?.revision;
+          if (
+            !binding ||
+            !Number.isSafeInteger(binding.revision) ||
+            binding.revision < (minimum ?? 1) ||
+            !binding.revisionId
+          ) {
+            saved.reply = result("Working Tree revision unavailable", true);
+            return;
+          }
+          const expected = saved.args.expectedRevision ?? minimum;
+          if (!fileRead(saved.name) && expected != null && expected !== binding.revision) {
+            saved.reply = result("Working Tree changed. Read the current revision before editing.", true);
+            return;
+          }
+          saved.target = { ...saved.target, revision: binding.revision, revisionId: binding.revisionId };
+          present(saved as Operation, files, append);
+        });
+        await this.#advance();
+      });
+    };
+    this.background(work());
   }
 
   // Never hold the command queue across provider I/O. Persist start before

@@ -9,6 +9,7 @@ import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts"
 import { invoke } from "./helper.ts";
 export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
 export { TreeClient, TreeError };
+export { nativeFiles, type FileGrant } from "./files.ts";
 export { HostProvider } from "../durable/compute/host.ts";
 export { commands } from "../durable/compute/commands.ts";
 

@@ -93,17 +93,21 @@ to the running Thread.
 
 ## File and compute providers
 
-The service factory supplies a Session resolver, files, compute and optional
-MCP tools. The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
-contract on a single synthetic file. WVE-293 and WVE-294 own the persistent
-tree and compute backends. The [compute contract](../../protocol/compute/README.md)
+The service factory supplies a Session resolver and files. Compute and MCP
+tools are optional. Without a compute service Pi omits `weave_shell`.
+The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
+contract on a single synthetic file. The opt-in [PandoFS file service](../../pandofs/README.md#native-pi-file-tools)
+provides revision-pinned operations on a shared Working Tree. The [compute contract](../../protocol/compute/README.md)
 defines how a provider can serve the shell tool with an approved placement.
 
 1. Resolve the selected tree and relative directory using the Session's
    grants, or an explicitly granted tree when detached. File navigation,
    reads, search, edits, history and diffs never start compute. Shell calls
    require a compute policy. Resolve without acquiring the instance.
-2. Bind an immutable target, revision, arguments and receipt key before
+2. For a service with asynchronous `pin`, Pi first records the selection
+   and grant reference, then looks up the revision outside the transaction.
+   Recovery repeats this read against the saved selection. Cancellation
+   discards its result. Bind an immutable target, revision, arguments and receipt key before
    asking for approval. Describe the target in a public summary. A move
    leaves the existing approval on the original target. A denial, expired
    grant or changed revision cannot authorize another operation.

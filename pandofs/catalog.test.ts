@@ -16,7 +16,8 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { TreeCatalog, TreeClient, WorkingTree } from "./index.ts";
+import type { Operation, Receipt } from "../durable/native/types.ts";
+import { nativeFiles, TreeCatalog, TreeClient, WorkingTree } from "./index.ts";
 
 const mode = "--unencrypted-dev";
 const project = "project-A";
@@ -89,8 +90,8 @@ function fixture(t: TestContext) {
       db = new DatabaseSync(database);
       catalog = new TreeCatalog(db, options);
     },
-    async access(tree: string) {
-      const server = spawn("bun", ["fixture.mjs", mode, repository, tree], {
+    async access(tree: string, prefix = "") {
+      const server = spawn("bun", ["fixture.mjs", mode, repository, tree, prefix], {
         stdio: ["ignore", "pipe", "inherit"],
       });
       services.push(server);
@@ -327,4 +328,195 @@ test("a tracked build script and a selected ignored file survive checkout import
     ["extra/choice", "nested"],
   ] as const)
     assert.equal((await files.read(head, path)).toString(), text);
+});
+
+async function fileFixture(t: TestContext) {
+  const f = fixture(t);
+  mkdirSync(f.directory + "/src");
+  f.write("src/notes", "hello π\n");
+  f.write("src/duplicate", "aaa");
+  const { tree, approval } = await f.catalog.preview(f.folder);
+  await f.catalog.approve(project, tree, approval);
+  await f.catalog.publish(project, tree);
+  const { files } = await f.access(tree, "src");
+  const grant = { id: "scoped-v1", files, writable: true };
+  const service = nativeFiles((id) => (id === tree ? grant : undefined));
+  let counter = 0;
+  async function prepare(tool: string, args: Operation["args"] = {}): Promise<Operation> {
+    const name = "weave_" + tool;
+    const target = service.resolve({ name, tree, home: "session", directory: "src", args });
+    assert.ok(target);
+    const key = "op/" + ++counter;
+    return {
+      name,
+      args,
+      service: "files",
+      target: { ...target, ...(await service.pin!(target)) },
+      key,
+      task: 1 as Operation["task"],
+      callId: key,
+      requestId: key,
+      answer: { kind: "decision", allow: true },
+    };
+  }
+  const run = async (tool: string, args: Operation["args"] = {}, state: Receipt["state"] = "succeeded") => {
+    const result = await service.start(await prepare(tool, args));
+    assert.equal(result?.state, state, tool + ": " + result?.text);
+    return result!;
+  };
+  return { f, tree, files, grant, service, prepare, run };
+}
+
+test("Pi file tools use exact snapshots, scoped names, byte ranges and reversible writes", async (t) => {
+  const { run, files, prepare, service, f } = await fileFixture(t);
+  const path = "notes";
+  assert.equal((await run("checkpoint")).revision, 1);
+  assert.match((await run("list", { path: "." })).text!, /"path":"notes"/);
+  assert.match((await run("glob", { path: ".", pattern: "n*" })).text!, /"notes"/);
+  assert.match((await run("search", { query: "π" })).text!, /"offset":6/);
+  assert.match((await run("stat", { path })).text!, /"size":9/);
+  assert.match((await run("read", { path, offset: 6, length: 2 })).text!, /π$/);
+  await run("read", { path, offset: 7, length: 1 }, "failed");
+  assert.match((await run("read", { path, length: 7 })).text!, /Bytes 0\.\.6 of 9\nhello $/);
+  const before = await prepare("read", { path });
+  await run("patch", { path: "duplicate", oldText: "aa", text: "b" }, "failed");
+  assert.equal((await run("patch", { path, oldText: "π", text: "world" })).revision, 2);
+  assert.match((await service.start(before))!.text!, /hello π/);
+  assert.match((await run("diff", { path })).text!, /-hello π\n\+hello world/);
+  assert.match((await run("search", { query: "π", revision: 1 })).text!, /"notes"/);
+  assert.match((await run("history", { path })).text!, /"revision":2,"kind":"changed"/);
+  assert.equal((await run("rename", { path, to: "renamed" })).revision, 3);
+  assert.equal((await run("delete", { path: "renamed" })).revision, 4);
+  assert.equal((await run("edit", { path: "other", text: "keep" })).revision, 5);
+  assert.equal((await run("restore", { path, revision: 1 })).revision, 6);
+  assert.match((await run("read", { path })).text!, /hello π/);
+  assert.match((await run("read", { path, revision: 2 })).text!, /hello world/);
+  assert.match((await run("diff", { path, from: 2 })).text!, /\+hello π/);
+  assert.equal((await files.read(6, "src/other")).toString(), "keep");
+  assert.equal(readFileSync(f.directory + "/src/notes", "utf8"), "hello π\n");
+});
+
+test("file access enforces the directory, both rename paths, tree, original grant and approval", async (t) => {
+  const { run, files, prepare, service, tree, grant } = await fileFixture(t);
+  const path = "notes";
+  for (const bad of ["..", "/notes", "../source", "a/../source", "a//b", "a\\b", "c:/test", "x\0"]) {
+    await run("read", { path: bad }, "failed");
+    await run("rename", { path, to: bad }, "failed");
+  }
+  await run("delete", { path: "." }, "failed");
+  await run("edit", { path, text: "wrong version", expectedRevision: 3 }, "failed");
+  const op = await prepare("edit", { path, text: "deny" });
+  assert.equal((await service.start({ ...op, answer: undefined }))?.state, "failed");
+  assert.equal(
+    (await service.start({ ...op, target: { ...op.target, revisionId: "wrong" } }))?.state,
+    "failed",
+  );
+  assert.equal(service.resolve({ tree: "other", home: null, name: "weave_read", args: { path } }), null);
+  await assert.rejects(files.read(1, "source"), { code: "forbidden" });
+  grant.writable = false;
+  assert.equal(service.resolve({ tree, home: null, name: op.name, args: op.args }), null);
+  assert.equal(await service.authorized(op), false);
+  grant.writable = true;
+  grant.id = "rotated";
+  assert.equal((await service.start(op))?.state, "failed");
+  assert.equal((await service.reconcile!({ ...op, started: true }))?.state, "unknown");
+  assert.equal(await files.head(), 1);
+});
+
+test("stale approval fails and an unacknowledged write recovers its original revision exactly once", async (t) => {
+  const { prepare, service, files, run } = await fileFixture(t);
+  const path = "notes";
+  const stale = await prepare("delete", { path });
+  const op = await prepare("edit", { path, text: "changed" });
+  const position = files.position.bind(files);
+  files.position = async () => {
+    throw Error("reply lost");
+  };
+  assert.equal((await service.start(op))?.state, "retry");
+  files.position = position;
+  assert.equal(await files.head(), 2);
+  assert.equal((await service.start(stale))?.state, "failed");
+  await run("edit", { path, text: "later" });
+  assert.equal((await service.reconcile!({ ...op, started: true }))?.revision, 2);
+  assert.equal(await files.head(), 3);
+  assert.equal((await files.read(3, "src/notes")).toString(), "later");
+});
+
+// Resolve Pi through Node so it uses its own installed provider registry.
+async function nativeClient(): Promise<typeof import("../durable/test/native-client.ts")> {
+  return import(new URL("../../durable/test/native-client.ts", import.meta.url).href);
+}
+
+test("real Pi uses PandoFS without compute and keeps the original directory through restart and move", async (t) => {
+  const { open } = await nativeClient();
+  const { files, tree, service, f, grant } = await fileFixture(t);
+  const c = await open(t, () => ({
+    files: service,
+    session: (id) => (id === "a" ? { tree, directory: "src" } : null),
+  }));
+  await c.thread.setHome("a");
+  await c.submit("read", "read notes");
+  await c.wait("turnEnded");
+  assert.match((await c.wait("assistant")).text, /hello π/);
+  await c.submit("change", "edit approved");
+  const proposal = await c.wait("toolProposed", 2);
+  assert.ok(proposal.approvalId);
+  assert.match(proposal.summary, /src/);
+  await c.thread.setHome(null);
+  await c.restart();
+  await c.command("allow", "change", {
+    kind: "answer",
+    requestId: proposal.approvalId,
+    answer: { kind: "decision", allow: true },
+  });
+  await c.wait("turnEnded", 2);
+  assert.equal(await files.head(), 2);
+  assert.equal((await files.read(2, "src/notes")).toString(), "approved");
+  assert.doesNotMatch(JSON.stringify(c.frames), /scoped-v1/);
+  const root = await f.access(tree);
+  Object.assign(grant, { files: root.files, id: "root-v2" });
+  await c.thread.grantTree(tree);
+  await c.submit("detached", "read source");
+  await c.wait("turnEnded", 3);
+  assert.match((await c.wait("assistant", 3)).text, /initial/);
+  await files.edit(2, "src/notes", Buffer.from("concurrent"), "outside");
+  await c.submit("stale", "edit stale");
+  await c.wait("turnEnded", 4);
+  assert.match((await c.wait("assistant", 4)).text, /changed/);
+  assert.equal(await files.head(), 3);
+});
+
+test("Pi recovers a committed file mutation after eviction without overwriting a later save", async (t) => {
+  const { open } = await nativeClient();
+  const { files, tree, service } = await fileFixture(t);
+  const committed = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const start = service.start;
+  let starts = 0;
+  service.start = async (c) => {
+    starts++;
+    const result = await start(c);
+    committed.resolve();
+    await release.promise;
+    return result;
+  };
+  const c = await open(t, () => ({ files: service, session: () => ({ tree, directory: "src" }) }));
+  await c.thread.setHome("a");
+  await c.submit("write", "edit once");
+  const { approvalId } = await c.wait("toolProposed");
+  await c.command("allow", "write", {
+    kind: "answer",
+    requestId: approvalId,
+    answer: { kind: "decision", allow: true },
+  });
+  await committed.promise;
+  assert.equal((await files.read(2, "src/notes")).toString(), "once");
+  await files.edit(2, "src/notes", Buffer.from("later"), "concurrent");
+  await c.restart();
+  release.resolve();
+  await c.wait("turnEnded");
+  assert.equal(starts, 1);
+  assert.match((await c.wait("assistant")).text, /Revision 2/);
+  assert.equal(await files.head(), 3);
+  assert.equal((await files.read(3, "src/notes")).toString(), "later");
 });

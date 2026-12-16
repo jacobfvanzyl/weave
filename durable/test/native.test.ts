@@ -1,7 +1,5 @@
-import type { TestContext } from "node:test";
-import type { View, Options, Services, Target, Receipt, Snapshot } from "../native/types.ts";
-import type { Body, Item, Rejection } from "../../protocol/thread/v2.ts";
-import { randomBytes } from "node:crypto";
+import { open, prompt } from "./native-client.ts";
+import type { Services, Target, Receipt, Snapshot } from "../native/types.ts";
 import { fauxProvider, fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
 import { configure } from "../native/model.ts";
 import { test } from "node:test";
@@ -17,7 +15,6 @@ import { commands } from "../compute/commands.ts";
 import { localSprites, request as spriteRequest, until } from "./local-sprites.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 
-const prompt = (text: string) => ({ kind: "submit", prompt: [{ kind: "text", text }] });
 const answer = (requestId: string | null | undefined, allow = true) => {
   assert.ok(requestId);
   return {
@@ -26,89 +23,6 @@ const answer = (requestId: string | null | undefined, allow = true) => {
     answer: { kind: "decision", allow },
   };
 };
-async function open(
-  t: TestContext,
-  services: Options["services"] = fixtures,
-  model = grant(),
-  instructions?: string,
-) {
-  const threadId = "wt-" + randomBytes(16).toString("base64url");
-  const frame = (body: unknown) => ({ protocol: "weave.thread.v2", threadId, body });
-  const dir = await mkdtemp(join(tmpdir(), "native-"));
-  let current: Awaited<ReturnType<typeof local>>, view: View, err: unknown;
-  const frames: Body[] = [];
-  async function restart() {
-    await current?.dispose();
-    frames.length = 0;
-    view = {
-      send: (f) => frames.push(f.body),
-      attach(value) {
-        this.attached = value;
-      },
-    };
-    current = await local(dir, {
-      threadId,
-      grant: model,
-      instructions,
-      services,
-      background: (p) =>
-        p.catch((e) => {
-          err = e;
-        }),
-      broadcast: (f) => {
-        if (view.attached) view.send(f);
-      },
-    });
-    await send({ kind: "attach" });
-  }
-  const send = (b: unknown) => current.thread.receive(frame(b), view);
-  t.after(async () => {
-    await current?.dispose();
-    await rm(dir, { recursive: true, force: true });
-  });
-  const events = () => frames.filter((f) => f.kind === "entry").map((f) => f.item);
-  const wait = async <K extends Item["kind"]>(kind: K, n = 1) => {
-    for (let i = 0; i < 500; i++) {
-      if (err) throw err;
-      const found = events().filter((e) => e.kind === kind);
-      if (found.length >= n) return found[n - 1] as Extract<Item, { kind: K }>;
-      await delay(10);
-    }
-    assert.fail(JSON.stringify(events()));
-  };
-  await restart();
-  const latest = <K extends Body["kind"]>(kind: K) => {
-    const f = frames.at(-1);
-    assert.equal(f?.kind, kind);
-    return f as Extract<Body, { kind: K }>;
-  };
-  const generation = latest("state").head.generation;
-  async function command(
-    key: string,
-    turnId: string,
-    action: unknown,
-  ): Promise<{ kind: "accepted" | "rejected"; key: string; reason?: Rejection }> {
-    await send({ kind: "command", generation, key, turnId, action });
-    const receipt = frames.findLast((f) => "key" in f && f.key === key);
-    assert.ok(receipt?.kind === "accepted" || receipt?.kind === "rejected");
-    return receipt;
-  }
-  return {
-    frame,
-    get thread() {
-      return current.thread;
-    },
-    command,
-    wait,
-    events,
-    frames,
-    latest,
-    send,
-    restart,
-    submit: (id: string, text: string) => command(id, id, prompt(text)),
-  };
-}
-
 test("Pi receives the standing instructions alongside the tool policy after restart", async (t) => {
   const fake = fauxProvider();
   const prompts: string[] = [];
@@ -819,4 +733,73 @@ test("Pi runs approved shell work through the local Sprites transport without ex
   assert.equal(state.exec.length, 1);
   assert.equal(state.deletes, 1);
   assert.doesNotMatch(JSON.stringify(c.frames), /private-sprite|abc123|local-test-token|127\.0\.0\.1/);
+});
+
+test("cancelling a pending file revision lookup cannot delay or approve the next turn", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<{ revision: number; revisionId: string }>();
+  let pins = 0;
+  const c = await open(t, (sql, atomic) => {
+    const svc = fixtures(sql, atomic);
+    svc.files.pin = async () => {
+      if (++pins === 1) {
+        started.resolve();
+        return delayed.promise;
+      }
+      return { revision: 1, revisionId: "another" };
+    };
+    return svc;
+  });
+  await c.thread.grantTree("a");
+  await c.submit("1", "edit cancelled");
+  await started.promise;
+  await c.command("stop", "1", { kind: "cancel" });
+  assert.equal((await c.wait("turnEnded")).outcome.kind, "cancelled");
+  await c.submit("2", "read notes");
+  await c.wait("turnEnded", 2);
+  delayed.resolve({ revision: 1, revisionId: "old" });
+  await c.thread.wake();
+  assert.deepEqual(texts(c), ["Received a"]);
+  assert.deepEqual(
+    c
+      .events()
+      .filter((e) => e.kind === "toolProposed")
+      .map((e) => e.tool),
+    ["weave_read"],
+  );
+});
+
+test("file operations survive eviction during lookup and suppress approvals for stale model edits", async (t) => {
+  const started = Promise.withResolvers<void>();
+  const delayed = Promise.withResolvers<{ revision: number; revisionId: string }>();
+  let pins = 0;
+  const c = await open(t, (sql, atomic) => {
+    const svc = fixtures(sql, atomic);
+    svc.files.pin = async (target) => {
+      assert.equal(target.tree, "a");
+      if (++pins === 1) {
+        started.resolve();
+        return delayed.promise;
+      }
+      if (pins === 4) throw Error("private storage error");
+      return { revision: pins - 1, revisionId: "opaque" };
+    };
+    return svc;
+  });
+  await c.thread.grantTree("a");
+  await c.submit("1", "read notes");
+  await started.promise;
+  await c.thread.grantTree("b");
+  await c.restart();
+  delayed.resolve({ revision: 1, revisionId: "original" });
+  await c.wait("turnEnded");
+  await c.thread.grantTree("a");
+  await c.submit("2", "edit ignore");
+  await c.wait("turnEnded", 2);
+  await c.submit("3", "edit offline");
+  await c.wait("turnEnded", 3);
+  assert.equal(texts(c)[0], "Received a");
+  assert.match(texts(c)[1], /changed/);
+  assert.match(texts(c)[2], /unavailable/);
+  assert.equal(c.events().filter((e) => e.kind === "toolProposed").length, 1);
 });

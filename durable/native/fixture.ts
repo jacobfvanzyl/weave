@@ -47,7 +47,7 @@ export function grant(options?: Parameters<typeof fauxProvider>[0]): Grant {
   };
 }
 
-export function fixtures(sql: Sql, atomic: Atomic): Services {
+export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Service } {
   sql("CREATE TABLE IF NOT EXISTS trees (id TEXT PRIMARY KEY, revision INTEGER, notes TEXT)");
   sql("CREATE TABLE IF NOT EXISTS receipts (key TEXT PRIMARY KEY, receipt TEXT)");
   for (const id of ["a", "b"]) sql("INSERT OR IGNORE INTO trees VALUES (?,1,?)", id, id);
@@ -105,7 +105,7 @@ export function fixtures(sql: Sql, atomic: Atomic): Services {
         case "weave_list":
           return ok("notes");
         case "weave_read":
-          return ok(row.notes);
+          return { ...ok(row.notes), revision: row.revision };
         case "weave_history":
           return ok(String(row.revision));
         case "weave_diff":
