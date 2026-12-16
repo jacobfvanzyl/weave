@@ -19,7 +19,7 @@ type Page = {
   gap: boolean;
   exit: Exit | null;
 };
-type Hello = { version: number; os: string; arch: string; identity: string };
+type Hello = { writerFence?: number; version: number; os: string; arch: string; identity: string };
 
 export class Connection {
   #child: ChildProcessWithoutNullStreams;
@@ -83,6 +83,8 @@ export class HostProvider extends LeasedProvider {
   #connector?: Connector;
   constructor(options: ComputerOptions & ({ connector: Connector } | { managedBinding: string })) {
     const permanent = "connector" in options;
+    if (!permanent && "reserve" in options.replica)
+      throw Error("Managed transport has no bound native directory");
     if (permanent !== (options.placement.computer.lifetime === "permanent"))
       throw Error("Computer lifetime mismatch");
     if (
@@ -113,6 +115,7 @@ export class HostProvider extends LeasedProvider {
       const identity = this.store.host();
       if (
         hello.version !== 1 ||
+        ("reserve" in this.replica && hello.writerFence !== 1) ||
         hello.os !== os ||
         hello.arch !== arch ||
         !hello.identity ||
@@ -148,10 +151,26 @@ export class HostProvider extends LeasedProvider {
     const { directory, program } = entry.request;
     const run = entry.run!;
     const link = await this.connect();
+    if ("reserve" in this.replica) {
+      try {
+        if (program.mode === "terminal") throw new SpawnRefused("Terminal writer lifetime unavailable");
+        run.reservation = await this.replica.reserve(entry.request.revision);
+      } catch (error) {
+        if (error instanceof SpawnRefused) {
+          delete entry.run;
+          this.store.save(entry);
+        }
+        throw error;
+      }
+      // Both the reservation and launch intent must survive losing the
+      // following reply. Recovery may observe, never redispatch.
+      this.store.save(entry);
+    }
     const result = await link.call<{ refused: true } | null>("spawn", run.handle.id, {
-      start: { directory, program },
+      start: { directory, program, root: run.reservation?.root },
     });
     if (result?.refused) {
+      if ("reserve" in this.replica && run.reservation) await this.replica.refused(run.reservation);
       delete entry.run;
       this.store.save(entry);
       throw new SpawnRefused("Working directory unavailable or replica busy");
@@ -192,6 +211,12 @@ export class HostProvider extends LeasedProvider {
     this.store.save(entry);
   }
   protected async published(entry: Reservation) {
+    const run = entry.run!;
+    if ("reserve" in this.replica && run.reservation && !run.reservation.verified) {
+      await this.replica.published(run.published!);
+      run.reservation.verified = true;
+      this.store.save(entry);
+    }
     await (await this.connect()).call("finish", entry.run!.handle.id);
   }
   #control<T>(handle: ProcessHandle, action: string, params: object = {}) {

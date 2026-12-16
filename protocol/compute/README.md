@@ -133,8 +133,10 @@ until manual reconciliation. Release leaves the service and tree intact.
 A permanent shell runs with the account's filesystem permissions. Checking
 the initial directory for traversal and symlinks does not sandbox shell
 commands. Use trusted code only. Permanent Hosts reject CPU or memory caps.
-The caller still provides the simulated revision and publication checks
-pending PandoFS. No installed service, CLI or app selects this path by default.
+For synthetic fixtures the caller can use the [PandoFS adapter](../../pandofs/README.md)
+to reserve a writable checkout, checkpoint live commands and verify publication
+before disposal (WVE-322). This requires a trusted supervisor on the Computer.
+No installed service, CLI or app selects this path by default.
 
 ```sh
 WEAVE_TEST_COMPUTE_HOST="$PWD/target/debug/weave-compute-host" node --test durable/test/host.test.ts

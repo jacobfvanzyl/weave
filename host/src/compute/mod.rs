@@ -49,7 +49,15 @@ struct Size {
 }
 
 #[derive(Deserialize, Serialize)]
+struct Root {
+    device: String,
+    inode: String,
+}
+
+#[derive(Deserialize, Serialize)]
 struct Start {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root: Option<Root>,
     directory: String,
     program: Program,
 }
@@ -147,7 +155,7 @@ impl Service {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
-                json!({"version":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
+                json!({"version":1,"writerFence":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
             );
         }
         ensure!(
@@ -165,6 +173,18 @@ impl Service {
                     "conflicting start"
                 );
                 return Ok(Value::Null);
+            }
+            // The provider reserved a specific physical checkout. Refuse a
+            // different Host root even if its relative directory also exists.
+            if let Some(expected) = &start.root {
+                let actual = self.root.symlink_metadata()?;
+                if !actual.is_dir()
+                    || actual.dev().to_string() != expected.device
+                    || actual.ino().to_string() != expected.inode
+                    || matches!(start.program, Program::Terminal { .. })
+                {
+                    return Ok(json!({"refused":true}));
+                }
             }
             let Ok(cwd) = directory(&self.root, &start.directory) else {
                 return Ok(json!({"refused":true}));
@@ -186,7 +206,17 @@ impl Service {
             file.sync_all()?;
             write_private(&writer, &id)?;
             File::open(&self.state)?.sync_all()?;
-            self.live = Some(process::start(&self.state, cwd, id, start.program, result).await?);
+            self.live = Some(
+                process::start(
+                    &self.state,
+                    cwd,
+                    id,
+                    start.program,
+                    result,
+                    start.root.is_some(),
+                )
+                .await?,
+            );
             self.controller = None;
             return Ok(Value::Null);
         }

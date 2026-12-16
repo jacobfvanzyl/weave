@@ -22,6 +22,7 @@ use weave_host_protocol::terminals::TerminalSize;
 use super::Program;
 use super::Record;
 use crate::devices::write_private;
+use crate::storage::create_private_dir;
 use crate::storage::lock;
 use crate::terminals::Control;
 use crate::terminals::Holders;
@@ -72,11 +73,12 @@ pub(super) async fn start(
     id: String,
     program: Program,
     path: PathBuf,
+    fenced: bool,
 ) -> Result<Running> {
     let record = Output::default();
     let out = Arc::clone(&record);
     let (cancel, mut cancelled) = watch::channel(false);
-    let env = BTreeMap::from([
+    let mut env = BTreeMap::from([
         (
             "PATH".into(),
             "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin".into(),
@@ -85,6 +87,15 @@ pub(super) async fn start(
         ("PWD".into(), cwd.display().to_string()),
         ("TERM".into(), "xterm-256color".into()),
     ]);
+    if fenced {
+        // Caches and user-level tool configuration belong to this Host,
+        // outside snapshots and any directory exchange.
+        let home = state.join("home");
+        let cache = home.join(".cache");
+        create_private_dir(&cache)?;
+        env.insert("HOME".into(), home.display().to_string());
+        env.insert("XDG_CACHE_HOME".into(), cache.display().to_string());
+    }
     let background = matches!(program, Program::Background { .. });
     let mut input = None;
     let mut terminal = None;
@@ -106,6 +117,10 @@ pub(super) async fn start(
                 .process_group(0)
                 .kill_on_drop(true)
                 .spawn()?;
+            let group = child
+                .id()
+                .and_then(|pid| i32::try_from(pid).ok())
+                .context("missing process group")?;
             let stdout = child.stdout.take().context("missing stdout")?;
             let stderr = child.stderr.take().context("missing stderr")?;
             let stdin = child.stdin.take().map(|mut pipe| {
@@ -149,6 +164,22 @@ pub(super) async fn start(
                         .is_err()
                 {
                     lock(&out).gap = true;
+                }
+                // A shell can exit before background descendants finish, even
+                // with both streams closed. Keep the reservation until the
+                // cooperative job's process group vanishes. Never signal a
+                // numeric group after its leader has been reaped.
+                if fenced {
+                    loop {
+                        // SAFETY: signal zero only checks group existence.
+                        if unsafe { libc::killpg(group, 0) } == -1 {
+                            if std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) {
+                                break;
+                            }
+                            return;
+                        }
+                        tokio::time::sleep(Duration::from_millis(50)).await;
+                    }
                 }
                 if let Ok(status) = status {
                     let code = status

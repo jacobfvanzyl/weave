@@ -4,14 +4,26 @@ import { SpawnRefused } from "../../protocol/compute/index.ts";
 import type { ComputeProvider, Execution, Lease, ProcessHandle, Size } from "../../protocol/compute/index.ts";
 import { validate } from "./placement.ts";
 import type { Placement } from "./placement.ts";
-import { Receipts, type Reservation } from "./receipts.ts";
+import { Receipts, type Reservation, type ReservationProof } from "./receipts.ts";
 
-// Simulated attachment until a machine can verify a PandoFS replica. Publish
-// must be idempotent for a given process and checkpoint, including lost replies.
-export interface Replica {
-  revision(tree: string): number;
-  checkpoint(tree: string, base: number, process: string, final: boolean): number;
+// Native attachments require a machine that can verify the reserved
+// directory and wait for writers to stop. Other providers use fixtures.
+export interface WriterReplica {
+  binding: string;
+  revision(tree: string): Promise<number>;
+  ready(approved: number): Promise<void>;
+  reserve(approved: number): Promise<ReservationProof>;
+  refused(proof: ReservationProof): Promise<void>;
+  published(position: number): Promise<void>;
+  checkpointWriter(proof: ReservationProof, final: boolean, save: () => void): Promise<number>;
 }
+
+export type Replica =
+  | WriterReplica
+  | {
+      revision(tree: string): number;
+      checkpoint(tree: string, base: number, process: string, final: boolean): number;
+    };
 
 export interface ComputerOptions {
   placement: Placement;
@@ -25,13 +37,14 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected readonly store: Receipts;
   protected readonly placement: Placement;
   protected closed = false;
-  #replica: Replica;
+  protected readonly replica: Replica;
   #tail = Promise.resolve();
 
   constructor(options: ComputerOptions, binding: string) {
     this.placement = structuredClone(options.placement);
-    this.#replica = options.replica;
-    this.store = new Receipts(options.db, this.placement, binding);
+    this.replica = options.replica;
+    const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
+    this.store = new Receipts(options.db, this.placement, key);
   }
 
   abstract inspect(id: string): ReturnType<ComputeProvider["inspect"]>;
@@ -102,8 +115,8 @@ export abstract class LeasedProvider implements ComputeProvider {
     });
   }
 
-  #check(r: Reservation) {
-    if (this.#replica.revision(r.request.tree) !== r.request.revision)
+  async #check(r: Reservation) {
+    if ((await this.replica.revision(r.request.tree)) !== r.request.revision)
       throw new SpawnRefused("Revision unavailable");
   }
 
@@ -112,7 +125,12 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(lease);
       if (r.state === "attached") return;
       if (r.state !== "prepared") throw Error("Computer not prepared");
-      this.#check(r);
+      await this.#check(r);
+      if ("reserve" in this.replica) {
+        if ([...this.store.active.values()].some((other) => other.state === "attached"))
+          throw new SpawnRefused("Replica busy");
+        await this.replica.ready(r.request.revision);
+      }
       r.state = "attached";
       this.store.save(r);
     });
@@ -130,7 +148,7 @@ export abstract class LeasedProvider implements ComputeProvider {
         throw new SpawnRefused("Replica busy");
       try {
         await this.ready();
-        this.#check(r);
+        await this.#check(r);
       } catch {
         throw new SpawnRefused("Computer or revision unavailable");
       }
@@ -186,7 +204,12 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(handle.lease);
       if (!run.exit) await this.refresh(r);
       if (!run.session || run.lost) throw Error("Process unavailable");
-      run.base = this.#replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
+      if ("checkpointWriter" in this.replica) {
+        if (!run.reservation) throw Error("Missing reservation");
+        run.base = await this.replica.checkpointWriter(run.reservation, !!run.exit, () => this.store.save(r));
+      } else {
+        run.base = this.replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
+      }
       if (run.exit) run.published = run.base;
       this.store.save(r);
       return run.base;

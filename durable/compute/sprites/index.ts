@@ -10,6 +10,7 @@ export class SpritesProvider extends LeasedProvider {
   #sessions = new Map<string, Session>();
 
   constructor(options: ComputerOptions & { access: Access; maxRuntimeMs: number }) {
+    if ("reserve" in options.replica) throw Error("Sprites cannot verify a native attachment");
     const { access, placement, maxRuntimeMs } = options;
     if (placement.computer.lifetime !== "managed" || placement.computer.capabilities.os !== "linux")
       throw Error("Expected a managed Linux Computer");

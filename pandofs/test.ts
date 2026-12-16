@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { commands, HostProvider, PandoReplica, TreeClient, WorkingTree } from "./index.ts";
+import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
+
+const host = resolve("../target/debug/weave-compute-host");
+const mode = "--unencrypted-dev";
+const placement = {
+  computer: {
+    id: "mac",
+    lifetime: "permanent" as const,
+    capabilities: {
+      os: process.platform === "darwin" ? "macos" : "linux",
+      arch: process.arch === "arm64" ? "aarch64" : "x86_64",
+      tools: ["bash"],
+    },
+  },
+  tree: "fixture",
+  environment: { id: "native", version: "1" },
+  profile: { id: "test", trust: "personal", requires: {} },
+};
+
+async function until(check: () => Promise<boolean>) {
+  for (let i = 0; i < 250; i++) {
+    if (await check()) return;
+    await sleep(20);
+  }
+  assert.fail("Timed out waiting for Host");
+}
+
+async function fixture(
+  t: TestContext,
+  lifetime: "permanent" | "disposable" = "permanent",
+  wrongRoot = false,
+) {
+  const dir = realpathSync(mkdtempSync("/tmp/wve322-"));
+  const repository = dir + "/repo",
+    state = dir + "/state",
+    machine = dir + "/machine",
+    work = dir + "/work";
+  const children: ChildProcess[] = [];
+  let db = new DatabaseSync(dir + "/private.db"),
+    provider: HostProvider | undefined;
+  t.after(async () => {
+    await provider?.close();
+    db.close();
+    for (const child of children.reverse())
+      if (child.pid && child.exitCode === null && child.signalCode === null) {
+        const closed = once(child, "exit");
+        child.kill();
+        await closed;
+      }
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const cli = (...args: string[]) =>
+    JSON.parse(
+      execFileSync(resolve("target/debug/pandofs"), [mode, "--json", ...args], {
+        cwd: dir,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }),
+    );
+  mkdirSync(dir + "/seed");
+  writeFileSync(dir + "/seed/base", "initial");
+  cli("init", repository);
+  const approval = cli("preview", "seed").preview.approval;
+  const { root } = cli("import", repository, "seed", "--approve", approval);
+  cli("revisions", repository, "publish", "fixture", root, "--base", "new", "--operation", "seed");
+  const server = spawn("bun", ["fixture.mjs", mode, repository], { stdio: ["ignore", "pipe", "inherit"] });
+  children.push(server);
+  const lines = createInterface({ input: server.stdout });
+  const { value: hello } = await lines[Symbol.asyncIterator]().next();
+  if (!hello) throw Error("Development service exited during startup");
+  const { url, token } = JSON.parse(hello);
+  const client = TreeClient.loopback(new URL(url), "fixture", token);
+  let tree = new WorkingTree(client, db);
+  const edit = await tree.edit(await tree.head(), "source", Buffer.from("approved"), "edit");
+  assert.equal(edit, 2);
+  assert.equal((await tree.read(edit, "source")).toString(), "approved");
+  assert.equal(await tree.edit(1, "source", Buffer.from("approved"), "edit"), edit);
+  assert.ok(!existsSync(machine) && !existsSync(work));
+
+  const config = () =>
+    ({ mode, tree, repository, state, binary: resolve("target/debug/weave-replica"), lifetime }) as const;
+  const attached = await PandoReplica.attach(config());
+  const service = spawn(host, ["serve", machine, wrongRoot ? dir + "/seed" : work], { stdio: "inherit" });
+  children.push(service);
+  await until(async () => existsSync(machine + "/control.sock"));
+  const open = () =>
+    new HostProvider({
+      connector: [host, "connect", machine],
+      replica: new PandoReplica(config(), attached.attachment),
+      placement,
+      db,
+    });
+  provider = open();
+  return {
+    get provider() {
+      return provider!;
+    },
+    get tree() {
+      return tree;
+    },
+    edit,
+    work,
+    repository,
+    dir,
+    cli,
+    status: () => cli("replica", state, "status"),
+    async restart() {
+      await provider!.close();
+      db.close();
+      db = new DatabaseSync(dir + "/private.db");
+      tree = new WorkingTree(client, db);
+      provider = open();
+    },
+    async lease(key: string, command: string, revision = edit) {
+      const request: Execution = {
+        key,
+        tree: "fixture",
+        computer: placement.computer.id,
+        profile: placement.profile,
+        environment: placement.environment,
+        revision,
+        directory: "",
+        program: { mode: "background", command },
+      };
+      const lease = await provider!.acquire(request);
+      await provider!.prepare(lease);
+      await provider!.attach(lease);
+      return lease;
+    },
+    start(key: string, command: string, revision = edit) {
+      return commands(provider!).start({
+        name: "weave_shell",
+        key,
+        args: { command },
+        target: {
+          tree: "fixture",
+          revision,
+          placement: {
+            computer: placement.computer.id,
+            environment: placement.environment,
+            profile: placement.profile,
+          },
+        },
+      });
+    },
+    async exit(key: string) {
+      await until(async () => !!(await provider!.reconcile(key))?.exit);
+    },
+  };
+}
+
+test("live checkpoint preserves the cwd through a concurrent save, restart and exit 7", async (t) => {
+  const f = await fixture(t, "disposable");
+  const lease = await f.lease(
+    "job",
+    "printf live >progress; cat source; read -r line; printf output >generated; exit 7",
+  );
+  const handle = await f.provider.spawn(lease);
+  await until(async () => (await f.provider.observe(handle, 0)).next === 8);
+  const inode = statSync(f.work).ino;
+  assert.equal(await f.provider.checkpoint(handle), 3);
+  assert.equal((await f.tree.read(3, "progress")).toString(), "live");
+  await f.restart();
+  await f.tree.edit(3, "concurrent", Buffer.from("other"), "other");
+  await f.provider.write(handle, Buffer.from("go\n"));
+  await f.exit("job");
+  assert.equal(inode, statSync(f.work).ino);
+  assert.ok(f.status().writer);
+  assert.throws(() => f.cli("replica", f.dir + "/state", "sync", "--repository", f.repository));
+  const result = await commands(f.provider).publish({ key: "job" });
+  assert.equal(result.state, "failed");
+  assert.match(result.text!, /^Exit 7/);
+  assert.equal(f.status().detached, true);
+  assert.equal((await f.tree.read(result.revision!, "generated")).toString(), "output");
+  assert.equal((await f.tree.read(result.revision!, "concurrent")).toString(), "other");
+  assert.deepEqual(await commands(f.provider).publish({ key: "job" }), result);
+});
+
+test("offline exit and lost publication reply recover without running the shell twice", async (t) => {
+  const f = await fixture(t);
+  await f.start("build", 'printf preserve >"$XDG_CACHE_HOME/tool"; echo once >>count; cat source; exit 7');
+  await f.exit("build");
+  renameSync(f.repository, f.repository + ".offline");
+  await assert.rejects(commands(f.provider).publish({ key: "build" }));
+  assert.equal(f.status().pending.length, 1);
+  const { handle } = (await f.provider.reconcile("build"))!;
+  await assert.rejects(f.provider.detach(handle.lease), /unpublished/);
+  renameSync(f.repository + ".offline", f.repository);
+  await f.restart();
+  f.tree.position = async () => {
+    throw Error("reply lost after native commit");
+  };
+  await assert.rejects(commands(f.provider).publish({ key: "build" }), /reply lost/);
+  assert.equal(f.status().pending.length, 0);
+  await f.restart();
+  const result = await commands(f.provider).publish({ key: "build" });
+  assert.equal(result.state, "failed");
+  assert.equal(result.revision, 3);
+  assert.equal((await f.tree.read(3, "count")).toString(), "once\n");
+  assert.equal(f.status().detached, false);
+  await f.start("reuse", 'cat "$HOME/.cache/tool"', 3);
+  await f.exit("reuse");
+  assert.equal((await commands(f.provider).publish({ key: "reuse" })).text, "preserve");
+  const listing = await f.tree.client.request({ kind: "browse", revision: f.tree.id(3), path: "" });
+  assert.ok(!listing.items.some((i) => i.path.includes("cache")));
+});
+
+test("a stale approval cannot launch, the next command catches up to the exact revision", async (t) => {
+  const f = await fixture(t);
+  const lease = await f.lease("stale", "touch never");
+  const fresh = await f.tree.edit(f.edit, "source", Buffer.from("updated"), "advance");
+  await assert.rejects(f.provider.spawn(lease), SpawnRefused);
+  await f.provider.detach(lease);
+  await f.provider.release(lease);
+  assert.equal(existsSync(f.work + "/never"), false);
+  await f.start("fresh", "cat source", fresh);
+  await f.exit("fresh");
+  assert.equal((await commands(f.provider).publish({ key: "fresh" })).text, "updated");
+});
+
+test("conflicting local and direct edits retain a disposable checkout", async (t) => {
+  const f = await fixture(t, "disposable");
+  const lease = await f.lease("conflict", "printf local >source; printf done; read -r end");
+  const run = await f.provider.spawn(lease);
+  await until(async () => (await f.provider.observe(run, 0)).next === 4);
+  await f.tree.edit(f.edit, "source", Buffer.from("other"), "other");
+  await assert.rejects(f.provider.checkpoint(run), PublicationConflict);
+  await f.provider.cancel(run);
+  await f.exit("conflict");
+  assert.equal((await commands(f.provider).publish({ key: "conflict" })).state, "unknown");
+  await assert.rejects(f.provider.detach(lease), /unpublished/);
+  assert.equal(f.status().detached, false);
+  assert.equal(f.status().conflict, true);
+  assert.equal(readFileSync(f.work + "/source", "utf8"), "local");
+});
+
+test("the shell leader exiting cannot release a still-writing process group", async (t) => {
+  const f = await fixture(t);
+  await f.start("group", "(sleep 0.25; echo descendant > late) </dev/null >/dev/null 2>&1 & exit 0");
+  await f.exit("group");
+  const result = await commands(f.provider).publish({ key: "group" });
+  assert.equal((await f.tree.read(result.revision!, "late")).toString(), "descendant\n");
+});
+
+test("outgoing checkpoint defers a disjoint upstream addition until the writer exits", async (t) => {
+  const f = await fixture(t, "disposable");
+  const lease = await f.lease(
+    "concurrent",
+    "echo first >progress; printf ready; read -r line; printf second >generated; exit 7",
+  );
+  const run = await f.provider.spawn(lease);
+  await until(async () => (await f.provider.observe(run, 0)).next === 5);
+  const inode = statSync(f.work).ino;
+  await f.tree.edit(2, "other", Buffer.from("remote"), "incoming");
+  await assert.rejects(f.provider.checkpoint(run), PublicationConflict);
+  assert.equal(statSync(f.work).ino, inode);
+  assert.ok(!existsSync(f.work + "/other"));
+  assert.equal(f.status().pending.length, 1);
+  await f.restart();
+  await f.provider.write(run, Buffer.from("go\n"));
+  await f.exit("concurrent");
+  const result = await commands(f.provider).publish({ key: "concurrent" });
+  assert.equal(result.state, "failed");
+  assert.equal((await f.tree.read(result.revision!, "generated")).toString(), "second");
+  assert.equal((await f.tree.read(result.revision!, "other")).toString(), "remote");
+});
+
+test("ordinary detach cannot masquerade as verified disposal", async (t) => {
+  const f = await fixture(t, "disposable");
+  await f.start("change", "printf changed > source");
+  await f.exit("change");
+  const { handle } = (await f.provider.reconcile("change"))!;
+  await f.provider.checkpoint(handle);
+  f.cli("replica", f.dir + "/state", "detach");
+  await assert.rejects(f.provider.detach(handle.lease), /Retain/);
+  await assert.rejects(f.provider.release(handle.lease), /Detach/);
+  assert.equal(readFileSync(f.work + "/source", "utf8"), "changed");
+});
+
+test("a local save between attachment and launch invalidates the original approval", async (t) => {
+  const f = await fixture(t);
+  const lease = await f.lease("stale-local", "touch never");
+  writeFileSync(f.work + "/source", "local");
+  await assert.rejects(f.provider.spawn(lease), SpawnRefused);
+  await f.provider.detach(lease);
+  await f.provider.release(lease);
+  assert.equal(existsSync(f.work + "/never"), false);
+  assert.equal((await f.tree.read(await f.tree.head(), "source")).toString(), "local");
+  assert.ok(!f.status().writer);
+});
+
+test("a refused unsafe working directory releases its reservation without running anything", async (t) => {
+  const f = await fixture(t);
+  const result = await commands(f.provider).start({
+    key: "bad",
+    name: "weave_shell",
+    args: { command: "touch never" },
+    target: {
+      tree: "fixture",
+      revision: f.edit,
+      directory: "missing",
+      placement: {
+        computer: placement.computer.id,
+        environment: placement.environment,
+        profile: placement.profile,
+      },
+    },
+  });
+  assert.equal(result.state, "failed");
+  assert.ok(!f.status().writer);
+  await f.start("valid", "cat source");
+  await f.exit("valid");
+  assert.equal((await commands(f.provider).publish({ key: "valid" })).text, "approved");
+});
+
+test("a disposable attachment remains exclusive until the first lease detaches", async (t) => {
+  const f = await fixture(t, "disposable");
+  const lease = await f.lease("first", "cat source");
+  assert.equal((await f.start("second", "touch never")).state, "failed");
+  assert.equal(existsSync(f.work + "/never"), false);
+  await f.provider.spawn(lease);
+  await f.exit("first");
+  assert.equal((await commands(f.provider).publish({ key: "first" })).text, "approved");
+  assert.equal(f.status().detached, true);
+});
+
+test("a different Host directory cannot stand in for the approved checkout", async (t) => {
+  const f = await fixture(t, "permanent", true);
+  assert.equal((await f.start("wrong", "touch never")).state, "failed");
+  assert.equal(existsSync(f.dir + "/seed/never"), false);
+  assert.ok(!f.status().writer);
+});

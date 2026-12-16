@@ -6,7 +6,18 @@ import type { Execution, Lease, Output, ProcessStatus } from "../../protocol/com
 import type { Placement } from "./placement.ts";
 export type Identity = { name: string; label: string; id?: string; deleting?: boolean };
 
+// Private execution evidence. Neither the writer nor machine identity is
+// exposed through ProcessHandle or the Thread journal.
+export type ReservationProof = {
+  writer: { replica: string; id: string };
+  root: { device: string; inode: string };
+  pending?: { operation: string; root: string } | null;
+  sealed?: boolean;
+  verified?: boolean;
+};
+
 export type Run = {
+  reservation?: ReservationProof;
   handle: ProcessStatus["handle"];
   exit: ProcessStatus["exit"];
   published: number | null;
