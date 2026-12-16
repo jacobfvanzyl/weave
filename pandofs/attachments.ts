@@ -7,11 +7,12 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { EntryNode, RevisionId } from "@pandofs/contracts/sdk";
+import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
 
 type Options = {
   mode: "--unencrypted-dev";
-  repository: string;
+  repository: Repository;
   binary: string;
   privateDirectory: string;
 };
@@ -56,7 +57,14 @@ function inside(path: string, root: string) {
 }
 
 function args(opts: Options, row: Row) {
-  return [opts.mode, row.state, opts.repository, row.tree, row.replica ?? "", basename(row.directory)];
+  return [
+    opts.mode,
+    row.state,
+    storeSpec(opts.repository),
+    row.tree,
+    row.replica ?? "",
+    basename(row.directory),
+  ];
 }
 
 function follow(opts: Options, row: Row, report: (s: Status) => void) {
@@ -98,13 +106,13 @@ export class PermanentAttachments {
     const { mode, repository, binary, privateDirectory } = options;
     if (
       mode !== "--unencrypted-dev" ||
-      ![repository, binary, privateDirectory].every(isAbsolute) ||
+      ![binary, privateDirectory].every(isAbsolute) ||
       realpathSync(privateDirectory) !== privateDirectory ||
-      lstatSync(privateDirectory).mode & 0o077 ||
-      resolve(repository) !== repository
+      lstatSync(privateDirectory).mode & 0o077
     )
       throw Error("Expected private development paths");
-    this.#options = { ...options };
+    const spec = storeSpec(repository);
+    this.#options = structuredClone(options);
     // A second supervisor cannot resume the same attachments. A process
     // crash releases this lock without a timeout or an expiring lease.
     this.#db = new DatabaseSync(join(privateDirectory, "attachments.sqlite"));
@@ -119,8 +127,8 @@ export class PermanentAttachments {
           CHECK ((intent='creating') = (replica IS NULL))
         ) STRICT;
         COMMIT;`);
-      this.#db.prepare("INSERT OR IGNORE INTO authority VALUES (1,?)").run(repository);
-      if (this.#db.prepare("SELECT repository FROM authority").get()?.repository !== repository)
+      this.#db.prepare("INSERT OR IGNORE INTO authority VALUES (1,?)").run(spec);
+      if (this.#db.prepare("SELECT repository FROM authority").get()?.repository !== spec)
         throw Error("Different attachment repository");
     } catch (error) {
       this.#db.close();
@@ -208,7 +216,7 @@ export class PermanentAttachments {
       )
         throw Error("Choose a new directory under a physical parent");
       const roots = [
-        this.#options.repository,
+        ...(typeof this.#options.repository === "string" ? [this.#options.repository] : []),
         this.#options.privateDirectory,
         ...this.#rows().flatMap((row) => [row.directory, row.state]),
       ];

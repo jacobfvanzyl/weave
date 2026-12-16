@@ -1,11 +1,9 @@
-import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import type { TestContext } from "node:test";
-import { TreeCatalog, TreeClient, WorkingTree } from "./index.ts";
+import { TreeCatalog, WorkingTree } from "./index.ts";
 
 export const mode = "--unencrypted-dev";
 export const project = "project-A";
@@ -24,15 +22,10 @@ export function fixture(t: TestContext) {
   const database = root + "/catalog.db";
   let db = new DatabaseSync(database);
   let catalog = new TreeCatalog(db, options);
-  const services: ReturnType<typeof spawn>[] = [];
+  const services: ReturnType<TreeCatalog["serve"]>[] = [];
   t.after(async () => {
     db.close();
-    for (const child of services)
-      if (child.exitCode === null && child.signalCode === null) {
-        const stopped = once(child, "exit");
-        child.kill();
-        await stopped;
-      }
+    for (const service of services) await service.close();
     rmSync(root, { recursive: true, force: true });
   });
   const git = (...args: string[]) =>
@@ -79,16 +72,14 @@ export function fixture(t: TestContext) {
       catalog = new TreeCatalog(db, options);
     },
     async access(tree: string, prefix = "") {
-      const server = spawn("bun", ["fixture.mjs", mode, repository, tree, prefix], {
-        stdio: ["ignore", "pipe", "inherit"],
-      });
+      const server = catalog.serve(resolve("target/debug/examples/tree_backend"));
       services.push(server);
-      const lines = createInterface({ input: server.stdout });
-      const hello = (await lines[Symbol.asyncIterator]().next()).value;
-      if (!hello) throw Error("No grant");
-      const { url, token } = JSON.parse(hello);
-      const scoped = (id: string) => TreeClient.loopback(new URL(url), id, token);
-      return { files: new WorkingTree(scoped(tree), db), scoped };
+      const grant = await server.issue(project, tree, {
+        prefix,
+        writable: true,
+        expiresAt: Date.now() + 120000,
+      });
+      return { files: new WorkingTree(grant.client, db), grant, server };
     },
   };
 }

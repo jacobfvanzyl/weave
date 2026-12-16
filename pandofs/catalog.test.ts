@@ -24,10 +24,12 @@ test("a Project shares its default and explicitly selects independent alternativ
   assert.deepEqual(f.catalog.select(project, second.tree), alt);
   assert.throws(() => f.catalog.select("other", second.tree));
   assert.equal(f.catalog.list(project).length, 2);
-  const { files, scoped } = await f.access(first.tree);
+  const { files, grant } = await f.access(first.tree);
   assert.equal(await files.head(), 1);
   assert.equal(files.id(1), result.initialRevision);
-  await assert.rejects(scoped(second.tree).request({ kind: "head" }), { code: "forbidden", status: 403 });
+  Object.assign(grant.client, { tree: second.tree });
+  await assert.rejects(grant.client.request({ kind: "head" }), { code: "forbidden", status: 403 });
+  Object.assign(grant.client, { tree: first.tree });
   assert.equal(await files.edit(1, "source", Buffer.from("direct"), "edit"), 2);
   assert.equal((await files.read(2, "source")).toString(), "direct");
   const other = await f.access(second.tree);
@@ -420,4 +422,58 @@ test("Pi recovers a committed file mutation after eviction without overwriting a
   assert.match((await c.wait("assistant")).text, /Revision 2/);
   assert.equal(await files.head(), 3);
   assert.equal((await files.read(3, "src/notes")).toString(), "later");
+});
+
+test("the owner grants one Project tree, drains revocations and replays missed revisions by cursor", async (t) => {
+  const f = fixture(t);
+  const { tree, approval } = await f.catalog.preview(f.folder);
+  await f.catalog.approve(project, tree, approval);
+  await f.catalog.publish(project, tree);
+  const { files, server, grant } = await f.access(tree);
+  const options = { prefix: "", writable: false, expiresAt: Date.now() + 60000 };
+  await assert.rejects(server.issue("other", tree, options), /unavailable/);
+  await assert.rejects(server.issue(project, tree, { ...options, expiresAt: 0 }), /refused/);
+  const reader = await server.issue(project, tree, options);
+  assert.equal(await files.head(), 1);
+  const first = files.changes(1, 5000);
+  assert.equal(await files.edit(1, "source", Buffer.from("second"), "change-2"), 2);
+  assert.deepEqual((await first).revisions, [{ position: 2, revision: files.id(2) }]);
+  await assert.rejects(
+    reader.client.request({ kind: "delete", operation: "forbidden", path: "source", revision: files.id(2) }),
+    { code: "forbidden" },
+  );
+  const waiting = reader.client.request({ kind: "changes", after: files.id(2), waitMs: 5000 });
+  const refused = assert.rejects(waiting, { code: "forbidden" });
+  await reader.revoke();
+  await refused;
+  assert.equal(await files.edit(2, "later", Buffer.from("more"), "change-3"), 3);
+  assert.deepEqual(
+    (await files.changes(1)).revisions.map((r) => r.position),
+    [2, 3],
+  );
+  const controller = new AbortController();
+  const cancelled = files.changes(3, 5000, controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  await assert.rejects(files.changes(4), /Unobserved/);
+  await assert.rejects(files.changes(0, 5001), /Invalid/);
+  await grant.revoke();
+  await assert.rejects(files.head(), { code: "forbidden" });
+});
+
+test("store configuration refuses credentials, cloud endpoints and rebinding a catalog", (t) => {
+  const f = fixture(t);
+  const binary = resolve("target/debug/weave-import");
+  for (const repository of [
+    { moto: "example.invalid:9000", bucket: "sample" },
+    { moto: "127.0.0.1:0", bucket: "sample" },
+    { moto: "127.0.0.1:65536", bucket: "sample" },
+    { moto: "127.0.0.1:9000", bucket: "sample", token: "fixture" },
+    { moto: "127.0.0.1:9000", bucket: "../other" },
+  ])
+    assert.throws(() => new TreeCatalog(f.db, { mode, binary, repository }), /loopback/);
+  assert.throws(
+    () => new TreeCatalog(f.db, { mode, binary, repository: { moto: "127.0.0.1:9000", bucket: "sample" } }),
+    /another/,
+  );
 });

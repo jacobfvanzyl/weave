@@ -18,10 +18,10 @@ use pandofs::replica::Status;
 use pandofs::revisions;
 use pandofs::revisions::History;
 use pandofs::revisions::Side;
-use pandofs::store::Local;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
+use weave_replica::connect;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -51,11 +51,7 @@ fn report(s: &Status, failed: bool) -> Value {
     })
 }
 
-fn connect(repository: &Path) -> Result<Box<replica::Repository>> {
-    Ok(Box::new(Local::open_unencrypted(repository)?))
-}
-
-fn follow(state: &Path, repository: &Path, replica: &str) -> Result<()> {
+fn follow(state: &Path, repository: &str, replica: &str) -> Result<()> {
     // EOF also covers supervisor death. Stop at a scan boundary, even when
     // the upstream head stays unchanged and watch would skip its callback.
     let stopping = Arc::new(AtomicBool::new(false));
@@ -91,7 +87,7 @@ fn follow(state: &Path, repository: &Path, replica: &str) -> Result<()> {
 
 pub fn run(args: &[String]) -> Result<()> {
     let state = Path::new(&args[1]);
-    let repository = Path::new(&args[2]);
+    let repository = &args[2];
     let tree = &args[3];
     let identity = &args[4];
     let directory = &args[5];
@@ -101,10 +97,10 @@ pub fn run(args: &[String]) -> Result<()> {
         Some(_) => anyhow::bail!("invalid worker mode"),
         None => Some(serde_json::from_reader(io::stdin().lock())?),
     };
-    let open = || Local::open_unencrypted(repository);
+    let open = || connect(repository);
     if matches!(action, Some(Action::Attach)) {
         ensure!(identity.is_empty(), "existing binding");
-        let s = replica::attach(state, directory, tree, &open()?, None, None)?;
+        let s = replica::attach(state, directory, tree, &*open()?, None, None)?;
         println!("{}", report(&s, false));
         return Ok(());
     }
@@ -157,22 +153,22 @@ pub fn run(args: &[String]) -> Result<()> {
             let failed = pass.is_err();
             let mut synced = pass.or_else(|_| replica::status(state))?;
             if matches!(action, Action::Detach) && !failed && !synced.conflict {
-                replica::detach_verified(state, &open()?, identity, synced.applied)?;
+                replica::detach_verified(state, &*open()?, identity, synced.applied)?;
                 synced.detached = true;
             }
             report(&synced, failed)
         }
         Action::Review { revision } => {
             let store = open()?;
-            let history = History::load(&store, None)?;
+            let history = History::load(&*store, None)?;
             ensure!(
                 history.heads().get(tree) == Some(&revision),
                 "stale conflict"
             );
-            serde_json::to_value(revisions::conflict(&store, &history, revision)?)?
+            serde_json::to_value(revisions::conflict(&*store, &history, revision)?)?
         }
         Action::Resolve { revision, take } => {
-            let receipt = revisions::resolve(&open()?, tree, revision, take, None)?;
+            let receipt = revisions::resolve(&*open()?, tree, revision, take, None)?;
             json!({"revision":receipt.revisions[tree]})
         }
     };

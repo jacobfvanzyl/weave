@@ -6,10 +6,11 @@ import { TreeClient, TreeError, digest, type RevisionId } from "@pandofs/contrac
 import type { WriterReplica } from "../durable/compute/leased.ts";
 import type { ReservationProof } from "../durable/compute/receipts.ts";
 import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts";
+import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
 export { PermanentAttachments, type PermanentAttachment, type ConflictReview } from "./attachments.ts";
 export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
-export { TreeClient, TreeError };
+export { TreeClient, TreeError, type Repository };
 export { nativeFiles, type FileGrant } from "./files.ts";
 export { HostProvider } from "../durable/compute/host.ts";
 export { commands } from "../durable/compute/commands.ts";
@@ -43,16 +44,39 @@ export class WorkingTree {
     let n = Number(
       this.#db.prepare("SELECT max(position) AS n FROM pando_revisions WHERE tree=?").get(tree)!.n,
     );
-    const insert = this.#db.prepare("INSERT OR IGNORE INTO pando_revisions VALUES (?,?,?)");
     for (;;) {
-      const page = await this.client.request({ kind: "changes", after: n ? this.id(n) : null, waitMs: 0 });
-      for (const id of page.revisions) {
-        insert.run(tree, ++n, id);
-        if (this.id(n) !== id) throw Error("Divergent Working Tree history");
-        if (id === revision) return n;
+      const page = await this.changes(n);
+      for (const item of page.revisions) {
+        if (item.revision === revision) return item.position;
+        n = item.position;
       }
       if (!page.more || !page.revisions.length) throw Error("Missing accepted revision");
     }
+  }
+
+  // Keep the cursor at the last delivered revision. A reconnect can replay
+  // from it, including revisions already indexed by another concurrent reader.
+  async changes(after: number, waitMs = 0, signal?: AbortSignal) {
+    if (
+      !Number.isSafeInteger(after) ||
+      after < 0 ||
+      !Number.isSafeInteger(waitMs) ||
+      waitMs < 0 ||
+      waitMs > 5000
+    )
+      throw Error("Invalid Working Tree change request");
+    const page = await this.client.request(
+      { kind: "changes", after: after ? this.id(after) : null, waitMs },
+      signal,
+    );
+    const insert = this.#db.prepare("INSERT OR IGNORE INTO pando_revisions VALUES (?,?,?)");
+    const revisions = page.revisions.map((revision, index) => {
+      const position = after + index + 1;
+      insert.run(this.client.tree, position, revision);
+      if (this.id(position) !== revision) throw Error("Divergent Working Tree history");
+      return { position, revision };
+    });
+    return { revisions, more: page.more };
   }
   async head() {
     const { revision, conflict } = await this.client.request({ kind: "head" });
@@ -109,7 +133,7 @@ export class WorkingTree {
 type Options = {
   mode: "--unencrypted-dev";
   tree: WorkingTree;
-  repository: string;
+  repository: Repository;
   state: string;
   binary: string;
   lifetime: "permanent" | "disposable";
@@ -117,14 +141,11 @@ type Options = {
 type Attachment = { replica: string; directory: string };
 
 async function native<T>(config: Options, replica: string, request: object): Promise<T> {
-  if (
-    config.mode !== "--unencrypted-dev" ||
-    ![config.state, config.binary, config.repository].every(isAbsolute)
-  )
+  if (config.mode !== "--unencrypted-dev" || ![config.state, config.binary].every(isAbsolute))
     throw Error("Explicit local development paths required");
   return invoke(
     config.binary,
-    [config.mode, config.state, config.repository, config.tree.client.tree, replica],
+    [config.mode, config.state, storeSpec(config.repository), config.tree.client.tree, replica],
     request,
     "Replica operation incomplete. Retain the checkout and retry.",
   );
@@ -137,12 +158,12 @@ export class PandoReplica implements WriterReplica {
   readonly attachment: Attachment;
   #config: Options;
   constructor(config: Options, attachment: Attachment) {
-    this.#config = { ...config };
+    this.#config = { ...config, repository: structuredClone(config.repository) };
     this.attachment = Object.freeze({ ...attachment });
     this.binding = JSON.stringify([
       config.tree.client.tree,
       config.state,
-      config.repository,
+      storeSpec(config.repository),
       config.lifetime,
       attachment.replica,
     ]);

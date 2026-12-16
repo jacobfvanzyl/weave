@@ -15,10 +15,10 @@ use pandofs::format::RevisionId;
 use pandofs::replica;
 use pandofs::replica::Pending;
 use pandofs::replica::Writer;
-use pandofs::store::Local;
 use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
+use weave_replica::connect;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -46,15 +46,15 @@ enum Action {
 
 fn run(
     state: &Path,
-    repository: &Path,
+    repository: &str,
     tree: &str,
     identity: &str,
     action: Action,
 ) -> Result<Value> {
-    let open = || Local::open_unencrypted(repository);
+    let open = || connect(repository);
     if matches!(action, Action::Attach) {
         ensure!(identity.is_empty(), "existing binding");
-        let s = replica::attach(state, "work", tree, &open()?, None, None)?;
+        let s = replica::attach(state, "work", tree, &*open()?, None, None)?;
         return Ok(json!({"replica":s.replica, "directory":s.directory}));
     }
     let s = replica::status(state)?;
@@ -70,7 +70,7 @@ fn run(
                 !s.detached && s.writer.is_none(),
                 "inactive or reserved replica"
             );
-            let status = replica::sync(state, &open()?)?;
+            let status = replica::sync(state, &*open()?)?;
             if status.conflict
                 || status.dirty
                 || !status.pending.is_empty()
@@ -119,15 +119,15 @@ fn run(
             let store = open()?;
             let status = if final_capture {
                 ensure!(s.writer.is_none(), "writer remains");
-                replica::sync(state, &store)?
+                replica::sync(state, &*store)?
             } else {
-                writer.publish(state, &store)?
+                writer.publish(state, &*store)?
             };
             if status.conflict || !status.pending.is_empty() {
                 return Ok(json!({"conflict":true}));
             }
             if let Some(pending) = pending {
-                replica::publication(&store, tree, identity, &pending, None)?
+                replica::publication(&*store, tree, identity, &pending, None)?
                     .context("unverified publication")?;
             }
             if final_capture {
@@ -144,7 +144,7 @@ fn run(
             // An ordinary detach has no publication evidence. Only a
             // successful detach_verified reply authorizes disposal.
             ensure!(!s.detached, "detachment proof missing");
-            replica::detach_verified(state, &open()?, identity, revision)?;
+            replica::detach_verified(state, &*open()?, identity, revision)?;
             Ok(json!({"detached":true}))
         }
     }
@@ -160,13 +160,7 @@ fn main() -> Result<()> {
         return permanent::run(&args);
     }
     let action = serde_json::from_reader(io::stdin().lock())?;
-    let response = run(
-        Path::new(&args[1]),
-        Path::new(&args[2]),
-        &args[3],
-        &args[4],
-        action,
-    )?;
+    let response = run(Path::new(&args[1]), &args[2], &args[3], &args[4], action)?;
     println!("{response}");
     Ok(())
 }

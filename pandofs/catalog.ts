@@ -3,6 +3,8 @@ import { realpathSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RevisionId } from "@pandofs/contracts/sdk";
+import { serveFiles } from "./authority.ts";
+import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
 import { withSelection, type Source, type Provenance } from "./sources.ts";
 
@@ -45,7 +47,7 @@ type Row = {
   proposal: string | null;
   revision: RevisionId | null;
 };
-type Local = { mode: "--unencrypted-dev"; repository: string; binary: string };
+type Authority = { mode: "--unencrypted-dev"; repository: Repository; binary: string };
 
 function entry(r: Row): CatalogEntry {
   if (!r.revision) throw Error("Working Tree has no accepted revision");
@@ -62,11 +64,16 @@ function entry(r: Row): CatalogEntry {
 // approve an import. Knowing a tree ID never grants file access.
 export class TreeCatalog {
   #db: DatabaseSync;
-  #local: Local;
-  constructor(db: DatabaseSync, local: Local) {
-    if (local.mode !== "--unencrypted-dev" || !isAbsolute(local.binary) || !isAbsolute(local.repository))
-      throw Error("Explicit local development paths required");
-    this.#local = { ...local, repository: realpathSync(local.repository) };
+  #local: Authority;
+  constructor(db: DatabaseSync, local: Authority) {
+    if (local.mode !== "--unencrypted-dev" || !isAbsolute(local.binary))
+      throw Error("Explicit development configuration required");
+    const repository =
+      typeof local.repository === "string"
+        ? realpathSync(storeSpec(local.repository))
+        : structuredClone(local.repository);
+    const spec = storeSpec(repository);
+    this.#local = { ...local, repository };
     this.#db = db;
     db.exec(`CREATE TABLE IF NOT EXISTS tree_store(
       singleton INTEGER PRIMARY KEY CHECK(singleton=1), repository TEXT NOT NULL
@@ -82,17 +89,26 @@ export class TreeCatalog {
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS project_default ON tree_catalog(project)
       WHERE role='default' AND approved=1;`);
-    db.prepare("INSERT OR IGNORE INTO tree_store VALUES(1,?)").run(this.#local.repository);
-    if (db.prepare("SELECT repository FROM tree_store").get()?.repository !== this.#local.repository)
+    db.prepare("INSERT OR IGNORE INTO tree_store VALUES(1,?)").run(spec);
+    if (db.prepare("SELECT repository FROM tree_store").get()?.repository !== spec)
       throw Error("This catalog belongs to another PandoFS repository");
   }
 
   #call<T>(body: object): Promise<T> {
     return invoke(
       this.#local.binary,
-      [this.#local.mode, this.#local.repository],
+      [this.#local.mode, storeSpec(this.#local.repository)],
       body,
       "PandoFS import incomplete. Check the selection and repository before retrying.",
+    );
+  }
+
+  serve(binary: string) {
+    return serveFiles(
+      this.#local.mode,
+      this.#local.repository,
+      binary,
+      (project, tree) => this.select(project, tree).tree,
     );
   }
 
@@ -140,7 +156,7 @@ export class TreeCatalog {
   // exclusions. Bind the decision to more than the PandoFS content digest.
   #inspect(tree: string, input: ImportRequest, expected?: string) {
     const dbPath = this.#db.location();
-    const privatePaths = [this.#local.repository];
+    const privatePaths = typeof this.#local.repository === "string" ? [this.#local.repository] : [];
     if (dbPath) privatePaths.push(realpathSync(dbPath));
     return withSelection(
       input.source,

@@ -13,11 +13,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { commands, HostProvider, PandoReplica, TreeCatalog, TreeClient, WorkingTree } from "./index.ts";
+import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 
 const host = resolve("../target/debug/weave-compute-host");
@@ -89,15 +88,13 @@ async function fixture(
   await catalog.approve(project, preview.tree, preview.approval);
   await catalog.publish(project, preview.tree);
   const { tree: id } = catalog.select(project);
-  const server = spawn("bun", ["fixture.mjs", mode, repository, id], {
-    stdio: ["ignore", "pipe", "inherit"],
+  const authority = catalog.serve(resolve("target/debug/examples/tree_backend"));
+  t.after(() => authority.close());
+  const { client } = await authority.issue(project, id, {
+    prefix: "",
+    writable: true,
+    expiresAt: Date.now() + 120000,
   });
-  children.push(server);
-  const lines = createInterface({ input: server.stdout });
-  const { value: hello } = await lines[Symbol.asyncIterator]().next();
-  if (!hello) throw Error("Development service exited during startup");
-  const { url, token } = JSON.parse(hello);
-  const client = TreeClient.loopback(new URL(url), id, token);
   let tree = new WorkingTree(client, db);
   const edit = await tree.edit(await tree.head(), "source", Buffer.from("approved"), "edit");
   assert.equal(edit, 2);
@@ -264,7 +261,11 @@ test("conflicting local and direct edits retain a disposable checkout", async (t
 
 test("the shell leader exiting cannot release a still-writing process group", async (t) => {
   const f = await fixture(t);
-  await f.start("group", "(sleep 0.25; echo descendant > late) </dev/null >/dev/null 2>&1 & exit 0");
+  const start = await f.start(
+    "group",
+    "(sleep 0.25; echo descendant > late) </dev/null >/dev/null 2>&1 & exit 0",
+  );
+  assert.ok(start.state === "retry" || start.state === "publish", JSON.stringify(start));
   await f.exit("group");
   const result = await commands(f.provider).publish({ key: "group" });
   assert.equal((await f.tree.read(result.revision!, "late")).toString(), "descendant\n");

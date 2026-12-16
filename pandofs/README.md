@@ -19,15 +19,45 @@ pandofs/build --test
 
 The separate Cargo workspace keeps the private dependency out of default
 builds. The script resolves the SDK, service and native tools from the same
-locked checkout. Without `--test` it builds the trusted
-`weave-import` and `weave-replica` helpers and `dist/index.mjs` only. The tests start a loopback development
-service and a private Host in temporary directories. No installed daemon,
+locked checkout. The regular build includes the trusted Rust helpers, scoped Bun service
+and Node library. Tests start a loopback development service and a private
+Host in temporary directories. No installed daemon,
 cloud account or personal project is needed.
+
+## One shared development repository
+
+Every owner uses the same `repository` option. A canonical absolute path
+opens a local development store. For an isolated S3 emulator, pass
+`{ moto: "127.0.0.1:PORT", bucket: "weave-shared" }` with the actual port
+of the pre-created fixture. This transport has fixed test credentials.
+It rejects cloud endpoints. Each Computer binds its local database to
+its descriptor, so keep the loopback address and bucket stable there.
+The development store has no authenticated repository identity. Only use
+trusted loopback endpoints with synthetic data.
+
+PandoFS verifies content-addressed objects, pins an operation and advances
+one repository pointer with a conditional PUT. All clients use that same
+publication history. Uploaded objects or a pin alone do not imply an
+accepted revision. An acknowledgement can be lost even when the new
+revision is already reachable. Recover by operation and exact proposal.
+A disconnected Computer can hold a later local checkpoint. Its application
+cursor and publication receipt answer different questions.
+
+After `pandofs/build --test`, run the optional S3 test with
+`uv run --script pandofs/shared.py`. Add
+`--homelab-replica /absolute/path/to/linux/weave-replica` to include the
+homelab. Build that helper from this Cargo lockfile for Linux x86_64.
+The fixture uses an in-memory Moto server, a temporary loopback SSH
+forward and a private directory on Linux. It tests a failed transfer, a
+lost conditional write reply, offline edits, restart, conflicting bases,
+disposable publication, a fresh restore and reuse of unchanged data.
+Stopping the fixture discards the bucket. This tests protocol behavior
+and recovery while the bucket survives, not a cloud durability guarantee.
 
 ## Importing a Working Tree
 
 [TreeCatalog](catalog.ts) is a TypeScript library for the trusted supervisor.
-Keep its private SQLite database with its local PandoFS repository. The
+Use one private SQLite database per authority. The
 caller authorizes the Project and supplies its stable ID. Never give the
 model the catalog, helper, credentials or a repository path.
 
@@ -118,11 +148,37 @@ base and bytes. An uncertain outcome stops automatic retries. The
 [integration tests](catalog.test.ts) exercise these paths with a local Pi
 Thread and synthetic data.
 
+### Grant lifecycle and refresh
+
+The trusted owner starts one loopback service per repository. It selects a
+published tree in the named Project before issuing each grant. Administration
+uses private pipes. Only the scoped client belongs on the file tool path.
+
+```ts
+const server = catalog.serve(absoluteTreeBackendPath);
+const grant = await server.issue(project, tree, {
+  prefix: "src", writable: false, expiresAt: Date.now() + 60_000
+});
+const files = new WorkingTree(grant.client, db);
+const cursor = await files.head();
+const changes = await files.changes(cursor, 5000, signal);
+await grant.revoke();
+await server.close();
+```
+
+Keep the last delivered position. Reissue `changes` after a timeout or
+disconnect. Pass zero to replay from the beginning. Drain pages while
+`more` is true. Positions map to immutable hashes in the private database.
+A fresh client can use `position(savedHash)` to reestablish its cursor or
+`head()` for the latest unconflicted revision. A grant revocation waits for
+already admitted publications. On authority failure, require a new grant
+and reconcile any uncertain mutation by its original operation ID.
+
 ## Permanent Computer directories
 
 [PermanentAttachments](attachments.ts) is the trusted local supervisor for
 ordinary editing. Give it a private directory (mode 0700), the canonical
-absolute repository path and the absolute path to `weave-replica`. Supply
+repository descriptor and the absolute path to `weave-replica`. Supply
 an owner-authorized tree from the catalog. Keep the repository, supervisor
 database and all replicas separate.
 
@@ -185,9 +241,7 @@ both copies retained. Reopen paths after updates. Writes to previously
 open, displaced descriptors remain in the private sibling. If recovery
 stalls, pause the worker and preserve both directories for manual comparison.
 Use a separate replica
-with a writer reservation for running commands. This development supervisor
-uses a local PandoFS repository and runs only while its owner is open.
-There is no installed background service or cross-machine transport here.
+with a writer reservation for running commands. The supervisor runs while its owner is open. There is no installed background service.
 
 ## Command replicas
 
@@ -202,7 +256,7 @@ See [the fixture](test.ts) for a complete example.
    Reads verify up to 8 MiB. Replacement patches accept up to 256 KiB.
    Retry an edit with the original operation, position and bytes.
 2. Only when compute is needed, have one trusted supervisor on the target
-   machine call `PandoReplica.attach(config)`. Use the same local repository
+   machine call `PandoReplica.attach(config)`. Use the same repository
    the service uses, an absolute helper path and a fresh private state
    path. PandoFS creates a sibling named `work`. Keep the store, SQLite
    database and Host state outside it. Persist `attachment` before launch.

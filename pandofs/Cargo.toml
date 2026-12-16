@@ -10,7 +10,7 @@ edition = "2024"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "557df69bfe294487ada5100121f2f2c396f946d8" }
+pandofs = { git = "ssh://git@github.com/jacobfvanzyl/pandofs.git", rev = "557df69bfe294487ada5100121f2f2c396f946d8", features = ["s3"] }
 
 [profile.dev]
 debug = false
