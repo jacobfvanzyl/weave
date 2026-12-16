@@ -79,6 +79,31 @@ const texts = (c: Awaited<ReturnType<typeof open>>) =>
     .filter((e) => e.kind === "assistant")
     .map((e) => e.text);
 
+test("a file-only Thread can reopen with a Computer and return to direct files", async (t) => {
+  let enabled = false;
+  const client = await open(t, (sql, atomic) => {
+    const { compute, ...services } = fixtures(sql, atomic);
+    return enabled ? { ...services, compute } : services;
+  });
+  await client.thread.grantTree("a");
+  await client.submit("read", "read notes");
+  await client.wait("turnEnded");
+  enabled = true;
+  await client.restart();
+  await client.thread.setHome("a");
+  await client.submit("run", "run build");
+  const proposal = await client.wait("toolProposed", 2);
+  assert.equal(proposal.tool, "weave_shell");
+  await client.command("allow", "run", answer(proposal.approvalId));
+  await client.wait("turnEnded", 2);
+  enabled = false;
+  await client.restart();
+  await client.thread.sessionEnded("a");
+  await client.submit("again", "read notes");
+  await client.wait("turnEnded", 3);
+  assert.equal((await client.wait("toolProposed", 3)).tool, "weave_read");
+});
+
 test("no implicit directory, file-only Sessions, explicit trees, detachment and Close Thread", async (t) => {
   const c = await open(t);
   await c.submit("1", "hello");

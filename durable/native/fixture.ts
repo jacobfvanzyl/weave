@@ -14,7 +14,9 @@ export function grant(options?: Parameters<typeof fauxProvider>[0]): Grant {
   const call = (name: string, args: Record<string, string>) =>
     message(fauxToolCall("weave_" + name, args), { stopReason: "toolUse" });
   const reply: FauxResponseFactory = ({ messages }) => {
-    const last = messages.at(-1)!;
+    // A changed tool catalog appends a system message after the user input.
+    // The synthetic model must answer the actual input or tool result.
+    const last = messages.findLast((entry) => entry.role !== "system")!;
     if (last.role === "user" && typeof last.content === "string") {
       const [verb, ...words] = last.content.split(" ");
       const text = words.join(" ");

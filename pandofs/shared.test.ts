@@ -1,5 +1,8 @@
 // Run via shared.py. The entire repository and every edit are synthetic.
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import type { Service } from "../durable/native/types.ts";
+import { host, placement, until } from "./host-fixture.ts";
 import { spawn } from "node:child_process";
 import {
   existsSync,
@@ -16,7 +19,15 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { RevisionId } from "@pandofs/contracts/sdk";
 import { git } from "./git.ts";
-import { PandoReplica, PermanentAttachments, TreeCatalog, WorkingTree } from "./index.ts";
+import {
+  commands,
+  HostProvider,
+  nativeFiles,
+  PandoReplica,
+  PermanentAttachments,
+  TreeCatalog,
+  WorkingTree,
+} from "./index.ts";
 
 const [moto, temp, linux] = process.argv.slice(2);
 const root = realpathSync(temp);
@@ -148,15 +159,37 @@ test("shared authority survives interrupted transfer, lost publication, disconne
   await assert.rejects(owner.detach(machine.id), /Unverified/);
   await owner.close();
   control("offline", false);
-  const edit = await files.edit(1, "source", Buffer.from("Pi"), "pi");
-  assert.equal(edit, 2);
+  const { open: openThread }: typeof import("../durable/test/native-client.ts") = await import(
+    new URL("../../durable/test/native-client.ts", import.meta.url).href
+  );
+  const native = nativeFiles((id) => (id === tree ? { id: access.id, files, writable: true } : undefined));
+  let compute: Service | undefined;
+  const thread = await openThread(t, () => ({
+    files: native,
+    session: (id) => (id === "build" ? { tree, compute: "fixture" } : null),
+    compute,
+  }));
+  await thread.thread.grantTree(tree);
+  const approveTool = async (turn: string, n: number) => {
+    const { approvalId } = await thread.wait("toolProposed", n);
+    assert.ok(approvalId);
+    await thread.command("allow-" + turn, turn, {
+      kind: "answer",
+      requestId: approvalId,
+      answer: { kind: "decision", allow: true },
+    });
+    await thread.wait("turnEnded", n);
+  };
+  await thread.submit("edit", "edit Pi");
+  await approveTool("edit", 1);
+  assert.equal(await files.head(), 2);
   owner = open();
   assert.equal(owner.list()[0].replica, machine.replica);
   const saved = await owner.sync(machine.id);
   assert.equal(saved.pending, 0);
   assert.equal(saved.conflict, false);
   assert.equal(saved.published, saved.applied);
-  assert.equal(readFileSync(machine.directory + "/source", "utf8"), "Pi");
+  assert.equal(readFileSync(machine.directory + "/notes", "utf8"), "Pi");
   const joined = await files.head();
   assert.equal((await files.read(joined, "from-mac")).toString(), "mac");
   assert.equal((await files.read(1, "source")).toString(), "initial");
@@ -172,24 +205,91 @@ test("shared authority survives interrupted transfer, lost publication, disconne
     assert.ok(latest > joined);
     await owner.waitApplied(machine.id, files.id(latest), 30000);
     assert.equal(readFileSync(machine.directory + "/from-linux", "utf8"), "linux");
-    await remote("finish", files.id(latest));
-    t.diagnostic("Mac and restarted Linux watcher applied the same revision " + files.id(latest));
+  }
+  const position = await files.head();
+  await thread.submit("from-mac", "read from-mac");
+  await thread.wait("turnEnded", 2);
+  assert.match((await thread.wait("assistant", 2)).text, /mac/);
+  const machineState = root + "/machine";
+  const binding = {
+    computer: placement.computer.id,
+    environment: placement.environment,
+    profile: placement.profile,
+  };
+  const command = "cat notes; printf result >>computed; exit 7";
+  let provider: HostProvider | undefined;
+  let child: ReturnType<typeof spawn> | undefined;
+  let attempts = 0;
+  // Only the explicit fixture Session is allowed to select this Computer.
+  // Resolve its exact approved revision before acquiring the disposable replica.
+  compute = {
+    resolve: ({ tree: selected, home, minimumRevision }) =>
+      selected === tree && home === "build" && (minimumRevision ?? 0) <= position
+        ? { home, tree, revision: position, placement: binding }
+        : null,
+    describe: () => command,
+    authorized: ({ target, args }) =>
+      target.tree === tree && target.revision === position && args.command === command,
+    async start(op) {
+      assert.equal(++attempts, 1);
+      const replica = await PandoReplica.attach({
+        mode,
+        repository,
+        binary,
+        state: root + "/state",
+        tree: files,
+        lifetime: "disposable",
+      });
+      child = spawn(host, ["serve", machineState, replica.attachment.directory], { stdio: "inherit" });
+      await until(async () => existsSync(machineState + "/control.sock"));
+      provider = new HostProvider({
+        connector: [host, "connect", machineState],
+        replica,
+        placement: { ...placement, tree },
+        db,
+      });
+      return commands(provider).start(op);
+    },
+    reconcile: (op) => commands(provider!).reconcile(op),
+    publish: (op) => commands(provider!).publish(op),
+  };
+  try {
+    // The file-only instance never registered weave_shell. Reopen the same
+    // Thread with the additional service. No lease is acquired by opening it.
+    await thread.restart();
+    await thread.thread.setHome("build");
+    await thread.submit("shell", "run " + command);
+    assert.equal((await thread.wait("toolProposed", 3)).tool, "weave_shell");
+    assert.equal(existsSync(machineState) || existsSync(root + "/state"), false);
+    await approveTool("shell", 3);
+    assert.equal((await thread.wait("toolEnded", 3)).outcome, "failed");
+    assert.match((await thread.wait("assistant", 3)).text, /Exit 7\nPi/);
+    assert.equal(attempts, 1);
+    await thread.submit("read-back", "read computed");
+    await thread.wait("turnEnded", 4);
+    assert.match((await thread.wait("assistant", 4)).text, /result/);
+  } finally {
+    await provider?.close();
+    if (child && child.exitCode === null && child.signalCode === null) {
+      const stopped = once(child, "exit");
+      child.kill();
+      await stopped;
+    }
+  }
+  const revision = await files.head();
+  assert.equal(revision, position + 1);
+  assert.equal((await files.read(revision, "computed")).toString(), "result");
+  t.diagnostic(
+    "Sessionless Pi edit, offline merge, approved weave_shell exit 7 and Pi read-back at " +
+      files.id(revision),
+  );
+  await owner.waitApplied(machine.id, files.id(revision), 30000);
+  assert.equal(readFileSync(machine.directory + "/computed", "utf8"), "result");
+  if (remote) {
+    await remote("finish", files.id(revision));
+    t.diagnostic("Mac and restarted Linux watcher applied the same shell revision " + files.id(revision));
   }
   await owner.detach(machine.id);
-  const position = await files.head();
-  const replica = await PandoReplica.attach({
-    mode,
-    repository,
-    binary,
-    state: root + "/state",
-    tree: files,
-    lifetime: "disposable",
-  });
-  const proof = await replica.reserve(position);
-  writeFileSync(replica.attachment.directory + "/computed", "result");
-  const revision = await replica.checkpointWriter(proof, true, () => {});
-  await replica.published(revision);
-  assert.equal((await files.read(revision, "computed")).toString(), "result");
   const restored = await owner.attach(tree, root + "/restored");
   await owner.waitApplied(restored.id, files.id(revision));
   assert.deepEqual(readFileSync(restored.directory + "/untouched"), Buffer.alloc(1024 * 1024, 12));

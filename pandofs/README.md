@@ -52,7 +52,12 @@ needs Python 3, Node 24 and Git.
 The fixture uses an in-memory Moto server, a temporary loopback SSH
 forward and a private directory on Linux. It tests a failed transfer, a
 lost conditional write reply, offline edits, restart, conflicting bases,
-disposable publication, a fresh restore and reuse of unchanged data.
+a fresh restore and reuse of unchanged data. A sessionless native Pi
+Thread uses a synthetic model to make an approved edit while the Mac
+is offline. The same Thread later opens with a fixture Session and
+explicit compute policy. Only shell approval starts the real local
+Host helper with a disposable checkout. The command exits 7, Pi reads
+its published file, and both machines confirm the exact revision.
 Stopping the fixture discards the bucket. This tests protocol behavior
 and recovery while the bucket survives, not a cloud durability guarantee.
 

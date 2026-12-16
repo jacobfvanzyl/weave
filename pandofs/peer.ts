@@ -42,7 +42,7 @@ try {
     await owner.waitApplied(peer.id, revision, 30000);
     if (action === "reply") {
       assert.equal(readFileSync("checkout/from-mac", "utf8"), "mac");
-      assert.equal(readFileSync("checkout/source", "utf8"), "Pi");
+      assert.equal(readFileSync("checkout/notes", "utf8"), "Pi");
       await owner.close();
       owner = new PermanentAttachments(options);
       assert.equal(owner.list()[0].replica, peer.replica);
@@ -51,6 +51,7 @@ try {
     } else {
       assert.equal(action, "finish");
       assert.equal(readFileSync("checkout/from-linux", "utf8"), "linux");
+      assert.equal(readFileSync("checkout/computed", "utf8"), "result");
       await owner.detach(peer.id);
       console.log("detached");
       break;

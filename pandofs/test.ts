@@ -15,33 +15,11 @@ import {
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
 import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 
-const host = resolve("../target/debug/weave-compute-host");
+import { host, placement, until } from "./host-fixture.ts";
 const mode = "--unencrypted-dev";
-const placement = {
-  computer: {
-    id: "mac",
-    lifetime: "permanent" as const,
-    capabilities: {
-      os: process.platform === "darwin" ? "macos" : "linux",
-      arch: process.arch === "arm64" ? "aarch64" : "x86_64",
-      tools: ["bash"],
-    },
-  },
-  environment: { id: "native", version: "1" },
-  profile: { id: "test", trust: "personal", requires: {} },
-};
-
-async function until(check: () => Promise<boolean>) {
-  for (let i = 0; i < 250; i++) {
-    if (await check()) return;
-    await sleep(20);
-  }
-  assert.fail("Timed out waiting for Host");
-}
 
 async function fixture(
   t: TestContext,
