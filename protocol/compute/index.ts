@@ -68,6 +68,8 @@ export interface ComputeProvider {
   observe(handle: ProcessHandle, cursor: number): Promise<Observation>;
   write(handle: ProcessHandle, bytes: Uint8Array): Promise<void>;
   resize(handle: ProcessHandle, size: Size): Promise<void>;
+  // VT snapshot where a holder owns the terminal screen.
+  screen?(handle: ProcessHandle): Promise<string>;
   cancel(handle: ProcessHandle): Promise<void>;
   // May checkpoint a running process. After exit, retries return the same revision.
   checkpoint(handle: ProcessHandle): Promise<number>;

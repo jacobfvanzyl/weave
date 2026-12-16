@@ -92,3 +92,50 @@ npm run typecheck --prefix durable
 npm test --prefix durable
 WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix durable
 ```
+
+## Permanent Computers (WVE-320)
+
+The [Node Host provider](../../durable/compute/host.ts) takes a trusted
+connector argv, a permanent placement, a private SQLite database and a
+replica. Keep one provider owner per database. Give Pi `commands(provider)`
+after authorization. A Mac and a Linux machine use the same private
+[Host service](../../host/src/compute/mod.rs). This opt-in binary serves
+one directory without enabling new methods on paired connections.
+
+Build the two binaries together, then start the service on the Computer
+under the account that should execute commands. Keep the state path short
+for Unix sockets. Choose an empty private state directory outside the tree.
+
+```sh
+cargo build -p weave-host -p weave-holder
+target/debug/weave-compute-host serve "$state" "$tree"
+```
+
+For local access use `[binary, "connect", state]`. For remote access use
+a fixed command such as `["ssh", "-T", "homelab", "/opt/weave/weave-compute-host", "connect", "/run/user/1000/weave-test"]`
+with paths appropriate to the machine. SSH runs its command through a
+remote shell. Use administrator-supplied paths without shell metacharacters.
+Never interpolate tool arguments or credentials into a connector. The
+protocol sends commands and input through stdin. Each connection checks
+the protocol version, OS, architecture and saved Host identity.
+
+The service owns commands and background stdin. The adjacent `weave-holder`
+owns each terminal and its screen. Readers can reconnect, replay separate
+output streams from a cursor and request a terminal VT snapshot. The first
+connection to write or resize holds input until disconnect. Each process
+retains a 64 KiB output prefix and reports gaps beyond it. The private
+state directory and provider database retain execution receipts after release.
+Protect both like the tree itself.
+
+A viewer or provider disconnect leaves the work running. After a service
+crash, a saved exit can be recovered. Missing proof fences new writers
+until manual reconciliation. Release leaves the service and tree intact.
+A permanent shell runs with the account's filesystem permissions. Checking
+the initial directory for traversal and symlinks does not sandbox shell
+commands. Use trusted code only. Permanent Hosts reject CPU or memory caps.
+The caller still provides the simulated revision and publication checks
+pending PandoFS. No installed service, CLI or app selects this path by default.
+
+```sh
+WEAVE_TEST_COMPUTE_HOST="$PWD/target/debug/weave-compute-host" node --test durable/test/host.test.ts
+```

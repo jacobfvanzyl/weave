@@ -2,9 +2,9 @@
 // Output and its replay offset commit together, independently of Pi's journal.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
-import type { Execution, Lease, Output, ProcessStatus } from "../../../protocol/compute/index.ts";
-import type { Placement } from "../placement.ts";
-import type { Identity } from "./api.ts";
+import type { Execution, Lease, Output, ProcessStatus } from "../../protocol/compute/index.ts";
+import type { Placement } from "./placement.ts";
+export type Identity = { name: string; label: string; id?: string; deleting?: boolean };
 
 export type Run = {
   handle: ProcessStatus["handle"];
@@ -16,6 +16,7 @@ export type Run = {
   cancelling?: boolean;
   disconnected?: number;
   lost?: boolean;
+  gap?: boolean;
 };
 export type Reservation = {
   lease: Lease;
@@ -34,6 +35,7 @@ export class Receipts {
   constructor(db: DatabaseSync, placement: Placement, organization: string) {
     this.#db = db;
     db.exec(`
+      CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT);
       CREATE TABLE IF NOT EXISTS computer (id INTEGER PRIMARY KEY CHECK(id=1),binding TEXT, machine TEXT);
       CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, request_key TEXT UNIQUE, active INTEGER, receipt TEXT);
       CREATE TABLE IF NOT EXISTS output (id TEXT, offset INTEGER, stream TEXT, bytes BLOB, PRIMARY KEY(id,offset));
@@ -50,8 +52,17 @@ export class Receipts {
     }
   }
 
+  host() {
+    return this.#db.prepare("SELECT identity FROM host WHERE id=1").get()?.identity;
+  }
+
+  bindHost(identity: string) {
+    this.#db.prepare("INSERT INTO host VALUES(1,?)").run(identity);
+  }
+
   bind(machine: Identity | null) {
     this.#db.prepare("UPDATE computer SET machine=?").run(JSON.stringify(machine));
+    if (!machine) this.#db.exec("DELETE FROM host");
     this.machine = machine;
   }
 

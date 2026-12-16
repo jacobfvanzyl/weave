@@ -2,7 +2,7 @@ import WebSocket from "ws";
 import type { Size } from "../../../protocol/compute/index.ts";
 import { checkSize } from "../placement.ts";
 import type { Api } from "./api.ts";
-import type { Receipts, Reservation, Run } from "./receipts.ts";
+import type { Receipts, Reservation, Run } from "../receipts.ts";
 
 // A viewer only reads SQLite. This connection belongs to the provider and
 // survives the last viewer. Only open() with a directory can start a command.

@@ -1,0 +1,218 @@
+import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import { SpawnRefused } from "../../protocol/compute/index.ts";
+import type { ComputeProvider, Execution, Lease, ProcessHandle, Size } from "../../protocol/compute/index.ts";
+import { validate } from "./placement.ts";
+import type { Placement } from "./placement.ts";
+import { Receipts, type Reservation } from "./receipts.ts";
+
+// Simulated attachment until a machine can verify a PandoFS replica. Publish
+// must be idempotent for a given process and checkpoint, including lost replies.
+export interface Replica {
+  revision(tree: string): number;
+  checkpoint(tree: string, base: number, process: string, final: boolean): number;
+}
+
+export interface ComputerOptions {
+  placement: Placement;
+  db: DatabaseSync;
+  replica: Replica;
+}
+
+// Shared durability and publication rules for single-owner Node providers.
+// Machine transports only control readiness, execution and cleanup.
+export abstract class LeasedProvider implements ComputeProvider {
+  protected readonly store: Receipts;
+  protected readonly placement: Placement;
+  protected closed = false;
+  #replica: Replica;
+  #tail = Promise.resolve();
+
+  constructor(options: ComputerOptions, binding: string) {
+    this.placement = structuredClone(options.placement);
+    this.#replica = options.replica;
+    this.store = new Receipts(options.db, this.placement, binding);
+  }
+
+  abstract inspect(id: string): ReturnType<ComputeProvider["inspect"]>;
+  abstract write(handle: ProcessHandle, bytes: Uint8Array): Promise<void>;
+  abstract resize(handle: ProcessHandle, size: Size): Promise<void>;
+  abstract cancel(handle: ProcessHandle): Promise<void>;
+  protected abstract provision(): Promise<void>;
+  protected abstract ready(): Promise<void>;
+  protected abstract dispatch(entry: Reservation): Promise<void>;
+  protected abstract cleanup(): Promise<void>;
+  protected async refresh(_entry: Reservation) {}
+  protected async published(_entry: Reservation) {}
+  protected forget(_entry: Reservation) {}
+  protected abstract disconnect(): void;
+  protected runtime = 0;
+
+  // Serialize lifecycle changes across network awaits. Output and exit
+  // notifications continue independently while another lease prepares.
+  protected serial<T>(fn: () => Promise<T>) {
+    const result = this.#tail.then(() => {
+      if (this.closed) throw Error("Provider closed");
+      return fn();
+    });
+    this.#tail = result.then(
+      () => {},
+      () => {},
+    );
+    return result;
+  }
+
+  async close() {
+    this.closed = true;
+    this.disconnect();
+    await this.#tail;
+  }
+
+  acquire(execution: Execution) {
+    const request = structuredClone(execution);
+    return this.serial(async () => {
+      validate(request, this.placement);
+      const prior = this.store.find("request_key", request.key);
+      if (prior) {
+        if (!isDeepStrictEqual(prior.request, request)) throw Error("Request key conflict");
+        if (prior.state === "released") throw Error("Lease released");
+        return { ...prior.lease };
+      }
+      if (this.store.machine?.deleting) throw Error("Cleanup pending");
+      const lease = { computer: request.computer, id: crypto.randomUUID() };
+      this.store.save({ lease, request, state: "acquired" });
+      return { ...lease };
+    });
+  }
+
+  #lease(lease: Lease) {
+    const r = this.store.find("id", lease.id);
+    if (!r || r.lease.computer !== lease.computer) throw Error("Invalid lease");
+    return r;
+  }
+
+  prepare(lease: Lease) {
+    return this.serial(async () => {
+      const r = this.#lease(lease);
+      if (r.state === "attached") return;
+      if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
+      await this.provision();
+      r.state = "prepared";
+      this.store.save(r);
+    });
+  }
+
+  #check(r: Reservation) {
+    if (this.#replica.revision(r.request.tree) !== r.request.revision)
+      throw new SpawnRefused("Revision unavailable");
+  }
+
+  attach(lease: Lease) {
+    return this.serial(async () => {
+      const r = this.#lease(lease);
+      if (r.state === "attached") return;
+      if (r.state !== "prepared") throw Error("Computer not prepared");
+      this.#check(r);
+      r.state = "attached";
+      this.store.save(r);
+    });
+  }
+
+  spawn(lease: Lease) {
+    return this.serial(async () => {
+      const r = this.#lease(lease);
+      if (r.state !== "attached") throw Error("No attachment");
+      if (r.run) {
+        if (!r.run.session || r.run.lost) throw Error("Unconfirmed process");
+        return structuredClone(r.run.handle);
+      }
+      if ([...this.store.active.values()].some((other) => other.run?.published === null))
+        throw new SpawnRefused("Replica busy");
+      try {
+        await this.ready();
+        this.#check(r);
+      } catch {
+        throw new SpawnRefused("Computer or revision unavailable");
+      }
+      if (this.closed) throw new SpawnRefused("Provider closed");
+      const handle = { id: crypto.randomUUID(), lease: r.lease };
+      r.run = {
+        handle,
+        exit: null,
+        published: null,
+        base: r.request.revision,
+        deadline: Date.now() + this.runtime,
+      };
+      // Write intent before sending argv. With no session ID after a crash,
+      // there is no safe recovery path that involves sending argv again.
+      this.store.save(r);
+      await this.dispatch(r);
+      return structuredClone(handle);
+    });
+  }
+
+  reconcile(key: string) {
+    return this.serial(async () => {
+      const r = this.store.find("request_key", key);
+      if (!r?.run || r.run.lost) return null;
+      if (!r.run.exit) await this.refresh(r);
+      if (!r.run.session || r.run.lost) return null;
+      const { handle, exit, published } = r.run;
+      return structuredClone({ handle, exit, published });
+    });
+  }
+
+  protected process(handle: ProcessHandle) {
+    const r = this.#lease(handle.lease);
+    if (!r.run || r.run.handle.id !== handle.id) throw Error("Unknown process");
+    return r.run;
+  }
+
+  observe(handle: ProcessHandle, cursor: number) {
+    return this.serial(async () => {
+      const run = this.process(handle);
+      if (!run.exit) await this.refresh(this.#lease(handle.lease));
+      if (run.lost) throw Error("Process unavailable");
+      const page = this.store.read(handle.id, cursor);
+      if (run.gap && !page.output.length) throw Error("Output gap");
+      return { ...page, exit: structuredClone(run.exit) };
+    });
+  }
+
+  checkpoint(handle: ProcessHandle) {
+    return this.serial(async () => {
+      const run = this.process(handle);
+      if (run.published !== null) return run.published;
+      const r = this.#lease(handle.lease);
+      if (!run.exit) await this.refresh(r);
+      if (!run.session || run.lost) throw Error("Process unavailable");
+      run.base = this.#replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
+      if (run.exit) run.published = run.base;
+      this.store.save(r);
+      return run.base;
+    });
+  }
+
+  detach(lease: Lease) {
+    return this.serial(async () => {
+      const r = this.#lease(lease);
+      if (r.state === "released" || r.state === "detached") return;
+      if (r.run?.published === null) throw Error("Live or unpublished process");
+      if (r.run) await this.published(r);
+      r.state = "detached";
+      this.store.save(r);
+    });
+  }
+
+  release(lease: Lease) {
+    return this.serial(async () => {
+      const r = this.#lease(lease);
+      if (r.state === "released") return;
+      if (r.state === "attached") throw Error("Detach before release");
+      if (this.store.active.size === 1) await this.cleanup();
+      r.state = "released";
+      this.store.save(r);
+      this.forget(r);
+    });
+  }
+}

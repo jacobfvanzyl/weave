@@ -1,0 +1,217 @@
+// Private transport to the limited Rust Host. A trusted caller supplies the
+// connector (local executable, SSH or docker exec). Only stdin carries requests.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
+import {
+  SpawnRefused,
+  type Exit,
+  type Output,
+  type ProcessHandle,
+  type Size,
+} from "../../protocol/compute/index.ts";
+import { LeasedProvider, type ComputerOptions } from "./leased.ts";
+import { checkSize } from "./placement.ts";
+import type { Reservation } from "./receipts.ts";
+
+export type Connector = readonly [string, ...string[]];
+type Page = {
+  output: { stream: Output["stream"]; data: string; end: number }[];
+  gap: boolean;
+  exit: Exit | null;
+};
+type Hello = { version: number; os: string; arch: string; identity: string };
+
+export class Connection {
+  #child: ChildProcessWithoutNullStreams;
+  #reply?: (line?: string) => void;
+  closed = false;
+  #ready: Promise<boolean>;
+  constructor([file, ...args]: Connector) {
+    const child = (this.#child = spawn(file, args, { stdio: "pipe" }));
+    child.stderr.resume();
+    const reader = createInterface({ input: child.stdout });
+    const end = () => this.close();
+    child.on("error", end);
+    child.stdin.on("error", end);
+    reader.once("close", end);
+    this.#ready = new Promise((resolve) => {
+      const timer = setTimeout(() => this.close(), 5000);
+      this.#reply = (line) => {
+        clearTimeout(timer);
+        this.#reply = undefined;
+        resolve(line === "weave-compute/1");
+      };
+    });
+    reader.on("line", (line) => this.#reply?.(line));
+  }
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.#child.stdin.end();
+    this.#child.kill();
+    this.#reply?.();
+  }
+  // The provider serializes requests. Never retry a mutation on disconnect.
+  async call<T>(action: string, id = "", params: object = {}): Promise<T> {
+    if (!(await this.#ready) || this.closed || this.#reply) throw Error("Host connection unavailable");
+    const line = JSON.stringify({ action, id, ...params }) + "\n";
+    if (Buffer.byteLength(line) > 256 * 1024) throw Error("Host request too large");
+    const response = await new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(() => this.close(), 20000);
+      this.#reply = (value) => {
+        clearTimeout(timer);
+        this.#reply = undefined;
+        resolve(value);
+      };
+      this.#child.stdin.write(line);
+    });
+    if (!response) throw Error("Host disconnected");
+    let result;
+    try {
+      result = JSON.parse(response);
+    } catch {
+      this.close();
+      throw Error("Invalid Host response");
+    }
+    if (!result || !("value" in result)) throw Error("Host request refused");
+    return result.value;
+  }
+}
+
+export class HostProvider extends LeasedProvider {
+  #link?: Connection;
+  #connector?: Connector;
+  constructor(options: ComputerOptions & ({ connector: Connector } | { managedBinding: string })) {
+    const permanent = "connector" in options;
+    if (permanent !== (options.placement.computer.lifetime === "permanent"))
+      throw Error("Computer lifetime mismatch");
+    if (
+      permanent &&
+      (options.placement.profile.maxMemoryMiB !== undefined ||
+        options.placement.profile.maxCpus !== undefined)
+    )
+      throw Error("Permanent Hosts cannot enforce resource limits");
+    super(options, permanent ? JSON.stringify(["host", ...options.connector]) : options.managedBinding);
+    if (permanent) this.#connector = [...options.connector];
+  }
+
+  protected connector(): Connector {
+    if (!this.#connector) throw Error("No Host connector");
+    return this.#connector;
+  }
+  protected disconnect() {
+    this.#link?.close();
+  }
+  protected async connect() {
+    if (this.closed) throw Error("Provider closed");
+    if (this.#link && !this.#link.closed) return this.#link;
+    const link = new Connection(this.connector());
+    this.#link = link;
+    try {
+      const hello = await link.call<Hello>("hello");
+      const { os, arch } = this.placement.computer.capabilities;
+      const identity = this.store.host();
+      if (
+        hello.version !== 1 ||
+        hello.os !== os ||
+        hello.arch !== arch ||
+        !hello.identity ||
+        (identity && identity !== hello.identity)
+      )
+        throw Error("Different Computer");
+      if (!identity) this.store.bindHost(hello.identity);
+      return link;
+    } catch (error) {
+      link.close();
+      throw error;
+    }
+  }
+
+  inspect(id: string) {
+    return this.serial(async () => {
+      const machine = this.placement.computer;
+      if (machine.id !== id || (machine.lifetime === "managed" && !this.store.machine)) return null;
+      await this.connect();
+      return structuredClone(machine);
+    });
+  }
+  protected async provision() {
+    await this.ready();
+  }
+  protected async ready() {
+    await this.connect();
+  }
+  protected async cleanup() {
+    this.disconnect();
+  }
+  protected async dispatch(entry: Reservation) {
+    const { directory, program } = entry.request;
+    const run = entry.run!;
+    const link = await this.connect();
+    const result = await link.call<{ refused: true } | null>("spawn", run.handle.id, {
+      start: { directory, program },
+    });
+    if (result?.refused) {
+      delete entry.run;
+      this.store.save(entry);
+      throw new SpawnRefused("Working directory unavailable or replica busy");
+    }
+    run.session = run.handle.id;
+    this.store.save(entry);
+  }
+  protected async refresh(entry: Reservation) {
+    const run = entry.run!;
+    const id = run.handle.id;
+    const link = await this.connect();
+    let cursor = this.store.offset(id);
+    const page = await link.call<Page | null>("observe", id, { cursor });
+    if (page === null) {
+      run.lost = true;
+      this.store.save(entry);
+      return;
+    }
+    if (
+      typeof page.gap !== "boolean" ||
+      !(
+        page.exit === null ||
+        page.exit?.kind === "cancelled" ||
+        (page.exit?.kind === "exited" && Number.isInteger(page.exit.code))
+      )
+    )
+      throw Error("Invalid exit proof");
+    for (const frame of page.output) {
+      const bytes = Buffer.from(frame.data, "base64");
+      cursor += bytes.length;
+      if (cursor !== frame.end || cursor > 65536 || !["stdout", "stderr", "terminal"].includes(frame.stream))
+        throw Error("Invalid Host output");
+      this.store.append(id, frame.stream, bytes);
+    }
+    run.session = id;
+    run.exit = page.exit;
+    run.gap = page.gap;
+    this.store.save(entry);
+  }
+  protected async published(entry: Reservation) {
+    await (await this.connect()).call("finish", entry.run!.handle.id);
+  }
+  #control<T>(handle: ProcessHandle, action: string, params: object = {}) {
+    return this.serial(async () => {
+      const run = this.process(handle);
+      if (!run.session || run.lost || run.exit) throw Error("Process unavailable");
+      return (await this.connect()).call<T>(action, handle.id, params);
+    });
+  }
+  async write(handle: ProcessHandle, bytes: Uint8Array) {
+    await this.#control(handle, "write", { data: Buffer.from(bytes).toString("base64") });
+  }
+  async resize(handle: ProcessHandle, size: Size) {
+    checkSize(size);
+    await this.#control(handle, "resize", { size });
+  }
+  screen(handle: ProcessHandle) {
+    return this.#control<string>(handle, "screen");
+  }
+  async cancel(handle: ProcessHandle) {
+    if (!this.process(handle).exit) await this.#control(handle, "cancel");
+  }
+}

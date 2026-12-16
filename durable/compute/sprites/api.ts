@@ -8,7 +8,7 @@ export type Access = {
   token: string;
 };
 
-export type Identity = { name: string; label: string; id?: string; deleting?: boolean };
+import type { Identity } from "../receipts.ts";
 
 type Sprite = {
   name: string;

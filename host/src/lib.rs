@@ -1,4 +1,5 @@
 mod client;
+pub mod compute;
 pub mod config;
 mod credentials;
 mod devices;

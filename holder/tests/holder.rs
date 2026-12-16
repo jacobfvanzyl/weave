@@ -565,6 +565,11 @@ fn zsh_reports_its_commands_and_directory_through_ghosttys_integration() {
     });
     let mut client = holder.connect();
     client.attach();
+    // System startup scripts can consume input before zsh reaches its first
+    // prompt (including the Bazzite welcome screen).
+    client.until("shell integration startup", |client| {
+        client.event("pwd_changed").is_some()
+    });
     client.type_("false\r");
     client.until("the failed command", |client| {
         client
