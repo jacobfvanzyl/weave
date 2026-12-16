@@ -1,15 +1,15 @@
-# PandoFS Working Trees (WVE-322)
+# PandoFS Working Trees (WVE-293 and WVE-322)
 
 This opt-in adapter connects the [compute contract](../protocol/compute/README.md)
 to PandoFS at `557df69bfe294487ada5100121f2f2c396f946d8`. Use synthetic
 fixtures only. This preview requires `--unencrypted-dev`. It does not select
-a storage service for installed Weave, import Git projects or change Pi's
+a storage service for installed Weave or change Pi's
 `weave_shell` arguments.
 
 ## Run the integration tests
 
 From the Weave root, with the normal Rust and durable development tools,
-Node 24, Bun, jq and SSH access to the private PandoFS repository:
+Node 24, Bun, Git, jq and SSH access to the private PandoFS repository:
 
 ```sh
 npm ci --prefix durable
@@ -19,10 +19,63 @@ pandofs/build --test
 
 The separate Cargo workspace keeps the private dependency out of default
 builds. The script resolves the SDK, service and native tools from the same
-locked checkout. Without `--test` it builds the trusted `weave-replica`
-helper and `dist/index.mjs` only. The tests start a loopback development
+locked checkout. Without `--test` it builds the trusted
+`weave-import` and `weave-replica` helpers and `dist/index.mjs` only. The tests start a loopback development
 service and a private Host in temporary directories. No installed daemon,
 cloud account or personal project is needed.
+
+## Importing a Working Tree
+
+[TreeCatalog](catalog.ts) is a TypeScript library for the trusted supervisor.
+Keep its private SQLite database with its local PandoFS repository. The
+caller authorizes the Project and supplies its stable ID. Never give the
+model the catalog, helper, credentials or a repository path.
+
+The first import is the shared default. Further imports explicitly use
+`role: "alternative"`. Only a published tree can be selected. Passing a
+tree from another Project or an unknown ID fails. The catalog records the
+initial revision for provenance. PandoFS owns current and historical content.
+
+```ts
+const catalog = new TreeCatalog(db, {
+  mode: "--unencrypted-dev", repository, binary: absoluteImportHelperPath
+});
+const review = await catalog.preview({
+  project, role: "default", source: { kind: "checkout", directory, include: ["notes.txt"] }
+});
+// Present the source, provenance, files, omissions and deletions to the owner.
+// Only continue on approval of this exact preview.
+await catalog.approve(project, review.tree, review.approval);
+await catalog.publish(project, review.tree);
+const { tree } = catalog.select(project);
+```
+
+- `folder` uses an absolute directory and optional top-level request field
+  `exclude` for exact relative paths. Common private files and generated
+  directories are omitted. Review the selection. Name rules cannot find
+  every credential.
+- `checkout` uses the current files at a Git root. It keeps tracked edits,
+  executable bits, portable relative links and explicitly included untracked
+  files, including selected ignored files. It leaves the index, refs and
+  source alone. Only the final working bytes are imported. Separate staged
+  versions, submodules and conflicted indexes are outside this slice.
+- `git` takes `repository` (absolute local path or credential-free HTTPS)
+  and `ref` (for example `refs/heads/main`). Each inspection fetches the
+  selected ref into a fresh temporary directory. A changed commit invalidates
+  approval even with identical content. Git metadata stays out of the tree.
+  The catalog keeps the commit, ref and a sanitized network origin when
+  available. Retaining original Git objects and enabling Git operations
+  across machines are follow-up work.
+
+Approval checks the preview again, reserves the default slot if needed and
+asks PandoFS to pin the verified snapshot. After interruption, reopen the
+same catalog and retry `publish(project, tree)` for IDs from
+`pending(project)`. A matching pin or receipt lets this finish even if the
+source is gone. Until a pin exists, retry `approve` with the original review
+and unchanged source. If that is impossible, preserve the source and review
+a new import. `discard(project, tree)` can abandon a preview or incomplete
+upload before the proposal is recorded. It never deletes source files or
+PandoFS data. See [recovery tests](catalog.test.ts).
 
 ## Using the adapter
 
@@ -71,5 +124,5 @@ group are supported. Processes can access the account's files. This is
 not isolation for untrusted code or processes that daemonize. Terminals
 are refused because the Host cannot prove all writers have stopped.
 Managed Docker and Sprites need a trusted replica supervisor outside the
-workload and still use simulated attachments. Git import and project
-policy remain in WVE-293. Encryption remains in WVE-328.
+workload and still use simulated attachments. The catalog is opt-in and has no
+app, CLI or Dispatcher wiring yet. Encryption remains in WVE-328.

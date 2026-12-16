@@ -17,7 +17,7 @@ import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { commands, HostProvider, PandoReplica, TreeClient, WorkingTree } from "./index.ts";
+import { commands, HostProvider, PandoReplica, TreeCatalog, TreeClient, WorkingTree } from "./index.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 
 const host = resolve("../target/debug/weave-compute-host");
@@ -32,7 +32,6 @@ const placement = {
       tools: ["bash"],
     },
   },
-  tree: "fixture",
   environment: { id: "native", version: "1" },
   profile: { id: "test", trust: "personal", requires: {} },
 };
@@ -80,16 +79,25 @@ async function fixture(
   mkdirSync(dir + "/seed");
   writeFileSync(dir + "/seed/base", "initial");
   cli("init", repository);
-  const approval = cli("preview", "seed").preview.approval;
-  const { root } = cli("import", repository, "seed", "--approve", approval);
-  cli("revisions", repository, "publish", "fixture", root, "--base", "new", "--operation", "seed");
-  const server = spawn("bun", ["fixture.mjs", mode, repository], { stdio: ["ignore", "pipe", "inherit"] });
+  const catalog = new TreeCatalog(db, { mode, repository, binary: resolve("target/debug/weave-import") });
+  const project = "compute";
+  const preview = await catalog.preview({
+    project,
+    role: "default",
+    source: { kind: "folder", directory: dir + "/seed" },
+  });
+  await catalog.approve(project, preview.tree, preview.approval);
+  await catalog.publish(project, preview.tree);
+  const { tree: id } = catalog.select(project);
+  const server = spawn("bun", ["fixture.mjs", mode, repository, id], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
   children.push(server);
   const lines = createInterface({ input: server.stdout });
   const { value: hello } = await lines[Symbol.asyncIterator]().next();
   if (!hello) throw Error("Development service exited during startup");
   const { url, token } = JSON.parse(hello);
-  const client = TreeClient.loopback(new URL(url), "fixture", token);
+  const client = TreeClient.loopback(new URL(url), id, token);
   let tree = new WorkingTree(client, db);
   const edit = await tree.edit(await tree.head(), "source", Buffer.from("approved"), "edit");
   assert.equal(edit, 2);
@@ -107,7 +115,7 @@ async function fixture(
     new HostProvider({
       connector: [host, "connect", machine],
       replica: new PandoReplica(config(), attached.attachment),
-      placement,
+      placement: { ...placement, tree: id },
       db,
     });
   provider = open();
@@ -134,7 +142,7 @@ async function fixture(
     async lease(key: string, command: string, revision = edit) {
       const request: Execution = {
         key,
-        tree: "fixture",
+        tree: id,
         computer: placement.computer.id,
         profile: placement.profile,
         environment: placement.environment,
@@ -153,7 +161,7 @@ async function fixture(
         key,
         args: { command },
         target: {
-          tree: "fixture",
+          tree: id,
           revision,
           placement: {
             computer: placement.computer.id,
@@ -316,7 +324,7 @@ test("a refused unsafe working directory releases its reservation without runnin
     name: "weave_shell",
     args: { command: "touch never" },
     target: {
-      tree: "fixture",
+      tree: f.tree.client.tree,
       revision: f.edit,
       directory: "missing",
       placement: {

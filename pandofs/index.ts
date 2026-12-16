@@ -1,12 +1,13 @@
 // This module is opt-in. Only the trusted supervisor has a replica path.
 // File-only callers need a scoped SDK client, never a Host or a lease.
-import { spawn } from "node:child_process";
 import { isAbsolute } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { TreeClient, TreeError, digest, type RevisionId } from "@pandofs/contracts/sdk";
 import type { WriterReplica } from "../durable/compute/leased.ts";
 import type { ReservationProof } from "../durable/compute/receipts.ts";
 import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts";
+import { invoke } from "./helper.ts";
+export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
 export { TreeClient, TreeError };
 export { HostProvider } from "../durable/compute/host.ts";
 export { commands } from "../durable/compute/commands.ts";
@@ -119,27 +120,12 @@ async function native<T>(config: Options, replica: string, request: object): Pro
     ![config.state, config.binary, config.repository].every(isAbsolute)
   )
     throw Error("Explicit local development paths required");
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      config.binary,
-      [config.mode, config.state, config.repository, config.tree.client.tree, replica],
-      { stdio: ["pipe", "pipe", "ignore"] },
-    );
-    const failed = () => reject(Error("Replica operation incomplete. Retain the checkout and retry."));
-    const chunks: Buffer[] = [];
-    child.stdout.on("data", (chunk) => chunks.push(chunk));
-    child.once("error", failed);
-    child.stdin.on("error", failed);
-    child.once("close", (code) => {
-      if (code !== 0) return failed();
-      try {
-        resolve(JSON.parse(Buffer.concat(chunks).toString()));
-      } catch {
-        failed();
-      }
-    });
-    child.stdin.end(JSON.stringify(request));
-  });
+  return invoke(
+    config.binary,
+    [config.mode, config.state, config.repository, config.tree.client.tree, replica],
+    request,
+    "Replica operation incomplete. Retain the checkout and retry.",
+  );
 }
 
 // One private state directory and one exclusive supervisor per attachment.
