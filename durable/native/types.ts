@@ -1,6 +1,7 @@
 import type { Agent, TaskId, SubmissionId, Storage, JsonObject } from "@earendil-works/pi-durable";
 import type { createModels } from "@earendil-works/pi-ai/models";
 import type { Answer, Body, Cursor, Frame, Item } from "../../protocol/thread/v2.ts";
+import type { Execution } from "../../protocol/compute/index.ts";
 import type { ToolSpec, result, unknown } from "../waits.ts";
 
 export type Command = Extract<Body, { kind: "command" }>;
@@ -27,7 +28,12 @@ export type Selection = {
   environment?: string | null;
   compute?: string | null;
 };
-export type Target = Selection & { home?: string | null; grant?: string; revision?: number };
+export type Target = Selection & {
+  home?: string | null;
+  grant?: string;
+  revision?: number;
+  placement?: Pick<Execution, "computer" | "profile" | "environment">;
+};
 export type Resolve = Selection & {
   home: string | null;
   name: string;

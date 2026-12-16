@@ -7,8 +7,8 @@ Weave keeps the person's Threads and work available across their computers and d
 ### Host and clients
 
 **Host**:
-The person's long-lived service on one computer. It makes that computer's resources available to Weave and can be the authority for a Thread.
-_Avoid_: server, Portal, Host Daemon
+The Weave service running on a Computer that exposes its available resources, such as processes, terminals and screens.
+_Avoid_: agent, machine agent, server, Portal, Host Daemon
 
 **Client**:
 A program that connects to Weave on the person's behalf, such as the app or the CLI.
@@ -23,38 +23,26 @@ A device of the person's that the Dispatcher has paired with, and lets reach the
 _Avoid_: credential, principal, token
 
 **Agent**:
-The assistant that works through a turn, using a model and calling tools on the person's behalf.
-_Avoid_: adapter, provider, model
-
-**Agent update**:
-A newer version of a preset's or registry agent's program than the one a thread's process runs, which the Host looks for when the thread opens.
-_Avoid_: upgrade, new release
+The AI assistant that works through a turn, using a model and calling tools on the person's behalf.
+_Avoid_: Host, adapter, provider, model
 
 **Client tool**:
-A tool the Host offers a thread's agent that an attached client runs on its own device, such as putting text on that device's clipboard.
-_Avoid_: client-side MCP server, frontend tool, local tool
-
-**Host MCP server**:
-The one MCP server, `weave`, that the Host offers every thread's agent, carrying client tools, the Host's own tools and the tools of upstream servers.
-_Avoid_: weave MCP, bridge, proxy, gateway
-
-**Upstream server**:
-An MCP server in the Host's configuration that the Host connects to itself and offers through the Host MCP server.
-_Avoid_: proxied server, backend server
+A tool an attached client runs on its own device, such as putting text on that device's clipboard.
+_Avoid_: frontend tool, local tool
 
 **Service**:
 A client that does work for the person rather than showing them anything, such as the Dispatcher. A Host lets it do less than a paired device.
 _Avoid_: integration, daemon, bot
 
 **Service tool**:
-A tool the Host offers threads' agents that a service declares and runs, answering each call over its own connection.
+A tool a service declares and runs for a Thread, answering each call over its own connection.
 _Avoid_: remote tool, plugin
 
 ### Threads
 
 **Thread**:
 A conversation with its own identity, history and work. It has one authority, wherever the person views it or its commands run.
-_Avoid_: session (a Session is something else, and ACP's session is the agent's side of a thread), chat, conversation
+_Avoid_: session, chat, conversation
 
 **Thread authority**:
 The one runtime responsible for accepting work, keeping a Thread’s journal and settling pending requests for all attached clients.
@@ -64,7 +52,7 @@ A Thread that can accept new work, including while nobody is attached.
 _Avoid_: live thread, active thread
 
 **Suspended thread**:
-A thread whose Host or agent stopped while it was open. Its Host can take it up again, including while nobody is attached.
+An open Thread whose authority has paused. It can resume while nobody is attached.
 _Avoid_: dormant thread, orphaned thread
 
 **Closed thread**:
@@ -78,18 +66,9 @@ _Avoid_: empty thread, draft
 A thread whose permission requests a permission policy answers, so it can run with nobody attached.
 _Avoid_: background thread, run
 
-
-**Subagent thread**:
-A thread an agent starts under another one. It shares its parent's journal and attached clients.
-_Avoid_: subthread
-
-**Delegated thread**:
-A thread of its own, with its own journal and agent, that another thread's agent started through the Host, on this Host or, through the Dispatcher, on another of the person's Hosts. It records the thread that started it, and the other Host that thread is on.
-_Avoid_: child thread, spawned thread, subagent
-
-**Report**:
-The Host's message to a thread about a turn that thread's agent began in another thread, on this Host or, through the Dispatcher, on another of the person's Hosts: how the turn ended, or that it waits on a person.
-_Avoid_: notification, callback
+**Child Thread**:
+A Thread another Thread started. It has its own identity, authority, journal and permissions, and records its parent.
+_Avoid_: subprocess, subagent
 
 **Label**:
 A short tag a client puts on a thread, which listings carry and can be filtered by. It means nothing to the Host.
@@ -100,12 +79,7 @@ The Thread or turn that carries on another's work, such as a turn continuing an 
 _Avoid_: continuation thread, next thread
 
 **Attach**:
-A client's relationship with an open thread: it receives the thread's events and pending requests, and keeps the thread open while it lasts.
-_Avoid_: subscribe, join, connect
-
-**Reopen**:
-Moving an open thread to a new process of its agent, on the version the agent's new threads get, keeping the thread's id and journal. Before the first prompt the new process can start a fresh ACP session for it.
-_Avoid_: restart, reload (the TUI's own restart)
+A client's relationship with a Thread or process that lets it follow work. Detaching ends that relationship while the work continues.
 
 ### Work while the person is away
 
@@ -114,7 +88,7 @@ The person's service that connects devices to Hosts and Thread authorities and k
 _Avoid_: scheduler, coordinator, orchestrator, automation engine
 
 **Trigger**:
-A schedule or webhook the Dispatcher keeps, each occurrence of which starts a turn on one of the person's Hosts with nobody there.
+A schedule or webhook the Dispatcher keeps, each occurrence of which requests a turn from a Thread authority, even with nobody attached.
 _Avoid_: automation, routine, job, cron
 
 **Occurrence**:
@@ -156,7 +130,7 @@ A named piece of the person's work, kept by the Dispatcher, with at most one loc
 _Avoid_: workspace, space, repo
 
 **Session**:
-A directory on a Host with tabs of Blocks laid out the same on every device. A Session can be a Thread's home, show a view of it, or both.
+A place to arrange tabs of Blocks and select resources for work. A Session can be a Thread's home, show a view of it, or both.
 _Avoid_: workspace, space, window
 
 **Tab**:
@@ -238,19 +212,40 @@ _Avoid_: workspace
 One of a repository's working trees, which threads can run in. It belongs to the person rather than to any thread, and outlives the threads in it.
 _Avoid_: checkout, sandbox, workspace
 
-### Terminals
+### Working Trees and compute
+
+**Working Tree**:
+The person's project files with an identity and revision history independent of any Computer, Thread, Session or Git worktree.
+_Avoid_: checkout, mount, worktree
+
+**Replica**:
+A Computer's local copy of a Working Tree, with its own synchronization progress and possible unpublished changes.
+
+**Computer**:
+A physical or virtual machine where work can run. Compatible Threads and Sessions can share one.
+_Avoid_: Host, agent
+
+**Environment**:
+A versioned definition of the software and setup required for work on a Computer.
+_Avoid_: Computer, Compute Profile
+
+**Compute Profile**:
+The capabilities, trust requirements and resource limits that guide the choice of a Computer.
+_Avoid_: Environment
+
+**Lease**:
+A reservation of a Computer for work. Releasing one leaves other leases intact.
+
+**Process**:
+One running or completed program on a Computer, with an identity that survives disconnection. A command runs in a fresh process by default.
 
 **Terminal**:
-A shell on the Host's computer that belongs to a worktree, or to a directory outside a repository, and outlives the threads and clients that show it.
+An interactive shell on a Computer that keeps its state between inputs and can outlive the clients and Threads that use it.
 _Avoid_: pane, console, PTY
 
 **Holder**:
 The process that keeps one terminal alive, apart from the Host, and is the authority on what its screen holds.
 _Avoid_: terminal service, terminal server, multiplexer
-
-**Host-run terminal**:
-A command an agent runs on the Host's computer through ACP's terminal methods. It belongs to the agent's tool call, not to a worktree.
-_Avoid_: terminal (the person's), client terminal
 
 ### Turns
 
@@ -289,14 +284,23 @@ _Avoid_: question, dialog, prompt
 The rules a thread answers permission requests by without asking anyone.
 _Avoid_: auto-approve, allowlist
 
-### Credentials
+### Connections and credentials
+
+**Connection**:
+A configured way to use one account with an external service. The same Connection can support tools for the Agent and authenticated commands on a Computer.
+
+**Grant**:
+Permission for a particular caller to perform specified actions on selected resources.
+
+**Credential broker**:
+The component of a Connection that applies credentials to authorized operations on the caller's behalf.
 
 **Credential**:
-Something of the person's that lets an agent or git act as them with an outside service, which the Dispatcher keeps and gives Hosts copies of.
+Proof of identity used to authenticate with an external service.
 _Avoid_: secret, token, key (a Host's and a device's keys are their own)
 
 **Sign-in**:
-A credential a vendor's own program made when the person signed in to it, which only the Dispatcher renews; a Host's copy of one can't be renewed.
+A credential a vendor's own program made when the person signed in to it.
 _Avoid_: login, session, auth
 
 ### Dotfiles

@@ -96,7 +96,8 @@ to the running Thread.
 The service factory supplies a Session resolver, files, compute and optional
 MCP tools. The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
 contract on a single synthetic file. WVE-293 and WVE-294 own the persistent
-tree and compute backends.
+tree and compute backends. The [compute contract](../../protocol/compute/README.md)
+defines how a provider can serve the shell tool with an approved placement.
 
 1. Resolve the selected tree and relative directory using the Session's
    grants, or an explicitly granted tree when detached. File navigation,
@@ -111,7 +112,7 @@ tree and compute backends.
    Return the acknowledged revision so future calls can require at least
    that revision. Keep credentials out of the target and the model.
 4. After dispatch, recover by receipt key. Without proof, surface an
-   unknown outcome. If a command completed with edits, persist the receipt
+   unknown outcome. If a command produced edits, even on failure, persist the receipt
    and retry only idempotent publication. Release the model after publication
    so later reads see the changes. An MCP call without a receipt API cannot
    be automatically repeated after losing its response.

@@ -151,11 +151,6 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
     c.publication = receipt;
     return;
   }
-  if (receipt?.revision != null && c.target.tree && receipt.state === "succeeded") {
-    s.revisions = (s.revisions ?? []).filter((r) => r.tree !== c.target.tree);
-    s.revisions.push({ tree: c.target.tree, revision: receipt.revision });
-  }
-
   const outcome =
     receipt && (receipt.state === "failed" || receipt.state === "succeeded" || receipt.state === "cancelled")
       ? receipt.state
@@ -165,6 +160,14 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
     s.turn!.uncertain = true;
     c.reply = unknown("Operation outcome unknown. Do not repeat this call.");
   } else {
+    // A failed or cancelled command may have published files before it settled.
+    const tree = c.target.tree;
+    if (tree && receipt.revision != null) {
+      const revisions = s.revisions ?? [];
+      const seen = revisions.find((r) => r.tree === tree);
+      if (!seen || seen.revision < receipt.revision)
+        s.revisions = revisions.filter((r) => r.tree !== tree).concat({ tree, revision: receipt.revision });
+    }
     c.reply = result(receipt.text || outcome, outcome !== "succeeded");
   }
 }

@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { local } from "../native/local.ts";
+import { PublicationConflict, type ProcessHandle } from "../../protocol/compute/index.ts";
+import { SimulatedProvider, type SimulatedTrees } from "../compute/simulated.ts";
+import { commands } from "../compute/commands.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 
 const prompt = (text: string) => ({ kind: "submit", prompt: [{ kind: "text", text }] });
@@ -226,7 +229,7 @@ test("steer the parked turn, remove a queued turn and never redirect a stale ste
   assert.equal((await c.command("late", "a", steer)).reason, "staleTurn");
 });
 
-test("publish only after command success, retry publication across restart without re-execution", async (t) => {
+test("publish only after command exit, retry publication across restart without re-execution", async (t) => {
   let runs = 0,
     uploads = 0;
   const c = await open(t, (sql, atomic) => {
@@ -679,4 +682,107 @@ test("owner commands cannot be forged by an attached view and home changes repla
   assert.deepEqual(c.latest("state").head, head);
   await c.submit("1", "still here");
   assert.equal((await c.wait("assistant")).text, "Echo still here");
+});
+
+test("Pi reconciles a lost spawn reply and retries only publication after a move and restart", async (t) => {
+  let starts = 0;
+  let uploads = 0;
+  let acquisitions = 0;
+  let trees: SimulatedTrees;
+  let lastRead: number | undefined;
+  const placement = {
+    computer: "linux",
+    environment: { id: "test", version: "v1" },
+    profile: { id: "small", trust: "personal", requires: { os: "linux" } },
+  };
+  const provider = new SimulatedProvider({
+    read: (id) => trees.read(id),
+    publish: (id, base, text) => trees.publish(id, base, text),
+  });
+  provider.register(
+    {
+      id: "linux",
+      lifetime: "managed",
+      capabilities: { os: "linux", arch: "arm64", tools: [] },
+    },
+    { ...placement, tree: "a" },
+  );
+  const acquire = provider.acquire.bind(provider);
+  provider.acquire = (request) => {
+    acquisitions++;
+    return acquire(request);
+  };
+  const spawn = provider.spawn.bind(provider);
+  let process: ProcessHandle | undefined;
+  provider.spawn = async (lease) => {
+    starts++;
+    process = await spawn(lease);
+    provider.edit(process, provider.inspectRun(process).text + " + generated");
+    provider.emit(process, { stream: "stderr", bytes: new TextEncoder().encode("test failed") });
+    provider.exit(process, 1);
+    throw Error("Lost spawn acknowledgement");
+  };
+  const c = await open(t, (sql, atomic) => {
+    const services = fixtures(sql, atomic);
+    trees = {
+      read(id) {
+        const row = sql("SELECT revision, notes FROM trees WHERE id=?", id)[0];
+        return { revision: Number(row.revision), text: String(row.notes) };
+      },
+      publish(id, base, text) {
+        if (++uploads === 1) throw Error("Upload offline");
+        return atomic(() => {
+          if (trees.read(id).revision !== base) throw new PublicationConflict("Conflict");
+          sql("UPDATE trees SET notes=?,revision=revision+1 WHERE id=?", text, id);
+          return base + 1;
+        });
+      },
+    };
+    const resolve = services.compute.resolve;
+    const file = services.files.resolve;
+    services.files.resolve = (request) => {
+      lastRead = request.minimumRevision;
+      return file(request);
+    };
+    services.compute = {
+      ...services.compute,
+      ...commands(provider),
+      resolve(request) {
+        const original = resolve(request);
+        return original && { ...original, placement };
+      },
+    };
+    return services;
+  });
+  await c.thread.setHome("a");
+  await c.submit("1", "edit patch");
+  await c.command("edit", "1", answer((await c.wait("toolProposed")).approvalId));
+  await c.wait("turnEnded");
+  await c.submit("2", "search patch");
+  await c.wait("turnEnded", 2);
+  await c.submit("3", "run check");
+  const approval = (await c.wait("toolProposed", 3)).approvalId;
+  await c.thread.setHome("b");
+  await c.restart();
+  assert.equal(acquisitions, 0);
+  await c.command("run", "3", answer(approval));
+  for (let i = 0; i < 200 && !uploads; i++) await delay(10);
+  assert.equal(uploads, 1);
+  assert.ok(process);
+  const { execution } = provider.inspectRun(process);
+  assert.equal(execution.tree, "a");
+  assert.equal(execution.revision, 2);
+  assert.deepEqual(execution.program, { mode: "command", command: "check" });
+  assert.ok(await provider.inspect("linux"));
+  await c.restart();
+  await c.wait("turnEnded", 3);
+  assert.equal((await c.wait("toolEnded", 3)).outcome, "failed");
+  assert.equal(texts(c).at(-1), "Received Exit 1\ntest failed");
+  assert.equal(await provider.inspect("linux"), null);
+  await c.thread.setHome("a");
+  await c.submit("4", "read notes");
+  await c.wait("turnEnded", 4);
+  assert.equal(lastRead, 3);
+  assert.equal(texts(c).at(-1), "Received patch + generated");
+  assert.deepEqual({ acquisitions, starts, uploads }, { acquisitions: 1, starts: 1, uploads: 2 });
 });
