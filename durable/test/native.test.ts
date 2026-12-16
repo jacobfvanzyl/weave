@@ -14,6 +14,7 @@ import { local } from "../native/local.ts";
 import { PublicationConflict, type ProcessHandle } from "../../protocol/compute/index.ts";
 import { SimulatedProvider, type SimulatedTrees } from "../compute/simulated.ts";
 import { commands } from "../compute/commands.ts";
+import { localSprites, request as spriteRequest, until } from "./local-sprites.ts";
 import { grant, fixtures } from "../native/fixture.ts";
 
 const prompt = (text: string) => ({ kind: "submit", prompt: [{ kind: "text", text }] });
@@ -785,4 +786,37 @@ test("Pi reconciles a lost spawn reply and retries only publication after a move
   assert.equal(lastRead, 3);
   assert.equal(texts(c).at(-1), "Received patch + generated");
   assert.deepEqual({ acquisitions, starts, uploads }, { acquisitions: 1, starts: 1, uploads: 2 });
+});
+
+test("Pi runs approved shell work through the local Sprites transport without exposing provider identity", async (t) => {
+  const { provider, state } = await localSprites(t);
+  const { computer, environment, profile, tree, revision } = spriteRequest;
+  const c = await open(t, (sql, atomic) => {
+    const services = fixtures(sql, atomic);
+    sql("UPDATE trees SET revision=? WHERE id=?", revision, tree);
+    const resolve = services.compute.resolve;
+    services.compute = {
+      ...services.compute,
+      ...commands(provider),
+      resolve(request) {
+        const target = resolve(request);
+        return target && { ...target, placement: { computer, environment, profile } };
+      },
+    };
+    return services;
+  });
+  await c.thread.setHome(tree);
+  await c.submit("1", "run check");
+  const approval = (await c.wait("toolProposed")).approvalId;
+  assert.equal(state.creates, 0);
+  await c.command("run", "1", answer(approval));
+  await until(() => state.input.length === 1);
+  assert.deepEqual(state.exec[0].searchParams.getAll("cmd"), ["/bin/bash", "-c", "check"]);
+  state.socket!.send(Buffer.from([1, 111, 107]));
+  state.socket!.send(Buffer.from([3, 0]));
+  await c.wait("turnEnded");
+  assert.equal(texts(c).at(-1), "Received ok");
+  assert.equal(state.exec.length, 1);
+  assert.equal(state.deletes, 1);
+  assert.doesNotMatch(JSON.stringify(c.frames), /private-sprite|abc123|local-test-token|127\.0\.0\.1/);
 });

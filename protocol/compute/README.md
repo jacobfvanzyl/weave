@@ -47,9 +47,43 @@ The opt-in [command bridge](../../durable/compute/commands.ts) supplies
 start, reconcile and publish for the existing Pi shell tool. A service
 must also resolve and describe the placement and authorize the bound target.
 The bridge returns a preview of up to 32 KiB of output bytes. The
-[Node test](../../durable/test/native.test.ts) selects this bridge explicitly.
-The default local and Worker fixtures stay synthetic. The public client
-operations and real provider adapters are separate phases.
+[Node tests](../../durable/test/native.test.ts) select this bridge explicitly.
+The default local and Worker fixtures stay synthetic.
+
+## Fly.io Sprites (WVE-319)
+
+The [Node provider](../../durable/compute/sprites/index.ts) implements the
+same contract. Give it one private SQLite database per logical managed Linux
+Computer and a trusted placement. Pass `commands(provider)` to the Pi compute
+service. Keep a single provider owner for that database. Call `close()`
+before closing SQLite or handing ownership to a replacement. The database
+contains command text, provider identities and output. Keep it outside the
+Working Tree and Pi journal. The API token stays in the transport.
+
+Acquisition reserves a lease. Preparation creates or wakes the Sprite and
+verifies ownership, private URL access and resource limits. CPU and memory
+default to one CPU and 1024 MiB. Memory must be a whole number of GiB.
+The provider requests a persistent 10 GB disk and 60-second auto-idle.
+The caller supplies a runtime limit in milliseconds. At that deadline the
+provider requests a kill and waits for exit evidence. These controls rely
+on connectivity and do not guarantee a spending ceiling.
+
+The provider owns the [exec socket](https://docs.fly.io/sprites/api/2026-12-01/websockets/open-an-exec-session).
+Readers consume the first 64 KiB from SQLite and get a gap error if they
+try to read beyond a truncated prefix. The reconnect offset counts all
+output bytes. After interruption the provider can only
+[reattach](https://docs.fly.io/sprites/api/2026-12-01/websockets/attach-to-an-exec-session)
+by the recorded session ID. Missing dispatch proof, a lost session or a
+known disconnect beyond 30 seconds leaves the outcome unknown. The writer
+and its disk stay reserved for recovery. Confirmed exits and final
+publication receipts remain readable after cleanup.
+
+The [loopback fixture](../../durable/test/local-sprites.ts) supplies HTTP,
+WebSocket and simulated revision acknowledgements. It never runs a shell.
+The provider assumes a prepared Environment and a replica at `/workspace`.
+Machine-side capability checks, filesystem containment including symlinks,
+and PandoFS synchronization still need a real attachment implementation.
+No app, CLI or default Thread path selects the live endpoint.
 
 Run from the repository root with the dependencies in durable installed.
 

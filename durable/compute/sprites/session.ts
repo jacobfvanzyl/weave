@@ -1,0 +1,204 @@
+import WebSocket from "ws";
+import type { Size } from "../../../protocol/compute/index.ts";
+import { checkSize } from "../placement.ts";
+import type { Api } from "./api.ts";
+import type { Receipts, Reservation, Run } from "./receipts.ts";
+
+// A viewer only reads SQLite. This connection belongs to the provider and
+// survives the last viewer. Only open() with a directory can start a command.
+export class Session {
+  #api: Api;
+  #store: Receipts;
+  #entry: Reservation;
+  #run: Run;
+  #socket?: WebSocket;
+  #retry?: NodeJS.Timeout;
+  #deadline?: NodeJS.Timeout;
+  #closed = false;
+  #connected = false;
+  #delay = 100;
+  #invalid = false;
+
+  constructor(api: Api, store: Receipts, entry: Reservation) {
+    this.#api = api;
+    this.#store = store;
+    this.#entry = entry;
+    this.#run = entry.run!;
+  }
+
+  close() {
+    if (this.#closed) return;
+    if (!this.#run.exit) {
+      this.#run.disconnected ??= Date.now();
+      if (this.#invalid) this.#run.lost = true;
+      this.#store.save(this.#entry);
+    }
+    this.#closed = true;
+    clearTimeout(this.#retry);
+    clearTimeout(this.#deadline);
+    this.#socket?.terminate();
+  }
+
+  async #signal(signal: "TERM" | "KILL") {
+    const machine = this.#store.machine!;
+    await this.#api.lookup(machine);
+    if (!this.#run.exit && !this.#closed) await this.#api.signal(machine, this.#run.session!, signal);
+  }
+
+  async cancel() {
+    if (!this.#run.session) throw Error("Unknown process");
+    await this.#signal("TERM");
+    if (!this.#closed && !this.#run.exit) {
+      this.#run.cancelling = true;
+      this.#store.save(this.#entry);
+    }
+  }
+
+  #arm() {
+    clearTimeout(this.#deadline);
+    const enforce = async () => {
+      if (this.#closed || this.#run.exit) return;
+      try {
+        await this.#signal("KILL");
+      } catch {
+        /* Retry while there is still a known session. */
+      }
+      if (!this.#closed && !this.#run.exit) this.#deadline = setTimeout(enforce, 5000).unref();
+    };
+    this.#deadline = setTimeout(enforce, Math.max(0, this.#run.deadline - Date.now())).unref();
+  }
+
+  #send(frame: string | Buffer) {
+    if (!this.#connected || this.#socket?.readyState !== WebSocket.OPEN) throw Error("Process disconnected");
+    this.#socket.send(frame);
+  }
+
+  write(bytes: Uint8Array) {
+    const mode = this.#entry.request.program.mode;
+    if (mode === "command") throw Error("Input closed");
+    this.#send(mode === "terminal" ? Buffer.from(bytes) : Buffer.concat([Buffer.from([0]), bytes]));
+  }
+
+  resize(size: Size) {
+    if (this.#entry.request.program.mode !== "terminal") throw Error("Not a terminal");
+    checkSize(size);
+    this.#send(JSON.stringify({ type: "resize", rows: size.rows, cols: size.columns }));
+  }
+
+  #exit(code: number) {
+    if (!Number.isInteger(code) || code < 0 || code > 255) throw Error("Invalid exit");
+    this.#run.exit = this.#run.cancelling ? { kind: "cancelled" } : { kind: "exited", code };
+    this.#store.save(this.#entry);
+    this.close();
+  }
+
+  #frame(data: Buffer, binary: boolean) {
+    const { program } = this.#entry.request;
+    const tty = program.mode === "terminal";
+    const run = this.#run;
+    const message = binary ? null : JSON.parse(data.toString());
+    if (!this.#connected) {
+      if (
+        message?.type !== "session_info" ||
+        message.tty !== tty ||
+        typeof message.session_id !== "string" ||
+        !/^[a-zA-Z0-9_-]+$/.test(message.session_id) ||
+        (run.session && run.session !== message.session_id)
+      )
+        throw Error("Invalid session");
+      run.session = message.session_id;
+      delete run.disconnected;
+      this.#store.save(this.#entry);
+      this.#connected = true;
+      this.#delay = 100;
+      this.#arm();
+      if (program.mode === "command") this.#send(Buffer.from([4]));
+      return;
+    }
+    const id = run.handle.id;
+    if (tty && binary) this.#store.append(id, "terminal", data);
+    else if (tty && message?.type === "exit") this.#exit(message.exit_code);
+    else if (!tty && binary && (data[0] === 1 || data[0] === 2))
+      this.#store.append(id, data[0] === 1 ? "stdout" : "stderr", data.subarray(1));
+    else if (!tty && binary && data[0] === 3 && data.length === 2) this.#exit(data[1]);
+    else throw Error("Unknown process frame");
+  }
+
+  #disconnected() {
+    const run = this.#run;
+    run.disconnected ??= Date.now();
+    if (!run.session || Date.now() - run.disconnected >= 30000 || this.#invalid) {
+      run.lost = true;
+      this.close();
+      return;
+    }
+    this.#store.save(this.#entry);
+    this.#retry = setTimeout(() => void this.open(), this.#delay).unref();
+    this.#delay = Math.min(2000, this.#delay * 2);
+  }
+
+  async open(directory?: string) {
+    const run = this.#run;
+    const machine = this.#store.machine!;
+    if (directory === undefined) {
+      if (!run.session || (run.disconnected !== undefined && Date.now() - run.disconnected >= 30000)) {
+        this.#disconnected();
+        return;
+      }
+      try {
+        await this.#api.lookup(machine);
+      } catch {
+        if (!this.#closed) this.#disconnected();
+        return;
+      }
+    }
+    if (this.#closed) return;
+    const request =
+      directory === undefined
+        ? { session: run.session!, offset: this.#store.offset(run.handle.id) }
+        : { directory, program: this.#entry.request.program };
+    let ws: WebSocket;
+    try {
+      ws = this.#api.connect(machine, request);
+    } catch {
+      this.#disconnected();
+      return;
+    }
+    this.#socket = ws;
+    await new Promise<void>((resolve) => {
+      let alive = true;
+      const heartbeat = setInterval(() => {
+        if (!alive || !this.#connected || ws.readyState !== WebSocket.OPEN) ws.terminate();
+        else {
+          alive = false;
+          ws.ping();
+        }
+      }, 5000);
+      ws.on("pong", () => {
+        alive = true;
+      });
+      ws.on("unexpected-response", (_, response) => {
+        if (response.statusCode === 404) this.#invalid = true;
+        response.destroy();
+        ws.terminate();
+      });
+      ws.on("error", () => ws.terminate());
+      ws.on("message", (data: Buffer, binary) => {
+        if (this.#closed || this.#invalid) return;
+        try {
+          this.#frame(data, binary);
+          resolve();
+        } catch {
+          this.#invalid = true;
+          ws.terminate();
+        }
+      });
+      ws.once("close", () => {
+        clearInterval(heartbeat);
+        this.#connected = false;
+        if (!this.#closed) this.#disconnected();
+        resolve();
+      });
+    });
+  }
+}

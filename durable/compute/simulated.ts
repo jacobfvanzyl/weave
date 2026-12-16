@@ -13,6 +13,7 @@ import type {
   Size,
 } from "../../protocol/compute/index.ts";
 import { isDeepStrictEqual } from "node:util";
+import { checkSize, validate } from "./placement.ts";
 
 // A single synthetic file stands in for a replica. Only a successful compare-and-set
 // advances its revision. Tests can concurrently edit the source through this interface.
@@ -48,11 +49,6 @@ type Reservation = {
   state: "acquired" | "prepared" | "attached" | "detached" | "released";
   run?: Run;
 };
-
-function checkSize(size: Size) {
-  if (![size.rows, size.columns].every((n) => Number.isSafeInteger(n) && n > 0))
-    throw Error("Invalid terminal size");
-}
 
 export class SimulatedProvider implements ComputeProvider {
   #machines = new Map<string, Machine>();
@@ -90,37 +86,10 @@ export class SimulatedProvider implements ComputeProvider {
       if (prior.state === "released") throw Error("Lease released");
       return { ...prior.lease };
     }
-    const { directory, program, profile, computer } = request;
-    if (
-      !request.key ||
-      !request.tree ||
-      !profile.trust ||
-      !Number.isSafeInteger(request.revision) ||
-      request.revision < 0 ||
-      directory.startsWith("/") ||
-      directory.includes("\\") ||
-      directory.includes("\0") ||
-      directory.split("/").includes("..")
-    )
-      throw Error("Invalid execution target");
-    if (program.mode === "terminal") checkSize(program.size);
+    const { computer } = request;
     const m = this.#machines.get(computer);
-    if (
-      !m ||
-      m.tree !== request.tree ||
-      !isDeepStrictEqual(m.environment, request.environment) ||
-      !isDeepStrictEqual(m.profile, profile)
-    )
-      throw Error("Incompatible placement");
-    const { os, arch, tools } = m.computer.capabilities;
-    const need = profile.requires;
-    if (
-      (need.os && os !== need.os) ||
-      (need.arch && arch !== need.arch) ||
-      need.tools?.some((tool) => !tools.includes(tool))
-    )
-      throw Error("Missing capability");
-
+    if (!m) throw Error("Incompatible placement");
+    validate(request, m);
     const lease = { id: "lease-" + (this.#leases.size + 1), computer };
     const entry: Reservation = { execution: structuredClone(request), lease, machine: m, state: "acquired" };
     m.online = true;
