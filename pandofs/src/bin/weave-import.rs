@@ -16,6 +16,7 @@ use serde_json::json;
 use weave_replica::catalog;
 use weave_replica::catalog::Slot;
 use weave_replica::connect;
+use weave_replica::copies;
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
@@ -40,6 +41,23 @@ enum Request {
         proposal: BlobId,
         since: Option<BlobId>,
     },
+    RestoreRevision {
+        tree: String,
+        source: RevisionId,
+        expected: RevisionId,
+        operation: String,
+        since: Option<BlobId>,
+    },
+    Materialize {
+        copy: copies::Copy,
+        seconds: Option<u64>,
+        since: Option<BlobId>,
+    },
+    CopyStatus {
+        copy: copies::Copy,
+        binding: copies::Binding,
+        release: bool,
+    },
     ExportCheckout {
         slot: Slot,
         revision: RevisionId,
@@ -60,9 +78,32 @@ fn main() -> Result<()> {
     );
     let spec = args.next().context("missing repository")?;
     ensure!(args.next().is_none(), "invalid repository");
-    let store = connect(&spec)?;
     let request = serde_json::from_reader(io::stdin().lock())?;
+    // Releasing or inspecting a non-publishing pin also works offline.
+    if let Request::CopyStatus {
+        copy,
+        binding,
+        release,
+    } = request
+    {
+        println!("{}", copy.status(Some(&binding), release)?);
+        return Ok(());
+    }
+    let store = connect(&spec)?;
     let result = match request {
+        Request::CopyStatus { .. } => unreachable!(),
+        Request::Materialize {
+            copy,
+            seconds,
+            since,
+        } => copy.attach(&*store, seconds, since)?,
+        Request::RestoreRevision {
+            tree,
+            source,
+            expected,
+            operation,
+            since,
+        } => catalog::restore_revision(&*store, tree, source, expected, operation, since)?,
         Request::ExportCheckout {
             slot,
             revision,

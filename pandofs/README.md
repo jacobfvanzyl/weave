@@ -235,6 +235,42 @@ A fresh client can use `position(savedHash)` to reestablish its cursor or
 already admitted publications. On authority failure, require a new grant
 and reconcile any uncertain mutation by its original operation ID.
 
+## Temporary copies and whole-tree restoration
+
+Temporary ownership and synchronization direction are separate choices.
+An operation or Session can borrow a point-in-time copy. A temporary
+publishing job instead uses the reserved command path below.
+
+```ts
+const copies = catalog.copies(privateDirectory, { kind: "operation", id: operation });
+const copy = await copies.create({
+  project, tree, revision, access: "overlay", seconds: 600
+});
+const status = await copies.inspect(copy.id);
+await copies.release(copy.id);
+```
+
+Use `access: "read-only"` for a sealed pin and `"overlay"` for a writable
+scratch copy restored from the same verified pin. This implementation
+makes a full local copy. Neither follows later saves or has any publication
+path. The owner checks the replica ID, revision, device and inode on reuse.
+Use a dedicated physical directory with mode 0700, outside all attachments.
+An optional deadline expires the pin at Unix wall-clock time. An owner can
+still change file permissions. This is an editing safeguard, not a sandbox.
+
+Reopen the catalog and use the same owner and parent to `list()`, inspect
+or release pins, including offline. A lost creation receipt leaves an
+incomplete entry. Preserve both the state and contents for inspection.
+Release and expiry never remove files, terminate processes or publish
+overlay edits. Dispose of scratch files explicitly after all users stop.
+
+A trusted owner can restore the entire tree with
+`catalog.restoreRevision({ project, tree, source, expected, operation })`.
+Pass exact revision hashes and a stable operation ID. The new revision has
+`expected` as its parent. Stale writes, cross-tree restores and conflicted
+sources fail. Retrying the same request returns the original receipt even
+after later saves. This operation is unavailable to scoped Pi file grants.
+
 ## Permanent Computer directories
 
 [PermanentAttachments](attachments.ts) is the trusted local supervisor for

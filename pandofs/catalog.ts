@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RevisionId } from "@pandofs/contracts/sdk";
+import { privateParent, temporaryCopies, type CopyOwner } from "./copies.ts";
 import { archiveGit, restoreGit } from "./git-archive.ts";
 import { serveFiles } from "./authority.ts";
 import { storeSpec, type Repository } from "./repository.ts";
@@ -86,9 +87,11 @@ export class TreeCatalog {
   constructor(db: DatabaseSync, local: Authority) {
     if (local.mode !== "--unencrypted-dev" || !isAbsolute(local.binary))
       throw Error("Explicit development configuration required");
+    // A previously bound catalog can reopen offline for local pin inspection
+    // and release. No remote operation falls back to a different store.
     const repository =
-      typeof local.repository === "string"
-        ? realpathSync(storeSpec(local.repository))
+      typeof local.repository === "string" && existsSync(storeSpec(local.repository))
+        ? realpathSync(local.repository)
         : structuredClone(local.repository);
     const spec = storeSpec(repository);
     this.#local = { ...local, repository };
@@ -117,7 +120,7 @@ export class TreeCatalog {
       this.#local.binary,
       [this.#local.mode, storeSpec(this.#local.repository)],
       body,
-      "PandoFS import incomplete. Check the selection and repository before retrying.",
+      "PandoFS operation incomplete. Check the selection and repository before retrying.",
     );
   }
 
@@ -297,20 +300,53 @@ export class TreeCatalog {
     );
   }
 
+  copies(parent: string, owner: CopyOwner) {
+    return temporaryCopies(
+      this.#db,
+      parent,
+      owner,
+      (project, tree) => {
+        this.select(project, tree);
+      },
+      (request) =>
+        this.#call(request.action === "materialize" ? { ...request, since: this.#trusted() } : request),
+    );
+  }
+
+  // Whole-tree restoration is an owner operation, never a path grant.
+  async restoreRevision({
+    project,
+    tree,
+    source,
+    expected,
+    operation,
+  }: {
+    project: string;
+    tree: string;
+    source: RevisionId;
+    expected: RevisionId;
+    operation: string;
+  }) {
+    this.select(project, tree);
+    if (!operation.trim()) throw Error("A restore requires a stable operation");
+    const key = createHash("sha256").update(operation).digest("hex");
+    return this.#call<RevisionId>({
+      action: "restoreRevision",
+      tree,
+      source,
+      expected,
+      operation: "restore-" + key,
+      since: this.#trusted(),
+    });
+  }
+
   // Owner-only export to a new directory outside every attachment. The
   // recovered index describes the Git base, even for a later dirty revision.
   async restoreCheckout(project: string, tree: string, revision: RevisionId, privateDirectory: string) {
     const r = this.#row(project, tree);
     const { provenance } = entry(r);
     if (provenance.kind === "folder") throw Error("No Git base for a folder");
-    const stat = lstatSync(privateDirectory);
-    if (
-      !isAbsolute(privateDirectory) ||
-      realpathSync(privateDirectory) !== privateDirectory ||
-      !stat.isDirectory() ||
-      stat.mode & 0o077
-    )
-      throw Error("Use a private recovery directory");
+    privateParent(privateDirectory);
     const root = await mkdtemp(join(privateDirectory, "weave-recovery-"));
     const checkout = join(root, "checkout");
     const archive = join(root, "archive");

@@ -9,6 +9,7 @@ import { PublicationConflict, SpawnRefused } from "../protocol/compute/index.ts"
 import { storeSpec, type Repository } from "./repository.ts";
 import { invoke } from "./helper.ts";
 export { PermanentAttachments, type PermanentAttachment, type ConflictReview } from "./attachments.ts";
+export type { CopyOwner, CopyRequest } from "./copies.ts";
 export { TreeCatalog, type ImportRequest, type CatalogEntry } from "./catalog.ts";
 export { TreeClient, TreeError, type Repository };
 export { nativeFiles, type FileGrant } from "./files.ts";

@@ -203,3 +203,32 @@ pub fn export_checkout(
     pandofs::restore(store, slot.metadata, &destination.join("archive"))?;
     pandofs::restore(store, version.change.root, &destination.join("checkout"))
 }
+
+/// Restore by publishing a new revision. The old head remains its parent.
+/// Repeating the original intent after a lost reply returns its first receipt.
+pub fn restore_revision(
+    store: &dyn PublicationStore,
+    tree: String,
+    source: pandofs::format::RevisionId,
+    expected: pandofs::format::RevisionId,
+    operation: String,
+    since: Option<BlobId>,
+) -> Result<Value> {
+    let history = History::load(store, since)?;
+    let prior = history.revision(source)?;
+    ensure!(
+        !prior.conflicted() && prior.change.tree == tree,
+        "invalid source revision"
+    );
+    let proposal = Proposal::new(
+        operation,
+        vec![Change {
+            tree: tree.clone(),
+            root: prior.change.root,
+            base: Some(expected),
+            source: Some(source),
+        }],
+    )?;
+    let receipt = pandofs::revisions::publish(store, &proposal, history.state())?;
+    Ok(json!(receipt.revisions[&tree]))
+}
