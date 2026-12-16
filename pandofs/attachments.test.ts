@@ -2,8 +2,10 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   renameSync,
   unlinkSync,
@@ -398,6 +400,36 @@ test("local Git, environment and cache files survive a restart and never enter t
   for (const store of [f.repository, f.root + "/.weave-" + a.id]) assertNotStored(store, ...markers.values());
   assert.equal((await resumed.detach(a.id)).intent, "detached");
   assert.equal(read(a.directory + "/.git/config"), "machine-git-config");
+});
+
+test("two watchers reconcile disjoint saves without displacing open local files", async (t) => {
+  const f = await setup(t, true);
+  const copies: { id: string; dir: string; fd: number; name: string }[] = [];
+  for (const name of ["left", "right"]) {
+    const copy = await f.first.attach(f.tree, f.root + "/" + name);
+    await f.first.pause(copy.id);
+    const dir = copy.directory + "/src/dist";
+    const fd = openSync(dir + "/.env", "wx");
+    t.after(() => closeSync(fd));
+    writeFileSync(fd, "machine-only-" + name);
+    writeFileSync(dir + "/" + name, name);
+    copies.push({ id: copy.id, dir, fd, name });
+  }
+  // Both start with unreported edits under the same parent at the same
+  // revision. Let the workers handle a concurrent publication themselves.
+  await Promise.all(copies.map(({ id }) => f.first.resume(id)));
+  await until(() => copies.every(({ dir }) => existsSync(dir + "/left") && existsSync(dir + "/right")));
+  const revision = f.files.id(await f.files.head());
+  await Promise.all(copies.map(({ id }) => f.first.waitApplied(id, revision)));
+  for (const { id, dir, fd, name } of copies) {
+    await f.first.pause(id);
+    writeFileSync(fd, "-still-open");
+    assert.equal(read(dir + "/.env"), "machine-only-" + name + "-still-open");
+    assert.equal(read(dir + "/left"), "left");
+    assert.equal(read(dir + "/right"), "right");
+    assert.equal((await f.first.inspect(id)).status!.dirty, false);
+  }
+  assertNotStored(f.repository, "machine-only-left", "machine-only-right");
 });
 
 test("a reviewed directory may contain shared files but a rename cannot turn it into a local cache", async (t) => {
