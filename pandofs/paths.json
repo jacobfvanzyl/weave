@@ -1,0 +1,37 @@
+{
+  "names": [
+    ".aws",
+    ".direnv",
+    ".docker",
+    ".ds_store",
+    ".env",
+    ".envrc",
+    ".git",
+    ".git-credentials",
+    ".gitconfig",
+    ".gnupg",
+    ".kube",
+    ".netrc",
+    ".npmrc",
+    ".pypirc",
+    ".ssh",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "id_rsa",
+    "xcuserdata"
+  ],
+  "prefixes": [".env."],
+  "suffixes": [".key", ".p12", ".pem", ".pfx"],
+  "generatedDirectories": [
+    ".cache",
+    ".next",
+    ".turbo",
+    ".venv",
+    "build",
+    "deriveddata",
+    "dist",
+    "node_modules",
+    "target"
+  ]
+}

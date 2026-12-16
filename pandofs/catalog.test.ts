@@ -653,6 +653,71 @@ test("excluded base objects never return through Git, even if already deleted lo
   await assert.rejects(f.catalog.restoreCheckout(project, plan.tree, entry.initialRevision, f.root));
   const { files } = await f.access(plan.tree);
   assert.equal((await files.read(await files.head(), "source")).toString(), "initial");
-  for (const path of ["hidden", ".env", ".git", "base.pack"])
-    await assert.rejects(files.read(1, path), { code: "missing" });
+  // Confirm omission in the immutable objects independently of the grant.
+  const snapshot = f.cli("ls", f.repository, plan.snapshot.root);
+  assert.deepEqual(
+    snapshot.items.map((entry: { path: string }) => entry.path),
+    [".gitignore", "source", "to-delete"],
+  );
+  for (const path of [".env", ".git"]) await assert.rejects(files.read(1, path), { code: "forbidden" });
+  for (const path of ["hidden", "base.pack"]) await assert.rejects(files.read(1, path), { code: "missing" });
+});
+
+test("private paths stay outside grants, patches and renames even for a direct SDK caller", async (t) => {
+  const f = fixture(t);
+  mkdirSync(f.directory + "/src");
+  f.write("src/ok", "ok");
+  const { tree, approval } = await f.catalog.preview(f.folder);
+  await f.catalog.approve(project, tree, approval);
+  await f.catalog.publish(project, tree);
+  const { files } = await f.access(tree);
+  assert.equal(await files.head(), 1);
+  const server = f.catalog.serve(resolve("target/debug/examples/tree_backend"));
+  try {
+    await assert.rejects(
+      server.issue(project, tree, { prefix: "src/.gIt", writable: true, expiresAt: Date.now() + 30000 }),
+      /refused/,
+    );
+  } finally {
+    await server.close();
+  }
+  let i = 0;
+  for (const path of [
+    ".env",
+    "src/.ENV.test",
+    "src/.git/config",
+    "src/.SsH",
+    "src/private.PEM",
+    ".npmrc",
+    "src/xcuserdata/settings",
+  ]) {
+    await assert.rejects(files.edit(1, path, Buffer.from("never upload"), "write" + ++i), {
+      code: "forbidden",
+    });
+    await assert.rejects(
+      files.client.request({
+        kind: "rename",
+        revision: files.id(1),
+        operation: "move" + i,
+        path: "source",
+        to: path,
+      }),
+      { code: "forbidden" },
+    );
+  }
+  assert.equal(await files.head(), 1);
+  assert.equal(await files.edit(1, "src/.gitignore", Buffer.from("*.tmp"), "gitignore"), 2);
+  assert.equal((await files.read(2, "src/.gitignore")).toString(), "*.tmp");
+});
+
+test("Pi refuses a protected write with a definite result before publication", async (t) => {
+  const { run, files } = await fileFixture(t);
+  for (const [name, args] of [
+    ["edit", { path: ".env", text: "synthetic" }],
+    ["rename", { path: "notes", to: ".ssh" }],
+  ] as const) {
+    const reply = await run(name, args, "failed");
+    assert.match(reply.text!, /reserved for local files/);
+  }
+  assert.equal(await files.head(), 1);
 });

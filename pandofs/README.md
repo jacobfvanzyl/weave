@@ -110,6 +110,12 @@ const { tree } = catalog.select(project);
   `exclude` for exact relative paths. Common private files and generated
   directories are omitted. Review the selection. Name rules cannot find
   every credential.
+- [Reserved names](paths.json) apply to imports, the Git base archive,
+  grants and direct SDK requests. The authority checks each component
+  case-insensitively, including both paths of a rename. A protected name
+  such as `.env` returns `forbidden` even when absent. Files such as
+  `.gitignore` are ordinary project data. A generated directory name
+  alone does not make a tracked source file disposable.
 - `checkout` uses the current files at a Git root. It keeps tracked edits,
   executable bits, portable relative links and explicitly included untracked
   files, including selected ignored files. It leaves the index, refs and

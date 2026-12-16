@@ -3,7 +3,8 @@
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { git, gitPack } from "./git.ts";
-import { sensitive, type Provenance } from "./sources.ts";
+import { privateName } from "./paths.ts";
+import type { Provenance } from "./sources.ts";
 
 type GitReview =
   | { kind: "omitted"; excluded: string[] }
@@ -58,7 +59,7 @@ export async function archiveGit(
     let prefix = "";
     const protectedPath = path.split("/").some((part) => {
       prefix = prefix ? prefix + "/" + part : part;
-      return sensitive.test(part) || skipped.has(prefix);
+      return privateName(part) || skipped.has(prefix);
     });
     if (protectedPath) excluded.push(path);
     files.push({ path, object });

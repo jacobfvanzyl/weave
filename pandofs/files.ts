@@ -1,4 +1,5 @@
 // Pi's scoped data plane. No repository, native helper, mount or Computer.
+import { privatePath } from "./paths.ts";
 import { createTwoFilesPatch } from "diff";
 import { digest, TreeError } from "@pandofs/contracts/sdk";
 import { fileRead, relativePath } from "../durable/native/file-policy.ts";
@@ -253,6 +254,12 @@ export function nativeFiles(lookup: Lookup): Services["files"] {
       if (write && c.args.expectedRevision !== undefined && c.args.expectedRevision !== t.revision)
         return failed("Stale Working Tree revision");
       const path = pathAt(t.directory ?? "", c.args.path ?? "");
+      if (
+        privatePath(path) ||
+        (c.name === "weave_rename" && privatePath(pathAt(t.directory ?? "", c.args.to)))
+      ) {
+        return write && c.started ? { state: "unknown" } : failed("This path is reserved for local files.");
+      }
       const reply = write
         ? await mutation(files, c, path, () => !!access(t, true))
         : await read(files, c, path);

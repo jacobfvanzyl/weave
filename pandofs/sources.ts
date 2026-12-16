@@ -1,4 +1,5 @@
 // Weave chooses the selection. PandoFS validates it and reads the bytes.
+import { generatedDirectory, privateName } from "./paths.ts";
 import { decode, git } from "./git.ts";
 import { lstat, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -57,10 +58,6 @@ async function gitInfo(directory: string, source: Exclude<Source, { kind: "folde
   return { provenance, tracked, base };
 }
 
-export const sensitive =
-  /^(?:\.git|\.ssh|\.aws|\.gnupg|\.env(?:\..*)?|\.npmrc|\.netrc|\.git-credentials|id_(?:rsa|ed25519)|.*\.(?:pem|key|p12|pfx))$/i;
-const generated =
-  /^(?:node_modules|\.cache|\.venv|\.DS_Store|DerivedData|\.turbo|\.next|target|dist|build)$/i;
 type Omission = { path: string; reason: "explicit" | "private" | "generated" | "untracked" };
 export type Selection = {
   directory: string;
@@ -98,9 +95,8 @@ async function select(directory: string, source: Source, exclusions: string[]): 
       seen.add(path);
       let reason: Omission["reason"] | undefined;
       if (requested.delete(path)) reason = "explicit";
-      else if (sensitive.test(name)) reason = "private";
-      else if (name === ".DS_Store" || (entry.isDirectory() && generated.test(name) && !parents.has(path)))
-        reason = "generated";
+      else if (privateName(name)) reason = "private";
+      else if (entry.isDirectory() && generatedDirectory(name) && !parents.has(path)) reason = "generated";
       else if (entry.isDirectory() && info && !parents.has(path)) reason = "untracked";
       else if (entry.isDirectory()) await visit(path);
       else if (info && !info.tracked.has(path) && !extra.delete(path)) reason = "untracked";
