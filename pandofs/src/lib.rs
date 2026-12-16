@@ -1,6 +1,7 @@
 //! Store selection is private to the supervisor. Never accept ambient
 //! cloud credentials or a network endpoint from a file tool or workload.
 pub mod catalog;
+pub mod conflicts;
 pub mod copies;
 
 use std::net::Ipv4Addr;

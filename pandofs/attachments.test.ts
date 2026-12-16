@@ -1,12 +1,21 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fixture, mode, project } from "./catalog-fixture.ts";
-import { PermanentAttachments, nativeFiles } from "./index.ts";
+import { TreeCatalog, PermanentAttachments, nativeFiles } from "./index.ts";
 
 async function until(check: () => boolean | Promise<boolean>) {
   for (let n = 0; n < 200; n++) {
@@ -262,3 +271,76 @@ test("waiting for an exact revision permits concurrent resume, cancellation and 
   await owner.close();
   await stale;
 });
+
+for (const deleted of [false, true]) {
+  test(
+    "recover " +
+      (deleted ? "deletion against edit" : "binary conflict") +
+      " without the original Computer or resolution reply",
+    async (t) => {
+      const f = await setup(t);
+      const a = await f.first.attach(f.tree, f.root + "/conflicted");
+      await f.first.pause(a.id);
+      const local = Buffer.from([0, 0xff, 0x11, 0x01]);
+      const remote = Buffer.from([0, 0xfe, 0x99, 0x65]);
+      if (deleted) unlinkSync(a.directory + "/source");
+      else writeFileSync(a.directory + "/source", local);
+      writeFileSync(a.directory + "/also", "independent");
+      await f.files.edit(1, "source", remote, "binary");
+      const status = await f.first.sync(a.id);
+      assert.equal(status.conflict, true);
+      await f.first.close();
+      renameSync(a.directory, a.directory + ".away");
+      renameSync(a.state, a.state + ".away");
+      await assert.rejects(f.files.head(), /conflict/);
+      const options = {
+        mode,
+        repository: f.repository,
+        binary: resolve("target/debug/weave-import"),
+      } as const;
+      const restart = async () => {
+        const db = new DatabaseSync(":memory:");
+        t.after(() => db.close());
+        const catalog = new TreeCatalog(db, options);
+        await catalog.refresh(project);
+        const { tree } = catalog.select(project);
+        assert.throws(() => catalog.conflicts("not-the-project", tree));
+        return catalog.conflicts(project, tree);
+      };
+      const owner = await restart();
+      const review = await owner.review();
+      assert.ok(review);
+      assert.equal(review.revision, status.published);
+      assert.equal(review.resolution, null);
+      assert.equal((await owner.read(review.revision, "base", "source")).bytes.toString(), "initial");
+      if (deleted) {
+        assert.equal(review.paths[0]!.local, null);
+        await assert.rejects(owner.read(review.revision, "local", "source"));
+      } else {
+        assert.deepEqual((await owner.read(review.revision, "local", "source")).bytes, local);
+      }
+      assert.deepEqual(await owner.read(review.revision, "remote", "source", 1, 2), {
+        size: 4,
+        bytes: remote.subarray(1, 3),
+      });
+      await assert.rejects(owner.read(review.revision, "remote", "source", 0, 262145));
+      await assert.rejects(owner.read(review.revision, "remote", "../source"));
+      await assert.rejects(owner.read(f.files.id(1), "local", "source"));
+      await assert.rejects(owner.resolve(f.files.id(2), "local"));
+      // Lose the reply, then make a later save before reopening the catalog.
+      await owner.resolve(review.revision, "local");
+      const resolved = await f.files.head();
+      const later = await f.files.edit(resolved, "later", Buffer.from("later"), "more");
+      const fresh = await restart();
+      assert.equal(await fresh.review(), null);
+      const proof = await fresh.review(review.revision);
+      assert.deepEqual(proof!.resolution, { revision: f.files.id(resolved), take: "local" });
+      assert.deepEqual((await fresh.read(review.revision, "remote", "source")).bytes, remote);
+      await assert.rejects(fresh.resolve(review.revision, "remote"));
+      assert.equal(await f.files.head(), later);
+      assert.equal((await f.files.read(later, "also")).toString(), "independent");
+      if (deleted) await assert.rejects(f.files.read(later, "source"), { code: "missing" });
+      else assert.deepEqual(await f.files.read(later, "source"), local);
+    },
+  );
+}

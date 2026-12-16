@@ -337,6 +337,18 @@ for publication. Keep credentials, Git metadata and machine caches outside.
   the replica that submitted the conflict. Remote is the previously
   published version. Both choices keep disjoint edits. A stale review
   fails. Resync paused copies explicitly after resolution.
+- For recovery without an active attachment, the Project owner can
+  call `catalog.refresh(project)`, select the tree and use
+  `const conflicts = catalog.conflicts(project, tree)`. `review()` returns
+  the open conflict or `null`. Read a regular file from any of its three
+  snapshots with `read(revision, "base" | "local" | "remote", path, offset, length)`
+  in chunks of at most 256 KiB. The result contains verified bytes and the
+  total size. Missing entries represent deletions, never empty files.
+  `resolve(revision, take)` applies the owner's choice to this exact
+  conflict. If its reply is lost, `(await conflicts.review(revision)).resolution`
+  gives the chosen side and accepted revision
+  even after later saves. The earlier variants remain readable. These are
+  owner operations, unavailable to Pi's scoped file clients.
 - Stop editors before `detach(id)`. It pauses the watch, syncs final
   edits and requires verified detachment. On failure retain both directories
   for inspection or retry. No operation removes either directory. A lost

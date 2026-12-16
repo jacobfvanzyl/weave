@@ -15,6 +15,7 @@ use serde::Deserialize;
 use serde_json::json;
 use weave_replica::catalog;
 use weave_replica::catalog::Slot;
+use weave_replica::conflicts;
 use weave_replica::connect;
 use weave_replica::copies;
 
@@ -40,6 +41,11 @@ enum Request {
         tree: String,
         proposal: BlobId,
         since: Option<BlobId>,
+    },
+    Conflict {
+        tree: String,
+        since: Option<BlobId>,
+        request: conflicts::Request,
     },
     RestoreRevision {
         tree: String,
@@ -97,6 +103,11 @@ fn main() -> Result<()> {
             seconds,
             since,
         } => copy.attach(&*store, seconds, since)?,
+        Request::Conflict {
+            tree,
+            since,
+            request,
+        } => conflicts::run(&*store, &tree, since, request)?,
         Request::RestoreRevision {
             tree,
             source,

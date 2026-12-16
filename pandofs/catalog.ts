@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RevisionId } from "@pandofs/contracts/sdk";
+import type { ConflictReview } from "./attachments.ts";
 import { privateParent, temporaryCopies, type CopyOwner } from "./copies.ts";
 import { archiveGit, restoreGit } from "./git-archive.ts";
 import { serveFiles } from "./authority.ts";
@@ -311,6 +312,32 @@ export class TreeCatalog {
       (request) =>
         this.#call(request.action === "materialize" ? { ...request, since: this.#trusted() } : request),
     );
+  }
+
+  // A Project owner may recover a disputed tree without its original
+  // Computer. These methods are never exposed through a scoped file grant.
+  conflicts(project: string, tree: string) {
+    this.select(project, tree);
+    const call = <T>(request: object) =>
+      this.#call<T>({ action: "conflict", tree, since: this.#trusted(), request });
+    type Side = "local" | "remote";
+    type Review = ConflictReview & { resolution: { take: Side; revision: RevisionId } | null };
+    return {
+      review: (revision?: RevisionId) => call<Review | null>({ kind: "review", revision }),
+      resolve: (revision: RevisionId, take: Side) =>
+        call<{ revision: RevisionId }>({ kind: "resolve", revision, take }),
+      async read(revision: RevisionId, variant: Side | "base", path: string, offset = 0, length = 32768) {
+        const { size, bytes } = await call<{ size: number; bytes: number[] }>({
+          kind: "read",
+          revision,
+          variant,
+          path,
+          offset,
+          length,
+        });
+        return { size, bytes: Buffer.from(bytes) };
+      },
+    };
   }
 
   // Whole-tree restoration is an owner operation, never a path grant.
