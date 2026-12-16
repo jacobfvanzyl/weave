@@ -30,16 +30,16 @@ const control = (name: string, active = true) =>
 
 async function peer(t: TestContext, tree: string) {
   // One SSH session owns the reverse tunnel and the temporary directory.
-  // Transfer only the two executables, never a checkout or user environment.
+  // Transfer only the executable fixtures, never a checkout or user environment.
   const start = `import base64, json, subprocess, sys, tempfile
 from pathlib import Path
 with tempfile.TemporaryDirectory(prefix="weave-wve293-") as root:
     config=json.loads(sys.stdin.buffer.readline())
-    for name in ["peer.mjs","weave-replica"]:
+    for name in ["peer.mjs","weave-replica","weave-import"]:
         file=Path(root,name)
         file.write_bytes(base64.b64decode(config[name],validate=True))
         file.chmod(0o700)
-    sys.exit(subprocess.call(["node","peer.mjs",config["address"],config["tree"]],cwd=root,timeout=180))`;
+    sys.exit(subprocess.call(["node","peer.mjs",config["address"],config["project"]],cwd=root,timeout=180))`;
   const ssh = spawn("ssh", [
     "-oBatchMode=yes",
     "-oExitOnForwardFailure=yes",
@@ -63,12 +63,13 @@ with tempfile.TemporaryDirectory(prefix="weave-wve293-") as root:
   ssh.stdin.write(
     JSON.stringify({
       address: "127.0.0.1:" + port,
-      tree,
+      project,
+      "weave-import": readFileSync(resolve(linux, "../weave-import"), "base64"),
       "weave-replica": readFileSync(linux, "base64"),
       "peer.mjs": readFileSync("dist/peer.mjs", "base64"),
     }) + "\n",
   );
-  assert.equal((await messages.next()).value, "attached");
+  assert.equal((await messages.next()).value, tree);
   return async (action: "reply" | "finish", revision: RevisionId) => {
     ssh.stdin.write(JSON.stringify({ action, revision }) + "\n");
     assert.equal((await messages.next()).value, action === "reply" ? "restarted" : "detached");

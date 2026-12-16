@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { RevisionId } from "@pandofs/contracts/sdk";
 import { serveFiles } from "./authority.ts";
@@ -41,13 +43,28 @@ type Row = {
   role: ImportRequest["role"];
   provenance: string;
   root: string;
-  approval: string;
+  metadata: string;
+  superseded: string | null;
+  approval: string | null;
   approved: number;
   request: string | null;
   proposal: string | null;
   revision: RevisionId | null;
 };
 type Authority = { mode: "--unencrypted-dev"; repository: Repository; binary: string };
+
+type Slot = Pick<Row, "project" | "tree" | "role" | "metadata">;
+type Registration = {
+  slot: Slot;
+  provenance: Provenance;
+  root: string;
+  revision: RevisionId;
+  proposal: string;
+};
+
+function slot({ project, tree, role, metadata }: Slot): Slot {
+  return { project, tree, role, metadata };
+}
 
 function entry(r: Row): CatalogEntry {
   if (!r.revision) throw Error("Working Tree has no accepted revision");
@@ -76,11 +93,11 @@ export class TreeCatalog {
     this.#local = { ...local, repository };
     this.#db = db;
     db.exec(`CREATE TABLE IF NOT EXISTS tree_store(
-      singleton INTEGER PRIMARY KEY CHECK(singleton=1), repository TEXT NOT NULL
+      singleton INTEGER PRIMARY KEY CHECK(singleton=1), repository TEXT NOT NULL, trusted TEXT
     ) STRICT;
     CREATE TABLE IF NOT EXISTS tree_catalog(
       tree TEXT PRIMARY KEY, project TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('default','alternative')),
-      provenance TEXT NOT NULL, root TEXT NOT NULL, approval TEXT NOT NULL,
+      provenance TEXT NOT NULL, root TEXT NOT NULL, metadata TEXT NOT NULL, approval TEXT, superseded TEXT,
       approved INTEGER NOT NULL DEFAULT 0 CHECK(approved IN (0,1)),
       request TEXT, proposal TEXT, revision TEXT,
       CHECK (proposal IS NULL OR approved=1),
@@ -88,8 +105,8 @@ export class TreeCatalog {
       CHECK (revision IS NULL OR proposal IS NOT NULL)
     ) STRICT;
     CREATE UNIQUE INDEX IF NOT EXISTS project_default ON tree_catalog(project)
-      WHERE role='default' AND approved=1;`);
-    db.prepare("INSERT OR IGNORE INTO tree_store VALUES(1,?)").run(spec);
+      WHERE role='default' AND approved=1 AND superseded IS NULL;`);
+    db.prepare("INSERT OR IGNORE INTO tree_store(singleton,repository) VALUES(1,?)").run(spec);
     if (db.prepare("SELECT repository FROM tree_store").get()?.repository !== spec)
       throw Error("This catalog belongs to another PandoFS repository");
   }
@@ -112,10 +129,76 @@ export class TreeCatalog {
     );
   }
 
+  #trusted() {
+    return this.#db.prepare("SELECT trusted FROM tree_store").get()!.trusted as string | null;
+  }
+
+  // Rebuild an empty cache or catch up after another authority's publication.
+  // Accept only entries created with their tree in a single verified proposal.
+  async refresh(project: string) {
+    const since = this.#trusted();
+    const { state, rows } = await this.#call<{ state: string | null; rows: Registration[] }>({
+      action: "refresh",
+      project,
+      since,
+    });
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      if (this.#trusted() !== since && this.#trusted() !== state)
+        throw Error("Catalog changed. Refresh again.");
+      const received = new Map(rows.map((row) => [row.slot.tree, row]));
+      for (const item of this.list(project)) {
+        if (received.get(item.tree)?.revision !== item.initialRevision)
+          throw Error("Missing accepted Working Tree. Preserve the catalog.");
+      }
+      const winner = rows.find((r) => r.slot.role === "default")?.slot.tree;
+      if (winner)
+        this.#db
+          .prepare(
+            `UPDATE tree_catalog SET superseded=?
+          WHERE project=? AND role='default' AND approved=1 AND tree<>? AND revision IS NULL`,
+          )
+          .run(winner, project, winner);
+      for (const { slot, provenance, proposal, revision, root } of rows) {
+        const { tree, role, metadata } = slot;
+        if (slot.project !== project) throw Error("Unexpected Project");
+        // A lost local response may have left an approved import pending.
+        // A different intent must never be adopted in its place.
+        const updated = this.#db
+          .prepare(
+            `INSERT INTO tree_catalog
+          (tree,project,role,provenance,root,metadata,approved,proposal,revision)
+          VALUES(?,?,?,?,?,?,1,?,?)
+          ON CONFLICT(tree) DO UPDATE SET request=NULL,proposal=excluded.proposal,revision=excluded.revision
+          WHERE project=excluded.project AND role=excluded.role AND root=excluded.root AND metadata=excluded.metadata
+          AND approved=1 AND superseded IS NULL AND (proposal IS NULL OR proposal=excluded.proposal)
+          AND (revision IS NULL OR revision=excluded.revision)`,
+          )
+          .run(tree, project, role, JSON.stringify(provenance), root, metadata, proposal, revision);
+        if (!updated.changes) throw Error("Divergent Working Tree registration");
+      }
+      this.#db.prepare("UPDATE tree_store SET trusted=?").run(state);
+      this.#db.exec("COMMIT");
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+    return this.list(project);
+  }
+
+  superseded(project: string) {
+    return this.#db
+      .prepare("SELECT tree,superseded FROM tree_catalog WHERE project=? AND superseded IS NOT NULL")
+      .all(project)
+      .map((row) => ({ tree: String(row.tree), selected: String(row.superseded) }));
+  }
+
   list(project: string) {
     return (
       this.#db
-        .prepare("SELECT * FROM tree_catalog WHERE project=? AND revision IS NOT NULL ORDER BY rowid")
+        .prepare(
+          "SELECT * FROM tree_catalog WHERE project=? AND revision IS NOT NULL ORDER BY role='default' DESC,tree",
+        )
         .all(project) as Row[]
     ).map(entry);
   }
@@ -130,7 +213,9 @@ export class TreeCatalog {
 
   pending(project: string) {
     return this.#db
-      .prepare("SELECT tree FROM tree_catalog WHERE project=? AND approved=1 AND revision IS NULL")
+      .prepare(
+        "SELECT tree FROM tree_catalog WHERE project=? AND approved=1 AND revision IS NULL AND superseded IS NULL",
+      )
       .all(project)
       .map((r) => String(r.tree));
   }
@@ -139,6 +224,7 @@ export class TreeCatalog {
     const r = this.#db.prepare("SELECT * FROM tree_catalog WHERE project=? AND tree=?").get(project, tree) as
       Row | undefined;
     if (!r) throw Error("Unknown import");
+    if (r.superseded) throw Error("Another Working Tree won the default. Review a new alternative.");
     return r;
   }
 
@@ -146,7 +232,9 @@ export class TreeCatalog {
     if (!project.trim() || (role !== "default" && role !== "alternative"))
       throw Error("Expected a Project and tree role");
     const current = this.#db
-      .prepare("SELECT revision FROM tree_catalog WHERE project=? AND role='default' AND approved=1")
+      .prepare(
+        "SELECT revision FROM tree_catalog WHERE project=? AND role='default' AND approved=1 AND superseded IS NULL",
+      )
       .get(project);
     if (role === "default" && current) throw Error("Project already has a default Working Tree");
     if (role === "alternative" && !current?.revision) throw Error("Import a default Working Tree first");
@@ -167,22 +255,42 @@ export class TreeCatalog {
         const { snapshot, approval: native } = await this.#call<Snapshot>({ action: "preview", ...paths });
         const { project, role } = input;
         const review = { project, role, tree, ...selection, snapshot };
-        const approval = createHash("sha256")
-          .update(JSON.stringify([input, review, native]))
-          .digest("hex");
-        if (expected !== undefined && expected !== approval)
-          throw Error("Import changed. Review a new preview.");
-        let proposal = null;
-        if (expected !== undefined) {
-          // Reserve the sole default before any upload. A crash after this
-          // write is discoverable even if the native reply never arrives.
-          const claim = this.#db
-            .prepare("UPDATE tree_catalog SET approved=1 WHERE tree=? AND approval=?")
-            .run(tree, approval);
-          if (!claim.changes) throw Error("Import no longer available");
-          proposal = await this.#call<string>({ action: "prepare", tree, ...paths, approval: native });
+        const companion = await mkdtemp(join(realpathSync(tmpdir()), "weave-registration-"));
+        try {
+          const record = { version: 1, project, role, tree, provenance: selection.provenance };
+          await writeFile(join(companion, "record.json"), JSON.stringify(record), {
+            flag: "wx",
+            mode: 0o600,
+          });
+          const metadata = (await this.#call<Snapshot>({ action: "preview", source: companion, exclude: [] }))
+            .snapshot.root;
+          const approval = createHash("sha256")
+            .update(JSON.stringify([input, review, native, metadata]))
+            .digest("hex");
+          if (expected !== undefined && expected !== approval)
+            throw Error("Import changed. Review a new preview.");
+          let proposal = null;
+          if (expected !== undefined) {
+            // Reserve locally before any upload. The immutable Project
+            // record resolves races with other owners during publication.
+            const claim = this.#db
+              .prepare(
+                "UPDATE tree_catalog SET approved=1 WHERE tree=? AND approval=? AND superseded IS NULL",
+              )
+              .run(tree, approval);
+            if (!claim.changes) throw Error("Import no longer available");
+            proposal = await this.#call<string>({
+              action: "prepare",
+              slot: { tree, project, role, metadata },
+              directory: companion,
+              ...paths,
+              approval: native,
+            });
+          }
+          return { review: { ...review, approval }, proposal, metadata };
+        } finally {
+          await rm(companion, { recursive: true, force: true });
         }
-        return { review: { ...review, approval }, proposal };
       },
     );
   }
@@ -191,11 +299,11 @@ export class TreeCatalog {
     const input = structuredClone(request);
     this.#role(input);
     const tree = randomUUID();
-    const { review } = await this.#inspect(tree, input);
+    const { review, metadata } = await this.#inspect(tree, input);
     this.#db
       .prepare(
-        `INSERT INTO tree_catalog(tree,project,role,provenance,root,approval,request)
-      VALUES(?,?,?,?,?,?,?)`,
+        `INSERT INTO tree_catalog(tree,project,role,provenance,root,metadata,approval,request)
+      VALUES(?,?,?,?,?,?,?,?)`,
       )
       .run(
         tree,
@@ -203,6 +311,7 @@ export class TreeCatalog {
         input.role,
         JSON.stringify(review.provenance),
         review.snapshot.root,
+        metadata,
         review.approval,
         JSON.stringify(input),
       );
@@ -240,14 +349,17 @@ export class TreeCatalog {
     if (!r.proposal) {
       // Accept a lost preparation reply only for this exact creation.
       // Missing proof stops here, without revisiting the source.
-      r.proposal = await this.#call<string>({ action: "recover", tree, root: r.root });
+      r.proposal = await this.#call<string>({ action: "recover", slot: slot(r), root: r.root });
       this.#prepared(r, r.proposal);
     }
     if (!r.revision) {
-      const revision = await this.#call<RevisionId>({ action: "publish", tree, proposal: r.proposal });
-      this.#db
-        .prepare("UPDATE tree_catalog SET revision=? WHERE tree=? AND revision IS NULL")
-        .run(revision, tree);
+      await this.#call<RevisionId>({
+        action: "publish",
+        tree,
+        proposal: r.proposal,
+        since: this.#trusted(),
+      });
+      await this.refresh(project);
     }
     return entry(this.#row(project, tree));
   }

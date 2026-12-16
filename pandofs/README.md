@@ -63,8 +63,27 @@ model the catalog, helper, credentials or a repository path.
 
 The first import is the shared default. Further imports explicitly use
 `role: "alternative"`. Only a published tree can be selected. Passing a
-tree from another Project or an unknown ID fails. The catalog records the
-initial revision for provenance. PandoFS owns current and historical content.
+tree from another Project or an unknown ID fails. PandoFS owns current and historical
+content. SQLite holds local import intent and a cache of accepted registrations.
+
+A new authority with the same repository and a trusted Project ID calls
+`await catalog.refresh(project)` before `select(project)`. The two-machine
+test starts Linux with that ID alone. The Linux owner discovers the tree from the repository without receiving a
+source path, catalog database or grant from the Mac. Each accepted creation includes the
+Working Tree and a private, immutable registration in one PandoFS proposal.
+The registration contains the Project ID, role, tree ID and sanitized
+provenance. Neither Pi grants nor Computer directories include this tree.
+Recovery verifies both revisions against the same creation receipt.
+Subsequent refreshes require continuity from the last observed repository
+state. A new owner has no independent lower bound for rollback detection.
+
+The Project's default slot is create-only. When two catalogs race, refresh
+the loser. `superseded(project)` shows the rejected ID and the accepted
+default. The losing checkpoint stays in storage. Review the original source again to create an alternative. Never reinterpret a default approval. Keep the
+private database until all local approvals have settled. An empty database
+can recover accepted registrations, but cannot infer consent to publish a
+pending import. Use fresh fixtures for this format. There is no migration
+from preview databases that predate atomic registration.
 
 ```ts
 const catalog = new TreeCatalog(db, {

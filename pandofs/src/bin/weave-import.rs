@@ -10,10 +10,10 @@ use anyhow::ensure;
 use pandofs::format::BlobId;
 use pandofs::format::DirectoryId;
 use pandofs::revisions;
-use pandofs::revisions::Change;
-use pandofs::revisions::Proposal;
 use serde::Deserialize;
 use serde_json::json;
+use weave_replica::catalog;
+use weave_replica::catalog::Slot;
 use weave_replica::connect;
 
 #[derive(Deserialize)]
@@ -27,28 +27,22 @@ enum Request {
         source: PathBuf,
         exclude: Vec<String>,
         approval: String,
-        tree: String,
+        slot: Slot,
+        directory: PathBuf,
     },
     Recover {
-        tree: String,
+        slot: Slot,
         root: DirectoryId,
     },
     Publish {
         tree: String,
         proposal: BlobId,
+        since: Option<BlobId>,
     },
-}
-
-fn creation(tree: String, root: DirectoryId) -> Result<Proposal> {
-    Proposal::new(
-        format!("import-{tree}"),
-        vec![Change {
-            tree,
-            root,
-            base: None,
-            source: None,
-        }],
-    )
+    Refresh {
+        project: String,
+        since: Option<BlobId>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -67,22 +61,29 @@ fn main() -> Result<()> {
             source,
             exclude,
             approval,
-            tree,
+            slot,
+            directory,
         } => {
             let preview = pandofs::preview(&source, &exclude)?;
             ensure!(preview.approval == approval, "selection changed");
             pandofs::import(&source, &preview, &*store)?;
-            let proposal = creation(tree, preview.snapshot.root)?;
+            slot.upload(&*store, &directory)?;
+            let proposal = slot.creation(preview.snapshot.root)?;
             json!(revisions::prepare(&*store, &proposal)?)
         }
-        Request::Recover { tree, root } => {
-            let expected = creation(tree, root)?;
+        Request::Recover { slot, root } => {
+            let expected = slot.creation(root)?;
             let (id, saved) = revisions::checkpoint(&*store, &expected.operation)?;
             ensure!(saved == expected, "wrong import checkpoint");
             json!(id)
         }
-        Request::Publish { tree, proposal } => {
-            let receipt = revisions::resume(&*store, &format!("import-{tree}"), proposal, None)?;
+        Request::Refresh { project, since } => catalog::refresh(&*store, &project, since)?,
+        Request::Publish {
+            tree,
+            proposal,
+            since,
+        } => {
+            let receipt = revisions::resume(&*store, &format!("import-{tree}"), proposal, since)?;
             json!(receipt.revisions.get(&tree).context("missing tree")?)
         }
     };

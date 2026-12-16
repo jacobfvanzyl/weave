@@ -1,5 +1,7 @@
 //! Store selection is private to the supervisor. Never accept ambient
 //! cloud credentials or a network endpoint from a file tool or workload.
+pub mod catalog;
+
 use std::net::Ipv4Addr;
 use std::net::SocketAddr;
 use std::path::Path;

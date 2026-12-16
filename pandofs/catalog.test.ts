@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import type { Operation, Receipt } from "../durable/native/types.ts";
 import { nativeFiles, TreeCatalog } from "./index.ts";
@@ -476,4 +477,79 @@ test("store configuration refuses credentials, cloud endpoints and rebinding a c
     () => new TreeCatalog(f.db, { mode, binary, repository: { moto: "127.0.0.1:9000", bucket: "sample" } }),
     /another/,
   );
+});
+
+test("independent owners recover one default from atomic registration and never grant metadata", async (t) => {
+  const f = fixture(t);
+  const otherDb = new DatabaseSync(f.root + "/other.db");
+  t.after(() => otherDb.close());
+  const second = new TreeCatalog(otherDb, {
+    mode,
+    repository: f.repository,
+    binary: resolve("target/debug/weave-import"),
+  });
+  assert.deepEqual(await second.refresh(project), []);
+  const owners = [f.catalog, second];
+  const plans = await Promise.all(owners.map((owner) => owner.preview(f.folder)));
+  await Promise.all(owners.map((owner, i) => owner.approve(project, plans[i].tree, plans[i].approval)));
+  const results = await Promise.allSettled(owners.map((owner, i) => owner.publish(project, plans[i].tree)));
+  assert.equal(results.filter((item) => item.status === "fulfilled").length, 1);
+  const winner = results.findIndex((item) => item.status === "fulfilled");
+  const loser = 1 - winner;
+  const accepted = owners[winner].select(project);
+  for (const owner of owners) {
+    assert.deepEqual(await owner.refresh(project), [accepted]);
+    assert.deepEqual(owner.select(project), accepted);
+    assert.deepEqual(owner.pending(project), []);
+    assert.throws(() => owner.select(project, plans[loser].tree));
+  }
+  assert.deepEqual(owners[loser].superseded(project), [{ tree: plans[loser].tree, selected: accepted.tree }]);
+  await assert.rejects(owners[loser].publish(project, plans[loser].tree), /Another/);
+  const alt = await second.preview({ ...f.folder, role: "alternative" });
+  await second.approve(project, alt.tree, alt.approval);
+  const another = await second.publish(project, alt.tree);
+  rmSync(f.directory, { recursive: true });
+  assert.deepEqual(await f.catalog.refresh(project), [accepted, another]);
+  assert.deepEqual(await second.refresh("unrelated"), []);
+  const { files, server } = await f.access(accepted.tree);
+  const snapshot = await files.client.request({
+    kind: "browse",
+    revision: accepted.initialRevision,
+    path: "",
+  });
+  assert.deepEqual(
+    snapshot.items.map((item) => item.path),
+    ["source"],
+  );
+  await assert.rejects(
+    server.issue(project, "weave-private-default", {
+      prefix: "",
+      writable: true,
+      expiresAt: Date.now() + 1000,
+    }),
+    /unavailable/,
+  );
+});
+
+test("catalog recovery verifies the observed history and refuses rollback", async (t) => {
+  const f = fixture(t);
+  const { tree, approval } = await f.catalog.preview(f.folder);
+  await f.catalog.approve(project, tree, approval);
+  f.db.exec(
+    "CREATE TEMP TRIGGER lost BEFORE UPDATE OF revision ON tree_catalog BEGIN SELECT RAISE(ABORT,'lost'); END",
+  );
+  await assert.rejects(f.catalog.publish(project, tree), /lost/);
+  f.restart();
+  const [entry] = await f.catalog.refresh(project);
+  assert.equal(entry.tree, tree);
+  assert.deepEqual(f.catalog.pending(project), []);
+  const pointer = f.repository + "/pfs-current-v1";
+  const saved = readFileSync(pointer);
+  const { files } = await f.access(tree);
+  assert.equal(await files.head(), 1);
+  await files.edit(1, "source", Buffer.from("newer"), "newer");
+  await f.catalog.refresh(project);
+  writeFileSync(pointer, saved);
+  await assert.rejects(f.catalog.refresh(project), /incomplete/);
+  assert.deepEqual(f.catalog.select(project), entry);
 });
