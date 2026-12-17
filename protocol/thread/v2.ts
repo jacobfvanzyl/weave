@@ -18,6 +18,7 @@ export type Body =
       closed: boolean;
       home: string | null;
       template?: string | null;
+      application?: ApplicationRef | null;
       active: string | null;
       pending: string | null;
       queued: Queued[];
@@ -81,6 +82,7 @@ export type TemplateDefinition = {
   requests: number;
   tokens: number;
 };
+export type ApplicationRef = { application: string; binding: string; version: number };
 export type TemplateVersion = { id: string; definition: TemplateDefinition };
 /** Separate authenticated directory channel. No Thread has to exist yet. */
 export type NamedThread = { threadId: string; name: string };

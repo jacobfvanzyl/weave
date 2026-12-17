@@ -137,6 +137,29 @@
         }
       ]
     },
+    "ApplicationRef": {
+      "type": "object",
+      "properties": {
+        "application": {
+          "type": "string"
+        },
+        "binding": {
+          "type": "string"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "maximum": 9007199254740991,
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "application",
+        "binding",
+        "version"
+      ]
+    },
     "Body": {
       "oneOf": [
         {
@@ -300,6 +323,16 @@
               "type": [
                 "string",
                 "null"
+              ]
+            },
+            "application": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ApplicationRef"
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "closed": {

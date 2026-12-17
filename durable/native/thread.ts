@@ -8,6 +8,7 @@ import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate } from "./protocol.ts";
 import { admit, bind, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
+import { canonical } from "../canonical.ts";
 import { capabilities } from "./templates.ts";
 import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";
@@ -22,6 +23,10 @@ export class Thread {
   #pinKey?: string;
   #stopping = false;
   #last?: Pick<Snapshot, "head">;
+  private scope?: Runtime["scope"];
+  #revoke = () => {
+    if (!this.#stopping) this.background(this.closeThread());
+  };
   private threadId!: string;
   private services!: Services;
   private alarm!: Runtime["alarm"];
@@ -39,6 +44,13 @@ export class Thread {
     const model = configure(grant, placement);
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = await services(sql, options.atomic, threadId);
+    const { scope } = options;
+    if (scope) {
+      thread.scope = scope;
+      // Personal attachments must never leak into a dedicated Agent.
+      tools.defaults = { ...scope.selection };
+      tools.session = () => null;
+    }
     for (const service of [tools.mcp, tools.compute]) {
       if (service?.caller !== undefined && service.caller !== threadId) throw Error("Wrong service caller");
     }
@@ -63,7 +75,8 @@ export class Thread {
             session(tx, thread.root, (s, { append }) => {
               if (!s.turn || s.turn.cancel || s.turn.call) return;
               const call: Call = { task, name, args, callId: String(task) };
-              propose(s, append, call, tools);
+              if (scope && !scope.allows(name)) call.reply = result("Tool unavailable", true);
+              else propose(s, append, call, tools);
               s.turn.call = call;
             }),
           ctx,
@@ -75,6 +88,7 @@ export class Thread {
             !!s.turn &&
             !s.closed &&
             !s.turn.cancel &&
+            (!scope || scope.allows("weave_wait_until")) &&
             (!s.template || s.template.definition.tools.includes("weave_wait_until")),
         ),
     );
@@ -90,15 +104,28 @@ export class Thread {
             thread.#edit((s) => {
               if (
                 !s.turn ||
+                (scope && !scope.active()) ||
                 s.closed ||
                 s.turn.cancel ||
                 s.turn.spent >= (s.template?.definition.requests ?? s.settings.requests)
               )
                 return false as const;
+              if (scope) {
+                const limits = s.template?.definition ?? s.settings;
+                // Reserve before the request, even when a crash loses the
+                // provider response. Never refund an uncertain attempt.
+                if (!scope.reserve(Math.floor(limits.tokens / limits.requests))) {
+                  s.turn.allowanceExhausted = true;
+                  return false as const;
+                }
+              }
               s.turn.spent++;
               return { template: s.template ? copy(s.template.definition) : undefined };
             }),
-          (name) => !name.startsWith("mcp_") || tools.mcp?.available(name) === true,
+          (name) =>
+            (!scope || scope.allows(name)) &&
+            (!name.startsWith("mcp_") || tools.mcp?.available(name) === true),
+          scope,
         ),
         settings: {
           toolExecution: "sequential",
@@ -114,6 +141,12 @@ export class Thread {
     await thread.#edit(async (s, { tx, root }) => {
       const first = !s.generation;
       bind(s, threadId, model.binding);
+      if (first && scope) {
+        if (!options.initialTemplate) throw Error("Application Template required");
+        s.application = scope.ref;
+      }
+      if (canonical(s.application ?? null) !== canonical(scope?.ref ?? null))
+        throw Error("Application identity changed");
       if (first && options.initialTemplate) {
         if (!accepts(options.initialTemplate.definition)) throw Error("Template unavailable");
         s.template = options.initialTemplate;
@@ -133,6 +166,8 @@ export class Thread {
           }),
         );
     });
+    scope?.signal.addEventListener("abort", thread.#revoke, { once: true });
+    if (scope && !scope.active()) await thread.closeThread();
     await thread.wake();
     return thread;
   }
@@ -216,9 +251,10 @@ export class Thread {
         view.owner && b.kind === "manage" && b.change.kind === "useTemplate"
           ? await this.resolveTemplate?.(b.change.template)
           : undefined;
-      const receipt = await this.#edit((s, pi) =>
-        admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined, version),
-      );
+      const receipt = await this.#edit((s, pi) => {
+        if (this.scope && !this.scope.active()) close(s, pi);
+        return admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined, version);
+      });
       view.send(this.#frame(receipt));
       await this.#advance();
     });
@@ -227,7 +263,8 @@ export class Thread {
   setHome(home: string | null) {
     return this.#serial(async () => {
       await this.#edit((s) => {
-        if (s.closed || (home !== null && !this.services.session(home))) throw Error("Unavailable Session");
+        if (s.application || s.closed || (home !== null && !this.services.session(home)))
+          throw Error("Unavailable Session");
         s.home = home;
       });
       await this.#publish();
@@ -237,7 +274,7 @@ export class Thread {
   grantTree(tree: string | null) {
     return this.#serial(() =>
       this.#edit((s) => {
-        if (s.closed) throw Error("Thread closed");
+        if (s.closed || s.application) throw Error("Thread unavailable");
         s.tree = tree;
       }),
     );
@@ -262,6 +299,7 @@ export class Thread {
 
   async shutdown() {
     this.#stopping = true;
+    this.scope?.signal.removeEventListener("abort", this.#revoke);
     await this.watch.stop();
     await this.#tail;
     await this.pi.close(context);
@@ -269,7 +307,9 @@ export class Thread {
 
   async #advance() {
     if (this.#stopping) return;
-    const step = await this.#edit(async (s, { tx, live, inbox }) => {
+    const step = await this.#edit(async (s, pi) => {
+      const { tx, live, inbox } = pi;
+      if (this.scope && !this.scope.active()) close(s, pi);
       const t = s.turn;
       if (!t) return inbox.items.length ? { resume: true } : {};
       const c = t.call;
@@ -386,7 +426,10 @@ export class Thread {
     const work = async () => {
       let receipt: Receipt | null | undefined;
       try {
-        if (phase === "start" && (await service?.authorized(c)) !== true)
+        if (
+          phase === "start" &&
+          ((await service?.authorized(c)) !== true || (this.scope && !this.scope.allows(c.name)))
+        )
           receipt = { state: "failed", text: "Original grant unavailable" };
         else receipt = await service?.[phase]?.(c, this.#launch?.signal);
       } catch {
@@ -396,12 +439,17 @@ export class Thread {
         this.#busy = false;
         this.#launch = undefined;
         if (this.#stopping) return;
-        await this.#edit((s, { append }) => {
+        await this.#edit((s, pi) => {
+          const { append } = pi;
           if (receipt?.state === "retry") {
             s.turn!.call!.retry = Date.now() + 1000;
             return;
           }
           delete s.turn!.call!.retry;
+          if (this.scope && !this.scope.active() && receipt?.state !== "publish") {
+            close(s, pi);
+            if (receipt) receipt = { state: receipt.state };
+          }
           finish(s, append, receipt);
         });
         await this.#advance();

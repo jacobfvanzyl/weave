@@ -1,6 +1,6 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
 import type { TemplateDefinition } from "../../protocol/thread/v2.ts";
-import type { Grant, Placement } from "./types.ts";
+import type { Grant, Placement, AgentScope } from "./types.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
@@ -34,6 +34,7 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
     install(
       reserve: () => Promise<false | { template?: TemplateDefinition }>,
       available: (name: string) => boolean = () => true,
+      scope?: AgentScope,
     ) {
       models.streamSimple = (m, context, options) => {
         // Pi consumes the iterator before calling result(). Reserve durably
@@ -46,6 +47,7 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
           const policy = reservation.template;
           const maxTokens = Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests));
           if (options?.signal?.aborted) throw Error("Request aborted");
+          if (scope && !scope.active()) throw Error("Application access revoked");
           // Keep parked tools in Pi's registry for recovery, but remove a
           // revoked grant from discovery before the next model request.
           const include = (tool: { name: string }) =>
@@ -72,6 +74,9 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
           events = stream(m, visible, {
             ...options,
             apiKey,
+            ...(scope
+              ? { signal: options?.signal ? AbortSignal.any([scope.signal, options.signal]) : scope.signal }
+              : {}),
             maxTokens,
             maxRetries: 0,
             async onPayload(body, model) {
@@ -79,7 +84,10 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
               return paid ? { ...(payload as object), max_output_tokens: maxTokens } : payload;
             },
           });
-          yield* events;
+          for await (const event of events) {
+            if (scope && !scope.active()) throw Error("Application access revoked");
+            yield event;
+          }
         };
         deferred.result = () => events.result();
         return deferred;

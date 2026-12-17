@@ -78,6 +78,8 @@ pub enum Body {
         home: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         template: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        application: Option<ApplicationRef>,
         active: Option<String>,
         pending: Option<String>,
         queued: Vec<Queued>,
@@ -274,6 +276,17 @@ pub struct TemplateDefinition {
     #[serde(deserialize_with = "safe_integer")]
     #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
     pub tokens: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ApplicationRef {
+    pub application: String,
+    pub binding: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub version: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

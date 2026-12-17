@@ -1,6 +1,14 @@
 import type { Agent, TaskId, SubmissionId, Storage, JsonObject } from "@earendil-works/pi-durable";
 import type { createModels } from "@earendil-works/pi-ai/models";
-import type { Answer, Body, Cursor, Frame, Item, TemplateVersion } from "../../protocol/thread/v2.ts";
+import type {
+  Answer,
+  Body,
+  Cursor,
+  Frame,
+  Item,
+  TemplateVersion,
+  ApplicationRef,
+} from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
 import type { Decision } from "../../protocol/compute/policy.ts";
 import type { Preview } from "../processes/contract.ts";
@@ -99,7 +107,16 @@ export type Services = {
 };
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];
 export type Atomic = <T>(fn: () => T) => T;
+export type AgentScope = {
+  ref: ApplicationRef;
+  selection: Selection;
+  signal: AbortSignal;
+  active(): boolean;
+  allows(name: string): boolean;
+  reserve(tokens: number): boolean;
+};
 export type Options = {
+  scope?: AgentScope;
   initialTemplate?: TemplateVersion;
   resources?: Selection;
   resolveTemplate?: (id: string) => MaybeAsync<TemplateVersion | undefined>;
@@ -125,8 +142,10 @@ export type Turn = {
   call?: Call;
   cancel?: boolean;
   uncertain?: boolean;
+  allowanceExhausted?: boolean;
 };
 export type PolicyState = {
+  application?: ApplicationRef;
   template?: TemplateVersion;
   threadId: string;
   generation: string;

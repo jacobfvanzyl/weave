@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { once } from "node:events";
 import { timingSafeEqual } from "node:crypto";
@@ -81,9 +82,17 @@ function stream(res: ServerResponse, signal: AbortSignal) {
   };
 }
 
-const routes = new Set(["/v1/ag-ui", "/v1/ag-ui/history", "/v1/ag-ui/follow", "/v1/threads/command"]);
+const routes = new Set([
+  "/v1/threads",
+  "/v1/ag-ui",
+  "/v1/ag-ui/history",
+  "/v1/ag-ui/follow",
+  "/v1/threads/command",
+]);
 
-export function gateway(open: Open, authorize: Authorize) {
+export type Create = (bearer: string, binding: string, key: string) => { threadId: string; key: string };
+const creation = z.strictObject({ binding: z.string().max(48), key: z.string().min(1).max(256) });
+export function gateway(open: Open, authorize: Authorize, create?: Create) {
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     const lifetime = new AbortController();
     const stop = () => lifetime.abort();
@@ -100,6 +109,19 @@ export function gateway(open: Open, authorize: Authorize) {
       const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.authorization ?? "")?.[1];
       if (!token) throw new HttpError(401);
       const raw = await read(req);
+      if (req.url === "/v1/threads") {
+        if (!create) throw new HttpError(404);
+        const parsed = creation.safeParse(raw);
+        if (!parsed.success) throw new HttpError(400);
+        lifetime.signal.throwIfAborted();
+        try {
+          const result = create(token, parsed.data.binding, parsed.data.key);
+          if (!authorize(token, result.threadId)) throw new HttpError(403);
+          return json(res, 200, result);
+        } catch {
+          throw new HttpError(403);
+        }
+      }
       if (!raw || typeof raw !== "object" || !("threadId" in raw) || typeof raw.threadId !== "string")
         throw new HttpError(400);
       const threadId = raw.threadId;

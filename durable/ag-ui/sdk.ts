@@ -79,6 +79,18 @@ export function weave(options: { origin: string; token: string; fetch?: HttpAgen
   const request: NonNullable<HttpAgentConfig["fetch"]> = (target, init) =>
     (options.fetch ?? fetch)(target, { ...init, redirect: "error" });
   return {
+    async create(binding: string, key: string = crypto.randomUUID()) {
+      const response = await request(url.origin + "/v1/threads", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+        body: JSON.stringify({ binding, key }),
+      });
+      if (!response.ok) throw Error("Thread creation failed (" + response.status + ")");
+      const data = (await response.json()) as { threadId: string; key: string };
+      if (data.key !== key || !/^wt-[A-Za-z0-9_-]{22}$/.test(data.threadId))
+        throw Error("Unexpected Thread receipt");
+      return data;
+    },
     thread(threadId: string) {
       return new WeaveAgent({
         threadId,

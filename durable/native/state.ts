@@ -53,6 +53,7 @@ function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?
   const failed = (message: string): TurnOutcome => ({ kind: "failed", message });
   if (turn.uncertain) return failed("Operation outcome unknown. Check the original receipt.");
   if (turn.cancel) return { kind: "cancelled" };
+  if (turn.allowanceExhausted) return failed("Application allowance exhausted.");
   if (answer?.model?.[0]?.role === "assistant" && answer.model[0].stopReason === "length")
     return failed("Model output limit reached.");
   if (sub.status === "done") return { kind: "completed" };
@@ -134,6 +135,8 @@ export async function admit(
   const prior = await tx.doc(Receipt, root.id, key, null);
   if (prior.hash) return prior.hash === hash ? accepted : reject("keyConflict");
   if (s.closed) return reject("forbidden");
+  if (s.application && command.kind === "manage" && command.change.kind !== "close")
+    return reject("forbidden");
   if (command.kind === "manage") {
     const { change } = command;
     if (change.kind === "close") close(s, pi);
@@ -215,6 +218,7 @@ export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
     head: { generation: s.generation, entryId: (await tx.latestEntryId(root.id)) ?? 0 },
     closed: s.closed,
     home: s.home,
+    ...(s.application ? { application: { ...s.application } } : {}),
     ...(s.template ? { template: s.template.id } : {}),
     active: (input?.data as InputData | undefined)?.turnId ?? null,
     queued: inbox.items.map((i) => ({ ...i.entry.data, text: i.content })),

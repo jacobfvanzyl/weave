@@ -173,6 +173,11 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     throw new DirectoryError("Invalid directory request");
   }
   return {
+    // Called inside the transaction recording a dedicated Application Thread.
+    // Never separate the reservation from its original owner and grant.
+    reserveApplication(key: string, scope: string, template: string, parent?: Parent) {
+      return reserve(key, parent?.threadId ?? "", parent?.generation ?? "app/" + scope, template);
+    },
     lookup,
     list,
     create,
