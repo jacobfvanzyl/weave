@@ -125,10 +125,19 @@ export async function mcpService(
     { access: Access; broker: McpBroker; permission: Mcp; contract: ReturnType<typeof contract> }
   >();
   const catalogs = new Map<string, Map<string, unknown>>();
+  const candidates = new Map<string, { access: Access; permission: Mcp }>();
+  // Connection availability must never choose an account. A duplicate
+  // live alias is ambiguous even if only one broker currently answers.
   for (const access of grants) {
-    const { connection, grant } = access;
-    const permission = grant.permission;
+    const { grant } = access;
+    const { permission } = grant;
     if (grant.caller !== caller || permission.kind !== "mcp" || !access.active()) continue;
+    if (candidates.has(permission.alias)) throw Error("Ambiguous MCP Grant");
+    candidates.set(permission.alias, { access, permission });
+  }
+  for (const [alias, { access, permission }] of candidates) {
+    const { connection } = access;
+    if (!access.active()) continue;
     const broker = brokers.get(connection.broker);
     if (!broker) continue;
     const key = canonical(connection);
@@ -147,8 +156,6 @@ export async function mcpService(
       canonical(found.get(permission.tool)) !== canonical(permission.schema)
     )
       continue;
-    const { alias } = permission;
-    if (routes.has(alias)) throw Error("Ambiguous MCP Grant");
     const checked = contract(permission);
     routes.set(alias, { access, broker, permission, contract: checked });
     tools.push(checked.spec);

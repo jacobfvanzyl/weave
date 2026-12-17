@@ -224,6 +224,7 @@ test("denied, missing, expired or forged access cannot reach a broker", async (t
   for (const args of forged) assert.equal(s.resolve({ ...req, args }), null);
   assert.deepEqual(s.resolve({ ...req, args: { text: "ok" } }), { grant: a.reference });
   await assert.rejects(mcpService("owner", [a, await issue("owner", work)], f.broker), /Ambiguous/);
+  await assert.rejects(mcpService("owner", [a, await issue("owner", work)], new Map()), /Ambiguous/);
   assert.deepEqual((await mcpService("someone", [a], f.broker)).tools, []);
   await assert.rejects(
     open(t, (sql, atomic) => ({ ...fixtures(sql, atomic), mcp: s })),
