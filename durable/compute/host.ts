@@ -11,6 +11,7 @@ import {
 } from "../../protocol/compute/index.ts";
 import { LeasedProvider, type ComputerOptions } from "./leased.ts";
 import type { Bootstrap } from "./bootstrap.ts";
+import { bindEnvironment } from "./environment.ts";
 import { checkSize } from "./placement.ts";
 import type { Reservation } from "./receipts.ts";
 import { gitRelay } from "./git.ts";
@@ -24,6 +25,7 @@ type Page = {
   exit: Exit | null;
 };
 type Hello = {
+  launcher?: boolean;
   processes?: number;
   git?: number;
   environment?: number;
@@ -92,12 +94,15 @@ export class Connection {
 }
 
 export class HostProvider extends LeasedProvider {
+  readonly #wrapped?: string;
   #link?: Connection;
   #connector?: Connector;
   readonly #git?: GitAccess;
   #relay?: ReturnType<typeof gitRelay>;
   constructor(
-    options: ComputerOptions & { git?: GitAccess } & ({ connector: Connector } | { managedBinding: string }),
+    options: ComputerOptions & { git?: GitAccess } & (
+        { connector: Connector; requireLauncher?: boolean } | { managedBinding: string }
+      ),
   ) {
     const permanent = "connector" in options;
     if (!permanent && "reserve" in options.replica)
@@ -110,12 +115,19 @@ export class HostProvider extends LeasedProvider {
         options.placement.profile.maxCpus !== undefined)
     )
       throw Error("Permanent Hosts cannot enforce resource limits");
+    const wrapped = permanent && options.requireLauncher;
+    const definition = wrapped ? bindEnvironment(options.placement, options.plan) : undefined;
+    if (definition && (definition.pins.length || definition.scripts.length || options.git))
+      throw Error("Wrapped Computer requires an empty Environment");
     super(
       options,
-      permanent ? JSON.stringify(["host", ...options.connector]) : options.managedBinding,
+      permanent
+        ? JSON.stringify([wrapped ? "wrapped" : "host", ...options.connector])
+        : options.managedBinding,
       options.git,
     );
     this.#git = options.git;
+    this.#wrapped = definition?.digest;
     if (permanent) this.#connector = [...options.connector];
   }
 
@@ -159,6 +171,7 @@ export class HostProvider extends LeasedProvider {
       const identity = this.store.host();
       if (
         hello.version !== 1 ||
+        (hello.launcher ?? false) !== !!this.#wrapped ||
         hello.environment !== 1 ||
         hello.processes !== 1 ||
         (this.#git && hello.git !== 1) ||
@@ -194,7 +207,12 @@ export class HostProvider extends LeasedProvider {
   protected async prepareEnvironment(step: Bootstrap) {
     const link = await this.connect();
     this.authorize();
-    await link.call("bootstrap", "", { ...step, grant: this.#git?.reference, shared: this.store.source });
+    await link.call("bootstrap", "", {
+      ...step,
+      script: this.#wrapped ?? step.script,
+      grant: this.#git?.reference,
+      shared: this.store.source,
+    });
   }
   protected async cleanup() {
     await this.disconnect();

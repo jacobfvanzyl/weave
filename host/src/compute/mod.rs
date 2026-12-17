@@ -207,6 +207,7 @@ struct Service {
     identity: String,
     state: PathBuf,
     root: PathBuf,
+    launcher: Option<PathBuf>,
     verified: Option<Installation>,
     live: BTreeMap<String, Running>,
     controllers: BTreeMap<String, u64>,
@@ -270,7 +271,7 @@ impl Service {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
-                json!({"version":1,"writerFence":1,"environment":1,"git":1,"processes":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
+                json!({"version":1,"writerFence":1,"environment":1,"git":u8::from(self.launcher.is_none()),"launcher":self.launcher.is_some(),"processes":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
             );
         }
         if let Action::Bootstrap {
@@ -282,6 +283,14 @@ impl Service {
         } = action
         {
             self.verified = None;
+            if self.launcher.is_some() {
+                ensure!(
+                    grant.is_none()
+                        && script.len() == 64
+                        && script.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "expected an empty Environment fingerprint"
+                );
+            }
             if let Some(writers) = self.writers()? {
                 ensure!(
                     !create && grant.is_none() && self.compatible(&writers, &shared, &directory),
@@ -309,7 +318,20 @@ impl Service {
                 handle,
             };
             ensure!(installation.present(&self.state), "not private");
-            let result = process::bootstrap(&self.state, &script).await;
+            let result = if self.launcher.is_some() {
+                // A wrapped Computer accepts a fingerprint only. Never run
+                // bootstrap code or project hooks outside the launcher.
+                let receipt = prefix.join(".ready");
+                if create {
+                    write_private(&receipt, &script).map_err(Into::into)
+                } else {
+                    let original: String = serde_json::from_slice(&std::fs::read(receipt)?)?;
+                    ensure!(original == script, "different Environment");
+                    Ok(())
+                }
+            } else {
+                process::bootstrap(&self.state, &script).await
+            };
             // Never remove a namesake or an existing installation.
             ensure!(
                 installation.present(&self.state),
@@ -362,7 +384,7 @@ impl Service {
             {
                 return Ok(json!({"refused":true}));
             }
-            if (start.git.is_some() && start.shared.is_some())
+            if (start.git.is_some() && (start.shared.is_some() || self.launcher.is_some()))
                 || start.deadline.is_some_and(|d| !process::valid_deadline(d))
             {
                 return Ok(json!({"refused":true}));
@@ -401,7 +423,17 @@ impl Service {
             writers.ids.insert(id.clone());
             write_private(&writer, &writers)?;
             File::open(&self.state)?.sync_all()?;
-            let run = process::start(&self.state, cwd, id.clone(), start, result).await?;
+            let run = process::start(
+                &self.state,
+                cwd,
+                id.clone(),
+                start,
+                result,
+                self.launcher
+                    .as_deref()
+                    .map(|executable| (executable, self.root.as_path())),
+            )
+            .await?;
             self.live.insert(id, run);
             return Ok(Value::Null);
         }
@@ -538,6 +570,12 @@ async fn serve_client(service: &Shared, client: u64, socket: UnixStream) -> Resu
 
 /// Serve an explicitly configured local attachment. The caller owns both directories.
 pub async fn serve(state: &Path, root: &Path) -> Result<()> {
+    serve_with_launcher(state, root, None).await
+}
+
+/// Pin an optional owner-installed shell wrapper at machine enrollment.
+/// Never accept its path from a connection, Environment or model request.
+pub async fn serve_with_launcher(state: &Path, root: &Path, launcher: Option<&Path>) -> Result<()> {
     create_private_dir(state)?;
     let state = state.canonicalize()?;
     let root = root.canonicalize()?;
@@ -554,10 +592,36 @@ pub async fn serve(state: &Path, root: &Path) -> Result<()> {
     let guard = private_file(&state.join("lock"), true)?;
     guard.try_lock()?;
     let binding = state.join("identity.json");
-    if !binding.exists() {
-        write_private(&binding, &(crate::terminals::new_id(), &root))?;
-    }
-    let (identity, bound): (String, PathBuf) = serde_json::from_slice(&std::fs::read(binding)?)?;
+    let launcher = launcher
+        .map(|program| -> Result<PathBuf> {
+            ensure!(
+                program.is_absolute() && program.is_file(),
+                "expected an installed launcher"
+            );
+            let path = program.canonicalize()?;
+            ensure!(
+                !path.starts_with(&root) && !path.starts_with(&state),
+                "launcher must be outside the attachment"
+            );
+            Ok(path)
+        })
+        .transpose()?;
+    // Different tuple lengths also prevent an older binary from silently
+    // reopening a restricted Computer without its wrapper.
+    let (identity, bound): (String, PathBuf) = if let Some(program) = &launcher {
+        if !binding.exists() {
+            write_private(&binding, &(crate::terminals::new_id(), &root, program))?;
+        }
+        let (id, bound, original): (String, PathBuf, PathBuf) =
+            serde_json::from_slice(&std::fs::read(binding)?)?;
+        ensure!(&original == program, "different launcher");
+        (id, bound)
+    } else {
+        if !binding.exists() {
+            write_private(&binding, &(crate::terminals::new_id(), &root))?;
+        }
+        serde_json::from_slice(&std::fs::read(binding)?)?
+    };
     ensure!(bound == root, "different attachment root");
     let path = state.join("control.sock");
     if path.exists() {
@@ -568,6 +632,7 @@ pub async fn serve(state: &Path, root: &Path) -> Result<()> {
         identity,
         state,
         root,
+        launcher,
         verified: None,
         live: BTreeMap::new(),
         controllers: BTreeMap::new(),

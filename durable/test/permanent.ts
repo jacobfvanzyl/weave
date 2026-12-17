@@ -14,8 +14,8 @@ export function permanent(t: Cleanup) {
     root = join(dir, "tree");
   mkdirSync(root);
   const connector = [binary!, "connect", state] as const;
-  const start = async () => {
-    const child = spawn(binary!, ["serve", state, root], {
+  const start = async (launcher?: string) => {
+    const child = spawn(binary!, ["serve", state, root, ...(launcher ? ["--launcher", launcher] : [])], {
       stdio: "inherit",
       env: { WEAVE_SETUP_CANARY: "fixture" },
     });

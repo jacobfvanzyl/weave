@@ -83,5 +83,14 @@ async fn main() -> Result<()> {
     }
     anyhow::ensure!(action == "serve", "expected serve or connect");
     let root = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("missing root"))?);
-    weave_host::compute::serve(&state, &root).await
+    let launcher = match args.next() {
+        None => None,
+        Some(flag) if flag == "--launcher" => Some(PathBuf::from(
+            args.next()
+                .ok_or_else(|| anyhow::anyhow!("missing launcher"))?,
+        )),
+        Some(_) => anyhow::bail!("unexpected option"),
+    };
+    anyhow::ensure!(args.next().is_none(), "unexpected argument");
+    weave_host::compute::serve_with_launcher(&state, &root, launcher.as_deref()).await
 }

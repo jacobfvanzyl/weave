@@ -212,6 +212,7 @@ pub(super) async fn start(
     id: String,
     start: super::Start,
     path: PathBuf,
+    launcher: Option<(&Path, &Path)>,
 ) -> Result<Running> {
     let fenced = start.root.is_some();
     let program = start.program;
@@ -234,6 +235,20 @@ pub(super) async fn start(
         ("PWD".into(), cwd.display().to_string()),
         ("TERM".into(), "xterm-256color".into()),
     ]);
+    let executable = if let Some((wrapper, root)) = launcher {
+        let shell = match &program {
+            Program::Terminal { shell, .. } => shell.as_str(),
+            _ => "/bin/bash",
+        };
+        env.insert(
+            "WEAVE_COMPUTE_ROOT".into(),
+            root.to_str().context("invalid root")?.into(),
+        );
+        env.insert("WEAVE_COMPUTE_SHELL".into(), shell.into());
+        Some(wrapper)
+    } else {
+        None
+    };
     let background = matches!(program, Program::Background { .. });
     let mut git = None;
     if let Some(binding) = &start.git {
@@ -243,7 +258,7 @@ pub(super) async fn start(
     let mut terminal = None;
     let task = match program {
         Program::Command { command } | Program::Background { command } => {
-            let mut child = Command::new("/bin/bash")
+            let mut child = Command::new(executable.unwrap_or(Path::new("/bin/bash")))
                 .arg("-c")
                 .arg(command)
                 .current_dir(cwd)
@@ -334,8 +349,11 @@ pub(super) async fn start(
         }
         Program::Terminal { shell, size } => {
             let binary = std::env::current_exe()?.with_file_name("weave-holder");
-            let owner =
-                Holders::new(state.join("pty"), binary, Launch::Spawn).with_shell(shell.into());
+            let owner = Holders::new(state.join("pty"), binary, Launch::Spawn).with_shell(
+                executable
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| shell.into()),
+            );
             let name = owner
                 .start(Start {
                     id: crate::terminals::new_id(),

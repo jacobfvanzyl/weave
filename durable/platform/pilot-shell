@@ -1,0 +1,24 @@
+#!/bin/bash -p
+# Owner-installed launcher for the homelab pilot. Keep the control socket,
+# journal, login and the rest of the computer outside every Process.
+set -euo pipefail
+root=${WEAVE_COMPUTE_ROOT:?}
+shell=${WEAVE_COMPUTE_SHELL:?}
+case "$shell" in
+  /bin/sh|/bin/bash|/bin/zsh) ;;
+  *) exit 126 ;;
+esac
+cwd=$(pwd -P)
+case "$cwd" in
+  "$root"|"$root"/*) ;;
+  *) exit 126 ;;
+esac
+[[ "$root" = /* && "$root" != / && ! -L "$root" ]] || exit 126
+umask 077
+exec /usr/bin/bwrap --unshare-user --unshare-all --disable-userns \
+  --die-with-parent --cap-drop ALL --clearenv \
+  --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib \
+  --symlink usr/lib64 /lib64 --dev /dev --proc /proc --tmpfs /tmp \
+  --dir /home/pilot --setenv HOME /home/pilot --setenv USER pilot \
+  --setenv PATH /usr/bin:/bin --setenv TERM xterm-256color --setenv LANG C.UTF-8 \
+  --bind "$root" /work --chdir "/work${cwd#"$root"}" -- "$shell" "$@"
