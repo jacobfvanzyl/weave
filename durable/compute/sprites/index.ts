@@ -101,6 +101,9 @@ export class SpritesProvider extends LeasedProvider {
   async cancel(handle: ProcessHandle) {
     if (!this.process(handle).exit) await this.#live(handle).cancel();
   }
+  protected async renew(entry: Reservation, deadline: number) {
+    this.#live(entry.run!.handle).rearm(deadline);
+  }
 
   protected async cleanup() {
     const machine = this.store.machine;

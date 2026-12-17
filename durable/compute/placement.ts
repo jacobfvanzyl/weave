@@ -23,6 +23,7 @@ export function validate(request: Execution, m: Placement) {
   const { directory, program, profile } = request;
   if (
     !request.key ||
+    (request.limitMs !== undefined && (!Number.isSafeInteger(request.limitMs) || request.limitMs < 1)) ||
     !request.tree ||
     !profile.trust ||
     !Number.isSafeInteger(request.revision) ||

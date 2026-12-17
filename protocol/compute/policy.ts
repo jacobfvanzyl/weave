@@ -19,6 +19,8 @@ export type Requirements = Readonly<{
 export type Price = Readonly<{
   runMicros: number;
   warmMinuteMicros: number;
+  // Absent means the offer cannot be renewed.
+  hourMicros?: number;
 }>;
 
 export type Availability = "ready" | "busy" | "cold" | "offline";
@@ -32,4 +34,8 @@ export type Decision = Readonly<{
   warmMs: number;
   costMicros: number;
   queueMs: number;
+  shared?: boolean;
+  limitMs?: number;
+  hourMicros?: number;
+  maxCostMicros?: number;
 }>;

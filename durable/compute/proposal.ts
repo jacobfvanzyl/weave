@@ -5,6 +5,7 @@ import type { Operation, Resolve, Target } from "../native/types.ts";
 import type { LeasedProvider } from "./leased.ts";
 import { validate } from "./placement.ts";
 import { amount, choose, quote } from "./selection.ts";
+import { program } from "./commands.ts";
 
 export type Offer = Readonly<{
   provider: LeasedProvider;
@@ -37,7 +38,14 @@ function permitted(caller: string, { permission }: LeasedProvider) {
 }
 
 type Summary = Omit<Decision, "reference">;
-type Scope = { pool: string; caller: string; policy: Policy; maxWarmMs: number; queueMs: number };
+type Scope = {
+  pool: string;
+  caller: string;
+  policy: Policy;
+  maxWarmMs: number;
+  queueMs: number;
+  processes: boolean;
+};
 
 // Fingerprint the *original* quote and all approved inputs. Availability can
 // change while waiting. It must never cause a second selection.
@@ -63,22 +71,15 @@ function reference(
 }
 
 export function propose(
-  { pool, caller, policy, maxWarmMs, queueMs }: Scope,
+  { pool, caller, policy, maxWarmMs, queueMs, processes }: Scope,
   request: Resolve,
   offers: Iterable<Offer>,
   busy: (id: string) => boolean,
   remaining: number,
 ): Target | null {
-  const { name, args, tree, home, compute, directory = "", minimumRevision = 0 } = request;
-  if (
-    !request.key ||
-    name !== "weave_shell" ||
-    !tree ||
-    !compute ||
-    typeof args.command !== "string" ||
-    !args.command
-  )
-    return null;
+  const { tree, home, compute, directory = "", minimumRevision = 0 } = request;
+  const launch = program(request);
+  if (!request.key || !tree || !compute || !launch || (!processes && launch.mode !== "command")) return null;
   const needs = policy.resolve(request);
   if (
     !needs ||
@@ -93,10 +94,15 @@ export function propose(
   for (const offer of offers) {
     if (!permitted(caller, offer.provider)) continue;
     const i = offer.provider.inventory();
+    if (
+      (launch.mode !== "command" && offer.provider.permission) ||
+      (launch.mode === "terminal" && !i.terminals)
+    )
+      continue;
     const availability: Availability =
       i.unavailable || !reachable(offer)
         ? "offline"
-        : i.busy || busy(i.placement.computer.id)
+        : (i.busy && !(processes && i.shareable)) || busy(i.placement.computer.id)
           ? "busy"
           : i.resident
             ? "ready"
@@ -119,7 +125,7 @@ export function propose(
       directory,
       revision,
       key: request.key,
-      program: { mode: "command", command: args.command },
+      program: launch,
     },
     installation,
   );
@@ -133,7 +139,29 @@ export function propose(
     revision,
     placement,
   };
-  const summary = { availability, override: needs.override !== undefined, costMicros, warmMs, queueMs };
+  const inventory = offer.provider.inventory();
+  const managed = installation.computer.lifetime === "managed";
+  const hour = 3_600_000;
+  const { hourMicros } = offer.price;
+  const summary = {
+    availability,
+    override: needs.override !== undefined,
+    costMicros,
+    warmMs,
+    queueMs,
+    ...(processes && inventory.sharing ? { shared: true } : {}),
+    ...(processes && managed
+      ? {
+          limitMs: Math.min(hour, inventory.runtime || hour),
+          maxCostMicros: needs.maxCostMicros ?? 0,
+          ...(hourMicros !== undefined &&
+          amount(hourMicros) &&
+          (!inventory.runtime || inventory.runtime > hour)
+            ? { hourMicros }
+            : {}),
+        }
+      : {}),
+  };
   return {
     ...target,
     decision: { ...summary, reference: reference(pool, caller, offer, target, request, summary) },
@@ -146,7 +174,7 @@ export function approved({ pool, caller, policy, maxWarmMs, queueMs }: Scope, of
     if (
       !decision ||
       op.service !== "compute" ||
-      op.name !== "weave_shell" ||
+      !program(op) ||
       quote(offer.price, decision.warmMs) !== decision.costMicros ||
       decision.warmMs > maxWarmMs ||
       decision.queueMs > queueMs
@@ -187,10 +215,11 @@ export function describe(offer: Offer, op: Operation) {
       : warmMs
         ? "Keep warm for " + duration(warmMs)
         : "Release when idle";
-  const digits = String(costMicros).padStart(7, "0");
-  const cost = costMicros
-    ? "Maximum " + digits.slice(0, -6) + "." + digits.slice(-6) + " in account currency"
-    : "No charge";
+  const price = (amount: number) => {
+    const digits = String(amount).padStart(7, "0");
+    return digits.slice(0, -6) + "." + digits.slice(-6);
+  };
+  const cost = costMicros ? "Maximum " + price(costMicros) + " in account currency" : "No charge";
   return [
     "Computer " + computer.id + (override ? " (explicit selection)" : ""),
     reasons[availability],
@@ -202,7 +231,22 @@ export function describe(offer: Offer, op: Operation) {
     "Queue up to " + duration(queueMs),
     idle,
     cost,
-    JSON.stringify(op.args.command),
+    decision!.shared ? "Shared working directory" : undefined,
+    decision!.limitMs
+      ? "Stops after " +
+        duration(decision!.limitMs) +
+        (decision!.hourMicros == null ? "" : " unless extended")
+      : undefined,
+    decision!.hourMicros != null
+      ? "Additional hours " +
+        price(decision!.hourMicros) +
+        " each · Total limit " +
+        price(decision!.maxCostMicros ?? 0) +
+        " in account currency"
+      : undefined,
+    op.name === "weave_terminal"
+      ? "Persistent interactive Terminal · " + (op.args.shell ?? "bash")
+      : (op.args.background ? "Background · " : "") + JSON.stringify(op.args.command),
   ]
     .filter(Boolean)
     .join(" · ");

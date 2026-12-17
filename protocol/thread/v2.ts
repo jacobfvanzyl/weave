@@ -40,7 +40,7 @@ export type Item =
       summary: string;
       approvalId?: string | null;
     }
-  | { kind: "toolStarted"; turnId: string; callId: string }
+  | { kind: "toolStarted"; turnId: string; callId: string; processId?: string | null }
   | { kind: "toolEnded"; turnId: string; callId: string; outcome: ToolOutcome; content: Content[] }
   | { kind: "turnEnded"; turnId: string; outcome: TurnOutcome };
 /** Queueing reserves the caller's turn ID. A steer targets exactly one running turn. */
@@ -68,14 +68,93 @@ export type Change = { kind: "setHome"; sessionId: string } | { kind: "detachHom
 /** Separate authenticated directory channel. No Thread has to exist yet. */
 export type NamedThread = { threadId: string; name: string };
 export type DirectoryRequest =
+  | { kind: "process"; action: ProcessAction }
   | { kind: "create"; key: string }
   | { kind: "list" }
   | { kind: "run"; key: string }
   | { kind: "createBot"; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "process"; result: ProcessResult }
   | { kind: "bot"; key: string; bot: NamedThread }
   | { kind: "bots"; bots: NamedThread[] }
   | { kind: "created"; key: string; threadId: string }
   | { kind: "list"; threadIds: string[] }
   | { kind: "error"; message: string };
+
+/** Only the authenticated directory accepts person actions. References convey no authority. */
+export type ProcessAction =
+  | { kind: "list"; before?: number | null }
+  | {
+      kind: "plan";
+      key: string;
+      command?: string | null;
+      background?: boolean | null;
+      shell?: string | null;
+      name?: string | null;
+      tree?: string | null;
+    }
+  | { kind: "start"; id: string; approval: string }
+  | { kind: "inspect"; id: string }
+  | { kind: "logs"; id: string; cursor?: number | null; screen?: boolean | null }
+  | { kind: "input"; id: string; key: string; epoch: number; text: string }
+  | { kind: "resize"; id: string; key: string; epoch: number; columns: number; rows: number }
+  | { kind: "handoff"; id: string; key: string; epoch: number; threadId?: string | null }
+  | { kind: "stop"; id: string; key: string }
+  | { kind: "background"; id: string; key: string }
+  | { kind: "extend"; id: string; key: string; hours?: number | null; keepAlive?: boolean | null };
+export type ProcessMode = "command" | "background" | "terminal";
+export type ProcessState =
+  | "queued"
+  | "starting"
+  | "running"
+  | "stopping"
+  | "publishing"
+  | "conflict"
+  | "succeeded"
+  | "failed"
+  | "cancelled"
+  | "unknown";
+export type ProcessInfo = {
+  id: string;
+  name: string;
+  threadId: string | null;
+  mode: ProcessMode;
+  state: ProcessState;
+  computer: string;
+  tree: string;
+  directory: string;
+  environment: string;
+  revision: number;
+  published: number | null;
+  exitCode: number | null;
+  createdAt: number;
+  startedAt: number | null;
+  deadline: number | null;
+  warningAt: number | null;
+  keepAlive: boolean;
+  costMicros: number;
+  hourMicros: number | null;
+  maxCostMicros?: number | null;
+  controller: string | null;
+  epoch: number;
+  input?: boolean | null;
+  columns?: number | null;
+  rows?: number | null;
+  detail: string;
+};
+/** Stream bytes are base64. A gap requires a snapshot or an explicit warning. */
+export type ProcessChunk = { stream: ProcessStream; data: string };
+export type ProcessStream = "stdout" | "stderr" | "terminal";
+export type ProcessResult =
+  | { kind: "plan"; id: string; approval: string; summary: string }
+  | { kind: "list"; processes: ProcessInfo[]; before: number | null }
+  | { kind: "status"; process: ProcessInfo }
+  | {
+      kind: "logs";
+      process: ProcessInfo;
+      output: ProcessChunk[];
+      next: number;
+      gap: boolean;
+      screen: string | null;
+    };

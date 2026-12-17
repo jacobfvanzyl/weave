@@ -3,6 +3,9 @@
 mod git;
 mod process;
 
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
@@ -51,7 +54,7 @@ struct Size {
     rows: u16,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Root {
     device: String,
     inode: String,
@@ -59,6 +62,10 @@ struct Root {
 
 #[derive(Deserialize, Serialize)]
 struct Start {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shared: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    deadline: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     git: Option<git::Binding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,6 +85,7 @@ enum Action {
         create: bool,
         script: String,
         grant: Option<String>,
+        shared: Option<String>,
     },
     GitClient {
         push: bool,
@@ -99,6 +107,9 @@ enum Action {
         size: Size,
     },
     Screen,
+    Extend {
+        deadline: u64,
+    },
     Cancel,
     Finish,
 }
@@ -120,30 +131,49 @@ struct Frame {
 
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
-    frames: Vec<Frame>,
+    frames: VecDeque<Frame>,
+    #[serde(default)]
+    rolling: bool,
+    #[serde(default)]
+    first: usize,
     gap: bool,
     exit: Option<Value>,
 }
 
 impl Record {
     fn push(&mut self, stream: &str, bytes: &[u8]) {
-        let offset = self.frames.last().map_or(0, |f| f.end);
-        let n = bytes.len().min(LIMIT - offset);
+        let offset = self.frames.back().map_or(self.first, |f| f.end);
+        let n = if self.rolling {
+            bytes.len()
+        } else {
+            bytes.len().min(LIMIT - offset)
+        };
         self.gap |= n < bytes.len();
         if n > 0 {
-            self.frames.push(Frame {
+            let end = offset + n;
+            while end - self.first > LIMIT {
+                let Some(old) = self.frames.pop_front() else {
+                    self.first = end - LIMIT;
+                    break;
+                };
+                self.first = old.end;
+            }
+            self.frames.push_back(Frame {
                 stream: stream.into(),
-                data: STANDARD.encode(&bytes[..n]),
-                end: offset + n,
+                data: STANDARD.encode(&bytes[n.saturating_sub(LIMIT)..n]),
+                end,
             });
         }
     }
 
     fn read(&self, cursor: usize) -> Result<Value> {
         let index = self.frames.partition_point(|f| f.end <= cursor);
-        let start = self.frames[..index].last().map_or(0, |f| f.end);
-        ensure!(start == cursor, "invalid cursor");
-        Ok(json!({"output":self.frames[index..],"gap":self.gap,"exit":self.exit}))
+        let start = index
+            .checked_sub(1)
+            .map_or(self.first, |i| self.frames[i].end);
+        ensure!(start == cursor.max(self.first), "invalid cursor");
+        let output = self.frames.range(index..).collect::<Vec<_>>();
+        Ok(json!({"output":output,"start":start,"gap":self.gap,"exit":self.exit}))
     }
 }
 
@@ -178,8 +208,19 @@ struct Service {
     state: PathBuf,
     root: PathBuf,
     verified: Option<Installation>,
-    live: Option<Running>,
-    controller: Option<u64>,
+    live: BTreeMap<String, Running>,
+    controllers: BTreeMap<String, u64>,
+}
+
+// A persisted member with no matching live task blocks new launches until
+// its exit is proven and its edits published. Losing the supervisor is
+// never proof that a writer stopped.
+#[derive(Deserialize, Serialize)]
+struct Writers {
+    shared: Option<String>,
+    environment: String,
+    root: Option<Root>,
+    ids: BTreeSet<String>,
 }
 
 fn directory(root: &Path, relative: &str) -> Result<PathBuf> {
@@ -198,19 +239,38 @@ fn directory(root: &Path, relative: &str) -> Result<PathBuf> {
 }
 
 impl Service {
-    fn claim(&mut self, client: u64) -> Result<()> {
+    fn claim(&mut self, id: &str, client: u64) -> Result<()> {
         ensure!(
-            *self.controller.get_or_insert(client) == client,
+            *self.controllers.entry(id.to_owned()).or_insert(client) == client,
             "another controller owns input"
         );
         Ok(())
+    }
+
+    fn writers(&self) -> Result<Option<Writers>> {
+        let path = self.state.join("writer");
+        if !path.try_exists()? {
+            return Ok(None);
+        }
+        Ok(Some(serde_json::from_slice(&std::fs::read(path)?)?))
+    }
+
+    fn compatible(&self, writers: &Writers, shared: &Option<String>, environment: &str) -> bool {
+        shared.as_ref().is_some_and(|s| !s.is_empty())
+            && *shared == writers.shared
+            && writers.environment == environment
+            && writers.ids.iter().all(|id| {
+                self.live
+                    .get(id)
+                    .is_some_and(|run| !run.task.is_finished() && !*run.cancel.borrow())
+            })
     }
 
     async fn request(&mut self, client: u64, request: Request) -> Result<Value> {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
-                json!({"version":1,"writerFence":1,"environment":1,"git":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
+                json!({"version":1,"writerFence":1,"environment":1,"git":1,"processes":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
             );
         }
         if let Action::Bootstrap {
@@ -218,10 +278,16 @@ impl Service {
             create,
             script,
             grant,
+            shared,
         } = action
         {
             self.verified = None;
-            ensure!(!self.state.join("writer").exists(), "busy");
+            if let Some(writers) = self.writers()? {
+                ensure!(
+                    !create && grant.is_none() && self.compatible(&writers, &shared, &directory),
+                    "busy"
+                );
+            }
             let name = directory.strip_prefix("weave-env-").context("bad prefix")?;
             ensure!(
                 name.len() == 36 && name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
@@ -279,7 +345,7 @@ impl Service {
                 if !actual.is_dir()
                     || actual.dev().to_string() != expected.device
                     || actual.ino().to_string() != expected.inode
-                    || matches!(start.program, Program::Terminal { .. })
+                    || (matches!(start.program, Program::Terminal { .. }) && start.shared.is_none())
                 {
                     return Ok(json!({"refused":true}));
                 }
@@ -296,9 +362,26 @@ impl Service {
             {
                 return Ok(json!({"refused":true}));
             }
-            if writer.exists() {
+            if (start.git.is_some() && start.shared.is_some())
+                || start.deadline.is_some_and(|d| !process::valid_deadline(d))
+            {
                 return Ok(json!({"refused":true}));
             }
+            let mut writers = match self.writers()? {
+                Some(writers)
+                    if self.compatible(&writers, &start.shared, &start.environment)
+                        && writers.root == start.root =>
+                {
+                    writers
+                }
+                Some(_) => return Ok(json!({"refused":true})),
+                None => Writers {
+                    shared: start.shared.clone(),
+                    environment: start.environment.clone(),
+                    root: start.root.clone(),
+                    ids: BTreeSet::new(),
+                },
+            };
             // A new service or connection must repeat the read-only checks.
             // Never silently fall back to the machine's default environment.
             let Some(installation) = self.verified.take() else {
@@ -315,13 +398,14 @@ impl Service {
             let mut file = private_file(&intent, true)?;
             file.write_all(hash.as_bytes())?;
             file.sync_all()?;
-            write_private(&writer, &id)?;
+            writers.ids.insert(id.clone());
+            write_private(&writer, &writers)?;
             File::open(&self.state)?.sync_all()?;
-            self.live = Some(process::start(&self.state, cwd, id, start, result).await?);
-            self.controller = None;
+            let run = process::start(&self.state, cwd, id.clone(), start, result).await?;
+            self.live.insert(id, run);
             return Ok(Value::Null);
         }
-        let live = self.live.as_ref().filter(|p| p.id == id);
+        let live = self.live.get(&id);
         if let Action::Observe { cursor } = action {
             if result.is_file() {
                 let record: Record = serde_json::from_slice(&std::fs::read(result)?)?;
@@ -336,11 +420,17 @@ impl Service {
         }
         if matches!(action, Action::Finish) {
             ensure!(result.is_file(), "no exit proof");
-            if writer.exists() && serde_json::from_slice::<String>(&std::fs::read(&writer)?)? == id
+            if let Some(mut writers) = self.writers()?
+                && writers.ids.remove(&id)
             {
-                std::fs::remove_file(writer)?;
-                self.live = None;
-                self.controller = None;
+                if writers.ids.is_empty() {
+                    std::fs::remove_file(writer)?;
+                } else {
+                    write_private(&writer, &writers)?;
+                }
+                File::open(&self.state)?.sync_all()?;
+                self.live.remove(&id);
+                self.controllers.remove(&id);
             }
             return Ok(Value::Null);
         }
@@ -352,7 +442,7 @@ impl Service {
         match action {
             Action::Write { data } => {
                 let input = run.input.clone();
-                self.claim(client)?;
+                self.claim(&id, client)?;
                 let bytes = STANDARD.decode(data)?;
                 if let Some(term) = terminal {
                     term.input(bytes).await?;
@@ -361,22 +451,23 @@ impl Service {
                 }
             }
             Action::Resize { size } => {
-                self.claim(client)?;
+                self.claim(&id, client)?;
                 terminal
                     .context("not a terminal")?
                     .call("resize", json!({"cols":size.columns,"rows":size.rows}))
                     .await?;
             }
             Action::Screen => {
-                let reply = terminal
+                let (reply, cursor) = terminal
                     .context("not a terminal")?
-                    .call("format", json!({"format":"vt"}))
+                    .call_at("format", json!({"format":"vt"}))
                     .await?;
-                return Ok(reply["content"].clone());
+                return Ok(json!({"content":reply["content"],"cursor":cursor}));
             }
             Action::Cancel => {
                 run.cancel.send_replace(true);
             }
+            Action::Extend { deadline } => run.extend(deadline)?,
             _ => unreachable!(),
         }
         Ok(Value::Null)
@@ -412,10 +503,8 @@ async fn serve_client(service: &Shared, client: u64, socket: UnixStream) -> Resu
             let service = service.lock().await;
             let run = service
                 .live
-                .as_ref()
-                .filter(|run| {
-                    run.id == request.id && !run.task.is_finished() && !*run.cancel.borrow()
-                })
+                .get(&request.id)
+                .filter(|run| !run.task.is_finished() && !*run.cancel.borrow())
                 .context("no live command")?;
             let relay = run.git.as_ref().context("Git unavailable")?;
             if let Action::GitClient { push } = request.action {
@@ -480,8 +569,8 @@ pub async fn serve(state: &Path, root: &Path) -> Result<()> {
         state,
         root,
         verified: None,
-        live: None,
-        controller: None,
+        live: BTreeMap::new(),
+        controllers: BTreeMap::new(),
     }));
     for client in 1.. {
         let (socket, _) = listener.accept().await?;
@@ -489,9 +578,7 @@ pub async fn serve(state: &Path, root: &Path) -> Result<()> {
         tokio::spawn(async move {
             let _ = serve_client(&shared, client, socket).await;
             let mut service = shared.lock().await;
-            if service.controller == Some(client) {
-                service.controller = None;
-            }
+            service.controllers.retain(|_, owner| *owner != client);
         });
     }
     Ok(())

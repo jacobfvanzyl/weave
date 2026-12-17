@@ -2,22 +2,28 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
-import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
+import { commands, HostProvider, nativeFiles, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
+import { processTools } from "../durable/native/processes.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 import { ComputerPool } from "../durable/compute/pool.ts";
+import { Processes } from "../durable/processes/index.ts";
+import { start, info, logs } from "../durable/test/process-fixture.ts";
 import type { Operation } from "../durable/native/types.ts";
 
 import { assertNotStored } from "./catalog-fixture.ts";
@@ -30,6 +36,7 @@ async function fixture(
   lifetime: "permanent" | "disposable" = "permanent",
   wrongRoot = false,
   serviceGit?: ReturnType<typeof remote>,
+  live = false,
 ) {
   const dir = realpathSync(mkdtempSync("/tmp/wve322-"));
   const repository = dir + "/repo",
@@ -88,7 +95,15 @@ async function fixture(
   assert.ok(!existsSync(machine) && !existsSync(work));
 
   const config = () =>
-    ({ mode, tree, repository, state, binary: resolve("target/debug/weave-replica"), lifetime }) as const;
+    ({
+      mode,
+      tree,
+      repository,
+      state,
+      binary: resolve("target/debug/weave-replica"),
+      lifetime,
+      ...(live ? { live: true as const } : {}),
+    }) as const;
   const attached = await PandoReplica.attach(config());
   const service = spawn(host, ["serve", machine, wrongRoot ? dir + "/seed" : work], { stdio: "inherit" });
   children.push(service);
@@ -105,6 +120,7 @@ async function fixture(
   provider = open();
   return {
     attached,
+    placement,
     get provider() {
       return provider!;
     },
@@ -153,6 +169,216 @@ async function fixture(
     },
   };
 }
+
+test("live verification catches up to the exact scoped edit but never a superseding revision", async (t) => {
+  const f = await fixture(t, "permanent", false, undefined, true);
+  const proof = await f.attached.reserve(f.edit, true);
+  const newer = await f.tree.edit(f.edit, "source", Buffer.from("received"), "other");
+  await assert.rejects(f.attached.verify(proof, f.edit), PublicationConflict);
+  await f.attached.verify(proof, newer);
+  assert.equal(readFileSync(f.work + "/source", "utf8"), "received");
+  assert.equal(await f.attached.checkpointWriter(proof, true, () => {}), newer);
+  assert.equal(f.status().live, undefined);
+});
+
+test("live exit receipt recovery still releases the writer when the last sibling has gone", async (t) => {
+  const f = await fixture(t, "permanent", false, undefined, true);
+  const proof = await f.attached.reserve(f.edit, true);
+  writeFileSync(f.work + "/output", "once");
+  await assert.rejects(
+    f.attached.checkpointWriter(
+      proof,
+      true,
+      () => {
+        throw Error("lost after capture");
+      },
+      false,
+    ),
+    /lost after capture/,
+  );
+  assert.ok(proof.pending);
+  const recovered = structuredClone(proof);
+  const saved = await f.attached.checkpointWriter(recovered, true, () => {});
+  assert.ok(recovered.stopped);
+  assert.equal(f.status().live, undefined);
+  assert.equal((await f.tree.read(saved, "output")).toString(), "once");
+  const latest = await f.tree.edit(saved, "source", Buffer.from("later"), "advanced");
+  assert.equal(await f.attached.checkpointWriter(structuredClone(recovered), true, () => {}), saved);
+  assert.equal(await f.tree.head(), latest);
+});
+
+test("live displaced writes block another launch and final disposal without losing either version", async (t) => {
+  const f = await fixture(t, "permanent", false, undefined, true);
+  const proof = await f.attached.reserve(f.edit, true);
+  const fd = openSync(f.work + "/source", "r+");
+  const fresh = await f.tree.edit(f.edit, "source", Buffer.from("remote"), "remote");
+  try {
+    await f.attached.verify(proof, fresh);
+    writeSync(fd, "local late save");
+  } finally {
+    closeSync(fd);
+  }
+  await assert.rejects(f.attached.verify(proof, fresh), PublicationConflict);
+  await assert.rejects(
+    f.attached.checkpointWriter(proof, true, () => {}),
+    PublicationConflict,
+  );
+  assert.equal((await f.tree.read(fresh, "source")).toString(), "remote");
+  assert.ok(existsSync(f.work));
+  assert.deepEqual(f.status().live.writer, proof.writer);
+});
+
+test("live Pi approval stays bound across a home move, direct edits and a second shell", async (t) => {
+  const f = await fixture(t, "permanent", false, undefined, true);
+  const { open }: typeof import("../durable/test/native-client.ts") = await import(
+    new URL("../../durable/test/native-client.ts", import.meta.url).href
+  );
+  const { tree, environment, profile } = f.placement;
+  const db = new DatabaseSync(resolve(f.dir, "processes.db"));
+  const pool = new ComputerPool({
+    db,
+    computers: [{ provider: f.provider, online: () => true, price: { runMicros: 0, warmMinuteMicros: 0 } }],
+  });
+  const sessions: (string | null)[] = [];
+  let revision = f.edit;
+  const service = new Processes({
+    pool,
+    pollMs: 75,
+    select: async (_, request) => {
+      sessions.push(request.home);
+      revision = await f.tree.head();
+      return { tree, compute: "shared" };
+    },
+    policy: () => ({
+      resolve: () => ({ tree, environment, profile, grant: "project", revision }),
+      current: () => true,
+    }),
+  });
+  t.after(async () => {
+    await service.close();
+    await pool.close();
+    db.close();
+  });
+  const c = await open(t, (_, __, id) => ({
+    files: nativeFiles((requested) =>
+      requested === tree ? { id: "scope", files: f.tree, writable: true } : undefined,
+    ),
+    session: (home) => (home === "project" ? { tree, compute: "shared" } : null),
+    processes: processTools(service, id),
+  }));
+  const approve = async (turn: string, index: number) => {
+    const request = await c.wait("toolProposed", index);
+    assert.ok(request.approvalId);
+    await c.command("approval-" + turn, turn, {
+      kind: "answer",
+      requestId: request.approvalId,
+      answer: { kind: "decision", allow: true },
+    });
+    await c.wait("turnEnded", index);
+    return (await c.wait("toolStarted", index)).processId;
+  };
+  await c.thread.setHome("project");
+  await c.submit("tty", "terminal sh");
+  const proposed = await c.wait("toolProposed");
+  assert.match(proposed.summary, /Persistent interactive Terminal/);
+  await c.thread.setHome(null);
+  await c.restart();
+  const id = await approve("tty", 1);
+  assert.ok(id);
+  assert.deepEqual(sessions, ["project"]);
+  assert.equal((await info(service, id)).state, "running");
+  await c.thread.grantTree(tree);
+  await c.submit("edit", "edit from-pi");
+  await approve("edit", 2);
+  await c.submit("read", "run cat notes; printf 'from-shell' > saved");
+  const sibling = await approve("read", 3);
+  assert.ok(sibling && sibling !== id);
+  assert.equal((await info(service, sibling)).state, "succeeded");
+  assert.equal((await logs(service, sibling)).text, "from-pi");
+  assert.deepEqual(sessions, ["project", null]);
+  await c.submit("observe", "read saved");
+  await c.wait("turnEnded", 4);
+  assert.match((await c.wait("assistant", 4)).text, /from-shell/);
+  await c.thread.closeThread();
+  assert.equal((await info(service, id)).state, "running");
+  await service.person({ kind: "stop", id, key: "done" });
+  await until(async () => (await info(service, id)).state === "cancelled");
+  assert.equal(f.status().live, undefined);
+});
+
+test("shared live Terminal, scoped edits and exit 7 keep the same cwd through supervisor recovery", async (t) => {
+  const f = await fixture(t, "permanent", false, undefined, true);
+  const { tree, environment, profile } = f.placement;
+  const db = new DatabaseSync(resolve(f.dir, "processes.db"));
+  let revision = f.edit;
+  function open() {
+    const pool = new ComputerPool({
+      db,
+      computers: [{ provider: f.provider, online: () => true, price: { runMicros: 0, warmMinuteMicros: 0 } }],
+    });
+    const service = new Processes({
+      pool,
+      pollMs: 70,
+      select: async () => {
+        revision = await f.tree.head();
+        return { tree, compute: "shared" };
+      },
+      policy: () => ({
+        resolve: () => ({ tree, environment, profile, grant: "local", revision }),
+        current: () => true,
+      }),
+    });
+    return {
+      service,
+      async close() {
+        await service.close();
+        await pool.close();
+      },
+    };
+  }
+  let supervisor = open();
+  t.after(async () => {
+    await supervisor.close();
+    db.close();
+  });
+  const id = await start(supervisor.service, { key: "term", shell: "sh" });
+  await until(async () => (await info(supervisor.service, id)).state === "running");
+  const original = f.status().live.writer;
+  const inode = statSync(f.work).ino;
+  const type = async (key: string, text: string) =>
+    supervisor.service.person({ kind: "input", key, id, epoch: 0, text: text + "\n" });
+  await type("initial", "printf local-only > .env; printf once >> receipt");
+  await until(async () => (await f.tree.head()) > 2);
+  const saved = await f.tree.head();
+  assert.equal((await f.tree.read(saved, "receipt")).toString(), "once");
+  await assert.rejects(f.tree.read(saved, ".env"));
+  const remote = await f.tree.edit(saved, "source", Buffer.from("incoming"), "from-pi");
+  await until(async () => readFileSync(f.work + "/source", "utf8") === "incoming");
+  assert.equal(statSync(f.work).ino, inode);
+  await type("verify", "printf 'live-%s' \"$(cat source)\"");
+  await until(async () => (await logs(supervisor.service, id)).text.includes("live-incoming"));
+  await supervisor.close();
+  await f.restart();
+  supervisor = open();
+  const second = await start(supervisor.service, {
+    key: "sibling",
+    command: "cat source; printf seven > final; exit 7",
+  });
+  await until(async () => (await info(supervisor.service, second)).state === "failed");
+  const result = await info(supervisor.service, second);
+  assert.equal(result.exitCode, 7);
+  assert.ok(result.published && result.published > remote);
+  assert.equal((await logs(supervisor.service, second)).text, "incoming");
+  assert.equal((await f.tree.read(result.published, "final")).toString(), "seven");
+  assert.deepEqual(f.status().live.writer, original);
+  assert.equal((await info(supervisor.service, id)).state, "running");
+  await type("exit", "printf done > stopped; exit 0");
+  await until(async () => (await info(supervisor.service, id)).state === "succeeded");
+  assert.equal(f.status().live, undefined);
+  assert.equal(readFileSync(f.work + "/.env", "utf8"), "local-only");
+  assert.equal((await f.tree.read(await f.tree.head(), "stopped")).toString(), "done");
+  assert.equal(readFileSync(f.work + "/receipt", "utf8"), "once");
+});
 
 test("brokered Git publishes source through the writer but preserves private Git state across restart", async (t) => {
   const server = remote(t);

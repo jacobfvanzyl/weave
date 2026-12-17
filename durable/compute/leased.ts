@@ -12,13 +12,20 @@ import { bootstrap, type Bootstrap } from "./bootstrap.ts";
 // Native attachments require a machine that can verify the reserved
 // directory and wait for writers to stop. Other providers use fixtures.
 export interface WriterReplica {
+  readonly live?: true;
   binding: string;
   revision(tree: string): Promise<number>;
   ready(approved: number): Promise<void>;
-  reserve(approved: number): Promise<ReservationProof>;
+  reserve(approved: number, shared?: boolean): Promise<ReservationProof>;
+  verify?(proof: ReservationProof, approved: number): Promise<void>;
   refused(proof: ReservationProof): Promise<void>;
   published(position: number): Promise<void>;
-  checkpointWriter(proof: ReservationProof, final: boolean, save: () => void): Promise<number>;
+  checkpointWriter(
+    proof: ReservationProof,
+    final: boolean,
+    save: () => void,
+    last?: boolean,
+  ): Promise<number>;
 }
 
 export type Replica =
@@ -96,6 +103,31 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected forget(_entry: Reservation) {}
   protected abstract disconnect(): void | Promise<void>;
   protected runtime = 0;
+  #nextSync = 0;
+  protected async renew(_entry: Reservation, _until: number) {}
+
+  extend(handle: ProcessHandle, until: number) {
+    return this.serial(async () => {
+      const r = this.#lease(handle.lease);
+      const run = this.process(handle);
+      if (
+        !run.session ||
+        run.lost ||
+        run.exit ||
+        !run.startedAt ||
+        !r.request.limitMs ||
+        !Number.isSafeInteger(until) ||
+        until < run.deadline ||
+        run.deadline <= Date.now() ||
+        (this.runtime && until > run.startedAt + this.runtime)
+      )
+        throw Error("Process extension unavailable");
+      if (until === run.deadline) return;
+      await this.renew(r, until);
+      run.deadline = until;
+      this.store.save(r);
+    });
+  }
 
   // The logical placement is known before acquiring or contacting a machine.
   binding() {
@@ -110,7 +142,13 @@ export abstract class LeasedProvider implements ComputeProvider {
   inventory() {
     const permanent = this.placement.computer.lifetime === "permanent";
     const host = permanent ? this.store.host() : undefined;
+    const sharing = !this.permission && (!("reserve" in this.replica) || this.replica.live === true);
     return {
+      sharing,
+      runtime: this.runtime,
+      terminals: sharing,
+      shareable:
+        sharing && [...this.store.active.values()].every((r) => r.state === "detached" || this.#live(r)),
       placement: structuredClone(this.placement),
       source: this.store.source,
       exclusive: [...this.#exclusive],
@@ -123,7 +161,62 @@ export abstract class LeasedProvider implements ComputeProvider {
 
   reservation(key: string) {
     const entry = this.store.find("request_key", key);
-    if (entry) return { lease: { ...entry.lease }, state: entry.state, started: !!entry.run };
+    if (entry) {
+      const run = entry.run;
+      return {
+        lease: { ...entry.lease },
+        state: entry.state,
+        started: !!run,
+        confirmed: !!(run?.session && !run.unconfirmed && !run.lost && !run.exit),
+        startedAt: run?.startedAt,
+        deadline: run?.deadline,
+        handle: run && structuredClone(run.handle),
+        exit: structuredClone(run?.exit),
+        lost: run?.lost,
+      };
+    }
+  }
+
+  #live(entry: Reservation) {
+    return !!(
+      entry.request.shared &&
+      entry.run?.session &&
+      !entry.run.unconfirmed &&
+      !entry.run.lost &&
+      !entry.run.exit
+    );
+  }
+
+  #compatible(entry: Reservation, other: Reservation) {
+    return (
+      entry.request.shared &&
+      this.#live(other) &&
+      !this.permission &&
+      (!("reserve" in this.replica) || this.replica.live === true)
+    );
+  }
+
+  protected sibling(entry: Reservation) {
+    return [...this.store.active.values()].find(
+      (other) => other !== entry && other.run?.published === null && this.#compatible(entry, other),
+    )?.run?.reservation;
+  }
+
+  // One live sync loop per installation, independent of viewers. Throttle
+  // scans even when several Processes share this reservation.
+  async synchronize(key: string) {
+    const entry = this.store.find("request_key", key);
+    if (!entry?.run?.reservation?.live || !this.#live(entry) || this.#nextSync > Date.now()) return;
+    this.#nextSync = Date.now() + 1000;
+    return this.checkpoint(entry.run.handle);
+  }
+
+  // Read only committed output. Monitoring and publication are independent
+  // of clients, so even a lost machine can show its last known bytes.
+  logs(handle: ProcessHandle, cursor: number) {
+    const run = this.process(handle);
+    const page = this.store.tail(handle.id, cursor);
+    return { ...page, gap: page.gap || (!cursor && !!run.gap) };
   }
 
   async revision() {
@@ -174,6 +267,8 @@ export abstract class LeasedProvider implements ComputeProvider {
     const request = structuredClone(execution);
     return this.serial(async () => {
       validate(request, this.placement);
+      if (this.runtime && (request.limitMs ?? 0) > this.runtime)
+        throw new SpawnRefused("Provider runtime exceeded");
       this.authorize();
       const prior = this.store.find("request_key", request.key);
       if (prior) {
@@ -221,9 +316,17 @@ export abstract class LeasedProvider implements ComputeProvider {
       this.authorize();
       await this.#check(r);
       if ("reserve" in this.replica) {
-        if ([...this.store.active.values()].some((other) => other.state === "attached"))
+        if (
+          [...this.store.active.values()].some(
+            (other) => other.state === "attached" && !this.#compatible(r, other),
+          )
+        )
           throw new SpawnRefused("Replica busy");
-        await this.replica.ready(r.request.revision);
+        const sibling = this.sibling(r);
+        if (sibling) {
+          if (!this.replica.verify) throw new SpawnRefused("Live verification unavailable");
+          await this.replica.verify(sibling, r.request.revision);
+        } else await this.replica.ready(r.request.revision);
       }
       r.state = "attached";
       this.store.save(r);
@@ -238,7 +341,11 @@ export abstract class LeasedProvider implements ComputeProvider {
         if (!r.run.session || r.run.lost) throw Error("Unconfirmed process");
         return structuredClone(r.run.handle);
       }
-      if ([...this.store.active.values()].some((other) => other.run?.published === null))
+      if (
+        [...this.store.active.values()].some(
+          (other) => other.run?.published === null && !this.#compatible(r, other),
+        )
+      )
         throw new SpawnRefused("Replica busy");
       this.authorize(current);
       try {
@@ -253,12 +360,14 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (this.closed) throw new SpawnRefused("Provider closed");
       this.authorize(current);
       const handle = { id: crypto.randomUUID(), lease: r.lease };
+      const startedAt = Date.now();
       r.run = {
         handle,
         exit: null,
         published: null,
         base: r.request.revision,
-        deadline: Date.now() + this.runtime,
+        startedAt,
+        deadline: startedAt + (r.request.limitMs ?? this.runtime),
       };
       // Write intent before sending argv. With no session ID after a crash,
       // there is no safe recovery path that involves sending argv again.
@@ -310,7 +419,15 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (!run.session || run.lost) throw Error("Process unavailable");
       if ("checkpointWriter" in this.replica) {
         if (!run.reservation) throw Error("Missing reservation");
-        run.base = await this.replica.checkpointWriter(run.reservation, !!run.exit, () => this.store.save(r));
+        const last =
+          !!run.exit &&
+          ![...this.store.active.values()].some((other) => other !== r && other.run?.published === null);
+        run.base = await this.replica.checkpointWriter(
+          run.reservation,
+          !!run.exit,
+          () => this.store.save(r),
+          last,
+        );
       } else {
         run.base = this.replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
       }

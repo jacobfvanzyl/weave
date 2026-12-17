@@ -1,5 +1,330 @@
 [
   {
+    "name": "process.list",
+    "description": "List accessible Processes, newest first. Use before for the next page.",
+    "access": "read",
+    "output": "processes",
+    "input": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.plan",
+    "description": "Review an exact launch. Omit command for a persistent Terminal.",
+    "access": "owner",
+    "output": "plan",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "background": {
+          "type": "boolean"
+        },
+        "shell": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tree": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.start",
+    "description": "Accept one unchanged launch plan by ID and approval reference.",
+    "access": "owner",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "approval"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.inspect",
+    "description": "Inspect placement, input control, spending, deadline, exit and publication.",
+    "access": "read",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.logs",
+    "description": "Attach at a byte cursor. Read bounded base64 output or a VT snapshot.",
+    "access": "read",
+    "output": "logs",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "screen": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.input",
+    "description": "Send text once at the observed control epoch. Person input takes control.",
+    "access": "command",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "epoch",
+        "text"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.resize",
+    "description": "Resize a Terminal you control.",
+    "access": "command",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "epoch",
+        "columns",
+        "rows"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.handoff",
+    "description": "Give control to one Thread. Omit threadId to reclaim it.",
+    "access": "owner",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        }
+      },
+      "required": [
+        "id",
+        "key",
+        "epoch"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.stop",
+    "description": "Stop the Process and publish its edits.",
+    "access": "command",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        }
+      },
+      "required": [
+        "id",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.background",
+    "description": "Let a fresh command outlive its originating turn.",
+    "access": "command",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        }
+      },
+      "required": [
+        "id",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.extend",
+    "description": "Add whole hours or enable budgeted automatic renewal.",
+    "access": "command",
+    "output": "process",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "hours": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "keepAlive": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "thread.run",
     "description": "Run one prompt, creating a Thread if omitted. Return the receipt and the selected turn's result.",
     "access": "command",

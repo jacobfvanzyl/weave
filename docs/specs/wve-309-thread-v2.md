@@ -84,3 +84,19 @@ The relationship is checked independently of any home or compute assignment.
 
 Host v3 and [native v1](wve-308-native-threads.md) keep their own formats.
 Never reinterpret a v1 sequence number as a v2 entry ID.
+
+## Processes (WVE-325)
+
+An optional `processId` on `toolStarted` links to a shared Process.
+The event grants no access. A paired client uses the authenticated
+directory's `process` request to inspect it and resume output. Its
+byte cursor is independent of Thread replay. Replaying the event
+never launches work or sends input.
+
+A fresh Pi command follows the active turn until moved to the background.
+Background Processes and persistent Terminals can outlive their Thread,
+Session and every viewer. Opening a view is passive. The person's first
+input takes control. Handing input to Pi is an explicit owner action.
+See the [public operations](../../protocol/api/README.md#processes) and
+[controller contract](../../durable/processes/README.md) for approval,
+input epochs, time limits and publication.

@@ -12,6 +12,8 @@ import { exercise, plain, until } from "./machine.ts";
 import { controller, operation as placed, selection } from "./pool.ts";
 import { example, exerciseEnvironment, operation, replica } from "./environment-machine.ts";
 import { exerciseGit } from "./git-machine.ts";
+import { Processes } from "../processes/index.ts";
+import { info, logs, start } from "./process-fixture.ts";
 
 const context = process.env.WEAVE_TEST_DOCKER_CONTEXT;
 const image = process.env.WEAVE_TEST_DOCKER_IMAGE;
@@ -39,6 +41,73 @@ function find(db: DatabaseSync) {
 function absent(id: string) {
   assert.equal(docker("ps", "-aq", "--filter", "id=" + id), "");
 }
+
+test(
+  "Docker shares one managed Computer until the last explicit Process stop",
+  {
+    skip: !context || !image,
+    timeout: 60000,
+  },
+  async (t) => {
+    const db = new DatabaseSync(":memory:");
+    const provider = new DockerProvider({
+      db,
+      placement,
+      plan: plain,
+      replica,
+      context: context!,
+      image: image!,
+    });
+    const { pool } = controller(
+      t,
+      [{ provider, online: () => true, price: { runMicros: 1, hourMicros: 2, warmMinuteMicros: 0 } }],
+      4,
+    );
+    const { tree, environment, profile } = placement;
+    const service = new Processes({
+      pool,
+      pollMs: 60,
+      select: () => ({ tree, compute: "default" }),
+      policy: () => ({
+        resolve: () => ({ tree, environment, profile, grant: "grant", revision: 1, maxCostMicros: 4 }),
+        current: () => true,
+      }),
+    });
+    try {
+      const id = await start(service, { key: "tty", shell: "sh" });
+      await until(async () => (await info(service, id)).state === "running");
+      const container = find(db)!;
+      assert.ok(container);
+      const before = (await info(service, id)).deadline!;
+      await service.person({ kind: "extend", id, key: "hour", hours: 1 });
+      await until(async () => (await info(service, id)).deadline === before + 3600000);
+      await service.person({
+        kind: "input",
+        id,
+        key: "line",
+        text: "printf token > flag; printf 'done-%s\\n' ok\n",
+        epoch: 0,
+      });
+      await until(async () => !!(await logs(service, id, 0, true)).screen?.includes("done-ok"));
+      const cmd = await start(service, { key: "read", command: "cat flag; exit 7" });
+      await until(async () => (await info(service, cmd)).state === "failed");
+      assert.equal((await logs(service, cmd)).text, "token");
+      assert.equal((await info(service, cmd)).published, 1);
+      assert.equal(find(db), container);
+      assert.equal(pool.spentMicros, 4);
+      await service.person({ kind: "stop", id, key: "stop" });
+      await until(async () => (await info(service, id)).state === "cancelled");
+      assert.equal((await info(service, id)).published, 1);
+      absent(container);
+    } finally {
+      await service.close();
+      await provider.close();
+      const id = find(db);
+      if (id && docker("ps", "-aq", "--filter", "id=" + id)) docker("rm", "-fv", id);
+      db.close();
+    }
+  },
+);
 
 test(
   "a second Thread reuses the warm container before explicit idle release",

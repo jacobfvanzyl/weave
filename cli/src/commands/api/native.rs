@@ -405,6 +405,11 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 key,
             },
         ),
+        other => {
+            let action = other.process().context("unimplemented operation")?;
+            println!("{}", serde_json::to_string(&super::process(action).await?)?);
+            return Ok(ExitCode::SUCCESS);
+        }
     };
     let mut view = timeout(WAIT, View::open(id)).await??;
     let after = match &op {

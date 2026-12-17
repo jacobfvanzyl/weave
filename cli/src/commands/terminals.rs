@@ -9,7 +9,7 @@
 //! here takes the size back with a fresh restore. After a Host restart it attaches again; when
 //! the terminal ends it exits, and the pane with it. Closing it leaves the terminal running.
 
-mod filter;
+pub(super) mod filter;
 
 use std::io::Write as _;
 use std::process::ExitCode;
@@ -380,7 +380,7 @@ fn window_size() -> TerminalSize {
 
 /// Reads stdin on a thread of its own: a read on tokio's blocking pool would keep the process
 /// from exiting once the terminal ends.
-fn read_stdin(typed: mpsc::UnboundedSender<Vec<u8>>) {
+pub(super) fn read_stdin(typed: mpsc::UnboundedSender<Vec<u8>>) {
     use std::io::Read as _;
     let mut stdin = std::io::stdin();
     let mut buffer = vec![0; 4096];
@@ -397,10 +397,10 @@ fn read_stdin(typed: mpsc::UnboundedSender<Vec<u8>>) {
 }
 
 /// The terminal in raw mode, as long as this lives.
-struct RawMode;
+pub(super) struct RawMode;
 
 impl RawMode {
-    fn enable() -> anyhow::Result<Self> {
+    pub(super) fn enable() -> anyhow::Result<Self> {
         crossterm::terminal::enable_raw_mode().context("putting the terminal in raw mode")?;
         Ok(Self)
     }

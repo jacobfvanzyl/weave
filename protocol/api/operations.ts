@@ -1,6 +1,6 @@
 // Public Weave operations, independent of the app, transport and Pi.
 // Each consumer supplies its own trusted caller. Arguments never select a role.
-import type { Cursor, Body, Item, NamedThread, TurnOutcome } from "../thread/v2.ts";
+import type { Cursor, Body, Item, NamedThread, TurnOutcome, ProcessResult } from "../thread/v2.ts";
 
 const string = { type: "string", minLength: 1 } as const;
 const boolean = { type: "boolean" } as const;
@@ -14,8 +14,13 @@ const after = {
   required: ["generation", "entryId"],
   additionalProperties: false,
 } as const;
-type Field = typeof string | typeof boolean | typeof after;
+const integer = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
+type Field = typeof string | typeof boolean | typeof after | typeof integer;
 type Outputs = {
+  processes: Extract<ProcessResult, { kind: "list" }>;
+  plan: Extract<ProcessResult, { kind: "plan" }>;
+  process: Extract<ProcessResult, { kind: "status" }>;
+  logs: Extract<ProcessResult, { kind: "logs" }>;
   bots: { bots: NamedThread[] };
   bot: NamedThread;
   botCreated: NamedThread & { key: string };
@@ -71,6 +76,74 @@ const wait = {
   timeout: { ...string, description: "Maximum wait after admission, e.g. 30s. Does not cancel work." },
 };
 export const operations = {
+  "process.list": operation(
+    "List accessible Processes, newest first. Use before for the next page.",
+    "read",
+    "processes",
+    { before: integer },
+    ["before"],
+  ),
+  "process.plan": operation(
+    "Review an exact launch. Omit command for a persistent Terminal.",
+    "owner",
+    "plan",
+    { key, command: string, background: boolean, shell: string, name: string, tree: string },
+    ["command", "background", "shell", "name", "tree"],
+  ),
+  "process.start": operation(
+    "Accept one unchanged launch plan by ID and approval reference.",
+    "owner",
+    "process",
+    { id: string, approval: string },
+  ),
+  "process.inspect": operation(
+    "Inspect placement, input control, spending, deadline, exit and publication.",
+    "read",
+    "process",
+    { id: string },
+  ),
+  "process.logs": operation(
+    "Attach at a byte cursor. Read bounded base64 output or a VT snapshot.",
+    "read",
+    "logs",
+    { id: string, cursor: integer, screen: boolean },
+    ["cursor", "screen"],
+  ),
+  "process.input": operation(
+    "Send text once at the observed control epoch. Person input takes control.",
+    "command",
+    "process",
+    { id: string, key, epoch: integer, text: string },
+  ),
+  "process.resize": operation("Resize a Terminal you control.", "command", "process", {
+    id: string,
+    key,
+    epoch: integer,
+    columns: integer,
+    rows: integer,
+  }),
+  "process.handoff": operation(
+    "Give control to one Thread. Omit threadId to reclaim it.",
+    "owner",
+    "process",
+    { id: string, key, epoch: integer, threadId },
+    ["threadId"],
+  ),
+  "process.stop": operation("Stop the Process and publish its edits.", "command", "process", {
+    id: string,
+    key,
+  }),
+  "process.background": operation("Let a fresh command outlive its originating turn.", "command", "process", {
+    id: string,
+    key,
+  }),
+  "process.extend": operation(
+    "Add whole hours or enable budgeted automatic renewal.",
+    "command",
+    "process",
+    { id: string, key, hours: integer, keepAlive: boolean },
+    ["hours", "keepAlive"],
+  ),
   "thread.run": operation(
     "Run one prompt, creating a Thread if omitted. Return the receipt and the selected turn's result.",
     "command",
@@ -166,7 +239,13 @@ export const operations = {
 export type Method = keyof typeof operations;
 /** A stream yields one result per event. */
 export type Output<M extends Method> = Outputs[(typeof operations)[M]["output"]];
-type ValueOf<F> = F extends typeof after ? Cursor : F extends typeof boolean ? boolean : string;
+type ValueOf<F> = F extends typeof after
+  ? Cursor
+  : F extends typeof boolean
+    ? boolean
+    : F extends typeof integer
+      ? number
+      : string;
 type Input<M extends Method> = (typeof operations)[M]["input"];
 type Fields<M extends Method> = { [K in keyof Input<M>["properties"]]: ValueOf<Input<M>["properties"][K]> };
 export type Args<M extends Method> = Partial<Fields<M>> &
@@ -186,11 +265,12 @@ type ChildMethod = (typeof childMethods)[number];
 export type ChildCall = {
   [M in ChildMethod]: { method: M; args: Required<Args<M>> };
 }[ChildMethod];
-export function catalog(caller: "person" | "agent" | "parent") {
+export function catalog(caller: "person" | "agent" | "parent", processes = false) {
   return (Object.keys(operations) as Method[])
     .filter(
       (name) =>
         caller === "person" ||
+        (processes && name.startsWith("process.") && operations[name].access !== "owner") ||
         operations[name].access === "self" ||
         (caller === "parent" && childMethods.some((m) => m === name)),
     )

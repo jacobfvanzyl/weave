@@ -1,7 +1,8 @@
 # Compute provider contract (WVE-318)
 
 [TypeScript](index.ts) defines the internal interface a Weave execution
-provider implements. The Thread wire format is unchanged. A provider owns
+provider implements. [Public Process operations](../../durable/processes/README.md)
+use the native directory and Thread v2 references. A provider owns
 the mapping to its native process IDs and transport. A caller must verify
 identity and permissions before passing a handle or request to a provider.
 Possession of a handle alone grants no access.
@@ -65,7 +66,9 @@ with a private SQLite database shared across Threads. Give each logical
 Computer a separate provider and receipt database. In the native service
 factory use `compute: pool.service(caller, policy)` with the authenticated
 Thread ID. File and MCP calls bypass the pool. The agent supplies only
-the shell command. App, CLI and deployed runtime wiring are separate work.
+the shell command. Use the opt-in [Process service](../../durable/processes/README.md)
+to expose background work, Terminals and shared observation to Pi, the
+[CLI](../api/README.md#processes) and the app.
 
 ### Before approval
 
@@ -122,8 +125,11 @@ Computer. A permanent Host keeps its directory.
 Only an approved start creates a [ticket](../../durable/compute/queue.ts).
 The pool keeps order, fingerprints, charges and lease deadlines. Pi owns
 the command and approval. The provider owns process and publication proof.
-Each Computer admits one queued writer at a time in arrival order. Pi
-revisits a ticket until the Computer is available and the exact revision is
+Each Computer admits one queued writer at a time in arrival order. A
+confirmed shared launch can admit another compatible Process on the same
+installation. Exclusive leases, brokered Git and unconfirmed writers
+prevent sharing. Pi or the Process controller revisits a ticket until
+the Computer is available and the exact revision is
 ready. The default wait is five minutes. Cancellation, expiry, revocation
 or a newer revision stops the wait. Recheck authority immediately before
 launch, including after reserving a PandoFS writer.
@@ -214,8 +220,10 @@ the protocol version, OS, architecture and saved Host identity.
 The service owns commands and background stdin. The adjacent `weave-holder`
 owns each terminal and its screen. Readers can reconnect, replay separate
 output streams from a cursor and request a terminal VT snapshot. The first
-connection to write or resize holds input until disconnect. Each process
-retains a 64 KiB output prefix and reports gaps beyond it. The private
+provider connection to write or resize holds machine input until disconnect.
+The Process controller arbitrates device and Pi input with a separate epoch.
+The Host keeps a bounded tail. The provider stores a 64 KiB prefix for
+command previews and a separate 64 KiB tail for viewers. The private
 state directory and provider database retain execution receipts after release.
 Protect both like the tree itself.
 

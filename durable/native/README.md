@@ -82,7 +82,8 @@ to the running Thread.
   or the embedded controls. Keep `grantTree(id)` private to the owner.
   Notify each attached Thread with `sessionEnded(id)`. Multiple Threads
   can use the same Session service.
-  `closeThread()` cancels work and seals admissions. Disposing a process
+  `closeThread()` cancels the active turn and seals admissions. Background
+  Processes and persistent Terminals remain accessible. Disposing a runtime
   preserves the Thread. The native client currently accepts text only.
 * Pi owns input submissions, the inbox, live generation and committed entries.
   Weave records a command digest in the same Pi commit as admission. It
@@ -105,6 +106,17 @@ through the Node service factory. Pi supplies the authenticated caller and
 operation key. A `toolStarted` event can mean the approved call is still
 queued. Cancellation withdraws that wait. A dispatched command still has
 to settle on its original Computer.
+
+To give Pi [shared Processes](../processes/README.md), supply
+`processes: processTools(port, threadId)`. Pi uses `weave_shell` for a
+fresh command, `background: true` for an independent Process and
+`weave_terminal` for a persistent shell. It discovers scoped `process.*`
+controls through `weave_api`. The Process controller resolves a launch
+before Pi asks for approval. Pi records the original ID and approval
+reference in its pending operation. A `toolStarted` entry can carry the
+public Process ID, including before a queued command starts. A move never
+changes the original approval. Only the authenticated device directory
+can transfer input to a Thread.
 
 1. Resolve the selected tree and relative directory using the Session's
    grants, or an explicitly granted tree when detached. File navigation,

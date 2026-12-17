@@ -51,6 +51,8 @@ enum Command {
     /// Work with native Threads by ID, through the Dispatcher.
     #[command(subcommand)]
     Thread(commands::api::Thread),
+    /// List and control shared Processes and persistent Terminals.
+    Process(commands::process::Args),
     /// Show your Dispatcher and authenticated device.
     Whoami,
     /// Run one prompt on a native Thread.
@@ -147,6 +149,9 @@ async fn command(
         }
         Command::Api(args) => logged("warn", commands::api::command(args)).await,
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
+        Command::Process(args) => {
+            logged(commands::process::LOG, commands::process::command(args)).await
+        }
         Command::Whoami => logged("warn", commands::api::whoami()).await,
         Command::Run(args) => logged("warn", commands::api::jobs::run(args)).await,
         Command::Edge(args) => logged("warn", commands::edge::command(args)).await,

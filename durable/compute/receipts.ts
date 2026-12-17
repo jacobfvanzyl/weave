@@ -9,6 +9,8 @@ export type Identity = { name: string; label: string; id?: string; deleting?: bo
 // Private execution evidence. Neither the writer nor machine identity is
 // exposed through ProcessHandle or the Thread journal.
 export type ReservationProof = {
+  live?: true;
+  stopped?: boolean;
   writer: { replica: string; id: string };
   root: { device: string; inode: string };
   pending?: { operation: string; root: string } | null;
@@ -17,6 +19,7 @@ export type ReservationProof = {
 };
 
 export type Run = {
+  startedAt?: number;
   reservation?: ReservationProof;
   handle: ProcessStatus["handle"];
   exit: ProcessStatus["exit"];
@@ -60,6 +63,7 @@ export class Receipts {
         END;
       CREATE TABLE IF NOT EXISTS leases (id TEXT PRIMARY KEY, request_key TEXT UNIQUE, active INTEGER, receipt TEXT);
       CREATE TABLE IF NOT EXISTS output (id TEXT, offset INTEGER, stream TEXT, bytes BLOB, PRIMARY KEY(id,offset));
+      CREATE TABLE IF NOT EXISTS scrollback (id TEXT, offset INTEGER, stream TEXT, bytes BLOB, PRIMARY KEY(id,offset));
     `);
     const binding = { placement, organization };
     db.prepare("INSERT OR IGNORE INTO computer VALUES(1,?,null)").run(JSON.stringify(binding));
@@ -120,15 +124,60 @@ export class Receipts {
     return Number(this.#db.prepare("SELECT MAX(offset) AS end FROM output WHERE id=?").get(id)?.end ?? 0);
   }
 
-  append(id: string, stream: Output["stream"], bytes: Buffer) {
+  append(id: string, stream: Output["stream"], bytes: Buffer, offset = this.offset(id)) {
     if (!bytes.length) return;
-    const offset = this.offset(id);
+    // Keep a rolling tail for attached clients and a separate bounded
+    // prefix for command results. Offsets always count unencoded bytes.
+    const end = offset + bytes.length;
+    this.#db.exec("SAVEPOINT append_frame");
+    try {
+      this.#db.prepare("INSERT INTO scrollback VALUES(?,?,?,?)").run(id, end, stream, bytes.subarray(-limit));
+      this.#db.prepare("DELETE FROM scrollback WHERE id=? AND offset<=?").run(id, end - limit);
+      this.#preview(id, stream, bytes, offset);
+      this.#db.exec("RELEASE append_frame");
+    } catch (error) {
+      this.#db.exec("ROLLBACK TO append_frame; RELEASE append_frame");
+      throw error;
+    }
+  }
+
+  tail(id: string, cursor: number) {
+    const end = this.offset(id);
+    if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > end) throw Error("Invalid cursor");
+    const output: Output[] = [];
+    let next = cursor;
+    let gap = false;
+    let room = 16384;
+    for (const row of this.#db
+      .prepare("SELECT stream,bytes,offset FROM scrollback WHERE id=? AND offset>? ORDER BY offset")
+      .iterate(id, cursor)) {
+      const data = row.bytes as Uint8Array;
+      const start = Number(row.offset) - data.length;
+      const from = Math.max(start, end - limit, next);
+      if (from > next) gap = true;
+      const bytes = data.subarray(from - start, from - start + room);
+      if (bytes.length) output.push({ stream: row.stream as Output["stream"], bytes });
+      next = from + bytes.length;
+      room -= bytes.length;
+      if (!room || output.length >= 128) break;
+    }
+    return { output, next, gap, end };
+  }
+
+  #preview(id: string, stream: Output["stream"], bytes: Buffer, offset: number) {
     // Retain a bounded prefix for shell previews. Keep counting raw output
     // bytes after overflow so a reconnect cannot replay them as new output.
-    if (offset > limit) {
+    const last = this.offset(id);
+    if (offset !== last || last > limit) {
+      if (last <= limit) {
+        this.#db
+          .prepare("INSERT INTO output VALUES(?,?,?,?)")
+          .run(id, offset + bytes.length, stream, Buffer.alloc(0));
+        return;
+      }
       this.#db
         .prepare("UPDATE output SET offset=? WHERE id=? AND offset=?")
-        .run(offset + bytes.length, id, offset);
+        .run(offset + bytes.length, id, last);
     } else {
       this.#db
         .prepare("INSERT INTO output VALUES(?,?,?,?)")
@@ -147,7 +196,10 @@ export class Receipts {
       .iterate(id, cursor)) {
       const bytes = row.bytes as Uint8Array;
       next = Math.min(limit, Number(row.offset));
-      if (output.length === 0 && cursor !== next - bytes.length) throw Error("Invalid cursor");
+      if (output.length === 0 && cursor !== next - bytes.length) {
+        if (cursor === 0 && !bytes.length) break;
+        throw Error("Invalid cursor");
+      }
       if (bytes.length) output.push({ stream: row.stream as Output["stream"], bytes });
     }
     return { output, next };

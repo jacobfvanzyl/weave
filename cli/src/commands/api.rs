@@ -16,6 +16,19 @@ use weave_remote::pairing::random_id;
 
 use crate::args::prompt_text;
 use call::Call;
+use weave_thread_protocol::v2::DirectoryReply;
+use weave_thread_protocol::v2::DirectoryRequest;
+use weave_thread_protocol::v2::ProcessAction;
+use weave_thread_protocol::v2::ProcessResult;
+
+pub(super) async fn process(action: ProcessAction) -> anyhow::Result<ProcessResult> {
+    let DirectoryReply::Process { result } =
+        native::request(DirectoryRequest::Process { action }).await?
+    else {
+        anyhow::bail!("expected a Process receipt")
+    };
+    Ok(*result)
+}
 
 #[derive(Subcommand)]
 pub enum Api {

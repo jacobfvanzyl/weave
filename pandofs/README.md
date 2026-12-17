@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 This opt-in adapter connects the [compute contract](../protocol/compute/README.md)
-to [PandoFS at `4536735`](https://github.com/jacobfvanzyl/pandofs/tree/45367351443f164b7e3e1b8fc735dfa767f69dcc). Use synthetic
+to [PandoFS at `2af9531`](https://github.com/jacobfvanzyl/pandofs/tree/2af95316191fea3a07f6231bbd7bdb2dcd8f7fc1). Use synthetic
 fixtures only. This preview requires `--unencrypted-dev`. It does not select
 a storage service for installed Weave or change Pi's
 `weave_shell` arguments.
@@ -412,7 +412,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/45367351443f164b7e3e1b8fc735dfa767f69dcc/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/2af95316191fea3a07f6231bbd7bdb2dcd8f7fc1/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -450,7 +450,7 @@ See [the fixture](test.ts) for a complete example.
    writer reservation before dispatch. The Host checks the directory's
    device and inode. Its private home and XDG cache survive between commands.
 4. Use `provider.checkpoint(handle)` for outgoing changes during a run.
-   Incoming changes wait until the process group exits, including on
+   On the default exclusive path, incoming changes wait until the process group exits, including on
    cancellation or a nonzero exit. Final publication captures edits,
    reconciles the queue and checks the publication receipt. A permanent
    attachment stays available. A disposable attachment uses the same
@@ -475,13 +475,45 @@ An expired command or disconnected viewer never proves those writers
 stopped. These reservations have no automatic expiry. An old reservation
 cannot release or publish work after another writer takes its place.
 
+## Shared live Processes
+
+For [shared Processes](../durable/processes/README.md) including Terminals,
+pass `lifetime: "permanent", live: true` to `PandoReplica.attach`. Use
+the same flags and saved attachment when reopening. Keep the local-only
+path policy, private sibling, repository credentials and control state
+under one trusted supervisor. Use the Process controller to drive the
+provider. Disposable and brokered Git jobs keep exclusive access.
+
+1. The provider acquires one live reservation and saves the writer and
+   directory identity with the first execution intent. Each compatible
+   sibling shares the writer and has a separate execution receipt.
+   Immediately before every launch, verify the exact approved revision and
+   directory identity. A later revision requires a new approval. If the
+   task requires immutable inputs, use exclusive execution.
+2. The supervisor drives live sync while the Process runs, even with no
+   viewers. Regular file saves can arrive without displacing the working
+   directory. A scoped edit receipt proves publication. Wait for the
+   application to reload separately. Readers can see intermediate changes.
+   Full scans and retained files cost time and space on large trees.
+3. Save the pending operation and root before publication. A conflict,
+   local-only collision, displaced edit or unsupported path change blocks
+   progress. Preserve the working directory, private sibling and journal.
+   Reopen the original reservation and verify its receipts before capture
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/2af95316191fea3a07f6231bbd7bdb2dcd8f7fc1/docs/storage/live.md).
+4. A non-final exit publishes a checkpoint. After every writer stops,
+   the final exit releases the live reservation, reconciles the queue and
+   checks publication. A lost reply reuses that receipt. A retained
+   attachment can serve future work. Verified detachment is required
+   before disposal. No viewer action or timeout releases a writer.
+
 ## Boundaries
 
 Both attachment lifetimes currently use a permanent Mac or Linux Host.
-Only trusted commands and background jobs that stay in their POSIX process
-group are supported. Processes can access the account's files. This is
-not isolation for untrusted code or processes that daemonize. Terminals
-are refused because the Host cannot prove all writers have stopped.
+Use trusted commands only. Processes can access the account's files.
+Jobs must stay in their POSIX process group, or in the Terminal's session
+for interactive job control. Commands must not daemonize, export writable
+handles or leave mappings with other processes. Exclusive attachments
+refuse Terminals.
 Managed Docker and Sprites need a trusted replica supervisor outside the
 workload and still use simulated attachments. The catalog is opt-in and has no
 app, CLI or Dispatcher wiring yet. Encryption remains in WVE-328.

@@ -1,6 +1,7 @@
 // Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
+use weave_thread_protocol::v2::ProcessAction;
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -10,6 +11,60 @@ use weave_thread_protocol::v2::Cursor;
     deny_unknown_fields
 )]
 pub enum Call {
+    #[serde(rename = "process.list")]
+    ProcessList { before: Option<u64> },
+    #[serde(rename = "process.plan")]
+    ProcessPlan {
+        key: String,
+        command: Option<String>,
+        background: Option<bool>,
+        shell: Option<String>,
+        name: Option<String>,
+        tree: Option<String>,
+    },
+    #[serde(rename = "process.start")]
+    ProcessStart { id: String, approval: String },
+    #[serde(rename = "process.inspect")]
+    ProcessInspect { id: String },
+    #[serde(rename = "process.logs")]
+    ProcessLogs {
+        id: String,
+        cursor: Option<u64>,
+        screen: Option<bool>,
+    },
+    #[serde(rename = "process.input")]
+    ProcessInput {
+        id: String,
+        key: String,
+        epoch: u64,
+        text: String,
+    },
+    #[serde(rename = "process.resize")]
+    ProcessResize {
+        id: String,
+        key: String,
+        epoch: u64,
+        columns: u64,
+        rows: u64,
+    },
+    #[serde(rename = "process.handoff")]
+    ProcessHandoff {
+        id: String,
+        key: String,
+        epoch: u64,
+        thread_id: Option<String>,
+    },
+    #[serde(rename = "process.stop")]
+    ProcessStop { id: String, key: String },
+    #[serde(rename = "process.background")]
+    ProcessBackground { id: String, key: String },
+    #[serde(rename = "process.extend")]
+    ProcessExtend {
+        id: String,
+        key: String,
+        hours: Option<u64>,
+        keep_alive: Option<bool>,
+    },
     #[serde(rename = "thread.run")]
     ThreadRun {
         key: String,
@@ -111,4 +166,80 @@ pub enum Call {
         key: String,
         generation: Option<String>,
     },
+}
+impl Call {
+    pub(super) fn process(self) -> Option<ProcessAction> {
+        match self {
+            Self::ProcessList { before } => Some(ProcessAction::List { before }),
+            Self::ProcessPlan {
+                key,
+                command,
+                background,
+                shell,
+                name,
+                tree,
+            } => Some(ProcessAction::Plan {
+                key,
+                command,
+                background,
+                shell,
+                name,
+                tree,
+            }),
+            Self::ProcessStart { id, approval } => Some(ProcessAction::Start { id, approval }),
+            Self::ProcessInspect { id } => Some(ProcessAction::Inspect { id }),
+            Self::ProcessLogs { id, cursor, screen } => {
+                Some(ProcessAction::Logs { id, cursor, screen })
+            }
+            Self::ProcessInput {
+                id,
+                key,
+                epoch,
+                text,
+            } => Some(ProcessAction::Input {
+                id,
+                key,
+                epoch,
+                text,
+            }),
+            Self::ProcessResize {
+                id,
+                key,
+                epoch,
+                columns,
+                rows,
+            } => Some(ProcessAction::Resize {
+                id,
+                key,
+                epoch,
+                columns,
+                rows,
+            }),
+            Self::ProcessHandoff {
+                id,
+                key,
+                epoch,
+                thread_id,
+            } => Some(ProcessAction::Handoff {
+                id,
+                key,
+                epoch,
+                thread_id,
+            }),
+            Self::ProcessStop { id, key } => Some(ProcessAction::Stop { id, key }),
+            Self::ProcessBackground { id, key } => Some(ProcessAction::Background { id, key }),
+            Self::ProcessExtend {
+                id,
+                key,
+                hours,
+                keep_alive,
+            } => Some(ProcessAction::Extend {
+                id,
+                key,
+                hours,
+                keep_alive,
+            }),
+            _ => None,
+        }
+    }
 }

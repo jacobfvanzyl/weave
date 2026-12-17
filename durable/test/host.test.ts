@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { Connection, HostProvider } from "../compute/host.ts";
 import { DatabaseSync } from "node:sqlite";
 import { commands } from "../compute/commands.ts";
@@ -25,6 +26,38 @@ test(
       () => connector,
     );
     assert.equal(readFileSync(join(root, "project/count"), "utf8"), "proof\n");
+  },
+);
+
+test(
+  "the execution Host enforces the last absolute deadline without a connected controller",
+  { skip: !binary },
+  async (t) => {
+    const { connector, start } = permanent(t);
+    await start();
+    const client = new Connection(connector);
+    t.after(() => client.close());
+    const environment = "weave-env-" + crypto.randomUUID();
+    const id = crypto.randomUUID();
+    const definition = bindEnvironment(plain, plain);
+    await client.call("bootstrap", "", bootstrap(definition, { directory: environment, create: true }));
+    const deadline = Date.now() + 1200;
+    const untilTime = deadline + 1800;
+    const program = { mode: "background", command: "read -r line" };
+    await client.call("spawn", id, { start: { directory: "", environment, deadline, program } });
+    await client.call("extend", id, { deadline: untilTime });
+    await client.call("extend", id, { deadline: untilTime });
+    await assert.rejects(client.call("extend", id, { deadline }), /refused/);
+    client.close();
+    await delay(Math.max(0, deadline - Date.now() + 100));
+    const observer = new Connection(connector);
+    t.after(() => observer.close());
+    const inspect = () => observer.call<{ exit: { kind: string } | null }>("observe", id, { cursor: 0 });
+    assert.equal((await inspect()).exit, null);
+    await until(async () => (await inspect()).exit?.kind === "cancelled");
+    assert.ok(Date.now() >= untilTime);
+    await assert.rejects(observer.call("extend", id, { deadline: untilTime + 10000 }), /refused/);
+    await observer.call("finish", id);
   },
 );
 

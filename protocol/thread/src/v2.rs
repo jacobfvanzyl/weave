@@ -150,6 +150,8 @@ pub enum Item {
     ToolStarted {
         turn_id: String,
         call_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        process_id: Option<String>,
     },
     ToolEnded {
         turn_id: String,
@@ -265,6 +267,9 @@ pub struct NamedThread {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    Process {
+        action: ProcessAction,
+    },
     Create {
         key: String,
     },
@@ -289,9 +294,218 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Process { result: Box<ProcessResult> },
     Bot { key: String, bot: NamedThread },
     Bots { bots: Vec<NamedThread> },
     Created { key: String, thread_id: String },
     List { thread_ids: Vec<String> },
     Error { message: String },
+}
+
+/// Only the authenticated directory accepts person actions. References convey no authority.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ProcessAction {
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+    },
+    Plan {
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shell: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<String>,
+    },
+    Start {
+        id: String,
+        approval: String,
+    },
+    Inspect {
+        id: String,
+    },
+    Logs {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<bool>,
+    },
+    Input {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        text: String,
+    },
+    Resize {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        columns: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        rows: u64,
+    },
+    Handoff {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+    },
+    Stop {
+        id: String,
+        key: String,
+    },
+    Background {
+        id: String,
+        key: String,
+    },
+    Extend {
+        id: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hours: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep_alive: Option<bool>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessMode {
+    Command,
+    Background,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessState {
+    Queued,
+    Starting,
+    Running,
+    Stopping,
+    Publishing,
+    Conflict,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProcessInfo {
+    pub id: String,
+    pub name: String,
+    pub thread_id: Option<String>,
+    pub mode: ProcessMode,
+    pub state: ProcessState,
+    pub computer: String,
+    pub tree: String,
+    pub directory: String,
+    pub environment: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub revision: u64,
+    pub published: Option<u64>,
+    pub exit_code: Option<u64>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    pub started_at: Option<u64>,
+    pub deadline: Option<u64>,
+    pub warning_at: Option<u64>,
+    pub keep_alive: bool,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub cost_micros: u64,
+    pub hour_micros: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_cost_micros: Option<u64>,
+    pub controller: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub epoch: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub columns: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rows: Option<u64>,
+    pub detail: String,
+}
+
+/// Stream bytes are base64. A gap requires a snapshot or an explicit warning.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProcessChunk {
+    pub stream: ProcessStream,
+    pub data: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ProcessStream {
+    Stdout,
+    Stderr,
+    Terminal,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ProcessResult {
+    Plan {
+        id: String,
+        approval: String,
+        summary: String,
+    },
+    List {
+        processes: Vec<ProcessInfo>,
+        before: Option<u64>,
+    },
+    Status {
+        process: ProcessInfo,
+    },
+    Logs {
+        process: ProcessInfo,
+        output: Vec<ProcessChunk>,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        next: u64,
+        gap: bool,
+        screen: Option<String>,
+    },
 }

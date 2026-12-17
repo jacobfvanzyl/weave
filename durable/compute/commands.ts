@@ -1,7 +1,7 @@
 // Opt-in bridge for the existing Pi weave_shell service. The caller supplies
 // placement and grant checks. Only start can create a new process.
 import { EnvironmentUnavailable, PublicationConflict, SpawnRefused } from "../../protocol/compute/index.ts";
-import type { ComputeProvider, Lease, Output } from "../../protocol/compute/index.ts";
+import type { ComputeProvider, Lease, Output, Program } from "../../protocol/compute/index.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Operation, Receipt, Service, Target } from "../native/types.ts";
 import type { LeasedProvider } from "./leased.ts";
@@ -68,6 +68,21 @@ type Controls = {
   retain?: (lease: Lease) => boolean;
 };
 
+export function program({ name, args }: Pick<Operation, "name" | "args">): Program | undefined {
+  if (name === "weave_terminal") {
+    const shell = args.shell ?? "bash";
+    if (typeof shell === "string" && /^(?:bash|sh|zsh)$/.test(shell))
+      return { mode: "terminal", shell: "/bin/" + shell, size: { columns: 100, rows: 30 } };
+  }
+  if (
+    name === "weave_shell" &&
+    typeof args.command === "string" &&
+    args.command &&
+    !args.command.includes("\0")
+  )
+    return { mode: args.background === true ? "background" : "command", command: args.command };
+}
+
 export function commands(provider: ComputeProvider, controls: Controls = {}) {
   async function release(lease: Lease, published = false) {
     await provider.detach(lease);
@@ -85,8 +100,9 @@ export function commands(provider: ComputeProvider, controls: Controls = {}) {
   return {
     async start(op: Pick<Operation, "key" | "name" | "args" | "target">): Promise<Receipt> {
       const { tree, revision, placement, directory = "" } = op.target;
-      const command = op.args.command;
-      if (!tree || revision == null || !placement || typeof command !== "string" || op.name !== "weave_shell")
+      const launch = program(op);
+      const { shared, limitMs } = op.target.decision ?? {};
+      if (!tree || revision == null || !placement || !launch)
         return { state: "failed", text: "Missing shell binding" };
       let lease: Lease;
       try {
@@ -96,7 +112,9 @@ export function commands(provider: ComputeProvider, controls: Controls = {}) {
           revision,
           directory,
           key: op.key,
-          program: { mode: "command", command },
+          program: launch,
+          ...(shared ? { shared } : {}),
+          ...(limitMs ? { limitMs } : {}),
         });
       } catch (error) {
         if (error instanceof SpawnRefused)

@@ -15,7 +15,7 @@ export function grant(
   observe?: (context: Parameters<FauxResponseFactory>[0]) => void,
 ): Grant {
   const fake = fauxProvider(options);
-  const call = (name: string, args: Record<string, string>) =>
+  const call = (name: string, args: Record<string, string | boolean>) =>
     message(fauxToolCall("weave_" + name, args), { stopReason: "toolUse" });
   const reply: FauxResponseFactory = (context) => {
     observe?.(context);
@@ -30,6 +30,8 @@ export function grant(
       if (verb === "ask") return call("ask", { question: text });
       if (verb === "sleep") return call("wait_until", { until: text });
       if (verb === "run") return call("shell", { command: text });
+      if (verb === "background") return call("shell", { command: text, background: true });
+      if (verb === "terminal") return call("terminal", text ? { shell: text } : {});
       if (verb === "edit") return call("edit", { path: "notes", text });
       if (verb === "search") return call("search", { query: text });
       if (verb === "mcp") return message(fauxToolCall("mcp_sample", { text }), { stopReason: "toolUse" });

@@ -15,6 +15,7 @@ use anyhow::Result;
 use anyhow::ensure;
 use pandofs::format::RevisionId;
 use pandofs::replica;
+use pandofs::replica::LiveWriter;
 use pandofs::replica::Pending;
 use pandofs::replica::Writer;
 use release::Release;
@@ -28,6 +29,22 @@ use weave_replica::paths;
 #[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
 enum Action {
     Attach,
+    AcquireLive {
+        approved: RevisionId,
+    },
+    VerifyLive {
+        writer: LiveWriter,
+        approved: RevisionId,
+    },
+    CaptureLive {
+        writer: LiveWriter,
+        stopped: bool,
+    },
+    PublishLive {
+        writer: LiveWriter,
+        pending: Option<Pending>,
+        stopped: bool,
+    },
     Ready {
         approved: RevisionId,
     },
@@ -74,9 +91,11 @@ fn run(
     );
     match action {
         Action::Attach => unreachable!(),
-        Action::Ready { approved } | Action::Reserve { approved } => {
+        Action::Ready { approved }
+        | Action::Reserve { approved }
+        | Action::AcquireLive { approved } => {
             ensure!(
-                !s.detached && s.writer.is_none(),
+                !s.detached && s.writer.is_none() && s.live.is_none(),
                 "inactive or reserved replica"
             );
             let status = replica::sync(state, &*open()?)?;
@@ -95,10 +114,90 @@ fn run(
             }
             let meta = status.directory.symlink_metadata()?;
             ensure!(meta.is_dir(), "invalid work root");
-            let writer = replica::acquire_writer(state, identity, approved)?;
+            let writer = if matches!(action, Action::AcquireLive { .. }) {
+                json!(replica::acquire_live(state, identity, approved)?)
+            } else {
+                json!(replica::acquire_writer(state, identity, approved)?)
+            };
             Ok(
                 json!({"writer":writer, "root":{"device":meta.dev().to_string(), "inode":meta.ino().to_string()}}),
             )
+        }
+        Action::VerifyLive { writer, approved } => {
+            ensure!(
+                !s.detached && writer.replica == identity,
+                "invalid live attachment"
+            );
+            let store = open()?;
+            // A scoped edit may already be committed while the periodic
+            // monitor has yet to apply it. Never accept a later head in lieu
+            // of that edit, including an automatic independent join.
+            let checked = match writer.verify(state, &*store, approved) {
+                Err(e) if matches!(e.downcast_ref(), Some(replica::LiveBlock::Pending)) => {
+                    writer.sync(state, &*store)?;
+                    writer.verify(state, &*store, approved)?
+                }
+                other => other?,
+            };
+            let meta = checked.directory.symlink_metadata()?;
+            ensure!(meta.is_dir(), "invalid live directory");
+            Ok(json!({"device":meta.dev().to_string(),"inode":meta.ino().to_string()}))
+        }
+        Action::CaptureLive { writer, stopped } => {
+            ensure!(
+                !s.detached && writer.replica == identity,
+                "invalid live attachment"
+            );
+            let pending = if stopped {
+                Release::stopped(state, writer, &s)?.pending
+            } else {
+                writer.recover(state)?;
+                writer.checkpoint(state)?.pending.pop_back()
+            };
+            Ok(json!({"pending":pending}))
+        }
+        Action::PublishLive {
+            writer,
+            pending,
+            stopped,
+        } => {
+            ensure!(
+                !s.detached && writer.replica == identity,
+                "invalid live attachment"
+            );
+            let mut release = if stopped {
+                let record = Release::load(state, &writer)?;
+                record.check(&s, pending.as_ref())?;
+                if let Some(revision) = record.published {
+                    return Ok(json!({"revision":revision}));
+                }
+                Some(record)
+            } else {
+                None
+            };
+            let store = open()?;
+            let status = if stopped {
+                replica::sync(state, &*store)?
+            } else {
+                writer.sync(state, &*store)?
+            };
+            if status.conflict || !status.pending.is_empty() {
+                return Ok(json!({"conflict":true}));
+            }
+            if let Some(required) = pending {
+                replica::publication(&*store, tree, identity, &required, None)?
+                    .context("unverified live publication")?;
+            }
+            if let Some(record) = &mut release {
+                ensure!(
+                    !status.dirty
+                        && status.base == status.published
+                        && status.applied == status.published,
+                    "unverified live checkout"
+                );
+                record.confirm(state, status.base)?;
+            }
+            Ok(json!({"revision":status.base}))
         }
         Action::Capture {
             writer,
@@ -175,7 +274,15 @@ fn main() -> Result<()> {
         return permanent::run(&args);
     }
     let action = serde_json::from_reader(io::stdin().lock())?;
-    let response = run(Path::new(&args[1]), &args[2], &args[3], &args[4], action)?;
+    let response = match run(Path::new(&args[1]), &args[2], &args[3], &args[4], action) {
+        Ok(response) => response,
+        Err(error)
+            if error.is::<replica::LiveBlock>() || error.is::<replica::LocalPathConflict>() =>
+        {
+            json!({"blocked":true})
+        }
+        Err(error) => return Err(error),
+    };
     println!("{response}");
     Ok(())
 }

@@ -8,6 +8,8 @@ import { Thread } from "../native/thread.ts";
 import { connectedFixtures, grant } from "../native/fixture.ts";
 import bridge, { authenticate, forObject, upgrade } from "./bridge.ts";
 import { children } from "./children.ts";
+import { processPort } from "../processes/binding.ts";
+import { processTools } from "../native/processes.ts";
 import { control, unavailable, type ChildOperation } from "../native/children.ts";
 import { directory, type NativeEnv, type Parent } from "./directory.ts";
 export { ThreadDirectory } from "./directory.ts";
@@ -73,6 +75,7 @@ export class NativeThread extends DurableObject<NativeEnv> {
         services: async (sql, atomic, caller) => ({
           ...(await connectedFixtures(sql, atomic, caller)),
           children: row && !row.parent ? children(env, row.id) : undefined,
+          processes: row && env.PROCESSES ? processTools(processPort(env.PROCESSES), row.id) : undefined,
         }),
         sql: (query, ...args) => store.sql.exec(query, ...args).toArray(),
         atomic: (fn) => store.transactionSync(fn),

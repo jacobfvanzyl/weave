@@ -505,8 +505,10 @@ impl TerminalNotification for TerminalRemovedNotification {
     }
 }
 
-/// Requests waiting for their answers, by id.
-type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+/// The holder serializes answers with output on this connection. Count the
+/// same bytes as the compute Host, including the initial screen restore.
+type PositionedAnswer = Result<(Value, usize), String>;
+type Waiting = Arc<Mutex<HashMap<u64, oneshot::Sender<PositionedAnswer>>>>;
 
 /// Requests to a terminal's owner over one connection, answered by id.
 #[derive(Clone)]
@@ -527,14 +529,18 @@ impl Control {
         let (rest_tx, rest) = mpsc::channel(CHANNEL_DEPTH);
         let answers = Arc::clone(&waiting);
         tokio::spawn(async move {
+            let mut offset = 0usize;
             while let Some(message) = incoming.recv().await {
                 match message {
                     Incoming::Answer { id, result } => {
                         if let Some(waiter) = lock(&answers).remove(&id) {
-                            let _ = waiter.send(result);
+                            let _ = waiter.send(result.map(|answer| (answer, offset)));
                         }
                     }
                     other => {
+                        if let Incoming::Output(data) | Incoming::Restore(data) = &other {
+                            offset = offset.saturating_add(data.len());
+                        }
                         if rest_tx.send(other).await.is_err() {
                             break;
                         }
@@ -555,6 +561,10 @@ impl Control {
     }
 
     pub(crate) async fn call(&self, method: &str, args: Value) -> Result<Value, Error> {
+        self.call_at(method, args).await.map(|(value, _)| value)
+    }
+
+    pub(crate) async fn call_at(&self, method: &str, args: Value) -> Result<(Value, usize), Error> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (answer, answered) = oneshot::channel();
         lock(&self.waiting).insert(id, answer);

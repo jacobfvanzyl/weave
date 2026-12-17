@@ -33,6 +33,7 @@ function refusal(reason: Refusal): Receipt {
 export class ComputerPool {
   readonly #computers = new Map<string, Offer>();
   readonly #queue: Queue;
+  readonly database: DatabaseSync;
   readonly #now: () => number;
   readonly #maxWarmMs: number;
   readonly #queueMs: number;
@@ -76,6 +77,7 @@ export class ComputerPool {
       }
       this.#computers.set(id, offer);
     }
+    this.database = db;
     this.#queue = new Queue(db, budgetMicros);
     this.#schedule();
   }
@@ -138,7 +140,32 @@ export class ComputerPool {
     await Promise.all([...this.#working.values(), ...this.#releasing.values()]);
   }
 
-  service(caller: string, policy: Policy): Service {
+  // Private route to a specific launch, even after publication. Never
+  // redirect a control to another provider with the same logical name.
+  process(caller: string, op: Operation) {
+    const key = digest([this.#queue.id, caller, op.key]);
+    const ticket = this.#queue.find(key);
+    if (!ticket || ticket.digest !== digest([op.name, op.args, op.target])) return;
+    const offer = this.#computers.get(ticket.computer);
+    if (!offer || offer.provider.inventory().source !== ticket.source) return;
+    return { key, ticket, provider: offer.provider };
+  }
+
+  extend(caller: string, op: Operation, hours: number) {
+    const route = this.process(caller, op);
+    const { hourMicros, maxCostMicros } = op.target.decision ?? {};
+    return (
+      !!route &&
+      hourMicros !== undefined &&
+      maxCostMicros !== undefined &&
+      hours > 0 &&
+      amount(hours) &&
+      amount(hourMicros * hours) &&
+      this.#queue.charge(route.key, hourMicros * hours, maxCostMicros)
+    );
+  }
+
+  service(caller: string, policy: Policy, processes = false): Service {
     if (!caller) throw Error("Missing caller");
     const scope = {
       pool: this.#queue.id,
@@ -146,10 +173,11 @@ export class ComputerPool {
       policy,
       maxWarmMs: this.#maxWarmMs,
       queueMs: this.#queueMs,
+      processes,
     };
     const busy = (id: string) => {
       const { running, queued, releasing } = this.status(id);
-      return !!(running || queued || releasing);
+      return !!((!processes && running) || queued || releasing);
     };
     const current = (op: Operation, offer?: Offer) =>
       !!offer && !this.#closed && this.#queue.owns(offer.provider.inventory()) && approved(scope, offer, op);
@@ -157,7 +185,13 @@ export class ComputerPool {
     const apply =
       (phase: "start" | "reconcile" | "publish") =>
       async (op: Operation, signal?: AbortSignal): Promise<Receipt> => {
-        if (this.#closed || !op.key || op.service !== "compute" || op.name !== "weave_shell") return unknown;
+        if (
+          this.#closed ||
+          !op.key ||
+          op.service !== "compute" ||
+          (op.name !== "weave_shell" && !(processes && op.name === "weave_terminal"))
+        )
+          return unknown;
         const id = digest([this.#queue.id, caller, op.key]);
         if (this.#working.has(id)) return retry;
         const finished = Promise.withResolvers<void>();
@@ -186,7 +220,16 @@ export class ComputerPool {
             return item.state === "queued" ? this.#stop(id, "denied") : unknown;
           }
           const allowed = () => current(op, offer);
-          return await this.#drive(item, offer, { ...op, key: id }, allowed, phase === "publish", signal);
+          const receipt = await this.#drive(
+            item,
+            offer,
+            { ...op, key: id },
+            allowed,
+            phase === "publish",
+            signal,
+          );
+          if (op.target.decision?.shared && offer.provider.reservation(id)?.confirmed) this.#queue.share(id);
+          return receipt;
         } finally {
           this.#working.delete(id);
           finished.resolve();
@@ -251,9 +294,9 @@ export class ComputerPool {
         if (!allowed()) return this.#stop(id, "denied");
         if (this.#now() >= item.deadline) return this.#stop(id, "expired");
         if (costMicros > this.#queue.remaining) return this.#stop(id, "budget");
-        const { busy, unavailable } = provider.inventory();
+        const { busy, shareable, unavailable } = provider.inventory();
         if (
-          busy ||
+          (busy && !(op.target.decision?.shared && shareable)) ||
           unavailable ||
           !reachable(offer) ||
           this.status(computer).releasing ||
@@ -283,7 +326,13 @@ export class ComputerPool {
       }
     }
 
-    if (state !== "running" && state !== "retained" && state !== "releasing" && state !== "done")
+    if (
+      state !== "running" &&
+      state !== "shared" &&
+      state !== "retained" &&
+      state !== "releasing" &&
+      state !== "done"
+    )
       return refusal(state);
     const proof = provider.reservation(id);
     if (!proof) return unknown;
@@ -301,7 +350,8 @@ export class ComputerPool {
     }
     if (!publish) return bridge.reconcile(op);
     const receipt = await bridge.publish(op);
-    if (receipt.revision !== undefined && state === "running") this.#queue.settle(id, "done");
+    if (receipt.revision !== undefined && (state === "running" || state === "shared"))
+      this.#queue.settle(id, "done");
     return receipt;
   }
 }

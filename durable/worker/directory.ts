@@ -2,9 +2,11 @@ import { DurableObject } from "cloudflare:workers";
 import type { DirectoryReply, DirectoryRequest } from "../../protocol/thread/v2.ts";
 import type { Env } from "./bridge.ts";
 import { authenticate, upgrade } from "./bridge.ts";
+import { processPort } from "../processes/binding.ts";
 
 export type NativeEnv = Env & {
   DIRECTORY_ID?: string;
+  PROCESSES?: Fetcher;
   DIRECTORIES: DurableObjectNamespace<ThreadDirectory>;
 };
 
@@ -129,6 +131,18 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
         return socket.send(JSON.stringify({ type: "ownership", owns }));
       }
       const input: DirectoryRequest = request;
+      if (input.kind === "process" && fields === 2) {
+        if (!this.env.PROCESSES) return send({ kind: "error", message: "Process service unavailable" });
+        try {
+          const result = await processPort(this.env.PROCESSES).person(input.action);
+          return send({ kind: "process", result });
+        } catch (error) {
+          return send({
+            kind: "error",
+            message: error instanceof Error ? error.message : "Process request failed",
+          });
+        }
+      }
       if (input.kind === "list" && fields === 1) return send({ kind: "list", threadIds: this.list() });
       if (input.kind === "bots" && fields === 1) {
         const bots = this.ctx.storage.sql

@@ -54,7 +54,11 @@ export class Session {
     }
   }
 
-  #arm() {
+  rearm(until: number) {
+    this.#arm(until);
+  }
+
+  #arm(until = this.#run.deadline) {
     clearTimeout(this.#deadline);
     const enforce = async () => {
       if (this.#closed || this.#run.exit) return;
@@ -65,7 +69,7 @@ export class Session {
       }
       if (!this.#closed && !this.#run.exit) this.#deadline = setTimeout(enforce, 5000).unref();
     };
-    this.#deadline = setTimeout(enforce, Math.max(0, this.#run.deadline - Date.now())).unref();
+    this.#deadline = setTimeout(enforce, Math.max(0, until - Date.now())).unref();
   }
 
   #send(frame: string | Buffer) {

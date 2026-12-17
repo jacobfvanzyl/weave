@@ -7,19 +7,21 @@ use std::path::Path;
 use anyhow::Result;
 use anyhow::ensure;
 use pandofs::format::RevisionId;
+use pandofs::replica::LiveWriter;
 use pandofs::replica::Pending;
 use pandofs::replica::Status;
 use pandofs::replica::Writer;
 use serde::Deserialize;
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tempfile::NamedTempFile;
 
 const NAME: &str = "weave-release.json";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Release {
-    writer: Writer,
+pub struct Release<W = Writer> {
+    writer: W,
     pub pending: Option<Pending>,
     pub published: Option<RevisionId>,
 }
@@ -28,7 +30,7 @@ fn same(a: &Pending, b: &Pending) -> bool {
     a.operation == b.operation && a.root == b.root
 }
 
-impl Release {
+impl<W: Serialize + DeserializeOwned + PartialEq> Release<W> {
     fn save(&self, state: &Path) -> Result<()> {
         let mut temp = NamedTempFile::new_in(state)?;
         serde_json::to_writer(&mut temp, self)?;
@@ -38,12 +40,14 @@ impl Release {
         Ok(())
     }
 
-    pub fn load(state: &Path, writer: &Writer) -> Result<Self> {
+    pub fn load(state: &Path, writer: &W) -> Result<Self> {
         let saved: Self = serde_json::from_reader(File::open(state.join(NAME))?)?;
         ensure!(&saved.writer == writer, "superseded writer");
         Ok(saved)
     }
+}
 
+impl Release {
     pub fn capture(state: &Path, writer: Writer, current: &Status) -> Result<Self> {
         if current.writer.is_none() {
             return Self::load(state, &writer);
@@ -61,9 +65,30 @@ impl Release {
         release.check(&released, release.pending.as_ref())?;
         Ok(release)
     }
+}
 
+impl Release<LiveWriter> {
+    pub fn stopped(state: &Path, writer: LiveWriter, current: &Status) -> Result<Self> {
+        if current.live.is_none() {
+            return Self::load(state, &writer);
+        }
+        writer.recover(state)?;
+        let captured = writer.checkpoint(state)?;
+        let release = Self {
+            writer,
+            pending: captured.pending.back().cloned(),
+            published: None,
+        };
+        release.save(state)?;
+        let released = release.writer.release_after_stop(state)?;
+        release.check(&released, release.pending.as_ref())?;
+        Ok(release)
+    }
+}
+
+impl<W: Serialize + DeserializeOwned + PartialEq> Release<W> {
     pub fn check(&self, s: &Status, provided: Option<&Pending>) -> Result<()> {
-        ensure!(s.writer.is_none(), "writer remains");
+        ensure!(s.writer.is_none() && s.live.is_none(), "writer remains");
         if let Some(expected) = &self.pending {
             ensure!(
                 provided.is_some_and(|p| same(expected, p)),

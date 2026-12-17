@@ -144,27 +144,34 @@ type Options = {
   state: string;
   binary: string;
   lifetime: "permanent" | "disposable";
+  live?: true;
 };
 type Attachment = { replica: string; directory: string };
 
 async function native<T>(config: Options, replica: string, request: object): Promise<T> {
   if (config.mode !== "--unencrypted-dev" || ![config.state, config.binary].every(isAbsolute))
     throw Error("Explicit local development paths required");
-  return invoke(
+  const result = await invoke<T & { blocked?: boolean }>(
     config.binary,
     [config.mode, config.state, storeSpec(config.repository), config.tree.client.tree, replica],
     request,
     "Replica operation incomplete. Retain the checkout and retry.",
   );
+  if (result?.blocked) throw new PublicationConflict("PandoFS operation blocked. Retain the checkout.");
+  return result;
 }
 
 // One private state directory and one exclusive supervisor per attachment.
 // Reopen with the saved identity. Never adopt a replacement by path.
 export class PandoReplica implements WriterReplica {
+  readonly live?: true;
   readonly binding: string;
   readonly attachment: Attachment;
   #config: Options;
   constructor(config: Options, attachment: Attachment) {
+    if (config.live && config.lifetime !== "permanent")
+      throw Error("Live supervision requires a permanent attachment");
+    this.live = config.live;
     this.#config = { ...config, repository: structuredClone(config.repository) };
     this.attachment = Object.freeze({ ...attachment });
     this.binding = JSON.stringify([
@@ -173,6 +180,7 @@ export class PandoReplica implements WriterReplica {
       storeSpec(config.repository),
       config.lifetime,
       attachment.replica,
+      ...(config.live ? ["live"] : []),
     ]);
   }
   static async attach(config: Options) {
@@ -195,18 +203,70 @@ export class PandoReplica implements WriterReplica {
     if (!result.ready) throw new SpawnRefused("Approved checkout unavailable");
   }
 
-  async reserve(position: number) {
+  async reserve(position: number, shared = false) {
     const approved = this.#config.tree.id(position);
-    const result = await this.#call<ReservationProof | { stale: true }>({ action: "reserve", approved });
+    const live = shared && this.live;
+    const result = await this.#call<ReservationProof | { stale: true }>({
+      action: live ? "acquireLive" : "reserve",
+      approved,
+    });
     if ("stale" in result) throw new SpawnRefused("Replica advanced or contains local changes");
+    if (live) result.live = true;
     return result;
   }
-  async refused({ writer }: ReservationProof) {
-    await this.#call({ action: "capture", writer, final_capture: true });
+  async verify(proof: ReservationProof, position: number) {
+    if (!this.live || !proof.live) throw new SpawnRefused("Live owner unavailable");
+    const root = await this.#call<ReservationProof["root"]>({
+      action: "verifyLive",
+      writer: proof.writer,
+      approved: this.#config.tree.id(position),
+    });
+    if (root.device !== proof.root.device || root.inode !== proof.root.inode)
+      throw new SpawnRefused("Live directory replaced");
+  }
+  async refused(proof: ReservationProof) {
+    if (proof.live) await this.checkpointWriter(proof, true, () => {});
+    else await this.#call({ action: "capture", writer: proof.writer, final_capture: true });
   }
 
-  async checkpointWriter(proof: ReservationProof, final: boolean, save: () => void) {
+  async checkpointWriter(proof: ReservationProof, final: boolean, save: () => void, last = final) {
     const { writer } = proof;
+    if (proof.live) {
+      // Persist the exact pending operation before contacting the store.
+      // Reconcile an interrupted publication before capturing later writes.
+      const publish = async () => {
+        const result = await this.#call<{ revision: RevisionId } | { conflict: true }>({
+          action: "publishLive",
+          writer,
+          pending: proof.pending ?? null,
+          stopped: !!proof.stopped,
+        });
+        if ("conflict" in result) throw new PublicationConflict("Live publication blocked");
+        const position = await this.#config.tree.position(result.revision);
+        if (!proof.sealed) {
+          delete proof.pending;
+          save();
+        }
+        return position;
+      };
+      if (proof.sealed) {
+        const published = await publish();
+        if (!last || proof.stopped) return published;
+        // A sibling may have finished while this non-last exit was
+        // recovering its receipt. The last remaining user must still
+        // release the live writer and reconcile the final capture.
+      } else if (proof.pending) await publish();
+      const { pending } = await this.#call<Pick<ReservationProof, "pending">>({
+        action: "captureLive",
+        writer,
+        stopped: last,
+      });
+      proof.pending = pending;
+      proof.sealed = final;
+      proof.stopped = last;
+      save();
+      return publish();
+    }
     if (!proof.sealed) {
       const { pending } = await this.#call<Pick<ReservationProof, "pending">>({
         action: "capture",

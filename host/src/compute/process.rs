@@ -6,6 +6,8 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::Duration;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -34,13 +36,107 @@ use crate::terminals::Start;
 
 type Output = Arc<Mutex<Record>>;
 pub(super) struct Running {
-    pub id: String,
+    deadline: Option<watch::Sender<u64>>,
     pub record: Output,
     pub terminal: Option<Control>,
     pub input: Option<mpsc::Sender<Vec<u8>>>,
     pub cancel: watch::Sender<bool>,
     pub task: JoinHandle<()>,
     pub git: Option<git::Relay>,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(u64::MAX, |d| d.as_millis() as u64)
+}
+
+pub(super) fn valid_deadline(deadline: u64) -> bool {
+    let at = now();
+    deadline > at && deadline.saturating_sub(at) <= 31 * 86_400_000
+}
+
+impl Running {
+    pub fn extend(&self, until: u64) -> Result<()> {
+        let tx = self.deadline.as_ref().context("no deadline")?;
+        let previous = *tx.borrow();
+        ensure!(
+            previous > now()
+                && previous <= until
+                && valid_deadline(until)
+                && !self.task.is_finished()
+                && !*self.cancel.borrow(),
+            "extension unavailable"
+        );
+        tx.send(until)?;
+        Ok(())
+    }
+}
+
+// A managed job must still expire while the controller reconnects.
+fn enforce(deadline: u64, cancel: watch::Sender<bool>) -> watch::Sender<u64> {
+    let (tx, mut updates) = watch::channel(deadline);
+    tokio::spawn(async move {
+        loop {
+            let until = *updates.borrow_and_update();
+            tokio::select! {
+                biased;
+                changed = updates.changed() => if changed.is_err() { return; },
+                () = tokio::time::sleep(Duration::from_millis(until.saturating_sub(now()))) => {
+                    if *updates.borrow() == until {
+                        cancel.send_replace(true);
+                        return;
+                    }
+                }
+            }
+        }
+    });
+    tx
+}
+
+// A PTY's job-control groups belong to the session forkpty created.
+// Waiting for just the shell would miss background jobs with closed pipes.
+#[cfg(target_os = "macos")]
+fn process_ids() -> Result<Vec<i32>> {
+    let mut pids = vec![0_i32; 65536];
+    // SAFETY: the vector has room for the entire byte length passed here.
+    let count =
+        unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as i32) };
+    ensure!(
+        count > 0 && (count as usize) < pids.len(),
+        "incomplete process list"
+    );
+    pids.truncate(count as usize);
+    Ok(pids)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_ids() -> Result<Vec<i32>> {
+    let mut pids = Vec::new();
+    for entry in std::fs::read_dir("/proc")? {
+        if let Ok(pid) = entry?.file_name().to_string_lossy().parse() {
+            pids.push(pid);
+        }
+    }
+    ensure!(!pids.is_empty(), "missing process list");
+    Ok(pids)
+}
+
+fn session_empty(leader: i32) -> Result<bool> {
+    for pid in process_ids()?.into_iter().filter(|pid| *pid > 0) {
+        // SAFETY: getsid only inspects process membership.
+        let session = unsafe { libc::getsid(pid) };
+        if session == leader {
+            return Ok(false);
+        }
+        if session < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.raw_os_error() != Some(libc::ESRCH) {
+                return Err(e.into());
+            }
+        }
+    }
+    Ok(true)
 }
 
 fn finish(record: &Output, path: &Path, code: i32, cancelled: bool) {
@@ -120,6 +216,7 @@ pub(super) async fn start(
     let fenced = start.root.is_some();
     let program = start.program;
     let record = Output::default();
+    lock(&record).rolling = start.shared.is_some();
     let out = Arc::clone(&record);
     let (cancel, mut cancelled) = watch::channel(false);
     let system_path = "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin";
@@ -255,6 +352,18 @@ pub(super) async fn start(
                 })
                 .await?;
             let (control, mut incoming) = Control::new(owner.connect(&name).await?);
+            let leader = if fenced {
+                let info = control.call("process", json!({})).await?;
+                Some(
+                    info["child"]["pid"]
+                        .as_i64()
+                        .and_then(|n| i32::try_from(n).ok())
+                        .filter(|pid| *pid > 0)
+                        .context("missing PTY session")?,
+                )
+            } else {
+                None
+            };
             control.call("attach", json!({"restore":"vt"})).await?;
             terminal = Some(control.clone());
             tokio::spawn(async move {
@@ -269,6 +378,15 @@ pub(super) async fn start(
                             Some(Incoming::Output(bytes) | Incoming::Restore(bytes)) => lock(&out).push("terminal", &bytes),
                             Some(Incoming::Event { kind, payload }) if kind == "child_exited" => {
                                 if let Some(code) = payload["exit_code"].as_i64().and_then(|n| i32::try_from(n).ok()) {
+                                    if let Some(pid) = leader {
+                                        loop {
+                                            match session_empty(pid) {
+                                                Ok(true) => break,
+                                                Ok(false) => tokio::time::sleep(Duration::from_millis(100)).await,
+                                                Err(_) => return,
+                                            }
+                                        }
+                                    }
                                     finish(&out, &path, code, stopped);
                                 }
                                 return;
@@ -283,7 +401,7 @@ pub(super) async fn start(
         }
     };
     Ok(Running {
-        id,
+        deadline: start.deadline.map(|d| enforce(d, cancel.clone())),
         git,
         record,
         terminal,

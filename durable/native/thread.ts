@@ -269,7 +269,9 @@ export class Thread {
     this.#pinKey = c.key;
     const files = this.services.files;
     const work = async () => {
-      const binding = await files.pin?.(c.target).catch(() => undefined);
+      const processes = c.service === "processes" ? this.services.processes : undefined;
+      const preview = await processes?.preview(c).catch(() => undefined);
+      const binding = c.service === "files" ? await files.pin?.(c.target).catch(() => undefined) : undefined;
       await this.#serial(async () => {
         if (this.#stopping || this.#pinKey !== c.key) return;
         this.#pinKey = undefined;
@@ -277,6 +279,23 @@ export class Thread {
           const saved = s.turn?.call;
           if (!saved?.pinning || saved.key !== c.key || s.turn?.cancel) return;
           delete saved.pinning;
+          if (c.service === "processes") {
+            if (!processes || !preview) {
+              saved.reply = result(
+                "Process or permission unavailable. Inspect the Process and input controller.",
+                true,
+              );
+              return;
+            }
+            saved.target = {
+              home: c.target.home ?? null,
+              tree: preview.tree ?? null,
+              process: preview,
+              ...(preview.revision != null ? { revision: preview.revision } : {}),
+            };
+            present(saved as Operation, processes, append);
+            return;
+          }
           const minimum = s.revisions?.find((r) => r.tree === c.target.tree)?.revision;
           if (
             !binding ||
@@ -312,11 +331,12 @@ export class Thread {
     if (!c.started) {
       await this.#edit((s, { append }) => {
         s.turn!.call!.started = true;
-        append({ kind: "toolStarted", callId: c.callId });
+        const processId = c.target.process?.id;
+        append({ kind: "toolStarted", callId: c.callId, ...(processId ? { processId } : {}) });
       });
     }
     this.#busy = true;
-    if (c.service === "compute" && phase !== "publish") {
+    if ((c.service === "compute" || c.service === "processes") && phase !== "publish") {
       this.#launch = new AbortController();
       if (cancelled) this.#launch.abort();
     }

@@ -1,4 +1,3 @@
-import type { TestContext } from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -7,7 +6,8 @@ import { Connection } from "../compute/host.ts";
 import { plain, until } from "./machine.ts";
 
 export const binary = process.env.WEAVE_TEST_COMPUTE_HOST;
-export function permanent(t: TestContext) {
+export type Cleanup = { after(fn: () => void | Promise<void>): void };
+export function permanent(t: Cleanup) {
   const dir = mkdtempSync("/tmp/weave-compute-");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const state = join(dir, "state"),

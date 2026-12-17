@@ -38,6 +38,10 @@ export type Execution = Readonly<{
   access?: string;
   profile: ComputeProfile;
   program: Readonly<Program>;
+  // Only the shared Process authority sets these. Other consumers retain
+  // exclusive attachment and the provider's original hard limit.
+  shared?: true;
+  limitMs?: number;
 }>;
 
 export type Lease = Readonly<{ id: string; computer: string }>;
@@ -77,6 +81,8 @@ export interface ComputeProvider {
   resize(handle: ProcessHandle, size: Size): Promise<void>;
   // VT snapshot where a holder owns the terminal screen.
   screen?(handle: ProcessHandle): Promise<string>;
+  /** Only a snapshot with the associated raw output offset is safe to resume. */
+  snapshot?(handle: ProcessHandle): Promise<{ content: string; cursor: number }>;
   cancel(handle: ProcessHandle): Promise<void>;
   // May checkpoint a running process. After exit, retries return the same revision.
   checkpoint(handle: ProcessHandle): Promise<number>;

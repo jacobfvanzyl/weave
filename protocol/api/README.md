@@ -41,7 +41,7 @@ weave thread steer "$id" "$turn" "Focus on the parser."
 weave thread cancel "$id" "$turn"
 ```
 
-Each mutation accepts `--key`. Friendly commands generate one by default.
+Thread mutations accept `--key`. Friendly commands generate one by default.
 For automation, save a unique key and the inspected `state.head.generation`
 before submission. Pass the generation with `--generation` or the JSON
 `generation` field. On an uncertain result, retry only the identical command
@@ -53,6 +53,54 @@ Events are JSON lines. Each `entry` has a cursor and a public item. Each
 the cursor or head after processing it. Resume with `weave thread events "$id"
 --after "$cursor" --follow` where `cursor` is that JSON object. A stale cursor
 requires a full replay. Stopping the CLI disconnects a view and leaves work running.
+
+## Processes
+
+With a [Process controller](../../durable/processes/README.md) connected to
+the directory, use the same ID from another device. A home Session is optional.
+
+```sh
+weave process                                     # list recent and older work
+weave process start 'make test'                    # review, run and follow
+weave process start 'make watch' --background      # review and return an ID
+weave process terminal --shell sh --name Build     # persistent interactive shell
+weave process inspect "$process_id"
+weave process logs "$process_id" --follow
+weave process attach "$process_id"                 # Ctrl-] detaches
+weave process handoff "$process_id" "$thread_id"
+weave process handoff "$process_id" --take
+printf 'pwd\n' | weave process input "$process_id"
+weave process background "$command_id"             # let a Pi command outlive its turn
+weave process extend "$process_id" --hours 1 --key longer-1
+weave process extend "$process_id" --keep-alive false
+weave process stop "$process_id"
+```
+
+Fresh commands follow through exit and publication. The first input takes
+control. Reading or closing a view leaves the Process alone. Noninteractive
+attach follows output. Use `--json` to read typed receipts and pages.
+In the app, choose **Processes** in the sidebar or **Open a Process…** in
+a Session's command palette or new Block menu. A Thread's tool entry
+can open the same view.
+
+For scripts, preview the exact command and placement, then accept that
+plan only. Keep the request key and ID across a lost reply.
+
+```sh
+weave process start 'make test' --key test-1 --plan --json > plan.json
+jq -r .summary plan.json
+# After approval, accept only this ID and approval reference.
+jq '{id,approval}' plan.json | weave api call process.start --args -
+weave process attach "$(jq -r .id plan.json)"
+```
+
+The equivalent friendly command repeats the identical launch with the
+same `--key` and `--approve`. `process.logs` accepts a byte cursor and
+optional `screen` request. Decode each chunk's base64 `data`, handle a
+`gap`, and resume at `next`. `process.list` pages with `before`. For
+input and resizing, supply the current control `epoch` and a unique key.
+Inspect output after an uncertain delivery. Never replay it with a new key.
+See `weave api describe process.input` and `weave api list --json`.
 
 ## Create, move and close
 

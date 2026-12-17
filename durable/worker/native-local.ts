@@ -6,18 +6,27 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { runtimeFor } from "./runtime.ts";
 import type { NativeThread } from "./native.ts";
+import { machineProcesses } from "../test/process-fixture.ts";
 
 const dir = process.argv[2];
 const threadId = "wt-" + randomBytes(16).toString("base64url");
 const clientSecret = randomBytes(32).toString("base64url");
+const teardown: (() => void | Promise<void>)[] = [];
+const computer = process.env.WEAVE_TEST_COMPUTE_HOST
+  ? await machineProcesses({
+      after(fn) {
+        teardown.unshift(fn);
+      },
+    })
+  : undefined;
 const start = await runtimeFor(
   join(dir, "objects"),
   {
     THREAD_ID: threadId,
     DIRECTORY_ID: threadId,
     CLIENT_SECRET: clientSecret,
-
   },
+  computer?.port,
 );
 const runtime = start();
 try {
@@ -36,4 +45,5 @@ try {
   }
 } finally {
   await runtime.dispose();
+  for (const cleanup of teardown) await cleanup();
 }

@@ -10,7 +10,8 @@ export type Ticket = {
   digest: string;
   computer: string;
   source: string;
-  state: "queued" | "running" | "retained" | "releasing" | "done" | Refusal;
+  state: "queued" | "running" | "shared" | "retained" | "releasing" | "done" | Refusal;
+  charge: number;
   deadline: number;
   lease: string | null;
 };
@@ -63,10 +64,10 @@ export class Queue {
       .prepare(
         `
       SELECT state,count(*) AS n FROM compute_queue WHERE computer=?
-        AND state IN ('queued','running','retained','releasing') GROUP BY state`,
+        AND state IN ('queued','running','shared','retained','releasing') GROUP BY state`,
       )
       .iterate(computer)) {
-      counts[state as keyof typeof counts] = Number(n);
+      counts[state === "shared" ? "running" : (state as keyof typeof counts)] += Number(n);
     }
     return counts;
   }
@@ -110,8 +111,25 @@ export class Queue {
 
   settle(id: string, state: "done" | Refusal) {
     this.#db
-      .prepare("UPDATE compute_queue SET state=? WHERE id=? AND state IN ('queued','running')")
+      .prepare("UPDATE compute_queue SET state=? WHERE id=? AND state IN ('queued','running','shared')")
       .run(state, id);
+  }
+
+  share(id: string) {
+    this.#db.prepare("UPDATE compute_queue SET state='shared' WHERE id=? AND state='running'").run(id);
+  }
+
+  // Called in the same SQLite transaction as the new Process deadline.
+  charge(id: string, cost: number, limit: number) {
+    return (
+      this.#db
+        .prepare(
+          `UPDATE compute_queue SET charge=charge+?
+      WHERE id=? AND state IN ('running','shared') AND charge<=?
+        AND ? >= (SELECT coalesce(sum(charge),0) FROM compute_queue WHERE charge>0)`,
+        )
+        .run(cost, id, limit - cost, this.limit - cost).changes === 1
+    );
   }
 
   retain(id: string, lease: Lease, until: number) {
@@ -120,7 +138,7 @@ export class Queue {
     this.#db
       .prepare(
         `UPDATE compute_queue SET state='retained',lease=?,deadline=?
-      WHERE id=? AND state='running' AND computer=?`,
+      WHERE id=? AND state IN ('running','shared') AND computer=?`,
       )
       .run(lease.id, until, id, lease.computer);
     return this.find(id)!.state === "retained";

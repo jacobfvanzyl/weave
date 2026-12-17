@@ -1,6 +1,6 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
 import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
-import { compile, int, obj, opt, str } from "@earendil-works/pi-schema";
+import { bool, compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
 import { fileRead, relativePath } from "./file-policy.ts";
@@ -67,6 +67,20 @@ const shell = {
   description: "Run a shell command in the selected working tree.",
   inputSchema: obj({ command: str() }),
 };
+const launchTools = [
+  {
+    name: "weave_shell",
+    description:
+      "Run a fresh command in the shared working directory. Set background to true to return a Process ID and keep it running after the turn. Use weave_api for process.logs and process.stop.",
+    inputSchema: obj({ command: str(), background: opt(bool()), name: opt(str()) }),
+  },
+  {
+    name: "weave_terminal",
+    description:
+      "Open a persistent interactive Terminal. Optional shell is bash, sh or zsh. Use weave_api to inspect and send input only while you hold control.",
+    inputSchema: obj({ shell: opt(str()), name: opt(str()) }),
+  },
+];
 
 const api = {
   name: "weave_api",
@@ -81,6 +95,15 @@ const api = {
         generation: opt(str()),
         text: opt(str()),
         turnId: opt(str()),
+        id: opt(str()),
+        epoch: opt(int()),
+        cursor: opt(int()),
+        before: opt(int()),
+        screen: opt(bool()),
+        columns: opt(int()),
+        rows: opt(int()),
+        hours: opt(int()),
+        keepAlive: opt(bool()),
       }),
     ),
   }),
@@ -120,7 +143,7 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
     });
     return;
   }
-  const visible = operations(services.children ? "parent" : "agent");
+  const visible = operations(services.children ? "parent" : "agent", !!services.processes);
   const noArgs =
     Object.keys(args).length === 1 ||
     (Object.keys(args).length === 2 &&
@@ -139,7 +162,12 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
 }
 
 export function catalog(services: Services) {
-  return [...fileTools(services), ...(services.compute ? [shell] : []), api, ...(services.mcp?.tools ?? [])];
+  return [
+    ...fileTools(services),
+    ...(services.processes ? launchTools : services.compute ? [shell] : []),
+    api,
+    ...(services.mcp?.tools ?? []),
+  ];
 }
 
 // The private target is a versioned grant reference, never a credential.
@@ -150,6 +178,20 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const refuse = (message: string) => {
     c.reply = result(message, true);
   };
+  if (
+    services.processes &&
+    (launchTools.some((t) => t.name === name) ||
+      (name === api.name && typeof args.method === "string" && args.method.startsWith("process.")))
+  ) {
+    const context = s.home ? services.session(s.home) : { tree: s.tree };
+    if (!context || (s.home && !context.compute && name !== api.name)) return refuse("Compute unavailable");
+    c.service = "processes";
+    c.key = s.generation + "/" + callId;
+    const revision = s.revisions?.find((r) => r.tree === context.tree)?.revision;
+    c.target = { ...context, home: s.home, ...(revision != null ? { revision } : {}) };
+    c.pinning = true;
+    return;
+  }
   if (name === api.name) return apiCall(s, c, services, append);
   if (name === ask.name) {
     if (typeof args.question !== "string" || !args.question) return refuse("Empty question");
@@ -191,7 +233,8 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
 
 export function present(c: Operation, service: Service, append: Append) {
   const { name, callId } = c;
-  if (c.service !== "files" || !fileRead(name)) c.requestId = callId;
+  if (c.service === "processes" ? c.target.process?.confirm : c.service !== "files" || !fileRead(name))
+    c.requestId = callId;
   append({
     kind: "toolProposed",
     tool: name,

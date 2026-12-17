@@ -612,6 +612,12 @@
               "type": "string",
               "const": "toolStarted"
             },
+            "processId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "turnId": {
               "type": "string"
             }

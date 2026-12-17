@@ -15,7 +15,12 @@ const derived = (
 ) => `#[derive(Clone,${copy ? " Copy," : ""} Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature="schema",derive(schemars::JsonSchema))]`;
 function type(n: ts.TypeNode): string {
-  if (ts.isTypeReferenceNode(n) && !n.typeArguments) return n.typeName.getText();
+  if (ts.isTypeReferenceNode(n) && !n.typeArguments) {
+    // Keep other directory replies small. The Rust representation has
+    // no effect on the generated wire format or JSON Schema.
+    const name = n.typeName.getText();
+    return name === "ProcessResult" ? "Box<ProcessResult>" : name;
+  }
   if (ts.isArrayTypeNode(n)) return "Vec<" + type(n.elementType) + ">";
   if (ts.isUnionTypeNode(n) && n.types.length === 2 && n.types[1].getText() === "null")
     return "Option<" + type(n.types[0]) + ">";

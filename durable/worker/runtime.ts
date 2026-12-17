@@ -2,9 +2,15 @@ import type { MiniflareWorkerConfig } from "miniflare";
 // Shared local workerd setup for the restart and Dispatcher tests.
 import { join } from "node:path";
 import { build } from "esbuild";
-import { Miniflare } from "miniflare";
+import { Miniflare, Response } from "miniflare";
+import { serve } from "../processes/binding.ts";
+import type { Envelope, ProcessPort } from "../processes/contract.ts";
 
-export async function runtimeFor(dir: string, bindings: Record<string, string> = {}) {
+export async function runtimeFor(
+  dir: string,
+  bindings: Record<string, string> = {},
+  processes?: ProcessPort,
+) {
   const name = "NativeThread";
   const bundle = await build({
     entryPoints: [join(import.meta.dirname, "native.ts")],
@@ -27,6 +33,14 @@ export async function runtimeFor(dir: string, bindings: Record<string, string> =
     exports: { [name]: { type: "durable-object", storage: "sqlite" } },
   };
   if (bindings.DIRECTORY_ID) {
+    if (processes)
+      config.env!.PROCESSES = {
+        type: "fetcher",
+        async handler(request) {
+          const { body, status } = await serve(processes, (await request.json()) as Envelope);
+          return new Response(body, { status });
+        },
+      };
     config.env!.DIRECTORIES = { type: "durable-object", worker: "probe", exportName: "ThreadDirectory" };
     config.exports!.ThreadDirectory = { type: "durable-object", storage: "sqlite" };
   }

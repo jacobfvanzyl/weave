@@ -3,6 +3,7 @@ import type { createModels } from "@earendil-works/pi-ai/models";
 import type { Answer, Body, Cursor, Frame, Item } from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
 import type { Decision } from "../../protocol/compute/policy.ts";
+import type { Preview } from "../processes/contract.ts";
 import type { ToolSpec, result, unknown } from "../waits.ts";
 
 export type Command = Extract<Body, { kind: "command" }>;
@@ -30,6 +31,7 @@ export type Selection = {
   compute?: string | null;
 };
 export type Target = Selection & {
+  process?: Preview;
   home?: string | null;
   grant?: string;
   revision?: number;
@@ -57,7 +59,7 @@ export type Call = {
   name: string;
   args: JsonObject;
   callId: string;
-  service?: "files" | "compute" | "mcp" | "children";
+  service?: "files" | "compute" | "processes" | "mcp" | "children";
   key?: string;
   target?: Target;
   requestId?: string;
@@ -89,6 +91,7 @@ export type Services = {
     pin?(target: Target): Promise<{ revision: number; revisionId: string }>;
   };
   compute?: Service;
+  processes?: Service & { preview(op: Operation): Promise<Preview> };
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
   mcp?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
 };

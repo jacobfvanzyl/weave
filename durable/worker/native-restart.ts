@@ -17,6 +17,10 @@ import { promisify } from "node:util";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { runtimeFor } from "./runtime.ts";
+import type { ProcessPort } from "../processes/contract.ts";
+import { machineProcesses } from "../test/process-fixture.ts";
+import { binary as machine } from "../test/permanent.ts";
+import { until } from "../test/machine.ts";
 
 const random = () => randomBytes(32).toString("base64url");
 const binary = process.env.WEAVE_TEST_DISPATCHER;
@@ -404,13 +408,14 @@ test(
   },
 );
 
-async function managed(t: TestContext) {
+async function managed(t: TestContext, processes?: ProcessPort) {
   const dir = await mkdtemp(join(tmpdir(), "wve-directory-"));
   const threadId = "wt-" + randomBytes(16).toString("base64url");
   const clientSecret = random();
   const start = await runtimeFor(
     join(dir, "objects"),
     { THREAD_ID: threadId, DIRECTORY_ID: threadId, CLIENT_SECRET: clientSecret },
+    processes,
   );
   let runtime = start();
   t.after(async () => {
@@ -468,6 +473,67 @@ async function managed(t: TestContext) {
     },
   };
 }
+
+test(
+  "two CLI clients use the Dispatcher, workerd Pi and a shared Host after closing the originating Thread",
+  { skip: !binary || !machine, timeout: 60000 },
+  async (t) => {
+    const host = await machineProcesses(t);
+    const { thread, cli, run, wait, restart, restartDispatcher, events, dir } = await managed(t, host.port);
+    const { threadId } = await thread("create");
+    const api = (name: string, args: object) =>
+      cli("api", "call", "process." + name, "--args", JSON.stringify(args));
+    await thread("prompt", threadId, "terminal sh", "--key", "term");
+    const pending = await wait(threadId, true);
+    assert.equal(pending.state.home, null);
+    assert.match(pending.request.summary, /Persistent interactive Terminal/);
+    assert.deepEqual((await api("list", {})).processes, []);
+    await restart();
+    await thread("decide", threadId, "term", pending.state.pending, "allow");
+    await wait(threadId);
+    const id = (await events(threadId)).find((e) => e.kind === "toolStarted").processId;
+    const inspect = () => cli("process", "inspect", id, "--json");
+    await until(async () => (await inspect()).state === "running");
+    assert.equal((await inspect()).controller, threadId);
+    await run("process", "input", id, "printf 'device-%s\\n' two\n");
+    await until(async () => (await run("process", "logs", id)).includes("device-two"));
+    assert.equal((await api("inspect", { id })).process.controller, null);
+    await run("process", "handoff", id, threadId);
+    assert.equal((await inspect()).controller, threadId);
+    await promisify(execFile)("python3", [join(import.meta.dirname, "../test/attach.py"), binary!, id], {
+      env: {
+        PATH: process.env.PATH,
+        HOME: dir,
+        TERM: "xterm-256color",
+        SHELL: "/bin/sh",
+        WEAVE_DISPATCHER_DIR: dir,
+      },
+      timeout: 18000,
+    });
+    const detached = await inspect();
+    assert.equal(detached.state, "running");
+    assert.equal(detached.controller, null);
+    assert.deepEqual([detached.columns, detached.rows], [88, 31]);
+    await run("process", "handoff", id, threadId);
+    await thread("close", threadId);
+    await restartDispatcher();
+    await host.restart();
+    await restart();
+    assert.equal((await inspect()).state, "running");
+    assert.equal((await cli("process", "--json")).id, id);
+    await run("process", "input", id, "printf 'survived-%s\\n' close\n");
+    await until(async () => (await run("process", "logs", id)).includes("survived-close"));
+    await run("process", "stop", id);
+    await until(async () => (await inspect()).state === "cancelled");
+    assert.equal((await inspect()).published, 1);
+    const plan = await cli("process", "start", "echo hello", "--key", "plan", "--plan", "--json");
+    assert.equal(plan.kind, "plan");
+    const started = await api("start", { id: plan.id, approval: plan.approval });
+    assert.equal(started.process.id, plan.id);
+    assert.equal(await run("process", "attach", plan.id), "hello");
+    await assert.rejects(api("handoff", { id, key: "spoof", epoch: 0, caller: "owner" }));
+  },
+);
 
 test(
   "directory creates on demand, moves and detaches without redirecting work, and seals explicitly",

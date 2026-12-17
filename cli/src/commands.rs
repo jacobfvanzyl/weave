@@ -12,6 +12,7 @@ pub mod edge;
 pub mod hosts;
 pub mod inbox;
 pub mod ingress;
+pub mod process;
 pub mod projects;
 pub mod schedules;
 pub mod screens;

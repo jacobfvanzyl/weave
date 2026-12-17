@@ -18,11 +18,13 @@ import type { GitAccess } from "../connections/git.ts";
 
 export type Connector = readonly [string, ...string[]];
 type Page = {
+  start: number;
   output: { stream: Output["stream"]; data: string; end: number }[];
   gap: boolean;
   exit: Exit | null;
 };
 type Hello = {
+  processes?: number;
   git?: number;
   environment?: number;
   writerFence?: number;
@@ -158,6 +160,7 @@ export class HostProvider extends LeasedProvider {
       if (
         hello.version !== 1 ||
         hello.environment !== 1 ||
+        hello.processes !== 1 ||
         (this.#git && hello.git !== 1) ||
         ("reserve" in this.replica && hello.writerFence !== 1) ||
         hello.os !== os ||
@@ -191,7 +194,7 @@ export class HostProvider extends LeasedProvider {
   protected async prepareEnvironment(step: Bootstrap) {
     const link = await this.connect();
     this.authorize();
-    await link.call("bootstrap", "", { ...step, grant: this.#git?.reference });
+    await link.call("bootstrap", "", { ...step, grant: this.#git?.reference, shared: this.store.source });
   }
   protected async cleanup() {
     await this.disconnect();
@@ -200,10 +203,14 @@ export class HostProvider extends LeasedProvider {
     const { directory, program } = entry.request;
     const run = entry.run!;
     const link = await this.connect();
+    const peer = this.sibling(entry);
     if ("reserve" in this.replica) {
       try {
-        if (program.mode === "terminal") throw new SpawnRefused("Terminal writer lifetime unavailable");
-        run.reservation = await this.replica.reserve(entry.request.revision);
+        if (program.mode === "terminal" && !(this.replica.live && entry.request.shared))
+          throw new SpawnRefused("Terminal writer lifetime unavailable");
+        run.reservation = peer
+          ? { writer: peer.writer, root: peer.root, live: true }
+          : await this.replica.reserve(entry.request.revision, entry.request.shared);
       } catch (error) {
         if (error instanceof SpawnRefused) {
           delete entry.run;
@@ -214,6 +221,17 @@ export class HostProvider extends LeasedProvider {
       // Both the reservation and launch intent must survive losing the
       // following reply. Recovery may observe, never redispatch.
       this.store.save(entry);
+    }
+    if (run.reservation?.live) {
+      if (!("verify" in this.replica) || !this.replica.verify) throw Error("Missing live verification");
+      try {
+        await this.replica.verify(run.reservation, entry.request.revision);
+      } catch {
+        if (!peer) await this.replica.refused(run.reservation);
+        delete entry.run;
+        this.store.save(entry);
+        throw new SpawnRefused("Approved live revision unavailable");
+      }
     }
     const access = this.#git;
     const git = access && { reference: access.reference, repository: access.repository };
@@ -226,11 +244,13 @@ export class HostProvider extends LeasedProvider {
               program,
               root: run.reservation?.root,
               environment: this.environmentDirectory,
+              shared: entry.request.shared ? this.store.source : undefined,
+              deadline: entry.request.limitMs ? run.deadline : undefined,
               git,
             },
           });
     if (result?.refused) {
-      if ("reserve" in this.replica && run.reservation) await this.replica.refused(run.reservation);
+      if ("reserve" in this.replica && run.reservation && !peer) await this.replica.refused(run.reservation);
       delete entry.run;
       this.store.save(entry);
       throw new SpawnRefused("Working directory unavailable or replica busy");
@@ -253,6 +273,8 @@ export class HostProvider extends LeasedProvider {
     }
     if (
       typeof page.gap !== "boolean" ||
+      !Number.isSafeInteger(page.start) ||
+      page.start < cursor ||
       !(
         page.exit === null ||
         page.exit?.kind === "cancelled" ||
@@ -260,12 +282,17 @@ export class HostProvider extends LeasedProvider {
       )
     )
       throw Error("Invalid exit proof");
+    cursor = page.start;
     for (const frame of page.output) {
       const bytes = Buffer.from(frame.data, "base64");
-      cursor += bytes.length;
-      if (cursor !== frame.end || cursor > 65536 || !["stdout", "stderr", "terminal"].includes(frame.stream))
+      if (
+        cursor + bytes.length !== frame.end ||
+        frame.end - page.start > 65536 ||
+        !["stdout", "stderr", "terminal"].includes(frame.stream)
+      )
         throw Error("Invalid Host output");
-      this.store.append(id, frame.stream, bytes);
+      this.store.append(id, frame.stream, bytes, cursor);
+      cursor = frame.end;
     }
     run.session = id;
     if (page.exit) {
@@ -300,8 +327,26 @@ export class HostProvider extends LeasedProvider {
     checkSize(size);
     await this.#control(handle, "resize", { size });
   }
-  screen(handle: ProcessHandle) {
-    return this.#control<string>(handle, "screen");
+  async screen(handle: ProcessHandle) {
+    return (await this.snapshot(handle)).content;
+  }
+  async snapshot(handle: ProcessHandle) {
+    const result = await this.#control<{ content: string; cursor: number }>(handle, "screen");
+    if (typeof result?.content !== "string" || !Number.isSafeInteger(result.cursor) || result.cursor < 0)
+      throw Error("Invalid screen receipt");
+    // Format and streamed output share the holder's ordering. Catch up to
+    // that exact point before giving the client a cursor into the log.
+    if (result.cursor > this.store.offset(handle.id)) {
+      await this.serial(async () => {
+        const entry = this.store.find("id", handle.lease.id);
+        if (entry?.run?.handle.id === handle.id && !entry.run.exit) await this.refresh(entry);
+      });
+    }
+    if (result.cursor > this.store.offset(handle.id)) throw Error("Screen ahead of output");
+    return result;
+  }
+  protected async renew(entry: Reservation, deadline: number) {
+    await (await this.connect()).call("extend", entry.run!.handle.id, { deadline });
   }
   async cancel(handle: ProcessHandle) {
     if (!this.process(handle).exit) await this.#control(handle, "cancel");
