@@ -13,6 +13,7 @@ import { type SidebarViewName, hostGroup, projectGroup, sectionGroup, toggleGrou
 import { type GroupFold, GroupHeading, SectionHeading } from '@/components/group-heading';
 import { ActivityIndicator } from '@/components/activity-indicator';
 import { FirstHost, Home } from '@/components/home';
+import { ProcessLauncher } from '@/components/processes/picker';
 import { WorkRow } from '@/components/work-row';
 import { SidebarResizeHandle } from '@/components/sidebar-resize';
 import { BotList } from '@/components/bots/bot-list';
@@ -471,6 +472,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
           ? <div className='min-w-0 px-2'><FirstHost /></div>
           : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
         {model.native && <NativeList client={model.native} onNewBot={onNewBot} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
+        {model.native?.managed && <ProcessLauncher client={model.native} selected={selected} onOpen={onOpen} />}
         {home ? <Home model={model} inline /> : (
           <>
             {phone && !query && pinned.length > 0 && (

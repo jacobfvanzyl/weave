@@ -4,6 +4,15 @@ import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
 import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item } from '../../../protocol/thread/v2';
 import type { Connector, Transport } from './connection';
+import type { ProcessAction, ProcessResult } from '../../../protocol/thread/v2';
+export type { ProcessAction, ProcessInfo, ProcessResult } from '../../../protocol/thread/v2';
+
+export const processId = (id: unknown): id is string => typeof id === 'string' && /^wp-[\w-]{22}$/.test(id);
+export const processSelection = (id: string) => 'process/' + id;
+export function selectedProcess(key?: string) {
+  const id = key?.startsWith('process/') ? key.slice(8) : undefined;
+  return processId(id) ? id : undefined;
+}
 
 export type State = Extract<Body, { kind: 'state' }>;
 type Mutation = Extract<Body, { kind: 'command' | 'manage' }>;
@@ -126,6 +135,24 @@ export class NativeThreads {
     const ids = await this.#list();
     if (revision === this.#revision) this.#inventory([...ids].reverse());
     return ids;
+  }
+
+  async process(action: ProcessAction): Promise<ProcessResult> {
+    if (!this.managed) throw new Error('Processes require a connected directory.');
+    const reply = await this.#request({ kind: 'process', action });
+    if (reply.kind === 'process') {
+      const r = reply.result;
+      if (action.kind === 'list' && r.kind === 'list' && Array.isArray(r.processes) &&
+          r.processes.every((p) => processId(p.id))) return r;
+      if (action.kind === 'plan' && r.kind === 'plan' && processId(r.id) && r.approval && typeof r.summary === 'string') return r;
+      if ('id' in action && 'process' in r && processId(action.id) && r.process.id === action.id &&
+          Number.isSafeInteger(r.process.epoch)) {
+        if (action.kind === 'logs') {
+          if (r.kind === 'logs' && Number.isSafeInteger(r.next) && r.next >= (action.cursor ?? 0) && Array.isArray(r.output)) return r;
+        } else if (r.kind === 'status') return r;
+      }
+    }
+    throw new Error('Invalid Process receipt.');
   }
 
   async #list() {

@@ -1,6 +1,7 @@
 // Synthetic public frames for the offline UI check. No Dispatcher or model.
 import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
 import { NativeThreads, type State } from '../native-threads';
+import { processFixture } from './process-fixture';
 
 const title = 'Fix the reconnect test';
 const first = 'wt-d_01234567890123456789';
@@ -10,6 +11,7 @@ const initial = (): State => ({
 });
 
 export function nativeFixture() {
+  const process = processFixture(first);
   const items: Item[] = [
     { kind: 'input', turnId: 'test', text: title },
     { kind: 'assistant', text: 'The test starts a second connection before the first one closes. I’ll wait for the **close event** before checking the replay cursor.' },
@@ -26,6 +28,7 @@ export function nativeFixture() {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
+        if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
         const threadId = keys.get(request.key) ?? 'wt-' + crypto.randomUUID().slice(0, 22);

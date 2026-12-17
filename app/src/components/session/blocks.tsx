@@ -1,10 +1,13 @@
 // The Block types this app draws (ADR 0031, WVE-203): a name and a mark for a Block's rail, and
 // what fills the Block. A Block of a type that isn't here shows its type and props as text, the
 // floor every device has (ADR 0018).
-import { useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NativeThread } from '@/components/native-thread';
+import { ProcessPane } from '@/components/processes/pane';
+import { PROCESS_BLOCK, processOf } from '@/session/blocks';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ArrowDown01Icon, BubbleChatIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons';
+import { TerminalKeyBar } from '../terminal-key-bar';
+import { BubbleChatIcon, ComputerTerminal01Icon } from '@hugeicons/core-free-icons';
 import { type AppController, type OpenSession, type TerminalSummary, type ThreadSummary, threadController, threadKey } from '@/app/app-controller';
 import { useCommand } from '@/app/commands';
 import { openExternal } from '@/app/external-links';
@@ -204,58 +207,6 @@ function TerminalStatus({ state, notice, retry }: { state: SurfaceState; notice?
   );
 }
 
-const BAR_KEYS = [
-  { title: 'esc', key: 'Escape', label: 'Escape' },
-  { title: 'ctrl', key: 'Control', label: 'Control' },
-  { title: 'tab', key: 'Tab', label: 'Tab' },
-  { title: '←', key: 'ArrowLeft', label: 'Left' },
-  { title: '↓', key: 'ArrowDown', label: 'Down' },
-  { title: '↑', key: 'ArrowUp', label: 'Up' },
-  { title: '→', key: 'ArrowRight', label: 'Right' },
-] as const;
-
-/** How long an arrow is held before it repeats, and how often it does, in milliseconds. */
-const REPEAT = { after: 400, every: 70 };
-
-/**
- * Esc, Ctrl, Tab and the arrows over a software keyboard, which has none of them, and a key that
- * hides it, which the iPhone's lacks. Ctrl is for the next key, from the bar or the keyboard.
- * Arrows repeat while held. A press leaves the keyboard with the terminal.
- */
-function TerminalKeyBar({ control, press }: { control: boolean; press(key: string): void }) {
-  const repeating = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const stop = () => clearTimeout(repeating.current);
-  useEffect(() => stop, []);
-  const down = (key: string) => (event: ReactPointerEvent) => {
-    event.preventDefault();
-    stop();
-    press(key);
-    if (!key.startsWith('Arrow')) return;
-    const again = () => {
-      press(key);
-      repeating.current = setTimeout(again, REPEAT.every);
-    };
-    repeating.current = setTimeout(again, REPEAT.after);
-  };
-  const button = 'h-9 min-w-0 flex-1 rounded-md bg-secondary text-sm text-secondary-foreground select-none touch-manipulation active:bg-accent aria-pressed:bg-primary aria-pressed:text-primary-foreground';
-  return (
-    <div role='toolbar' aria-label='Terminal keys' data-slot='terminal-key-bar' className='flex shrink-0 gap-1.5 bg-background p-1.5'
-      // The terminal keeps the keyboard: a tap here mustn't move it. WebKit moves it on the mouse
-      // press it makes after a touch ends, which only cancelling the touch's end stops.
-      onTouchEnd={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}>
-      {BAR_KEYS.map(({ title, key, label }) => (
-        <button key={key} type='button' tabIndex={-1} aria-label={label} aria-pressed={key === 'Control' ? control : undefined} className={button}
-          onPointerDown={down(key)} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}>
-          {title}
-        </button>
-      ))}
-      <button type='button' tabIndex={-1} aria-label='Hide keyboard' className={button} onPointerDown={down('Hide')}>
-        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} className='mx-auto size-4' />
-      </button>
-    </div>
-  );
-}
-
 /** A terminal drawn in the page, on a canvas, by libghostty-vt in WebAssembly (ADR 0032, WVE-205), on every device in the app's shell. */
 function PageTerminal({ terminal, attach, focused }: DrawnProps) {
   const host = useRef<HTMLDivElement>(null);
@@ -362,7 +313,13 @@ const native: BlockType = {
   Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} controller={context.controller} block />,
 };
 
-const types = new Map<string, BlockType>([[NATIVE_BLOCK, native], [THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
+const processView: BlockType = {
+  icon: ComputerTerminal01Icon,
+  title: (block) => 'Process ' + (processOf(block)?.slice(-7) ?? ''),
+  Body: ({ block, context }) => <ProcessPane id={processOf(block) ?? ''} client={context.controller.model.native} block />,
+};
+
+const types = new Map<string, BlockType>([[NATIVE_BLOCK, native], [PROCESS_BLOCK, processView], [THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);
 
 /** Adds a Block type, or replaces one: its reverse-DNS name, and how it's drawn. */
 export const registerBlockType = (type: string, definition: BlockType) => { types.set(type, definition); };

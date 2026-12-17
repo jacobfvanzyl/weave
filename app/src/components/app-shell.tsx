@@ -1,4 +1,6 @@
 import { NativeThread } from './native-thread';
+import { ProcessPane } from './processes/pane';
+import { selectedProcess } from '@/host/native-threads';
 import { NativePicker, NewNamedThread } from './native-threads';
 import { selectedNative, selection } from '@/host/native-threads';
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -169,6 +171,8 @@ function PhoneShell({ controller, sidebarView, sessions, session, selected, onOp
   const back = () => onOpenSession(undefined);
   const leading = <BackButton count={waiting} onBack={back} />;
   const native = selectedNative(selected);
+  const process = selectedProcess(selected);
+  if (process) return <ProcessPane id={process} client={controller.model.native} leading={leading} />;
   if (native) return <NativeThread id={native} controller={controller} leading={leading} />;
   if (!selected) {
     return <SessionList controller={controller} sidebarView={sidebarView} sessions={sessions} onOpen={onOpenSession} onOpenTab={onOpenTab} onOpenBot={(id) => onOpenSession(botSelection(id))} onNewBot={onNewBot}
@@ -190,6 +194,7 @@ function PhoneShell({ controller, sidebarView, sessions, session, selected, onOp
 
 function SplitShell({ controller, sidebarView, sessions, session, selected, frontTab, onOpenTab, onFrontTab, bot, botSession, waiting, onOpenBotPage, onNewBot, reveal, onRevealed, onOpenSession, onOpenThread, onCreated, onOpenHosts, onNewSession, onAddProject, onCloneProject, onEndSession, onSessionEnded }: ShellProps) {
   const native = selectedNative(selected);
+  const process = selectedProcess(selected);
   const { setOpenMobile, toggleSidebar } = useSidebar();
   useCommand('sidebar.toggle', toggleSidebar);
   // The toggle is in the list's rail while the list shows, and in the Session's while it doesn't.
@@ -211,7 +216,8 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
           leading={hidden ? undefined : <SidebarToggle waiting={waiting} />} />
       </Sidebar>
       <SidebarInset className='min-h-0 min-w-0 overflow-hidden'>
-        {native
+        {process ? <ProcessPane id={process} client={controller.model.native} leading={leading} />
+          : native
           ? <NativeThread id={native} controller={controller} leading={leading} />
           : bot
           ? <BotView controller={controller} bot={bot} session={botSession} leading={leading} reveal={reveal} onRevealed={onRevealed}
@@ -300,7 +306,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   const botId = selectedBot(selected);
   const bot = botId ? model.bots?.find(({ id }) => id === botId) : undefined;
   const botSessionAt = bot ? botSessionKey(bot, model.threads) : undefined;
-  const showing = selectedNative(selected) ? undefined : botId ? botSessionAt : selected;
+  const showing = selectedNative(selected) || selectedProcess(selected) ? undefined : botId ? botSessionAt : selected;
 
   useEffect(() => saveLastSession(selected), [selected]);
   // Session switches within one pairing retain selected files in memory.

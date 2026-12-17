@@ -51,7 +51,105 @@ function controls(page: Page, id: string, idiom: string, mod: string) {
 }
 
 type Flow = { mock: string; run(ui: ReturnType<typeof controls>): Promise<void> };
+
+// Check for visible glyphs at the final layout size, including when a
+// takeover changes the footer height after reattaching to a live PTY.
+async function terminalDrawn(page: Page) {
+  await page.waitForFunction(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('[data-slot="page-terminal"][role="group"] canvas');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx || !canvas.width || !canvas.height) return false;
+    const { width, height } = canvas.getBoundingClientRect();
+    if (canvas.width !== Math.round(width * devicePixelRatio) || canvas.height !== Math.round(height * devicePixelRatio)) return false;
+    const pixels = ctx.getImageData(0, 0, Math.min(600, canvas.width), Math.min(130, canvas.height)).data;
+    let bright = 0;
+    for (let i = 1; i < pixels.length; i += 4) if (pixels[i] > 140 && ++bright > 90) return true;
+    return false;
+  });
+}
 const flows: Record<string, Flow> = {
+  processBlock: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone, mod }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('New Session on build').click();
+      await role('form', 'New Session').getByLabel('Start with').selectOption({ label: 'Thread' });
+      await button('Start').click();
+      await role('textbox', 'Message Thread').waitFor();
+      await page.keyboard.press(mod + '+k');
+      await role('combobox', 'Search work and commands').fill('>open a process');
+      await role('option', /Open a Process/).click();
+      await button('New Process').click();
+      await role('textbox', 'Command').fill('bun run check');
+      await role('textbox', 'Name').fill('Project checks');
+      await button('Review placement').click();
+      await button('Approve and start').click();
+      await role('heading', 'Project checks').waitFor();
+      await button(/^Close Process /).click();
+      // Closing a split can focus the first Block in the fixture. The
+      // phone shows only the selected Block, so return to the native one.
+      if (phone) await role('tab', /^Thread /).click();
+      await role('textbox', 'Message Thread').waitFor();
+      const add = async () => {
+        await button('New tab').click();
+        await role('menuitem', 'Open a Process…').click();
+        await button(/^Preview server/).click();
+        await role('group', 'Terminal Preview server').locator('canvas').waitFor();
+        await button('Take over').waitFor();
+        await terminalDrawn(page);
+      };
+      await add();
+      await capture('attached');
+      await button(/^Close Process /).click();
+      await role('textbox', 'Message Thread').waitFor();
+      await add();
+      await button('Take over').click();
+      await page.getByText('You have input', { exact: true }).waitFor();
+      await terminalDrawn(page);
+      await capture('reopened');
+    },
+  },
+  processes: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('Processes').click();
+      await button(/^Preview server/).waitFor();
+      await capture('list');
+      await button('New Process').click();
+      if (await button('Command').getAttribute('aria-pressed') !== 'true')
+        throw new Error('A new Process should default to a fresh command');
+      await role('textbox', 'Command').fill('bun run check');
+      await role('textbox', 'Name').fill('Check the app');
+      await button('Review placement').click();
+      await button('Approve and start').waitFor();
+      await capture('plan');
+      await button('Back').click();
+      await button('Back').click();
+      await button(/^Preview server/).click();
+      const terminal = role('group', 'Terminal Preview server');
+      await terminal.locator('canvas').waitFor();
+      await button('Take over').waitFor();
+      await terminalDrawn(page);
+      await capture('running');
+      await terminal.locator('canvas').click();
+      await page.keyboard.type('work');
+      await button('Give Pi input').click();
+      await button('Hand over').click();
+      await button('Take over').waitFor();
+      await button('Extend').click();
+      await capture('extend');
+      await button('Extend once').click();
+      await button('Details').click();
+      await page.getByText('0.042', { exact: true }).waitFor();
+      await button('Close').first().click();
+      await button('Stop').click();
+      await button('Stop Process').click();
+      await page.getByText('Published revision 43').waitFor();
+      await terminalDrawn(page);
+      await capture('stopped');
+    },
+  },
   nativeSession: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {

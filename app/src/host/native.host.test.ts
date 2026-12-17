@@ -5,12 +5,124 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
 import { sessionKey } from '@/app/app-controller';
-import { nativeBlock, place } from '@/session/blocks';
+import { nativeBlock, place, processBlock, processOf } from '@/session/blocks';
+import { layoutBlocks } from '@/session/layout';
 import { devStore, startDevDispatcher } from './testing/dev-dispatcher';
 import { devHostAvailable, startDevHost, until, weave } from './testing/dev-host';
 
 const durable = fileURLToPath(new URL('../../../durable/', import.meta.url));
 const worker = join(durable, 'worker/native-local.ts');
+const computeHost = join(weave, '../weave-compute-host');
+// bun --bun puts its own "node" on PATH. The Process controller needs
+// node:sqlite and the Worker fixture needs the real Node runtime.
+const node =
+  process.env.WEAVE_TEST_NODE ??
+  Bun.which('node', {
+    PATH: process.env.PATH?.split(':')
+      .filter((dir) => !dir.includes('/bun-node-'))
+      .join(':'),
+  }) ??
+  'node';
+
+it.skipIf(!devHostAvailable() || !existsSync(computeHost) || !existsSync(join(durable, 'node_modules/miniflare')))(
+  'two paired app devices share a Process after losing its Block, Session and Thread',
+  async () => {
+    const dispatcher = await startDevDispatcher();
+    await dispatcher.down();
+    const a = devStore().store;
+    const b = devStore().store;
+    const peer = Bun.spawn([node, worker, dispatcher.dir], {
+      env: { ...process.env, WEAVE_TEST_COMPUTE_HOST: computeHost },
+      stdin: 'pipe',
+      stdout: 'pipe',
+      stderr: 'inherit',
+    });
+    let unsubscribe: (() => void) | undefined;
+    let processId: string | undefined;
+    try {
+      expect(new TextDecoder().decode((await peer.stdout.getReader().read()).value).trim()).toBe('ready');
+      await dispatcher.up();
+      for (const [i, device] of [a, b].entries()) {
+        await device.start();
+        await device.actions.pairDispatcher({ url: dispatcher.url, code: await dispatcher.offer('device-' + i) });
+      }
+      const first = a.snapshot().native!;
+      const other = b.snapshot().native!;
+      const thread = await first.create('sessionless');
+      const view = first.view(thread);
+      unsubscribe = view.subscribe(() => {});
+      await until(() => view.snapshot().online, 'attach Pi');
+      view.command({ kind: 'submit', prompt: [{ kind: 'text', text: 'terminal sh' }] }, 'term');
+      await until(() => !!view.snapshot().state?.pending, 'wait for Terminal approval');
+      expect(await other.process({ kind: 'list' })).toMatchObject({ processes: [] });
+      view.command(
+        { kind: 'answer', requestId: view.snapshot().state!.pending!, answer: { kind: 'decision', allow: true } },
+        'term',
+      );
+      await until(() => view.snapshot().state?.active === null, 'start Terminal');
+      const start = view.snapshot().entries.find(({ item }) => item.kind === 'toolStarted')?.item;
+      if (start?.kind !== 'toolStarted' || !start.processId) throw new Error('No Process link');
+      const id = (processId = start.processId);
+      const inspect = async () => {
+        const reply = await other.process({ kind: 'inspect', id });
+        if (reply.kind !== 'status') throw new Error('Missing status');
+        return reply.process;
+      };
+      await until(async () => (await inspect()).state === 'running', 'discover work on another device');
+      const host = await startDevHost();
+      try {
+        const hostId = await dispatcher.join(host, 'mac');
+        await a.refresh();
+        await until(() => a.snapshot().hosts.some((h) => h.id === hostId && h.status === 'connected'), 'reach its layout');
+        const key = sessionKey(hostId, realpathSync(host.cwd));
+        a.actions.selectSession?.(key);
+        a.actions.updateLayout?.(key, (layout) => place(layout, processBlock(id)));
+        await until(() => {
+          const s = a.snapshot().session;
+          return s?.key === key && !!s.saved && layoutBlocks(s.layout).some((block) => processOf(block) === id);
+        }, 'save a view of the Process in a Session');
+        expect(a.snapshot().session?.terminals ?? []).toEqual([]);
+        await a.actions.endSession?.(key);
+      } finally {
+        await host.stop();
+      }
+      const original = await inspect();
+      expect(original.controller).toBe(thread);
+      await other.process({ kind: 'input', key: 'first', id, epoch: original.epoch, text: "printf 'app-%s\\n' two\n" });
+      await expect(
+        first.process({ kind: 'input', key: 'stale', id, epoch: original.epoch, text: 'exit\n' }),
+      ).rejects.toThrow();
+      await until(async () => {
+        const r = await first.process({ kind: 'logs', id, screen: true });
+        return r.kind === 'logs' && !!r.screen?.includes('app-two');
+      }, 'restore the other device’s screen');
+      await first.process({ kind: 'handoff', key: 'give', id, epoch: (await inspect()).epoch, threadId: thread });
+      expect((await inspect()).controller).toBe(thread);
+      view.manage({ kind: 'close' });
+      await until(() => view.snapshot().state?.closed === true, 'close only the Thread');
+      unsubscribe();
+      unsubscribe = undefined;
+      expect((await inspect()).state).toBe('running');
+      await other.process({ kind: 'stop', id, key: 'stop' });
+      await until(async () => (await inspect()).state === 'cancelled', 'stop and publish from the other device');
+      expect((await inspect()).published).toBe(1);
+      processId = undefined;
+    } finally {
+      unsubscribe?.();
+      if (processId)
+        await b
+          .snapshot()
+          .native?.process({ kind: 'stop', id: processId, key: 'cleanup' })
+          .catch(() => {});
+      a.stop();
+      b.stop();
+      peer.stdin.end();
+      await peer.exited;
+      await dispatcher.stop();
+    }
+  },
+  60000,
+);
 
 it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/miniflare')))(
   'a paired device views one native Thread from two Sessions and replays its original approval without either view',
@@ -19,7 +131,7 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
     const { store } = devStore();
     await dispatcher.down();
     const subscriptions: Array<() => void> = [];
-    const peer = Bun.spawn(['node', worker, dispatcher.dir], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+    const peer = Bun.spawn([node, worker, dispatcher.dir], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
     try {
       const ready = await peer.stdout.getReader().read();
       expect(new TextDecoder().decode(ready.value).trim()).toBe('ready');

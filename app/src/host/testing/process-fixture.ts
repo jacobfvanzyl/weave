@@ -1,0 +1,134 @@
+// Public receipts only. No machine or command execution in a browser fixture.
+import type { ProcessAction, ProcessInfo, ProcessResult } from '../native-threads';
+
+export const sampleProcess = 'wp-TvBk8sLDbwaQh_8GAs2cMw';
+
+export function processFixture(threadId: string) {
+  const now = Date.now();
+  const shared: ProcessInfo = {
+    id: sampleProcess,
+    threadId,
+    name: 'Preview server',
+    mode: 'terminal',
+    state: 'running',
+    computer: 'Build',
+    tree: 'weave',
+    directory: 'app',
+    environment: 'web@3',
+    revision: 42,
+    published: null,
+    exitCode: null,
+    createdAt: now - 3300000,
+    startedAt: now - 3300000,
+    deadline: now + 270000,
+    warningAt: now - 30000,
+    costMicros: 21000,
+    hourMicros: 21000,
+    maxCostMicros: 84000,
+    keepAlive: false,
+    controller: threadId,
+    epoch: 0,
+    columns: 80,
+    rows: 24,
+    detail: 'Time limit approaching. Extend this Process to keep it running.',
+  };
+  const rows = new Map<string, ProcessInfo>();
+  const output = new Map<string, string>();
+  rows.set(sampleProcess, shared);
+  output.set(
+    sampleProcess,
+    '\x1b[36m~/weave/app\x1b[0m $ bun run dev\r\n\r\n  \x1b[32mReady\x1b[0m in 312 ms\r\n  Serving on localhost:5174\r\n\r\n  Updated src/app.tsx\r\n',
+  );
+  const work = {
+    ...shared,
+    id: 'wp-TKzyO7aO5Nk2UYD6W3nLAw',
+    name: 'Check types',
+    mode: 'background' as const,
+    computer: 'Mac',
+    controller: null,
+    deadline: null,
+    warningAt: null,
+    hourMicros: null,
+    maxCostMicros: null,
+    costMicros: 0,
+  };
+  rows.set(work.id, { ...work, state: 'conflict', exitCode: 7, detail: 'Publication blocked. Working directory retained.' });
+  const lost = 'wp-mJ7lwKvXa3yft8so13eUfw';
+  rows.set(lost, {
+    ...work,
+    id: lost,
+    name: 'Build library',
+    state: 'unknown',
+    detail: 'Outcome unknown. Work retained. Do not repeat.',
+  });
+  let next: ProcessInfo | undefined;
+  return (a: ProcessAction): ProcessResult => {
+    if (a.kind === 'list') return { kind: 'list', processes: [...rows.values()], before: null };
+    if (a.kind === 'plan') {
+      const id = 'wp-' + crypto.randomUUID().slice(0, 22);
+      next = {
+        ...work,
+        name: a.name ?? 'Shell',
+        controller: null,
+        threadId: null,
+        id,
+        detail: '',
+        mode: !a.command ? 'terminal' : a.background ? 'background' : 'command',
+        state: 'running',
+      };
+      return {
+        kind: 'plan',
+        id,
+        approval: 'fixture',
+        summary: next.name + ' · Mac · weave · revision 42\n' + (a.command ?? 'Persistent Terminal'),
+      };
+    }
+    if (a.kind === 'start' && next?.id === a.id) rows.set(a.id, next);
+    const p = rows.get(a.id)!;
+    const previous = output.get(a.id) ?? '';
+    if (a.kind === 'logs') {
+      const end = new TextEncoder().encode(previous);
+      const screen = a.screen && p.mode === 'terminal' ? previous : null;
+      const data = btoa(String.fromCharCode(...end.slice(a.cursor ?? 0)));
+      return {
+        kind: 'logs',
+        process: p,
+        screen,
+        next: end.length,
+        gap: false,
+        output: data && screen === null ? [{ stream: 'stdout', data }] : [],
+      };
+    }
+    if (a.kind === 'input') {
+      if (p.controller) {
+        p.epoch++;
+        p.controller = null;
+      }
+      output.set(p.id, previous + a.text);
+    }
+    if (a.kind === 'handoff') {
+      p.epoch++;
+      p.controller = a.threadId ?? null;
+    }
+    if (a.kind === 'background') p.mode = 'background';
+    if (a.kind === 'extend') {
+      p.keepAlive = a.keepAlive ?? p.keepAlive;
+      if (a.hours && p.deadline && p.warningAt) {
+        p.deadline += a.hours * 3600000;
+        p.warningAt += a.hours * 3600000;
+        p.costMicros += a.hours * p.hourMicros!;
+        p.detail = '';
+      }
+    }
+    if (a.kind === 'stop') {
+      p.state = 'cancelled';
+      p.published = 43;
+      p.detail = '';
+    }
+    if (a.kind === 'resize') {
+      p.rows = a.rows;
+      p.columns = a.columns;
+    }
+    return { kind: 'status', process: p };
+  };
+}

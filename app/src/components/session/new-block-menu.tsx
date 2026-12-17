@@ -41,7 +41,7 @@ const overPoint = (rect: () => DOMRect) => ({
   },
 });
 
-export function NewBlockMenu({ open, onOpenChange, anchor, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNative, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
+export function NewBlockMenu({ open, onOpenChange, anchor, threads, closed, terminals, elsewhere, remote = [], canTerminals, screenIssue, onNative, onProcess, onNewTerminal, onThread, onTerminal, onApp, onWindow, onDesktop }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   anchor?: NewBlockAnchor;
@@ -55,6 +55,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, threads, closed, term
   canTerminals: boolean;
   screenIssue?: string;
   onNative?(): void;
+  onProcess?(): void;
   onNewTerminal(): void;
   onThread(thread: ThreadSummary): void;
   onTerminal(terminal: TerminalSummary): void;
@@ -74,7 +75,7 @@ export function NewBlockMenu({ open, onOpenChange, anchor, threads, closed, term
     ...elsewhere.terminals.map(terminalRow),
   ];
   const reopen = closed.map((thread) => threadRow(thread, thread.agentName));
-  const fresh = onNative || canTerminals || onApp || onWindow || onDesktop || screenIssue;
+  const fresh = onNative || onProcess || canTerminals || onApp || onWindow || onDesktop || screenIssue;
   const more = reopen.length > 0 || directory.length > 0 || remote.length > 0;
 
   const item = (row: Row) => (
@@ -109,6 +110,9 @@ export function NewBlockMenu({ open, onOpenChange, anchor, threads, closed, term
       <DropdownMenuContent finalFocus={() => !picked.current} aria-label='New Block' anchor={at} align={anchor && 'over' in anchor ? 'center' : 'start'} className='w-auto min-w-48 pointer-coarse:[&_[role=menuitem]]:min-h-11'>
         {onNative && <DropdownMenuItem onClick={onNative}>
           <HugeiconsIcon icon={BubbleChatIcon} aria-hidden />Open a Thread…
+        </DropdownMenuItem>}
+        {onProcess && <DropdownMenuItem onClick={onProcess}>
+          <HugeiconsIcon icon={ComputerTerminal01Icon} aria-hidden />Open a Process…
         </DropdownMenuItem>}
         {canTerminals && (
           <DropdownMenuItem onClick={onNewTerminal}>

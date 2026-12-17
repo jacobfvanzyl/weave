@@ -12,8 +12,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from './ui/input';
 import { Spinner } from './ui/spinner';
 import { Textarea } from './ui/textarea';
+import { ProcessLink } from './processes/pane';
 
-function Event({ item }: { item: Item }) {
+function Event({ item, client }: { item: Item; client: NativeThreads }) {
   switch (item.kind) {
     case 'input':
     case 'steer':
@@ -22,7 +23,7 @@ function Event({ item }: { item: Item }) {
     case 'question': return <p>{item.question}</p>;
     case 'answer': return <p className='text-xs text-muted-foreground'>{item.answer.kind === 'text' ? item.answer.text : item.answer.allow ? 'Allowed' : 'Denied'}</p>;
     case 'toolProposed': return <div className='border-l-2 pl-3 text-xs text-muted-foreground'>{item.summary}</div>;
-    case 'toolStarted': return null;
+    case 'toolStarted': return item.processId ? <ProcessLink id={item.processId} client={client} /> : null;
     case 'toolEnded': return <div className='text-xs text-muted-foreground'>
       {item.outcome === 'unknown' ? 'Outcome unknown. Check the target before retrying.' : item.outcome}
       {item.content.map((content, index) => <pre className='whitespace-pre-wrap' key={index}>
@@ -119,7 +120,7 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
             <h2 className='font-medium'>{bot ? 'Message ' + bot : 'Start a conversation'}</h2>
             <p className='mt-1 text-xs text-muted-foreground'>A Thread can run without a Session. Set a home when the work needs one.</p>
           </div>}
-          {entries.map(({ item, cursor }) => item === request ? null : <Event key={cursor.entryId} item={item} />)}
+          {entries.map(({ item, cursor }) => item === request ? null : <Event key={cursor.entryId} item={item} client={client} />)}
           {state?.partial && <MessageResponse isAnimating>{state.partial}</MessageResponse>}
         </div>
       </div>

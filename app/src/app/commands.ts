@@ -45,6 +45,7 @@ export const COMMANDS = [
   spec('app.window', 'Add App Window…', 'Session', 'Mod+Shift+A', 'app'),
   spec('screen.window', 'Show a Mac Window…', 'Session'),
   spec('terminal.new', 'New Terminal', 'Session', 'Mod+Shift+N'),
+  spec('process.open', 'Open a Process…', 'Session'),
   spec('block.add', 'New Block…', 'Session', 'Mod+O'),
   spec('session.new', 'New Session…', 'Session', undefined, 'ns'),
   spec('worktree.new', 'New Worktree…', 'Session', 'Mod+Alt+N', 'wt'),

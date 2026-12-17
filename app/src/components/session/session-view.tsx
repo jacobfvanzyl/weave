@@ -1,4 +1,5 @@
 import { selectedNative } from '@/host/native-threads';
+import { ProcessPicker } from '@/components/processes/picker';
 // A Session on screen (ADR 0031, WVE-203): its tabs, and in the tab in front its Blocks, docked
 // or floating. The Mac and the iPad lay a tab out as the document has it; the iPhone shows one
 // Block at a time, a tab's Blocks by name to move between. What changes the layout goes to the
@@ -44,7 +45,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import type { ScreenWindow, SessionBlock, SessionTab } from '@/host/protocol';
 import { cn } from '@/lib/utils';
-import { APP_BLOCK, nativeBlock, nativeOf, REMOTE_THREAD_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, remoteBlockOfThread, remoteThreadBlock, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf, threadReference } from '@/session/blocks';
+import { APP_BLOCK, nativeBlock, nativeOf, REMOTE_THREAD_BLOCK, appBlock, blockOfTerminal, blockOfThread, desktopBlock, place, processBlock, processOf, remoteBlockOfThread, remoteThreadBlock, screenBlock, screenOf, screenSource, terminalBlock, terminalOf, threadBlock, threadOf, threadReference } from '@/session/blocks';
 import { botAllows, botLayout, lockedBlock } from '@/session/bots';
 import {
   FLOATING_FRAME,
@@ -403,6 +404,7 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const [error, setError] = useState<string>();
   // New Block, open: where what's picked goes, and where the menu opens.
   const [nativeTarget, setNativeTarget] = useState<Target>();
+  const [processTarget, setProcessTarget] = useState<Target>();
   const [adding, setAdding] = useState<{ target: Target; anchor?: NewBlockAnchor }>();
   // Only build this list while the menu is open. A remote view is never a Session member.
   const remote = useMemo(() => {
@@ -693,6 +695,11 @@ export function SessionView({ controller, session, members, leading, phone = fal
   const docked = Boolean(found?.path);
   const pinned = Boolean(focused && isLocked(focused));
   useCommand('thread.new', () => setNativeTarget(here()), !bot && Boolean(model.native));
+  const openProcess = () => {
+    setProcessTarget(adding?.target ?? here());
+    setAdding(undefined);
+  };
+  useCommand('process.open', openProcess, Boolean(model.native?.managed));
   useCommand('screen.desktop', () => {
     // The command opens the Session's existing desktop if possible. New Block still
     // places an additional view where the person asked for one.
@@ -942,7 +949,17 @@ export function SessionView({ controller, session, members, leading, phone = fal
           setPending({ block: block.id });
           setNativeTarget(undefined);
         }} />}
+      {processTarget && model.native && <ProcessPicker client={model.native}
+        visible={new Set(layoutBlocks(layout).flatMap((block) => processOf(block) ?? []))}
+        onClose={() => setProcessTarget(undefined)}
+        onPick={(id) => {
+          const block = layoutBlocks(layout).find((candidate) => processOf(candidate) === id) ?? processBlock(id);
+          update((current) => layoutBlocks(current).some((b) => processOf(b) === id) ? current : place(current, block, processTarget));
+          setPending({ block: block.id });
+          setProcessTarget(undefined);
+        }} />}
       <NewBlockMenu
+        onProcess={model.native?.managed ? openProcess : undefined}
         onNative={!bot && model.native ? () => {
           setNativeTarget(adding?.target ?? here());
           setAdding(undefined);

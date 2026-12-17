@@ -29,6 +29,8 @@ export type ViewOptions = {
   family: string;
   /** Bytes for the terminal's program. */
   input(bytes: Uint8Array): void;
+  /** An observer can select and scroll without sending mouse reports or taking control. */
+  observing?(): boolean;
   /** The grid that fits the view changed. */
   fit(size: TerminalSize): void;
   /** A link the person ⌘-clicked. */
@@ -71,6 +73,7 @@ export class TerminalView {
   readonly #host: HTMLElement;
   readonly #options: ViewOptions;
   readonly #canvas: HTMLCanvasElement;
+  #pixels?: { width: number; height: number };
   readonly #context: CanvasRenderingContext2D | null;
   /** Takes the keyboard: composed text, pastes and copies arrive here. */
   readonly #field: HTMLTextAreaElement;
@@ -272,11 +275,7 @@ export class TerminalView {
     const { width, height } = this.#host.getBoundingClientRect();
     if (width <= 0 || height <= 0) return;
     const scale = window.devicePixelRatio || 1;
-    const [pixelsWide, pixelsHigh] = [Math.round(width * scale), Math.round(height * scale)];
-    if (this.#canvas.width !== pixelsWide || this.#canvas.height !== pixelsHigh) {
-      this.#canvas.width = pixelsWide;
-      this.#canvas.height = pixelsHigh;
-    }
+    this.#pixels = { width: Math.round(width * scale), height: Math.round(height * scale) };
     this.#full = true;
     this.#invalidate();
     const fits = this.#fit();
@@ -326,12 +325,12 @@ export class TerminalView {
   /** Scrolls by `lines`, down if positive: the program's wheel, an editor's arrows, or the scrollback. */
   #scroll(lines: number, at: { x: number; y: number }, mods: number, shift: boolean) {
     const count = Math.min(WHEEL_LINES, Math.abs(lines));
-    if (this.#modes.mouse && !shift) {
+    if (this.#modes.mouse && !shift && !this.#options.observing?.()) {
       for (let line = 0; line < count; line += 1) {
         const bytes = this.#core.mouse({ x: at.x, y: at.y, button: lines < 0 ? 4 : 5, action: 'press', mods, pressed: false });
         if (bytes?.length) this.#options.input(bytes);
       }
-    } else if (this.#modes.alternate) {
+    } else if (this.#modes.alternate && !this.#options.observing?.()) {
       // An editor or a pager has no scrollback of the terminal's: the wheel is its arrows.
       for (let line = 0; line < count; line += 1) {
         const bytes = this.#core.key({ code: lines < 0 ? 'ArrowUp' : 'ArrowDown', mods: 0 });
@@ -378,7 +377,7 @@ export class TerminalView {
       if (key === undefined || key === 'compose') return;
       // Only a program that asked to hear keys let go gets bytes for one.
       const bytes = this.#core.key(key);
-      if (bytes && bytes.length > 0) this.#options.input(bytes);
+      if (bytes && bytes.length > 0 && !this.#options.observing?.()) this.#options.input(bytes);
     }, { signal });
     // A software keyboard's Delete and Return may come without a key going down: the field,
     // which is empty, has nothing to delete, so they're the terminal's keys.
@@ -436,7 +435,7 @@ export class TerminalView {
         return;
       }
       // Shift keeps the mouse for selecting, as in other terminals.
-      if (this.#modes.mouse && !event.shiftKey) {
+      if (this.#modes.mouse && !event.shiftKey && !this.#options.observing?.()) {
         this.#held = { button: button(event), program: true };
         const bytes = this.#core.mouse({ x: at.x, y: at.y, button: button(event), action: 'press', mods: mods(event), pressed: true });
         if (bytes?.length) this.#options.input(bytes);
@@ -450,6 +449,7 @@ export class TerminalView {
     window.addEventListener('mousemove', (event) => {
       const held = this.#held;
       if (!held && !(this.#modes.mouse && event.target === canvas)) return;
+      if ((!held || held.program) && this.#options.observing?.()) return;
       const at = this.#cell(event);
       if (!held || held.program) {
         const bytes = this.#core.mouse({ x: at.x, y: at.y, button: held?.button ?? 0, action: 'motion', mods: mods(event), pressed: held !== undefined });
@@ -472,6 +472,7 @@ export class TerminalView {
       this.#held = undefined;
       const at = this.#cell(event);
       if (held.program) {
+        if (this.#options.observing?.()) return;
         const bytes = this.#core.mouse({ x: at.x, y: at.y, button: held.button, action: 'release', mods: mods(event), pressed: false });
         if (bytes?.length) this.#options.input(bytes);
         return;
@@ -645,6 +646,14 @@ export class TerminalView {
     if (!context || (!full && !frame.changed)) {
       this.#options.probe?.drawn();
       return;
+    }
+    // Resizing clears a canvas. Keep the previous pixels visible between
+    // the ResizeObserver callback and this paint, including during handoff.
+    if (this.#pixels) {
+      const { width, height } = this.#pixels;
+      if (this.#canvas.width !== width) this.#canvas.width = width;
+      if (this.#canvas.height !== height) this.#canvas.height = height;
+      this.#pixels = undefined;
     }
     const scale = window.devicePixelRatio || 1;
     context.setTransform(scale, 0, 0, scale, 0, 0);

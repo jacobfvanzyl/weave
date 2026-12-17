@@ -13,6 +13,11 @@ export const NATIVE_BLOCK = 'weave.native-thread';
 export const nativeBlock = (threadId: string, id = newId()): SessionBlock =>
   ({ id, type: NATIVE_BLOCK, props: { threadId } });
 export const nativeOf = (block: SessionBlock) => prop(block, NATIVE_BLOCK, 'threadId');
+// The Computer controller owns lifetime and publication, even for Terminals.
+export const PROCESS_BLOCK = 'weave.process';
+export const processBlock = (processId: string, id = newId()): SessionBlock =>
+  ({ id, type: PROCESS_BLOCK, props: { processId } });
+export const processOf = (block: SessionBlock) => prop(block, PROCESS_BLOCK, 'processId');
 export const THREAD_BLOCK = 'weave.thread';
 // An older app renders an unknown Block as text. It must never interpret a
 // remote id as a thread owned by this Session, even if the two ids coincide.
