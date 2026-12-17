@@ -52,18 +52,18 @@ export function ChangesSheet({ edits, repo, onClose, onReveal }: {
               <DisplayMenu set={setDisplay} />
             </div>
             <SheetDescription>{git
-              ? 'Read-only comparison on the Thread’s Host.'
+              ? 'Read-only comparison with the current Working Tree.'
               : 'Reported by the agent, newest first. Files may have changed since.'}</SheetDescription>
             {(repo || git) && <div className="mt-1 flex gap-1">
               <Button size="sm" variant={git ? 'ghost' : 'secondary'} aria-pressed={!git} onClick={() => setGit(false)}>Reported edits</Button>
-              <Button size="sm" variant={git ? 'secondary' : 'ghost'} aria-pressed={git} onClick={() => setGit(true)}>Git</Button>
+              <Button size="sm" variant={git ? 'secondary' : 'ghost'} aria-pressed={git} onClick={() => setGit(true)}>{repo?.repo.startsWith('pando:') ? 'Working Tree' : 'Git'}</Button>
             </div>}
             {!git && edits.length > 0 && <div className="mt-2 grid min-w-0 gap-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
               <PathFilter value={filter} onChange={(text) => { setFilter(text); setLimit(30); }} />
               {find.field}
             </div>}
           </SheetHeader>
-          {git ? repo ? <GitReview repo={repo} /> : <p className="p-5 text-sm" role="status">Git is offline. Reconnect to review changes.</p> : (
+          {git ? repo ? <GitReview repo={repo} /> : <p className="p-5 text-sm" role="status">Reconnect to review changes.</p> : (
           <div className='flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain px-3 pt-3 pb-8 sm:px-5'>
             {recent.map((edit, index) => (
               <div key={edit.id} className='min-w-0'>

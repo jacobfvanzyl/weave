@@ -128,3 +128,91 @@ it('lists static placements without opening them or offering directory creation'
   expect(await client.list()).toEqual([id]);
   await expect(client.create('key')).rejects.toThrow('directory');
 });
+
+it.each([true, false])('verifies each private revision and drops its offline copy on denial or reset · AG-UI %s', async agUI => {
+  const { sent, view, receive, peers, unsubscribe } = await start(agUI);
+  const { resources } = await import('./thread-resources');
+  const { transcript, liveTranscript } = await import('@/chat/native-transcript');
+  const { deriveTimelineRows } = await import('@/chat/timeline');
+  const { richReply } = await import('./testing/rich-fixture');
+  const { richResource } = await import('./testing/rich-fixture');
+  const history = [input, ...await richReply('turn')];
+  for (const [index, item] of history.entries()) receive({ kind: 'entry', cursor: { ...head, entryId: index + 1 }, item });
+  const current = { ...state, head: { ...head, entryId: history.length } };
+  receive(current);
+  const snapshot = view.snapshot();
+  const saved = transcript(id, snapshot.entries, new Map());
+  const rows = deriveTimelineRows(saved.entries, false, saved);
+  const [row] = rows.filter(r => r.kind === 'visual');
+  expect(rows.filter(r => r.kind === 'visual')).toHaveLength(1);
+  expect(row.entry.revisions.map(v => v.revision)).toEqual([1, 2]);
+  expect(rows.filter(r => r.kind === 'message')).toHaveLength(3);
+  const partial = liveTranscript(saved, { ...current, active: 'next', partial: '## Waiting' });
+  expect(partial.entries).toHaveLength(saved.entries.length + 1);
+  expect(partial.entries[1]).toBe(saved.entries[1]);
+
+  const access = resources(view, head.generation);
+  const [first, latest] = row.entry.revisions;
+  const reply = (mode: 'original' | 'corrupt' | 'denied') => {
+    const body = sent.at(-1);
+    if (body?.kind !== 'resource') throw Error('Expected read');
+    receive({ kind: 'resourceResult', key: body.key,
+      result: mode === 'original' ? richResource(body.action)
+        : mode === 'denied' ? { kind: 'unavailable' } : { kind: 'visual', html: 'x'.repeat(first.bytes) } });
+  };
+  const changed = access.readVisual(first);
+  reply('corrupt');
+  await expect(changed).rejects.toThrow('changed');
+  const checked = access.readVisual(latest);
+  reply('original');
+  await expect(checked).resolves.toEqual({ html: expect.stringContaining('480 ms') });
+  peers[0].closed({});
+  await expect(access.readVisual(latest)).resolves.toMatchObject({ offline: true });
+  await expect(access.readVisual(first)).rejects.toThrow();
+  await expect(resources(view, head.generation).readVisual(latest)).rejects.toThrow();
+  await view.connect();
+  receive(current);
+  const denied = access.readVisual(latest);
+  reply('denied');
+  await expect(denied).rejects.toThrow('unavailable');
+  peers[1].closed({});
+  await expect(access.readVisual(latest)).rejects.toThrow();
+  await view.connect();
+  receive(current);
+  const read = access.readVisual(first);
+  receive({ kind: 'resetRequired', head: { generation: 'other', entryId: 0 } });
+  await expect(read).rejects.toThrow();
+  await expect(access.readVisual(latest)).rejects.toThrow();
+  unsubscribe();
+});
+
+it.each([true, false])('uploads documents privately, retries exactly once and handles a rejected receipt · AG-UI %s', async agUI => {
+  const { sent, view, receive, peers, unsubscribe } = await start(agUI);
+  const { sendMessage } = await import('./thread-resources');
+  receive(state);
+  const first = sendMessage(view, 'Read this', [{ resource: {
+    uri: 'attachment:///notes.txt', text: 'Hello'.repeat(20_000), mimeType: 'text/plain',
+  } }]);
+  for (const index of [1, 2]) {
+    const body = sent[index];
+    if (body.kind !== 'resource' || body.action.kind !== 'upload') throw Error('Expected upload');
+    receive({ kind: 'resourceResult', key: body.key, result: { kind: 'upload', next: body.action.offset + body.action.data.length } });
+    await Promise.resolve();
+  }
+  const command = sent[3];
+  if (command.kind !== 'command') throw Error('Expected submit');
+  expect(command.action).toMatchObject({ kind: 'submit', prompt: [{ kind: 'text', text: 'Read this' }, { kind: 'attachment' }] });
+  expect(JSON.stringify(command)).not.toContain('Hello');
+  peers[0].closed({});
+  await view.connect();
+  receive(state);
+  expect(sent.at(-1)?.kind).toBe('attach');
+  view.retry();
+  expect(sent.at(-1)).toEqual(command);
+  receive({ kind: 'accepted', key: command.key });
+  await first;
+  const second = sendMessage(view, 'Another');
+  receive({ kind: 'rejected', key: view.snapshot().sending!.key, reason: 'invalid' });
+  await expect(second).rejects.toThrow('invalid');
+  unsubscribe();
+});

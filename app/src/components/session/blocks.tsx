@@ -310,7 +310,7 @@ const unknown: BlockType = {
 const native: BlockType = {
   icon: BubbleChatIcon,
   title: (block) => 'Thread ' + (nativeOf(block)?.slice(-7) ?? ''),
-  Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} controller={context.controller} block />,
+  Body: ({ block, context }) => <NativeThread id={nativeOf(block) ?? ''} controller={context.controller} focused={context.focused} focusRequest={context.focusRequest} block />,
 };
 
 const processView: BlockType = {

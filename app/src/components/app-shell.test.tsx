@@ -738,7 +738,8 @@ describe('a Session someone arranged', () => {
     const picker = await screen.findByRole('dialog', { name: 'Open a Thread' });
     await user.click(await within(picker).findByRole('button', { name: 'Fix the reconnect test' }));
     const block = await screen.findByRole('group', { name: /Block, Thread 3456789/ });
-    expect(await within(block).findByText('Edit src/host/reconnect.test.ts on a')).toBeInTheDocument();
+    const approval = await within(block).findByRole('region', { name: 'Approval required' });
+    expect(within(approval).getByText('Edit src/host/reconnect.test.ts on a')).toBeInTheDocument();
     await user.click(within(block).getByRole('button', { name: 'Close Thread 3456789' }));
     await waitFor(() => expect(block).not.toBeInTheDocument());
     await user.click(tile(/^Fix the reconnect test$/));

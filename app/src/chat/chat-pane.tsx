@@ -62,6 +62,14 @@ import {
 import { cn } from '@/lib/utils';
 
 export type ChatPaneActions = {
+  /** Paired native controls. Prompt and tool decisions use the same Thread connection. */
+  native?: {
+    busy: boolean;
+    empty: string;
+    status: React.ReactNode;
+    controls: React.ReactNode;
+    process(id: string): React.ReactNode;
+  };
   readVisual?: import('@/app/app-controller').ThreadActions['readVisual'];
   setDraftText?(threadId: string, text: string): void;
   /** Starts a turn, or while one runs, steers it or queues the message. */
@@ -235,6 +243,7 @@ const EntryView = memo(function EntryView({
     case 'client-tool':
       return <ClientToolView entry={entry} />;
     case 'diagnostic':
+      if (entry.processId && actions.native) return actions.native.process(entry.processId);
       return (
         <Marker variant="border" className={cn(entry.severity === 'error' && 'text-destructive', entry.severity === 'warning' && 'text-warning')}>
           <MarkerContent>{entry.title}{entry.detail ? ` — ${entry.detail}` : ''}</MarkerContent>
@@ -460,7 +469,7 @@ export function ChatPane({
                 {model.entries.length === 0 && (
                   <Empty className="min-h-48 rounded-none p-0">
                     <EmptyHeader>
-                      <EmptyDescription>Start a conversation with the agent.</EmptyDescription>
+                      <EmptyDescription>{actions.native?.empty ?? 'Start a conversation with the agent.'}</EmptyDescription>
                     </EmptyHeader>
                   </Empty>
                 )}
@@ -492,6 +501,7 @@ export function ChatPane({
             </MessageScrollerButton>
           </div>
         </MessageScrollerProvider>}
+        {actions.native?.controls}
         {!readOnly && <Composer
           title={title}
           key={draftKey ?? model.threadId}

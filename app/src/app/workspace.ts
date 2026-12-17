@@ -5,6 +5,7 @@ import { type AppWindowViews, useAppWindowViews } from './app-window-views';
 import { type WaitingRow, waitingRows } from '@/session/inbox';
 import { type Destination, indexWork, nextWaiting } from '@/session/work-index';
 import { openExternal } from './external-links';
+import { selection } from '@/host/native-threads';
 import type { ProjectLink } from './project-links';
 import { type Navigate, type WorkAction, workActions } from './work-actions';
 
@@ -17,6 +18,7 @@ type Workspace = {
   pins: ReadonlySet<string>;
   togglePin(id: string): void;
   openSearch(query: string): void;
+  openNative?(id: string): void;
   open(item: Destination): void;
   actionsFor(item: Destination): WorkAction[];
   editLinks?(id: string): void;
@@ -92,7 +94,8 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
     else open(next);
   }, !!available.length);
   const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
-  return { apps, work, waiting, openInbox: (id) => { last.current = id; openInbox?.(id); }, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
+  return { apps, work, waiting, openNative: model.native ? id => navigate.select(selection(id)) : undefined,
+    openInbox: (id) => { last.current = id; openInbox?.(id); }, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 
 /** Session history is per window. A Session which has since ended is skipped on the way back. */

@@ -66,7 +66,7 @@ function FileList({ repo, source, list, refresh }: {
         const entry = files.find((file) => file.path === path);
         if (repo !== list.repo || worktree !== list.worktree || head !== list.head || base !== list.base
           || entry?.kind !== selected.kind || entry.previousPath !== selected.previousPath || comparison?.path !== path) {
-          throw new Error('The Git comparison changed. Refresh to load the new version.');
+          throw new Error('The comparison changed. Refresh to load the new version.');
         }
         show(comparison);
         setLoaded((items) => {
@@ -149,6 +149,7 @@ export function PathFilter({ value, onChange }: { value: string; onChange(value:
 
 export function GitReview({ repo }: { repo: Repository }) {
   const { read, online, host, worktree, branch } = repo;
+  const folder = repo.repo.startsWith('pando:');
   const [source, setSource] = useState<ReviewSource>({ kind: 'working' });
   const [data, setData] = useState<ReviewResponse>();
   const [error, fail] = useState<string>();
@@ -166,29 +167,29 @@ export function GitReview({ repo }: { repo: Repository }) {
   }, [source, read, online, generation, repo.repo, worktree]);
 
   if (!online || !read) return <p className="p-5 text-sm" role="status">{!online
-    ? host + ' is offline. Reconnect to inspect Git changes.'
+    ? host + (folder ? ' is offline. Reconnect to inspect changes.' : ' is offline. Reconnect to inspect Git changes.')
     : 'Update ' + host + ' to review Git changes.'}</p>;
   const choice = source.kind === 'working' ? 'working' : source.kind === 'branch' ? 'branch:' + source.name : 'commit:' + source.oid;
   return (
     <div className="@container/git flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden px-3 pt-3 pb-3 sm:px-5">
       <p className="truncate text-xs text-muted-foreground" title={host + ' · ' + worktree}>
-        {host} · {branch || 'Detached HEAD'} · <span dir="ltr" className="font-mono select-text">{worktree}</span>
+        {host} · {folder ? 'Shared folder' : branch || 'Detached HEAD'} · <span dir="ltr" className="font-mono select-text">{worktree}</span>
       </p>
-      <NativeSelect value={choice} aria-label="Compare Git changes" onChange={(event) => {
+      <NativeSelect value={choice} aria-label={folder ? 'Compare Working Tree revisions' : 'Compare Git changes'} onChange={(event) => {
         const value = event.target.value;
         reload();
         setSource(value === 'working' ? { kind: 'working' } : value.startsWith('branch:')
           ? { kind: 'branch', name: value.slice(7) } : { kind: 'commit', oid: value.slice(7) });
       }}>
-        <option value="working">Working tree</option>
+        <option value="working">{folder ? 'Changes since import' : 'Working tree'}</option>
         {data?.branches.map((name) => <option key={name} value={'branch:' + name}>Branch · {name}</option>)}
-        {data?.commits.map(({ oid, subject }) => <option key={oid} value={'commit:' + oid}>Commit · {short(oid)} {subject}</option>)}
+        {data?.commits.map(({ oid, subject }) => <option key={oid} value={'commit:' + oid}>{folder ? subject + ' · ' + short(oid) : 'Commit · ' + short(oid) + ' ' + subject}</option>)}
         {!data && source.kind !== 'working' && <option value={choice}>{source.kind === 'branch' ? source.name : short(source.oid)}</option>}
       </NativeSelect>
       {error ? <div className="flex flex-wrap items-center gap-1"><p className="flex-1 text-sm wrap-anywhere" role="alert">{error}</p>
         <Button variant="outline" onClick={reload}>Retry</Button></div>
         : data ? <FileList repo={repo} list={data} source={source} refresh={reload} />
-        : <p role="status" className="p-3 text-sm text-muted-foreground">Reading Git changes…</p>}
+        : <p role="status" className="p-3 text-sm text-muted-foreground">{folder ? 'Reading changes…' : 'Reading Git changes…'}</p>}
     </div>
   );
 }

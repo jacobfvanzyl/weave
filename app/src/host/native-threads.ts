@@ -4,7 +4,7 @@ import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/p
 import { agUIEnabled } from './interaction';
 import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
-import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item } from '../../../protocol/thread/v2';
+import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item, ResourceAction, ResourceResult } from '../../../protocol/thread/v2';
 import type { Connector, Transport } from './connection';
 import type { ProcessAction, ProcessResult } from '../../../protocol/thread/v2';
 export type { ProcessAction, ProcessInfo, ProcessResult } from '../../../protocol/thread/v2';
@@ -199,6 +199,8 @@ export class NativeView {
   // Buffer the attach replay until the authoritative live state arrives.
   #replay: Entry[] = [];
 
+  #reads = new Map<string, (result?: ResourceResult) => void>();
+  #receipt?: { key: string; finish(error?: string): void };
   #agent?: PairedAgent;
   constructor(readonly id: string, private readonly open: Connector, readonly agUI = false) {
     if (agUI) this.#agent = new PairedAgent(id);
@@ -209,7 +211,10 @@ export class NativeView {
     if (this.#listeners.size === 1) void this.connect();
     return () => {
       this.#listeners.delete(listener);
-      if (!this.#listeners.size) this.#disconnect();
+      if (!this.#listeners.size) {
+        this.#disconnect();
+        this.#receipt?.finish('View closed before the receipt arrived. Check the history first.');
+      }
     };
   };
 
@@ -218,7 +223,30 @@ export class NativeView {
     this.#listeners.forEach((notify) => notify());
   }
 
+  #stopReads() {
+    for (const finish of this.#reads.values()) finish();
+    this.#reads.clear();
+  }
+
+  resource(action: ResourceAction): Promise<ResourceResult> {
+    const { online, state } = this.#snapshot;
+    if (!online || !state || !this.#socket || this.#reads.size >= 32) return Promise.reject(Error('Reconnect to read this item.'));
+    const key = crypto.randomUUID();
+    return new Promise((resolve, reject) => {
+      const finish = (result?: ResourceResult) => {
+        clearTimeout(timer);
+        this.#reads.delete(key);
+        if (result && result.kind !== 'unavailable') resolve(result);
+        else reject(Error('This item is unavailable. Check access to the original Thread or Working Tree.'));
+      };
+      const timer = setTimeout(finish, timeout);
+      this.#reads.set(key, finish);
+      this.#send({ kind: 'resource', generation: state.head.generation, key, action });
+    });
+  }
+
   #disconnect(error?: string) {
+    this.#stopReads();
     clearTimeout(this.#timer);
     clearTimeout(this.#retry);
     this.#abort?.abort();
@@ -278,7 +306,11 @@ export class NativeView {
     }
     const last = this.#replay.at(-1)?.cursor ?? this.#cursor;
     switch (body.kind) {
+      case 'resourceResult':
+        this.#reads.get(body.key)?.(body.result);
+        break;
       case 'resetRequired':
+        this.#stopReads();
         if (!this.#cursor) throw Error();
         this.#cursor = undefined;
         this.#replay = [];
@@ -309,6 +341,7 @@ export class NativeView {
       case 'accepted':
       case 'rejected':
         if (!sending || sending.key !== body.key) throw Error();
+        if (this.#receipt?.key === body.key) this.#receipt.finish(body.kind === 'rejected' ? body.reason : undefined);
         clearTimeout(this.#timer);
         this.#update({ sending: undefined, accepted: body.kind === 'accepted' ? sending : undefined, error: body.kind === 'rejected' ? 'Command rejected · ' + body.reason : undefined });
         break;
@@ -323,6 +356,24 @@ export class NativeView {
     this.#update({ sending: command, uncertain: undefined, error: undefined });
     this.#send(command);
   }
+  // The composer keeps an unsent copy until this exact command is settled.
+  // A lost response waits for the person's explicit same-key retry or dismissal.
+  prompt(action: Extract<Action, { kind: 'submit' | 'steer' }>, turnId: string = crypto.randomUUID()) {
+    const { online, sending, state, uncertain } = this.#snapshot;
+    if (!online || sending || !state || state.closed || uncertain || this.#receipt) throw Error('Wait for this Thread to reconnect.');
+    const command: Mutation = this.#agent?.prepare(action, turnId) ??
+      { kind: 'command', turnId, key: crypto.randomUUID(), generation: state.head.generation, action };
+    if (new TextEncoder().encode(JSON.stringify(command)).length > 126 * 1024) throw Error('Attach large text as a file instead.');
+    return new Promise<void>((resolve, reject) => {
+      this.#receipt = { key: command.key, finish: (error) => {
+        this.#receipt = undefined;
+        if (error) reject(Error(error));
+        else resolve();
+      } };
+      this.#submit(command);
+    });
+  }
+
   command(action: Action, turnId: string = crypto.randomUUID()) {
     const { state, uncertain } = this.#snapshot;
     if (!state || state.closed || uncertain) return;
@@ -337,5 +388,7 @@ export class NativeView {
     this.#submit({ kind: 'manage', change, key: crypto.randomUUID(), generation: state.head.generation });
   }
   retry() { if (this.#snapshot.uncertain) this.#submit(this.#snapshot.uncertain); }
-  dismiss() { this.#update({ uncertain: undefined, error: undefined }); }
+  dismiss() {
+    this.#receipt?.finish('Check the original command before sending again.');
+    this.#update({ uncertain: undefined, error: undefined }); }
 }

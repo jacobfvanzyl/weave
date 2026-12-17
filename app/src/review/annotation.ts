@@ -50,6 +50,7 @@ export function rangeLabel(range: Lines & { path: string }) {
 function label(item: Annotation) {
   if (item.kind === 'reported') return 'Reported edit ' + item.editId;
   if (item.kind === 'file') return 'File';
+  if (item.repo.startsWith('pando:')) return item.source.kind === 'commit' ? 'Working Tree revision ' + item.source.oid.slice(0, 12) : 'Working Tree since import';
   if (item.source.kind === 'commit') return 'Git commit ' + item.source.oid.slice(0, 12);
   const base = item.base?.slice(0, 12) || 'empty tree';
   return item.source.kind === 'working' ? 'Git working tree from ' + base

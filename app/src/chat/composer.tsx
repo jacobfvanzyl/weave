@@ -484,7 +484,7 @@ export function Composer({
   const suggestions = useComposerSuggestions(model.availableCommands, focused ? files : undefined, text, edit);
   const hints = [files && '@ paths', model.availableCommands.length > 0 && '/ commands'].filter(Boolean);
   const canQueue = running && canSteer && actions.canChooseQueue === true;
-  const disabled = checking || !attached || attachments.preparing || attachments.blocked || (!text.trim() && !draft.citations?.some(({ comment }) => comment.trim()) && !attachments.ready.length);
+  const disabled = !!actions.native?.busy || checking || !attached || attachments.preparing || attachments.blocked || (!text.trim() && !draft.citations?.some(({ comment }) => comment.trim()) && !attachments.ready.length);
   const submit = async (intent?: 'queue', keepQuotes = false) => {
     if (disabled || (intent && !canQueue) || draftRef.current !== draft) return;
     const quotes = draft.citations?.filter((citation): citation is ReviewCitation => !!citation.review);
@@ -499,7 +499,7 @@ export function Composer({
       if (!current) { setStale({ draft, intent }); return; }
     }
     setStale(undefined);
-    const prompt = draftPrompt(draft).trim();
+    const prompt = actions.native ? draftPrompt(draft) : draftPrompt(draft).trim();
     setEditing(undefined);
     const filesToSend = attachments.ready.length ? attachments.ready : undefined;
     const restore = submitComposerDraft(composerKey, draftRef.current);
@@ -521,7 +521,9 @@ export function Composer({
     }
   };
 
-  const primary = sendLabel(running, canSteer);
+  const native = actions.native;
+  // Native Threads queue on Enter. Steering an existing turn is explicit.
+  const primary = native ? (running ? 'Queue' : 'Send') : sendLabel(running, canSteer);
   // Match MessageScrollerViewport's scrollbar gutter even on systems with permanent scrollbars.
   return (
     <div className="flex max-h-full min-h-0 w-full flex-col overflow-y-auto overscroll-contain scrollbar-thin scrollbar-gutter-stable">
@@ -564,7 +566,7 @@ export function Composer({
           onDrop={attachments.onDrop}
           onSubmit={(event) => {
             event.preventDefault();
-            void submit();
+            void submit(native && canQueue ? 'queue' : undefined);
           }}
         >
           {!!draft.citations?.length && (
@@ -601,7 +603,7 @@ export function Composer({
                 <PromptInputTextarea
                   ref={textareaRef}
                   id={fieldId}
-                  aria-label="Message agent"
+                  aria-label={native ? 'Message Thread' : 'Message agent'}
                   wrap="soft"
                   className="block min-h-[calc(2lh+1rem)] max-h-[min(calc(8lh+1rem),calc(var(--app-height)*0.3))] min-w-0 resize-none overflow-x-hidden overflow-y-auto overscroll-contain px-3.5 pt-3 pb-1 text-sm/relaxed wrap-anywhere md:text-sm/relaxed"
                   placeholder={hints.length ? `Message agent — ${hints.join(', ')}` : 'Message agent'}
@@ -629,19 +631,23 @@ export function Composer({
             <PromptInputFooter data-slot="composer-controls" className="flex min-h-8 flex-wrap items-end gap-2 gap-y-1 px-2 pb-2">
               <PromptInputTools className="min-w-0 grow basis-20 empty:hidden">
                 <AttachmentPicker images={canAttachImages} documents={canAttachTextFiles} add={attachments.add} />
-                {attached
+                {native ? native.status : attached
                   ? <ConfigControls model={model} actions={actions} />
                   : <span id={`${fieldId}-draft-only`} className="truncate text-xs text-muted-foreground">Draft only · Waiting for thread</span>}
               </PromptInputTools>
               <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5" data-slot="composer-actions">
                 <ContextUsage usage={model.usage} />
                 {running && (
-                  <Button size="icon-lg" type="button" disabled={!attached} aria-label="Stop the turn" title="Stop the turn"
+                  <Button size="icon-lg" type="button" disabled={!attached || native?.busy} aria-label="Stop the turn" title="Stop the turn"
                     className="rounded-full pointer-coarse:size-10" onClick={() => void actions.cancelTurn()} variant="secondary">
                     <HugeiconsIcon data-icon="inline-start" data-symbol="stop" icon={StopIcon} strokeWidth={2} />
                   </Button>
                 )}
-                {canQueue && (
+                {native && canQueue && (
+                  <Button size="lg" type="button" variant="outline" className="rounded-full pointer-coarse:min-h-10"
+                    disabled={disabled} onClick={() => void submit()}>Steer</Button>
+                )}
+                {!native && canQueue && (
                   <Button size="lg" type="button" variant="outline" className="rounded-full pointer-coarse:min-h-10"
                     disabled={disabled} aria-label="Queue after this turn" aria-keyshortcuts="Meta+Enter Control+Enter"
                     title={`Queue after this turn (${keysLabel('Mod+Enter')})`} onClick={() => void submit('queue')}>
@@ -659,7 +665,7 @@ export function Composer({
                   variant={disabled ? 'secondary' : 'default'}
                 >
                   <HugeiconsIcon data-icon="inline-start" data-symbol="paper-plane" icon={SendIcon} strokeWidth={2} />
-                  {running && <span className="hidden @xs/field-group:inline">{canSteer ? 'Steer' : 'Queue'}</span>}
+                  {running && <span className="hidden @xs/field-group:inline">{canSteer && !native ? 'Steer' : 'Queue'}</span>}
                 </Button>
               </div>
             </PromptInputFooter>

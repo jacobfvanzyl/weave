@@ -76,6 +76,9 @@ const flows: Record<string, Flow> = {
       await role('form', 'New Session').getByLabel('Start with').selectOption({ label: 'Thread' });
       await button('Start').click();
       await role('textbox', 'Message Thread').waitFor();
+      // The new Session is visible under the closing sheet. Global
+      // accelerators stay suppressed until the dialog has unmounted.
+      await page.locator('[role="dialog"], [role="alertdialog"]').first().waitFor({ state: 'detached' });
       await page.keyboard.press(mod + '+k');
       await role('combobox', 'Search work and commands').fill('>open a process');
       await role('option', /Open a Process/).click();
@@ -177,7 +180,7 @@ const flows: Record<string, Flow> = {
       await page.getByText('Message Keeper', { exact: true }).waitFor();
       await role('textbox', 'Message Thread').fill('Review the reconnect fix');
       await button('Send').click();
-      await page.getByRole('paragraph').filter({ hasText: 'Review the reconnect fix' }).waitFor();
+      await page.locator('[data-slot="message-response"]').filter({ hasText: 'Review the reconnect fix' }).waitFor();
       await capture('thread');
       await button('Thread schedules').click();
       await button('New schedule').click();
@@ -186,6 +189,73 @@ const flows: Record<string, Flow> = {
       await button('Create schedule').click();
       await page.getByText('Release review', { exact: true }).first().waitFor();
       await capture('schedule');
+    },
+  },
+  rich: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone, mod }) {
+      if (!mac && !phone) await button(/^Show Sessions/).click();
+      await button('Fix the reconnect test').click();
+      await button('Allow').click();
+      await page.getByText('Allowed', { exact: true }).waitFor();
+      await role('textbox', 'Message Thread').fill('Compare reconnect times and show the fix.');
+      await button('Send').click();
+      const panel = role('figure', 'Time to reconnect');
+      const frame = panel.locator('iframe').contentFrame();
+      const change = frame.getByRole('button', { name: 'Show difference' });
+      await change.waitFor();
+      if (mac) await change.press('Enter');
+      else await change.tap();
+      await frame.getByText('Saved 620 ms').waitFor();
+      await capture('reply');
+      const picker = role('combobox', 'Revision of Time to reconnect');
+      await picker.selectOption('1');
+      await frame.getByText('650 ms').waitFor();
+      await picker.selectOption('2');
+      await frame.getByText('480 ms').waitFor();
+      await button('Expand Time to reconnect').click();
+      await button('Zoom in').click();
+      await button('Reset zoom').getByText('125%').waitFor();
+      await capture('expanded');
+      const dismiss = async () => {
+        await page.keyboard.press('Escape');
+        await page.locator('[role="dialog"]').first().waitFor({ state: 'detached' });
+      };
+      await dismiss();
+      await button(/Show .*png/).click();
+      await role('dialog', /.*png/).waitFor();
+      await dismiss();
+      await button(/^timeout\.ts/).first().click();
+      await role('dialog', 'timeout.ts').getByText('480', { exact: false }).first().waitFor();
+      await capture('file');
+      await dismiss();
+      await button('Review changes').click();
+      await role('textbox', 'Filter paths').or(role('searchbox', 'Filter paths')).fill('timeout');
+      await page.getByText(/1100/).first().waitFor();
+      await capture('edit');
+      await button('Working Tree').click();
+      await role('combobox', 'Compare Working Tree revisions').waitFor();
+      await page.getByText(/timeout\.ts/).last().waitFor();
+      await dismiss();
+      await button('Thread actions').click();
+      await role('menuitem', 'Conversation outline').click();
+      await page.getByLabel('Search prompts', { exact: true }).fill('Compare');
+      await role('option', /Compare reconnect times/).waitFor();
+      await dismiss();
+      await page.keyboard.press(mod + '+f');
+      await page.getByPlaceholder('Find in messages').fill('Reconnects are faster');
+      await capture('search');
+      await page.keyboard.press('Escape');
+      const related = async () => {
+        await button('Thread actions').click();
+        await role('menuitem', 'Related Threads').click();
+      };
+      await related();
+      await button(/^Started here/).click();
+      await page.getByText('The follow-up passed.').waitFor();
+      await related();
+      await button(/^Started by/).click();
+      await frame.getByText('480 ms').waitFor();
     },
   },
   paired: {
@@ -219,7 +289,7 @@ const flows: Record<string, Flow> = {
         await page.getByText('Allowed', { exact: true }).waitFor();
         await role('textbox', 'Message Thread').fill('Check the other device');
         await button('Send').click();
-        await conversation.getByRole('paragraph').filter({ hasText: /^Check the other device$/ }).waitFor();
+        await conversation.locator('[data-slot="message-response"]').filter({ hasText: /^Check the other device$/ }).waitFor();
         await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Message Thread"]')?.value === '');
         await capture(path + '-sent');
       }
@@ -240,7 +310,8 @@ const flows: Record<string, Flow> = {
       await capture('moved');
       await button('Allow').click();
       await page.getByText('Allowed', { exact: true }).waitFor();
-      await button('Close Thread').click();
+      await button('Thread actions').click();
+      await role('menuitem', 'Close Thread').click();
       await button('Close permanently').click();
       await page.getByText('Closed', { exact: true }).waitFor();
       await capture('closed');
@@ -926,7 +997,9 @@ try {
       const page = await engine.newPage({
         viewport: { width, height }, isMobile: !!idiom, hasTouch: !!idiom, reducedMotion: 'reduce',
         // WebKit rejects even locally fulfilled navigations in offline mode.
-        serviceWorkers: 'block', offline: browser === 'chromium',
+        // Playwright's block shim tries to read navigator.serviceWorker
+        // even in an opaque sandbox. Keep the sandbox and route guard intact.
+        serviceWorkers: flow === 'rich' ? 'allow' : 'block', offline: browser === 'chromium',
       });
       const errors: string[] = [];
       page.setDefaultTimeout(6_000);

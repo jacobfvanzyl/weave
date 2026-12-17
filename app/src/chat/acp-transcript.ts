@@ -18,6 +18,8 @@ export type TranscriptMessage = {
   origin?: string;
   /** A message steered into the running turn. */
   steer?: boolean;
+  /** Native questions and media stay at their originating point even beside a later answer. */
+  pinned?: boolean;
   /**
    * Replayed from the journal when this client attached, at opening or after reconnecting,
    * rather than arriving while it was attached. Set when the entry is made, and never after.
@@ -101,6 +103,7 @@ export type TranscriptVisual = {
 };
 
 export type TranscriptDiagnostic = {
+  processId?: string;
   id: string;
   kind: 'diagnostic';
   severity: 'info' | 'warning' | 'error';

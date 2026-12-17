@@ -1,6 +1,7 @@
 // Synthetic public frames for the offline UI check. No Dispatcher or model.
 import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
 import { NativeThreads, type State } from '../native-threads';
+import { comparePrompt, richReply, richResource } from './rich-fixture';
 import { processFixture } from './process-fixture';
 
 const title = 'Fix the reconnect test';
@@ -20,11 +21,12 @@ export function nativeFixture() {
   ];
   const pending: State = { ...initial(), active: 'test', pending: 'permit', home: 'a' };
   const threads = new Map([[first, { items, state: pending }]]);
+  const child = 'wt-d_11234567890123456789';
   const bots = new Map<string, string>();
   const keys = new Map<string, string>();
   const client = new NativeThreads(true, (id) => async (events) => ({
     close() {},
-    send(text) {
+    async send(text) {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
@@ -44,6 +46,11 @@ export function nativeFixture() {
       const { items, state } = thread;
       const { body }: Frame = JSON.parse(text);
       const emit = (body: Body) => events.message(JSON.stringify({ protocol: 'weave.thread.v2', threadId: id, body }));
+      if (body.kind === 'resource') {
+        if (body.action.kind === 'related') return emit({ kind: 'resourceResult', key: body.key,
+          result: { kind: 'related', parent: id === child ? first : null, children: id === first && threads.has(child) ? [child] : [] } });
+        return emit({ kind: 'resourceResult', key: body.key, result: richResource(body.action) });
+      }
       const start = body.kind === 'attach' ? body.after?.entryId ?? 0 : items.length;
       if (body.kind === 'manage') {
         const { change } = body;
@@ -55,9 +62,22 @@ export function nativeFixture() {
         const { turnId, action } = body;
         if (action.kind === 'answer') {
           items.push({ ...action, turnId });
+          if (action.answer.kind === 'decision' && action.answer.allow) items.push({ kind: 'toolStarted', turnId, callId: 'edit' },
+            { kind: 'toolEnded', turnId, callId: 'edit', outcome: 'succeeded', content: [] });
+          items.push({ kind: 'turnEnded', turnId, outcome: { kind: 'completed' } });
           state.pending = state.active = null;
         } else if (action.kind === 'submit') {
-          for (const part of action.prompt) if (part.kind === 'text') items.push({ kind: 'input', turnId, text: part.text });
+          for (const part of action.prompt) if (part.kind === 'text') {
+            items.push({ kind: 'input', turnId, text: part.text });
+            if (part.text === comparePrompt) {
+              items.push(...await richReply(turnId));
+              threads.set(child, { state: initial(), items: [
+                { kind: 'input', turnId: 'check', text: 'Check the result' },
+                { kind: 'assistant', text: 'The follow-up passed.' },
+                { kind: 'turnEnded', turnId: 'check', outcome: { kind: 'completed' } },
+              ] });
+            }
+          }
         }
       }
       if (body.kind === 'manage' || body.kind === 'command') emit({ kind: 'accepted', key: body.key });

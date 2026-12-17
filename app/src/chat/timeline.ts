@@ -117,6 +117,7 @@ const afterThinking = (message: TranscriptMessage): number => {
 const hasAnswerContent = (entry: TranscriptEntry): entry is TranscriptMessage =>
   entry.kind === 'message'
   && entry.role === 'assistant'
+  && !entry.pinned
   && entry.chunks.slice(afterThinking(entry)).some((chunk) =>
     chunk.kind === 'message' && chunk.content.some((block) => block.type !== 'text' || block.text.trim() !== ''));
 
@@ -302,6 +303,7 @@ function projectOpenEntries(entries: readonly TranscriptEntry[], running: boolea
  */
 function isPinnedInFinishedTurn(entry: TranscriptEntry, runningSubagents: ReadonlySet<string>): boolean {
   switch (entry.kind) {
+    case 'message': return !!entry.pinned;
     case 'visual':
     case 'compaction':
     case 'diagnostic':
