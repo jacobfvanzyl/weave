@@ -84,6 +84,11 @@ try {
           await button('Action · Open the current file from Git').click();
           assert.equal(await picker.inputValue(), 'git-file');
           await page.waitForURL('**#actions/git-file');
+          // Phase 3 archives predate Pi and describe their actual Host permission.
+          if (visuals) {
+            await picker.selectOption('permission');
+            assert.equal(await page.getByText(/current Working Tree grant/).count(), 1);
+          }
         }
         if (visuals) {
           await picker.selectOption('visual-revised');
@@ -118,6 +123,7 @@ try {
         for (const item of [...scenes,...extra,...samples]) {
           await page.getByLabel('Example', { exact:true }).selectOption(item.id);
           assert.deepEqual(failures, [], item.id);
+          if (item.id === 'published') assert.equal(await page.getByText(/scripted revision read/).count(), 1);
           const stages = 'stages' in item ? item.stages :
             item.steps.map((_, i) => i + 1 === item.steps.length ? 'Complete' : 'Chunk ' + (i + 1));
           for (const stage of stages) {
@@ -148,7 +154,7 @@ try {
       assert(await page.locator('article a[href^="https://github.com/"]').count() >= 2);
       await fits('cases');
       await page.locator('summary').first().click();
-      await page.getByLabel('Weave build, Host, device, adapter and settings').fill('Synthetic review');
+      await page.getByLabel(/^Weave build, .*settings$/).fill('Synthetic review');
       const downloading = page.waitForEvent('download');
       await button('Export JSON').click();
       const file = join(scratch, 'export.json');

@@ -290,6 +290,9 @@ function overview() {
     ['notes','Where does that link land?','Check duplicate heading targets separately from footnote references.'],
   ];
   const notes = div('column', el('h3','','Start with a side-by-side check'));
+  if (book.actions?.visualCorpus) notes.append(div('note',
+    link('Native Threads on Mac and iPad', 'https://github.com/jacobfvanzyl/weave/blob/712e95e0547053c3d905edf03eaec1d449979d9d/docs/research/2026-12-17-native-thread-visuals.md'),
+    el('p','quiet','Pi Durable now owns Visuals and replay. The walkthrough covers both paired views, the live model check and the remaining device checks.')));
   for (const [id, title, text] of examples) {
     notes.append(div('note', el('h4','',title), el('p','quiet',text),
       button('Compare →', () => compare(id), 'flat')));
@@ -356,8 +359,16 @@ function replyActions() {
     return el('figure','',div('between',el('h3','',input),quiet(input === 'Keyboard' ? 'Wide · dark' : 'Narrow · light')),
       picture(image,title));
   }
+  const historical = {
+    relationships: 'The original fixture uses two Hosts. Native Threads use a stable ID through the Dispatcher.',
+    permission: 'The Host prompt below belongs to the earlier design. A native Thread can only read files within its current Working Tree grant. You can still copy an outside path.',
+    'file-range': 'The earlier fixture resolves links on a Host. A native Thread uses a revision of the current Working Tree.',
+    'git-file': 'The earlier fixture uses a Host path. Native comparisons require an authorized Git source. Current files open in the Working Tree.',
+    offline: 'This fixture disconnects a Host. In a native Thread, loss of access to the Working Tree also leaves the destination available to copy.',
+  }[action.id];
   main.append(heading('Reply actions', 'Weave ' + data[1].revision.slice(0,8) + ' · Each image shows a step in a completed run. Clipboard, file and Git requests use isolated fixtures.'),
     controls,div('between',el('p','',action.detail),row(quiet('Cases'),...action.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')))),
+    ...(historical ? [div('note',quiet(historical))] : []),
     div('pair action-pair',figure('Keyboard'),figure('Touch')),
     quiet('These are Weave checks. Compare shows both apps. Touch uses a browser touch context and a scripted text selection. Physical selection handles and paste in other apps need a device check.'));
 }
@@ -396,9 +407,9 @@ function comparison() {
     button(item.label, () => { step = i; render(); }, '', selected === i)));
   const casesForExample = row(quiet('Cases'), ...fixture.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')));
   const boundary = example === 'published'
-    ? 'Both apps render the same chart in their real viewers. T3 uses a local Blob. Weave receives a Host publication and a scripted read. Next shows the control with an ordinary tool reply. Neither run calls a model.'
+    ? 'Both apps display the same chart. T3 uses a local Blob. Weave uses a typed publication and a scripted revision read. The next comparison uses an ordinary tool reply. Neither run calls a model.'
     : example === 'visual'
-    ? 'T3 promotes a completed tool result and loads the real sandboxed frame from a local Blob. Weave receives the reference as ordinary ACP tool output. No real attachment, model or network is involved.'
+    ? 'T3 promotes a completed tool result and loads the real sandboxed frame from a local Blob. The historical Weave fixture supplies an ordinary ACP result. Only a typed publication opens the viewer. No real attachment, model or network is involved.'
     : example === 'turn'
       ? 'T3 uses synthetic timeline entries with generic tool labels. Weave follows its recorded fake-agent journal. Both use the same words and action order. Compare grouping and visibility. Timestamps and provider detail differ.'
       : (fixture.role === 'Prompt' ? 'T3 uses its prompt-specific Markdown options. Weave preserves the literal prompt. ' : '') +
@@ -443,7 +454,7 @@ function reviewTools() {
     finally { picker.value = ''; }
   };
   return el('details','',el('summary','','Review session · build, device, settings and export'),
-    div('column',input('Weave build, Host, device, adapter and settings', saved.environment,
+    div('column',input('Weave build, Thread, device and settings', saved.environment,
       (value) => { saved.environment = value; save(); }),
       row(button('Export JSON',download),button('Import JSON',() => picker.click()),picker,message)));
 }
