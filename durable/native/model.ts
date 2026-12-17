@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
-export function configure({ provider, apiKey, settings }: Grant, placement: Placement) {
+export function configure({ provider, apiKey, settings, subscription }: Grant, placement: Placement) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
   const model = { provider: settings.model.provider, modelId: settings.model.modelId };
   if (
@@ -23,8 +23,21 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
     data === "send-to-provider" &&
     typeof apiKey === "string" &&
     apiKey.trim();
-  if (!fixture && !paid) throw Error("Unsupported placement or model grant");
-  const models = createModels();
+  const subscribed =
+    placement === "local" &&
+    model.provider === "openai-codex" &&
+    provider.id === model.provider &&
+    provider.auth.oauth?.isSubscription === true &&
+    billing === "subscription" &&
+    data === "send-to-provider" &&
+    !apiKey &&
+    !!subscription &&
+    !provider.auth.apiKey;
+  if (subscription ? !subscribed : !fixture && !paid) throw Error("Unsupported placement or model grant");
+  const models = createModels({
+    credentials: subscription,
+    authContext: { env: async () => undefined, fileExists: async () => false },
+  });
   models.setProvider(provider);
   if (!models.getModel(model.provider, model.modelId)) throw Error("Unknown model");
   const stream = models.streamSimple.bind(models);

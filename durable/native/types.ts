@@ -30,6 +30,7 @@ export type Settings = {
 export type Grant = {
   settings: Settings;
   apiKey?: string;
+  subscription?: import("@earendil-works/pi-ai").CredentialStore;
   provider: Parameters<ReturnType<typeof createModels>["setProvider"]>[0];
 };
 export type Selection = {
