@@ -48,6 +48,10 @@ it.skipIf(!devHostAvailable() || !existsSync(computeHost) || !existsSync(join(du
       }
       const first = a.snapshot().native!;
       const other = b.snapshot().native!;
+      expect(await other.supportsResourceChoices()).toBe(true);
+      const menu = await other.process({ kind: 'resources' });
+      if (menu.kind !== 'resources') throw new Error('Missing Process resources');
+      expect(menu.choices.options.map(o => o.computer)).toEqual([null, 'permanent']);
       const thread = await first.create('sessionless');
       const view = first.view(thread, true);
       unsubscribe = view.subscribe(() => {});
@@ -172,6 +176,17 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
         const stop = other.subscribe(() => {});
         subscriptions.push(stop);
         await until(() => other.snapshot().state?.pending === requestId, 'observe the same request');
+        const resources = await view.resource({ kind: 'resources' });
+        if (resources.kind !== 'resources') throw new Error('Missing Working Trees');
+        const initialHead = view.snapshot().state!.head.entryId;
+        const change = { kind: 'useResources', choice: 'b', expected: resources.choices.revision } as const;
+        other.manage(change);
+        await until(() => view.snapshot().state!.head.entryId > initialHead, 'observe a private selection from AG-UI');
+        expect(await view.resource({ kind: 'resources' })).toMatchObject({ choices: { selected: 'b', source: 'thread' } });
+        view.manage({ ...change, choice: 'a' });
+        await until(() => !!view.snapshot().error, 'reject a stale choice');
+        expect(view.snapshot().error).toContain('Resources changed');
+        expect(await other.resource({ kind: 'resources' })).toMatchObject({ choices: { selected: 'b' } });
         unsubscribe();
         await store.actions.endSession?.(sessionKey(hostId, dirs[0]));
         // In the fixture, the owner receives the home lifecycle event separately.
@@ -184,6 +199,7 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
         const reopened = client.view(id, true);
         subscriptions.push(reopened.subscribe(() => {}));
         await until(() => reopened.snapshot().state?.pending === requestId, 'resume without a Session');
+        expect(await reopened.resource({ kind: 'resources' })).toMatchObject({ choices: { selected: 'b' } });
         expect(reopened.snapshot().entries.some(({ item }) => item.kind === 'toolProposed' && item.summary.includes('on a'))).toBe(true);
         expect(reopened.snapshot().interrupt?.message).toContain('on a');
         reopened.command({ kind: 'answer', requestId, answer: { kind: 'decision', allow: true } }, 'edit');

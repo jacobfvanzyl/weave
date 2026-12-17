@@ -2,7 +2,7 @@
 import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
 import { NativeThreads, type State } from '../native-threads';
 import { comparePrompt, richReply, richResource } from './rich-fixture';
-import { processFixture } from './process-fixture';
+import { fixtureChoices, processFixture } from './process-fixture';
 
 const title = 'Fix the reconnect test';
 const first = 'wt-d_01234567890123456789';
@@ -13,7 +13,8 @@ const initial = (): State => ({
 
 export function nativeFixture() {
   const process = processFixture(first);
-  const items: Item[] = [
+  const pins = new Map<string, string>();
+  const items: (Item | undefined)[] = [
     { kind: 'input', turnId: 'test', text: title },
     { kind: 'assistant', text: 'The test starts a second connection before the first one closes. I’ll wait for the **close event** before checking the replay cursor.' },
     { kind: 'toolProposed', tool: 'weave_edit', turnId: 'test', approvalId: 'permit', callId: 'edit',
@@ -30,6 +31,7 @@ export function nativeFixture() {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
+        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1'] }));
         if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
@@ -47,6 +49,8 @@ export function nativeFixture() {
       const { body }: Frame = JSON.parse(text);
       const emit = (body: Body) => events.message(JSON.stringify({ protocol: 'weave.thread.v2', threadId: id, body }));
       if (body.kind === 'resource') {
+        if (body.action.kind === 'resources') return emit({ kind: 'resourceResult', key: body.key,
+          result: { kind: 'resources', choices: fixtureChoices(false, pins.get(id), state.home) } });
         if (body.action.kind === 'related') return emit({ kind: 'resourceResult', key: body.key,
           result: { kind: 'related', parent: id === child ? first : null, children: id === first && threads.has(child) ? [child] : [] } });
         return emit({ kind: 'resourceResult', key: body.key, result: richResource(body.action) });
@@ -56,6 +60,10 @@ export function nativeFixture() {
         const { change } = body;
         if (change.kind === 'close') { state.closed = true; state.active = state.pending = null; }
         else if (change.kind === 'useTemplate') state.template = change.template;
+        else if (change.kind === 'useResources') {
+          if (change.choice === 'inherit') pins.delete(id); else pins.set(id, change.choice);
+          items.push(undefined); // A private Pi entry advances the head without a public row.
+        }
         else state.home = change.kind === 'detachHome' ? null : change.sessionId;
       }
       if (body.kind === 'command') {
@@ -83,7 +91,8 @@ export function nativeFixture() {
       if (body.kind === 'manage' || body.kind === 'command') emit({ kind: 'accepted', key: body.key });
       for (let i = start; i < items.length; i++) {
         state.head.entryId = i + 1;
-        emit({ kind: 'entry', item: items[i], cursor: state.head });
+        const item = items[i];
+        if (item) emit({ kind: 'entry', item, cursor: state.head });
       }
       emit(state);
     },

@@ -96,20 +96,26 @@ export function resources(view: NativeView, generation?: string) {
     pages.set(entryId, reply.html);
     return { html: reply.html };
   }
+  return { readVisual };
+}
+
+// File reads follow the chosen Working Tree. A published Visual belongs
+// to the Thread and keeps the same identity through a resource change.
+export function treeAccess(view: NativeView, expected?: string) {
   const previewFile: NonNullable<ThreadActions['previewFile']> = async (path, read) => {
-    const result = await view.resource({ kind: 'file', path: relative(path), ticket: read?.ticket });
+    const result = await view.resource({ kind: 'file', path: relative(path), ticket: read?.ticket, expected });
     if (result.kind !== 'file' || result.path !== relative(path)) return invalid();
     return { ...result, path: '/work/' + result.path, outside: false };
   };
   const reviewChanges: NonNullable<ThreadActions['reviewChanges']> = async (source, path) => {
-    const result = await view.resource({ kind: 'changes', source, path });
+    const result = await view.resource({ kind: 'changes', source, path, expected });
     if (result.kind !== 'changes') return invalid();
     return result.review;
   };
   const listDirectory: AppActions['listDirectory'] = async ({ path = '/work', hidden = false }) => {
-    const reply = await view.resource({ kind: 'directory', path: relative(path), hidden });
+    const reply = await view.resource({ kind: 'directory', path: relative(path), hidden, expected });
     if (reply.kind !== 'directory') return invalid();
     return { ...reply, path, home: '/work' };
   };
-  return { readVisual, previewFile, reviewChanges, listDirectory };
+  return { previewFile, reviewChanges, listDirectory };
 }

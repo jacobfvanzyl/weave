@@ -8,6 +8,7 @@ import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Ite
 import type { Connector, Transport } from './connection';
 import type { ProcessAction, ProcessResult } from '../../../protocol/thread/v2';
 export type { ProcessAction, ProcessInfo, ProcessResult } from '../../../protocol/thread/v2';
+export type { ResourceChoices, ResourceOption } from '../../../protocol/thread/v2';
 
 export const processId = (id: unknown): id is string => typeof id === 'string' && /^wp-[\w-]{22}$/.test(id);
 export const processSelection = (id: string) => 'process/' + id;
@@ -32,6 +33,7 @@ export type Snapshot = {
 
 export const threadId = (value: unknown): value is string => typeof value === 'string' && /^wt-[\w-]{22}$/.test(value);
 const frames = compile(schema);
+const resourceChoices = compile({ $defs: schema.$defs, $ref: '#/$defs/ResourceChoices' });
 const timeout = 15000;
 const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 export const nativeDirectory = 'runtime:durable:directory';
@@ -85,6 +87,15 @@ export class NativeThreads {
   }
   #ids?: string[];
   #revision = 0;
+  #features?: Promise<boolean>;
+  // Probe on the short-lived directory channel. Older v2 authorities
+  // reject unknown actions by closing a conversation's transport.
+  supportsResourceChoices() {
+    if (!this.managed) return Promise.resolve(false);
+    return this.#features ??= this.#request({ kind: 'features' }).then(
+      reply => reply.kind === 'features' && reply.features.includes('resourceChoicesV1'),
+    ).catch(() => { this.#features = undefined; return false; });
+  }
   ids = () => this.#ids;
   #inventory(ids: string[]) {
     this.#ids = ids;
@@ -145,6 +156,8 @@ export class NativeThreads {
     const reply = await this.#request({ kind: 'process', action });
     if (reply.kind === 'process') {
       const r = reply.result;
+      if (action.kind === 'resources' && r.kind === 'resources' && resourceChoices.check(r.choices) &&
+          r.choices.options.every(o => !!o.profile && !!o.environment && !!o.version)) return r;
       if (action.kind === 'list' && r.kind === 'list' && Array.isArray(r.processes) &&
           r.processes.every((p) => processId(p.id))) return r;
       if (action.kind === 'plan' && r.kind === 'plan' && processId(r.id) && r.approval && typeof r.summary === 'string') return r;
@@ -343,7 +356,10 @@ export class NativeView {
         if (!sending || sending.key !== body.key) throw Error();
         if (this.#receipt?.key === body.key) this.#receipt.finish(body.kind === 'rejected' ? body.reason : undefined);
         clearTimeout(this.#timer);
-        this.#update({ sending: undefined, accepted: body.kind === 'accepted' ? sending : undefined, error: body.kind === 'rejected' ? 'Command rejected · ' + body.reason : undefined });
+        this.#update({ sending: undefined, accepted: body.kind === 'accepted' ? sending : undefined,
+          error: body.kind === 'accepted' ? undefined : sending.kind === 'manage' && sending.change.kind === 'useResources'
+            ? 'Resources changed or became unavailable. Check the current choices and try again.'
+            : 'Command rejected · ' + body.reason });
         break;
       default: throw Error();
     }

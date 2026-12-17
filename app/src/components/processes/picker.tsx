@@ -7,6 +7,7 @@ import {
   type NativeThreads,
   type ProcessInfo,
   type ProcessResult,
+  type ResourceChoices,
 } from '@/host/native-threads';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
@@ -14,6 +15,7 @@ import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Spinner } from '../ui/spinner';
 import { StateMark } from './status';
+import { ResourceFields } from '../resource-choices';
 
 type Props = { client: NativeThreads; onPick(id: string): void; onClose(): void; visible?: Set<string> };
 
@@ -167,7 +169,28 @@ function Inventory({ client, visible, onPick, create }: Omit<Props, 'onClose'> &
 function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { back(): void }) {
   const [mode, change] = useState<ProcessInfo['mode']>('command');
   const [program, edit] = useState('');
-  const [tree, select] = useState('');
+  const [menu, setMenu] = useState<ResourceChoices>();
+  const [choice, select] = useState<string | null>();
+  const [attempt, retry] = useState(0);
+  const [unavailable, deny] = useState(false);
+  useEffect(() => {
+    let live = true;
+    deny(false);
+    void client
+      .process({ kind: 'resources' })
+      .then((result) => {
+        if (live && result.kind === 'resources') {
+          setMenu(result.choices);
+          select(result.choices.selected);
+        }
+      })
+      .catch(() => {
+        if (live) deny(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [client, attempt]);
   const [name, title] = useState('');
   const [plan, preview] = useState<Extract<ProcessResult, { kind: 'plan' }>>();
   const [busy, wait] = useState(false);
@@ -180,7 +203,7 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
     };
   }, []);
   async function submit() {
-    if (busy) return;
+    if (busy || (!plan && (!menu || !choice))) return;
     fail(undefined);
     wait(true);
     try {
@@ -192,7 +215,8 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
           kind: 'plan',
           key: crypto.randomUUID(),
           name: name.trim() || undefined,
-          tree: tree.trim() || undefined,
+          choice,
+          expected: menu?.revision,
           ...(mode === 'terminal'
             ? { shell: program.trim() || undefined }
             : { command: program, background: mode === 'background' }),
@@ -237,7 +261,12 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
           {mode === 'terminal' ? (
             <label className='grid gap-1.5'>
               Shell
-              <Input value={program} placeholder='bash, sh or zsh' onChange={(e) => edit(e.target.value)} disabled={busy} />
+              <Input
+                value={program}
+                placeholder='bash, sh or zsh'
+                onChange={(e) => edit(e.target.value)}
+                disabled={busy}
+              />
             </label>
           ) : (
             <label className='grid gap-1.5'>
@@ -263,15 +292,13 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
               disabled={busy}
             />
           </label>
-          <label className='grid gap-1.5'>
-            Working Tree
-            <Input
-              value={tree}
-              placeholder='Default Working Tree'
-              onChange={(e) => select(e.target.value)}
-              disabled={busy}
-            />
-          </label>
+          {menu ? (
+            <ResourceFields menu={menu} choice={choice} select={select} disabled={busy} />
+          ) : unavailable ? (
+            <p role='alert'>Resource choices unavailable. Check the Dispatcher and pilot version.</p>
+          ) : (
+            <Spinner aria-label='Loading resources' />
+          )}
         </>
       )}
       {error && (
@@ -280,6 +307,21 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
         </p>
       )}
       <div className='flex justify-end gap-2'>
+        {!plan && (unavailable || error || menu?.options.length === 0) && (
+          <Button
+            type='button'
+            variant='ghost'
+            disabled={busy}
+            onClick={() => {
+              setMenu(undefined);
+              select(undefined);
+              fail(undefined);
+              retry((n) => n + 1);
+            }}
+          >
+            Refresh choices
+          </Button>
+        )}
         <Button
           type='button'
           variant='outline'
@@ -292,7 +334,11 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
         >
           Back
         </Button>
-        <Button busy={busy} type='submit' disabled={!plan && mode !== 'terminal' && !program.trim()}>
+        <Button
+          busy={busy}
+          type='submit'
+          disabled={!plan && (!menu || !choice || (mode !== 'terminal' && !program.trim()))}
+        >
           {plan ? 'Approve and start' : 'Review placement'}
         </Button>
       </div>

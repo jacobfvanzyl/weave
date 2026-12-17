@@ -1,5 +1,33 @@
 // Public receipts only. No machine or command execution in a browser fixture.
-import type { ProcessAction, ProcessInfo, ProcessResult } from '../native-threads';
+import type { ProcessAction, ProcessInfo, ProcessResult, ResourceChoices, ResourceOption } from '../native-threads';
+
+export function fixtureChoices(process: boolean, pin?: string, home?: string | null): ResourceChoices {
+  const options: ResourceOption[] = [];
+  for (const tree of ['weave', 'reader']) {
+    const base = { tree, label: tree === 'weave' ? 'Weave' : 'Reader', directory: tree === 'weave' ? 'app' : '' };
+    if (!process) options.push({ ...base, id: tree, environment: null, version: null, profile: null, computer: null });
+    for (const environment of tree === 'weave' ? ['web', 'build'] : ['web']) {
+      for (const computer of environment === 'web' ? [null, 'Mac', 'Homelab'] : [null, 'Homelab']) {
+        options.push({
+          ...base,
+          id: [tree, environment, computer || 'auto'].join('/'),
+          environment,
+          profile: 'personal',
+          version: '3',
+          computer,
+        });
+      }
+    }
+  }
+  const inherited = home === 'b' ? 'reader/web/auto' : 'weave/web/auto';
+  return {
+    revision: 'choices-' + (pin ?? inherited),
+    source: pin ? 'thread' : home ? 'session' : 'default',
+    options,
+    inherited,
+    selected: pin ?? inherited,
+  };
+}
 
 export const sampleProcess = 'wp-TvBk8sLDbwaQh_8GAs2cMw';
 
@@ -52,7 +80,12 @@ export function processFixture(threadId: string) {
     maxCostMicros: null,
     costMicros: 0,
   };
-  rows.set(work.id, { ...work, state: 'conflict', exitCode: 7, detail: 'Publication blocked. Working directory retained.' });
+  rows.set(work.id, {
+    ...work,
+    state: 'conflict',
+    exitCode: 7,
+    detail: 'Publication blocked. Working directory retained.',
+  });
   const lost = 'wp-mJ7lwKvXa3yft8so13eUfw';
   rows.set(lost, {
     ...work,
@@ -63,11 +96,15 @@ export function processFixture(threadId: string) {
   });
   let next: ProcessInfo | undefined;
   return (a: ProcessAction): ProcessResult => {
+    if (a.kind === 'resources') return { kind: 'resources', choices: fixtureChoices(true) };
     if (a.kind === 'list') return { kind: 'list', processes: [...rows.values()], before: null };
     if (a.kind === 'plan') {
+      const target = fixtureChoices(true).options.find((o) => o.id === a.choice);
       const id = 'wp-' + crypto.randomUUID().slice(0, 22);
       next = {
         ...work,
+        computer: target?.computer ?? 'Mac',
+        tree: target?.tree ?? 'weave',
         name: a.name ?? 'Shell',
         controller: null,
         threadId: null,
@@ -80,7 +117,10 @@ export function processFixture(threadId: string) {
         kind: 'plan',
         id,
         approval: 'fixture',
-        summary: next.name + ' · Mac · weave · revision 42\n' + (a.command ?? 'Persistent Terminal'),
+        summary:
+          [next.name, next.computer, next.tree, target?.environment, 'revision 42'].join(' · ') +
+          '\n' +
+          (a.command ?? 'Persistent Terminal'),
       };
     }
     if (a.kind === 'start' && next?.id === a.id) rows.set(a.id, next);

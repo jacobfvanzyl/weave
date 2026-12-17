@@ -52,10 +52,9 @@ check also captures connection health on all three layouts.
   the Host (`sessions/set`), under the revision it was made on, and is made again on what another
   device saved first. Which tab is in front, focus and zoom are the device's own
   (`src/session/view.ts`) and never written to it. A Block is docked in its tab's tree, alone in
-  its place, or floats over it, where it can be minimized: none is behind another. Closing a
-  Block closes its thread, which can be shown again, or ends its terminal; nothing is placed for
-  the person, so what a Session has that no Block shows is offered in New Block, under From this
-  directory.
+  its place, or floats over it, where it can be minimized. Closing a native Thread
+  or Process Block removes the view. Closing a Host terminal Block ends that
+  terminal. Offer unplaced Session resources in New Block under From this directory.
 - Nothing leaves a tab empty but a Session's last (WVE-228). A tab is made by its first Block: +
   and ⌘T open New Block aimed at a new one, and a Block alone in its tab isn't moved to another.
   A tab goes with its last Block, and a layout read with empty tabs among others shows without
@@ -76,6 +75,10 @@ check also captures connection health on all three layouts.
   `weave.native-thread` Block stores only its Thread ID. Never include it in
   `sessions/add` or close the Thread on unmount. Manage the optional home
   separately and show the original tool proposal when the person approves.
+  Read the owner's resource choices over the native channel. Pin only a
+  complete offer with its revision. Recheck the selection on replay and
+  close stale file views without replacing the composer. Test both `native`
+  and `processes` in `bun run ui:check` on all three layouts.
   Both paired modes use `src/chat/native-transcript.ts` to build the same
   conversation. Project only typed publications. Keep exact reads and upload
   tickets on the attached view in `src/host/thread-resources.ts`. Send a

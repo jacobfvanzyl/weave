@@ -1,4 +1,4 @@
-import { useContext, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ThreadActions } from '@/app/app-controller';
 import type { TranscriptEntry } from '@/chat/acp-transcript';
 import { reportedEdits } from '@/chat/changes';
@@ -34,12 +34,17 @@ async function resolveChange(location: Annotation, sources: Sources): Promise<Di
 }
 
 /** No review polling. Resolve a saved selection only for an explicit jump or send. */
-export function ThreadAnnotations({ children, add, enabled, ...sources }: Sources & {
-  children: ReactNode; enabled: boolean; add(citation: ReviewCitation): void;
+export function ThreadAnnotations({ children, add, enabled, scope, ...sources }: Sources & {
+  children: ReactNode; enabled: boolean; scope?: string; add(citation: ReviewCitation): void;
 }) {
-  const [source, setSource] = useState<Source>();
+  const [saved, setSource] = useState<Source & { scope?: string }>();
+  const source = saved?.scope === scope ? saved : undefined;
   const open = useContext(OpenFile);
   const sequence = useRef(0);
+  useEffect(() => {
+    sequence.current++;
+    setSource(undefined);
+  }, [scope]);
   const jump = async (citation: ReviewCitation) => {
     const item = citation.review;
     const request = ++sequence.current;
@@ -49,9 +54,9 @@ export function ThreadAnnotations({ children, add, enabled, ...sources }: Source
         location: ':' + item.from + '–' + item.to }, undefined, item.revision);
       return;
     }
-    setSource({ citation, loading: true });
+    setSource({ scope, citation, loading: true });
     const diff = await resolveChange(item, sources).catch(() => undefined);
-    if (request === sequence.current) setSource({ citation, diff });
+    if (request === sequence.current) setSource({ scope, citation, diff });
   };
   const current = async (items: ReviewCitation[]) => {
     const checked = new Set<string>();

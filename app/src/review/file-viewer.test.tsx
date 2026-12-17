@@ -15,6 +15,22 @@ function Link() {
 const show = (preview: () => Promise<PreviewFileResponse>) =>
   render(<FileViewer host="Lab" online preview={preview}><Link /></FileViewer>);
 
+it('closes a file when its Working Tree changes without moving the surrounding composer or reading the new tree', async () => {
+  const initial = vi.fn(async () => meta);
+  const changed = vi.fn(async () => meta);
+  const panel = (scope: string, preview: typeof initial) =>
+    <FileViewer host="Working Tree" online scope={scope} preview={preview}><Link /><textarea aria-label="Draft" /></FileViewer>;
+  const { rerender } = render(panel('first', initial));
+  const draft = screen.getByRole('textbox');
+  await userEvent.setup().click(screen.getByText('Open note'));
+  await screen.findByRole('dialog');
+  expect(initial).toHaveBeenCalledOnce();
+  rerender(panel('second', changed));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(changed).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox')).toBe(draft);
+});
+
 it('renders supplied Markdown on request, leaves HTML inert and offers an explicit download for unsupported bytes', async () => {
   const user = userEvent.setup();
   const block = (path: string, text: string) => {

@@ -132,7 +132,7 @@ function FilePanel({ host, file, online, preview, add }: {
 }
 
 type FileAccess = {
-  host: string; online: boolean; preview?: Preview; onQuote?(citation: ReviewCitation): void;
+  host: string; scope?: string; online: boolean; preview?: Preview; onQuote?(citation: ReviewCitation): void;
 };
 const ThreadFiles = createContext<FileAccess | undefined>(undefined);
 
@@ -144,12 +144,15 @@ export function FileViewer({ children, ...access }: FileAccess & { children: Rea
 export function FileLayer({ children }: { children: ReactNode }) {
   const access = useContext(ThreadFiles);
   const attach = useContext(PhotoDraft);
-  const [file, setFile] = useState<Target>();
+  const scope = access?.scope;
+  const [target, setFile] = useState<Target & { scope?: string }>();
+  const file = target?.scope === scope ? target : undefined;
+  useEffect(() => { if (target && target.scope !== scope) setFile(undefined); }, [scope, target]);
   const opener = useRef<HTMLElement | null>(null);
   const open = useCallback((file: FileReference, trigger?: HTMLElement, revision?: string) => {
     opener.current = trigger ?? null;
-    setFile({ ...file, revision });
-  }, []);
+    setFile({ ...file, revision, scope });
+  }, [scope]);
   if (!access) return children;
   const { host, online, preview, onQuote } = access;
   const toDraft = () => {

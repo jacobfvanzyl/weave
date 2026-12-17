@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
+import { ComputerIcon } from '@hugeicons/core-free-icons';
 import { Calendar03Icon, Delete02Icon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { BotSchedules } from './bots/bot-schedules';
 import type { AppController } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
 import { useWorkspace } from '@/app/workspace';
 import { type NativeThreads, type NativeView, threadId } from '@/host/native-threads';
-import { hydrate, resources, sendMessage, type Tree } from '@/host/thread-resources';
+import { hydrate, resources, sendMessage, treeAccess } from '@/host/thread-resources';
+import { choiceLabel, ThreadResources, useThreadResources } from './resource-choices';
 import { ChatPane, type ChatPaneActions } from '@/chat/chat-pane';
 import { liveTranscript, transcript, type Material } from '@/chat/native-transcript';
 import { hasEdits, reportedEdits, type ReportedEdit } from '@/chat/changes';
@@ -40,6 +42,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const [dialog, show] = useState<'close' | 'home'>();
   const [schedules, showSchedules] = useState(false);
   const [related, showRelated] = useState(false);
+  const [choosing, showResources] = useState(false);
   const { openNative } = useWorkspace();
   const [home, choose] = useState('');
   const [copy, copiedId] = useState<string>();
@@ -65,33 +68,28 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const [problem, report] = useState<string>();
   const [find, openFind] = useState<number>();
   const [outline, openOutline] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+  const [reviewScope, review] = useState<string>();
   const [revealEdit, reveal] = useState<ReportedEdit>();
   const composer = useRef<ComposerHandle>(null);
   const draftPhoto = useCallback((file: File) => {
-    setReviewing(false);
+    review(undefined);
     composer.current?.attach(file);
   }, []);
   const addQuote = useCallback((citation: ReviewCitation) => {
-    setReviewing(false);
+    review(undefined);
     composer.current?.cite(citation);
   }, []);
   const generation = state?.head.generation;
   const privateView = client.managed && !!state && !state.application;
+  const { menu, tree, failed, refresh } = useThreadResources(client, view, state, online && privateView && !state?.closed);
+  const revision = menu?.revision;
   const access = useMemo(() => resources(view, generation), [view, generation]);
-  const [tree, selectTree] = useState<Tree>();
+  const files = useMemo(() => treeAccess(view, revision), [view, revision]);
   const [loaded, update] = useState<{ access: typeof access; rows: Map<number, Material> }>();
-  // No link, annotation, open document or read ticket crosses a change of home.
-  const homeKey = JSON.stringify([generation, state?.home, state?.closed]);
-  useEffect(() => {
-    if (!online) return;
-    let current = true;
-    selectTree(undefined);
-    if (privateView && !state?.closed) void view.resource({ kind: 'tree' }).then(result => {
-      if (current && result.kind === 'tree') selectTree(result);
-    }, () => {});
-    return () => { current = false; };
-  }, [view, homeKey, privateView, online, state?.closed]);
+  // Scope the open preview and review, keeping the composer and scroll position mounted.
+  const homeKey = JSON.stringify([generation, state?.home, state?.closed, revision]);
+  const reviewing = reviewScope === homeKey;
+  const setReviewing = (open: boolean) => review(open ? homeKey : undefined);
 
   const materials = useMemo(() => new Map<number, Material>(), [access]);
   useEffect(() => {
@@ -119,7 +117,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
     [id, entries, loaded, access, materials]);
   const model = liveTranscript(saved, state);
   const repo = tree?.repo ? { repo: tree.repo, worktree: '/work', branch: tree.branch ?? undefined,
-    host: 'Working Tree', read: access.reviewChanges, online } : undefined;
+    host: 'Working Tree', read: files.reviewChanges, online } : undefined;
   const edits = useMemo(() => reviewing ? reportedEdits(saved.entries) : [], [reviewing, saved]);
   const canReview = !!repo || hasEdits(saved.entries);
   useBlockCommand('thread.outline', () => openOutline(true), focused, saved.entries.some(row => row.kind === 'message'));
@@ -196,10 +194,16 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
           onClick={copyId}>
           {copy ?? (name || 'Thread ' + id.slice(-7))}
         </button>
-        {client.managed && !state?.closed
+        {privateView && !locked && (menu || failed) &&
+          <Button variant='ghost' disabled={disabled} aria-label='Thread resources' title={choiceLabel(menu)}
+            className='min-w-7 max-w-[35%] text-muted-foreground' onClick={() => { refresh(); showResources(true); }}>
+            <HugeiconsIcon icon={ComputerIcon} aria-hidden />
+            <span className='hidden truncate sm:inline'>{failed ? 'Resources unavailable' : choiceLabel(menu)}</span>
+          </Button>}
+        {privateView && !locked
           ? <Button variant='ghost' disabled={disabled} className='max-w-[42%] text-muted-foreground' aria-label='Change home Session'
               onClick={() => { choose(state?.home ?? ''); show('home'); }}><span className='truncate'>{homeName}</span></Button>
-          : state && <span className='max-w-[42%] truncate text-xs text-muted-foreground'>{homeName}</span>}
+          : state?.home && <span className='max-w-[42%] truncate text-xs text-muted-foreground'>{homeName}</span>}
         {canReview && <Button size='icon' variant='ghost' aria-label='Review changes' title='Review changes' onClick={() => setReviewing(true)}>
           <HugeiconsIcon icon={FileEditIcon} strokeWidth={1.75} />
         </Button>}
@@ -232,22 +236,25 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
         </DropdownMenu>
       </header>
       <PhotoDraft.Provider value={privateView && !locked ? draftPhoto : undefined}>
-        <FileViewer host='Working Tree' key={homeKey} online={online} onQuote={locked ? undefined : addQuote}
-          preview={tree ? access.previewFile : undefined}>
-          <ThreadAnnotations entries={saved.entries} enabled={!locked} repo={repo?.repo} read={online ? repo?.read : undefined}
-            preview={online && tree ? access.previewFile : undefined} add={addQuote}>
+        <FileViewer host='Working Tree' scope={homeKey} online={online} onQuote={locked ? undefined : addQuote}
+          preview={tree ? files.previewFile : undefined}>
+          <ThreadAnnotations scope={homeKey} entries={saved.entries} enabled={!locked} repo={repo?.repo} read={online ? repo?.read : undefined}
+            preview={online && tree ? files.previewFile : undefined} add={addQuote}>
             {reviewing && <ChangesSheet repo={repo} edits={edits} onClose={() => setReviewing(false)}
               onReveal={edit => { setReviewing(false); reveal(edit); }} />}
             <ChatPane model={model} focused={focused} focusRequest={focusRequest} title={name || 'Thread'} actions={actions} attached={online} readOnly={locked}
               queued={state?.queued.map(q => ({ id: q.turnId, text: q.text || 'Attachment', steering: q.kind === 'steer' }))}
               loading={!state && !error} canSteer={Boolean(state?.active && !state.pending)}
               canAttachImages={privateView} canAttachTextFiles={privateView}
-              files={online && tree ? { hostId: tree.tree, cwd: '/work', listDirectory: access.listDirectory } : undefined}
+              files={online && tree ? { hostId: tree.tree, cwd: '/work', listDirectory: files.listDirectory } : undefined}
               draftKey={'native/' + id} composerRef={composer} findRequest={find} revealEdit={revealEdit}
               closeOutline={outline ? () => openOutline(false) : undefined} />
           </ThreadAnnotations>
         </FileViewer>
       </PhotoDraft.Provider>
+      {choosing && privateView && !locked && <ThreadResources menu={menu} home={state.home} retry={refresh}
+        disabled={disabled} pending={!!state.pending} close={() => showResources(false)}
+        apply={(choice, expected) => { view.manage({ kind: 'useResources', choice, expected }); showResources(false); }} />}
       {related && openNative && <NativeRelations key={generation} view={view} client={client}
         online={online} close={() => showRelated(false)} open={openNative} />}
       {schedules && <Dialog open onOpenChange={showSchedules}>
@@ -265,7 +272,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
           <DialogHeader>
             <DialogTitle>{dialog === 'close' ? 'Close Thread permanently?' : 'Home Session'}</DialogTitle>
             <DialogDescription>{dialog === 'close' ? 'This stops remaining work everywhere. The history stays readable.' :
-              'A home guides future work. Pending approvals keep their original targets.'}</DialogDescription>
+              'Your Thread keeps any explicit resource selection. Pending approvals keep their original targets.'}</DialogDescription>
           </DialogHeader>
           <p className='font-mono text-xs'>{id}</p>
           {dialog === 'home' && <>

@@ -1,0 +1,307 @@
+import { useEffect, useRef, useState } from 'react';
+import { HugeiconsIcon } from '@hugeicons/react';
+import { ComputerIcon, Folder01Icon, Layers01Icon } from '@hugeicons/core-free-icons';
+import type { NativeThreads, NativeView, ResourceChoices, ResourceOption, State } from '@/host/native-threads';
+import type { Tree } from '@/host/thread-resources';
+import { NativeSelect } from './fields';
+import { Button } from './ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
+
+const treeKey = (o: ResourceOption) => JSON.stringify([o.tree, o.directory]);
+const environmentKey = (o: ResourceOption) => JSON.stringify([o.environment, o.version, o.profile]);
+const label = (o: ResourceOption) => o.label + (o.directory ? ' / ' + o.directory : '');
+const environment = (o: ResourceOption) =>
+  !o.profile ? 'Files only' : o.environment + (o.profile === o.environment ? '' : ' · ' + o.profile);
+const machine = (o: ResourceOption) => o.computer ?? 'Automatic';
+const distinct = (options: ResourceOption[], by: (o: ResourceOption) => string) =>
+  options.filter((o, i) => options.findIndex((p) => by(o) === by(p)) === i);
+
+export function choiceLabel(menu?: ResourceChoices) {
+  const o = menu?.options.find((row) => row.id === menu.selected);
+  if (!o) return menu?.source === 'unavailable' ? 'Unavailable' : 'Resources';
+  return o.label + ' · ' + (o.profile ? o.environment + ' · ' + machine(o) : 'Files only');
+}
+
+// Pick only complete options returned by the authority. Changing a parent
+// drops an incompatible choice, with no guessed IDs or provider names.
+export function ResourceFields({
+  menu,
+  choice,
+  select,
+  disabled,
+}: {
+  menu: ResourceChoices;
+  choice?: string | null;
+  select(id: string): void;
+  disabled: boolean;
+}) {
+  const options = menu.options;
+  const selected = options.find((o) => o.id === choice);
+  const trees = distinct(options, treeKey);
+  const tree = options.filter((o) => selected && treeKey(o) === treeKey(selected));
+  const environments = distinct(tree, environmentKey);
+  const computers = tree.filter((o) => selected && environmentKey(o) === environmentKey(selected));
+  const field = (
+    name: string,
+    icon: typeof Folder01Icon,
+    rows: ResourceOption[],
+    value: string,
+    display: (o: ResourceOption) => string,
+    match: (o: ResourceOption) => string,
+    change: (o: ResourceOption) => void,
+  ) => (
+    <label className='grid min-w-0 gap-1.5 text-sm'>
+      <span className='flex items-center gap-1.5 font-medium'>
+        <HugeiconsIcon icon={icon} aria-hidden className='size-4 text-muted-foreground' />
+        {name}
+      </span>
+      <NativeSelect
+        aria-label={name}
+        value={value}
+        onChange={(event) => {
+          const next = rows.find((o) => match(o) === event.target.value);
+          if (next) change(next);
+        }}
+        disabled={disabled || !rows.length}
+      >
+        {!value && (
+          <option disabled value=''>
+            Choose {name}
+          </option>
+        )}
+        {rows.map((o) => (
+          <option key={o.id} value={match(o)}>
+            {display(o)}
+          </option>
+        ))}
+      </NativeSelect>
+    </label>
+  );
+  const prefer = (rows: ResourceOption[]) =>
+    rows.find((o) => o.id === menu.inherited) ?? rows.find((o) => !o.computer) ?? rows[0];
+  if (!trees.length)
+    return (
+      <p role='status' className='text-sm text-muted-foreground'>
+        No resources available for this work.
+      </p>
+    );
+  return (
+    <div className='grid min-w-0 gap-3'>
+      {field(
+        'Working Tree',
+        Folder01Icon,
+        trees,
+        selected ? treeKey(selected) : '',
+        (o) => (trees.some((t) => t !== o && label(t) === label(o)) ? label(o) + ' · ' + o.tree : label(o)),
+        treeKey,
+        (o) => select(prefer(options.filter((t) => treeKey(t) === treeKey(o))).id),
+      )}
+      {selected && (
+        <>
+          {field(
+            'Environment',
+            Layers01Icon,
+            environments,
+            environmentKey(selected),
+            (o) =>
+              environments.some((e) => e !== o && environment(e) === environment(o))
+                ? environment(o) + ' · ' + o.version?.slice(-8)
+                : environment(o),
+            environmentKey,
+            (o) => select(prefer(tree.filter((t) => environmentKey(o) === environmentKey(t))).id),
+          )}
+          {selected.profile &&
+            field(
+              'Computer',
+              ComputerIcon,
+              computers,
+              selected.id,
+              machine,
+              (o) => o.id,
+              (o) => select(o.id),
+            )}
+          <div className='space-y-2 text-xs/relaxed text-muted-foreground'>
+            <p>
+              {!selected.profile
+                ? 'Read and edit files without starting a Computer. Shell commands are disabled.'
+                : !selected.computer
+                  ? 'Weave chooses a compatible Computer when a command needs one. Review the target before it runs.'
+                  : 'Commands wait for this Computer if it’s busy or offline. Weave won’t switch targets.'}
+            </p>
+            <details>
+              <summary className='w-fit cursor-pointer font-medium'>Resource details</summary>
+              <dl className='mt-1.5 grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 rounded-lg bg-muted/60 p-2.5 wrap-anywhere'>
+                <dt>Tree ID</dt>
+                <dd className='font-mono'>{selected.tree}</dd>
+                <dt>Directory</dt>
+                <dd className='font-mono'>/{selected.directory}</dd>
+                {selected.profile && (
+                  <>
+                    <dt>Profile</dt>
+                    <dd>{selected.profile}</dd>
+                    <dt>Version</dt>
+                    <dd className='font-mono'>{selected.version}</dd>
+                  </>
+                )}
+              </dl>
+            </details>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+type Read = { menu?: ResourceChoices; tree?: Tree; failed?: boolean };
+export function useThreadResources(
+  client: NativeThreads,
+  view: NativeView,
+  state: State | undefined,
+  enabled: boolean,
+) {
+  const [read, set] = useState<Read>({});
+  const [attempt, retry] = useState(0);
+  const last = useRef<Read>({});
+  const home = JSON.stringify([state?.head.generation, state?.home, state?.template, state?.closed]);
+  const head = state?.head.entryId;
+  useEffect(() => {
+    set((last.current = {}));
+  }, [home, view]);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    async function load() {
+      const chooser = await client.supportsResourceChoices();
+      if (!live) return;
+      const result = chooser ? await view.resource({ kind: 'resources' }) : undefined;
+      if (!live) return;
+      const menu = result?.kind === 'resources' ? result.choices : undefined;
+      if (chooser && !menu) throw Error('Unexpected resource reply');
+      // A private change advances the journal head. A public turn can
+      // advance it many times without changing the owner's selection.
+      if (last.current.tree && menu?.revision === last.current.menu?.revision) return;
+      const response = await view.resource({ kind: 'tree', expected: menu?.revision }).catch(() => undefined);
+      if (live) set((last.current = { menu, tree: response?.kind === 'tree' ? response : undefined }));
+    }
+    // Coalesce bursts of commits without delaying the initial read.
+    const timer = setTimeout(
+      () => {
+        void load().catch(() => {
+          if (live) set((last.current = { failed: true }));
+        });
+      },
+      last.current.menu ? 100 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [client, view, enabled, home, head, attempt]);
+  return { ...read, refresh: () => retry((n) => n + 1) };
+}
+
+export function ThreadResources({
+  menu,
+  home,
+  pending,
+  disabled,
+  close,
+  apply,
+  retry,
+}: {
+  menu?: ResourceChoices;
+  home?: string | null;
+  pending: boolean;
+  disabled: boolean;
+  close(): void;
+  apply(choice: string, expected: string): void;
+  retry(): void;
+}) {
+  const [edit, choose] = useState<{ revision: string; id: string }>();
+  const stale = !!edit && edit.revision !== menu?.revision;
+  const reset = !stale && edit?.id === 'inherit';
+  const choice = !edit || stale ? menu?.selected : reset ? menu?.inherited : edit.id;
+  const defaults = home ? 'Session defaults' : 'Personal defaults';
+  const inherited = reset || ((!edit || stale) && menu?.source !== 'thread' && menu?.source !== 'unavailable');
+  const pin = !edit && inherited && choice;
+  return (
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogContent className='max-h-[88dvh] overflow-y-auto sm:max-w-md'>
+        <DialogHeader>
+          <DialogTitle>Thread resources</DialogTitle>
+          <DialogDescription>
+            Changes apply on every device. Selecting a Computer doesn’t start it or move running Processes.
+          </DialogDescription>
+        </DialogHeader>
+        {pending && (
+          <p role='status' className='rounded-lg bg-muted px-3 py-2 text-sm'>
+            The pending request keeps its original target.
+          </p>
+        )}
+        {menu ? (
+          <>
+            <div className='flex min-h-7 items-center justify-between gap-2 text-xs text-muted-foreground'>
+              <span>{inherited ? defaults : 'This Thread'}</span>
+              {!reset && (menu.source === 'thread' || menu.source === 'unavailable' || edit) && (
+                <Button
+                  variant='ghost'
+                  disabled={disabled}
+                  onClick={() => choose({ revision: menu.revision, id: 'inherit' })}
+                >
+                  {menu.inherited ? (home ? 'Use Session defaults' : 'Use personal defaults') : 'Clear selection'}
+                </Button>
+              )}
+            </div>
+            {stale && (
+              <p role='alert' className='text-sm text-destructive'>
+                Resources changed. Review the new choices before applying.
+              </p>
+            )}
+            {menu.source === 'unavailable' && !edit && (
+              <p role='alert' className='text-sm text-destructive'>
+                The previous selection is unavailable. Choose another target.
+              </p>
+            )}
+            {reset && !choice && (
+              <p className='text-sm text-muted-foreground'>
+                No default is available. Work that needs a Working Tree will wait for a selection.
+              </p>
+            )}
+            <ResourceFields
+              menu={menu}
+              choice={choice}
+              disabled={disabled}
+              select={(id) => choose({ revision: menu.revision, id })}
+            />
+          </>
+        ) : (
+          <div className='flex items-center justify-between gap-3 text-sm'>
+            Resources unavailable.{' '}
+            <Button disabled={disabled} variant='outline' onClick={retry}>
+              Retry
+            </Button>
+          </div>
+        )}
+        <div className='flex justify-end gap-2'>
+          <Button variant='outline' onClick={close}>
+            Cancel
+          </Button>
+          <Button
+            disabled={disabled || !menu || stale || (!edit && !pin)}
+            onClick={() => {
+              if (edit && !stale) apply(edit.id, edit.revision);
+              else if (pin && menu) apply(pin, menu.revision);
+            }}
+          >
+            {pin ? 'Pin to Thread' : 'Apply to Thread'}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
