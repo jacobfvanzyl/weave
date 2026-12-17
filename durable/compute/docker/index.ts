@@ -6,11 +6,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { HostProvider, type Connector } from "../host.ts";
 import type { ComputerOptions } from "../leased.ts";
 import type { Identity } from "../receipts.ts";
+import type { GitAccess } from "../../connections/git.ts";
 
 const execute = promisify(execFile);
 const owner = "dev.weave.owner";
 const binary = "/usr/local/bin/weave-compute-host";
-type DockerOptions = ComputerOptions & { context: string; image: string };
+type DockerOptions = ComputerOptions & { context: string; image: string; git?: GitAccess };
 
 export class DockerProvider extends HostProvider {
   #context: string;
@@ -152,7 +153,7 @@ export class DockerProvider extends HostProvider {
   }
 
   protected async cleanup() {
-    this.disconnect();
+    await this.disconnect();
     const machine = this.store.machine;
     if (!machine) return;
     const found = await this.#owned(machine);

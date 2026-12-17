@@ -16,9 +16,13 @@ export function shellService(
   const { tree, placement } = provider.binding();
   const { environment } = placement;
   const bridge = commands(provider);
+  const access = provider.permission;
+  const active = () => !access || access.active();
   const matches = (target: Target) => target.tree === tree && isDeepStrictEqual(target.placement, placement);
   return {
+    caller: access?.caller,
     resolve(selection) {
+      if (!active()) return null;
       const target = policy.resolve(selection);
       if (
         !target ||
@@ -29,10 +33,16 @@ export function shellService(
         return null;
       return { ...target, placement: structuredClone(placement) };
     },
-    describe: (op) => policy.describe(op) + " · " + environment.id + "@" + environment.version,
-    authorized: (op) => matches(op.target) && policy.authorized(op),
+    describe: (op) =>
+      policy.describe(op) +
+      " · " +
+      environment.id +
+      "@" +
+      environment.version +
+      (access ? " · " + access.description : ""),
+    authorized: (op) => matches(op.target) && active() && policy.authorized(op),
     start: (op) =>
-      matches(op.target) ? bridge.start(op) : { state: "failed", text: "Placement unavailable" },
+      matches(op.target) && active() ? bridge.start(op) : { state: "failed", text: "Placement unavailable" },
     reconcile: (op) => (matches(op.target) ? bridge.reconcile(op) : null),
     publish: (op) => (matches(op.target) ? bridge.publish(op) : null),
   };
@@ -71,14 +81,21 @@ export function commands(provider: ComputeProvider) {
       const command = op.args.command;
       if (!tree || revision == null || !placement || typeof command !== "string" || op.name !== "weave_shell")
         return { state: "failed", text: "Missing shell binding" };
-      const lease = await provider.acquire({
-        ...placement,
-        tree,
-        revision,
-        directory,
-        key: op.key,
-        program: { mode: "command", command },
-      });
+      let lease: Lease;
+      try {
+        lease = await provider.acquire({
+          ...placement,
+          tree,
+          revision,
+          directory,
+          key: op.key,
+          program: { mode: "command", command },
+        });
+      } catch (error) {
+        if (error instanceof SpawnRefused)
+          return { state: "failed", text: "Command refused before execution" };
+        throw error;
+      }
       try {
         await provider.prepare(lease);
         await provider.attach(lease);
@@ -120,6 +137,7 @@ export function commands(provider: ComputeProvider) {
       }
       const text = preview((await provider.observe(handle, 0)).output);
       await release(handle.lease);
+      if (run.unconfirmed) return { state: "unknown", revision };
       if (exit.kind === "cancelled") return { state: "cancelled", revision, text };
       if (exit.code !== 0)
         return { state: "failed", revision, text: "Exit " + exit.code + (text ? "\n" + text : "") };

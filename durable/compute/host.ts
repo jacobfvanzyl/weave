@@ -13,6 +13,8 @@ import { LeasedProvider, type ComputerOptions } from "./leased.ts";
 import type { Bootstrap } from "./bootstrap.ts";
 import { checkSize } from "./placement.ts";
 import type { Reservation } from "./receipts.ts";
+import { gitRelay } from "./git.ts";
+import type { GitAccess } from "../connections/git.ts";
 
 export type Connector = readonly [string, ...string[]];
 type Page = {
@@ -21,6 +23,7 @@ type Page = {
   exit: Exit | null;
 };
 type Hello = {
+  git?: number;
   environment?: number;
   writerFence?: number;
   version: number;
@@ -89,7 +92,11 @@ export class Connection {
 export class HostProvider extends LeasedProvider {
   #link?: Connection;
   #connector?: Connector;
-  constructor(options: ComputerOptions & ({ connector: Connector } | { managedBinding: string })) {
+  readonly #git?: GitAccess;
+  #relay?: ReturnType<typeof gitRelay>;
+  constructor(
+    options: ComputerOptions & { git?: GitAccess } & ({ connector: Connector } | { managedBinding: string }),
+  ) {
     const permanent = "connector" in options;
     if (!permanent && "reserve" in options.replica)
       throw Error("Managed transport has no bound native directory");
@@ -101,7 +108,12 @@ export class HostProvider extends LeasedProvider {
         options.placement.profile.maxCpus !== undefined)
     )
       throw Error("Permanent Hosts cannot enforce resource limits");
-    super(options, permanent ? JSON.stringify(["host", ...options.connector]) : options.managedBinding);
+    super(
+      options,
+      permanent ? JSON.stringify(["host", ...options.connector]) : options.managedBinding,
+      options.git,
+    );
+    this.#git = options.git;
     if (permanent) this.#connector = [...options.connector];
   }
 
@@ -109,8 +121,30 @@ export class HostProvider extends LeasedProvider {
     if (!this.#connector) throw Error("No Host connector");
     return this.#connector;
   }
-  protected disconnect() {
+  protected async disconnect() {
+    this.#relay?.stop();
     this.#link?.close();
+    await this.#relay?.done;
+  }
+  #serveGit(entry: Reservation) {
+    const access = this.#git;
+    const run = entry.run!;
+    const id = run.handle.id;
+    if (!access || this.closed || this.#relay?.id === id || run.unconfirmed || !access.active()) return;
+    const identity = this.store.host();
+    if (typeof identity !== "string") throw Error("No bound Host");
+    this.#relay?.stop();
+    this.#relay = gitRelay({
+      id,
+      identity,
+      access,
+      connector: this.connector(),
+      pending: (unconfirmed) => {
+        if (unconfirmed) run.unconfirmed = true;
+        else delete run.unconfirmed;
+        this.store.save(entry);
+      },
+    });
   }
   protected async connect() {
     if (this.closed) throw Error("Provider closed");
@@ -124,6 +158,7 @@ export class HostProvider extends LeasedProvider {
       if (
         hello.version !== 1 ||
         hello.environment !== 1 ||
+        (this.#git && hello.git !== 1) ||
         ("reserve" in this.replica && hello.writerFence !== 1) ||
         hello.os !== os ||
         hello.arch !== arch ||
@@ -155,10 +190,11 @@ export class HostProvider extends LeasedProvider {
   }
   protected async prepareEnvironment(step: Bootstrap) {
     const link = await this.connect();
-    await link.call("bootstrap", "", step);
+    this.authorize();
+    await link.call("bootstrap", "", { ...step, grant: this.#git?.reference });
   }
   protected async cleanup() {
-    this.disconnect();
+    await this.disconnect();
   }
   protected async dispatch(entry: Reservation) {
     const { directory, program } = entry.request;
@@ -179,9 +215,20 @@ export class HostProvider extends LeasedProvider {
       // following reply. Recovery may observe, never redispatch.
       this.store.save(entry);
     }
-    const result = await link.call<{ refused: true } | null>("spawn", run.handle.id, {
-      start: { directory, program, root: run.reservation?.root, environment: this.environmentDirectory },
-    });
+    const access = this.#git;
+    const git = access && { reference: access.reference, repository: access.repository };
+    const result =
+      access && !access.active()
+        ? { refused: true }
+        : await link.call<{ refused: true } | null>("spawn", run.handle.id, {
+            start: {
+              directory,
+              program,
+              root: run.reservation?.root,
+              environment: this.environmentDirectory,
+              git,
+            },
+          });
     if (result?.refused) {
       if ("reserve" in this.replica && run.reservation) await this.replica.refused(run.reservation);
       delete entry.run;
@@ -190,6 +237,7 @@ export class HostProvider extends LeasedProvider {
     }
     run.session = run.handle.id;
     this.store.save(entry);
+    this.#serveGit(entry);
   }
   protected async refresh(entry: Reservation) {
     const run = entry.run!;
@@ -198,6 +246,7 @@ export class HostProvider extends LeasedProvider {
     let cursor = this.store.offset(id);
     const page = await link.call<Page | null>("observe", id, { cursor });
     if (page === null) {
+      this.#relay?.stop();
       run.lost = true;
       this.store.save(entry);
       return;
@@ -219,6 +268,11 @@ export class HostProvider extends LeasedProvider {
       this.store.append(id, frame.stream, bytes);
     }
     run.session = id;
+    if (page.exit) {
+      this.#relay?.stop();
+    } else {
+      this.#serveGit(entry);
+    }
     run.exit = page.exit;
     run.gap = page.gap;
     this.store.save(entry);
@@ -251,5 +305,6 @@ export class HostProvider extends LeasedProvider {
   }
   async cancel(handle: ProcessHandle) {
     if (!this.process(handle).exit) await this.#control(handle, "cancel");
+    if (this.#relay?.id === handle.id) this.#relay.stop();
   }
 }

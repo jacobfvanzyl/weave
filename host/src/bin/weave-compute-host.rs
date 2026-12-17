@@ -6,6 +6,7 @@ use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::Result;
 
@@ -23,8 +24,7 @@ fn relay(mut from: impl Read, mut to: impl Write) -> io::Result<()> {
     }
 }
 
-fn connect(state: &Path) -> Result<()> {
-    let reader = UnixStream::connect(state.join("control.sock"))?;
+fn connect(reader: UnixStream) -> Result<()> {
     let mut writer = reader.try_clone()?;
     std::thread::spawn(move || {
         let _ = relay(io::stdin().lock(), &mut writer);
@@ -32,6 +32,39 @@ fn connect(state: &Path) -> Result<()> {
     });
     relay(reader, io::stdout().lock())?;
     Ok(())
+}
+
+// GIT_SSH_VARIANT=simple supplies exactly a host and a quoted pack
+// command. Never interpret either argument as a shell program or path.
+fn git(state: &Path, args: &[std::ffi::OsString]) -> Result<()> {
+    let [id, host, service] = args else {
+        anyhow::bail!("unexpected Git arguments");
+    };
+    anyhow::ensure!(host == "weave.invalid", "unexpected Git host");
+    let push = match service.to_str() {
+        Some("git-upload-pack '/repository'") => false,
+        Some("git-receive-pack '/repository'") => true,
+        _ => anyhow::bail!("unexpected Git target"),
+    };
+    let mut socket = UnixStream::connect(state.join("control.sock"))?;
+    socket.set_read_timeout(Some(Duration::from_secs(15)))?;
+    const EXPECTED: &[u8] = b"weave-compute/1\n";
+    let mut banner = [0; EXPECTED.len()];
+    socket.read_exact(&mut banner)?;
+    anyhow::ensure!(banner == EXPECTED, "wrong endpoint");
+    let id = id
+        .to_str()
+        .ok_or_else(|| anyhow::anyhow!("invalid command"))?;
+    writeln!(
+        socket,
+        "{}",
+        serde_json::json!({"id":id,"action":"gitClient","push":push})
+    )?;
+    let mut ack = [0];
+    socket.read_exact(&mut ack)?;
+    anyhow::ensure!(ack == [1], "Git broker unavailable");
+    socket.set_read_timeout(None)?;
+    connect(socket)
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -43,7 +76,10 @@ async fn main() -> Result<()> {
             .ok_or_else(|| anyhow::anyhow!("missing state directory"))?,
     );
     if action == "connect" {
-        return connect(&state);
+        return connect(UnixStream::connect(state.join("control.sock"))?);
+    }
+    if action == "git" {
+        return git(&state, &args.collect::<Vec<_>>());
     }
     anyhow::ensure!(action == "serve", "expected serve or connect");
     let root = PathBuf::from(args.next().ok_or_else(|| anyhow::anyhow!("missing root"))?);

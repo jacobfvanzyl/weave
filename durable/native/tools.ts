@@ -204,18 +204,19 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
       ? receipt.state
       : "unknown";
   append({ kind: "toolEnded", callId: c.callId, outcome, content: [] });
+  // Even when an external mutation is unconfirmed, the final publication
+  // of local edits can have a verified revision.
+  const tree = c.target.tree;
+  if (tree && receipt?.revision != null) {
+    const revisions = s.revisions ?? [];
+    const seen = revisions.find((r) => r.tree === tree);
+    if (!seen || seen.revision < receipt.revision)
+      s.revisions = revisions.filter((r) => r.tree !== tree).concat({ tree, revision: receipt.revision });
+  }
   if (outcome === "unknown" || !receipt) {
     s.turn!.uncertain = true;
     c.reply = unknown("Operation outcome unknown. Do not repeat this call.");
   } else {
-    // A failed or cancelled command may have published files before it settled.
-    const tree = c.target.tree;
-    if (tree && receipt.revision != null) {
-      const revisions = s.revisions ?? [];
-      const seen = revisions.find((r) => r.tree === tree);
-      if (!seen || seen.revision < receipt.revision)
-        s.revisions = revisions.filter((r) => r.tree !== tree).concat({ tree, revision: receipt.revision });
-    }
     c.reply = result(receipt.text || outcome, outcome !== "succeeded");
   }
 }

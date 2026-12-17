@@ -20,12 +20,14 @@ import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/c
 
 import { assertNotStored } from "./catalog-fixture.ts";
 import { host, nativeComputer, until } from "./host-fixture.ts";
+import { author, remote, repository as gitURL } from "../durable/test/git-machine.ts";
 const mode = "--unencrypted-dev";
 
 async function fixture(
   t: TestContext,
   lifetime: "permanent" | "disposable" = "permanent",
   wrongRoot = false,
+  serviceGit?: ReturnType<typeof remote>,
 ) {
   const dir = realpathSync(mkdtempSync("/tmp/wve322-"));
   const repository = dir + "/repo",
@@ -68,6 +70,7 @@ async function fixture(
   await catalog.publish(project, preview.tree);
   const { tree: id } = catalog.select(project);
   const { placement, plan } = nativeComputer(id);
+  const git = await serviceGit?.route(placement);
   const authority = catalog.serve(resolve("target/debug/examples/tree_backend"));
   t.after(() => authority.close());
   const { client } = await authority.issue(project, id, {
@@ -91,6 +94,7 @@ async function fixture(
   const open = () =>
     new HostProvider({
       connector: [host, "connect", machine],
+      git,
       replica: new PandoReplica(config(), attached.attachment),
       placement,
       plan,
@@ -139,15 +143,7 @@ async function fixture(
         name: "weave_shell",
         key,
         args: { command },
-        target: {
-          tree: id,
-          revision,
-          placement: {
-            computer: placement.computer.id,
-            environment: placement.environment,
-            profile: placement.profile,
-          },
-        },
+        target: { ...provider!.binding(), revision },
       });
     },
     async exit(key: string) {
@@ -155,6 +151,64 @@ async function fixture(
     },
   };
 }
+
+test("brokered Git publishes source through the writer but preserves private Git state across restart", async (t) => {
+  const server = remote(t);
+  const f = await fixture(t, "permanent", false, server);
+  await f.start(
+    "clone",
+    "git clone " + gitURL + " project && git -C project config weave.fixture local-only-git-config",
+  );
+  await f.exit("clone");
+  const first = await commands(f.provider).publish({ key: "clone" });
+  assert.equal(first.state, "succeeded", JSON.stringify(first));
+  assert.equal((await f.tree.read(first.revision!, "project/hello")).toString(), "published\n");
+  assert.equal((await f.tree.read(first.revision!, "project/pack")).length, 256 * 1024);
+  await f.restart();
+  await f.start(
+    "fetch",
+    'cd project && test "$(git config weave.fixture)" = local-only-git-config && git fetch origin',
+    first.revision!,
+  );
+  await f.exit("fetch");
+  const second = await commands(f.provider).publish({ key: "fetch" });
+  assert.equal(second.state, "succeeded", JSON.stringify(second));
+  assert.equal(second.revision, first.revision);
+  assert.deepEqual(server.calls, ["upload-pack", "upload-pack"]);
+  for (const root of [f.repository, f.dir + "/state"]) assertNotStored(root, gitURL, "local-only-git-config");
+  server.clean(readFileSync(f.dir + "/private.db"));
+  server.clean(readFileSync(f.work + "/project/.git/config"));
+});
+
+test("brokered Git recovers a verified local revision separately from an unconfirmed push", async (t) => {
+  const server = remote(t);
+  const f = await fixture(t, "permanent", false, server);
+  server.state.lost = true;
+  const key = "push";
+  await f.start(
+    key,
+    [
+      "git clone " + gitURL + " project",
+      "cd project",
+      "echo updated >hello",
+      "git " + author + " commit -am update",
+      "git push origin main || echo uncertain >status",
+    ].join(" && "),
+  );
+  await f.exit(key);
+  assert.equal(server.show("main:hello"), "updated");
+  assert.ok(server.state.withheld > 0);
+  await f.restart();
+  const command = commands(f.provider);
+  assert.deepEqual(await command.reconcile({ key }), { state: "publish" });
+  const result = await command.publish({ key });
+  assert.deepEqual(result, { state: "unknown", revision: f.edit + 1 });
+  assert.equal((await f.tree.read(result.revision!, "project/hello")).toString(), "updated\n");
+  assert.equal((await f.tree.read(result.revision!, "project/status")).toString(), "uncertain\n");
+  await f.restart();
+  assert.deepEqual(await commands(f.provider).publish({ key }), result);
+  assert.deepEqual(server.calls, ["upload-pack", "receive-pack"]);
+});
 
 test("live checkpoint preserves the cwd through a concurrent save, restart and exit 7", async (t) => {
   const f = await fixture(t, "disposable");

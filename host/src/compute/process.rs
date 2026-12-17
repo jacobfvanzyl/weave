@@ -22,6 +22,7 @@ use weave_host_protocol::terminals::TerminalSize;
 
 use super::Program;
 use super::Record;
+use super::git;
 use crate::devices::write_private;
 use crate::storage::lock;
 use crate::terminals::Control;
@@ -39,6 +40,7 @@ pub(super) struct Running {
     pub input: Option<mpsc::Sender<Vec<u8>>>,
     pub cancel: watch::Sender<bool>,
     pub task: JoinHandle<()>,
+    pub git: Option<git::Relay>,
 }
 
 fn finish(record: &Output, path: &Path, code: i32, cancelled: bool) {
@@ -122,7 +124,7 @@ pub(super) async fn start(
     let (cancel, mut cancelled) = watch::channel(false);
     let system_path = "/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin";
     let home = state.join(start.environment);
-    let env = BTreeMap::from([
+    let mut env = BTreeMap::from([
         (
             "PATH".into(),
             format!("{}/bin:{system_path}", home.display()),
@@ -136,6 +138,10 @@ pub(super) async fn start(
         ("TERM".into(), "xterm-256color".into()),
     ]);
     let background = matches!(program, Program::Background { .. });
+    let mut git = None;
+    if let Some(binding) = &start.git {
+        binding.configure(&mut env, state, &id)?;
+    }
     let mut input = None;
     let mut terminal = None;
     let task = match program {
@@ -160,6 +166,7 @@ pub(super) async fn start(
                 .id()
                 .and_then(|pid| i32::try_from(pid).ok())
                 .context("missing process group")?;
+            git = start.git.map(|binding| git::Relay::new(binding, group));
             let stdout = child.stdout.take().context("missing stdout")?;
             let stderr = child.stderr.take().context("missing stderr")?;
             let stdin = child.stdin.take().map(|mut pipe| {
@@ -277,6 +284,7 @@ pub(super) async fn start(
     };
     Ok(Running {
         id,
+        git,
         record,
         terminal,
         input,

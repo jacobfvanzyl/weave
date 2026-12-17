@@ -34,9 +34,19 @@ export interface ComputerOptions {
   replica: Replica;
 }
 
+type Permission = Readonly<{
+  reference: string;
+  caller: string;
+  tree: string;
+  computer: string;
+  description: string;
+  active(): boolean;
+}>;
+
 // Shared durability and publication rules for single-owner Node providers.
 // Machine transports only control readiness, execution and cleanup.
 export abstract class LeasedProvider implements ComputeProvider {
+  readonly permission?: Permission;
   protected readonly store: Receipts;
   protected readonly placement: Placement;
   protected closed = false;
@@ -44,8 +54,18 @@ export abstract class LeasedProvider implements ComputeProvider {
   readonly #definition: Definition;
   #tail = Promise.resolve();
 
-  constructor(options: ComputerOptions, binding: string) {
-    this.placement = structuredClone(options.placement);
+  constructor(options: ComputerOptions, binding: string, permission?: Permission) {
+    if (
+      (options.placement.access !== undefined && options.placement.access !== permission?.reference) ||
+      (permission &&
+        (permission.computer !== options.placement.computer.id || permission.tree !== options.placement.tree))
+    )
+      throw Error("Incompatible access scope");
+    this.permission = permission;
+    this.placement = structuredClone({
+      ...options.placement,
+      ...(permission ? { access: permission.reference } : {}),
+    });
     this.#definition = bindEnvironment(this.placement, options.plan);
     this.replica = options.replica;
     const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
@@ -64,13 +84,22 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected async refresh(_entry: Reservation) {}
   protected async published(_entry: Reservation) {}
   protected forget(_entry: Reservation) {}
-  protected abstract disconnect(): void;
+  protected abstract disconnect(): void | Promise<void>;
   protected runtime = 0;
 
   // The logical placement is known before acquiring or contacting a machine.
   binding() {
-    const { tree, computer, environment, profile } = this.placement;
-    return structuredClone({ tree, placement: { computer: computer.id, environment, profile } });
+    const { tree, computer, environment, profile, access } = this.placement;
+    return structuredClone({
+      tree,
+      placement: { computer: computer.id, environment, profile, ...(access ? { access } : {}) },
+    });
+  }
+
+  // Loss of access stops new work. It cannot prevent observing a launch
+  // receipt, publishing local edits or cleaning up after an existing run.
+  protected authorize() {
+    if (this.permission && !this.permission.active()) throw new SpawnRefused("Original grant unavailable");
   }
 
   protected get environmentDirectory() {
@@ -102,7 +131,7 @@ export abstract class LeasedProvider implements ComputeProvider {
 
   async close() {
     this.closed = true;
-    this.disconnect();
+    await this.disconnect();
     await this.#tail;
   }
 
@@ -110,6 +139,7 @@ export abstract class LeasedProvider implements ComputeProvider {
     const request = structuredClone(execution);
     return this.serial(async () => {
       validate(request, this.placement);
+      this.authorize();
       const prior = this.store.find("request_key", request.key);
       if (prior) {
         if (!isDeepStrictEqual(prior.request, request)) throw Error("Request key conflict");
@@ -134,7 +164,9 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(lease);
       if (r.state === "attached") return;
       if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
+      this.authorize();
       await this.provision();
+      this.authorize();
       await this.#prepareEnvironment(r.state === "acquired");
       r.state = "prepared";
       this.store.save(r);
@@ -151,6 +183,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       const r = this.#lease(lease);
       if (r.state === "attached") return;
       if (r.state !== "prepared") throw Error("Computer not prepared");
+      this.authorize();
       await this.#check(r);
       if ("reserve" in this.replica) {
         if ([...this.store.active.values()].some((other) => other.state === "attached"))
@@ -172,6 +205,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       }
       if ([...this.store.active.values()].some((other) => other.run?.published === null))
         throw new SpawnRefused("Replica busy");
+      this.authorize();
       try {
         await this.ready();
         // A restart or disk change can occur even after a lease attached.
@@ -182,6 +216,7 @@ export abstract class LeasedProvider implements ComputeProvider {
         throw new SpawnRefused("Computer or revision unavailable");
       }
       if (this.closed) throw new SpawnRefused("Provider closed");
+      this.authorize();
       const handle = { id: crypto.randomUUID(), lease: r.lease };
       r.run = {
         handle,
@@ -205,7 +240,12 @@ export abstract class LeasedProvider implements ComputeProvider {
       if (!r.run.exit) await this.refresh(r);
       if (!r.run.session || r.run.lost) return null;
       const { handle, exit, published } = r.run;
-      return structuredClone({ handle, exit, published });
+      return structuredClone({
+        handle,
+        exit,
+        published,
+        ...(r.run.unconfirmed ? { unconfirmed: true as const } : {}),
+      });
     });
   }
 

@@ -165,8 +165,10 @@ CPU and 512 MiB. Set whole CPU and MiB limits on the Compute Profile.
 Each container has a 256 PID limit, a non-root user, no added mounts,
 no network and all capabilities dropped. The service and shell share a
 Unix account inside the container. Trust the image and workload accordingly.
-There is no wall-clock or storage quota. Commands can use only tools and
-files already available inside the container.
+There is no wall-clock or storage quota. Commands use the tools installed
+in the image. An approved [Git Grant](../../durable/connections/README.md#git-from-an-approved-shell)
+can carry pack traffic over the private connector while container networking
+stays off.
 
 An unreconciled process or unpublished exit keeps its lease. The provider
 checks a random ownership label, name, immutable container ID and image ID

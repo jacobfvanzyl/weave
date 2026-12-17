@@ -27,6 +27,7 @@ export type Run = {
   cancelling?: boolean;
   disconnected?: number;
   lost?: boolean;
+  unconfirmed?: true;
   gap?: boolean;
 };
 export type Reservation = {

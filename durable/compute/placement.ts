@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Computer, Execution, Size } from "../../protocol/compute/index.ts";
 
-export type Placement = Pick<Execution, "tree" | "profile" | "environment"> & { computer: Computer };
+export type Placement = Pick<Execution, "tree" | "profile" | "environment" | "access"> & {
+  computer: Computer;
+};
 
 export function checkSize(size: Size) {
   if (![size.rows, size.columns].every((n) => Number.isSafeInteger(n) && n > 0))
@@ -26,6 +28,8 @@ export function validate(request: Execution, m: Placement) {
   if (
     m.computer.id !== request.computer ||
     m.tree !== request.tree ||
+    m.access !== request.access ||
+    (request.access !== undefined && program.mode !== "command") ||
     !isDeepStrictEqual(m.environment, request.environment) ||
     !isDeepStrictEqual(m.profile, profile)
   )

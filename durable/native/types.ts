@@ -33,7 +33,7 @@ export type Target = Selection & {
   grant?: string;
   revision?: number;
   revisionId?: string;
-  placement?: Pick<Execution, "computer" | "profile" | "environment">;
+  placement?: Pick<Execution, "computer" | "profile" | "environment" | "access">;
 };
 export type Resolve = Selection & {
   home: string | null;

@@ -33,6 +33,8 @@ export type Execution = Readonly<{
   revision: number;
   directory: string;
   environment: Environment;
+  // Opaque scope of an optional brokered permission, pinned at approval.
+  access?: string;
   profile: ComputeProfile;
   program: Readonly<Program>;
 }>;
@@ -45,6 +47,8 @@ export type ProcessStatus = Readonly<{
   exit: Exit | null;
   // Null until the final checkpoint. Nonzero exits and cancellations can produce edits.
   published: number | null;
+  // The command stopped but a brokered mutation may have committed.
+  unconfirmed?: true;
 }>;
 export type Output = Readonly<{
   stream: "stdout" | "stderr" | "terminal";

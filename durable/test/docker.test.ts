@@ -10,6 +10,7 @@ import type { Connector } from "../compute/host.ts";
 import { commands } from "../compute/commands.ts";
 import { exercise, plain } from "./machine.ts";
 import { example, exerciseEnvironment, operation, replica } from "./environment-machine.ts";
+import { exerciseGit } from "./git-machine.ts";
 
 const context = process.env.WEAVE_TEST_DOCKER_CONTEXT;
 const image = process.env.WEAVE_TEST_DOCKER_IMAGE;
@@ -37,6 +38,18 @@ function find(db: DatabaseSync) {
 function absent(id: string) {
   assert.equal(docker("ps", "-aq", "--filter", "id=" + id), "");
 }
+
+test(
+  "a network-disabled Docker Computer uses ordinary Git via the broker",
+  { skip: !context || !image },
+  async (t) => {
+    await exerciseGit(
+      t,
+      placement,
+      (options) => new DockerProvider({ ...options, context: context!, image: image! }),
+    );
+  },
+);
 
 test(
   "Docker uses the same checked Environment across real container restarts",

@@ -1,5 +1,6 @@
 //! One trusted Unix account, one attached root. The private socket is available
 //! only to that account. No arbitrary command method on paired device connections.
+mod git;
 mod process;
 
 use std::fs::File;
@@ -59,6 +60,8 @@ struct Root {
 #[derive(Deserialize, Serialize)]
 struct Start {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    git: Option<git::Binding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     root: Option<Root>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     environment: String,
@@ -74,6 +77,14 @@ enum Action {
         directory: String,
         create: bool,
         script: String,
+        grant: Option<String>,
+    },
+    GitClient {
+        push: bool,
+    },
+    GitForward {
+        identity: String,
+        reference: String,
     },
     Spawn {
         start: Start,
@@ -140,6 +151,7 @@ impl Record {
 // take time, during which an unrelated directory could take the same name.
 struct Installation {
     client: u64,
+    grant: Option<String>,
     directory: String,
     handle: File,
 }
@@ -198,13 +210,14 @@ impl Service {
         let Request { id, action } = request;
         if matches!(action, Action::Hello) {
             return Ok(
-                json!({"version":1,"writerFence":1,"environment":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
+                json!({"version":1,"writerFence":1,"environment":1,"git":1,"identity":self.identity,"os":std::env::consts::OS,"arch":std::env::consts::ARCH}),
             );
         }
         if let Action::Bootstrap {
             directory,
             create,
             script,
+            grant,
         } = action
         {
             self.verified = None;
@@ -215,6 +228,7 @@ impl Service {
                 "invalid environment directory"
             );
             let prefix = self.state.join(&directory);
+            git::bind(&self.state, grant.as_deref())?;
             if create {
                 std::fs::DirBuilder::new().mode(0o700).create(&prefix)?;
             }
@@ -224,6 +238,7 @@ impl Service {
                 .open(&prefix)?;
             let installation = Installation {
                 client,
+                grant,
                 directory,
                 handle,
             };
@@ -290,6 +305,8 @@ impl Service {
                 return Ok(json!({"refused":true}));
             };
             if installation.client != client
+                || installation.grant.as_deref() != start.git.as_ref().map(|g| g.reference.as_str())
+                || (start.git.is_some() && !matches!(start.program, Program::Command { .. }))
                 || installation.directory != start.environment
                 || !installation.present(&self.state)
             {
@@ -386,6 +403,40 @@ async fn serve_client(service: &Shared, client: u64, socket: UnixStream) -> Resu
         }
         ensure!(frame.last() == Some(&b'\n'), "invalid frame");
         let request: Request = serde_json::from_slice(&frame)?;
+        if matches!(
+            request.action,
+            Action::GitClient { .. } | Action::GitForward { .. }
+        ) {
+            ensure!(reader.buffer().is_empty(), "unexpected Git payload");
+            let socket = reader.into_inner().reunite(output)?;
+            let service = service.lock().await;
+            let run = service
+                .live
+                .as_ref()
+                .filter(|run| {
+                    run.id == request.id && !run.task.is_finished() && !*run.cancel.borrow()
+                })
+                .context("no live command")?;
+            let relay = run.git.as_ref().context("Git unavailable")?;
+            if let Action::GitClient { push } = request.action {
+                return relay.enqueue(socket, push);
+            }
+            if let Action::GitForward {
+                identity,
+                reference,
+            } = request.action
+            {
+                ensure!(
+                    identity == service.identity && reference == relay.reference,
+                    "wrong Git binding"
+                );
+                let relay = relay.clone();
+                let cancel = run.cancel.clone();
+                drop(service);
+                return relay.forward(socket, cancel).await;
+            }
+            anyhow::bail!("invalid Git request");
+        }
         let response = match service.lock().await.request(client, request).await {
             Ok(value) => json!({"value":value}),
             Err(_) => json!({"error":"Machine request failed"}),

@@ -1,17 +1,6 @@
-import { test, type TestContext } from "node:test";
+import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import {
-  existsSync,
-  mkdtempSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  rmSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Connection, HostProvider } from "../compute/host.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -20,55 +9,7 @@ import { exerciseEnvironment, example, operation, replica } from "./environment-
 import { exercise, plain, until } from "./machine.ts";
 import { bindEnvironment } from "../compute/environment.ts";
 import { bootstrap } from "../compute/bootstrap.ts";
-
-const binary = process.env.WEAVE_TEST_COMPUTE_HOST;
-function permanent(t: TestContext) {
-  const dir = mkdtempSync("/tmp/weave-compute-");
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const state = join(dir, "state"),
-    root = join(dir, "tree");
-  mkdirSync(root);
-  const connector = [binary!, "connect", state] as const;
-  const start = async () => {
-    const child = spawn(binary!, ["serve", state, root], {
-      stdio: "inherit",
-      env: { WEAVE_SETUP_CANARY: "fixture" },
-    });
-    const stop = async () => {
-      if (child.exitCode === null && child.signalCode === null) {
-        const exited = once(child, "exit");
-        child.kill("SIGKILL");
-        await exited;
-      }
-    };
-    t.after(stop);
-    await until(async () => {
-      const connection = new Connection(connector);
-      try {
-        await connection.call("hello");
-        return true;
-      } catch {
-        return false;
-      } finally {
-        connection.close();
-      }
-    });
-    return stop;
-  };
-  const os = process.platform === "darwin" ? "macos" : "linux";
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  const placement = {
-    computer: {
-      id: "permanent",
-      lifetime: "permanent" as const,
-      capabilities: { os, arch, tools: ["bash"] },
-    },
-    tree: "fixture",
-    environment: plain.environment,
-    profile: { id: "native", trust: "personal", requires: { os, arch } },
-  };
-  return { dir, state, root, connector, start, placement };
-}
+import { binary, permanent } from "./permanent.ts";
 
 test(
   "permanent Computer retains files and running work across client reconnects",
