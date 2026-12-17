@@ -124,7 +124,6 @@ export async function mcpService(
     string,
     { access: Access; broker: McpBroker; permission: Mcp; contract: ReturnType<typeof contract> }
   >();
-  const catalogs = new Map<string, Map<string, unknown>>();
   const candidates = new Map<string, { access: Access; permission: Mcp }>();
   // Connection availability must never choose an account. A duplicate
   // live alias is ambiguous even if only one broker currently answers.
@@ -135,29 +134,32 @@ export async function mcpService(
     if (candidates.has(permission.alias)) throw Error("Ambiguous MCP Grant");
     candidates.set(permission.alias, { access, permission });
   }
-  for (const [alias, { access, permission }] of candidates) {
-    const { connection } = access;
-    if (!access.active()) continue;
-    const broker = brokers.get(connection.broker);
-    if (!broker) continue;
-    const key = canonical(connection);
-    let found = catalogs.get(key);
-    if (!found) {
+  // Brokers can narrow even discovery to one Grant. Never reuse a peer's
+  // catalog across Grants on the same Connection. Overlap the bounded
+  // requests so offline services cost at most one timeout on attach.
+  const listings = await Promise.all(
+    Array.from(candidates.values(), async ({ access, permission }) => {
+      const broker = brokers.get(access.connection.broker);
+      if (!broker || !access.active()) return;
       try {
-        found = await bounded(5000, async (signal) => discover(await broker(access, signal), access, signal));
-        catalogs.set(key, found);
+        const found = await bounded(5000, async (signal) =>
+          discover(await broker(access, signal), access, signal),
+        );
+        if (
+          found.has(permission.tool) &&
+          canonical(found.get(permission.tool)) === canonical(permission.schema)
+        )
+          return { access, permission, broker };
       } catch {
-        continue;
+        // The Thread remains usable if this Grant cannot be discovered.
       }
-    }
-    if (
-      !access.active() ||
-      !found.has(permission.tool) ||
-      canonical(found.get(permission.tool)) !== canonical(permission.schema)
-    )
-      continue;
+    }),
+  );
+  for (const listing of listings) {
+    if (!listing?.access.active()) continue;
+    const { access, permission, broker } = listing;
     const checked = contract(permission);
-    routes.set(alias, { access, broker, permission, contract: checked });
+    routes.set(permission.alias, { access, broker, permission, contract: checked });
     tools.push(checked.spec);
   }
 

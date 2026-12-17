@@ -277,6 +277,39 @@ for (const change of [
   });
 }
 
+test("a broker can scope different tool catalogs to Grants on the same Connection", async () => {
+  const a = await issue("owner");
+  const b = await Access.issue(
+    personal,
+    {
+      ...a.grant,
+      id: "read-issue",
+      permission: { ...permission, tool: "get_issue", alias: "mcp_read" },
+    },
+    () => true,
+  );
+  const listed: string[] = [];
+  const broker: McpBroker = async (access) => ({
+    safe: () => true,
+    async request(method) {
+      assert.equal(method, "tools/list");
+      listed.push(access.reference);
+      const p = access.grant.permission;
+      assert.equal(p.kind, "mcp");
+      return { tools: [{ name: p.tool, inputSchema: p.schema }] };
+    },
+  });
+  const service = await mcpService("owner", [a, b], new Map([[personal.broker, broker]]));
+  assert.deepEqual(
+    service.tools.map((t) => t.name),
+    ["mcp_sample", "mcp_read"],
+  );
+  assert.deepEqual(listed, [a.reference, b.reference]);
+  assert.deepEqual(service.resolve({ name: "mcp_read", args: { text: "issue" }, home: null }), {
+    grant: b.reference,
+  });
+});
+
 test("incomplete, ambiguous and changing MCP catalogs fail closed", async () => {
   const a = await issue("owner");
   const tool = { name: permission.tool, inputSchema: schema };
