@@ -87,7 +87,9 @@ export function propose(
     !needs.grant ||
     !amount(needs.revision) ||
     needs.revision < minimumRevision ||
-    (request.environment && needs.environment.id !== request.environment)
+    (request.environment && needs.environment.id !== request.environment) ||
+    (request.environmentVersion && needs.environment.version !== request.environmentVersion) ||
+    (request.computer && needs.override && needs.override !== request.computer)
   )
     return null;
   const candidates = [];
@@ -109,7 +111,8 @@ export function propose(
             : "cold";
     candidates.push({ placement: i.placement, availability, price: offer.price, offer });
   }
-  const choice = choose(needs, candidates, remaining, maxWarmMs);
+  const eligible = request.computer ? { ...needs, override: request.computer } : needs;
+  const choice = choose(eligible, candidates, remaining, maxWarmMs);
   if (!choice) return null;
   const {
     candidate: { offer, availability, placement: installation },
@@ -145,7 +148,7 @@ export function propose(
   const { hourMicros } = offer.price;
   const summary = {
     availability,
-    override: needs.override !== undefined,
+    override: eligible.override !== undefined,
     costMicros,
     warmMs,
     queueMs,

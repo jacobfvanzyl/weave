@@ -1,5 +1,5 @@
 //! Carry native v2 frames over the Dispatcher's authenticated client channel.
-//! No Host hello, agent launch, compute selection or local transcript.
+//! No Host hello, agent launch or local transcript.
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -26,6 +26,7 @@ use weave_host_protocol::dispatcher::ResolveThreadRequest;
 use weave_host_protocol::dispatcher::ThreadPlacementsRequest;
 use weave_host_protocol::threads::ThreadId;
 use weave_host_protocol::threads::is_weave_id;
+use weave_remote::pairing::random_id;
 use weave_thread_protocol::v2::Action;
 use weave_thread_protocol::v2::Answer;
 use weave_thread_protocol::v2::Body;
@@ -37,6 +38,8 @@ use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::Frame;
 use weave_thread_protocol::v2::Item;
 use weave_thread_protocol::v2::Protocol;
+use weave_thread_protocol::v2::ResourceAction;
+use weave_thread_protocol::v2::ResourceResult;
 
 use super::call::Call;
 use crate::dispatcher;
@@ -194,6 +197,7 @@ pub(super) async fn request(input: DirectoryRequest) -> anyhow::Result<Directory
 }
 
 enum Operation {
+    Resources,
     Inspect,
     Events {
         after: Option<Cursor>,
@@ -209,6 +213,21 @@ enum Operation {
 pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
     let prompt = |text| vec![Content::Text { text }];
     let (id, op) = match call {
+        Call::ThreadResources { thread_id } => (thread_id, Operation::Resources),
+        Call::ThreadUseResources {
+            thread_id,
+            choice,
+            expected,
+            key,
+            generation,
+        } => (
+            thread_id,
+            Operation::Submit {
+                key,
+                generation,
+                mutation: Mutation::Owner(Change::UseResources { choice, expected }),
+            },
+        ),
         Call::TemplateList {}
         | Call::TemplateShow { .. }
         | Call::TemplateCreate { .. }
@@ -463,6 +482,32 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         bail!("missing Thread state")
     };
     match op {
+        Operation::Resources => {
+            let key = random_id(16);
+            let choices = timeout(WAIT, async {
+                view.send(Body::Resource {
+                    key: key.clone(),
+                    generation: head.generation.clone(),
+                    action: ResourceAction::Resources {},
+                })
+                .await?;
+                loop {
+                    match view.receive().await? {
+                        Body::ResourceResult { key: k, result } if k == key => {
+                            let ResourceResult::Resources { choices } = *result else {
+                                bail!("resource selection unavailable for this Thread")
+                            };
+                            return Ok(choices);
+                        }
+                        Body::State { head: cursor, .. } | Body::Entry { cursor, .. }
+                            if cursor.generation == head.generation => {}
+                        _ => bail!("unexpected resource reply"),
+                    }
+                }
+            })
+            .await??;
+            println!("{}", serde_json::to_string(&choices)?);
+        }
         Operation::Inspect => {
             let pending_request = request
                 .filter(|(id, _)| Some(id) == pending.as_ref())

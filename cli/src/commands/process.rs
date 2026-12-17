@@ -41,6 +41,12 @@ struct Launch {
     /// Use this accessible Working Tree instead of your default.
     #[arg(long)]
     tree: Option<String>,
+    /// A Working Tree, Environment and Computer combination from process resources.
+    #[arg(long, requires = "expected", conflicts_with = "tree")]
+    choice: Option<String>,
+    /// Inventory revision from process resources.
+    #[arg(long, requires = "choice")]
+    expected: Option<String>,
     /// Reuse the key to recover this exact plan or launch.
     #[arg(long, default_value_t = key(), hide_default_value = true)]
     key: String,
@@ -54,6 +60,8 @@ struct Launch {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show authorized Working Tree, Environment and Computer choices without starting work.
+    Resources,
     /// List Processes across all Sessions and Threads.
     #[command(alias = "list")]
     Ls,
@@ -168,6 +176,8 @@ async fn launch(
     let Launch {
         name,
         tree,
+        choice,
+        expected,
         key,
         plan,
         approve,
@@ -178,6 +188,8 @@ async fn launch(
         shell,
         name,
         tree,
+        choice,
+        expected,
         key: key.clone(),
     })
     .await?;
@@ -232,6 +244,30 @@ async fn launch(
 pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
     let json = args.json;
     let action = match args.command.unwrap_or(Command::Ls) {
+        Command::Resources => {
+            let Reply::Resources { choices } = send(Action::Resources {}).await? else {
+                bail!("expected Computer options")
+            };
+            if json {
+                println!("{}", serde_json::to_string(&choices)?);
+            } else {
+                for option in &choices.options {
+                    println!(
+                        "{}  {}  {}/{}  {}@{}  {}  {}",
+                        safe(&option.id),
+                        safe(&option.label),
+                        safe(&option.tree),
+                        safe(&option.directory),
+                        safe(option.environment.as_deref().unwrap_or_default()),
+                        safe(option.version.as_deref().unwrap_or_default()),
+                        safe(option.profile.as_deref().unwrap_or_default()),
+                        safe(option.computer.as_deref().unwrap_or("Automatic"))
+                    );
+                }
+                println!("Revision  {}", safe(&choices.revision));
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         Command::Ls => {
             let mut before = None;
             loop {

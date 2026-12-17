@@ -9,6 +9,7 @@ import { HostProvider } from "../compute/host.ts";
 import { permanent, type Cleanup } from "./permanent.ts";
 import { plain } from "./machine.ts";
 import { replica } from "./environment-machine.ts";
+import { execution, filesOnly } from "../native/selection.ts";
 
 export async function machineProcesses(t: Cleanup, pollMs = 25) {
   const host = permanent(t);
@@ -33,6 +34,12 @@ export async function machineProcesses(t: Cleanup, pollMs = 25) {
       pollMs,
       policy: () => policy,
       select: () => ({ tree, compute: "default" }),
+      resources: () => ({
+        options: execution(filesOnly("fixture", tree, "Fixture"), environment, "default", [
+          placement.computer.id,
+        ]),
+        defaults: { tree, compute: "default", environment: environment.id },
+      }),
       canHandOff: (thread) => thread === second && flags.allowed,
     });
     const close = async () => {

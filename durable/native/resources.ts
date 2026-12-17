@@ -2,6 +2,7 @@ import type { EntryId } from "@earendil-works/pi-durable";
 import type { ResourceAction, ResourceResult, Attachment, Content } from "../../protocol/thread/v2.ts";
 import { canonical } from "../canonical.ts";
 import { relativePath } from "./file-policy.ts";
+import { effective } from "./selection.ts";
 import { project } from "./protocol.ts";
 import { base64, digest, encode, pageId, savedBody } from "./publications.ts";
 import type { Session } from "./state.ts";
@@ -188,9 +189,14 @@ const documentPrefix = (a: Attachment) => "Attached document " + JSON.stringify(
 
 export function selectFiles(s: PolicyState, services: Services) {
   if (s.closed || s.application || !services.files.resource) return null;
-  const context = s.home ? services.session(s.home) : { tree: s.tree, ...services.defaults };
+  const context = effective(s, services);
   if (!context?.tree) return null;
-  return services.files.resolve({ ...context, home: s.home, name: "weave_read", args: {} });
+  return services.files.resolve({
+    ...context,
+    home: s.selected ? null : s.home,
+    name: "weave_read",
+    args: {},
+  });
 }
 
 type Stored = Extract<ResourceAction, { entryId: number }>;

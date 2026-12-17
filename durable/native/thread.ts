@@ -14,6 +14,7 @@ import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";
 import { checkedSource, displays, preview, render, saveDisplay, savedBody } from "./publications.ts";
 import { selectFiles, stored, Transfers, unavailable } from "./resources.ts";
+import { threadChoices } from "./selection.ts";
 
 const heartbeat = 60_000;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -280,6 +281,10 @@ export class Thread {
         const reply = (result: ResourceResult) =>
           void view.send(this.#frame({ kind: "resourceResult", key, result }));
         if (this.scope || !transfers || generation !== this.#last?.head.generation) return reply(unavailable);
+        if (action.kind === "resources") {
+          const choices = await this.#edit((s) => threadChoices(s, this.services)).catch(() => null);
+          return reply(choices ? { kind: "resources", choices } : unavailable);
+        }
         if (action.kind === "related") {
           try {
             const links = await this.related?.(generation);
@@ -295,7 +300,14 @@ export class Thread {
         if ("entryId" in action)
           return reply(await this.#edit((_, pi) => stored(pi, action)).catch(() => unavailable));
         const files = transfers;
-        const select = () => this.#edit((s) => selectFiles(s, this.services));
+        const select = () =>
+          this.#edit(async (s) => {
+            if (action.expected != null) {
+              const current = await threadChoices(s, this.services).catch(() => null);
+              if (current?.revision !== action.expected) return null;
+            }
+            return selectFiles(s, this.services);
+          });
         const target = await select();
         if (!target) return reply(unavailable);
         // Fetch without blocking commands or delivery to another viewer.
@@ -317,15 +329,7 @@ export class Thread {
           : undefined;
       const receipt = await this.#edit((s, pi) => {
         if (this.scope && !this.scope.active()) close(s, pi);
-        return admit(
-          s,
-          pi,
-          b,
-          hash,
-          view.owner ? (id) => !!this.services.session(id) : undefined,
-          version,
-          transfers,
-        );
+        return admit(s, pi, b, hash, view.owner ? this.services : undefined, version, transfers);
       });
       if (
         receipt.kind === "accepted" &&

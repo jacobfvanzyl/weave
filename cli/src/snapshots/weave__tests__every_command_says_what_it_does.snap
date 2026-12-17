@@ -105,20 +105,22 @@ Work with native Threads by ID, through the Dispatcher
 Usage: weave thread <COMMAND>
 
 Commands:
-  ls            List accessible native Thread IDs
-  create        Create an independent Thread without a home or compute
-  use-template  Change an idle Thread's Template. Queued and pending work blocks the change
-  set-home      Assign or move the home Session for future work
-  detach-home   Detach the home without stopping work
-  close         Permanently stop the Thread. Keep its history readable
-  inspect       Show current state, including the original pending request
-  events        Replay public events and replacement state as JSON lines
-  prompt        Queue a turn and return its receipt. Reads stdin without text
-  steer         Steer a running turn
-  cancel        Stop a turn without closing the Thread
-  answer        Answer a question
-  decide        Decide a pending approval on its original target
-  help          Print this message or the help of the given subcommand(s)
+  ls             List accessible native Thread IDs
+  resources      Show this Thread's Working Tree, Environment and Computer choices as JSON
+  use-resources  Choose resources for future operations. Existing approvals keep their original targets
+  create         Create an independent Thread without a home or compute
+  use-template   Change an idle Thread's Template. Queued and pending work blocks the change
+  set-home       Assign or move the home Session for future work
+  detach-home    Detach the home without stopping work
+  close          Permanently stop the Thread. Keep its history readable
+  inspect        Show current state, including the original pending request
+  events         Replay public events and replacement state as JSON lines
+  prompt         Queue a turn and return its receipt. Reads stdin without text
+  steer          Steer a running turn
+  cancel         Stop a turn without closing the Thread
+  answer         Answer a question
+  decide         Decide a pending approval on its original target
+  help           Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -130,6 +132,44 @@ List accessible native Thread IDs
 Usage: weave thread ls
 
 Options:
+  -h, --help
+          Print help
+
+$ weave thread resources --help
+Show this Thread's Working Tree, Environment and Computer choices as JSON
+
+Usage: weave thread resources <THREAD_ID>
+
+Arguments:
+  <THREAD_ID>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave thread use-resources --help
+Choose resources for future operations. Existing approvals keep their original targets
+
+Usage: weave thread use-resources [OPTIONS] --expected <EXPECTED> <THREAD_ID> <CHOICE>
+
+Arguments:
+  <THREAD_ID>
+
+
+  <CHOICE>
+          An ID from thread resources, or "inherit" for Session or personal defaults
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+      --expected <EXPECTED>
+          Inventory revision returned by thread resources
+
   -h, --help
           Print help
 
@@ -472,6 +512,7 @@ List and control shared Processes and persistent Terminals
 Usage: weave process [OPTIONS] [COMMAND]
 
 Commands:
+  resources   Show authorized Working Tree, Environment and Computer choices without starting work
   ls          List Processes across all Sessions and Threads
   start       Start a fresh command. Quote the shell program as one argument
   terminal    Open a persistent interactive Terminal and print its Process ID
@@ -484,6 +525,18 @@ Commands:
   extend      Add time within the approved spending limit. Defaults to one hour
   stop        Explicitly stop work and publish any edits
   help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print structured receipts or output pages
+
+  -h, --help
+          Print help
+
+$ weave process resources --help
+Show authorized Working Tree, Environment and Computer choices without starting work
+
+Usage: weave process resources [OPTIONS]
 
 Options:
       --json
@@ -523,6 +576,12 @@ Options:
       --tree <TREE>
           Use this accessible Working Tree instead of your default
 
+      --choice <CHOICE>
+          A Working Tree, Environment and Computer combination from process resources
+
+      --expected <EXPECTED>
+          Inventory revision from process resources
+
       --key <KEY>
           Reuse the key to recover this exact plan or launch
 
@@ -552,6 +611,12 @@ Options:
 
       --tree <TREE>
           Use this accessible Working Tree instead of your default
+
+      --choice <CHOICE>
+          A Working Tree, Environment and Computer combination from process resources
+
+      --expected <EXPECTED>
+          Inventory revision from process resources
 
       --key <KEY>
           Reuse the key to recover this exact plan or launch

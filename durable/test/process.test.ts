@@ -9,13 +9,15 @@ import type { ProcessAction } from "../../protocol/thread/v2.ts";
 import { processTools } from "../native/processes.ts";
 import { open } from "./native-client.ts";
 import { connectedFixtures } from "../native/fixture.ts";
+import { execution, filesOnly } from "../native/selection.ts";
+import { agentAction } from "../processes/contract.ts";
 
 const hour = 3_600_000;
 const { tree, environment, profile } = request;
 async function managed(t: TestContext, budget = 30, maximum = 30, pollMs = 0) {
   const sprite = await localSprites(t, 8 * hour);
   const { state } = sprite;
-  const flags = { online: true, current: true, now: Date.now() };
+  const flags = { online: true, current: true, now: Date.now(), offered: true };
   const price = { runMicros: 10, hourMicros: 10, warmMinuteMicros: 1 };
   const offer = { provider: sprite.provider, price, online: () => flags.online };
   const c = controller(t, [offer], budget);
@@ -25,6 +27,12 @@ async function managed(t: TestContext, budget = 30, maximum = 30, pollMs = 0) {
       now: () => flags.now,
       pollMs,
       select: () => ({ tree, compute: "default" }),
+      resources: () => ({
+        options: flags.offered
+          ? execution(filesOnly("files", tree, "Work"), environment, "default", [request.computer])
+          : [],
+        defaults: { tree, compute: "default", environment: environment.id },
+      }),
       policy: () => ({
         resolve: () => ({
           tree,
@@ -66,6 +74,28 @@ async function managed(t: TestContext, budget = 30, maximum = 30, pollMs = 0) {
     },
   };
 }
+
+test("owner launch choices are exact, idempotent across restarts and unavailable to agent calls", async (t) => {
+  const f = await managed(t);
+  assert.throws(() => agentAction({ name: "weave_api", args: { method: "process.resources", args: {} } }));
+  const list = await f.service.person({ kind: "resources" });
+  assert.equal(list.kind, "resources");
+  const { options, revision } = list.choices;
+  assert.equal(options.length, 2);
+  const pin = options.find((o) => o.computer === request.computer)!;
+  const plan = { kind: "plan", choice: pin.id, expected: revision, command: "date", key: "pinned" } as const;
+  for (const patch of [{ choice: "other" }, { expected: "old" }, { expected: undefined }, { tree }])
+    await assert.rejects(f.service.person({ ...plan, ...patch }));
+  const original = await f.service.person(plan);
+  assert.equal(original.kind, "plan");
+  assert.match(original.summary, /explicit selection/);
+  f.flags.offered = false;
+  await f.restart();
+  assert.deepEqual(await f.service.person(plan), original);
+  await assert.rejects(f.service.person({ ...plan, key: "another" }));
+  await assert.rejects(f.service.person({ ...plan, choice: list.choices.selected! }));
+  assert.equal(f.state.sprite, null);
+});
 
 test("managed launch persists the one-hour clock, warns at five minutes and debits exact extensions once", async (t) => {
   const f = await managed(t);

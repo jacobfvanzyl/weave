@@ -116,6 +116,9 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     const fields = Object.keys(input).length;
     try {
       switch (input.kind) {
+        case "features":
+          if (fields === 1) return { kind: "features", features: ["resourceChoicesV1"] };
+          break;
         case "list":
           if (fields === 1) return { kind: "list", threadIds: list() };
           break;

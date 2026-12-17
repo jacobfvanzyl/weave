@@ -68,6 +68,18 @@ pub enum Thread {
     /// List accessible native Thread IDs.
     #[command(alias = "list")]
     Ls,
+    /// Show this Thread's Working Tree, Environment and Computer choices as JSON.
+    Resources { thread_id: String },
+    /// Choose resources for future operations. Existing approvals keep their original targets.
+    UseResources {
+        #[command(flatten)]
+        target: Mutation,
+        /// An ID from thread resources, or "inherit" for Session or personal defaults.
+        choice: String,
+        /// Inventory revision returned by thread resources.
+        #[arg(long)]
+        expected: String,
+    },
     /// Create an independent Thread without a home or compute.
     Create {
         /// Pin this exact Template revision (name@version).
@@ -156,6 +168,18 @@ pub enum Decision {
 pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
     let call = match command {
         Thread::Ls => Call::ThreadList {},
+        Thread::Resources { thread_id } => Call::ThreadResources { thread_id },
+        Thread::UseResources {
+            target,
+            choice,
+            expected,
+        } => Call::ThreadUseResources {
+            thread_id: target.thread_id,
+            generation: target.generation,
+            key: target.key,
+            choice,
+            expected,
+        },
         Thread::Create { key, template } => Call::ThreadCreate { key, template },
         Thread::UseTemplate {
             target:

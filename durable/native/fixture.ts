@@ -9,6 +9,7 @@ import {
 import { obj, str } from "@earendil-works/pi-schema";
 import { mcpService, type McpPeer } from "../connections/mcp.ts";
 import { Access } from "../connections/grants.ts";
+import { filesOnly, execution } from "./selection.ts";
 
 export function grant(
   options?: Parameters<typeof fauxProvider>[0],
@@ -89,7 +90,7 @@ export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Servic
           compute: id === "files" ? null : "small",
         }
       : null;
-  function resolve({ tree, directory = "", environment, compute, home, minimumRevision }: Resolve) {
+  function resolve({ tree, directory = "", environment, compute, computer, home, minimumRevision }: Resolve) {
     const row = read(tree);
     if (!row || row.revision < (minimumRevision ?? 0)) return null;
     return {
@@ -98,6 +99,7 @@ export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Servic
       directory,
       environment: environment ?? null,
       compute: compute ?? null,
+      ...(computer ? { computer } : {}),
       revision: row.revision,
     };
   }
@@ -110,7 +112,7 @@ export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Servic
       t.directory +
       " at revision " +
       t.revision +
-      (name === "weave_shell" ? " (" + t.compute + ")" : "")
+      (name === "weave_shell" ? " (" + t.compute + ")" + (t.computer ? " on " + t.computer : "") : "")
     );
   }
   function start(c: Operation) {
@@ -168,7 +170,16 @@ export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Servic
       });
     },
   };
-  return { session, files: { resolve, describe, start, authorized, reconcile: receipt }, compute };
+  const resources = () =>
+    ["a", "b"].flatMap((tree) => {
+      const file = filesOnly(tree, tree, "Project " + tree.toUpperCase(), "src");
+      return [
+        file,
+        ...execution(file, { id: "test", version: "1" }, "small", ["local"]),
+        ...execution(file, { id: "build", version: "2" }, "large", ["builder"]),
+      ];
+    });
+  return { session, resources, files: { resolve, describe, start, authorized, reconcile: receipt }, compute };
 }
 
 export async function connectedFixtures(sql: Sql, atomic: Atomic, caller: string) {

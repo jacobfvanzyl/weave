@@ -110,7 +110,7 @@ optional helper.
 
 An authenticated directory client may also send `manage` after attaching.
 It carries `generation`, `key` and one `change` of kind `setHome` (with
-`sessionId`), `detachHome` or `close`. It shares the command receipt space.
+`sessionId`), `detachHome`, `useTemplate`, `useResources` or `close`. It shares the command receipt space.
 The authority derives owner access from the connection. Ordinary views
 cannot grant themselves that access. A home change replaces `state.home`
 even if the journal head stays unchanged.
@@ -124,6 +124,40 @@ The relationship is checked independently of any home or compute assignment.
 
 Host v3 and [native v1](wve-308-native-threads.md) keep their own formats.
 Never reinterpret a v1 sequence number as a v2 entry ID.
+
+## Resource selection
+
+Probe `{"kind":"features"}` on a short-lived directory connection. Only
+send the new Thread actions if the authority advertises `resourceChoicesV1`.
+Old peers can reject unfamiliar frames. No public state or transcript row
+contains an inventory. AG-UI and native conversations use this same owner
+channel for resource management.
+
+* A paired owner reads `resource` with `action.kind = resources`. The matching
+  `resourceResult` carries a [ResourceChoices](../../protocol/thread/v2.ts)
+  menu. Applications, closed Threads and guest views have no such access.
+  A choice identifies one allowed combination of Working Tree, relative
+  directory, Environment and version, Compute Profile and optional Computer.
+  Null profile means files only. With a profile, null Computer lets placement
+  choose. Reading, pinning and clearing a choice acquire no lease.
+* A `useResources` change passes `choice` and the menu revision as `expected`.
+  The authority checks generation and the original receipt first, then the
+  current menu. Store the complete choice in Pi's policy document. Advance
+  the private head so other views refresh. An intervening pin and reset
+  invalidate an earlier menu even when the displayed choices match again.
+* `inherit` clears the pin. Follow the home Session when present or the
+  personal defaults otherwise. A pin survives home moves. A missing or
+  changed offer blocks new operations until it becomes available or the
+  person changes the choice. Keep the original target of a pending grant,
+  revalidate its authority at execution and never move an existing Process.
+* A paired client can bind `tree`, `directory`, `file` and `changes` reads
+  to the same revision via `expected`. Verify before and after I/O. On a
+  mismatch return `unavailable`. Published replies and Visuals keep their
+  original journal identity independently of the current Working Tree.
+* For a standalone launch, the directory's `process` action `resources`
+  returns a separate menu with execution offers only. Accept a matching
+  `choice` and `expected` together on `plan` without `tree`. Preserve the
+  original plan on an identical retry. See [examples](../../protocol/api/README.md#resource-selection).
 
 ## Processes (WVE-325)
 

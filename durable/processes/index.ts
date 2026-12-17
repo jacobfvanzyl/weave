@@ -1,7 +1,8 @@
 // One owner per ComputerPool, independent of every Thread, Session and view.
 // Model arguments never choose a provider, caller, grant or Working Tree.
 import { randomBytes } from "node:crypto";
-import type { ProcessAction, ProcessInfo, ProcessResult } from "../../protocol/thread/v2.ts";
+import type { ProcessAction, ProcessInfo, ProcessResult, ResourceOption } from "../../protocol/thread/v2.ts";
+import { processChoices, selection } from "../native/selection.ts";
 import type { Operation, Receipt, Resolve, Selection, Service } from "../native/types.ts";
 import type { ComputerPool, Policy } from "../compute/pool.ts";
 import { program } from "../compute/commands.ts";
@@ -15,6 +16,7 @@ import { control, list, person, type Access } from "./controls.ts";
 type Options = {
   pool: ComputerPool;
   policy(caller: string): Policy;
+  resources?(): { options: readonly ResourceOption[]; defaults?: Selection };
   // Resolve personal defaults or a Thread's binding even without a home.
   select(caller: string, request: Resolve): Selection | null | Promise<Selection | null>;
   // Optional access for a different, explicitly chosen Thread.
@@ -145,9 +147,15 @@ export class Processes implements Context, Access, ProcessPort {
     await Promise.all(this.#locks.values());
   }
 
-  async #plan(caller: string, request: Resolve): Promise<Job> {
+  async #resources() {
+    const inventory = this.#options.resources?.();
+    if (!inventory) throw Error(inaccessible);
+    return processChoices(inventory.options, inventory.defaults);
+  }
+
+  async #plan(caller: string, request: Resolve, pick?: Pick<Launch, "choice" | "expected">): Promise<Job> {
     const action = launch(request);
-    const hash = digest(request);
+    const hash = digest(pick ? [request, pick] : request);
     return this.#serial("plan-" + digest([caller, request.key]), async () => {
       const existing = this.store.prior(caller, action.key);
       if (existing) {
@@ -155,10 +163,23 @@ export class Processes implements Context, Access, ProcessPort {
         if (existing.hash !== hash) throw Error("Conflicting launch key");
         return existing;
       }
-      const selection = await this.#options.select(caller, request);
-      if (!selection || (request.tree && selection.tree !== request.tree)) throw Error(inaccessible);
+      // Exact retries above recover the original plan even after a change.
+      if (pick) {
+        const menu = await this.#resources();
+        const option = menu.options.find((o) => o.id === pick.choice);
+        if (request.tree != null || !option || pick.expected !== menu.revision)
+          throw Error("Resource choice changed or unavailable. Review the current options.");
+        request = { ...request, ...selection(option) };
+      }
+      const resolved = await this.#options.select(caller, request);
+      if (!resolved || (request.tree && resolved.tree !== request.tree)) throw Error(inaccessible);
+      // Selection can supply defaults and restrict a grant. It cannot
+      // redirect a field that was already chosen, even by clearing it.
+      const binding = { ...request, ...resolved };
+      for (const k of ["directory", "environment", "compute", "environmentVersion", "computer"] as const)
+        if (request[k] != null && binding[k] !== request[k]) throw Error(inaccessible);
       const service = this.service(caller);
-      const target = service.resolve({ ...request, ...selection });
+      const target = service.resolve(binding);
       if (!target?.decision || !target.placement || !target.tree || target.revision == null)
         throw Error(inaccessible);
       const op: Operation = {
@@ -261,7 +282,7 @@ export class Processes implements Context, Access, ProcessPort {
     });
   }
 
-  async #action(caller: string, action: Exclude<ProcessAction, { kind: "plan" | "start" }>) {
+  async #action(caller: string, action: Exclude<ProcessAction, { kind: "plan" | "start" | "resources" }>) {
     if (action.kind === "list") return list(this, caller, action.before);
     if (!("key" in action)) return this.#serial(action.id, () => control(this, caller, action));
     // Control keys belong to the caller across all Processes. Serialize
@@ -281,8 +302,9 @@ export class Processes implements Context, Access, ProcessPort {
 
   async person(raw: ProcessAction): Promise<ProcessResult> {
     const action = checked(raw);
+    if (action.kind === "resources") return { kind: "resources", choices: await this.#resources() };
     if (action.kind === "plan") {
-      const { key, tree, kind: _, ...args } = action;
+      const { key, tree, choice, expected, kind: _, ...args } = action;
       const request = {
         home: null,
         key,
@@ -290,7 +312,8 @@ export class Processes implements Context, Access, ProcessPort {
         name: action.command == null ? "weave_terminal" : "weave_shell",
         args,
       };
-      return (await this.#plan(person, request)).plan;
+      const pick = choice != null || expected != null ? { choice, expected } : undefined;
+      return (await this.#plan(person, request, pick)).plan;
     }
     if (action.kind === "start") {
       const job = await this.#start(person, action.id, action.approval, true, false);
@@ -341,7 +364,12 @@ export class Processes implements Context, Access, ProcessPort {
       if (!preview) return failed("Process access or input control changed");
       if (pinned.approval !== preview.approval || (preview.confirm && !approved) || cancel)
         return failed(inaccessible);
-      if (action.kind === "plan" || action.kind === "start" || action.kind === "handoff")
+      if (
+        action.kind === "plan" ||
+        action.kind === "start" ||
+        action.kind === "handoff" ||
+        action.kind === "resources"
+      )
         return failed(inaccessible);
       try {
         const result = await this.#action(threadId, action);

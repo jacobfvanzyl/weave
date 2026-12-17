@@ -495,6 +495,41 @@ async function managed(t: TestContext, processes?: ProcessPort) {
 }
 
 test(
+  "the CLI and API switch exact Thread resources through the Dispatcher and preserve an approval across restart",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { thread, cli, wait, events, restart, restartDispatcher } = await managed(t);
+    const { threadId: id } = await thread("create");
+    const first = await thread("resources", id);
+    const pin = (choice: string, expected: string, key: string) =>
+      thread("use-resources", id, choice, "--expected", expected, "--key", key);
+    const selected = "b/build/large/on-builder";
+    assert.equal((await pin(selected, first.revision, "choose")).accepted, true);
+    const current = await cli("api", "call", "thread.resources", "--args", JSON.stringify({ threadId: id }));
+    assert.equal(current.selected, selected);
+    await assert.rejects(pin("a", first.revision, "stale"), /rejected/);
+    await thread("prompt", id, "run build", "--key", "job");
+    const pending = await wait(id, true);
+    assert.match(pending.request.summary, /builder/);
+    await pin("a", current.revision, "move");
+    await restart();
+    await restartDispatcher();
+    assert.equal((await thread("resources", id)).selected, "a");
+    await pin(selected, first.revision, "choose");
+    await thread("decide", id, "job", pending.state.pending, "allow");
+    await wait(id);
+    await thread("prompt", id, "read notes");
+    await wait(id);
+    const log = await events(id);
+    assert.deepEqual(
+      log.filter((e) => e.kind === "assistant").map((e) => e.text),
+      ["Received b build", "Received a"],
+    );
+    assert.ok(!JSON.stringify(log).includes(first.revision));
+  },
+);
+
+test(
   "two paired clients recover an exact Visual from Pi after Worker and Dispatcher restart",
   { skip: !binary, timeout: 45000 },
   async (t) => {
@@ -684,7 +719,24 @@ test(
     await run("process", "stop", id);
     await until(async () => (await inspect()).state === "cancelled");
     assert.equal((await inspect()).published, 1);
-    const plan = await cli("process", "start", "echo hello", "--key", "plan", "--plan", "--json");
+    const choices = await cli("process", "resources", "--json");
+    assert.deepEqual((await api("resources", {})).choices, choices);
+    assert.equal(choices.options.length, 2);
+    const choice = choices.options.find((o: { computer: string | null }) => o.computer === "permanent");
+    const plan = await cli(
+      "process",
+      "start",
+      "echo hello",
+      "--key",
+      "plan",
+      "--plan",
+      "--json",
+      "--choice",
+      choice.id,
+      "--expected",
+      choices.revision,
+    );
+    assert.match(plan.summary, /permanent \(explicit selection\)/);
     assert.equal(plan.kind, "plan");
     const started = await api("start", { id: plan.id, approval: plan.approval });
     assert.equal(started.process.id, plan.id);

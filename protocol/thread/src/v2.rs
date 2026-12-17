@@ -218,6 +218,43 @@ pub struct Attachment {
     pub bytes: u64,
 }
 
+/// A complete, independently granted combination. A null Computer uses placement policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ResourceOption {
+    pub id: String,
+    pub tree: String,
+    pub label: String,
+    pub directory: String,
+    pub environment: Option<String>,
+    pub version: Option<String>,
+    pub profile: Option<String>,
+    pub computer: Option<String>,
+}
+
+/// Only visible to a paired owner. Revision covers the selection and offered combinations.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ResourceChoices {
+    pub revision: String,
+    pub source: ResourceSource,
+    pub selected: Option<String>,
+    pub inherited: Option<String>,
+    pub options: Vec<ResourceOption>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ResourceSource {
+    Default,
+    Session,
+    Thread,
+    Unavailable,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -227,6 +264,7 @@ pub struct Attachment {
     deny_unknown_fields
 )]
 pub enum ResourceAction {
+    Resources {},
     Visual {
         #[serde(deserialize_with = "safe_integer")]
         #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
@@ -258,16 +296,23 @@ pub enum ResourceAction {
         size: u64,
         data: String,
     },
-    Tree {},
+    Tree {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
+    },
     Related {},
     Directory {
         path: String,
         hidden: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
     },
     File {
         path: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ticket: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
     },
     Edit {
         #[serde(deserialize_with = "safe_integer")]
@@ -278,6 +323,8 @@ pub enum ResourceAction {
         source: ReviewSource,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
     },
 }
 
@@ -290,6 +337,9 @@ pub enum ResourceAction {
     deny_unknown_fields
 )]
 pub enum ResourceResult {
+    Resources {
+        choices: ResourceChoices,
+    },
     Unavailable {},
     Visual {
         html: String,
@@ -506,6 +556,10 @@ pub enum TurnOutcome {
     deny_unknown_fields
 )]
 pub enum Change {
+    UseResources {
+        choice: String,
+        expected: String,
+    },
     SetHome {
         session_id: String,
     },
@@ -573,6 +627,7 @@ pub struct NamedThread {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    Features {},
     Process {
         action: ProcessAction,
     },
@@ -616,6 +671,7 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Features { features: Vec<String> },
     Templates { refs: Vec<String> },
     Template { version: TemplateVersion },
     Process { result: Box<ProcessResult> },
@@ -636,6 +692,7 @@ pub enum DirectoryReply {
     deny_unknown_fields
 )]
 pub enum ProcessAction {
+    Resources {},
     List {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
@@ -652,6 +709,10 @@ pub enum ProcessAction {
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tree: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<String>,
     },
     Start {
         id: String,
@@ -811,6 +872,9 @@ pub enum ProcessStream {
     deny_unknown_fields
 )]
 pub enum ProcessResult {
+    Resources {
+        choices: ResourceChoices,
+    },
     Plan {
         id: String,
         approval: String,

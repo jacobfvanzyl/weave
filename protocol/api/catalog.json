@@ -267,6 +267,79 @@
     }
   },
   {
+    "name": "thread.resources",
+    "description": "Inspect the selected Working Tree, Environment and Computer and the available combinations.",
+    "access": "owner",
+    "output": "resources",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        }
+      },
+      "required": [
+        "threadId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "thread.useResources",
+    "description": "Select an offered combination by ID or use 'inherit' for Session or personal defaults. Pass the revision from thread.resources.",
+    "access": "owner",
+    "output": "managed",
+    "input": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "generation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Only act on this incarnation of the Thread. Pin it when retrying."
+        }
+      },
+      "required": [
+        "threadId",
+        "choice",
+        "expected",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "process.resources",
+    "description": "List authorized launch choices without provisioning a Computer.",
+    "access": "owner",
+    "output": "processResources",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "process.list",
     "description": "List accessible Processes, newest first. Use before for the next page.",
     "access": "read",
@@ -286,7 +359,7 @@
   },
   {
     "name": "process.plan",
-    "description": "Review an exact launch. Omit command for a persistent Terminal.",
+    "description": "Review an exact launch. For a specific choice pass its ID and expected revision from process.resources instead of tree. Omit command for a persistent Terminal.",
     "access": "owner",
     "output": "plan",
     "input": {
@@ -313,6 +386,14 @@
           "minLength": 1
         },
         "tree": {
+          "type": "string",
+          "minLength": 1
+        },
+        "choice": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
           "type": "string",
           "minLength": 1
         }

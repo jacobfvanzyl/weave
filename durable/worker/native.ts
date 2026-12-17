@@ -6,6 +6,7 @@ import { DurableObject } from "cloudflare:workers";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { Thread } from "../native/thread.ts";
 import { connectedFixtures, grant } from "../native/fixture.ts";
+import { filesOnly } from "../native/selection.ts";
 import bridge, { authenticate, forObject, upgrade } from "./bridge.ts";
 import { children } from "./children.ts";
 import { processPort } from "../processes/binding.ts";
@@ -83,6 +84,13 @@ export class NativeThread extends DurableObject<NativeEnv> {
           : undefined,
         services: async (sql, atomic, caller) => ({
           ...(await connectedFixtures(sql, atomic, caller)),
+          // The optional machine Process fixture has its own unrelated tree.
+          ...(env.PROCESSES
+            ? {
+                resources: () =>
+                  ["a", "b"].map((tree) => filesOnly(tree, tree, "Project " + tree.toUpperCase(), "src")),
+              }
+            : {}),
           children: row && !row.parent ? children(env, row.id) : undefined,
           processes: row && env.PROCESSES ? processTools(processPort(env.PROCESSES), row.id) : undefined,
         }),

@@ -238,6 +238,10 @@ test("file snapshots stay scoped through a move during approval, revocation, det
   const generation = c.latest("state").head.generation;
   const read = reader(c, generation);
   await c.thread.setHome("a");
+  const choices = await read({ kind: "resources" });
+  assert.equal(choices.kind, "resources");
+  const expected = choices.choices.revision;
+  assert.equal((await read({ kind: "tree", expected })).kind, "tree");
   const info = await read({ kind: "file", path: "chart.html" });
   assert.ok(info.kind === "file" && info.ticket && !info.data);
   const chunk = { kind: "file" as const, path: "chart.html", ticket: info.ticket };
@@ -250,6 +254,12 @@ test("file snapshots stay scoped through a move during approval, revocation, det
   const approval = await c.wait("toolProposed", 2);
   assert.ok(approval.approvalId);
   await c.thread.setHome("b");
+  for (const action of [
+    { kind: "tree" },
+    { kind: "directory", path: "", hidden: false },
+    { kind: "file", path: "chart.html" },
+  ] as const)
+    assert.deepEqual(await read({ ...action, expected }), { kind: "unavailable" });
   assert.deepEqual(await read(chunk), { kind: "unavailable" });
   await c.command("approve", "one", {
     kind: "answer",

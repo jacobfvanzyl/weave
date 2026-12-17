@@ -7,6 +7,7 @@ import type {
   NamedThread,
   TurnOutcome,
   ProcessResult,
+  ResourceChoices,
   TemplateDefinition,
   TemplateVersion,
 } from "../thread/v2.ts";
@@ -42,6 +43,8 @@ const definition = {
 const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
 type Field = typeof string | typeof boolean | typeof after | typeof integer | typeof definition;
 type Outputs = {
+  resources: ResourceChoices;
+  processResources: Extract<ProcessResult, { kind: "resources" }>;
   templates: { refs: string[] };
   template: TemplateVersion;
   processes: Extract<ProcessResult, { kind: "list" }>;
@@ -123,6 +126,25 @@ export const operations = {
     { threadId, template, expected: string, generation, key },
     ["generation", "expected"],
   ),
+  "thread.resources": operation(
+    "Inspect the selected Working Tree, Environment and Computer and the available combinations.",
+    "owner",
+    "resources",
+    { threadId },
+  ),
+  "thread.useResources": operation(
+    "Select an offered combination by ID or use 'inherit' for Session or personal defaults. Pass the revision from thread.resources.",
+    "owner",
+    "managed",
+    { threadId, choice: string, expected: string, key, generation },
+    ["generation"],
+  ),
+  "process.resources": operation(
+    "List authorized launch choices without provisioning a Computer.",
+    "owner",
+    "processResources",
+    {},
+  ),
   "process.list": operation(
     "List accessible Processes, newest first. Use before for the next page.",
     "read",
@@ -131,11 +153,20 @@ export const operations = {
     ["before"],
   ),
   "process.plan": operation(
-    "Review an exact launch. Omit command for a persistent Terminal.",
+    "Review an exact launch. For a specific choice pass its ID and expected revision from process.resources instead of tree. Omit command for a persistent Terminal.",
     "owner",
     "plan",
-    { key, command: string, background: boolean, shell: string, name: string, tree: string },
-    ["command", "background", "shell", "name", "tree"],
+    {
+      key,
+      command: string,
+      background: boolean,
+      shell: string,
+      name: string,
+      tree: string,
+      choice: string,
+      expected: string,
+    },
+    ["command", "background", "shell", "name", "tree", "choice", "expected"],
   ),
   "process.start": operation(
     "Accept one unchanged launch plan by ID and approval reference.",

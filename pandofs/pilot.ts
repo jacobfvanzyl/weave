@@ -16,6 +16,7 @@ import {
 import { ComputerPool } from "../durable/compute/pool.ts";
 import { Processes } from "../durable/processes/index.ts";
 import { fileRead } from "../durable/native/file-policy.ts";
+import { filesOnly, execution } from "../durable/native/selection.ts";
 import type { ResourcesModule } from "../durable/platform/resources.ts";
 
 const mode = "--unencrypted-dev",
@@ -149,6 +150,8 @@ export const open: ResourcesModule["open"] = async (path, bin, personal, initial
       capabilities: { os: "linux", arch: "x86_64", tools: ["bash", "python3"] },
     };
     const selection = { tree, compute: "pilot", environment: environment.id };
+    const sample = filesOnly("sample", tree, "Pilot sample");
+    const options = [sample, ...execution(sample, environment, profile.id, [computer.id])];
     const provider = new HostProvider({
       db,
       placement: { computer, tree, profile, environment },
@@ -175,11 +178,15 @@ export const open: ResourcesModule["open"] = async (path, bin, personal, initial
     const allowed = (caller: string) => caller === "person" || personal(caller);
     const processes = new Processes({
       pool,
+      resources: () => ({ options, defaults: selection }),
       pollMs: 500,
       async select(caller, request) {
         if (
           !allowed(caller) ||
           request.home ||
+          request.directory ||
+          (request.computer && request.computer !== computer.id) ||
+          (request.environmentVersion && request.environmentVersion !== environment.version) ||
           (request.tree && request.tree !== tree) ||
           (request.compute && request.compute !== selection.compute) ||
           (request.environment && request.environment !== selection.environment)
@@ -214,6 +221,7 @@ export const open: ResourcesModule["open"] = async (path, bin, personal, initial
       services(scope) {
         return {
           session: () => null,
+          ...(!scope ? { resources: () => options } : {}),
           defaults: scope ? scope.selection : selection,
           files: nativeFiles((requested) =>
             requested === tree && (!scope || (scope.active() && scope.binding.tree === tree))

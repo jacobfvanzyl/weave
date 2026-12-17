@@ -5,6 +5,29 @@ import { request } from "./local-sprites.ts";
 
 const { computer } = request;
 
+test("an explicit Computer stays pinned offline and cannot override the grant or Environment", async (t) => {
+  const a = await fixture(t);
+  const b = await fixture(t, "other");
+  const c = controller(t, [a.offer, b.offer], 100);
+  b.flags.online = false;
+  const service = c.pool.service("caller", a.policy);
+  const pin = { ...selection, computer: "other", environmentVersion: request.environment.version };
+  assert.equal(service.resolve(selection)?.placement?.computer, computer);
+  const target = service.resolve(pin);
+  assert.equal(target?.placement?.computer, "other");
+  assert.equal(target?.decision?.availability, "offline");
+  assert.equal(service.resolve({ ...pin, environmentVersion: "changed" }), null);
+  for (const limit of [{ override: computer }, { computers: [computer] }]) {
+    const restricted = c.pool.service("caller", {
+      ...a.policy,
+      resolve: (r) => ({ ...a.policy.resolve(r)!, ...limit }),
+    });
+    assert.equal(restricted.resolve(pin), null);
+  }
+  assert.equal(c.pool.status(computer).queued, 0);
+  assert.equal(c.pool.status("other").queued, 0);
+});
+
 test("approval explains placement without acquiring, paying, or accepting substituted inputs", async (t) => {
   const a = await fixture(t);
   const b = await fixture(t, "other");

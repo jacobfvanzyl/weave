@@ -4,6 +4,7 @@ import { bool, compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
 import { fileRead, relativePath } from "./file-policy.ts";
+import { effective } from "./selection.ts";
 import { displayTools, pageId } from "./publications.ts";
 import { ask, result, unknown } from "../waits.ts";
 
@@ -184,7 +185,8 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   };
   const requirements = s.template?.definition;
   if (requirements && !requirements.tools.includes(name)) return refuse("Tool outside this Template");
-  const selection = () => (s.home ? services.session(s.home) : { tree: s.tree, ...services.defaults });
+  const selection = () => effective(s, services);
+  const home = s.selected ? null : s.home;
   if (
     requirements &&
     (name === shell.name ||
@@ -204,11 +206,12 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
       (name === api.name && typeof args.method === "string" && args.method.startsWith("process.")))
   ) {
     const context = selection();
-    if (!context || (s.home && !context.compute && name !== api.name)) return refuse("Compute unavailable");
+    if (!context || ((s.selected || home) && !context.compute && name !== api.name))
+      return refuse("Compute unavailable");
     c.service = "processes";
     c.key = s.generation + "/" + callId;
     const revision = s.revisions?.find((r) => r.tree === context.tree)?.revision;
-    c.target = { ...context, home: s.home, ...(revision != null ? { revision } : {}) };
+    c.target = { ...context, home, ...(revision != null ? { revision } : {}) };
     c.pinning = true;
     return;
   }
@@ -237,7 +240,7 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
         ...context,
         name: "weave_read",
         args: { path: args.path },
-        home: s.home,
+        home,
         key: c.key,
       });
       if (!bound) return refuse("Working Tree access unavailable");
@@ -271,7 +274,7 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;
   const key = s.generation + "/" + callId;
   const target = service.resolve({
-    home: s.home,
+    home,
     ...context,
     name,
     args,

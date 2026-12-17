@@ -464,6 +464,27 @@
         {
           "type": "object",
           "properties": {
+            "choice": {
+              "type": "string"
+            },
+            "expected": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "useResources"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "choice",
+            "expected"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "kind": {
               "type": "string",
               "const": "setHome"
@@ -1008,6 +1029,19 @@
         {
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "resources"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
             "entryId": {
               "type": "integer",
               "format": "uint64",
@@ -1117,6 +1151,12 @@
         {
           "type": "object",
           "properties": {
+            "expected": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "tree"
@@ -1143,6 +1183,12 @@
         {
           "type": "object",
           "properties": {
+            "expected": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "hidden": {
               "type": "boolean"
             },
@@ -1164,6 +1210,12 @@
         {
           "type": "object",
           "properties": {
+            "expected": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "file"
@@ -1207,6 +1259,12 @@
         {
           "type": "object",
           "properties": {
+            "expected": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "kind": {
               "type": "string",
               "const": "changes"
@@ -1229,8 +1287,110 @@
         }
       ]
     },
+    "ResourceChoices": {
+      "description": "Only visible to a paired owner. Revision covers the selection and offered combinations.",
+      "type": "object",
+      "properties": {
+        "inherited": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ResourceOption"
+          }
+        },
+        "revision": {
+          "type": "string"
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source": {
+          "$ref": "#/$defs/ResourceSource"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "revision",
+        "source",
+        "options"
+      ]
+    },
+    "ResourceOption": {
+      "description": "A complete, independently granted combination. A null Computer uses placement policy.",
+      "type": "object",
+      "properties": {
+        "computer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "directory": {
+          "type": "string"
+        },
+        "environment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tree": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tree",
+        "label",
+        "directory"
+      ]
+    },
     "ResourceResult": {
       "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "choices": {
+              "$ref": "#/$defs/ResourceChoices"
+            },
+            "kind": {
+              "type": "string",
+              "const": "resources"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "choices"
+          ]
+        },
         {
           "type": "object",
           "properties": {
@@ -1470,6 +1630,15 @@
             "review"
           ]
         }
+      ]
+    },
+    "ResourceSource": {
+      "type": "string",
+      "enum": [
+        "default",
+        "session",
+        "thread",
+        "unavailable"
       ]
     },
     "Review": {

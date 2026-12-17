@@ -14,7 +14,8 @@ import type {
   TurnOutcome,
   TemplateVersion,
 } from "../../protocol/thread/v2.ts";
-import type { Append, PolicyState, Settings, Snapshot, Turn } from "./types.ts";
+import type { Append, PolicyState, Services, Settings, Snapshot, Turn } from "./types.ts";
+import { threadChoices } from "./selection.ts";
 import type { Incoming } from "./protocol.ts";
 import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
 import { canonical } from "../canonical.ts";
@@ -123,7 +124,7 @@ export async function admit(
   pi: Session,
   command: Incoming,
   hash: string,
-  ownerSession?: (id: string) => boolean,
+  owner?: Services,
   template?: TemplateVersion,
   transfers?: import("./resources.ts").Transfers,
 ): Promise<Body> {
@@ -132,7 +133,7 @@ export async function admit(
   const reject = (reason: Rejection): Body => ({ kind: "rejected", key, reason });
   const accepted: Body = { kind: "accepted", key };
   if (generation !== s.generation) return reject("staleGeneration");
-  if (command.kind === "manage" && !ownerSession) return reject("forbidden");
+  if (command.kind === "manage" && !owner) return reject("forbidden");
   const prior = await tx.doc(Receipt, root.id, key, null);
   if (prior.hash) return prior.hash === hash ? accepted : reject("keyConflict");
   if (s.closed) return reject("forbidden");
@@ -141,7 +142,21 @@ export async function admit(
   if (command.kind === "manage") {
     const { change } = command;
     if (change.kind === "close") close(s, pi);
-    else if (change.kind === "useTemplate") {
+    else if (change.kind === "useResources") {
+      if (!owner?.resources) return reject("forbidden");
+      const menu = await threadChoices(s, owner).catch(() => null);
+      if (!menu || change.expected !== menu.revision) return reject("invalid");
+      if (change.choice === "inherit") delete s.selected;
+      else {
+        const selected = menu.options.find((o) => o.id === change.choice);
+        if (!selected) return reject("forbidden");
+        s.selected = selected;
+      }
+      // Advancing the private head invalidates both devices' views without
+      // publishing the person's inventory or modifying an in-flight call.
+      s.selectionKey = crypto.randomUUID();
+      await tx.appendEntry(root.id, { kind: "weave.resources", data: { id: change.choice } });
+    } else if (change.kind === "useTemplate") {
       if (s.turn || live.run || inbox.items.length || change.expected !== (s.template?.id ?? null))
         return reject("invalid");
       if (!template || template.id !== change.template) return reject("forbidden");
@@ -152,7 +167,7 @@ export async function admit(
       s.template = template;
     } else if (change.kind === "detachHome") s.home = null;
     else {
-      if (!change.sessionId || !ownerSession?.(change.sessionId)) return reject("invalid");
+      if (!change.sessionId || !owner?.session(change.sessionId)) return reject("invalid");
       s.home = change.sessionId;
     }
     prior.hash = hash;
@@ -186,7 +201,7 @@ export async function admit(
   }
   if (submit || action.kind === "steer") {
     const multipart = action.prompt.some((p) => p.kind === "attachment");
-    const picks = multipart && ownerSession && !s.application ? transfers?.picks(action.prompt) : undefined;
+    const picks = multipart && owner && !s.application ? transfers?.picks(action.prompt) : undefined;
     if (multipart && !picks) return reject("invalid");
     await root.admit(tx, {
       type: "input",

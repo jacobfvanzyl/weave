@@ -47,6 +47,25 @@ test(
     });
     await until(async () => existsSync(join(machine, "control.sock")));
     const port = service.processes;
+    const resources = await port.person({ kind: "resources" });
+    assert.equal(resources.kind, "resources");
+    const { options, selected, revision: expected } = resources.choices;
+    assert.equal(options.length, 2);
+    assert.equal(options.find((o) => o.id === selected)?.computer, null);
+    const choice = options.find((o) => o.computer === "homelab-pilot")!.id;
+    assert.ok(service.services().resources!().some((o) => o.tree === tree && !o.profile));
+    await assert.rejects(
+      port.person({ kind: "plan", key: "stale", choice, expected: "old", command: "false" }),
+    );
+    await assert.rejects(
+      port.person({ kind: "plan", key: "bad", choice: "sample", expected, command: "false" }),
+    );
+    await assert.rejects(
+      port.person({ kind: "plan", key: "mixed", choice, expected, tree, command: "false" }),
+    );
+    const idle = await port.person({ kind: "list" });
+    assert.equal(idle.kind, "list");
+    assert.deepEqual(idle.processes, []);
     await assert.rejects(port.person({ kind: "plan", key: "outside", command: "date", tree: "unrelated" }));
     await assert.rejects(
       port.agent("another-application", {
@@ -60,7 +79,7 @@ test(
       "; test ! -e " +
       machine +
       '/control.sock; test ! -e /var/home; test ! -e /sys; test ! -e /root; test -z "${WEAVE_COMPUTE_ROOT:-}"; python3 -B -m unittest; printf "once\\n" >> proof; pwd; exit 7';
-    const id = await start(port, { key: "command", command });
+    const id = await start(port, { key: "command", command, choice, expected });
     await until(
       async () => !["queued", "running", "starting", "publishing"].includes((await info(port, id)).state),
     );

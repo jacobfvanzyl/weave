@@ -37,6 +37,18 @@ pub enum Call {
         generation: Option<String>,
         key: String,
     },
+    #[serde(rename = "thread.resources")]
+    ThreadResources { thread_id: String },
+    #[serde(rename = "thread.useResources")]
+    ThreadUseResources {
+        thread_id: String,
+        choice: String,
+        expected: String,
+        key: String,
+        generation: Option<String>,
+    },
+    #[serde(rename = "process.resources")]
+    ProcessResources {},
     #[serde(rename = "process.list")]
     ProcessList { before: Option<u64> },
     #[serde(rename = "process.plan")]
@@ -47,6 +59,8 @@ pub enum Call {
         shell: Option<String>,
         name: Option<String>,
         tree: Option<String>,
+        choice: Option<String>,
+        expected: Option<String>,
     },
     #[serde(rename = "process.start")]
     ProcessStart { id: String, approval: String },
@@ -200,6 +214,7 @@ pub enum Call {
 impl Call {
     pub(super) fn process(self) -> Option<ProcessAction> {
         match self {
+            Self::ProcessResources {} => Some(ProcessAction::Resources {}),
             Self::ProcessList { before } => Some(ProcessAction::List { before }),
             Self::ProcessPlan {
                 key,
@@ -208,6 +223,8 @@ impl Call {
                 shell,
                 name,
                 tree,
+                choice,
+                expected,
             } => Some(ProcessAction::Plan {
                 key,
                 command,
@@ -215,6 +232,8 @@ impl Call {
                 shell,
                 name,
                 tree,
+                choice,
+                expected,
             }),
             Self::ProcessStart { id, approval } => Some(ProcessAction::Start { id, approval }),
             Self::ProcessInspect { id } => Some(ProcessAction::Inspect { id }),

@@ -30,6 +30,7 @@ They can contain commands, names, output and placement information.
 const processes = new Processes({
   pool,
   select,      // (caller, pinned selection) => authorized Working Tree and compute binding
+  resources,   // optional () => { options, defaults } for the paired launch picker
   policy,      // caller => { resolve, current } for that exact grant and placement
   canHandOff,  // optional authorization for a different Thread to receive input
 });
@@ -59,6 +60,11 @@ const processes = new Processes({
   `pollMs: 0` is for tests that drive `tick()` themselves.
 
 ## Approval and recovery
+
+Offer only independently authorized combinations in the [owner menu](../../protocol/api/README.md#resource-selection).
+The launch picker omits files-only offers. Resolve and validate resource
+requirements again at plan time. Explicit placement only narrows the
+Computer policy. A plan for a specific Computer never switches to another.
 
 A plan reserves an ID and pins the command, caller, selection, revision,
 environment, original grant, provider identity, price and time limit.

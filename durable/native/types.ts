@@ -7,6 +7,7 @@ import type {
   Frame,
   Item,
   TemplateVersion,
+  ResourceOption,
   ApplicationRef,
 } from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
@@ -44,6 +45,8 @@ export type Selection = {
   directory?: string;
   environment?: string | null;
   compute?: string | null;
+  computer?: string;
+  environmentVersion?: string;
 };
 export type Target = Selection & {
   template?: string;
@@ -107,6 +110,8 @@ export type Service = {
   reconcile?: Execute;
 };
 export type Services = {
+  // Only explicit offers from the trusted service may be selected by the person.
+  resources?(): readonly ResourceOption[];
   defaults?: Selection;
   session(id: string): Selection | null;
   preview?: import("./publications.ts").Previewer;
@@ -186,6 +191,8 @@ export type PolicyState = {
   settings: Settings & { placement: Placement };
   home: string | null;
   tree: string | null;
+  selected?: ResourceOption;
+  selectionKey?: string;
   closed: boolean;
   turn?: Turn;
   revisions?: { tree: string; revision: number }[];

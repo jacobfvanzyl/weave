@@ -77,9 +77,12 @@ to the running Thread.
   The fixtures only allow synthetic input. The local adapter also accepts
   an explicit OpenAI API grant with consent to send data. No hosted
   subscription is enabled. Credentials stay outside journal and settings.
-* The owner can set or detach a home and close through
+* The owner can set or detach a home, pin resources and close through
   [directory-backed CLI commands](../../protocol/api/README.md#create-move-and-close)
-  or the embedded controls. Keep `grantTree(id)` private to the owner.
+  or the embedded controls. Supply `resources()` with complete authorized
+  [choices](../../docs/specs/wve-309-thread-v2.md#resource-selection)
+  for an owner picker. The deployment still checks live grants and available
+  Computers on each use. Keep `grantTree(id)` private to the owner.
   Notify each attached Thread with `sessionEnded(id)`. Multiple Threads
   can use the same Session service.
   `closeThread()` cancels the active turn and seals admissions. Background

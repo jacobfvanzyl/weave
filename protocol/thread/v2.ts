@@ -72,7 +72,28 @@ export type Visual = {
   sha256: string;
 };
 export type Attachment = { id: string; mediaType: string; name: string; bytes: number };
+/** A complete, independently granted combination. A null Computer uses placement policy. */
+export type ResourceOption = {
+  id: string;
+  tree: string;
+  label: string;
+  directory: string;
+  environment: string | null;
+  version: string | null;
+  profile: string | null;
+  computer: string | null;
+};
+/** Only visible to a paired owner. Revision covers the selection and offered combinations. */
+export type ResourceChoices = {
+  revision: string;
+  source: ResourceSource;
+  selected: string | null;
+  inherited: string | null;
+  options: ResourceOption[];
+};
+export type ResourceSource = "default" | "session" | "thread" | "unavailable";
 export type ResourceAction =
+  | { kind: "resources" }
   | { kind: "visual"; entryId: number; handle: string; revision: number; sha256: string }
   | { kind: "attachment"; entryId: number; id: string; offset: number }
   | {
@@ -84,13 +105,14 @@ export type ResourceAction =
       size: number;
       data: string;
     }
-  | { kind: "tree" }
+  | { kind: "tree"; expected?: string | null }
   | { kind: "related" }
-  | { kind: "directory"; path: string; hidden: boolean }
-  | { kind: "file"; path: string; ticket?: string | null }
+  | { kind: "directory"; path: string; hidden: boolean; expected?: string | null }
+  | { kind: "file"; path: string; ticket?: string | null; expected?: string | null }
   | { kind: "edit"; entryId: number }
-  | { kind: "changes"; source: ReviewSource; path?: string | null };
+  | { kind: "changes"; source: ReviewSource; path?: string | null; expected?: string | null };
 export type ResourceResult =
+  | { kind: "resources"; choices: ResourceChoices }
   | { kind: "unavailable" }
   | { kind: "visual"; html: string }
   | { kind: "attachment"; data: string }
@@ -155,6 +177,7 @@ export type TurnOutcome =
 
 /** Owner-only changes are independent of any turn. */
 export type Change =
+  | { kind: "useResources"; choice: string; expected: string }
   | { kind: "setHome"; sessionId: string }
   | { kind: "detachHome" }
   | { kind: "useTemplate"; template: string; expected: string | null }
@@ -175,6 +198,7 @@ export type TemplateVersion = { id: string; definition: TemplateDefinition };
 /** Separate authenticated directory channel. No Thread has to exist yet. */
 export type NamedThread = { threadId: string; name: string };
 export type DirectoryRequest =
+  | { kind: "features" }
   | { kind: "process"; action: ProcessAction }
   | { kind: "templates" }
   | { kind: "template"; template: string }
@@ -185,6 +209,7 @@ export type DirectoryRequest =
   | { kind: "createBot"; key: string; name: string; instructions: string; template?: string | null }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "features"; features: string[] }
   | { kind: "templates"; refs: string[] }
   | { kind: "template"; version: TemplateVersion }
   | { kind: "process"; result: ProcessResult }
@@ -196,6 +221,7 @@ export type DirectoryReply =
 
 /** Only the authenticated directory accepts person actions. References convey no authority. */
 export type ProcessAction =
+  | { kind: "resources" }
   | { kind: "list"; before?: number | null }
   | {
       kind: "plan";
@@ -205,6 +231,8 @@ export type ProcessAction =
       shell?: string | null;
       name?: string | null;
       tree?: string | null;
+      choice?: string | null;
+      expected?: string | null;
     }
   | { kind: "start"; id: string; approval: string }
   | { kind: "inspect"; id: string }
@@ -259,6 +287,7 @@ export type ProcessInfo = {
 export type ProcessChunk = { stream: ProcessStream; data: string };
 export type ProcessStream = "stdout" | "stderr" | "terminal";
 export type ProcessResult =
+  | { kind: "resources"; choices: ResourceChoices }
   | { kind: "plan"; id: string; approval: string; summary: string }
   | { kind: "list"; processes: ProcessInfo[]; before: number | null }
   | { kind: "status"; process: ProcessInfo }

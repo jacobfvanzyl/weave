@@ -54,6 +54,42 @@ the cursor or head after processing it. Resume with `weave thread events "$id"
 --after "$cursor" --follow` where `cursor` is that JSON object. A stale cursor
 requires a full replay. Stopping the CLI disconnects a view and leaves work running.
 
+## Resource selection
+
+On a paired directory with `resourceChoicesV1`, the app's **Thread resources**
+and **New Process** use the same owner operations as the CLI. Pi cannot
+enumerate your grants or retarget its own work. Each offer is a complete
+combination, including the relative directory and Environment version.
+Choose a listed ID verbatim. A null profile means files only. A null
+Computer with a profile means automatic placement.
+
+```bash
+menu=$(weave thread resources "$id")
+printf '%s\n' "$menu" | jq '{source, selected, inherited, options}'
+# Select a files-only offer for the tree you reviewed.
+choice=$(jq -er --arg tree "$tree" 'first(.options[] | select(.tree == $tree and .profile == null) | .id)' <<<"$menu")
+weave thread use-resources "$id" "$choice" --expected "$(jq -er .revision <<<"$menu")"
+
+# Read again before returning to the current home or personal defaults.
+menu=$(weave thread resources "$id")
+weave thread use-resources "$id" inherit --expected "$(jq -er .revision <<<"$menu")"
+
+# For an independent Process, copy choice from this separate inventory.
+launch=$(weave process resources --json)
+printf '%s\n' "$launch" | jq .options
+weave process start 'make test' --choice "$choice_from_launch" \
+  --expected "$(jq -er .revision <<<"$launch")" --plan --json
+```
+
+`thread.resources`, `thread.useResources` and `process.resources` are
+discoverable through `weave api`. The generic Process result wraps the menu
+in `choices`. Use either `tree` or the pair `choice` and `expected` in
+`process.plan`. A menu revision protects the selection and eligible offers.
+The launch approval separately fixes the content revision and the quote.
+Review a stale menu again before submitting a new key. Recover an uncertain
+receipt using the same key and identical input. A pinned Computer can wait
+offline. A missing grant never redirects a pin to the default.
+
 ## Processes
 
 With a [Process controller](../../durable/processes/README.md) connected to
@@ -210,8 +246,10 @@ was admitted. Inspect again for progress and `lastAssistant`. Supply
 `turnId` in place of `text` for `thread.cancel`.
 
 The parent's list contains itself and its own children. Creation keys are
-scoped to the parent's ID and generation. Children start without an inherited
-home or tree grant. They cannot delegate further. Agents cannot move or close
+scoped to the parent's ID and generation. Children inherit neither a home
+nor a resource pin. An authority can grant its own defaults to a child.
+Personal Threads on the development pilot share the same synthetic sample
+by default. Children cannot delegate further. Agents cannot move or close
 Threads, answer questions or decide approvals. A child's requests still go to
 the person. As with any prompt, keep credentials out of proposed work.
 

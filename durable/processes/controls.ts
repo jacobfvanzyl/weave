@@ -4,7 +4,7 @@ import { extend, requestStop, status, type Context } from "./runner.ts";
 import type { Job } from "./store.ts";
 import { inaccessible } from "./contract.ts";
 
-type Control = Exclude<ProcessAction, { kind: "plan" | "start" | "list" }>;
+type Control = Exclude<ProcessAction, { kind: "plan" | "start" | "list" | "resources" }>;
 export type Access = {
   allowed(caller: string, job: Job): boolean;
   accept(threadId: string, job: Job): boolean;
