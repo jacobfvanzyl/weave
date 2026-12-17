@@ -1,0 +1,22 @@
+[Unit]
+Description=Weave pilot Computer (isolated sample)
+
+[Service]
+Type=simple
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/weave/pi/sample
+InaccessiblePaths=%h/.local/state/weave/pi/login
+LimitCORE=0
+TasksMax=256
+MemoryMax=2G
+CPUQuota=200%
+Environment=PATH=/usr/bin:/bin
+ExecStart=%h/.local/share/weave/pilot/bin/weave-compute-host serve %h/.local/state/weave/pi/sample/machine %h/.local/state/weave/pi/sample/work --launcher %h/.local/share/weave/pilot/bin/pilot-shell
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

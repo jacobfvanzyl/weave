@@ -1,0 +1,24 @@
+[Unit]
+Description=Weave Pi Durable and AG-UI
+Wants=weave-pilot-compute.service
+After=weave-pilot-compute.service
+
+[Service]
+Type=simple
+UMask=0077
+LimitCORE=0
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/weave/pi
+NoNewPrivileges=yes
+Environment=PATH=%h/.local/bin:/usr/bin:/bin
+WorkingDirectory=%h/.local/share/weave/pilot
+ExecStart=%h/.local/bin/node --no-warnings durable/platform/pilot.ts serve %h/.local/state/weave/pi %h/.local/share/weave/pilot/bin %h/.local/state/weave/dispatcher/dispatcher.sock 31412
+# Let Pi checkpoint and close its PandoFS helper before stopping the group.
+KillMode=mixed
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=45
+
+[Install]
+WantedBy=default.target

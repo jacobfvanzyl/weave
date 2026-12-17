@@ -19,7 +19,7 @@ cargo build --locked --manifest-path "$manifest" --target-dir "$PWD/target" --fe
 bun build "$source_dir/service/index.ts" --target bun --outfile dist/development.mjs
 bun build authority.mjs --target bun --outfile dist/authority.mjs
 ../durable/node_modules/.bin/tsc -p dist/tsconfig.json
-../durable/node_modules/.bin/esbuild index.ts --bundle --platform=node --format=esm --tsconfig=dist/tsconfig.json --outfile=dist/index.mjs
+../durable/node_modules/.bin/esbuild index.ts pilot.ts --bundle --platform=node --format=esm --tsconfig=dist/tsconfig.json --outdir=dist --out-extension:.js=.mjs
 if [[ ${1:-} == --test ]]; then
   ../durable/node_modules/.bin/esbuild test.ts catalog.test.ts attachments.test.ts copies.test.ts shared.test.ts peer.ts --bundle --platform=node --format=esm --tsconfig=dist/tsconfig.json --outdir=dist --out-extension:.js=.mjs
   node --test dist/test.mjs dist/catalog.test.mjs dist/attachments.test.mjs dist/copies.test.mjs
