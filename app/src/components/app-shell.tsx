@@ -369,12 +369,22 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
       setWanted(undefined);
       return;
     }
+    // A native link only selects a view. The paired Dispatcher still
+    // verifies the opaque ID before returning any history.
+    if (selectedNative(wanted.key)) {
+      if (model.native) {
+        setSelected(wanted.key);
+        setReveal(undefined);
+        setWanted(undefined);
+      }
+      return;
+    }
     const place = threadDestination(model, sessions, wanted.key);
     if (!place) return;
     setSelected(place.selection);
     setReveal(place.reveal);
     setWanted(undefined);
-  }, [wanted, sessions, model.bots, model.known, model.session, unpaired, pairingOffer]);
+  }, [wanted, sessions, model.native, model.bots, model.known, model.session, unpaired, pairingOffer]);
   const created = (thread: CreatedThread) => {
     setStarting(thread.sessionKey);
     select(thread.sessionKey);

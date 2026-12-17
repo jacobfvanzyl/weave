@@ -188,6 +188,43 @@ const flows: Record<string, Flow> = {
       await capture('schedule');
     },
   },
+  paired: {
+    mock: 'native',
+    async run({ button, role, capture, page, mac, phone, mod }) {
+      const settings = role('dialog', 'Settings');
+      const route = async (enabled: boolean) => {
+        await page.keyboard.press(mod + '+,');
+        await settings.getByRole('tab', { name: 'Connections' }).click();
+        const toggle = settings.getByRole('checkbox', { name: 'AG-UI for Threads' });
+        if (await toggle.isChecked() !== enabled) await toggle.click();
+        assert.equal(await toggle.isChecked(), enabled);
+        if (enabled) await capture('preference');
+        await page.keyboard.press('Escape');
+        await settings.waitFor({ state: 'hidden' });
+      };
+      const conversation = role('region', 'Thread conversation');
+      for (const path of ['native', 'ag-ui']) {
+        await route(path === 'ag-ui');
+        // A fresh page recreates the same synthetic journal.
+        await page.reload();
+        // The phone restores the previously selected view after reload.
+        if (!mac && !phone) await button(/^Show Sessions/).click();
+        const thread = button('Fix the reconnect test');
+        if (phone) await thread.or(conversation).first().waitFor();
+        if (!phone || !await conversation.isVisible()) await thread.click();
+        await button('Allow').waitFor();
+        assert.equal(await conversation.getAttribute('data-interaction'), path);
+        await capture(path);
+        await button('Allow').click();
+        await page.getByText('Allowed', { exact: true }).waitFor();
+        await role('textbox', 'Message Thread').fill('Check the other device');
+        await button('Send').click();
+        await conversation.getByRole('paragraph').filter({ hasText: /^Check the other device$/ }).waitFor();
+        await page.waitForFunction(() => document.querySelector<HTMLTextAreaElement>('[aria-label="Message Thread"]')?.value === '');
+        await capture(path + '-sent');
+      }
+    },
+  },
   native: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {

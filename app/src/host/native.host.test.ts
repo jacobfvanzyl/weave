@@ -49,15 +49,18 @@ it.skipIf(!devHostAvailable() || !existsSync(computeHost) || !existsSync(join(du
       const first = a.snapshot().native!;
       const other = b.snapshot().native!;
       const thread = await first.create('sessionless');
-      const view = first.view(thread);
+      const view = first.view(thread, true);
       unsubscribe = view.subscribe(() => {});
       await until(() => view.snapshot().online, 'attach Pi');
       view.command({ kind: 'submit', prompt: [{ kind: 'text', text: 'terminal sh' }] }, 'term');
       await until(() => !!view.snapshot().state?.pending, 'wait for Terminal approval');
       expect(await other.process({ kind: 'list' })).toMatchObject({ processes: [] });
+      expect(view.snapshot().interrupt?.reason).toBe('tool_call');
+      const active = view.snapshot().state!.active!;
+      expect(active).toMatch(/^ag-ui\//);
       view.command(
         { kind: 'answer', requestId: view.snapshot().state!.pending!, answer: { kind: 'decision', allow: true } },
-        'term',
+        active,
       );
       await until(() => view.snapshot().state?.active === null, 'start Terminal');
       const start = view.snapshot().entries.find(({ item }) => item.kind === 'toolStarted')?.item;
@@ -142,7 +145,7 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
       expect(await client.list()).toEqual([]);
       const id = await client.create('first');
       expect(await client.create('first')).toBe(id);
-      const view = client.view(id);
+      const view = client.view(id, false);
       const unsubscribe = view.subscribe(() => {});
       subscriptions.push(unsubscribe);
       await until(() => view.snapshot().online, 'attach without a Host');
@@ -165,7 +168,7 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
           await until(() => store.snapshot().session?.key === key && !!store.snapshot().session?.saved, 'save a native view');
           expect(store.snapshot().session?.own?.threads).toEqual([]);
         }
-        const other = client.view(id);
+        const other = client.view(id, true);
         const stop = other.subscribe(() => {});
         subscriptions.push(stop);
         await until(() => other.snapshot().state?.pending === requestId, 'observe the same request');
@@ -178,10 +181,11 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
         stop();
         await store.actions.endSession?.(sessionKey(hostId, dirs[1]));
         expect(await client.list()).toEqual([id]);
-        const reopened = client.view(id);
+        const reopened = client.view(id, true);
         subscriptions.push(reopened.subscribe(() => {}));
         await until(() => reopened.snapshot().state?.pending === requestId, 'resume without a Session');
         expect(reopened.snapshot().entries.some(({ item }) => item.kind === 'toolProposed' && item.summary.includes('on a'))).toBe(true);
+        expect(reopened.snapshot().interrupt?.message).toContain('on a');
         reopened.command({ kind: 'answer', requestId, answer: { kind: 'decision', allow: true } }, 'edit');
         await until(() => reopened.snapshot().state?.active === null, 'complete the edit');
         expect(reopened.snapshot().entries.some(({ item }) => item.kind === 'assistant' && item.text === 'Received Revision 2')).toBe(true);
@@ -193,7 +197,7 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
         await client.loadBots();
         expect(client.bots().get(bot)).toBe('Keeper');
         expect(await client.list()).toEqual([id, bot]);
-        const named = client.view(bot);
+        const named = client.view(bot, true);
         subscriptions.push(named.subscribe(() => {}));
         await until(() => named.snapshot().online, 'open a Bot as a Thread');
         named.command({ kind: 'submit', prompt: [{ kind: 'text', text: 'hello' }] });
@@ -211,6 +215,71 @@ it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/minifla
     } finally {
       for (const unsubscribe of subscriptions) unsubscribe();
       store.stop();
+      peer.stdin.end();
+      await peer.exited;
+      await dispatcher.stop();
+    }
+  }, 60000,
+);
+
+it.skipIf(!devHostAvailable() || !existsSync(join(durable, 'node_modules/miniflare')))(
+  'AG-UI and the native app share questions, steers, cancellation and queued input after suspending a view',
+  async () => {
+    const dispatcher = await startDevDispatcher();
+    await dispatcher.down();
+    const mac = devStore().store;
+    const pad = devStore().store;
+    const peer = Bun.spawn([node, worker, dispatcher.dir], { stdin: 'pipe', stdout: 'pipe', stderr: 'inherit' });
+    const subscriptions: Array<() => void> = [];
+    try {
+      expect(new TextDecoder().decode((await peer.stdout.getReader().read()).value).trim()).toBe('ready');
+      await dispatcher.up();
+      for (const [i, device] of [mac, pad].entries()) {
+        await device.start();
+        await device.actions.pairDispatcher({ url: dispatcher.url, code: await dispatcher.offer('viewer-' + i) });
+      }
+      const id = await mac.snapshot().native!.create('handoff');
+      const original = mac.snapshot().native!.view(id, false);
+      const paired = pad.snapshot().native!.view(id, true);
+      subscriptions.push(original.subscribe(() => {}), paired.subscribe(() => {}));
+      await until(() => original.snapshot().online && paired.snapshot().online, 'connect both views');
+      const prompt = (text: string) => [{ kind: 'text' as const, text }];
+      original.command({ kind: 'submit', prompt: prompt('ask Which device?') }, 'start');
+      await until(() => paired.snapshot().interrupt?.message === 'Which device?', 'see the native question');
+      const requestId = paired.snapshot().state!.pending!;
+      const interrupt = paired.snapshot().interrupt!.id;
+      subscriptions.pop()!();
+      expect(paired.snapshot().online).toBe(false);
+      subscriptions.push(paired.subscribe(() => {}));
+      await until(() => paired.snapshot().online && paired.snapshot().interrupt?.id === interrupt, 'resume the same request');
+      paired.command({ kind: 'answer', requestId, answer: { kind: 'text', text: 'tablet' } }, 'start');
+      await until(() => [original, paired].every((v) => v.snapshot().state?.active === null && !v.snapshot().sending), 'settle the answer');
+      expect(paired.snapshot().entries.filter((c) => c.message?.content === 'Received tablet')).toHaveLength(1);
+
+      paired.command({ kind: 'submit', prompt: prompt('sleep ' + new Date(Date.now() + 60000).toISOString()) });
+      await until(() => !!paired.snapshot().state?.active && !paired.snapshot().sending, 'start waiting');
+      const target = paired.snapshot().state!.active!;
+      paired.command({ kind: 'steer', prompt: prompt('discard me') }, target);
+      await until(() => !paired.snapshot().sending && !!original.snapshot().state?.queued.some((q) => q.kind === 'steer'), 'observe steering');
+      paired.command({ kind: 'submit', prompt: prompt('follow-up') }, 'next');
+      await until(() => !paired.snapshot().sending && original.snapshot().state?.queued.length === 2, 'observe queue');
+      paired.command({ kind: 'cancel' }, target);
+      await until(() => [original, paired].every((v) => v.snapshot().state?.active === null &&
+        v.snapshot().entries.some(({ item }) => item.kind === 'assistant' && item.text === 'Echo follow-up')), 'drain queue');
+      await original.connect();
+      await paired.connect();
+      await until(() => original.snapshot().online && paired.snapshot().online, 'reconnect independently');
+      expect(original.snapshot().state).toEqual(paired.snapshot().state);
+      expect(original.snapshot().entries.map((e) => e.item)).toEqual(paired.snapshot().entries.map((e) => e.item));
+      const entries = paired.snapshot().entries;
+      expect(entries.filter((e) => e.item.kind === 'answer')).toHaveLength(1);
+      expect(entries.filter((e) => e.item.kind === 'turnEnded' && e.item.outcome.kind === 'cancelled')).toHaveLength(1);
+      expect(entries.filter((e) => e.message?.content === 'Echo follow-up')).toHaveLength(1);
+      expect(entries.filter((e) => e.message?.content === 'discard me')).toHaveLength(0);
+    } finally {
+      for (const unsubscribe of subscriptions) unsubscribe();
+      mac.stop();
+      pad.stop();
       peer.stdin.end();
       await peer.exited;
       await dispatcher.stop();

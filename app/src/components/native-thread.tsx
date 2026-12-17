@@ -5,7 +5,7 @@ import { Calendar03Icon } from '@hugeicons/core-free-icons';
 import { BotSchedules } from './bots/bot-schedules';
 import type { AppController } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
-import { type NativeThreads, threadId } from '@/host/native-threads';
+import { type Entry, type NativeThreads, threadId } from '@/host/native-threads';
 import { MessageResponse } from './ai-elements/message';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -14,14 +14,17 @@ import { Spinner } from './ui/spinner';
 import { Textarea } from './ui/textarea';
 import { ProcessLink } from './processes/pane';
 
-function Event({ item, client }: { item: Item; client: NativeThreads }) {
+function Event({ item, message, client }: { item: Item; message?: Entry['message']; client: NativeThreads }) {
+  // Paired AG-UI carries the conversation. Weave adds tool receipts,
+  // Process links and public output that isn't part of a stock Message.
+  const text = typeof message?.content === 'string' ? message.content : undefined;
   switch (item.kind) {
     case 'input':
     case 'steer':
-      return <p className='ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-md bg-secondary px-4 py-2 whitespace-pre-wrap'>{item.text}</p>;
-    case 'assistant': return <MessageResponse>{item.text}</MessageResponse>;
-    case 'question': return <p>{item.question}</p>;
-    case 'answer': return <p className='text-xs text-muted-foreground'>{item.answer.kind === 'text' ? item.answer.text : item.answer.allow ? 'Allowed' : 'Denied'}</p>;
+      return <p className='ml-auto w-fit max-w-[90%] rounded-2xl rounded-br-md bg-secondary px-4 py-2 whitespace-pre-wrap'>{text ?? item.text}</p>;
+    case 'assistant': return <MessageResponse>{text ?? item.text}</MessageResponse>;
+    case 'question': return <p>{text ?? item.question}</p>;
+    case 'answer': return <p className='text-xs text-muted-foreground'>{item.answer.kind === 'text' ? text ?? item.answer.text : item.answer.allow ? 'Allowed' : 'Denied'}</p>;
     case 'toolProposed': return <div className='border-l-2 pl-3 text-xs text-muted-foreground'>{item.summary}</div>;
     case 'toolStarted': return item.processId ? <ProcessLink id={item.processId} client={client} /> : null;
     case 'toolEnded': return <div className='text-xs text-muted-foreground'>
@@ -47,7 +50,7 @@ export function NativeThread(props: Props) {
 
 function Conversation({ id, client, leading, block, controller }: Props & { client: NativeThreads }) {
   const view = useMemo(() => client.view(id), [client, id]);
-  const { state, entries, online, error, sending, uncertain, accepted } = useSyncExternalStore(view.subscribe, view.snapshot);
+  const { state, entries, interrupt, online, error, sending, uncertain, accepted } = useSyncExternalStore(view.subscribe, view.snapshot);
   const [draft, write] = useState('');
   const [answer, reply] = useState('');
   const [dialog, show] = useState<'close' | 'home'>();
@@ -72,7 +75,7 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
   const bot = useSyncExternalStore(client.subscribe, client.bots).get(id);
   const name = bot ?? (first?.kind === 'input' ? first.text : '');
   useEffect(() => { client.remember(id, name); }, [client, id, name]);
-  useEffect(() => { reply(''); }, [state?.pending]);
+  useEffect(() => { reply(''); }, [state?.head.generation, state?.active, state?.pending]);
   useEffect(() => {
     if (accepted?.kind !== 'command') return;
     const { action } = accepted;
@@ -96,7 +99,7 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
     : state?.closed ? 'Closed' : state?.pending ? 'Waiting for you' : state?.active ? 'Running' : 'Ready';
   const homeName = state?.home ? 'Home · ' + state.home : 'No home';
   return (
-    <section aria-label='Thread conversation' className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-sm'>
+    <section aria-label='Thread conversation' data-interaction={view.agUI ? 'ag-ui' : 'native'} className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-sm'>
       <header {...(!block && dragsWindow())} className={'flex shrink-0 items-center gap-1.5 border-b px-2 ' + (block ? 'h-10' : 'h-[calc(env(safe-area-inset-top)+var(--title-bar-height))] pt-[env(safe-area-inset-top)]')}>
         {leading}
         <button className='min-w-0 flex-1 truncate px-1 text-left font-medium' title={'Copy ' + id} aria-label='Copy Thread ID'
@@ -120,7 +123,8 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
             <h2 className='font-medium'>{bot ? 'Message ' + bot : 'Start a conversation'}</h2>
             <p className='mt-1 text-xs text-muted-foreground'>A Thread can run without a Session. Set a home when the work needs one.</p>
           </div>}
-          {entries.map(({ item, cursor }) => item === request ? null : <Event key={cursor.entryId} item={item} client={client} />)}
+          {entries.map(({ item, cursor, message }) => item === request ? null :
+            <Event key={cursor.entryId} item={item} message={message} client={client} />)}
           {state?.partial && <MessageResponse isAnimating>{state.partial}</MessageResponse>}
         </div>
       </div>
@@ -141,7 +145,7 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
           <div className='space-y-2 rounded-xl border border-warning/50 bg-warning/5 p-3'>
             <h3 className='text-xs font-medium'>{request.kind === 'question' ? 'Question' : 'Approval required · ' + request.tool}</h3>
             {request.kind === 'toolProposed' ? <>
-              <p className='max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere'>{request.summary}</p>
+              <p className='max-h-36 overflow-auto whitespace-pre-wrap wrap-anywhere'>{interrupt?.message ?? request.summary}</p>
               <div className='flex gap-2'>{[true, false].map((allow) => <Button key={String(allow)} disabled={disabled} variant={allow ? 'default' : 'outline'}
                 onClick={() => view.command({ kind: 'answer', requestId: request.approvalId!, answer: { kind: 'decision', allow } }, request.turnId)}>
                 {allow ? 'Allow' : 'Deny'}</Button>)}</div>
@@ -149,7 +153,7 @@ function Conversation({ id, client, leading, block, controller }: Props & { clie
               e.preventDefault();
               if (!disabled && answer.trim()) view.command({ kind: 'answer', requestId: request.requestId, answer: { kind: 'text', text: answer } }, request.turnId);
             }}>
-              <label>{request.question}<Input value={answer} onChange={(e) => reply(e.target.value)} /></label>
+              <label>{interrupt?.message ?? request.question}<Input value={answer} onChange={(e) => reply(e.target.value)} /></label>
               <Button type='submit' className='mt-2' disabled={disabled || !answer.trim()}>Answer</Button>
             </form>}
           </div>}

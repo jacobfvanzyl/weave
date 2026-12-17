@@ -31,6 +31,7 @@ export function nativeFixture() {
         if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
+        if (request.kind !== 'createBot' && request.kind !== 'create') throw Error('Unsupported fixture request');
         const threadId = keys.get(request.key) ?? 'wt-' + crypto.randomUUID().slice(0, 22);
         keys.set(request.key, threadId);
         if (!threads.has(threadId)) threads.set(threadId, { items: [], state: initial() });
@@ -47,6 +48,7 @@ export function nativeFixture() {
       if (body.kind === 'manage') {
         const { change } = body;
         if (change.kind === 'close') { state.closed = true; state.active = state.pending = null; }
+        else if (change.kind === 'useTemplate') state.template = change.template;
         else state.home = change.kind === 'detachHome' ? null : change.sessionId;
       }
       if (body.kind === 'command') {

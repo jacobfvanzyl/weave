@@ -5,6 +5,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
+      'zod': new URL('./node_modules/zod', import.meta.url).pathname,
+      '@ag-ui/core/schemas': new URL('./node_modules/@ag-ui/core/dist/schemas.mjs', import.meta.url).pathname,
       '@': new URL('./src', import.meta.url).pathname,
     },
   },

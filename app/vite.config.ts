@@ -21,6 +21,8 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), contentSecurityPolicyMeta(), visualViewer()],
   resolve: {
+    // Resolve the shared paired SDK against the app's own pinned packages.
+    dedupe: ['@ag-ui/core', 'zod'],
     alias: {
       '@': new URL('./src', import.meta.url).pathname,
     },

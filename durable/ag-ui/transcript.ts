@@ -8,7 +8,7 @@ export type Request = {
   requestId: string;
   interrupt: Interrupt;
 };
-export type Change = { item: Item; message?: Message; turnId: string };
+export type Change = { cursor: Cursor; item: Item; message?: Message; turnId: string };
 export type Batch = { state: State; changes: Change[] };
 
 // Pi's entry ID space includes private records. Never use array positions
@@ -239,6 +239,6 @@ export class Transcript {
         break;
     }
     if (message) this.#messages.push(message);
-    return { turnId, item, message };
+    return { cursor, turnId, item, message };
   }
 }

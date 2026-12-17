@@ -705,6 +705,30 @@ describe('a Session someone arranged', () => {
     expect(message).toHaveValue('');
   });
 
+  it('opens a paired Thread link with a device-local, reversible interaction preference', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('weave.ag-ui', 'on');
+    render(<MockApp scenario='native' />);
+    const open = () => act(() => requestOpenThread('native/wt-d_01234567890123456789'));
+    open();
+    const conversation = await screen.findByRole('region', { name: 'Thread conversation' });
+    expect(conversation).toHaveAttribute('data-interaction', 'ag-ui');
+    expect(await screen.findByRole('button', { name: 'Allow' })).toBeEnabled();
+    act(() => { runCommand('settings.open'); });
+    const settings = await screen.findByRole('dialog', { name: 'Settings' });
+    await user.click(within(settings).getByRole('tab', { name: 'Connections' }));
+    const choice = within(settings).getByRole('checkbox', { name: 'AG-UI for Threads' });
+    expect(choice).toBeChecked();
+    await user.click(choice);
+    await user.keyboard('{Escape}');
+    expect(conversation).toHaveAttribute('data-interaction', 'ag-ui');
+    await user.click(tile(/^weave main.*mac/));
+    await waitFor(() => expect(conversation).not.toBeInTheDocument());
+    open();
+    expect(await screen.findByRole('region', { name: 'Thread conversation' })).toHaveAttribute('data-interaction', 'native');
+    expect(await screen.findByRole('button', { name: 'Allow' })).toBeEnabled();
+  });
+
   it('removes a native Block without closing the Thread or taking over its approval', async () => {
     const user = userEvent.setup();
     render(<MockApp scenario='native' />);

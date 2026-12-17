@@ -1,5 +1,7 @@
 // A carried channel switches to Thread v2 immediately after hosts/open.
 // The pairing and the proof stay in Routes, including on the Apple shells.
+import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/paired';
+import { agUIEnabled } from './interaction';
 import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
 import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item } from '../../../protocol/thread/v2';
@@ -16,10 +18,11 @@ export function selectedProcess(key?: string) {
 
 export type State = Extract<Body, { kind: 'state' }>;
 type Mutation = Extract<Body, { kind: 'command' | 'manage' }>;
-export type Entry = { cursor: Cursor; item: Item };
+export type Entry = { cursor: Cursor; item: Item; message?: Change['message'] };
 export type Snapshot = {
   entries: Entry[];
   state?: State;
+  interrupt?: Request['interrupt'];
   online: boolean;
   error?: string;
   sending?: Mutation;
@@ -175,9 +178,9 @@ export class NativeThreads {
     return reply.threadId;
   }
 
-  view(id: string) {
+  view(id: string, agUI = agUIEnabled()) {
     if (!threadId(id)) throw new Error('Invalid Thread ID.');
-    return new NativeView(id, this.route(id));
+    return new NativeView(id, this.route(id), agUI);
   }
 }
 
@@ -196,7 +199,10 @@ export class NativeView {
   // Buffer the attach replay until the authoritative live state arrives.
   #replay: Entry[] = [];
 
-  constructor(readonly id: string, private readonly open: Connector) {}
+  #agent?: PairedAgent;
+  constructor(readonly id: string, private readonly open: Connector, readonly agUI = false) {
+    if (agUI) this.#agent = new PairedAgent(id);
+  }
   snapshot = () => this.#snapshot;
   subscribe = (listener: () => void) => {
     this.#listeners.add(listener);
@@ -246,7 +252,7 @@ export class NativeView {
       }, abort.signal);
       if (abort.signal.aborted) return socket.close();
       this.#socket = socket;
-      this.#send({ kind: 'attach', after: this.#cursor });
+      this.#send(this.#agent?.attach().body ?? { kind: 'attach', after: this.#cursor });
     } catch (e) { if (!abort.signal.aborted) this.#lost(e); }
   };
 
@@ -257,13 +263,28 @@ export class NativeView {
 
   #receive(body: Body) {
     const { entries, sending } = this.#snapshot;
+    // The SDK publishes a batch only at its state barrier. Losing the
+    // connection mid-batch leaves the last complete cursor available.
+    if (this.#agent && (body.kind === 'entry' || body.kind === 'state')) {
+      const batch = this.#agent.receive({ protocol: 'weave.thread.v2', threadId: this.id, body });
+      if (!batch) return;
+      const { changes, state } = batch;
+      if (!sending) clearTimeout(this.#timer);
+      this.#attempt = 0;
+      this.#cursor = state.head;
+      this.#update({ online: true, state, interrupt: this.#agent.pending?.interrupt,
+        entries: changes.length ? entries.concat(changes) : entries });
+      return;
+    }
     const last = this.#replay.at(-1)?.cursor ?? this.#cursor;
     switch (body.kind) {
       case 'resetRequired':
         if (!this.#cursor) throw Error();
         this.#cursor = undefined;
         this.#replay = [];
-        this.#update({ entries: [], state: undefined, online: false });
+        if (this.agUI) this.#agent = new PairedAgent(this.id);
+        this.#update({ entries: [], state: undefined, interrupt: undefined, online: false, sending: undefined,
+          uncertain: sending ?? this.#snapshot.uncertain });
         this.#send({ kind: 'attach' });
         break;
       case 'entry':
@@ -305,7 +326,10 @@ export class NativeView {
   command(action: Action, turnId: string = crypto.randomUUID()) {
     const { state, uncertain } = this.#snapshot;
     if (!state || state.closed || uncertain) return;
-    this.#submit({ kind: 'command', turnId, key: crypto.randomUUID(), generation: state.head.generation, action });
+    if (this.#agent) {
+      try { this.#submit(this.#agent.prepare(action, turnId)); }
+      catch { this.#update({ error: 'Couldn’t prepare this message. Check the current request and try again.' }); }
+    } else this.#submit({ kind: 'command', turnId, key: crypto.randomUUID(), generation: state.head.generation, action });
   }
   manage(change: Extract<Body, { kind: 'manage' }>['change']) {
     const { state, uncertain } = this.#snapshot;

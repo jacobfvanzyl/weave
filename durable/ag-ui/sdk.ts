@@ -1,3 +1,4 @@
+export { PairedAgent } from "./paired.ts";
 import { HttpAgent } from "@ag-ui/client";
 import { connection, type ClientState, type ClientCredentials, type Connection } from "./clients.ts";
 export {

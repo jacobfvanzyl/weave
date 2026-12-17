@@ -13,7 +13,10 @@
     "moduleResolution": "Bundler",
     "baseUrl": ".",
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@ag-ui/core": ["./node_modules/@ag-ui/core/dist/index.d.mts"],
+      "@ag-ui/core/schemas": ["./node_modules/@ag-ui/core/dist/schemas.d.mts"],
+      "zod": ["./node_modules/zod"]
     },
     "allowImportingTsExtensions": true,
     "isolatedModules": true,

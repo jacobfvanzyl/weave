@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AppController } from '@/app/app-controller';
+import { agUIEnabled, saveInteraction } from '@/host/interaction';
 import { ConnectionSettings } from './connection-settings';
 import { NotificationSettings } from './notification-settings';
 import { type Appearance, type Theme, appearance, saveAppearance, themes } from '@/app/appearance';
@@ -39,6 +40,29 @@ function RequestAlerts({ push }: { push: PushPreference }) {
       {(push.status === 'available' || push.status === 'failed') && (
         <Button variant='outline' onClick={push.enable}>{push.status === 'failed' ? 'Retry' : 'Enable'}</Button>
       )}
+    </div>
+  );
+}
+
+function InteractionPreference() {
+  const [enabled, setEnabled] = useState(agUIEnabled);
+  const [saved, setSaved] = useState(true);
+  return (
+    <div className='border-b pb-3 mb-3'>
+      <Label className='flex cursor-pointer items-center justify-between gap-4 font-normal'>
+        <span className='grid min-w-0 gap-1'>
+          <span className='text-sm font-medium'>AG-UI for Threads</span>
+          <span className='text-xs/relaxed text-muted-foreground'>
+            Applies when you next open a Thread on this device. Turn off to use the native view. Both share the same history.
+          </span>
+        </span>
+        <Checkbox aria-label='AG-UI for Threads' checked={enabled} onCheckedChange={(value) => {
+          const ok = saveInteraction(value === true);
+          if (ok) setEnabled(value === true);
+          setSaved(ok);
+        }} />
+      </Label>
+      {!saved && <p role='alert' className='text-xs text-destructive'>Couldn’t save this preference on this device.</p>}
     </div>
   );
 }
@@ -185,6 +209,7 @@ export function SettingsDialog({ open, onOpenChange, quickMenu, push, controller
           </TabsList>
           <TabsContent value='appearance' className='-m-1 min-h-0 overflow-y-auto p-1'><Preferences quickMenu={quickMenu} /></TabsContent>
           <TabsContent value='connections' className='-m-1 min-h-0 overflow-y-auto p-1'>
+            <InteractionPreference />
             <ConnectionSettings load={controller?.actions.listConnections} />
           </TabsContent>
           <TabsContent value='notifications' className='-m-1 min-h-0 overflow-y-auto p-1'>
