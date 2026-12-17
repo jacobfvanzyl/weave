@@ -26,6 +26,13 @@ _Avoid_: credential, principal, token
 The AI assistant that works through a turn, using a model and calling tools on the person's behalf.
 _Avoid_: Host, adapter, provider, model
 
+**Application**:
+A program the person authorizes to work through its own dedicated Threads. The person can inspect and manage those Threads from Weave.
+_Avoid_: paired device, Bot
+
+**Binding**:
+The person's choice of Template, resources and limits for a named requirement of an Application. A Binding can only use resources covered by current Grants.
+
 **Client tool**:
 A tool an attached client runs on its own device, such as putting text on that device's clipboard.
 _Avoid_: frontend tool, local tool
@@ -46,6 +53,10 @@ _Avoid_: session, chat, conversation
 
 **Thread authority**:
 The one runtime responsible for accepting work, keeping a Thread’s journal and settling pending requests for all attached clients.
+
+**Template**:
+A reusable definition of instructions, preferences and requirements for a Thread. A Thread started from a Template keeps its chosen version until an explicit upgrade.
+_Avoid_: Bot, Agent, Grant
 
 **Open thread**:
 A Thread that can accept new work, including while nobody is attached.
@@ -257,6 +268,10 @@ _Avoid_: message, query
 One prompt, any steers that join it, and everything the agent does until it answers them.
 _Avoid_: run, request, exchange
 
+**Run**:
+The part of a turn an Application follows until the work ends or needs an answer. A subsequent run can continue the same turn.
+_Avoid_: turn, Process
+
 **Steer**:
 What a person sends an agent while its turn runs, which joins that turn instead of starting another.
 _Avoid_: interjection, injection, interrupt
@@ -277,7 +292,7 @@ A name the sender chooses so a repeated request returns the original receipt wit
 _Avoid_: idempotency token, nonce
 
 **Pending request**:
-A permission request, elicitation or client tool call from an agent that waits on a client. A client tool call is for one client; any attached client may answer the others, and the first answer counts.
+A permission request, question or Client tool call awaiting a response. A Client tool call is for one client. The first valid answer from an authorized client settles a question or permission request.
 _Avoid_: question, dialog, prompt
 
 **Permission policy**:

@@ -21,6 +21,9 @@ import type { ProcessPort } from "../processes/contract.ts";
 import { machineProcesses } from "../test/process-fixture.ts";
 import { binary as machine } from "../test/permanent.ts";
 import { until } from "../test/machine.ts";
+import { Transcript } from "../ag-ui/transcript.ts";
+import { commandFor, parseInput } from "../ag-ui/input.ts";
+import { history } from "../ag-ui/run.ts";
 
 const random = () => randomBytes(32).toString("base64url");
 const binary = process.env.WEAVE_TEST_DISPATCHER;
@@ -175,17 +178,28 @@ test(
     assert.equal(recovered.pending, approvalId);
     assert.equal(recovered.active, "1");
     assert.deepEqual(recovered.queued, [{ kind: "input", turnId: "2", text: "read notes" }]);
-    const approve: Action = {
-      kind: "answer",
-      requestId: approvalId,
-      answer: { kind: "decision", allow: true },
-    };
-    command("approve", "1", approve);
+    // A different viewer can reconstruct the AG-UI interrupt using only
+    // the public v2 replay after both the original view and runtime left.
+    const transcript = new Transcript(threadId);
+    for (const f of frames) transcript.receive(f);
+    const interruptId = transcript.pending!.interrupt.id;
+    assert.equal(transcript.pending?.requestId, approvalId);
+    const resume = commandFor(
+      transcript,
+      parseInput({
+        threadId, runId: "second-device", messages: [],
+        resume: [{ interruptId, status: "resolved", payload: { approved: true } }],
+      }),
+      { submit: false, question: false, approve: true },
+    );
+    const approve = resume.action;
+    assert.equal(approve.kind, "answer");
+    send(resume);
     await wait("accepted");
     view.close();
     await attach();
     await wait("turnEnded", 2);
-    command("approve", "1", approve);
+    send(resume);
     await wait("accepted");
     assert.deepEqual(
       frames.flatMap((f) =>
@@ -194,6 +208,10 @@ test(
       ["Received a build", "Received b"],
     );
     const events = frames.filter((f) => f.body.kind === "entry");
+    for (const f of frames) transcript.receive(f);
+    assert.equal(transcript.pending, undefined);
+    assert.equal(transcript.outcome("1")?.kind, "completed");
+    assert.ok(!history(transcript, "passive").some((e) => e.type === "TOOL_CALL_START"));
     assert.equal(
       events.filter((f) => f.body.kind === "entry" && f.body.item.kind === "toolStarted").length,
       2,
