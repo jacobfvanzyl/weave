@@ -53,7 +53,9 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     return rows.map((row) => String(row.id));
   }
   function resolve(id: string, clientTools: string[] = []) {
-    const version = versions.get(id);
+    return eligible(versions.get(id), clientTools);
+  }
+  function eligible(version: TemplateVersion | undefined, clientTools: string[]) {
     if (!version) return;
     const { definition } = version;
     // Only the Application installer can supply Client capabilities. A
@@ -189,6 +191,7 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     create,
     handle,
     resolve,
+    eligible,
     versions,
     owns: (threadId: string) => !!sql("SELECT 1 FROM threads WHERE id=?", threadId).length,
   };

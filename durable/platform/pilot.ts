@@ -13,6 +13,8 @@ import { capabilities } from "../native/templates.ts";
 import { catalog } from "../native/tools.ts";
 import { processTools } from "../native/processes.ts";
 import { applications, type Applications } from "./applications.ts";
+import { manifests } from "./manifests.ts";
+import { ownerControl } from "./owner.ts";
 import { serveNative } from "./bridge.ts";
 import type { ResourcesModule } from "./resources.ts";
 import { runtime } from "./runtime.ts";
@@ -124,6 +126,7 @@ async function start() {
     await pi.recover();
     const native = await serveNative(pi, link);
     cleanup.push(() => native.close());
+    cleanup.push(await ownerControl(home, manifests(store, apps)));
     const http = gateway(dispatcher(socket), apps.authorize, apps.create, pi.client);
     http.listen(port.parse(setting), "127.0.0.1");
     await once(http, "listening");

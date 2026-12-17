@@ -43,6 +43,74 @@ and withdraws queued inputs and pending decisions. It cannot silently move
 a Thread or its pending actions to a new tree. Running effects must settle
 or reconcile. The owner keeps the history after disable or replacement.
 
+## Reviewed distribution
+
+Share only [the reference author document](../examples/review.manifest.json)
+or the output of `exportManifest` in [manifests.ts](manifests.ts). A
+`weave.application.v1` document suggests instructions, model, tool definitions,
+actions, delegation and limits. It requests resource **kinds**. A developer
+cannot choose a local file, run a setup script or include a credential field.
+Review instructions and descriptions as untrusted text and never put secrets
+in them. Only distribute a document from a source you trust. A release
+number and digest identify content, they do not authenticate its author.
+
+The pilot exposes owner operations inside the private service directory on
+a mode 0600 Unix socket. They are unavailable to paired devices, Application
+bearers and pilot commands. Run the following as the service owner from the
+installed root with `state` set to the private pilot directory and `tree`
+set to the chosen non-sensitive sample tree ID. Keep the proposal and the
+review private. These two commands create a proposal and review it.
+
+```sh
+umask 077
+jq --arg t "$tree" '{kind:"review",manifest:.,choices:{bindings:[
+  {name:"review",tree:$t,environment:null,compute:null,template:{kind:"accept"}}
+]}}' durable/examples/review.manifest.json > proposal.json
+node durable/platform/application.ts "$state" preview proposal.json
+```
+
+Review every effective field, including the full prompt, the model, cumulative
+and per-turn limits, the selected tree, every Client tool's scope, shared
+results and approval behavior. Optional `choices.budget` and per-Binding
+`actions`, `children` and `clients` replace the suggested values. To customize
+a Template supply `{"kind":"customize","definition":…}` with the complete
+suggested shape. To use an existing one supply `{"kind":"replace","id":"my-review@2"}`.
+Every Binding needs explicit resource IDs or null. Rejected proposals make
+no changes. A version or usage change during review requires a new preview.
+
+Only when satisfied, copy the approval digest from that specific preview
+into `approval`. Choose a **new** file in a private directory for the backend.
+
+```sh
+node durable/platform/application.ts "$state" install proposal.json "$approval" "$backend_key_file"
+node durable/platform/application.ts "$state" inspect reviewer
+```
+
+Installation atomically stores immutable Templates, configuration and the
+credential digest. Only the new file receives the bearer. If a response is
+lost or the file write fails, inspect the installed version. Disable it if
+in doubt. Review again to rotate, using a fresh file. Never automate
+acceptance of a downloaded manifest.
+
+An upgrade requires a higher release for changed author content. The same
+release may be customized again. The preview shows the effective changes by
+Binding and the current usage. For rollback use the same preview and install
+commands with a private proposal such as
+`{"kind":"rollback","id":"reviewer","version":1}`. The service rechecks
+Grants, installs a new version and preserves usage, pinned Threads and history.
+Neither reinstall nor rollback revives a prior credential. To withdraw
+access, pass the current **installation** number (not the author release).
+
+```sh
+node durable/platform/application.ts "$state" disable reviewer "$version"
+node durable/platform/application.ts "$state" uninstall reviewer "$version" retainHistory
+```
+
+Uninstall records removal and revokes access. The only supported retention
+choice preserves the owner's conversations, immutable settings and receipts.
+It never deletes files or shared resources. No manifest operation can remove
+history or grant its contents to a replacement installation.
+
 ## Application client
 
 Use the [SDK](../ag-ui/README.md) with an Application bearer. The owner

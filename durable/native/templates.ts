@@ -13,21 +13,22 @@ export const commandKey = z
   .regex(/^[^\x00-\x1F]+$/)
   .refine((s) => !!s.trim());
 export const reference = z.string().regex(/^[a-z][a-z0-9_-]{0,47}@[1-9][0-9]{0,8}$/);
-export const definitionSchema = z
-  .strictObject({
-    instructions: z.string().max(4096),
-    provider: resource,
-    modelId: resource,
-    tools: z
-      .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/))
-      .max(64)
-      .refine((tools) => new Set(tools).size === tools.length),
-    environment: resource.nullable(),
-    compute: resource.nullable(),
-    requests: z.int().positive().max(10000),
-    tokens: z.int().positive().max(100000000),
-  })
-  .refine((d) => d.tokens >= d.requests * 16);
+const fields = z.strictObject({
+  instructions: z.string().max(4096),
+  provider: resource,
+  modelId: resource,
+  tools: z
+    .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/))
+    .max(64)
+    .refine((tools) => new Set(tools).size === tools.length),
+  environment: resource.nullable(),
+  compute: resource.nullable(),
+  requests: z.int().positive().max(10000),
+  tokens: z.int().positive().max(100000000),
+});
+const withinLimits = (d: { tokens: number; requests: number }) => d.tokens >= d.requests * 16;
+export const definitionSchema = fields.refine(withinLimits);
+export const suggestionSchema = fields.omit({ environment: true, compute: true }).refine(withinLimits);
 const publish = z.strictObject({
   kind: z.literal("publishTemplate"),
   key: commandKey,

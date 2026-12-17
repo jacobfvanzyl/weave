@@ -1,0 +1,95 @@
+{
+  "format": "weave.application.v1",
+  "id": "reviewer",
+  "release": 1,
+  "budget": {
+    "threads": 8,
+    "requests": 60,
+    "tokens": 245760
+  },
+  "bindings": [
+    {
+      "name": "review",
+      "requires": {
+        "tree": true,
+        "environment": false,
+        "compute": false
+      },
+      "template": {
+        "instructions": "Review the selected source file. Explain one concrete issue, then offer to navigate to its line in the editor.",
+        "provider": "openai-codex",
+        "modelId": "gpt-6.3-astra",
+        "requests": 6,
+        "tokens": 24576,
+        "tools": ["weave_read", "client_context", "client_navigate"]
+      },
+      "actions": ["create", "read", "submit", "cancel", "client"],
+      "children": false,
+      "clients": [
+        {
+          "name": "client_context",
+          "description": "Return the path selected in the review editor.",
+          "scope": "The selected Working Tree path only",
+          "inputSchema": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": false
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 256
+              }
+            },
+            "required": ["path"],
+            "additionalProperties": false
+          },
+          "approval": "installation",
+          "shared": false
+        },
+        {
+          "name": "client_navigate",
+          "description": "Navigate the selected editor to the source of a review finding.",
+          "scope": "Reveal one line in the selected file and share the cursor with review viewers",
+          "inputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              }
+            },
+            "required": ["path", "line"],
+            "additionalProperties": false
+          },
+          "outputSchema": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "line": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100000
+              }
+            },
+            "required": ["path", "line"],
+            "additionalProperties": false
+          },
+          "approval": "owner",
+          "shared": true
+        }
+      ]
+    }
+  ]
+}

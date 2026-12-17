@@ -76,6 +76,9 @@ export function applications(store: Store, resources: Resources) {
     thread_id TEXT PRIMARY KEY REFERENCES threads(id), app TEXT NOT NULL, version INTEGER NOT NULL,
     binding TEXT NOT NULL, creator TEXT NOT NULL, request TEXT NOT NULL,
     FOREIGN KEY(app,version) REFERENCES application_versions(app,version), UNIQUE(app,creator,request))`);
+  sql(`CREATE TABLE IF NOT EXISTS application_uninstalls (
+    app TEXT NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(app, version),
+    FOREIGN KEY(app,version) REFERENCES application_versions(app,version))`);
   const signals = new Map<string, AbortController>();
   function lifetime(app: string, version: number) {
     const key = app + "/" + version;
@@ -100,14 +103,19 @@ export function applications(store: Store, resources: Resources) {
     return {
       ...config(id, Number(row.version)),
       enabled: !!row.enabled,
+      uninstalled: !!sql(
+        "SELECT 1 FROM application_uninstalls WHERE app=? AND version=?",
+        id,
+        Number(row.version),
+      )[0],
       used: { threads: Number(row.threads), requests: Number(row.requests), tokens: Number(row.tokens) },
     };
   }
-  function validate(input: unknown): Install {
+  function validate(input: unknown, resolve = directory.resolve): Install {
     const value = installSchema.parse(input);
     for (const b of value.bindings) {
       const clients = (b.clients ?? []).map((d) => d.name);
-      const v = directory.resolve(b.template, clients);
+      const v = resolve(b.template, clients);
       if (
         new Set(clients).size !== clients.length ||
         clients.length !== b.tools.filter((t) => t.startsWith("client_")).length ||
@@ -129,24 +137,33 @@ export function applications(store: Store, resources: Resources) {
     return value;
   }
   function install(input: Install, expected = 0) {
-    const value = validate(input);
+    return commit(() => ({ input, expected }));
+  }
+  // The owner can stage Templates and a version receipt in this same
+  // transaction. Invalidate live views only after the commit succeeds.
+  function commit(prepare: () => { input: Install; expected: number }) {
     const token = randomBytes(32).toString("base64url");
-    const { id } = value;
-    const version = expected + 1;
-    atomic(() => {
+    const { id, version, expected } = atomic(() => {
+      const { input, expected } = prepare();
+      const value = validate(input);
+      const { id } = value;
+      const version = expected + 1;
       const current = inspect(id);
       if ((current?.version ?? 0) !== expected) throw Error("Application changed");
       if (current) sql("UPDATE applications SET secret=?,version=? WHERE id=?", digest(token), version, id);
       else sql("INSERT INTO applications(id,secret,version) VALUES(?,?,?)", id, digest(token), version);
       sql("INSERT INTO application_versions VALUES(?,?,?)", id, version, canonical(value));
+      return { id, version, expected };
     });
     if (expected) lifetime(id, expected).abort();
     return { id, version, token };
   }
-  function disable(id: string, expected: number) {
+  function disable(id: string, expected: number, uninstall?: "retainHistory") {
+    if (uninstall !== undefined && uninstall !== "retainHistory") throw Error("Choose retention explicitly");
     atomic(() => {
       if (inspect(id)?.version !== expected) throw Error("Application changed");
       sql("UPDATE applications SET secret=NULL WHERE id=?", id);
+      if (uninstall) sql("INSERT OR IGNORE INTO application_uninstalls VALUES(?,?)", id, expected);
     });
     lifetime(id, expected).abort();
   }
@@ -294,6 +311,19 @@ export function applications(store: Store, resources: Resources) {
       revoked: lifetime(p.id, p.version).signal,
     };
   };
-  return { install, disable, inspect, validate, config, origin, scope, authorize, create, child, principal };
+  return {
+    install,
+    commit,
+    disable,
+    inspect,
+    validate,
+    config,
+    origin,
+    scope,
+    authorize,
+    create,
+    child,
+    principal,
+  };
 }
 export type Applications = ReturnType<typeof applications>;
