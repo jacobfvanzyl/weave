@@ -67,7 +67,12 @@ export type WorkLogRow = {
 };
 
 /** Only the projection can tell whether the next visible reply already says this. */
-export type TimelineVisual = TranscriptVisual & { repeatedByReply?: boolean };
+export type TimelineVisual = TranscriptVisual & { adjacentReply?: string };
+
+/** The selected revision may differ from the one published beside the reply. */
+export function visualCaption(entry: TimelineVisual, visual = entry.revisions.at(-1)!) {
+  return visual.text.trim() === entry.adjacentReply ? undefined : visual.text;
+}
 
 /** One top-level row rendered directly in the thread's scroller. */
 export type TimelineRow =
@@ -509,9 +514,8 @@ export function deriveTimelineRows(
   rows.forEach((row, index) => {
     if (row.kind !== 'visual') return;
     const next = rows[index + 1];
-    if (next?.kind === 'message' && next.entry.role === 'assistant'
-        && messageText(next.entry).trim() === row.entry.revisions.at(-1)!.text.trim()) {
-      row.entry = { ...row.entry, repeatedByReply: true };
+    if (next?.kind === 'message' && next.entry.role === 'assistant') {
+      row.entry = { ...row.entry, adjacentReply: messageText(next.entry).trim() };
     }
   });
   return rows;

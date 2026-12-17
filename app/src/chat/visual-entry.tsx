@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ThreadActions } from '@/app/app-controller';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import type { TimelineVisual } from './timeline';
+import { visualCaption, type TimelineVisual } from './timeline';
 import { VisualFrame } from './visual-frame';
 import { VisualDialog } from './visual-dialog';
 
@@ -18,6 +18,7 @@ export function VisualEntry({ entry, read, attached, finding }: {
   const [selected, select] = useState<number>();
   const latest = entry.revisions.at(-1)!;
   const visual = finding ? latest : entry.revisions.find(page => page.revision === selected) ?? latest;
+  const caption = visualCaption(entry, visual);
   const key = JSON.stringify([visual.handle, visual.revision, visual.sha256]);
   const [loaded, setLoaded] = useState<Page>();
   const [warning, setWarning] = useState<string>();
@@ -57,8 +58,8 @@ export function VisualEntry({ entry, read, attached, finding }: {
         <VisualFrame key={key} visual={visual} html={page.html} onWarning={() => setWarning(key)}
           onError={() => setLoaded({ key, failed: true })} />
       </div>}
-      {(!entry.repeatedByReply || visual !== latest) && <p data-visual-text className="px-3 pb-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
-        {visual.text}
+      {caption && <p data-visual-text className="px-3 pb-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
+        {caption}
       </p>}
       {read && (!page || page.failed || page.offline || warning === key) && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs text-muted-foreground" role="status">

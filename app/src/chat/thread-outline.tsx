@@ -10,7 +10,7 @@ import { useMessageScrollerVisibility } from '@/components/ui/message-scroller';
 import { useResultCursor } from '@/components/use-result-cursor';
 import type { EntryTimes, TranscriptMessage } from './acp-transcript';
 import { messageText } from './message-text';
-import type { TimelineRow } from './timeline';
+import { visualCaption, type TimelineRow } from './timeline';
 import { useMessageJump } from './use-message-jump';
 
 const time = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -20,8 +20,9 @@ const time = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric'
 export function conversationMarkdown(rows: readonly TimelineRow[]) {
   return rows.flatMap((row) => {
     if (row.kind === 'visual') {
-      const { title, text } = row.entry.revisions.at(-1)!;
-      return [row.entry.repeatedByReply ? `## ${title}` : `## ${title}\n\n${text}`];
+      const { title } = row.entry.revisions.at(-1)!;
+      const text = visualCaption(row.entry);
+      return [text ? `## ${title}\n\n${text}` : `## ${title}`];
     }
     if (row.kind !== 'message') return [];
     const text = messageText(row.entry);

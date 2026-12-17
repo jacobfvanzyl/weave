@@ -7,7 +7,7 @@ import type { TranscriptMessage } from './acp-transcript';
 import { paint, rangeAt, renderedText, responseParts, revealRange } from './message-range';
 import { phrasePattern, sourceMatches } from './find-source';
 import { messageText } from './message-text';
-import type { TimelineRow, TimelineVisual } from './timeline';
+import { visualCaption, type TimelineRow, type TimelineVisual } from './timeline';
 import './thread-find.css';
 
 type Hit = {
@@ -35,7 +35,7 @@ export function findMessages(rows: readonly TimelineRow[], query: string, index:
   const pattern = phrasePattern(query);
   const search = (rowId: string, message: TranscriptMessage | TimelineVisual) => {
     const text = message.kind === 'visual'
-      ? message.revisions.at(-1)!.title + (message.repeatedByReply ? '' : '\n' + message.revisions.at(-1)!.text)
+      ? [message.revisions.at(-1)!.title, visualCaption(message)].filter(Boolean).join('\n')
       : messageText(message);
     const first = count;
     let selected: { from: number; to: number } | undefined;

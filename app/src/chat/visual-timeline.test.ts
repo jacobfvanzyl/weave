@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ThreadEventNotification, Visual } from '@/chat/transcript-types';
 import { follow, recordings } from './fixtures/recordings';
-import { deriveTimelineRows } from './timeline';
+import { deriveTimelineRows, visualCaption } from './timeline';
 import { findMessages } from './thread-find';
 import { conversationMarkdown } from './thread-outline';
 
@@ -30,10 +30,22 @@ describe('a published Visual', () => {
     expect(findMessages(rows, text).count).toBe(1);
     expect(findMessages(rows, chart.title).count).toBe(1);
     expect(conversationMarkdown(rows).split(text)).toHaveLength(2);
-    expect(model.entries.find(row => row.kind === 'visual')).not.toHaveProperty('repeatedByReply');
+    expect(model.entries.find(row => row.kind === 'visual')).not.toHaveProperty('adjacentReply');
     const solo = deriveTimelineRows(model.entries.filter(row => row.kind === 'visual'), false);
     expect(findMessages(solo, text).count).toBe(1);
     expect(conversationMarkdown(solo)).toBe('## ' + chart.title + '\n\n' + text);
+  });
+
+  it('hides only the selected caption that matches the reply beside the chart', () => {
+    const text = 'Done: the parser reads its fixtures from tests/fixtures, and the tests pass.';
+    const model = follow(published([21, { ...chart, text }], [21, revision]), 'replayed');
+    const rows = deriveTimelineRows(model.entries, false, model);
+    const visual = rows.find(row => row.kind === 'visual')!.entry;
+    expect(visualCaption(visual, visual.revisions[0])).toBeUndefined();
+    expect(visualCaption(visual)).toBe(revision.text);
+    expect(conversationMarkdown(rows)).toContain(revision.text);
+    expect(findMessages(rows, revision.text).count).toBe(1);
+    expect(findMessages(rows, text).count).toBe(1);
   });
 
   it('finds and copies the latest public conclusion, without the history or storage details', () => {
