@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import { EnvironmentUnavailable, SpawnRefused } from "../../protocol/compute/index.ts";
@@ -52,6 +53,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected closed = false;
   protected readonly replica: Replica;
   readonly #definition: Definition;
+  readonly #exclusive: string[];
   #tail = Promise.resolve();
 
   constructor(options: ComputerOptions, binding: string, permission?: Permission) {
@@ -69,6 +71,14 @@ export abstract class LeasedProvider implements ComputeProvider {
     this.#definition = bindEnvironment(this.placement, options.plan);
     this.replica = options.replica;
     const key = "binding" in this.replica ? JSON.stringify([binding, this.replica.binding]) : binding;
+    // A shared managed backend may allocate many isolated machines. A
+    // permanent connector and a writable native attachment each have one owner.
+    const resources = [];
+    if (this.placement.computer.lifetime === "permanent") resources.push(["connector", binding]);
+    if ("binding" in this.replica) resources.push(["replica", this.replica.binding]);
+    this.#exclusive = resources.map((resource) =>
+      createHash("sha256").update(JSON.stringify(resource)).digest("hex"),
+    );
     this.store = new Receipts(options.db, this.placement, key);
   }
 
@@ -79,7 +89,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   protected abstract provision(): Promise<void>;
   protected abstract prepareEnvironment(step: Bootstrap): Promise<void>;
   protected abstract ready(): Promise<void>;
-  protected abstract dispatch(entry: Reservation): Promise<void>;
+  protected abstract dispatch(entry: Reservation, current?: () => boolean): Promise<void>;
   protected abstract cleanup(): Promise<void>;
   protected async refresh(_entry: Reservation) {}
   protected async published(_entry: Reservation) {}
@@ -96,10 +106,35 @@ export abstract class LeasedProvider implements ComputeProvider {
     });
   }
 
+  // Only local evidence. Selecting a Computer must never connect to one.
+  inventory() {
+    const permanent = this.placement.computer.lifetime === "permanent";
+    const host = permanent ? this.store.host() : undefined;
+    return {
+      placement: structuredClone(this.placement),
+      source: this.store.source,
+      exclusive: [...this.#exclusive],
+      host: typeof host === "string" ? createHash("sha256").update(host).digest("hex") : undefined,
+      resident: permanent || !!this.store.machine?.id,
+      unavailable: this.closed || !!this.store.machine?.deleting,
+      busy: [...this.store.active.values()].some((r) => r.state !== "detached"),
+    };
+  }
+
+  reservation(key: string) {
+    const entry = this.store.find("request_key", key);
+    if (entry) return { lease: { ...entry.lease }, state: entry.state, started: !!entry.run };
+  }
+
+  async revision() {
+    return this.replica.revision(this.placement.tree);
+  }
+
   // Loss of access stops new work. It cannot prevent observing a launch
   // receipt, publishing local edits or cleaning up after an existing run.
-  protected authorize() {
-    if (this.permission && !this.permission.active()) throw new SpawnRefused("Original grant unavailable");
+  protected authorize(current?: () => boolean) {
+    if ((current && !current()) || (this.permission && !this.permission.active()))
+      throw new SpawnRefused("Original grant unavailable");
   }
 
   protected get environmentDirectory() {
@@ -159,14 +194,14 @@ export abstract class LeasedProvider implements ComputeProvider {
     return r;
   }
 
-  prepare(lease: Lease) {
+  prepare(lease: Lease, current?: () => boolean) {
     return this.serial(async () => {
       const r = this.#lease(lease);
       if (r.state === "attached") return;
       if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
-      this.authorize();
+      this.authorize(current);
       await this.provision();
-      this.authorize();
+      this.authorize(current);
       await this.#prepareEnvironment(r.state === "acquired");
       r.state = "prepared";
       this.store.save(r);
@@ -195,7 +230,7 @@ export abstract class LeasedProvider implements ComputeProvider {
     });
   }
 
-  spawn(lease: Lease) {
+  spawn(lease: Lease, current?: () => boolean) {
     return this.serial(async () => {
       const r = this.#lease(lease);
       if (r.state !== "attached") throw Error("No attachment");
@@ -205,7 +240,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       }
       if ([...this.store.active.values()].some((other) => other.run?.published === null))
         throw new SpawnRefused("Replica busy");
-      this.authorize();
+      this.authorize(current);
       try {
         await this.ready();
         // A restart or disk change can occur even after a lease attached.
@@ -216,7 +251,7 @@ export abstract class LeasedProvider implements ComputeProvider {
         throw new SpawnRefused("Computer or revision unavailable");
       }
       if (this.closed) throw new SpawnRefused("Provider closed");
-      this.authorize();
+      this.authorize(current);
       const handle = { id: crypto.randomUUID(), lease: r.lease };
       r.run = {
         handle,
@@ -228,7 +263,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       // Write intent before sending argv. With no session ID after a crash,
       // there is no safe recovery path that involves sending argv again.
       this.store.save(r);
-      await this.dispatch(r);
+      await this.dispatch(r, current);
       return structuredClone(handle);
     });
   }

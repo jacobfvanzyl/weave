@@ -41,6 +41,7 @@ const limit = 64 * 1024;
 
 export class Receipts {
   #db: DatabaseSync;
+  readonly source: string;
   active = new Map<string, Reservation>();
   machine: Identity | null = null;
 
@@ -50,6 +51,7 @@ export class Receipts {
       CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT);
       CREATE TABLE IF NOT EXISTS preparation (id INTEGER PRIMARY KEY CHECK(id=1), directory TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS computer (id INTEGER PRIMARY KEY CHECK(id=1),binding TEXT, machine TEXT);
+      CREATE TABLE IF NOT EXISTS computer_source (id INTEGER PRIMARY KEY CHECK(id=1), nonce TEXT NOT NULL);
       -- Forget all evidence for a disposed machine in the same atomic write.
       CREATE TRIGGER IF NOT EXISTS forget_installation AFTER UPDATE OF machine ON computer
         WHEN NEW.machine IS NULL BEGIN
@@ -64,6 +66,9 @@ export class Receipts {
     const row = db.prepare("SELECT binding,machine FROM computer").get()!;
     if (!isDeepStrictEqual(binding, JSON.parse(String(row.binding))))
       throw Error("Incompatible Computer store");
+    // A new database behind the same logical name is a different target.
+    db.prepare("INSERT OR IGNORE INTO computer_source VALUES(1,?)").run(crypto.randomUUID());
+    this.source = String(db.prepare("SELECT nonce FROM computer_source WHERE id=1").get()!.nonce);
     this.machine = JSON.parse(String(row.machine));
     for (const row of db.prepare("SELECT receipt FROM leases WHERE active=1").iterate()) {
       const entry: Reservation = JSON.parse(String(row.receipt));

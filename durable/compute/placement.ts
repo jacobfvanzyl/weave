@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { Computer, Execution, Size } from "../../protocol/compute/index.ts";
+import type { Capabilities, Computer, Execution, Size } from "../../protocol/compute/index.ts";
 
 export type Placement = Pick<Execution, "tree" | "profile" | "environment" | "access"> & {
   computer: Computer;
@@ -8,6 +8,15 @@ export type Placement = Pick<Execution, "tree" | "profile" | "environment" | "ac
 export function checkSize(size: Size) {
   if (![size.rows, size.columns].every((n) => Number.isSafeInteger(n) && n > 0))
     throw Error("Invalid terminal size");
+}
+
+export function supports(have: Capabilities, need: Partial<Capabilities>) {
+  return (
+    (!need.os || need.os === have.os) &&
+    (!need.arch || need.arch === have.arch) &&
+    (!need.tools || need.tools.every((tool) => have.tools.includes(tool))) &&
+    (!need.hardware || need.hardware.every((device) => have.hardware?.includes(device)))
+  );
 }
 
 export function validate(request: Execution, m: Placement) {
@@ -34,12 +43,5 @@ export function validate(request: Execution, m: Placement) {
     !isDeepStrictEqual(m.profile, profile)
   )
     throw Error("Incompatible placement");
-  const { os, arch, tools } = m.computer.capabilities;
-  const need = profile.requires;
-  if (
-    (need.os && os !== need.os) ||
-    (need.arch && arch !== need.arch) ||
-    need.tools?.some((tool) => !tools.includes(tool))
-  )
-    throw Error("Missing capability");
+  if (!supports(m.computer.capabilities, profile.requires)) throw Error("Missing capability");
 }

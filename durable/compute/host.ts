@@ -196,7 +196,7 @@ export class HostProvider extends LeasedProvider {
   protected async cleanup() {
     await this.disconnect();
   }
-  protected async dispatch(entry: Reservation) {
+  protected async dispatch(entry: Reservation, current?: () => boolean) {
     const { directory, program } = entry.request;
     const run = entry.run!;
     const link = await this.connect();
@@ -218,7 +218,7 @@ export class HostProvider extends LeasedProvider {
     const access = this.#git;
     const git = access && { reference: access.reference, repository: access.repository };
     const result =
-      access && !access.active()
+      (access && !access.active()) || (current && !current())
         ? { refused: true }
         : await link.call<{ refused: true } | null>("spawn", run.handle.id, {
             start: {

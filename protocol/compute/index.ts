@@ -5,6 +5,7 @@ export type Capabilities = Readonly<{
   os: string;
   arch: string;
   tools: string[];
+  hardware?: string[];
 }>;
 export type ComputeProfile = Readonly<{
   id: string;
@@ -63,9 +64,11 @@ export type Observation = Readonly<{
 export interface ComputeProvider {
   inspect(computer: string): Promise<Computer | null>;
   acquire(execution: Execution): Promise<Lease>;
-  prepare(lease: Lease): Promise<void>;
+  // A provider can recheck a local, revocable permission around asynchronous
+  // setup and immediately before launching. Never serialize this callback.
+  prepare(lease: Lease, current?: () => boolean): Promise<void>;
   attach(lease: Lease): Promise<void>;
-  spawn(lease: Lease): Promise<ProcessHandle>;
+  spawn(lease: Lease, current?: () => boolean): Promise<ProcessHandle>;
   // After a lost reply, only reconcile. Missing proof means unknown.
   reconcile(key: string): Promise<ProcessStatus | null>;
   // Read from a provider cursor. Dropping a reader has no process side effects.

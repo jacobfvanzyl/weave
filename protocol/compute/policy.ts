@@ -1,0 +1,35 @@
+import type { Capabilities, ComputeProfile, Environment } from "./index.ts";
+
+// Trusted inputs to selection. The model supplies only the command. Additional
+// requirements can narrow a Profile without changing an installation.
+export type Requirements = Readonly<{
+  tree: string;
+  environment: Environment;
+  profile: ComputeProfile;
+  requires?: Partial<Capabilities>;
+  access?: string;
+  computers?: readonly string[];
+  override?: string;
+  warmMs?: number;
+  maxCostMicros?: number;
+}>;
+
+// A guaranteed ceiling in millionths of the owner's currency, including
+// setup, runtime, publication and cleanup. Quotes are never estimates.
+export type Price = Readonly<{
+  runMicros: number;
+  warmMinuteMicros: number;
+}>;
+
+export type Availability = "ready" | "busy" | "cold" | "offline";
+
+// Recorded alongside the exact placement and revision in Pi's private
+// approval. The provider store and caller are bound by an opaque reference.
+export type Decision = Readonly<{
+  reference: string;
+  availability: Availability;
+  override: boolean;
+  warmMs: number;
+  costMicros: number;
+  queueMs: number;
+}>;

@@ -62,9 +62,16 @@ function preview(output: readonly Output[]) {
   return remaining < 0 ? text + "\n[output truncated]" : text;
 }
 
-export function commands(provider: ComputeProvider) {
-  async function release(lease: Lease) {
+type Controls = {
+  current?: () => boolean;
+  // A controller may retain a detached lease after verified publication.
+  retain?: (lease: Lease) => boolean;
+};
+
+export function commands(provider: ComputeProvider, controls: Controls = {}) {
+  async function release(lease: Lease, published = false) {
     await provider.detach(lease);
+    if (published && controls.retain?.(lease)) return;
     await provider.release(lease);
   }
 
@@ -97,7 +104,8 @@ export function commands(provider: ComputeProvider) {
         throw error;
       }
       try {
-        await provider.prepare(lease);
+        await provider.prepare(lease, controls.current);
+        if (controls.current && !controls.current()) throw new SpawnRefused("Original grant unavailable");
         await provider.attach(lease);
       } catch (error) {
         await release(lease);
@@ -107,7 +115,7 @@ export function commands(provider: ComputeProvider) {
         };
       }
       try {
-        await provider.spawn(lease);
+        await provider.spawn(lease, controls.current);
       } catch (error) {
         if (error instanceof SpawnRefused) {
           await release(lease);
@@ -136,7 +144,7 @@ export function commands(provider: ComputeProvider) {
         throw error;
       }
       const text = preview((await provider.observe(handle, 0)).output);
-      await release(handle.lease);
+      await release(handle.lease, true);
       if (run.unconfirmed) return { state: "unknown", revision };
       if (exit.kind === "cancelled") return { state: "cancelled", revision, text };
       if (exit.code !== 0)

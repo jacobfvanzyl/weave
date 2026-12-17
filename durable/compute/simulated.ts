@@ -105,7 +105,8 @@ export class SimulatedProvider implements ComputeProvider {
     return r;
   }
 
-  async prepare(lease: Lease) {
+  async prepare(lease: Lease, current?: () => boolean) {
+    if (current && !current()) throw new SpawnRefused("Original grant unavailable");
     const r = this.#reservation(lease);
     if (r.state === "prepared") return;
     if (r.state !== "acquired") throw Error("Cannot prepare lease");
@@ -126,10 +127,11 @@ export class SimulatedProvider implements ComputeProvider {
     r.state = "attached";
   }
 
-  async spawn(lease: Lease) {
+  async spawn(lease: Lease, current?: () => boolean) {
     const r = this.#reservation(lease);
     if (r.state !== "attached") throw Error("No attachment");
     if (r.run) return structuredClone(r.run.handle);
+    if (current && !current()) throw new SpawnRefused("Original grant unavailable");
     // Serialize writers on this replica. Check the approved revision again in
     // the same synchronous step that reserves the writer and records its handle.
     if (r.machine.writer) throw new SpawnRefused("Replica busy");
