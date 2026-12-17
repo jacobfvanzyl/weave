@@ -31,6 +31,8 @@ export function commandFor(view: Transcript, input: RunAgentInput, access: Acces
   const { threadId, runId, messages, resume } = input;
   if (threadId !== view.threadId) return invalid("Wrong Thread");
   const generation = view.state.head.generation;
+  const expected: unknown = input.state?.weave?.head?.generation;
+  if (expected !== undefined && generation !== expected) return invalid("Stale Thread generation");
   const command = (turnId: string, key: string, action: Action): Command => ({
     kind: "command",
     generation,

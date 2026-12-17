@@ -24,6 +24,10 @@ import { until } from "../test/machine.ts";
 import { Transcript } from "../ag-ui/transcript.ts";
 import { commandFor, parseInput } from "../ag-ui/input.ts";
 import { history } from "../ag-ui/run.ts";
+import { HttpAgent } from "@ag-ui/client";
+import { dispatcher as throughDispatcher } from "../ag-ui/channel.ts";
+import { gateway, singleThread } from "../ag-ui/gateway.ts";
+import { weave } from "../ag-ui/sdk.ts";
 
 const random = () => randomBytes(32).toString("base64url");
 const binary = process.env.WEAVE_TEST_DISPATCHER;
@@ -491,6 +495,97 @@ async function managed(t: TestContext, processes?: ProcessPort) {
     },
   };
 }
+
+test(
+  "stock HttpAgent, SDK and CLI share approvals and receipts through the real Dispatcher",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { thread, dir, restart, restartDispatcher, wait, events } = await managed(t);
+    const id = (await thread("create", "--key", "gateway")).threadId;
+    await thread("set-home", id, "a");
+    const token = random();
+    const server = gateway(throughDispatcher(join(dir, "dispatcher.sock")), singleThread(id, token));
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    const origin = "http://127.0.0.1:" + addr.port;
+    const url = origin + "/v1/ag-ui";
+    const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+    const stock = new HttpAgent({ threadId: id, url, headers });
+    stock.addMessage({ id: "start", role: "user", content: "run build" });
+    await stock.runAgent({ runId: "first" });
+    const [pending] = stock.pendingInterrupts;
+    assert.equal(pending.reason, "tool_call");
+    await thread("set-home", id, "b");
+    await restart();
+    await restartDispatcher();
+    const sdk = weave({ origin, token });
+    const tablet = sdk.thread(id);
+    await tablet.connectAgent();
+    assert.deepEqual(tablet.pendingInterrupts, [pending]);
+    assert.equal(tablet.weave?.home, "b");
+    const queued = tablet.prepare({ kind: "queue", text: "read notes" }, "later", "q");
+    assert.deepEqual(await tablet.send(queued), { kind: "accepted", key: "q" });
+    assert.deepEqual(await tablet.send(queued), { kind: "accepted", key: "q" });
+    assert.deepEqual(await tablet.send({ ...queued, generation: "stale" }), {
+      kind: "rejected",
+      key: "q",
+      reason: "staleGeneration",
+    });
+    const resume = [{ interruptId: pending.id, status: "resolved" as const, payload: { approved: true } }];
+    const request = (body: unknown) => fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
+    // Lose the stream after admission. Retrying on another device must not
+    // dispatch the same operation twice or re-target it to home B.
+    const lost = await request({ threadId: id, runId: "lost", messages: [], resume });
+    assert.equal(lost.status, 200);
+    await lost.body?.cancel();
+    await tablet.runAgent({ runId: "again", resume });
+    await wait(id);
+    await tablet.follow("later");
+    assert.equal(tablet.pendingInterrupts.length, 0);
+    assert.deepEqual(
+      tablet.messages.filter((m) => m.role === "assistant" && m.content).map((m) => m.content),
+      ["Received a build", "Received b"],
+    );
+    const entries: Item[] = await events(id);
+    assert.equal(entries.filter((i) => i.kind === "input").length, 2);
+    assert.equal(entries.filter((i) => i.kind === "toolStarted").length, 2);
+    assert.equal(entries.filter((i) => i.kind === "answer").length, 1);
+    assert.equal((await request({ threadId: "elsewhere", messages: [], runId: "wrong" })).status, 403);
+    assert.equal((await request({ threadId: id, messages: 42 })).status, 400);
+    assert.equal((await fetch(url, { method: "POST" })).status, 401);
+    const bad = await request({
+      threadId: id,
+      messages: [],
+      runId: "old",
+      resume: [
+        {
+          interruptId: "other",
+          status: "resolved",
+          payload: { approved: true },
+        },
+      ],
+    });
+    assert.match(await bad.text(), /RUN_ERROR/);
+    const mac = sdk.thread(id);
+    mac.addMessage({ id: "question", role: "user", content: "ask wait?" });
+    await mac.runAgent({ runId: "ask" });
+    const active = mac.weave!.active!;
+    const steer = mac.prepare({ kind: "steer", text: "hold" }, active);
+    assert.equal((await mac.send(steer)).kind, "accepted");
+    assert.equal((await mac.send(mac.prepare({ kind: "cancel" }, active))).kind, "accepted");
+    await wait(id);
+    await tablet.connectAgent();
+    assert.equal(tablet.weave?.active, null);
+    assert.equal(tablet.weave?.queued.length, 0);
+    assert.equal(tablet.pendingInterrupts.length, 0);
+  },
+);
 
 test(
   "two CLI clients use the Dispatcher, workerd Pi and a shared Host after closing the originating Thread",
