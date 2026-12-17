@@ -52,11 +52,16 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
       : sql("SELECT id FROM threads ORDER BY rowid");
     return rows.map((row) => String(row.id));
   }
-  function resolve(id: string) {
+  function resolve(id: string, clientTools: string[] = []) {
     const version = versions.get(id);
-    return version && allow(version.definition) ? version : undefined;
+    if (!version) return;
+    const { definition } = version;
+    // Only the Application installer can supply Client capabilities. A
+    // regular personal Thread cannot resolve a Template that requires them.
+    const tools = definition.tools.filter((t) => !clientTools.includes(t));
+    return allow({ ...definition, tools }) ? version : undefined;
   }
-  function reserve(key: string, parent: string, scope: string, template?: string | null) {
+  function reserve(key: string, parent: string, scope: string, template?: string | null, clients?: string[]) {
     if (!commandKey.safeParse(key).success) throw new DirectoryError("Invalid creation key");
     const args = [parent, scope, key];
     const [prior] = sql(
@@ -68,7 +73,8 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
       if (prior.template !== (template ?? null)) throw new DirectoryError("Creation key conflict");
       return String(prior.id);
     }
-    if (template != null && !resolve(template)) throw new DirectoryError("Template requirements unavailable");
+    if (template != null && !resolve(template, clients))
+      throw new DirectoryError("Template requirements unavailable");
     if (Number(sql("SELECT COUNT(*) AS n FROM threads")[0].n) >= 4096)
       throw new DirectoryError("Directory full");
     const suffix = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15))))
@@ -175,8 +181,8 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
   return {
     // Called inside the transaction recording a dedicated Application Thread.
     // Never separate the reservation from its original owner and grant.
-    reserveApplication(key: string, scope: string, template: string, parent?: Parent) {
-      return reserve(key, parent?.threadId ?? "", parent?.generation ?? "app/" + scope, template);
+    reserveApplication(key: string, scope: string, template: string, parent?: Parent, clients?: string[]) {
+      return reserve(key, parent?.threadId ?? "", parent?.generation ?? "app/" + scope, template, clients);
     },
     lookup,
     list,

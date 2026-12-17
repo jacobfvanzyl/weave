@@ -63,6 +63,7 @@ export async function platform(
     services?: RuntimeConfig["services"];
     model?: RuntimeConfig["grant"];
     resources?: Resources;
+    definition?: typeof review;
   } = {},
 ) {
   const home = await mkdtemp(join(tmpdir(), "wvp-"));
@@ -92,7 +93,7 @@ export async function platform(
     });
     await pi.recover();
     const native = await serveNative(pi, link);
-    const http = gateway(dispatcher(socket), apps.authorize, apps.create);
+    const http = gateway(dispatcher(socket), apps.authorize, apps.create, pi.client);
     http.listen(0, "127.0.0.1");
     await once(http, "listening");
     const address = http.address();
@@ -144,7 +145,7 @@ export async function platform(
     "call",
     "template.create",
     "--args",
-    JSON.stringify({ name: "review", key: "v1", definition: review }),
+    JSON.stringify({ name: "review", key: "v1", definition: options.definition ?? review }),
   );
   return {
     get state() {

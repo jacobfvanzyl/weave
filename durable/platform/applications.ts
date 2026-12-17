@@ -6,6 +6,7 @@ import { commandKey, reference } from "../native/templates.ts";
 import type { Authorize } from "../ag-ui/gateway.ts";
 import type { Parent } from "../native/directory.ts";
 import type { Store } from "./store.ts";
+import { clientDefinition } from "./definitions.ts";
 import { canonical } from "../canonical.ts";
 
 export const name = z.string().regex(/^[a-z][a-z0-9_-]{0,47}$/);
@@ -13,7 +14,7 @@ const resource = z
   .string()
   .regex(/^[A-Za-z0-9._:/-]{1,128}$/)
   .nullable();
-const action = z.enum(["create", "read", "submit", "question", "steer", "cancel"]);
+const action = z.enum(["create", "read", "submit", "question", "steer", "cancel", "client"]);
 export const budgetSchema = z.strictObject({
   threads: z.int().positive().max(4096),
   requests: z.int().positive().max(1000000),
@@ -28,13 +29,14 @@ export const bindingSchema = z.strictObject({
   actions: z
     .array(action)
     .min(1)
-    .max(6)
+    .max(7)
     .refine((xs) => new Set(xs).size === xs.length && xs.includes("read")),
   tools: z
     .array(z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/))
     .max(64)
     .refine((xs) => new Set(xs).size === xs.length),
   children: z.boolean(),
+  clients: z.array(clientDefinition).max(16).optional(),
 });
 export const installSchema = z.strictObject({
   id: name,
@@ -104,7 +106,15 @@ export function applications(store: Store, resources: Resources) {
   function validate(input: unknown): Install {
     const value = installSchema.parse(input);
     for (const b of value.bindings) {
-      const v = directory.resolve(b.template);
+      const clients = (b.clients ?? []).map((d) => d.name);
+      const v = directory.resolve(b.template, clients);
+      if (
+        new Set(clients).size !== clients.length ||
+        clients.length !== b.tools.filter((t) => t.startsWith("client_")).length ||
+        clients.some((tool) => !b.tools.includes(tool)) ||
+        !!clients.length !== b.actions.includes("client")
+      )
+        throw Error("Client definitions must exactly match the approved Binding");
       if (
         !v ||
         !resources(b, v) ||
@@ -162,7 +172,10 @@ export function applications(store: Store, resources: Resources) {
       ref.version,
     );
     if (!row) return false;
-    const version = directory.resolve(binding.template);
+    const version = directory.resolve(
+      binding.template,
+      binding.clients?.map((c) => c.name),
+    );
     return !!version && resources(binding, version);
   }
   function reserve(ref: ApplicationRef, key: string, parent?: Parent) {
@@ -197,6 +210,7 @@ export function applications(store: Store, resources: Resources) {
       ref.application + "/" + ref.version,
       binding.template,
       parent,
+      binding.clients?.map((c) => c.name),
     );
     sql(
       "INSERT INTO application_threads VALUES(?,?,?,?,?,?)",

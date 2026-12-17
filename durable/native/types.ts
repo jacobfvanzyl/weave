@@ -40,6 +40,8 @@ export type Selection = {
 };
 export type Target = Selection & {
   template?: string;
+  instance?: string;
+  approval?: boolean;
   process?: Preview;
   home?: string | null;
   grant?: string;
@@ -68,7 +70,7 @@ export type Call = {
   name: string;
   args: JsonObject;
   callId: string;
-  service?: "files" | "compute" | "processes" | "mcp" | "children";
+  service?: "files" | "compute" | "processes" | "mcp" | "children" | "client";
   key?: string;
   target?: Target;
   requestId?: string;
@@ -103,6 +105,7 @@ export type Services = {
   compute?: Service;
   processes?: Service & { preview(op: Operation): Promise<Preview> };
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
+  client?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
   mcp?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
 };
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];

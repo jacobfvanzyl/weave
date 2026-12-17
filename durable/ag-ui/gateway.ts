@@ -84,6 +84,7 @@ function stream(res: ServerResponse, signal: AbortSignal) {
 
 const routes = new Set([
   "/v1/threads",
+  "/v1/clients",
   "/v1/ag-ui",
   "/v1/ag-ui/history",
   "/v1/ag-ui/follow",
@@ -92,7 +93,12 @@ const routes = new Set([
 
 export type Create = (bearer: string, binding: string, key: string) => { threadId: string; key: string };
 const creation = z.strictObject({ binding: z.string().max(48), key: z.string().min(1).max(256) });
-export function gateway(open: Open, authorize: Authorize, create?: Create) {
+export function gateway(
+  open: Open,
+  authorize: Authorize,
+  create?: Create,
+  client?: (token: string, raw: unknown) => object,
+) {
   return createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
     const lifetime = new AbortController();
     const stop = () => lifetime.abort();
@@ -109,6 +115,15 @@ export function gateway(open: Open, authorize: Authorize, create?: Create) {
       const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.authorization ?? "")?.[1];
       if (!token) throw new HttpError(401);
       const raw = await read(req);
+      if (req.url === "/v1/clients") {
+        if (!client) throw new HttpError(404);
+        lifetime.signal.throwIfAborted();
+        try {
+          return json(res, 200, client(token, raw));
+        } catch {
+          throw new HttpError(403);
+        }
+      }
       if (req.url === "/v1/threads") {
         if (!create) throw new HttpError(404);
         const parsed = creation.safeParse(raw);

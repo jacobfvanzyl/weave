@@ -168,6 +168,7 @@ export function catalog(services: Services) {
     ...(services.processes ? launchTools : services.compute ? [shell] : []),
     api,
     ...(services.mcp?.tools ?? []),
+    ...(services.client?.tools ?? []),
   ];
 }
 
@@ -216,6 +217,16 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
     append({ kind: "question", requestId: callId, question: args.question });
     return;
   }
+  if (name.startsWith("client_")) {
+    const service = services.client;
+    const target = service?.resolve({ name, args, home: null });
+    if (!service || !target) return refuse("Client tool unavailable");
+    c.service = "client";
+    c.key = s.generation + "/" + callId;
+    c.target = target;
+    present(c as Operation, service, append);
+    return;
+  }
   const file = fileTools(services).some((f) => f.name === name);
   c.service = file ? "files" : name === shell.name ? "compute" : "mcp";
   const service = services[c.service];
@@ -250,7 +261,13 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
 
 export function present(c: Operation, service: Service, append: Append) {
   const { name, callId } = c;
-  if (c.service === "processes" ? c.target.process?.confirm : c.service !== "files" || !fileRead(name))
+  if (
+    c.service === "client"
+      ? c.target.approval
+      : c.service === "processes"
+        ? c.target.process?.confirm
+        : c.service !== "files" || !fileRead(name)
+  )
     c.requestId = callId;
   append({
     kind: "toolProposed",

@@ -8,6 +8,7 @@ import type { Store } from "./store.ts";
 import { delegation } from "../native/delegation.ts";
 import { control, unavailable } from "../native/children.ts";
 import { processTools } from "../native/processes.ts";
+import { clients } from "./clients.ts";
 import { local } from "../native/local.ts";
 
 export type RuntimeConfig = {
@@ -25,6 +26,7 @@ type Viewer = View & { close(): void };
 // previously opened Pi store, including turns waiting on timers or effects.
 export function runtime({ store, apps, grant, services, resources, processes, failure }: RuntimeConfig) {
   const { directory } = store;
+  const instances = clients(store, apps);
   const running = new Map<string, ReturnType<typeof local>>();
   const observers = new Map<string, Set<Viewer>>();
   const path = (id: string) => join(store.path, "threads", id);
@@ -75,6 +77,7 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
         const allowed = !scope || !!scope.binding.compute;
         return {
           ...tools,
+          client: instances.service(id, scope),
           children,
           compute: allowed ? tools.compute : undefined,
           processes: allowed ? (processes ? processTools(processes, id) : tools.processes) : undefined,
@@ -131,6 +134,6 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
     for (const views of observers.values()) for (const view of views) view.close();
     await Promise.all([...running.values()].map(async (v) => (await v).dispose()));
   }
-  return { receive, subscribe, request, recover, close, owns: directory.owns };
+  return { receive, subscribe, request, recover, close, owns: directory.owns, client: instances.request };
 }
 export type Platform = ReturnType<typeof runtime>;

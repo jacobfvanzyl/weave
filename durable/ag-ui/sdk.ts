@@ -1,4 +1,13 @@
-import { HttpAgent, type HttpAgentConfig } from "@ag-ui/client";
+import { HttpAgent } from "@ag-ui/client";
+import { connection, type ClientState, type ClientCredentials, type Connection } from "./clients.ts";
+export {
+  clientInstance,
+  type ClientResult,
+  type ReceiptStore,
+  type Delivery,
+  type ClientState,
+  type ClientCredentials,
+} from "./clients.ts";
 import type { RunAgentInput } from "@ag-ui/core";
 import type { Control, Receipt } from "./control.ts";
 import type { Transcript } from "./transcript.ts";
@@ -62,23 +71,19 @@ export class WeaveAgent extends HttpAgent {
   }
 }
 
-export function weave(options: { origin: string; token: string; fetch?: HttpAgentConfig["fetch"] }) {
-  const { origin, token } = options;
-  const url = new URL(origin);
-  if (
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    url.pathname !== "/" ||
-    (url.protocol !== "https:" &&
-      !(url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname)))
-  )
-    throw Error("Use HTTPS or a loopback origin");
-  if (!token) throw Error("Missing Application token");
-  const request: NonNullable<HttpAgentConfig["fetch"]> = (target, init) =>
-    (options.fetch ?? fetch)(target, { ...init, redirect: "error" });
+export function weave(options: Connection) {
+  const { token } = options;
+  const { url, request, post } = connection(options);
   return {
+    registerClient(threadId: string, label: string, tools: string[]) {
+      return post<ClientCredentials>({ kind: "register", threadId, label, tools });
+    },
+    selectClient(threadId: string, instance: string) {
+      return post<{ selected: string }>({ kind: "select", threadId, instance });
+    },
+    clientState(threadId: string) {
+      return post<ClientState>({ kind: "state", threadId });
+    },
     async create(binding: string, key: string = crypto.randomUUID()) {
       const response = await request(url.origin + "/v1/threads", {
         method: "POST",

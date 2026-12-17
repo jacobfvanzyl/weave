@@ -51,11 +51,13 @@ export class Thread {
       tools.defaults = { ...scope.selection };
       tools.session = () => null;
     }
-    for (const service of [tools.mcp, tools.compute]) {
+    for (const service of [tools.mcp, tools.compute, tools.client]) {
       if (service?.caller !== undefined && service.caller !== threadId) throw Error("Wrong service caller");
     }
     Object.assign(thread, { threadId, services: tools, alarm, background, broadcast });
     const descriptions = catalog(tools);
+    if (new Set(descriptions.map((t) => t.name)).size !== descriptions.length)
+      throw Error("Tool name collision");
     const accepts = capabilities(
       grant.settings,
       ["weave_wait_until", "weave_ask", ...descriptions.map((t) => t.name)],
@@ -124,6 +126,7 @@ export class Thread {
             }),
           (name) =>
             (!scope || scope.allows(name)) &&
+            (!name.startsWith("client_") || tools.client?.available(name) === true) &&
             (!name.startsWith("mcp_") || tools.mcp?.available(name) === true),
           scope,
         ),
@@ -408,7 +411,7 @@ export class Thread {
   // eviction only reconciliation or publication can run, never start again.
   async #dispatch(c: Operation, cancelled: boolean) {
     if (cancelled) this.#launch?.abort();
-    if (this.#busy || (c.retry ?? 0) > Date.now()) return;
+    if (this.#busy || ((!cancelled || c.service !== "client") && (c.retry ?? 0) > Date.now())) return;
     const service = this.services[c.service];
     const phase = c.publication ? "publish" : c.started ? "reconcile" : "start";
     if (!c.started) {
@@ -419,7 +422,10 @@ export class Thread {
       });
     }
     this.#busy = true;
-    if ((c.service === "compute" || c.service === "processes") && phase !== "publish") {
+    if (
+      (c.service === "compute" || c.service === "processes" || c.service === "client") &&
+      phase !== "publish"
+    ) {
       this.#launch = new AbortController();
       if (cancelled) this.#launch.abort();
     }
