@@ -31,7 +31,7 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
   return {
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
-    install(reserve: () => Promise<boolean>) {
+    install(reserve: () => Promise<boolean>, available: (name: string) => boolean = () => true) {
       models.streamSimple = (m, context, options) => {
         // Pi consumes the iterator before calling result(). Reserve durably
         // before opening the provider stream, including on a recovered run.
@@ -40,7 +40,23 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
         deferred[Symbol.asyncIterator] = async function* () {
           if (!(await reserve())) throw Error("Request limit reached");
           if (options?.signal?.aborted) throw Error("Request aborted");
-          events = stream(m, context, {
+          // Keep parked tools in Pi's registry for recovery, but remove a
+          // revoked grant from discovery before the next model request.
+          const include = (tool: { name: string }) => available(tool.name);
+          const visible = {
+            ...context,
+            tools: context.tools?.filter(include),
+            messages: context.messages.map((m) =>
+              m.role === "system"
+                ? {
+                    ...m,
+                    toolsAdded: m.toolsAdded?.filter(include),
+                    toolsRemoved: m.toolsRemoved?.filter(include),
+                  }
+                : m,
+            ),
+          };
+          events = stream(m, visible, {
             ...options,
             apiKey,
             maxTokens,

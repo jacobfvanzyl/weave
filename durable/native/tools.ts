@@ -1,7 +1,5 @@
 import type { JsonObject } from "@earendil-works/pi-durable";
-import type { ToolSpec } from "../waits.ts";
 import type { Append, Call, Operation, PolicyState, Receipt, Service, Services } from "./types.ts";
-type McpReply = { isError?: boolean; content: { type: string; text?: string }[] };
 import { compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
@@ -220,26 +218,4 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
     }
     c.reply = result(receipt.text || outcome, outcome !== "succeeded");
   }
-}
-
-// MCP tools come from a trusted, explicitly granted catalog. Without a
-// receipt API a lost reply is uncertain, even if the peer reconnects.
-export function mcpService(
-  tools: ToolSpec[],
-  peer: { mcp(method: string, p: { name: string; arguments: JsonObject }): McpReply | Promise<McpReply> },
-  grant: string,
-): Service & { tools: ToolSpec[] } {
-  return {
-    tools,
-    resolve: ({ name }) => (tools.some((t) => t.name === name) ? { grant } : null),
-    describe: (c) => "Call " + c.name + " via MCP",
-    authorized: (c) => c.target.grant === grant && tools.some((t) => t.name === c.name),
-    async start(c) {
-      const response = await peer.mcp("tools/call", { name: c.name, arguments: c.args });
-      return {
-        state: response.isError ? "failed" : "succeeded",
-        text: response.content.map((p) => p.text ?? JSON.stringify(p)).join("\n"),
-      };
-    },
-  };
 }

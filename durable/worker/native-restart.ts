@@ -242,6 +242,21 @@ test(
     });
     assert.equal((await wait("turnEnded", 2)).outcome.kind, "completed");
     assert.equal((await wait("assistant", 2)).text, "Received yes");
+
+    // A brokered tool needs neither a home nor a Computer. Recreate the
+    // Connection and its versioned Grant in a fresh workerd process.
+    submit("5", "mcp example");
+    const mcp = await wait("toolProposed", 2);
+    assert.ok(mcp.approvalId);
+    view.close();
+    await runtime.dispose();
+    runtime = start(Number(port));
+    await runtime.ready;
+    await attach(head);
+    command("allow-mcp", "5", { ...approve, requestId: mcp.approvalId });
+    assert.equal((await wait("turnEnded", 3)).outcome.kind, "completed");
+    assert.equal((await wait("assistant", 3)).text, "Received tools/call example");
+    assert.doesNotMatch(JSON.stringify(frames), /sample-identity/);
   },
 );
 

@@ -68,6 +68,7 @@ export type Operation = Call & Required<Pick<Call, "service" | "key" | "target">
 type MaybeAsync<T> = T | Promise<T>;
 type Execute = (op: Operation) => MaybeAsync<Receipt | null | undefined>;
 export type Service = {
+  caller?: string;
   resolve(request: Resolve): Target | null;
   describe(op: Operation): string;
   authorized(op: Operation): MaybeAsync<boolean>;
@@ -83,7 +84,7 @@ export type Services = {
   };
   compute?: Service;
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
-  mcp?: Service & { tools: ToolSpec[] };
+  mcp?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
 };
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];
 export type Atomic = <T>(fn: () => T) => T;
@@ -91,7 +92,7 @@ export type Options = {
   instructions?: string;
   threadId: string;
   grant: Grant;
-  services: (sql: Sql, atomic: Atomic) => Services;
+  services: (sql: Sql, atomic: Atomic, threadId: string) => MaybeAsync<Services>;
   broadcast: Send;
   background(work: Promise<void>): void;
 };

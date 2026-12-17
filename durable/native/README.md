@@ -93,7 +93,8 @@ to the running Thread.
 
 ## File and compute providers
 
-The service factory supplies a Session resolver and files. Compute and MCP
+The service factory receives the authenticated Thread ID for use as the caller
+of [brokered Connections](../connections/README.md). It supplies a Session resolver and files. Compute and MCP
 tools are optional. Without a compute service Pi omits `weave_shell`.
 The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
 contract on a single synthetic file. The opt-in [PandoFS file service](../../pandofs/README.md#native-pi-file-tools)

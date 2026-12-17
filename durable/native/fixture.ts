@@ -7,13 +7,19 @@ import {
   fauxToolCall,
 } from "@earendil-works/pi-ai/providers/faux";
 import { obj, str } from "@earendil-works/pi-schema";
-import { mcpService } from "./tools.ts";
+import { mcpService, type McpPeer } from "../connections/mcp.ts";
+import { Access } from "../connections/grants.ts";
 
-export function grant(options?: Parameters<typeof fauxProvider>[0]): Grant {
+export function grant(
+  options?: Parameters<typeof fauxProvider>[0],
+  observe?: (context: Parameters<FauxResponseFactory>[0]) => void,
+): Grant {
   const fake = fauxProvider(options);
   const call = (name: string, args: Record<string, string>) =>
     message(fauxToolCall("weave_" + name, args), { stopReason: "toolUse" });
-  const reply: FauxResponseFactory = ({ messages }) => {
+  const reply: FauxResponseFactory = (context) => {
+    observe?.(context);
+    const { messages } = context;
     // A changed tool catalog appends a system message after the user input.
     // The synthetic model must answer the actual input or tool result.
     const last = messages.findLast((entry) => entry.role !== "system")!;
@@ -26,7 +32,7 @@ export function grant(options?: Parameters<typeof fauxProvider>[0]): Grant {
       if (verb === "run") return call("shell", { command: text });
       if (verb === "edit") return call("edit", { path: "notes", text });
       if (verb === "search") return call("search", { query: text });
-      if (verb === "mcp") return call("sample", { text });
+      if (verb === "mcp") return message(fauxToolCall("mcp_sample", { text }), { stopReason: "toolUse" });
       if (["list", "read", "diff", "history"].includes(verb)) return call(verb, { path: text });
       return message("Echo " + last.content);
     }
@@ -151,10 +157,38 @@ export function fixtures(sql: Sql, atomic: Atomic): Services & { compute: Servic
       });
     },
   };
-  const mcp = mcpService(
-    [{ name: "weave_sample", description: "Sample MCP tool", inputSchema: obj({ text: str() }) }],
-    { mcp: (method, p) => ({ content: [{ type: "text", text: method + " " + p.arguments.text }] }) },
-    "sample",
+  return { session, files: { resolve, describe, start, authorized, reconcile: receipt }, compute };
+}
+
+export async function connectedFixtures(sql: Sql, atomic: Atomic, caller: string) {
+  const schema = obj({ text: str(), project: str() });
+  const access = await Access.issue(
+    { id: "sample", version: "1", broker: "fixture", account: "sample-identity" },
+    {
+      id: "fixture",
+      connection: "sample",
+      caller,
+      version: "1",
+      permission: {
+        kind: "mcp",
+        tool: "sample",
+        alias: "mcp_sample",
+        description: "Sample MCP tool",
+        schema,
+        fixed: { project: "fixture" },
+      },
+    },
+    () => true,
   );
-  return { session, files: { resolve, describe, start, authorized, reconcile: receipt }, compute, mcp };
+  const peer: McpPeer = {
+    async request(method, params) {
+      if (method === "tools/list") return { tools: [{ name: "sample", inputSchema: schema }] };
+      const args = params.arguments as Record<string, string>;
+      if (args.project !== "fixture") throw Error("Missing Project scope");
+      return { content: [{ type: "text", text: method + " " + args.text }] };
+    },
+    safe: () => true,
+  };
+  const mcp = await mcpService(caller, [access], new Map([["fixture", async () => peer]]));
+  return { ...fixtures(sql, atomic), mcp };
 }

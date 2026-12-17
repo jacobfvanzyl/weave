@@ -35,7 +35,10 @@ export class Thread {
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
     const model = configure(grant, placement);
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
-    const tools = services(sql, options.atomic);
+    const tools = await services(sql, options.atomic, threadId);
+    for (const service of [tools.mcp, tools.compute]) {
+      if (service?.caller !== undefined && service.caller !== threadId) throw Error("Wrong service caller");
+    }
     Object.assign(thread, { threadId, services: tools, alarm, background, broadcast });
     const registry = waitingTools(catalog(tools), async (task, name, args, api, ctx) => {
       await api.commit(
@@ -56,12 +59,14 @@ export class Thread {
       storage,
       {
         registry,
-        models: model.install(() =>
-          thread.#edit((s) => {
-            if (!s.turn || s.closed || s.turn.cancel || s.turn.spent >= s.settings.requests) return false;
-            s.turn.spent++;
-            return true;
-          }),
+        models: model.install(
+          () =>
+            thread.#edit((s) => {
+              if (!s.turn || s.closed || s.turn.cancel || s.turn.spent >= s.settings.requests) return false;
+              s.turn.spent++;
+              return true;
+            }),
+          (name) => !name.startsWith("mcp_") || tools.mcp?.available(name) === true,
         ),
         settings: {
           toolExecution: "sequential",

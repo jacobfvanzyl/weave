@@ -5,7 +5,7 @@ import type { Env } from "./bridge.ts";
 import { DurableObject } from "cloudflare:workers";
 import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/cloudflare";
 import { Thread } from "../native/thread.ts";
-import { fixtures, grant } from "../native/fixture.ts";
+import { connectedFixtures, grant } from "../native/fixture.ts";
 import bridge, { authenticate, forObject, upgrade } from "./bridge.ts";
 import { children } from "./children.ts";
 import { control, unavailable, type ChildOperation } from "../native/children.ts";
@@ -70,8 +70,8 @@ export class NativeThread extends DurableObject<NativeEnv> {
         threadId: this.#env.THREAD_ID,
         grant: grant(),
         instructions: row?.instructions ?? undefined,
-        services: (sql, atomic) => ({
-          ...fixtures(sql, atomic),
+        services: async (sql, atomic, caller) => ({
+          ...(await connectedFixtures(sql, atomic, caller)),
           children: row && !row.parent ? children(env, row.id) : undefined,
         }),
         sql: (query, ...args) => store.sql.exec(query, ...args).toArray(),

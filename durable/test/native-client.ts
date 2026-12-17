@@ -8,12 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { local } from "../native/local.ts";
-import { grant, fixtures } from "../native/fixture.ts";
+import { grant, connectedFixtures } from "../native/fixture.ts";
 
 export const prompt = (text: string) => ({ kind: "submit", prompt: [{ kind: "text", text }] });
 export async function open(
   t: TestContext,
-  services: Options["services"] = fixtures,
+  services: Options["services"] = connectedFixtures,
   model = grant(),
   instructions?: string,
 ) {
@@ -79,6 +79,7 @@ export async function open(
     return receipt;
   }
   return {
+    dir,
     frame,
     get thread() {
       return current.thread;

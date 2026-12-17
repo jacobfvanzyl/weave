@@ -10,7 +10,8 @@ import type { Body, Item, Queued, Rejection, TurnOutcome } from "../../protocol/
 import type { Append, PolicyState, Settings, Snapshot, Turn } from "./types.ts";
 import type { Incoming } from "./protocol.ts";
 import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
-import { canonical, validCommand, visible } from "./protocol.ts";
+import { canonical } from "../canonical.ts";
+import { validCommand, visible } from "./protocol.ts";
 
 const latest = {
   version: 1,

@@ -1,3 +1,4 @@
+import { fingerprint } from "../canonical.ts";
 import { compile } from "@earendil-works/pi-schema";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { Frame, Item, Protocol, Action, Queued } from "../../protocol/thread/v2.ts";
@@ -40,26 +41,10 @@ export function validCommand(c: Extract<Incoming, { kind: "command" }>): c is Co
   if (a.kind === "answer") return id(a.requestId) && (a.answer.kind === "decision" || id(a.answer.text));
   return true;
 }
-// Object member order isn't significant in a typed command.
-export function canonical(a: unknown) {
-  return JSON.stringify(a, (_, v) =>
-    v && typeof v === "object" && !Array.isArray(v)
-      ? Object.fromEntries(
-          Object.keys(v)
-            .sort()
-            .map((k) => [k, v[k]]),
-        )
-      : v,
-  );
-}
 export async function digest(c: Incoming) {
-  const bytes = new TextEncoder().encode(
-    canonical(c.kind === "manage" ? { change: c.change } : { turnId: c.turnId, action: c.action }),
-  );
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (n) =>
-    n.toString(16).padStart(2, "0"),
-  ).join("");
+  return fingerprint(c.kind === "manage" ? { change: c.change } : { turnId: c.turnId, action: c.action });
 }
+
 export function visible(message?: { content: readonly { type: string; text?: string }[] }) {
   return (
     message?.content
