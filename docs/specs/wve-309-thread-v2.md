@@ -48,8 +48,9 @@ appears in the journal and the next state drops it from the queue.
 
 After attachment send `command` with the current `generation`, a unique `key`,
 a `turnId` and the [existing typed action](wve-308-native-threads.md#command-admission).
-The native runtime accepts text prompts only. Only the owner can grant file or
-compute access, move a Thread, or close it.
+The CLI submits text. A paired owner view can also reference uploads in
+the prompt. Only the owner can grant file or compute access, move a Thread,
+or close it.
 
 * The authority commits the action and its receipt together. Retry an
   uncertain command with the same key and payload. A match returns
@@ -65,6 +66,45 @@ compute access, move a Thread, or close it.
   grant before dispatch. An unknown operation outcome fails the turn.
 * Reattach, replay and closing a view never authorize or repeat work. Close
   Thread cancels remaining work and seals the Thread. Its journal stays readable.
+
+## Private resources
+
+A [v2 frame](../../protocol/thread/v2.ts) of kind `resource` carries a
+generation, request key and typed action. It requires an attached owner
+view of a personal Thread. The reply is `resourceResult` with that key.
+Missing, mismatched and unauthorized resources return `unavailable`.
+An ID in a public entry grants no access by itself. These exchanges never
+advance the replay cursor. Application bindings have no private reader.
+
+* `html_render` publishes one Visual. The tool result carries the handle,
+  revision, title, text alternative, optional height, byte count and SHA-256.
+  Pi commits the body and revision with the tool result. Revising requires
+  the handle and current revision. A stale revision fails. A viewer reads
+  the exact entry, handle, revision and digest, checks the returned UTF-8
+  bytes and displays them in the fixed sandbox. Never turn Markdown or
+  arbitrary tool output into a page. Keep text available if reading fails.
+  Closing the Thread preserves committed history.
+* The app keeps up to 32 verified pages in memory per open view. Offline
+  copies are labeled. Reconnecting asks for authority again. A different
+  generation or a fresh view starts with an empty cache.
+* Stage JPEGs and UTF-8 documents with `upload` on the same connection as
+  the subsequent submit or steer. Pi admits the prompt once, including
+  model input, and publishes attachment metadata. Reuse the original key
+  and payload to recover a lost receipt. An uncommitted upload disappears
+  on disconnect. A published photo, document, `weave_media` result or
+  reported edit is read by its originating entry, never by reopening the
+  original path.
+* Current file links use the active Working Tree grant. The reader pins
+  the revision and rechecks the selection after I/O. `file` returns metadata
+  and a short-lived, single-use ticket for the next chunk. Never splice
+  chunks across revisions. A move, revoked grant or changed source can
+  invalidate a read. `changes` compares the tree with its imported baseline
+  or an explicitly authorized Git source. Opening files, comparing them and
+  looking up parent or child Threads through `related` need no shell.
+
+See the [paired app](wve-338-paired-ag-ui.md) for the shared presentation
+and [local preview](../../durable/platform/README.md#visual-preview) for the
+optional helper.
 
 ## Owner controls (WVE-310)
 

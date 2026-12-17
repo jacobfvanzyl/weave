@@ -41,6 +41,18 @@ answer key across devices. A native caller may use another key, but Pi
 still accepts only one decision. Management, file publication, Process
 and Terminal control stay native. The Agent never sees which UI is active.
 
+## Rich replies
+
+Both settings feed the same inline conversation. The paired adapter keeps
+the source entry cursor for each message. Text-only AG-UI consumers get a
+readable conclusion even if a publication has no matching assistant reply.
+When the selected caption matches the adjacent reply, the app shows the
+text once. The app uses the native owner connection
+for [private resources](wve-309-thread-v2.md#private-resources), including
+multipart input, file review, Visual history and attached media. A third-party
+AG-UI client receives no new resource capability. Opening the same Thread
+in a Block uses the same checks.
+
 ## Builds and validation
 
 A stock build keeps the native view by default. For the two pilot builds

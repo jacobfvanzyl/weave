@@ -341,7 +341,7 @@ The interactive page a tool names for one of its calls, which each client that c
 _Avoid_: widget, MCP App, embed, artifact
 
 **Visual**:
-A page or picture an agent made that the Host keeps with its own revisions, outliving the turn that made it.
+A page an agent publishes in a Thread. The Thread keeps every revision with a title and a text alternative, even after the turn ends.
 _Avoid_: artifact, custom visual, render
 
 **Surface**:

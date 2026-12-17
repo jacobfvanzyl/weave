@@ -43,6 +43,7 @@ Copy the following components with owner-only permissions.
 | `bin/` | `weave-compute-host` and `weave-holder` from the Rust release, plus `durable/platform/pilot-shell` with execute permission |
 | `bin/` | `weave-import`, `weave-replica`, `pandofs` and `examples/tree_backend` from the same PandoFS build |
 | `bin/` | `pandofs/dist/authority.mjs` and `pandofs/dist/pilot.mjs` |
+| `bin/visual-preview/` | Optional [private preview helper](README.md#visual-preview). Without it Pi can still publish Visuals. |
 | `durable/` | The TypeScript sources, package and lock file. Install runtime dependencies with `npm ci --omit=dev --ignore-scripts --prefix durable`. |
 | `protocol/` | The `api`, `thread` and `compute` sources |
 

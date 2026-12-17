@@ -1271,34 +1271,10 @@ have run.
 
 ## Visuals in a Thread
 
-The Host advertises `visuals/read` (WVE-297). While a turn runs, its agent's
-`html_render` tool can publish a Visual. The Host emits one ordered `thread/event`
-with `kind: "visual"` and `visual: {handle, revision, title, text, height?, sha256, bytes}`.
-The title and text work on their own. The page is untrusted. Clients must never run
-code from a tool's name, arguments, result, an agent message or a Markdown fence.
-A client that doesn't recognize the event still follows the turn as before.
-
-The first event fixes the position. The handle belongs only to the emitting Host and
-Thread. Revisions start at 1. To revise in place, send that handle and its current
-revision with the new content. The thread checks the revision when committing it.
-A concurrent change yields a tool error. No revision is allocated on refusal. A
-client can display the latest there and offer earlier revisions without duplicating
-the page for each delivery of the event. Display size and revision selection are
-local to each client.
-
-**`visuals/read`** `{threadId, handle, revision}` → `{html}`. The caller must be
-attached to the owning Thread. A read resolves only a published revision in its
-journal. It accepts no path, address, arbitrary digest or other Host. The Host
-checks the bytes against the event's SHA-256 and checks attachment again after
-reading. On failure the client can still show the title and text.
-
-HTML stays outside the journal in the Thread's private directory. Identical pages
-can share bytes within a Thread. Deletion and pruning remove its copies. Ordinary
-closing keeps them. On reopening a closed Thread with Visuals, the Host uses its
-original transcript with a fresh replay cursor, dropping the old close. An agent's
-own replay cannot reproduce the position of a Host publication. This does not
-resume a stopped turn or carry over an earlier permission policy.
-
+The earlier Host `visuals/read` proposal was superseded by
+[private resources on the native Thread](wve-309-thread-v2.md#private-resources).
+The Dispatcher carries the attached view. Pi Durable publishes and serves
+the original revision. Opening a Block on a Host grants no separate access.
 
 ## Host tools
 

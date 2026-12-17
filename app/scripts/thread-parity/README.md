@@ -73,8 +73,40 @@ The harness rejects external requests and verifies the original image and
 binary downloads. The WAV is generated silence. [sample.webm](media/sample.webm)
 is a six-frame VP8 test card made from solid rectangles, with no audio track.
 The browser checks use the download link. Verify the system picker on a device
-separately. Exercise real file authority, tickets and Git with the Host and
-app integration tests in the [phase 3 notes](../../../docs/research/2026-12-15-thread-destinations.md).
+separately. The [phase 3 notes](../../../docs/research/2026-12-15-thread-destinations.md)
+describe the earlier Host path. For current grants and replay see the
+[native contract](../../../docs/specs/wve-309-thread-v2.md#private-resources).
+
+## Visuals and native Threads
+
+From `app/`, run the focused keyboard and touch exercises with each
+browser at actual size and one Mac zoom step. Use a separate output directory
+for each run if you want to retain earlier captures.
+
+```sh
+for browser in webkit chromium; do
+  bun scripts/thread-parity/weave.ts --browser "$browser" --out "$OUT" --visuals
+  bun scripts/thread-parity/weave.ts --browser "$browser" --out "$OUT" --visuals --tick
+done
+```
+
+The historical scenes isolate reading order, saved versions, fallback and
+interaction. Also run `bun run build` and `bun run ui:check --flow rich`
+with `--browser webkit` and `--browser chromium`. The latter checks use the
+production shell and synthetic native frames, including file review and child
+navigation. The [authority tests](../../../durable/test/publications.test.ts)
+check data access and restart behavior independently.
+
+When the base scenes, action, destination and Visual captures are all
+present at both scales, include all three interaction sets in the review.
+The two extra switches imply `--actions`. Pass `--weave-tests run.json` to
+the report for a Vitest JSON run and `--weave-retry retry.json` for an
+optional rerun. The report keeps both results.
+
+```sh
+bun scripts/thread-parity/report.ts --captures "$OUT" --out "$OUT/review" --destinations --visuals
+bun scripts/thread-parity/verify.ts "$OUT/review" --destinations --visuals
+```
 
 ## Add the T3 reference
 

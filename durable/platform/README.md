@@ -14,6 +14,30 @@ Keep the whole directory together during a stopped-service backup. Restart
 the authority to continue turns after an interruption. Never submit their
 history as input.
 
+## Visual preview
+
+The optional `html_preview` tool runs a local copy of the app's fixed viewer
+for the personal pilot. Install it as the account that runs Pi. Use the
+absolute private bin directory passed to `pilot.ts`, a locally installed
+Node executable and a compatible Chromium with working process isolation.
+
+```sh
+cd app
+bun scripts/visual-preview/install.ts --bin "$bin" --node "$node" --browser "$chromium"
+WEAVE_PREVIEW_BIN="$bin" "$node" --test --test-name-pattern='optional private preview' ../durable/test/publications.test.ts
+```
+
+This installs the frame, helper and bundled Playwright driver. Browser and
+Node executables stay in place. Refresh the helper when updating the viewer.
+Restart the idle pilot after installation. Keep these files outside Working
+Trees and away from shell users. Never disable Chromium sandboxing.
+
+Each call runs in a fresh profile. The agent can inspect a PNG, dimensions
+and warnings at compact and wide sizes before calling `html_render` with the
+checked digest. Previews remain private. Publication requires no browser.
+If the helper is absent the pilot omits preview. Other runtimes must
+supply their own preview capability to offer the tool.
+
 ## Owner control
 
 Only the owner who runs the service has the installation interface.

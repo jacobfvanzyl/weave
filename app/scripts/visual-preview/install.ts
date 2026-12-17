@@ -1,5 +1,5 @@
 /// <reference types="bun" />
-// Install the optional Host helper. No browser download, Node installer or PATH
+// Install the optional local Pi preview helper. No browser download, Node installer or PATH
 // lookup at preview time. Uses the same fixed frame as the production bundle.
 import { access, chmod, constants, cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -10,9 +10,13 @@ import { visualTemplate } from '../visual-template';
 const { values } = parseArgs({ options: {
   home: { type: 'string', default: homedir() },
   browser: { type: 'string' },
+  bin: { type: 'string' },
   node: { type: 'string', default: Bun.which('node') ?? '' },
 } });
-const target = resolve(values.home, '.local/lib/weave/visual-preview');
+if (values.bin != null && !values.bin.startsWith('/')) {
+  throw Error('Provide an absolute path to the pilot bin directory with --bin.');
+}
+const target = resolve(values.bin ?? join(values.home, '.local/lib/weave'), 'visual-preview');
 const node = values.node;
 if (!node?.startsWith('/') || /\s/.test(node) || !values.browser?.startsWith('/')) {
   throw Error('Provide --browser /path/to/chromium and an absolute Node executable with --node.');

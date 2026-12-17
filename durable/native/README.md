@@ -84,7 +84,11 @@ to the running Thread.
   can use the same Session service.
   `closeThread()` cancels the active turn and seals admissions. Background
   Processes and persistent Terminals remain accessible. Disposing a runtime
-  preserves the Thread. The native client currently accepts text only.
+  preserves the Thread. CLI prompts use text. Paired owner views can also
+  upload JPEGs and text documents, and resolve [private resources](../../docs/specs/wve-309-thread-v2.md#private-resources)
+  by exact journal entry. Pi owns their bodies and publication history.
+  The local pilot can add [private preview](../platform/README.md#visual-preview).
+  Standalone publication also works without Chromium or a Computer lease.
 * Pi owns input submissions, the inbox, live generation and committed entries.
   Weave records a command digest in the same Pi commit as admission. It
   stores private policy and the pinned operation in a conversation document.

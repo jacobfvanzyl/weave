@@ -46,6 +46,20 @@ Thread…** in New Block to view that same conversation. Removing the Block
 or ending the viewing Session leaves the Thread running. **Close Thread**
 stops it everywhere and keeps history readable.
 
+For an interactive reply, try “Show the change from 12 minutes to 8 as a
+Visual with a button to switch units.” Then ask to revise the second value
+to 6. The chart stays with the first reply and shows the latest revision.
+Use its version menu to see the original or expand it for a closer look.
+If the page cannot load, its title and conclusion still appear in the
+conversation. The Mac View menu and ⌘+ and ⌘− zoom the whole app.
+
+You can search, quote, copy and return to a reply. Follow file links to the
+current Working Tree and check reported edits against its changes before you
+send a comment. An authorized Git checkout also supports branch comparisons
+and commit history. Files you attach to a prompt are sent to the selected
+model. See [what a paired view can read](docs/specs/wve-309-thread-v2.md#private-resources)
+and the [Mac and iPad walkthrough](docs/research/2026-12-17-native-thread-visuals.md).
+
 The home button sets, moves or detaches the Session for future work. Check
 the target on each approval, especially after a move. The current test
 Worker accepts synthetic Session IDs `a`, `b` and `files`. An ordinary Host

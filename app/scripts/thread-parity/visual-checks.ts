@@ -14,7 +14,7 @@ declare global {
 export const visualCorpus = ['visual-checks.ts', 'visual-fixture.tsx', 'scenes.ts']
   .reduce((hash, file) => hash.update(readFileSync(join(import.meta.dir, file))), createHash('sha256')).digest('hex');
 
-export const publication = { id: 'published', title: 'A Host publication in both apps', stages: ['Folded', 'Expanded'] };
+export const publication = { id: 'published', title: 'A Thread publication in both apps', stages: ['Folded', 'Expanded'] };
 
 /** Reuse the pinned T3 observation. The original Weave control proves that a
  * similar-looking ACP result has no publishing authority. */
