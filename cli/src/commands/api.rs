@@ -2,6 +2,7 @@
 mod call;
 pub mod jobs;
 mod native;
+pub mod templates;
 
 use std::io::Read as _;
 use std::process::ExitCode;
@@ -69,9 +70,22 @@ pub enum Thread {
     Ls,
     /// Create an independent Thread without a home or compute.
     Create {
+        /// Pin this exact Template revision (name@version).
+        #[arg(long)]
+        template: Option<String>,
         /// Reuse the key to recover the same Thread after a lost reply.
         #[arg(long, default_value_t = format!("create-{}", random_id(16)), hide_default_value = true)]
         key: String,
+    },
+    /// Change an idle Thread's Template. Queued and pending work blocks the change.
+    UseTemplate {
+        #[command(flatten)]
+        target: Mutation,
+        /// Exact revision to apply.
+        template: String,
+        /// Current revision, omitted only for a Thread with no Template.
+        #[arg(long)]
+        from: Option<String>,
     },
     /// Assign or move the home Session for future work.
     SetHome {
@@ -142,7 +156,23 @@ pub enum Decision {
 pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
     let call = match command {
         Thread::Ls => Call::ThreadList {},
-        Thread::Create { key } => Call::ThreadCreate { key },
+        Thread::Create { key, template } => Call::ThreadCreate { key, template },
+        Thread::UseTemplate {
+            target:
+                Mutation {
+                    thread_id,
+                    key,
+                    generation,
+                },
+            template,
+            from,
+        } => Call::ThreadUseTemplate {
+            thread_id,
+            key,
+            generation,
+            template,
+            expected: from,
+        },
         Thread::SetHome {
             target:
                 Mutation {

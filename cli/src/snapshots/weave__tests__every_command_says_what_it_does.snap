@@ -10,6 +10,7 @@ Usage: weave [COMMAND]
 Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
+  template     Publish and inspect immutable Thread configurations
   process      List and control shared Processes and persistent Terminals
   whoami       Show your Dispatcher and authenticated device
   run          Run one prompt on a native Thread
@@ -104,19 +105,20 @@ Work with native Threads by ID, through the Dispatcher
 Usage: weave thread <COMMAND>
 
 Commands:
-  ls           List accessible native Thread IDs
-  create       Create an independent Thread without a home or compute
-  set-home     Assign or move the home Session for future work
-  detach-home  Detach the home without stopping work
-  close        Permanently stop the Thread. Keep its history readable
-  inspect      Show current state, including the original pending request
-  events       Replay public events and replacement state as JSON lines
-  prompt       Queue a turn and return its receipt. Reads stdin without text
-  steer        Steer a running turn
-  cancel       Stop a turn without closing the Thread
-  answer       Answer a question
-  decide       Decide a pending approval on its original target
-  help         Print this message or the help of the given subcommand(s)
+  ls            List accessible native Thread IDs
+  create        Create an independent Thread without a home or compute
+  use-template  Change an idle Thread's Template. Queued and pending work blocks the change
+  set-home      Assign or move the home Session for future work
+  detach-home   Detach the home without stopping work
+  close         Permanently stop the Thread. Keep its history readable
+  inspect       Show current state, including the original pending request
+  events        Replay public events and replacement state as JSON lines
+  prompt        Queue a turn and return its receipt. Reads stdin without text
+  steer         Steer a running turn
+  cancel        Stop a turn without closing the Thread
+  answer        Answer a question
+  decide        Decide a pending approval on its original target
+  help          Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -137,8 +139,36 @@ Create an independent Thread without a home or compute
 Usage: weave thread create [OPTIONS]
 
 Options:
+      --template <TEMPLATE>
+          Pin this exact Template revision (name@version)
+
       --key <KEY>
           Reuse the key to recover the same Thread after a lost reply
+
+  -h, --help
+          Print help
+
+$ weave thread use-template --help
+Change an idle Thread's Template. Queued and pending work blocks the change
+
+Usage: weave thread use-template [OPTIONS] <THREAD_ID> <TEMPLATE>
+
+Arguments:
+  <THREAD_ID>
+
+
+  <TEMPLATE>
+          Exact revision to apply
+
+Options:
+      --generation <GENERATION>
+          Require this Thread generation, especially when retrying
+
+      --key <KEY>
+          Reuse this unique key only when retrying the same command
+
+      --from <FROM>
+          Current revision, omitted only for a Thread with no Template
 
   -h, --help
           Print help
@@ -356,6 +386,82 @@ Options:
 
       --key <KEY>
           Reuse this unique key only when retrying the same command
+
+  -h, --help
+          Print help
+
+$ weave template --help
+Publish and inspect immutable Thread configurations
+
+Usage: weave template <COMMAND>
+
+Commands:
+  list    List published Template revisions
+  show    Inspect an exact revision, e.g. reviewer@2
+  create  Publish the first revision
+  revise  Publish a revision without changing any existing Thread
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave template list --help
+List published Template revisions
+
+Usage: weave template list
+
+Options:
+  -h, --help
+          Print help
+
+$ weave template show --help
+Inspect an exact revision, e.g. reviewer@2
+
+Usage: weave template show <TEMPLATE>
+
+Arguments:
+  <TEMPLATE>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave template create --help
+Publish the first revision
+
+Usage: weave template create [OPTIONS] --file <FILE> <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --file <FILE>
+          Template definition as JSON. Use - for stdin. Never include credentials
+
+      --key <KEY>
+          Reuse only with the same definition and base revision
+
+  -h, --help
+          Print help
+
+$ weave template revise --help
+Publish a revision without changing any existing Thread
+
+Usage: weave template revise [OPTIONS] --file <FILE> <TEMPLATE>
+
+Arguments:
+  <TEMPLATE>
+          Exact current revision, e.g. reviewer@1
+
+Options:
+      --file <FILE>
+          Template definition as JSON. Use - for stdin. Never include credentials
+
+      --key <KEY>
+          Reuse only with the same definition and base revision
 
   -h, --help
           Print help
@@ -1846,6 +1952,9 @@ Arguments:
 Options:
       --instructions <INSTRUCTIONS>
           Standing instructions for Pi. Never include credentials
+
+      --template <TEMPLATE>
+          Pin this exact Template revision (name@version)
 
       --key <KEY>
           Retry the same reservation

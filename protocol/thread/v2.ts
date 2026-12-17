@@ -17,6 +17,7 @@ export type Body =
       head: Cursor;
       closed: boolean;
       home: string | null;
+      template?: string | null;
       active: string | null;
       pending: string | null;
       queued: Queued[];
@@ -64,17 +65,38 @@ export type TurnOutcome =
   | { kind: "interrupted" };
 
 /** Owner-only changes are independent of any turn. */
-export type Change = { kind: "setHome"; sessionId: string } | { kind: "detachHome" } | { kind: "close" };
+export type Change =
+  | { kind: "setHome"; sessionId: string }
+  | { kind: "detachHome" }
+  | { kind: "useTemplate"; template: string; expected: string | null }
+  | { kind: "close" };
+/** A portable request for capabilities. Names here never grant access. */
+export type TemplateDefinition = {
+  instructions: string;
+  provider: string;
+  modelId: string;
+  tools: string[];
+  environment: string | null;
+  compute: string | null;
+  requests: number;
+  tokens: number;
+};
+export type TemplateVersion = { id: string; definition: TemplateDefinition };
 /** Separate authenticated directory channel. No Thread has to exist yet. */
 export type NamedThread = { threadId: string; name: string };
 export type DirectoryRequest =
   | { kind: "process"; action: ProcessAction }
-  | { kind: "create"; key: string }
+  | { kind: "templates" }
+  | { kind: "template"; template: string }
+  | { kind: "publishTemplate"; key: string; name: string; base: number; definition: TemplateDefinition }
+  | { kind: "create"; key: string; template?: string | null }
   | { kind: "list" }
   | { kind: "run"; key: string }
-  | { kind: "createBot"; key: string; name: string; instructions: string }
+  | { kind: "createBot"; key: string; name: string; instructions: string; template?: string | null }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "templates"; refs: string[] }
+  | { kind: "template"; version: TemplateVersion }
   | { kind: "process"; result: ProcessResult }
   | { kind: "bot"; key: string; bot: NamedThread }
   | { kind: "bots"; bots: NamedThread[] }

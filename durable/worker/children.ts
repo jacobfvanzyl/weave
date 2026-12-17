@@ -1,6 +1,7 @@
 import type { NativeThread } from "./native.ts";
 import type { NativeEnv } from "./directory.ts";
 import type { Operation, Services } from "../native/types.ts";
+import { compatible } from "../native/templates.ts";
 import { childCall } from "../native/tools.ts";
 import { success, unavailable } from "../native/children.ts";
 import { directory } from "./directory.ts";
@@ -24,7 +25,13 @@ export function children(env: NativeEnv, threadId: string): Services["children"]
       return success({ threadIds: [threadId, ...(await index.list(parent))] });
     if (call.method === "thread.create") {
       const key = call.args.key;
-      return success({ threadId: await index.create(key, parent), key });
+      const template = call.args.template ?? op.target.template;
+      if (op.target.template && template) {
+        const pinned = await index.resolve(op.target.template);
+        const selected = await index.resolve(template);
+        if (!pinned || !selected || !compatible(pinned.definition, selected.definition)) return unavailable();
+      }
+      return success({ threadId: await index.create(key, parent, template), key });
     }
     const id = env.THREADS.idFromName(call.args.threadId);
     const row = await index.lookup(id.toString());

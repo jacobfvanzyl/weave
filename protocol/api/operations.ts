@@ -1,6 +1,15 @@
 // Public Weave operations, independent of the app, transport and Pi.
 // Each consumer supplies its own trusted caller. Arguments never select a role.
-import type { Cursor, Body, Item, NamedThread, TurnOutcome, ProcessResult } from "../thread/v2.ts";
+import type {
+  Cursor,
+  Body,
+  Item,
+  NamedThread,
+  TurnOutcome,
+  ProcessResult,
+  TemplateDefinition,
+  TemplateVersion,
+} from "../thread/v2.ts";
 
 const string = { type: "string", minLength: 1 } as const;
 const boolean = { type: "boolean" } as const;
@@ -15,8 +24,26 @@ const after = {
   additionalProperties: false,
 } as const;
 const integer = { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER } as const;
-type Field = typeof string | typeof boolean | typeof after | typeof integer;
+const definition = {
+  type: "object",
+  properties: {
+    instructions: { type: "string", maxLength: 4096 },
+    provider: string,
+    modelId: string,
+    tools: { type: "array", uniqueItems: true, items: string },
+    environment: { anyOf: [string, { type: "null" }] },
+    compute: { anyOf: [string, { type: "null" }] },
+    requests: integer,
+    tokens: integer,
+  },
+  required: ["instructions", "provider", "modelId", "tools", "environment", "compute", "requests", "tokens"],
+  additionalProperties: false,
+} as const;
+const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
+type Field = typeof string | typeof boolean | typeof after | typeof integer | typeof definition;
 type Outputs = {
+  templates: { refs: string[] };
+  template: TemplateVersion;
   processes: Extract<ProcessResult, { kind: "list" }>;
   plan: Extract<ProcessResult, { kind: "plan" }>;
   process: Extract<ProcessResult, { kind: "status" }>;
@@ -76,6 +103,26 @@ const wait = {
   timeout: { ...string, description: "Maximum wait after admission, e.g. 30s. Does not cancel work." },
 };
 export const operations = {
+  "template.list": operation("List immutable Template revisions.", "owner", "templates", {}),
+  "template.show": operation("Inspect an exact Template revision.", "owner", "template", { template }),
+  "template.create": operation("Publish the first revision.", "owner", "template", {
+    name: string,
+    key,
+    definition,
+  }),
+  "template.revise": operation("Publish the next revision from the current head.", "owner", "template", {
+    name: string,
+    base: integer,
+    key,
+    definition,
+  }),
+  "thread.useTemplate": operation(
+    "Pin an exact revision on an idle Thread. Omit expected for an unpinned Thread.",
+    "owner",
+    "managed",
+    { threadId, template, expected: string, generation, key },
+    ["generation", "expected"],
+  ),
   "process.list": operation(
     "List accessible Processes, newest first. Use before for the next page.",
     "read",
@@ -156,8 +203,8 @@ export const operations = {
     "Name a new long-lived Thread with optional standing instructions.",
     "owner",
     "botCreated",
-    { key, name: string, instructions: string },
-    ["instructions"],
+    { key, name: string, instructions: string, template },
+    ["instructions", "template"],
   ),
   "bot.show": operation("Resolve a Bot name or Thread ID.", "read", "bot", { bot: string }),
   "bot.send": operation(
@@ -169,7 +216,13 @@ export const operations = {
   ),
   whoami: operation("Identify the authenticated caller and its context.", "self", "identity", {}),
   "thread.list": operation("List native Threads in scope.", "self", "threadIds", {}),
-  "thread.create": operation("Create a Thread without a home or compute.", "command", "created", { key }),
+  "thread.create": operation(
+    "Create a Thread without a home or compute.",
+    "command",
+    "created",
+    { key, template },
+    ["template"],
+  ),
   "thread.setHome": operation(
     "Assign or move the home Session.",
     "owner",
@@ -239,13 +292,15 @@ export const operations = {
 export type Method = keyof typeof operations;
 /** A stream yields one result per event. */
 export type Output<M extends Method> = Outputs[(typeof operations)[M]["output"]];
-type ValueOf<F> = F extends typeof after
-  ? Cursor
-  : F extends typeof boolean
-    ? boolean
-    : F extends typeof integer
-      ? number
-      : string;
+type ValueOf<F> = F extends typeof definition
+  ? TemplateDefinition
+  : F extends typeof after
+    ? Cursor
+    : F extends typeof boolean
+      ? boolean
+      : F extends typeof integer
+        ? number
+        : string;
 type Input<M extends Method> = (typeof operations)[M]["input"];
 type Fields<M extends Method> = { [K in keyof Input<M>["properties"]]: ValueOf<Input<M>["properties"][K]> };
 export type Args<M extends Method> = Partial<Fields<M>> &
@@ -263,7 +318,7 @@ export const childMethods = [
 // incarnation happens to reply at execution time.
 type ChildMethod = (typeof childMethods)[number];
 export type ChildCall = {
-  [M in ChildMethod]: { method: M; args: Required<Args<M>> };
+  [M in ChildMethod]: { method: M; args: M extends "thread.create" ? Args<M> : Required<Args<M>> };
 }[ChildMethod];
 export function catalog(caller: "person" | "agent" | "parent", processes = false) {
   return (Object.keys(operations) as Method[])

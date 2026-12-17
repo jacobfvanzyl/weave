@@ -17,3 +17,6 @@ WEAVE_TEST_DISPATCHER="$PWD/target/debug/weave" npm run test:worker --prefix dur
 
 The Worker test uses isolated loopback services, a deterministic model and
 fixture Sessions, files and compute. No deployment or model login is needed.
+
+See [AG-UI and the TypeScript client](ag-ui/README.md) for HTTP interaction
+and [Thread Templates](../docs/specs/wve-335-templates.md) for reusable pins.

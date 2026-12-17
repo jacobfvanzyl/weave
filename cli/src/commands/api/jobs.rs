@@ -80,6 +80,9 @@ enum BotCommand {
         /// Standing instructions for Pi. Never include credentials.
         #[arg(long, alias = "job")]
         instructions: Option<String>,
+        /// Pin this exact Template revision (name@version).
+        #[arg(long)]
+        template: Option<String>,
         /// Retry the same reservation.
         #[arg(long, default_value_t = key(), hide_default_value = true)]
         key: String,
@@ -116,10 +119,12 @@ pub async fn bots(args: Bots) -> anyhow::Result<ExitCode> {
         BotCommand::Show { bot } => Call::BotShow { bot },
         BotCommand::Add {
             name,
+            template,
             instructions,
             key,
         } => Call::BotCreate {
             name,
+            template,
             instructions,
             key,
         },
@@ -169,9 +174,11 @@ pub(super) async fn execute(call: Call, json: bool) -> anyhow::Result<ExitCode> 
         Call::BotCreate {
             name,
             key,
+            template,
             instructions,
         } => {
             let reply = request(DirectoryRequest::CreateBot {
+                template,
                 name: name.clone(),
                 key: key.clone(),
                 instructions: instructions.unwrap_or_default(),

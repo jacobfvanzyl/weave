@@ -1158,3 +1158,78 @@ test(
     assert.equal((await events(id)).filter((e) => e.kind === "input").length, 1);
   },
 );
+test(
+  "versioned Templates survive upgrades, restarts and rollback without moving another Thread or Bot",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { thread, cli, wait, dir, events, restart } = await managed(t);
+    const definition = {
+      instructions: "Review carefully",
+      provider: "faux",
+      modelId: "faux-1",
+      requests: 3,
+      tokens: 2048,
+      tools: ["weave_ask", "weave_shell", "weave_api", "weave_read"],
+      environment: "test",
+      compute: "small",
+    };
+    const file = join(dir, "template.json");
+    await writeFile(file, JSON.stringify(definition));
+    const publish = () => cli("template", "create", "review", "--file", file, "--key", "v1");
+    const v1 = await publish();
+    assert.deepEqual(v1, { id: "review@1", definition });
+    assert.deepEqual(await publish(), v1);
+    const create = (name: string, template = "review@1") =>
+      thread("create", "--template", template, "--key", name);
+    const first = (await create("first")).threadId;
+    const second = (await create("second")).threadId;
+    assert.notEqual(first, second);
+    const bot = (await cli("bots", "add", "Scout", "--template", "review@1")).threadId;
+    await thread("set-home", first, "a");
+    await thread("prompt", first, "run build", "--key", "work");
+    const pending = (await wait(first, true)).state;
+    assert.equal(pending.template, v1.id);
+    const rev = { ...definition, instructions: "Answer briefly", tools: ["weave_read"] };
+    await writeFile(file, JSON.stringify(rev));
+    await assert.rejects(publish());
+    const v2 = await cli("template", "revise", v1.id, "--key", "v2", "--file", file);
+    assert.deepEqual(v2, { id: "review@2", definition: rev });
+    await assert.rejects(cli("template", "revise", v1.id, "--file", file));
+    assert.deepEqual(await cli("template", "list"), { refs: [v1.id, v2.id] });
+    assert.deepEqual(await cli("template", "show", v1.id), v1);
+    await assert.rejects(create("first", v2.id));
+    const upgrade = (key: string) => thread("use-template", first, v2.id, "--from", v1.id, "--key", key);
+    await assert.rejects(upgrade("busy"));
+    await restart();
+    assert.deepEqual((await wait(first, true)).state, pending);
+    await thread("decide", first, "work", pending.pending, "allow");
+    assert.equal((await wait(first)).lastAssistant, "Received a build");
+    assert.deepEqual(await upgrade("change"), await upgrade("change"));
+    await assert.rejects(upgrade("stale"));
+    await restart();
+    assert.equal((await thread("inspect", first)).state.template, v2.id);
+    for (const id of [second, bot]) assert.equal((await thread("inspect", id)).state.template, v1.id);
+    await thread("prompt", first, "run should-not-start");
+    await wait(first);
+    assert.equal((await events(first)).filter((item: Item) => item.kind === "toolStarted").length, 1);
+    await thread("use-template", first, v1.id, "--from", v2.id);
+    await restart();
+    assert.equal((await thread("inspect", first)).state.template, v1.id);
+    await thread(
+      "prompt",
+      first,
+      "api " + JSON.stringify({ method: "thread.create", args: { key: "child", template: v2.id } }),
+    );
+    const childRequest = await wait(first, true);
+    await thread("decide", first, childRequest.state.active, childRequest.state.pending, "allow");
+    const child = JSON.parse((await wait(first)).lastAssistant.replace(/^Received /, "")).threadId;
+    assert.equal((await thread("inspect", child)).state.template, v2.id);
+    await writeFile(file, JSON.stringify({ ...rev, requests: 100 }));
+    await cli("template", "revise", v2.id, "--file", file);
+    await assert.rejects(create("too-large", "review@3"));
+    await assert.rejects(thread("use-template", first, "review@3", "--from", v1.id));
+    assert.equal((await thread("inspect", first)).state.template, v1.id);
+    await writeFile(file, JSON.stringify({ ...rev, secret: "must never be accepted" }));
+    await assert.rejects(cli("template", "revise", "review@3", "--file", file));
+  },
+);

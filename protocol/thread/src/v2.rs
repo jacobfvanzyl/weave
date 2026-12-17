@@ -76,6 +76,8 @@ pub enum Body {
         head: Cursor,
         closed: bool,
         home: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
         active: Option<String>,
         pending: Option<String>,
         queued: Vec<Queued>,
@@ -244,9 +246,42 @@ pub enum TurnOutcome {
     deny_unknown_fields
 )]
 pub enum Change {
-    SetHome { session_id: String },
+    SetHome {
+        session_id: String,
+    },
     DetachHome {},
+    UseTemplate {
+        template: String,
+        expected: Option<String>,
+    },
     Close {},
+}
+
+/// A portable request for capabilities. Names here never grant access.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TemplateDefinition {
+    pub instructions: String,
+    pub provider: String,
+    pub model_id: String,
+    pub tools: Vec<String>,
+    pub environment: Option<String>,
+    pub compute: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub requests: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub tokens: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TemplateVersion {
+    pub id: String,
+    pub definition: TemplateDefinition,
 }
 
 /// Separate authenticated directory channel. No Thread has to exist yet.
@@ -270,8 +305,22 @@ pub enum DirectoryRequest {
     Process {
         action: ProcessAction,
     },
+    Templates {},
+    Template {
+        template: String,
+    },
+    PublishTemplate {
+        key: String,
+        name: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        base: u64,
+        definition: TemplateDefinition,
+    },
     Create {
         key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
     },
     List {},
     Run {
@@ -281,6 +330,8 @@ pub enum DirectoryRequest {
         key: String,
         name: String,
         instructions: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
     },
     Bots {},
 }
@@ -294,6 +345,8 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Templates { refs: Vec<String> },
+    Template { version: TemplateVersion },
     Process { result: Box<ProcessResult> },
     Bot { key: String, bot: NamedThread },
     Bots { bots: Vec<NamedThread> },

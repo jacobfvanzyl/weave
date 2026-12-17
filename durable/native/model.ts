@@ -1,4 +1,5 @@
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { TemplateDefinition } from "../../protocol/thread/v2.ts";
 import type { Grant, Placement } from "./types.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
 
@@ -27,29 +28,41 @@ export function configure({ provider, apiKey, settings }: Grant, placement: Plac
   models.setProvider(provider);
   if (!models.getModel(model.provider, model.modelId)) throw Error("Unknown model");
   const stream = models.streamSimple.bind(models);
-  const maxTokens = Math.floor(tokens / requests);
   return {
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
-    install(reserve: () => Promise<boolean>, available: (name: string) => boolean = () => true) {
+    install(
+      reserve: () => Promise<false | { template?: TemplateDefinition }>,
+      available: (name: string) => boolean = () => true,
+    ) {
       models.streamSimple = (m, context, options) => {
         // Pi consumes the iterator before calling result(). Reserve durably
         // before opening the provider stream, including on a recovered run.
         let events: ReturnType<typeof stream>;
         const deferred = createAssistantMessageEventStream();
         deferred[Symbol.asyncIterator] = async function* () {
-          if (!(await reserve())) throw Error("Request limit reached");
+          const reservation = await reserve();
+          if (!reservation) throw Error("Request limit reached");
+          const policy = reservation.template;
+          const maxTokens = Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests));
           if (options?.signal?.aborted) throw Error("Request aborted");
           // Keep parked tools in Pi's registry for recovery, but remove a
           // revoked grant from discovery before the next model request.
-          const include = (tool: { name: string }) => available(tool.name);
+          const include = (tool: { name: string }) =>
+            available(tool.name) && (!policy || policy.tools.includes(tool.name));
           const visible = {
             ...context,
+            ...(policy?.instructions && context.messages[0]?.role !== "system"
+              ? { systemPrompt: (context.systemPrompt ?? "") + "\n\n" + policy.instructions }
+              : {}),
             tools: context.tools?.filter(include),
-            messages: context.messages.map((m) =>
+            messages: context.messages.map((m, i) =>
               m.role === "system"
                 ? {
                     ...m,
+                    ...(i === 0 && policy?.instructions
+                      ? { sections: { ...m.sections, "weave.template": "\n\n" + policy.instructions } }
+                      : {}),
                     toolsAdded: m.toolsAdded?.filter(include),
                     toolsRemoved: m.toolsRemoved?.filter(include),
                   }

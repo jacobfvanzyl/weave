@@ -16,7 +16,12 @@ const variants = methods.map(({ name, input }) => {
     input.properties as Record<string, { type: "string" | "boolean" | "object" | "integer" }>,
   ).map(([field, schema]) => {
     const key = field.replace(/[A-Z]/g, (letter) => "_" + letter.toLowerCase());
-    const type = { string: "String", boolean: "bool", object: "Cursor", integer: "u64" }[schema.type];
+    const type = {
+      string: "String",
+      boolean: "bool",
+      object: field === "definition" ? "TemplateDefinition" : "Cursor",
+      integer: "u64",
+    }[schema.type];
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
@@ -34,6 +39,7 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::ProcessAction;
+use weave_thread_protocol::v2::TemplateDefinition;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag="method", content="args", rename_all_fields="camelCase", deny_unknown_fields)]

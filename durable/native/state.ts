@@ -6,7 +6,14 @@ import type {
   SubmissionRecord,
   Tx,
 } from "@earendil-works/pi-durable";
-import type { Body, Item, Queued, Rejection, TurnOutcome } from "../../protocol/thread/v2.ts";
+import type {
+  Body,
+  Item,
+  Queued,
+  Rejection,
+  TurnOutcome,
+  TemplateVersion,
+} from "../../protocol/thread/v2.ts";
 import type { Append, PolicyState, Settings, Snapshot, Turn } from "./types.ts";
 import type { Incoming } from "./protocol.ts";
 import { defineDoc, defineDocFamily, LiveDoc, InboxDoc } from "@earendil-works/pi-durable";
@@ -84,7 +91,8 @@ export async function session<T>(tx: Tx, root: Conversation, change: Change<T>):
   if (s.turn && s.turn.submission !== current) {
     const sub = (await tx.submission(s.turn.submission))!;
     const answer = sub.answer ? await tx.entry(sub.answer) : undefined;
-    append({ kind: "turnEnded", outcome: terminal(s.turn, sub, s.settings, answer) });
+    const requests = s.template?.definition.requests ?? s.settings.requests;
+    append({ kind: "turnEnded", outcome: terminal(s.turn, sub, { ...s.settings, requests }, answer) });
     delete s.turn;
   }
   if (current && !s.turn) {
@@ -115,6 +123,7 @@ export async function admit(
   command: Incoming,
   hash: string,
   ownerSession?: (id: string) => boolean,
+  template?: TemplateVersion,
 ): Promise<Body> {
   const { tx, root, append, live, inbox } = pi;
   const { generation, key } = command;
@@ -128,7 +137,16 @@ export async function admit(
   if (command.kind === "manage") {
     const { change } = command;
     if (change.kind === "close") close(s, pi);
-    else if (change.kind === "detachHome") s.home = null;
+    else if (change.kind === "useTemplate") {
+      if (s.turn || live.run || inbox.items.length || change.expected !== (s.template?.id ?? null))
+        return reject("invalid");
+      if (!template || template.id !== change.template) return reject("forbidden");
+      await tx.appendEntry(root.id, {
+        kind: "weave.template",
+        data: { from: change.expected, to: template.id },
+      });
+      s.template = template;
+    } else if (change.kind === "detachHome") s.home = null;
     else {
       if (!change.sessionId || !ownerSession?.(change.sessionId)) return reject("invalid");
       s.home = change.sessionId;
@@ -197,6 +215,7 @@ export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
     head: { generation: s.generation, entryId: (await tx.latestEntryId(root.id)) ?? 0 },
     closed: s.closed,
     home: s.home,
+    ...(s.template ? { template: s.template.id } : {}),
     active: (input?.data as InputData | undefined)?.turnId ?? null,
     queued: inbox.items.map((i) => ({ ...i.entry.data, text: i.content })),
     pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,

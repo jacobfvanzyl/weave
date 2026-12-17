@@ -1,6 +1,6 @@
 import type { Agent, TaskId, SubmissionId, Storage, JsonObject } from "@earendil-works/pi-durable";
 import type { createModels } from "@earendil-works/pi-ai/models";
-import type { Answer, Body, Cursor, Frame, Item } from "../../protocol/thread/v2.ts";
+import type { Answer, Body, Cursor, Frame, Item, TemplateVersion } from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
 import type { Decision } from "../../protocol/compute/policy.ts";
 import type { Preview } from "../processes/contract.ts";
@@ -31,6 +31,7 @@ export type Selection = {
   compute?: string | null;
 };
 export type Target = Selection & {
+  template?: string;
   process?: Preview;
   home?: string | null;
   grant?: string;
@@ -85,6 +86,7 @@ export type Service = {
   reconcile?: Execute;
 };
 export type Services = {
+  defaults?: Selection;
   session(id: string): Selection | null;
   files: Service & {
     // Select the grant synchronously. Resolve its revision outside Pi's commit.
@@ -98,6 +100,9 @@ export type Services = {
 export type Sql = (statement: string, ...args: (string | number | null)[]) => Record<string, unknown>[];
 export type Atomic = <T>(fn: () => T) => T;
 export type Options = {
+  initialTemplate?: TemplateVersion;
+  resources?: Selection;
+  resolveTemplate?: (id: string) => MaybeAsync<TemplateVersion | undefined>;
   instructions?: string;
   threadId: string;
   grant: Grant;
@@ -122,6 +127,7 @@ export type Turn = {
   uncertain?: boolean;
 };
 export type PolicyState = {
+  template?: TemplateVersion;
   threadId: string;
   generation: string;
   settings: Settings & { placement: Placement };

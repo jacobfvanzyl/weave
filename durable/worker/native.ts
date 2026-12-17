@@ -72,6 +72,9 @@ export class NativeThread extends DurableObject<NativeEnv> {
         threadId: this.#env.THREAD_ID,
         grant: grant(),
         instructions: row?.instructions ?? undefined,
+        resources: { environment: "test", compute: "small" },
+        initialTemplate: row?.template,
+        resolveTemplate: row ? (id) => directory(env).resolve(id) : undefined,
         services: async (sql, atomic, caller) => ({
           ...(await connectedFixtures(sql, atomic, caller)),
           children: row && !row.parent ? children(env, row.id) : undefined,

@@ -8,6 +8,7 @@ import { ready, result, waitingTools } from "../waits.ts";
 import { digest, project, protocol, validate } from "./protocol.ts";
 import { admit, bind, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
+import { capabilities } from "./templates.ts";
 import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";
 
@@ -29,6 +30,7 @@ export class Thread {
   private pi!: Harness;
   private root!: Conversation;
   private watch!: ConversationWatch;
+  private resolveTemplate?: Runtime["resolveTemplate"];
 
   static async open(options: Runtime) {
     const thread = new Thread();
@@ -41,18 +43,41 @@ export class Thread {
       if (service?.caller !== undefined && service.caller !== threadId) throw Error("Wrong service caller");
     }
     Object.assign(thread, { threadId, services: tools, alarm, background, broadcast });
-    const registry = waitingTools(catalog(tools), async (task, name, args, api, ctx) => {
-      await api.commit(
-        (tx) =>
-          session(tx, thread.root, (s, { append }) => {
-            if (!s.turn || s.turn.cancel || s.turn.call) return;
-            const call: Call = { task, name, args, callId: String(task) };
-            propose(s, append, call, tools);
-            s.turn.call = call;
-          }),
-        ctx,
-      );
-    });
+    const descriptions = catalog(tools);
+    const accepts = capabilities(
+      grant.settings,
+      ["weave_wait_until", "weave_ask", ...descriptions.map((t) => t.name)],
+      tools.defaults ?? { compute: options.resources?.compute, environment: options.resources?.environment },
+    );
+    if (options.resolveTemplate)
+      thread.resolveTemplate = async (id) => {
+        const candidate = await options.resolveTemplate!(id);
+        // A Durable Object RPC result can carry a disposal symbol. Persist only JSON.
+        return candidate?.id === id && accepts(candidate.definition) ? copy(candidate) : undefined;
+      };
+    const registry = waitingTools(
+      descriptions,
+      async (task, name, args, api, ctx) => {
+        await api.commit(
+          (tx) =>
+            session(tx, thread.root, (s, { append }) => {
+              if (!s.turn || s.turn.cancel || s.turn.call) return;
+              const call: Call = { task, name, args, callId: String(task) };
+              propose(s, append, call, tools);
+              s.turn.call = call;
+            }),
+          ctx,
+        );
+      },
+      () =>
+        thread.#edit(
+          (s) =>
+            !!s.turn &&
+            !s.closed &&
+            !s.turn.cancel &&
+            (!s.template || s.template.definition.tools.includes("weave_wait_until")),
+        ),
+    );
     const advance = () => {
       if (thread.root && !thread.#stopping) background(thread.#serial(() => thread.#advance()));
     };
@@ -63,9 +88,15 @@ export class Thread {
         models: model.install(
           () =>
             thread.#edit((s) => {
-              if (!s.turn || s.closed || s.turn.cancel || s.turn.spent >= s.settings.requests) return false;
+              if (
+                !s.turn ||
+                s.closed ||
+                s.turn.cancel ||
+                s.turn.spent >= (s.template?.definition.requests ?? s.settings.requests)
+              )
+                return false as const;
               s.turn.spent++;
-              return true;
+              return { template: s.template ? copy(s.template.definition) : undefined };
             }),
           (name) => !name.startsWith("mcp_") || tools.mcp?.available(name) === true,
         ),
@@ -80,7 +111,15 @@ export class Thread {
       context,
     );
     thread.root = await thread.pi.root(context, { agent: model.agent });
-    await thread.#edit((s) => bind(s, threadId, model.binding));
+    await thread.#edit(async (s, { tx, root }) => {
+      const first = !s.generation;
+      bind(s, threadId, model.binding);
+      if (first && options.initialTemplate) {
+        if (!accepts(options.initialTemplate.definition)) throw Error("Template unavailable");
+        s.template = options.initialTemplate;
+        await tx.appendEntry(root.id, { kind: "weave.template", data: { from: null, to: s.template.id } });
+      }
+    });
     thread.watch = await thread.root.watch(context, { min: 1 });
     thread.watch.start(async (call) => {
       if (
@@ -173,8 +212,12 @@ export class Thread {
       }
       await this.alarm(Date.now() + heartbeat);
       const hash = await digest(b);
+      const version =
+        view.owner && b.kind === "manage" && b.change.kind === "useTemplate"
+          ? await this.resolveTemplate?.(b.change.template)
+          : undefined;
       const receipt = await this.#edit((s, pi) =>
-        admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined),
+        admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined, version),
       );
       view.send(this.#frame(receipt));
       await this.#advance();

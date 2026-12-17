@@ -16,6 +16,7 @@ export async function open(
   services: Options["services"] = connectedFixtures,
   model = grant(),
   instructions?: string,
+  config?: Partial<Pick<Options, "initialTemplate" | "resolveTemplate" | "resources">> & { owner?: boolean },
 ) {
   const threadId = "wt-" + randomBytes(16).toString("base64url");
   const frame = (body: unknown) => ({ protocol: "weave.thread.v2", threadId, body });
@@ -26,12 +27,14 @@ export async function open(
     await current?.dispose();
     frames.length = 0;
     view = {
+      owner: config?.owner,
       send: (f) => frames.push(f.body),
       attach(value) {
         this.attached = value;
       },
     };
     current = await local(dir, {
+      ...config,
       threadId,
       grant: model,
       instructions,

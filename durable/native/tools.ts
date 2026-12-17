@@ -91,6 +91,7 @@ const api = {
     args: opt(
       obj({
         key: opt(str()),
+        template: opt(str()),
         threadId: opt(str()),
         generation: opt(str()),
         text: opt(str()),
@@ -128,7 +129,7 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
   if (services.children && child) {
     const { method } = child;
     c.service = "children";
-    c.target = { grant: s.generation };
+    c.target = { grant: s.generation, ...(s.template ? { template: s.template.id } : {}) };
     c.key = s.generation + "/" + callId;
     if (method === "thread.create" || method === "thread.prompt" || method === "thread.cancel")
       c.requestId = callId;
@@ -178,12 +179,28 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   const refuse = (message: string) => {
     c.reply = result(message, true);
   };
+  const requirements = s.template?.definition;
+  if (requirements && !requirements.tools.includes(name)) return refuse("Tool outside this Template");
+  const selection = () => (s.home ? services.session(s.home) : { tree: s.tree, ...services.defaults });
+  if (
+    requirements &&
+    (name === shell.name ||
+      name === "weave_terminal" ||
+      (name === api.name && typeof args.method === "string" && args.method.startsWith("process.")))
+  ) {
+    const target = selection();
+    if (
+      (requirements.compute && requirements.compute !== target?.compute) ||
+      (requirements.environment && requirements.environment !== target?.environment)
+    )
+      return refuse("Template requirements unavailable");
+  }
   if (
     services.processes &&
     (launchTools.some((t) => t.name === name) ||
       (name === api.name && typeof args.method === "string" && args.method.startsWith("process.")))
   ) {
-    const context = s.home ? services.session(s.home) : { tree: s.tree };
+    const context = selection();
     if (!context || (s.home && !context.compute && name !== api.name)) return refuse("Compute unavailable");
     c.service = "processes";
     c.key = s.generation + "/" + callId;
@@ -205,7 +222,7 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   if (file && [args.path, args.to].some((p) => p !== undefined && !relativePath(p)))
     return refuse("Use a path inside the working tree");
   if (!service) return refuse("Tool unavailable");
-  const context = s.home ? services.session(s.home) : { tree: s.tree };
+  const context = selection();
   if (c.service !== "mcp" && !context?.tree) return refuse("Select a working tree first");
   if (c.service === "compute" && !context?.compute) return refuse("Select a compute policy first");
   const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;

@@ -1,0 +1,184 @@
+import type { DirectoryReply, DirectoryRequest, TemplateVersion } from "../../protocol/thread/v2.ts";
+import type { Atomic, Sql } from "./types.ts";
+import { DirectoryError, templates, commandKey, type Allow } from "./templates.ts";
+
+export type Parent = { threadId: string; generation: string };
+export type Reservation = {
+  id: string;
+  parent: string;
+  generation: string;
+  instructions: string | null;
+  template?: TemplateVersion;
+};
+
+// One durable reservation ledger for Node and Durable Objects. Immutable
+// creation choices live here. Subsequent policy changes live only in Pi.
+export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) => string, allow: Allow) {
+  const versions = templates(sql);
+  sql(`CREATE TABLE IF NOT EXISTS threads (
+    id TEXT PRIMARY KEY, object_id TEXT UNIQUE NOT NULL, parent TEXT NOT NULL,
+    generation TEXT NOT NULL, request TEXT NOT NULL, UNIQUE(parent,generation,request))`);
+  sql(`CREATE TABLE IF NOT EXISTS named_threads (
+    thread_id TEXT PRIMARY KEY REFERENCES threads(id), name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+    instructions TEXT NOT NULL)`);
+  sql(`CREATE TABLE IF NOT EXISTS creation_templates (
+    id TEXT PRIMARY KEY REFERENCES threads(id), template TEXT NOT NULL)`);
+
+  function lookup(object: string): Reservation | null {
+    const [row] = sql(
+      `SELECT t.id,parent,generation,instructions,template FROM threads t
+      LEFT JOIN named_threads ON thread_id=t.id LEFT JOIN creation_templates c ON c.id=t.id
+      WHERE object_id=?`,
+      object,
+    );
+    if (!row) return null;
+    const template = row.template ? versions.get(String(row.template)) : undefined;
+    if (row.template && !template) throw new DirectoryError("Missing Template");
+    return {
+      id: String(row.id),
+      parent: String(row.parent),
+      generation: String(row.generation),
+      instructions: row.instructions === null ? null : String(row.instructions),
+      template,
+    };
+  }
+  function list(parent?: Parent) {
+    const rows = parent
+      ? sql(
+          "SELECT id FROM threads WHERE parent=? AND generation=? ORDER BY rowid",
+          parent.threadId,
+          parent.generation,
+        )
+      : sql("SELECT id FROM threads ORDER BY rowid");
+    return rows.map((row) => String(row.id));
+  }
+  function resolve(id: string) {
+    const version = versions.get(id);
+    return version && allow(version.definition) ? version : undefined;
+  }
+  function reserve(key: string, parent: string, scope: string, template?: string | null) {
+    if (!commandKey.safeParse(key).success) throw new DirectoryError("Invalid creation key");
+    const args = [parent, scope, key];
+    const [prior] = sql(
+      `SELECT t.id,template FROM threads t LEFT JOIN creation_templates c ON t.id=c.id
+      WHERE parent=? AND generation=? AND request=?`,
+      ...args,
+    );
+    if (prior) {
+      if (prior.template !== (template ?? null)) throw new DirectoryError("Creation key conflict");
+      return String(prior.id);
+    }
+    if (template != null && !resolve(template)) throw new DirectoryError("Template requirements unavailable");
+    if (Number(sql("SELECT COUNT(*) AS n FROM threads")[0].n) >= 4096)
+      throw new DirectoryError("Directory full");
+    const suffix = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15))))
+      .replaceAll("+", "-")
+      .replaceAll("/", "_");
+    const id = "wt-d_" + suffix;
+    sql("INSERT INTO threads VALUES(?,?,?,?,?)", id, objectId(id), ...args);
+    if (template) sql("INSERT INTO creation_templates VALUES(?,?)", id, template);
+    return id;
+  }
+  function create(key: string, parent?: Parent, template?: string | null) {
+    return atomic(() => reserve(key, parent?.threadId ?? "", parent?.generation ?? "", template));
+  }
+  function bot(key: string, name: string, instructions: string, template?: string | null) {
+    if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(name) || /^wt-/i.test(name))
+      throw new DirectoryError(
+        "Use a Bot name of up to 48 letters, digits, underscores or hyphens, starting with a letter. The wt- prefix is reserved.",
+      );
+    if (instructions.length > 2048)
+      throw new DirectoryError("Bot instructions are limited to 2048 characters.");
+    return atomic(() => {
+      const threadId = reserve(key, "", "bot", template);
+      const [prior] = sql("SELECT name,instructions FROM named_threads WHERE thread_id=?", threadId);
+      if (prior) {
+        if (prior.name !== name || prior.instructions !== instructions)
+          throw new DirectoryError("Bot creation key conflict.");
+      } else {
+        if (sql("SELECT 1 FROM named_threads WHERE name=?", name).length)
+          throw new DirectoryError("Bot name already reserved.");
+        sql("INSERT INTO named_threads VALUES(?,?,?)", threadId, name, instructions);
+      }
+      return { threadId, name };
+    });
+  }
+
+  function handle(input: DirectoryRequest): DirectoryReply {
+    const fields = Object.keys(input).length;
+    try {
+      switch (input.kind) {
+        case "list":
+          if (fields === 1) return { kind: "list", threadIds: list() };
+          break;
+        case "bots":
+          if (fields === 1)
+            return {
+              kind: "bots",
+              bots: sql("SELECT thread_id AS threadId,name FROM named_threads ORDER BY name").map((row) => ({
+                threadId: String(row.threadId),
+                name: String(row.name),
+              })),
+            };
+          break;
+        case "createBot":
+          if (
+            fields === ("template" in input ? 5 : 4) &&
+            typeof input.instructions === "string" &&
+            typeof input.name === "string" &&
+            typeof input.key === "string"
+          )
+            return {
+              kind: "bot",
+              key: input.key,
+              bot: bot(input.key, input.name, input.instructions, input.template),
+            };
+          break;
+        case "run":
+        case "create":
+          if (
+            fields === (input.kind === "create" && "template" in input ? 3 : 2) &&
+            typeof input.key === "string"
+          )
+            return {
+              kind: "created",
+              key: input.key,
+              threadId: atomic(() =>
+                reserve(
+                  input.key,
+                  "",
+                  input.kind === "run" ? "run" : "",
+                  input.kind === "create" ? input.template : undefined,
+                ),
+              ),
+            };
+          break;
+        case "templates":
+          if (fields === 1) return { kind: "templates", refs: versions.list() };
+          break;
+        case "template": {
+          const version = fields === 2 && versions.get(input.template);
+          if (!version) throw new DirectoryError("Unknown Template revision");
+          return { kind: "template", version };
+        }
+        case "publishTemplate":
+          return { kind: "template", version: atomic(() => versions.save(input)) };
+      }
+    } catch (error) {
+      return {
+        kind: "error",
+        message: error instanceof DirectoryError ? error.message : "Invalid directory request",
+      };
+    }
+    throw new DirectoryError("Invalid directory request");
+  }
+  return {
+    lookup,
+    list,
+    create,
+    handle,
+    resolve,
+    versions,
+    owns: (threadId: string) => !!sql("SELECT 1 FROM threads WHERE id=?", threadId).length,
+  };
+}

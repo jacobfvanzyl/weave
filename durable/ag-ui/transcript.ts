@@ -74,6 +74,7 @@ export class Transcript {
     return {
       weave: {
         head,
+        ...(this.state.template ? { template: this.state.template } : {}),
         closed,
         home,
         active,

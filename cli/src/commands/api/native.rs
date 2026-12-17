@@ -209,6 +209,24 @@ enum Operation {
 pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
     let prompt = |text| vec![Content::Text { text }];
     let (id, op) = match call {
+        Call::TemplateList {}
+        | Call::TemplateShow { .. }
+        | Call::TemplateCreate { .. }
+        | Call::TemplateRevise { .. } => return super::templates::execute(call).await,
+        Call::ThreadUseTemplate {
+            thread_id,
+            template,
+            expected,
+            generation,
+            key,
+        } => (
+            thread_id,
+            Operation::Submit {
+                key,
+                generation,
+                mutation: Mutation::Owner(Change::UseTemplate { template, expected }),
+            },
+        ),
         Call::ThreadSetHome {
             thread_id,
             session_id,
@@ -251,10 +269,13 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         | Call::BotShow { .. }
         | Call::BotCreate { .. }
         | Call::BotSend { .. } => return super::jobs::execute(call, true).await,
-        Call::ThreadCreate { key } => {
-            let reply = request(DirectoryRequest::Create { key: key.clone() })
-                .await
-                .with_context(|| format!("retry creation with --key {key:?}"))?;
+        Call::ThreadCreate { key, template } => {
+            let reply = request(DirectoryRequest::Create {
+                key: key.clone(),
+                template,
+            })
+            .await
+            .with_context(|| format!("retry creation with --key {key:?}"))?;
             let DirectoryReply::Created {
                 key: returned,
                 thread_id,

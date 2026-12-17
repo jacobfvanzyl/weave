@@ -2,6 +2,7 @@
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::ProcessAction;
+use weave_thread_protocol::v2::TemplateDefinition;
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -11,6 +12,31 @@ use weave_thread_protocol::v2::ProcessAction;
     deny_unknown_fields
 )]
 pub enum Call {
+    #[serde(rename = "template.list")]
+    TemplateList {},
+    #[serde(rename = "template.show")]
+    TemplateShow { template: String },
+    #[serde(rename = "template.create")]
+    TemplateCreate {
+        name: String,
+        key: String,
+        definition: TemplateDefinition,
+    },
+    #[serde(rename = "template.revise")]
+    TemplateRevise {
+        name: String,
+        base: u64,
+        key: String,
+        definition: TemplateDefinition,
+    },
+    #[serde(rename = "thread.useTemplate")]
+    ThreadUseTemplate {
+        thread_id: String,
+        template: String,
+        expected: Option<String>,
+        generation: Option<String>,
+        key: String,
+    },
     #[serde(rename = "process.list")]
     ProcessList { before: Option<u64> },
     #[serde(rename = "process.plan")]
@@ -81,6 +107,7 @@ pub enum Call {
         key: String,
         name: String,
         instructions: Option<String>,
+        template: Option<String>,
     },
     #[serde(rename = "bot.show")]
     BotShow { bot: String },
@@ -98,7 +125,10 @@ pub enum Call {
     #[serde(rename = "thread.list")]
     ThreadList {},
     #[serde(rename = "thread.create")]
-    ThreadCreate { key: String },
+    ThreadCreate {
+        key: String,
+        template: Option<String>,
+    },
     #[serde(rename = "thread.setHome")]
     ThreadSetHome {
         thread_id: String,

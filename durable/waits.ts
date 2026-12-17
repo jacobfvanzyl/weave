@@ -17,24 +17,27 @@ export const ask = {
   description: "Ask the person a question and wait for their answer.",
   inputSchema: obj({ question: str() }),
 };
-const sleep = defineTool({
-  name: "weave_wait_until",
-  description: "Wait until an ISO 8601 timestamp.",
-  parameters: obj({ until: str() }),
-  replay: "safe",
-  async execute({ until }, api) {
-    const at = Date.parse(until);
-    if (!Number.isFinite(at)) return result("Invalid timestamp", true);
-    if (api.now() >= at) return result("Deadline reached");
-    return { kind: "sleep", until: at, checkpoint: {} };
-  },
-});
+const sleep = (allowed: () => Promise<boolean>) =>
+  defineTool({
+    name: "weave_wait_until",
+    description: "Wait until an ISO 8601 timestamp.",
+    parameters: obj({ until: str() }),
+    replay: "safe",
+    async execute({ until }, api) {
+      if (!(await allowed())) return result("Wait unavailable", true);
+      const at = Date.parse(until);
+      if (!Number.isFinite(at)) return result("Invalid timestamp", true);
+      if (api.now() >= at) return result("Deadline reached");
+      return { kind: "sleep", until: at, checkpoint: {} };
+    },
+  });
 
 // Only this local phase is replay-safe. It records the intent and parks the
 // task. No MCP call or human request runs until the park has committed.
 export function waitingTools(
   catalog: ToolSpec[],
   record: (task: TaskId, name: string, args: JsonObject, api: ToolExecutionApi, ctx: Context) => unknown,
+  canWait: () => Promise<boolean>,
 ) {
   const registry = createRegistry();
   const calls = [ask, ...catalog].map(({ name, description, inputSchema }) =>
@@ -51,6 +54,6 @@ export function waitingTools(
       },
     }),
   );
-  registry.install(defineExtension({ name: "weave", tools: [...calls, sleep] }));
+  registry.install(defineExtension({ name: "weave", tools: [...calls, sleep(canWait)] }));
   return registry;
 }
