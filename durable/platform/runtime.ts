@@ -50,6 +50,10 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
       instructions: row.instructions ?? undefined,
       initialTemplate: row.template,
       resolveTemplate: directory.resolve,
+      related: (generation) => ({
+        parent: row.parent || null,
+        children: directory.list({ threadId: id, generation }),
+      }),
       services: async (sql, atomic, caller) => {
         const tools = await services(id, scope)(sql, atomic, caller);
         const canDelegate = !row.parent && (!scope || scope.binding.children);

@@ -8,6 +8,13 @@ export type Body =
   | { kind: "attach"; after?: Cursor | null }
   | { kind: "command"; generation: string; key: string; turnId: string; action: Action }
   | { kind: "manage"; generation: string; key: string; change: Change }
+  | /** Paired owner only. Private, connection-local responses never enter the transcript. */ {
+      kind: "resource";
+      generation: string;
+      key: string;
+      action: ResourceAction;
+    }
+  | { kind: "resourceResult"; key: string; result: ResourceResult }
   | { kind: "accepted"; key: string }
   | { kind: "rejected"; key: string; reason: Rejection }
   | { kind: "resetRequired"; head: Cursor }
@@ -29,8 +36,8 @@ export type Rejection =
 export type Queued =
   { kind: "input"; turnId: string; text: string } | { kind: "steer"; turnId: string; text: string };
 export type Item =
-  | { kind: "input"; turnId: string; text: string }
-  | { kind: "steer"; turnId: string; text: string }
+  | { kind: "input"; turnId: string; text: string; attachments?: Attachment[] | null }
+  | { kind: "steer"; turnId: string; text: string; attachments?: Attachment[] | null }
   | /** In conversation order, belongs to the preceding input. */ { kind: "assistant"; text: string }
   | { kind: "question"; turnId: string; requestId: string; question: string }
   | { kind: "answer"; turnId: string; requestId: string; answer: Answer }
@@ -43,8 +50,89 @@ export type Item =
       approvalId?: string | null;
     }
   | { kind: "toolStarted"; turnId: string; callId: string; processId?: string | null }
-  | { kind: "toolEnded"; turnId: string; callId: string; outcome: ToolOutcome; content: Content[] }
+  | {
+      kind: "toolEnded";
+      turnId: string;
+      callId: string;
+      outcome: ToolOutcome;
+      content: Content[];
+      visual?: Visual | null;
+      edit?: string | null;
+      media?: Attachment | null;
+    }
   | { kind: "turnEnded"; turnId: string; outcome: TurnOutcome };
+/** Immutable metadata. The original entry and an owner proof are required for bytes. */
+export type Visual = {
+  handle: string;
+  revision: number;
+  title: string;
+  text: string;
+  height?: number | null;
+  bytes: number;
+  sha256: string;
+};
+export type Attachment = { id: string; mediaType: string; name: string; bytes: number };
+export type ResourceAction =
+  | { kind: "visual"; entryId: number; handle: string; revision: number; sha256: string }
+  | { kind: "attachment"; entryId: number; id: string; offset: number }
+  | {
+      kind: "upload";
+      id: string;
+      mediaType: string;
+      name: string;
+      offset: number;
+      size: number;
+      data: string;
+    }
+  | { kind: "tree" }
+  | { kind: "related" }
+  | { kind: "directory"; path: string; hidden: boolean }
+  | { kind: "file"; path: string; ticket?: string | null }
+  | { kind: "edit"; entryId: number }
+  | { kind: "changes"; source: ReviewSource; path?: string | null };
+export type ResourceResult =
+  | { kind: "unavailable" }
+  | { kind: "visual"; html: string }
+  | { kind: "attachment"; data: string }
+  | { kind: "upload"; next: number }
+  | { kind: "related"; parent: string | null; children: string[] }
+  | { kind: "directory"; directories: string[]; files: string[]; truncated: boolean }
+  | { kind: "tree"; tree: string; directory: string; repo?: string | null; branch?: string | null }
+  | {
+      kind: "file";
+      path: string;
+      size: number;
+      revision: string;
+      ticket?: string | null;
+      data?: string | null;
+    }
+  | { kind: "edit"; path: string; before: string; after: string }
+  | { kind: "changes"; review: Review };
+export type ReviewSource =
+  { kind: "working" } | { kind: "branch"; name: string } | { kind: "commit"; oid: string };
+export type ChangeKind =
+  "added" | "deleted" | "modified" | "renamed" | "untracked" | "typeChanged" | "conflict";
+export type ChangedFile = { path: string; previousPath?: string | null; kind: ChangeKind };
+export type ReviewCommit = { oid: string; subject: string };
+export type ComparisonState = "ready" | "binary" | "tooLarge" | "unavailable" | "conflict";
+export type FileComparison = {
+  path: string;
+  revision: string;
+  state: ComparisonState;
+  before?: string | null;
+  after?: string | null;
+};
+export type Review = {
+  repo: string;
+  worktree: string;
+  base?: string | null;
+  head?: string | null;
+  files: ChangedFile[];
+  truncated: boolean;
+  branches: string[];
+  commits: ReviewCommit[];
+  comparison?: FileComparison | null;
+};
 /** Queueing reserves the caller's turn ID. A steer targets exactly one running turn. */
 export type Action =
   | { kind: "submit"; prompt: Content[] }

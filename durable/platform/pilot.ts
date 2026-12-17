@@ -17,6 +17,8 @@ import { manifests } from "./manifests.ts";
 import { ownerControl } from "./owner.ts";
 import { serveNative } from "./bridge.ts";
 import type { ResourcesModule } from "./resources.ts";
+import { viewer } from "./preview.ts";
+import { displays } from "../native/publications.ts";
 import { runtime } from "./runtime.ts";
 import { platformStore, type Store } from "./store.ts";
 import { privateLogin, subscription } from "./subscription.ts";
@@ -97,9 +99,13 @@ async function start() {
     const login = privateLogin(join(home, "login"));
     cleanup.push(() => login.close());
     const model = subscription(login.credentials);
-    const tools = catalog({ ...owner.services(), processes: processTools(owner.processes, "catalog") }).map(
-      (t) => t.name,
-    );
+    const preview = viewer(bin);
+    const services = { ...owner.services(), preview };
+    const tools = catalog({
+      ...services,
+      displays: displays(services),
+      processes: processTools(owner.processes, "catalog"),
+    }).map((t) => t.name);
     const root = join(home, "platform");
     if (!init && !existsSync(join(root, "directory.sqlite"))) throw Error("Directory missing");
     store = platformStore(
@@ -119,7 +125,7 @@ async function start() {
       resources: owner.selection,
       grant: model.grant,
       processes: owner.processes,
-      services: (_, scope) => () => owner.services(scope),
+      services: (_, scope) => () => ({ ...owner.services(scope), ...(!scope ? { preview } : {}) }),
       failure: () => console.error("Pi background task unavailable."),
     });
     cleanup.push(() => pi.close());

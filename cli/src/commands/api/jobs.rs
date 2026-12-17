@@ -17,6 +17,7 @@ use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::Item;
 use weave_thread_protocol::v2::NamedThread;
 use weave_thread_protocol::v2::Queued;
+use weave_thread_protocol::v2::ToolOutcome;
 use weave_thread_protocol::v2::TurnOutcome;
 
 use super::call::Call;
@@ -298,6 +299,7 @@ pub(super) async fn execute(call: Call, json: bool) -> anyhow::Result<ExitCode> 
     .with_context(|| {
         format!("lost contact after admission {receipt}, inspect the Thread before retrying")
     })?;
+    result.include_alternatives();
     receipt["outcome"] = outcome;
     receipt["text"] = json!(result.text);
     if json {
@@ -321,10 +323,24 @@ struct ResultReader {
     seen: u64,
     selected: bool,
     text: String,
+    alternatives: Vec<(String, String)>,
     ended: Option<TurnOutcome>,
 }
 
 impl ResultReader {
+    // A text client still gets the conclusion of a Visual-only answer.
+    // Replace earlier revisions from this turn in their original position.
+    fn include_alternatives(&mut self) {
+        for (_, caption) in self.alternatives.drain(..) {
+            if !caption.is_empty() && !self.text.contains(&caption) {
+                if !self.text.is_empty() {
+                    self.text.push_str("\n\n");
+                }
+                self.text.push_str(&caption);
+            }
+        }
+    }
+
     fn record(&mut self, key: &str, entry: u64, item: &Item) {
         if entry <= self.seen {
             return;
@@ -333,6 +349,31 @@ impl ResultReader {
         match item {
             Item::Input { turn_id, .. } => self.selected = turn_id == key,
             Item::Assistant { text } if self.selected => self.text.push_str(text),
+            Item::ToolEnded {
+                turn_id,
+                outcome: ToolOutcome::Succeeded,
+                visual,
+                media,
+                content,
+                ..
+            } if turn_id == key => {
+                if let Some(page) = visual {
+                    if let Some((_, text)) = self
+                        .alternatives
+                        .iter_mut()
+                        .find(|(id, _)| id == &page.handle)
+                    {
+                        text.clone_from(&page.text);
+                    } else {
+                        self.alternatives
+                            .push((page.handle.clone(), page.text.clone()));
+                    }
+                } else if let Some(file) = media
+                    && let Some(Content::Text { text }) = content.first()
+                {
+                    self.alternatives.push((file.id.clone(), text.clone()));
+                }
+            }
             Item::TurnEnded { turn_id, outcome } if turn_id == key => {
                 self.ended = Some(outcome.clone());
                 self.selected = false;
@@ -413,11 +454,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn visual_only_replies_use_the_last_revision_without_repeating_the_answer() {
+        let mut reader = ResultReader::default();
+        let page = |turn: &str, revision: u64, text: &str| Item::ToolEnded {
+            turn_id: turn.into(),
+            call_id: revision.to_string(),
+            outcome: ToolOutcome::Succeeded,
+            content: vec![],
+            visual: Some(Box::new(weave_thread_protocol::v2::Visual {
+                handle: "page".into(),
+                revision,
+                title: "Delay".into(),
+                text: text.into(),
+                sha256: "a".repeat(64),
+                height: None,
+                bytes: 10,
+            })),
+            media: None,
+            edit: None,
+        };
+        reader.record("turn", 1, &page("turn", 1, "First measurement"));
+        reader.record("turn", 2, &page("turn", 2, "Saved 620 ms."));
+        reader.record("turn", 3, &page("other", 3, "Unrelated"));
+        reader.include_alternatives();
+        reader.record("turn", 4, &page("turn", 4, "Saved 620 ms."));
+        reader.include_alternatives();
+        assert_eq!(reader.text, "Saved 620 ms.");
+    }
+
+    #[test]
     fn a_retry_keeps_output_racing_the_receipt_exactly_once() {
         let mut reader = ResultReader::default();
         let input = |id: &str| Item::Input {
             turn_id: id.into(),
             text: "hello".into(),
+            attachments: None,
         };
         let output = |text: &str| Item::Assistant { text: text.into() };
         reader.record("retry", 1, &input("retry"));

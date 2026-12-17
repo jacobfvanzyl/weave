@@ -4,6 +4,7 @@ import { bool, compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
 import { fileRead, relativePath } from "./file-policy.ts";
+import { displayTools, pageId } from "./publications.ts";
 import { ask, result, unknown } from "../waits.ts";
 
 const path = obj({ path: str() });
@@ -165,6 +166,7 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
 export function catalog(services: Services) {
   return [
     ...fileTools(services),
+    ...(services.displays ? displayTools(services) : []),
     ...(services.processes ? launchTools : services.compute ? [shell] : []),
     api,
     ...(services.mcp?.tools ?? []),
@@ -217,6 +219,36 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
     append({ kind: "question", requestId: callId, question: args.question });
     return;
   }
+  if (services.displays && displayTools(services).some((t) => t.name === name)) {
+    c.service = "displays";
+    c.key = s.generation + "/" + callId;
+    if (args.path !== undefined) {
+      const context = selection();
+      if (
+        !context?.tree ||
+        !services.files.resource ||
+        !services.files.pin ||
+        !relativePath(args.path) ||
+        !args.path ||
+        (requirements && !requirements.tools.includes("weave_read"))
+      )
+        return refuse("Working Tree access unavailable");
+      const bound = services.files.resolve({
+        ...context,
+        name: "weave_read",
+        args: { path: args.path },
+        home: s.home,
+        key: c.key,
+      });
+      if (!bound) return refuse("Working Tree access unavailable");
+      c.target = bound;
+      c.pinning = true;
+    } else {
+      c.target = {};
+      present(c as Operation, services.displays, append);
+    }
+    return;
+  }
   if (name.startsWith("client_")) {
     const service = services.client;
     const target = service?.resolve({ name, args, home: null });
@@ -266,7 +298,7 @@ export function present(c: Operation, service: Service, append: Append) {
       ? c.target.approval
       : c.service === "processes"
         ? c.target.process?.confirm
-        : c.service !== "files" || !fileRead(name)
+        : c.service !== "displays" && (c.service !== "files" || !fileRead(name))
   )
     c.requestId = callId;
   append({
@@ -288,7 +320,29 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
     receipt && (receipt.state === "failed" || receipt.state === "succeeded" || receipt.state === "cancelled")
       ? receipt.state
       : "unknown";
-  append({ kind: "toolEnded", callId: c.callId, outcome, content: [] });
+  const display = c.service === "displays" && outcome === "succeeded" ? receipt : undefined;
+  const visual = display?.page?.visual;
+  const media = display?.media;
+  const edit = c.service === "files" && outcome === "succeeded" ? receipt?.edit?.path : undefined;
+  append({
+    kind: "toolEnded",
+    callId: c.callId,
+    outcome,
+    content: visual
+      ? [
+          { kind: "text", text: visual.text },
+          { kind: "attachment", id: pageId(visual), mediaType: "text/html" },
+        ]
+      : media
+        ? [
+            { kind: "text", text: media.alt },
+            { kind: "attachment", id: media.attachment.id, mediaType: media.attachment.mediaType },
+          ]
+        : [],
+    ...(visual ? { visual } : {}),
+    ...(media ? { media: media.attachment } : {}),
+    ...(edit ? { edit } : {}),
+  });
   // Even when an external mutation is unconfirmed, the final publication
   // of local edits can have a verified revision.
   const tree = c.target.tree;
@@ -302,6 +356,6 @@ export function finish(s: PolicyState, append: Append, receipt?: Receipt | null)
     s.turn!.uncertain = true;
     c.reply = unknown("Operation outcome unknown. Do not repeat this call.");
   } else {
-    c.reply = result(receipt.text || outcome, outcome !== "succeeded");
+    c.reply = result(receipt.text || outcome, outcome !== "succeeded", receipt.preview?.png);
   }
 }

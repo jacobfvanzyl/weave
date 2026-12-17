@@ -1,22 +1,25 @@
 import type { LiveState, Conversation, ConversationWatch, EntryId } from "@earendil-works/pi-durable";
-import type { Body, Frame, Cursor } from "../../protocol/thread/v2.ts";
+import type { Body, Frame, Cursor, ResourceResult } from "../../protocol/thread/v2.ts";
 import type { Change } from "./state.ts";
 import type { Call, Operation, Receipt, Runtime, Send, Services, Snapshot, View } from "./types.ts";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Harness } from "@earendil-works/pi-durable";
 import { ready, result, waitingTools } from "../waits.ts";
-import { digest, project, protocol, validate } from "./protocol.ts";
+import { digest, project, protocol, validate, validCommand } from "./protocol.ts";
 import { admit, bind, close, session, snapshot } from "./state.ts";
 import { configure } from "./model.ts";
 import { canonical } from "../canonical.ts";
 import { capabilities } from "./templates.ts";
 import { fileRead } from "./file-policy.ts";
 import { catalog, finish, present, propose } from "./tools.ts";
+import { checkedSource, displays, preview, render, saveDisplay, savedBody } from "./publications.ts";
+import { selectFiles, stored, Transfers, unavailable } from "./resources.ts";
 
 const heartbeat = 60_000;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
 export class Thread {
+  #transfers = new WeakMap<object, Transfers>();
   #tail = Promise.resolve();
   #busy = false;
   #launch?: AbortController;
@@ -36,14 +39,16 @@ export class Thread {
   private root!: Conversation;
   private watch!: ConversationWatch;
   private resolveTemplate?: Runtime["resolveTemplate"];
+  private related?: Runtime["related"];
 
   static async open(options: Runtime) {
     const thread = new Thread();
+    thread.related = options.related;
     const { storage, grant, placement, services, sql, alarm, background, broadcast, threadId } = options;
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
     const model = configure(grant, placement);
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
-    const tools = await services(sql, options.atomic, threadId);
+    const tools = { ...(await services(sql, options.atomic, threadId)) };
     const { scope } = options;
     if (scope) {
       thread.scope = scope;
@@ -51,6 +56,8 @@ export class Thread {
       tools.defaults = { ...scope.selection };
       tools.session = () => null;
     }
+    delete tools.displays;
+    if (!scope) tools.displays = displays(tools);
     for (const service of [tools.mcp, tools.compute, tools.client]) {
       if (service?.caller !== undefined && service.caller !== threadId) throw Error("Wrong service caller");
     }
@@ -74,11 +81,25 @@ export class Thread {
       async (task, name, args, api, ctx) => {
         await api.commit(
           (tx) =>
-            session(tx, thread.root, (s, { append }) => {
+            session(tx, thread.root, async (s, pi) => {
+              const { append } = pi;
               if (!s.turn || s.turn.cancel || s.turn.call) return;
               const call: Call = { task, name, args, callId: String(task) };
               if (scope && !scope.allows(name)) call.reply = result("Tool unavailable", true);
-              else propose(s, append, call, tools);
+              else {
+                if (
+                  (name === render || name === preview) &&
+                  !args.path &&
+                  !args.html &&
+                  args.sha256 &&
+                  tools.preview &&
+                  tools.displays
+                ) {
+                  const html = await checkedSource(pi, args.sha256);
+                  if (html) call.args = { ...args, html };
+                }
+                propose(s, append, call, tools);
+              }
               s.turn.call = call;
             }),
           ctx,
@@ -234,19 +255,59 @@ export class Thread {
     return state;
   }
 
-  receive(frame: unknown, view: View) {
-    return this.#serial(async () => {
+  async receive(frame: unknown, view: View) {
+    const read = await this.#serial(async () => {
       const b = validate(frame, this.threadId, view);
       if (b.kind === "attach") {
         view.attach(false);
         const state = await this.#publish();
         const { head } = state;
         if (b.after && (b.after.generation !== head.generation || b.after.entryId > head.entryId))
-          return view.send(this.#frame({ kind: "resetRequired", head }));
+          return void view.send(this.#frame({ kind: "resetRequired", head }));
         await this.#history(b.after?.entryId ?? 0, head, (f) => view.send(f));
         view.send(this.#frame(state));
         view.attach(true);
         return;
+      }
+      const connection = view.connection ?? view;
+      let transfers = this.#transfers.get(connection);
+      if (!transfers && view.owner) {
+        transfers = new Transfers();
+        this.#transfers.set(connection, transfers);
+      }
+      if (b.kind === "resource") {
+        const { key, generation, action } = b;
+        const reply = (result: ResourceResult) =>
+          void view.send(this.#frame({ kind: "resourceResult", key, result }));
+        if (this.scope || !transfers || generation !== this.#last?.head.generation) return reply(unavailable);
+        if (action.kind === "related") {
+          try {
+            const links = await this.related?.(generation);
+            return reply(links ? { kind: "related", ...links } : unavailable);
+          } catch {
+            return reply(unavailable);
+          }
+        }
+        if (action.kind === "upload") {
+          const open = await this.#edit((s) => !s.closed);
+          return reply(open ? transfers.upload(action) : unavailable);
+        }
+        if ("entryId" in action)
+          return reply(await this.#edit((_, pi) => stored(pi, action)).catch(() => unavailable));
+        const files = transfers;
+        const select = () => this.#edit((s) => selectFiles(s, this.services));
+        const target = await select();
+        if (!target) return reply(unavailable);
+        // Fetch without blocking commands or delivery to another viewer.
+        // Recheck the selection and grant after I/O, before releasing bytes.
+        return async () => {
+          const result = await files.files(this.services.files, target, action).catch(() => unavailable);
+          await this.#serial(async () => {
+            if (this.#stopping || !view.attached) return;
+            const current = await select();
+            reply(view.owner && current && canonical(target) === canonical(current) ? result : unavailable);
+          });
+        };
       }
       await this.alarm(Date.now() + heartbeat);
       const hash = await digest(b);
@@ -256,11 +317,27 @@ export class Thread {
           : undefined;
       const receipt = await this.#edit((s, pi) => {
         if (this.scope && !this.scope.active()) close(s, pi);
-        return admit(s, pi, b, hash, view.owner ? (id) => !!this.services.session(id) : undefined, version);
+        return admit(
+          s,
+          pi,
+          b,
+          hash,
+          view.owner ? (id) => !!this.services.session(id) : undefined,
+          version,
+          transfers,
+        );
       });
+      if (
+        receipt.kind === "accepted" &&
+        b.kind === "command" &&
+        validCommand(b) &&
+        (b.action.kind === "submit" || b.action.kind === "steer")
+      )
+        transfers?.clear(b.action.prompt.filter((p) => p.kind === "attachment"));
       view.send(this.#frame(receipt));
       await this.#advance();
     });
+    await read?.();
   }
 
   setHome(home: string | null) {
@@ -357,7 +434,10 @@ export class Thread {
     const work = async () => {
       const processes = c.service === "processes" ? this.services.processes : undefined;
       const preview = await processes?.preview(c).catch(() => undefined);
-      const binding = c.service === "files" ? await files.pin?.(c.target).catch(() => undefined) : undefined;
+      const binding =
+        c.service === "files" || c.service === "displays"
+          ? await files.pin?.(c.target).catch(() => undefined)
+          : undefined;
       await this.#serial(async () => {
         if (this.#stopping || this.#pinKey !== c.key) return;
         this.#pinKey = undefined;
@@ -393,12 +473,17 @@ export class Thread {
             return;
           }
           const expected = saved.args.expectedRevision ?? minimum;
-          if (!fileRead(saved.name) && expected != null && expected !== binding.revision) {
+          if (
+            c.service !== "displays" &&
+            !fileRead(saved.name) &&
+            expected != null &&
+            expected !== binding.revision
+          ) {
             saved.reply = result("Working Tree changed. Read the current revision before editing.", true);
             return;
           }
           saved.target = { ...saved.target, revision: binding.revision, revisionId: binding.revisionId };
-          present(saved as Operation, files, append);
+          present(saved as Operation, c.service === "displays" ? this.services.displays! : files, append);
         });
         await this.#advance();
       });
@@ -445,7 +530,7 @@ export class Thread {
         this.#busy = false;
         this.#launch = undefined;
         if (this.#stopping) return;
-        await this.#edit((s, pi) => {
+        await this.#edit(async (s, pi) => {
           const { append } = pi;
           if (receipt?.state === "retry") {
             s.turn!.call!.retry = Date.now() + 1000;
@@ -455,6 +540,13 @@ export class Thread {
           if (this.scope && !this.scope.active() && receipt?.state !== "publish") {
             close(s, pi);
             if (receipt) receipt = { state: receipt.state };
+          }
+          if (c.service === "displays" && receipt) {
+            receipt = s.turn?.cancel || s.closed ? { state: "cancelled" } : await saveDisplay(pi, receipt);
+          }
+          if (c.service === "files" && receipt?.state === "succeeded" && receipt.edit) {
+            const saved = await pi.tx.doc(savedBody, pi.root.id, "edit/" + c.callId, null);
+            saved.body = JSON.stringify(receipt.edit);
           }
           finish(s, append, receipt);
         });

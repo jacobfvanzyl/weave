@@ -63,16 +63,16 @@ function terminal(turn: Turn, sub: SubmissionRecord, settings: Settings, answer?
 // Keep only policy for the current run. Pi may start the next follow-up in
 // the same commit that settled the previous input. Use the submission ID,
 // never the order of watch notifications, to bind a turn to its budget.
-type InputData = Omit<Queued, "text">;
+type InputData = Omit<Queued, "text"> & { text?: string };
 type Inbox = {
   items: {
     id: SubmissionId;
     mode: "steer" | "followUp";
-    content: string;
+    content: string | import("./resources.ts").Picks["content"];
     entry: { kind: string; data: InputData };
   }[];
 };
-type Session = { tx: Tx; root: Conversation; append: Append; live: LiveState; inbox: Inbox };
+export type Session = { tx: Tx; root: Conversation; append: Append; live: LiveState; inbox: Inbox };
 export type Change<T> = (s: PolicyState, pi: Session) => T | Promise<T>;
 export async function session<T>(tx: Tx, root: Conversation, change: Change<T>): Promise<T> {
   const s = await tx.doc(Policy, root.id);
@@ -125,6 +125,7 @@ export async function admit(
   hash: string,
   ownerSession?: (id: string) => boolean,
   template?: TemplateVersion,
+  transfers?: import("./resources.ts").Transfers,
 ): Promise<Body> {
   const { tx, root, append, live, inbox } = pi;
   const { generation, key } = command;
@@ -184,13 +185,23 @@ export async function admit(
     }
   }
   if (submit || action.kind === "steer") {
+    const multipart = action.prompt.some((p) => p.kind === "attachment");
+    const picks = multipart && ownerSession && !s.application ? transfers?.picks(action.prompt) : undefined;
+    if (multipart && !picks) return reject("invalid");
     await root.admit(tx, {
       type: "input",
       requestId: submit ? "turn/" + turnId : "steer/" + key,
-      content: action.prompt.map((p) => (p.kind === "text" ? p.text : "")).join("\n"),
+      content: picks?.content ?? action.prompt.map((p) => (p.kind === "text" ? p.text : "")).join("\n"),
       whenBusy: submit ? "followUp" : "steer",
       ...(submit ? { onAbort: "keep" as const } : { whenIdle: "reject" as const }),
-      entry: { kind: "weave.input", data: { kind: submit ? "input" : "steer", turnId } },
+      entry: {
+        kind: "weave.input",
+        data: {
+          kind: submit ? "input" : "steer",
+          turnId,
+          ...(picks ? { text: picks.text, attachments: picks.attachments } : {}),
+        },
+      },
     });
     // Pi consumes steers AND a follow-up at a final boundary. While a
     // generation can still end, put the steer first in Pi's one-at-a-time
@@ -221,7 +232,11 @@ export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
     ...(s.application ? { application: { ...s.application } } : {}),
     ...(s.template ? { template: s.template.id } : {}),
     active: (input?.data as InputData | undefined)?.turnId ?? null,
-    queued: inbox.items.map((i) => ({ ...i.entry.data, text: i.content })),
+    queued: inbox.items.map((i) => ({
+      kind: i.entry.data.kind,
+      turnId: i.entry.data.turnId,
+      text: typeof i.content === "string" ? i.content : (i.entry.data.text ?? ""),
+    })),
     pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,
     partial: visible(live.generation?.message),
   };

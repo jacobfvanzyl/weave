@@ -42,6 +42,18 @@ export class PairedAgent extends Transcript {
       return prepared;
     };
     if (action.kind === "cancel") return send(action);
+    // File bytes travel only over the authenticated owner connection.
+    // Keep their opaque references intact, including on exact-key retries.
+    if (action.prompt.some((p) => p.kind === "attachment")) {
+      if (
+        this.state.application ||
+        !turnId ||
+        !runId ||
+        action.prompt.some((p) => p.kind === "attachment" && (!p.id || !p.mediaType))
+      )
+        throw Error("Attachments unavailable.");
+      return { kind: "command", generation, key: runId, turnId, action };
+    }
     const [part] = action.prompt;
     if (action.prompt.length !== 1 || part?.kind !== "text") throw Error("Expected one text prompt.");
     if (action.kind === "steer") return send({ kind: "steer", text: part.text });

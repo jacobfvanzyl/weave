@@ -1,4 +1,5 @@
 // Pi's scoped data plane. No repository, native helper, mount or Computer.
+import { repository, review, type ReviewGrant } from "./review.ts";
 import { privatePath } from "./paths.ts";
 import { createTwoFilesPatch } from "diff";
 import { digest, TreeError } from "@pandofs/contracts/sdk";
@@ -8,7 +9,7 @@ import type { WorkingTree } from "./index.ts";
 
 // The owner resolves this on every use. id identifies an immutable grant,
 // never a bearer token. The scoped service remains the final authority.
-export type FileGrant = { id: string; files: WorkingTree; writable: boolean };
+export type FileGrant = ReviewGrant & { id: string; writable: boolean };
 type Lookup = (tree: string) => FileGrant | undefined;
 const maximum = 32768;
 const windowSize = 24;
@@ -264,6 +265,26 @@ export function nativeFiles(lookup: Lookup): Services["files"] {
         ? await mutation(files, c, path, () => !!access(t, true))
         : await read(files, c, path);
       if (!write && !access(t)) return failed("Original grant unavailable");
+      // An edit receipt must never depend on the ability to build its
+      // optional comparison, especially when reconciling a lost reply.
+      if (write && reply.state === "succeeded" && reply.revision && access(t) && c.name !== "weave_rename") {
+        try {
+          const old = await inspect(files, t.revision, path);
+          const next = await inspect(files, reply.revision, path);
+          if (
+            (!old || old.kind === "file") &&
+            (!next || next.kind === "file") &&
+            (old?.size ?? 0) + (next?.size ?? 0) <= 160000
+          ) {
+            const before = old ? text(await files.read(t.revision, path)) : "";
+            const after = next ? text(await files.read(reply.revision, path)) : "";
+            if (access(t) && !before.includes("\0") && !after.includes("\0"))
+              reply.edit = { path: string(c.args.path), before, after };
+          }
+        } catch {
+          /* Preserve the verified operation outcome. */
+        }
+      }
       return reply;
     } catch (error) {
       if (write && c.started) return { state: "unknown" };
@@ -297,6 +318,80 @@ export function nativeFiles(lookup: Lookup): Services["files"] {
       )
         return null;
       return { home, tree, directory, grant: grant.id };
+    },
+    repository(t) {
+      if (!t.tree || !access(t)) return;
+      const grant = lookup(t.tree);
+      if (grant?.id === t.grant && grant) return repository(grant, t.directory ?? "");
+    },
+    async review(t, source, path) {
+      const files = access(t);
+      const grant = t.tree ? lookup(t.tree) : undefined;
+      if (!files || !grant || grant.id !== t.grant || !t.revision || files.id(t.revision) !== t.revisionId)
+        throw Error("Grant unavailable");
+      const result = await review(grant, t.directory ?? "", t.revision, source, path);
+      if (!access(t)) throw Error("Grant revoked");
+      return result;
+    },
+    async directory(t, name, hidden) {
+      const tree = access(t);
+      const path = pathAt(t.directory ?? "", name);
+      if (!tree || !t.revision || tree.id(t.revision) !== t.revisionId || privatePath(path))
+        throw Error("Directory unavailable");
+      const { items } = await tree.client.request({ kind: "browse", revision: tree.id(t.revision), path });
+      const result = { directories: [] as string[], files: [] as string[], truncated: false };
+      const prefix = path ? path + "/" : "";
+      let bytes = 0;
+      for (const item of items) {
+        const leaf = item.path.slice(prefix.length);
+        if (
+          !item.path.startsWith(prefix) ||
+          !relativePath(leaf) ||
+          leaf.includes("/") ||
+          privatePath(item.path) ||
+          item.kind === "link" ||
+          (!hidden && leaf.startsWith("."))
+        )
+          continue;
+        if ((bytes += Buffer.byteLength(leaf) + 4) > 64000) {
+          result.truncated = true;
+          break;
+        }
+        (item.kind === "directory" ? result.directories : result.files).push(leaf);
+      }
+      if (!access(t)) throw Error("Grant revoked");
+      return result;
+    },
+    async resource(t, name, offset, length) {
+      const files = access(t);
+      if (!files || !t.revision || files.id(t.revision) !== t.revisionId) throw Error("Grant unavailable");
+      const path = pathAt(t.directory ?? "", name);
+      if (
+        privatePath(path) ||
+        ![offset, length].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+        length > 1024 * 1024
+      )
+        throw Error("Invalid read");
+      const revision = files.id(t.revision);
+      const node = await inspect(files, t.revision, path);
+      if (!node || node.kind !== "file" || offset > node.size) throw Error("Expected a regular file");
+      const bytes = new Uint8Array(Math.min(node.size - offset, length));
+      for (let n = 0; n < bytes.length; n += 256 * 1024) {
+        const size = Math.min(bytes.length - n, 256 * 1024);
+        const part = await files.client.request({
+          kind: "read",
+          path,
+          revision,
+          offset: offset + n,
+          length: size,
+        });
+        if (part.id !== node.id || part.size !== node.size || part.hex.length !== size * 2 || !access(t))
+          throw Error("Changed file");
+        bytes.set(Buffer.from(part.hex, "hex"), n);
+      }
+      if (!access(t) || (bytes.length === node.size && digest("blob", Buffer.from(bytes)) !== node.id))
+        throw Error("File unavailable");
+      return { size: node.size, bytes };
     },
     async pin(target) {
       const files = access(target);

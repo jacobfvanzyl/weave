@@ -5,8 +5,16 @@ import { defineExtension, defineSignal, defineTool, createRegistry } from "@eare
 import { obj, str } from "@earendil-works/pi-schema";
 
 export const ready = defineSignal({ name: "weave.result", version: 1, schema: str() });
-export const result = (text: string, isError = false) => ({
-  output: [{ type: "text" as const, text }],
+type Output = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+export const result = (
+  text: string,
+  isError = false,
+  png?: string,
+): { output: Output[]; isError: boolean } => ({
+  output: [
+    { type: "text" as const, text },
+    ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
+  ],
   isError,
 });
 // Ask Pi to end the round rather than invite the model to issue the same effect

@@ -75,6 +75,12 @@ export class NativeThread extends DurableObject<NativeEnv> {
         resources: { environment: "test", compute: "small" },
         initialTemplate: row?.template,
         resolveTemplate: row ? (id) => directory(env).resolve(id) : undefined,
+        related: row
+          ? async (generation) => ({
+              parent: row.parent || null,
+              children: await directory(env).list({ threadId: row.id, generation }),
+            })
+          : undefined,
         services: async (sql, atomic, caller) => ({
           ...(await connectedFixtures(sql, atomic, caller)),
           children: row && !row.parent ? children(env, row.id) : undefined,
@@ -138,6 +144,7 @@ export class NativeThread extends DurableObject<NativeEnv> {
         return socket.close(1008, "Client grant required");
       }
       await this.#thread.receive(frame, {
+        connection: socket,
         owner: !!this.env.DIRECTORY_ID,
         get attached() {
           return socket.deserializeAttachment()?.attached;

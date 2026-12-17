@@ -170,6 +170,77 @@ async function fixture(
   };
 }
 
+test("owner review and previews read bounded exact Working Tree revisions and the explicit Git companion", async (t) => {
+  const f = await fixture(t);
+  const tree = f.tree.client.tree;
+  let active = true;
+  let git: { directory: string; branch: string } | undefined;
+  const files = nativeFiles((id) =>
+    id === tree && active ? { id: "scope", files: f.tree, writable: true, git } : undefined,
+  );
+  const t1 = { tree, grant: "scope", revision: f.edit, revisionId: f.tree.id(f.edit) };
+  assert.equal((await files.resource!(t1, "source", 0, 0)).size, 8);
+  assert.equal(Buffer.from((await files.resource!(t1, "source", 2, 3)).bytes).toString(), "pro");
+  for (const path of [".git/config", ".env", "../source", "/source", "./base"])
+    await assert.rejects(files.resource!(t1, path, 0, 100));
+  await assert.rejects(files.resource!({ ...t1, revisionId: f.tree.id(1) }, "base", 0, 5));
+  const working = { kind: "working" } as const;
+  const result = await files.review!(t1, working, "source");
+  assert.deepEqual(result.files, [{ path: "source", kind: "added" }]);
+  assert.equal(result.comparison?.before, "");
+  assert.equal(result.comparison?.after, "approved");
+  assert.equal(result.head, t1.revisionId);
+  assert.equal(result.base, f.tree.id(1));
+  await assert.rejects(files.review!(t1, { kind: "branch", name: "main" }));
+  const prior = await files.review!(t1, { kind: "commit", oid: f.tree.id(1) }, "base");
+  assert.equal(prior.comparison?.after, "initial");
+  const directory = f.dir + "/private-base";
+  mkdirSync(directory);
+  const cmd = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd: directory, encoding: "utf8" },
+    );
+  cmd("init", "--quiet", "--template=", "--initial-branch=main");
+  writeFileSync(directory + "/base", "initial");
+  cmd("add", "base");
+  cmd("commit", "-qm", "First");
+  cmd("branch", "previous");
+  writeFileSync(directory + "/base", "updated");
+  cmd("commit", "-qam", "Second");
+  git = { directory, branch: "main" };
+  const list = await files.review!(t1, working, "base");
+  assert.deepEqual(list.files, [
+    { path: "base", kind: "modified" },
+    { path: "source", kind: "untracked" },
+  ]);
+  assert.equal(list.comparison?.before, "updated");
+  assert.equal(list.comparison?.after, "initial");
+  assert.deepEqual(list.branches, ["main", "previous"]);
+  for (const selection of [
+    { kind: "branch" as const, name: "previous" },
+    { kind: "commit" as const, oid: list.commits[0].oid },
+  ]) {
+    const answer = await files.review!(t1, selection, "base");
+    assert.equal(answer.comparison?.before, "initial");
+    assert.equal(answer.comparison?.after, "updated");
+  }
+  await assert.rejects(files.review!(t1, { kind: "commit", oid: "HEAD^" }));
+  await assert.rejects(files.review!(t1, { kind: "branch", name: "--help" }));
+  active = false;
+  await assert.rejects(files.resource!(t1, "source", 0, 10));
+  await assert.rejects(files.review!(t1, working));
+});
+
 test("live verification catches up to the exact scoped edit but never a superseding revision", async (t) => {
   const f = await fixture(t, "permanent", false, undefined, true);
   const proof = await f.attached.reserve(f.edit, true);

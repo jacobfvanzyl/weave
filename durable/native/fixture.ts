@@ -26,6 +26,15 @@ export function grant(
     if (last.role === "user" && typeof last.content === "string") {
       const [verb, ...words] = last.content.split(" ");
       const text = words.join(" ");
+      if (verb === "visual")
+        return message(
+          fauxToolCall("html_render", {
+            title: "Test page",
+            html: "<h2>private sample</h2>",
+            text: "Visible alternative",
+          }),
+          { stopReason: "toolUse" },
+        );
       if (verb === "api") return call("api", text.startsWith("{") ? JSON.parse(text) : { method: text });
       if (verb === "ask") return call("ask", { question: text });
       if (verb === "sleep") return call("wait_until", { until: text });

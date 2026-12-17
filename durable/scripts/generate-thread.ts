@@ -19,7 +19,9 @@ function type(n: ts.TypeNode): string {
     // Keep other directory replies small. The Rust representation has
     // no effect on the generated wire format or JSON Schema.
     const name = n.typeName.getText();
-    return name === "ProcessResult" ? "Box<ProcessResult>" : name;
+    return ["ProcessResult", "Review", "Visual", "ResourceResult"].includes(name)
+      ? "Box<" + name + ">"
+      : name;
   }
   if (ts.isArrayTypeNode(n)) return "Vec<" + type(n.elementType) + ">";
   if (ts.isUnionTypeNode(n) && n.types.length === 2 && n.types[1].getText() === "null")

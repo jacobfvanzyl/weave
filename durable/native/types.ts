@@ -17,7 +17,13 @@ import type { ToolSpec, result, unknown } from "../waits.ts";
 export type Command = Extract<Body, { kind: "command" }>;
 export type Snapshot = Extract<Body, { kind: "state" }>;
 export type Send = (frame: Frame) => void;
-export type View = { owner?: boolean; attached?: boolean; attach(value: boolean): void; send: Send };
+export type View = {
+  connection?: object;
+  owner?: boolean;
+  attached?: boolean;
+  attach(value: boolean): void;
+  send: Send;
+};
 export type Placement = "worker" | "local";
 export type Settings = {
   model: { provider: string; modelId: string };
@@ -64,6 +70,10 @@ export type Receipt = {
   text?: string;
   revision?: number;
   notes?: string;
+  page?: import("./publications.ts").Page;
+  media?: import("./publications.ts").SavedMedia;
+  preview?: { png: string; sha256: string; html?: string };
+  edit?: { path: string; before: string; after: string };
   retried?: boolean;
 };
 export type Call = {
@@ -71,7 +81,7 @@ export type Call = {
   name: string;
   args: JsonObject;
   callId: string;
-  service?: "files" | "compute" | "processes" | "mcp" | "children" | "client";
+  service?: "files" | "compute" | "processes" | "mcp" | "children" | "client" | "displays";
   key?: string;
   target?: Target;
   requestId?: string;
@@ -99,7 +109,26 @@ export type Service = {
 export type Services = {
   defaults?: Selection;
   session(id: string): Selection | null;
+  preview?: import("./publications.ts").Previewer;
+  displays?: Service;
   files: Service & {
+    directory?(
+      target: Target,
+      name: string,
+      hidden: boolean,
+    ): Promise<{ directories: string[]; files: string[]; truncated: boolean }>;
+    resource?(
+      target: Target,
+      path: string,
+      offset: number,
+      length: number,
+    ): Promise<{ size: number; bytes: Uint8Array<ArrayBuffer> }>;
+    review?(
+      target: Target,
+      source: import("../../protocol/thread/v2.ts").ReviewSource,
+      path?: string,
+    ): Promise<import("../../protocol/thread/v2.ts").Review>;
+    repository?(target: Target): { repo: string; branch?: string } | undefined;
     // Select the grant synchronously. Resolve its revision outside Pi's commit.
     pin?(target: Target): Promise<{ revision: number; revisionId: string }>;
   };
@@ -124,6 +153,7 @@ export type Options = {
   initialTemplate?: TemplateVersion;
   resources?: Selection;
   resolveTemplate?: (id: string) => MaybeAsync<TemplateVersion | undefined>;
+  related?: (generation: string) => MaybeAsync<{ parent: string | null; children: string[] }>;
   instructions?: string;
   threadId: string;
   grant: Grant;

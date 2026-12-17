@@ -29,6 +29,11 @@ export function validate(frame: unknown, threadId: string, view: View) {
     if (body.after && !id(body.after.generation)) throw Error("Invalid cursor");
     return body;
   }
+  if (body.kind === "resource") {
+    if (!view.attached || !view.owner || !id(body.key) || body.key.length > 128)
+      throw Error("Expected attached owner");
+    return body;
+  }
   if ((body.kind !== "command" && body.kind !== "manage") || !view.attached || !id(body.key))
     throw Error("Expected attached command");
   return body;
@@ -37,7 +42,10 @@ export function validCommand(c: Extract<Incoming, { kind: "command" }>): c is Co
   if (!id(c.turnId) || !actionSchema.check(c.action)) return false;
   const a = c.action as Action;
   if (a.kind === "submit" || a.kind === "steer")
-    return a.prompt.length > 0 && a.prompt.every((p) => p.kind === "text" && id(p.text));
+    return (
+      a.prompt.length > 0 &&
+      a.prompt.every((p) => (p.kind === "text" ? id(p.text) : id(p.id) && id(p.mediaType)))
+    );
   if (a.kind === "answer") return id(a.requestId) && (a.answer.kind === "decision" || id(a.answer.text));
   return true;
 }
@@ -61,6 +69,10 @@ export function project(entry: EntryRecord): Item | undefined {
   const message = entry.model?.[0];
   if (entry.kind === "weave.input" && typeof message?.content === "string")
     return { ...(entry.data as Queued), text: message.content };
+  if (entry.kind === "weave.input" && message?.role === "user" && typeof message.content !== "string") {
+    const { kind, text, attachments, turnId } = entry.data as Extract<Item, { kind: "input" | "steer" }>;
+    return { kind, text, turnId, attachments };
+  }
   if (message?.role === "assistant") {
     const text = visible(message);
     if (text) return { kind: "assistant", text };

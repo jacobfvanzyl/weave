@@ -57,6 +57,16 @@ pub enum Body {
         key: String,
         change: Change,
     },
+    /// Paired owner only. Private, connection-local responses never enter the transcript.
+    Resource {
+        generation: String,
+        key: String,
+        action: ResourceAction,
+    },
+    ResourceResult {
+        key: String,
+        result: Box<ResourceResult>,
+    },
     Accepted {
         key: String,
     },
@@ -124,15 +134,17 @@ pub enum Item {
     Input {
         turn_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<Vec<Attachment>>,
     },
     Steer {
         turn_id: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attachments: Option<Vec<Attachment>>,
     },
     /// In conversation order, belongs to the preceding input.
-    Assistant {
-        text: String,
-    },
+    Assistant { text: String },
     Question {
         turn_id: String,
         request_id: String,
@@ -162,11 +174,257 @@ pub enum Item {
         call_id: String,
         outcome: ToolOutcome,
         content: Vec<Content>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visual: Option<Box<Visual>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        edit: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        media: Option<Attachment>,
     },
     TurnEnded {
         turn_id: String,
         outcome: TurnOutcome,
     },
+}
+
+/// Immutable metadata. The original entry and an owner proof are required for bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Visual {
+    pub handle: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub revision: u64,
+    pub title: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<u64>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    pub media_type: String,
+    pub name: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub bytes: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResourceAction {
+    Visual {
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        entry_id: u64,
+        handle: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        revision: u64,
+        sha256: String,
+    },
+    Attachment {
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        entry_id: u64,
+        id: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        offset: u64,
+    },
+    Upload {
+        id: String,
+        media_type: String,
+        name: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        offset: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        size: u64,
+        data: String,
+    },
+    Tree {},
+    Related {},
+    Directory {
+        path: String,
+        hidden: bool,
+    },
+    File {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket: Option<String>,
+    },
+    Edit {
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        entry_id: u64,
+    },
+    Changes {
+        source: ReviewSource,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResourceResult {
+    Unavailable {},
+    Visual {
+        html: String,
+    },
+    Attachment {
+        data: String,
+    },
+    Upload {
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        next: u64,
+    },
+    Related {
+        parent: Option<String>,
+        children: Vec<String>,
+    },
+    Directory {
+        directories: Vec<String>,
+        files: Vec<String>,
+        truncated: bool,
+    },
+    Tree {
+        tree: String,
+        directory: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        repo: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+    },
+    File {
+        path: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        size: u64,
+        revision: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ticket: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        data: Option<String>,
+    },
+    Edit {
+        path: String,
+        before: String,
+        after: String,
+    },
+    Changes {
+        review: Box<Review>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ReviewSource {
+    Working {},
+    Branch { name: String },
+    Commit { oid: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeKind {
+    Added,
+    Deleted,
+    Modified,
+    Renamed,
+    Untracked,
+    TypeChanged,
+    Conflict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ChangedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_path: Option<String>,
+    pub kind: ChangeKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ReviewCommit {
+    pub oid: String,
+    pub subject: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ComparisonState {
+    Ready,
+    Binary,
+    TooLarge,
+    Unavailable,
+    Conflict,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct FileComparison {
+    pub path: String,
+    pub revision: String,
+    pub state: ComparisonState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct Review {
+    pub repo: String,
+    pub worktree: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    pub files: Vec<ChangedFile>,
+    pub truncated: bool,
+    pub branches: Vec<String>,
+    pub commits: Vec<ReviewCommit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<FileComparison>,
 }
 
 /// Queueing reserves the caller's turn ID. A steer targets exactly one running turn.

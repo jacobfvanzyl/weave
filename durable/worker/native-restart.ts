@@ -122,10 +122,10 @@ test(
       await runtime?.dispose();
       await rm(dir, { recursive: true, force: true });
     });
-    const start = await runtimeFor(
-      join(dir, "objects"),
-      { THREAD_ID: threadId, CLIENT_SECRET: config.clientSecret },
-    );
+    const start = await runtimeFor(join(dir, "objects"), {
+      THREAD_ID: threadId,
+      CLIENT_SECRET: config.clientSecret,
+    });
     runtime = start();
     const { port } = await runtime.ready;
     config.origin = "ws://127.0.0.1:" + port;
@@ -191,7 +191,9 @@ test(
     const resume = commandFor(
       transcript,
       parseInput({
-        threadId, runId: "second-device", messages: [],
+        threadId,
+        runId: "second-device",
+        messages: [],
         resume: [{ interruptId, status: "resolved", payload: { approved: true } }],
       }),
       { submit: false, question: false, approve: true },
@@ -296,14 +298,10 @@ test(
     const dir = await mkdtemp(join(tmpdir(), "wve-cli-"));
     const threadId = "wt-" + randomBytes(16).toString("base64url");
     const clientSecret = random();
-    const start = await runtimeFor(
-      join(dir, "objects"),
-      {
-        THREAD_ID: threadId,
-        CLIENT_SECRET: clientSecret,
-
-      },
-    );
+    const start = await runtimeFor(join(dir, "objects"), {
+      THREAD_ID: threadId,
+      CLIENT_SECRET: clientSecret,
+    });
     const runtime = start();
     t.after(async () => {
       await runtime.dispose();
@@ -495,6 +493,53 @@ async function managed(t: TestContext, processes?: ProcessPort) {
     },
   };
 }
+
+test(
+  "two paired clients recover an exact Visual from Pi after Worker and Dispatcher restart",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { thread, dir, wait, events, restart, restartDispatcher } = await managed(t);
+    const threadId = (await thread("create", "--key", "inline")).threadId;
+    await thread("prompt", threadId, "visual");
+    await wait(threadId);
+    const all = await events(threadId);
+    assert.equal(all.filter((i) => i.visual).length, 1);
+    assert.doesNotMatch(JSON.stringify(all), /private sample/);
+    for (let i = 0; i < 2; i++) {
+      if (i) {
+        await restart();
+        await restartDispatcher();
+      }
+      const frames: Body[] = [];
+      const view = await carried(join(dir, "dispatcher.sock"), threadId, (f) => frames.push(f.body));
+      try {
+        const send = (body: Body) => view.send({ protocol: "weave.thread.v2", threadId, body });
+        send({ kind: "attach" });
+        await until(async () => frames.some((f) => f.kind === "state"));
+        assert.doesNotMatch(JSON.stringify(frames), /private sample/);
+        const event = frames.find((b) => b.kind === "entry" && b.item.kind === "toolEnded" && b.item.visual);
+        assert.ok(event?.kind === "entry" && event.item.kind === "toolEnded" && event.item.visual);
+        const { handle, revision, sha256 } = event.item.visual;
+        const generation = event.cursor.generation;
+        send({
+          kind: "resource",
+          key: "view",
+          generation,
+          action: { kind: "visual", handle, revision, sha256, entryId: event.cursor.entryId },
+        });
+        await until(async () => frames.some((f) => f.kind === "resourceResult"));
+        assert.deepEqual(frames.at(-1), {
+          kind: "resourceResult",
+          key: "view",
+          result: { kind: "visual", html: "<h2>private sample</h2>" },
+        });
+      } finally {
+        view.close();
+      }
+    }
+    assert.deepEqual(await events(threadId), all);
+  },
+);
 
 test(
   "stock HttpAgent, SDK and CLI share approvals and receipts through the real Dispatcher",
@@ -717,7 +762,7 @@ test(
   "delegation requires approval and is restricted to direct children across restart",
   { skip: !binary, timeout: 60000 },
   async (t) => {
-    const { thread, wait, events, restart } = await managed(t);
+    const { thread, dir, wait, events, restart } = await managed(t);
     const parent = (await thread("create")).threadId;
     const stranger = (await thread("create")).threadId;
     await thread("set-home", parent, "a");
@@ -760,6 +805,25 @@ test(
     await restart();
     const child = data(await approve()).threadId;
     assert.ok(child && child !== stranger && child !== parent);
+    for (const threadId of [child, parent, stranger]) {
+      const frames: Body[] = [];
+      const view = await carried(join(dir, "dispatcher.sock"), threadId, (f) => frames.push(f.body));
+      try {
+        const send = (body: Body) => view.send({ protocol: "weave.thread.v2", threadId, body });
+        send({ kind: "attach" });
+        await until(async () => frames.some((f) => f.kind === "state"));
+        const generation = frames.find((f) => f.kind === "state")!.head.generation;
+        send({ kind: "resource", generation, key: "links", action: { kind: "related" } });
+        await until(async () => frames.some((f) => f.kind === "resourceResult"));
+        assert.deepEqual(frames.find((f) => f.kind === "resourceResult")!.result, {
+          kind: "related",
+          parent: threadId === child ? parent : null,
+          children: threadId === parent ? [child] : [],
+        });
+      } finally {
+        view.close();
+      }
+    }
     await ask(parent, "thread.create", { key: "one" });
     assert.equal(data(await approve()).threadId, child);
     assert.deepEqual(data(await read("thread.list")).threadIds, [parent, child]);

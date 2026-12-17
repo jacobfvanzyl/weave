@@ -12,7 +12,10 @@ function live({ message, item }: Change): AGUIEvent[] {
         role: "tool",
         toolCallId: message.toolCallId,
         content: message.content,
-        metadata: { ...serverTool, "weave:outcome": message.content },
+        metadata: {
+          ...serverTool,
+          "weave:outcome": item.kind === "toolEnded" ? item.outcome : message.content,
+        },
       },
     ];
   }

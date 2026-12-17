@@ -230,7 +230,7 @@ export class Transcript {
           id: messageId,
           role: "tool",
           toolCallId: item.callId,
-          content: item.outcome,
+          content: item.content.find((p) => p.kind === "text")?.text ?? item.outcome,
           ...(item.outcome === "succeeded" ? {} : { error: item.outcome }),
         };
         break;
