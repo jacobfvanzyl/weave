@@ -31,9 +31,15 @@ devices changed the same cell differently, show both versions.
   can show a note by ID. Closing the Block or ending the Session leaves
   the note and its pending edits intact.
 - Joining as a Host gives no library access. The person chooses what to
-  send to a Thread or kernel. The [owning Host](0044-threads-have-their-own-identity-and-one-authority.md)
-  still controls the work. A note can retain a completed answer without
+  send to a Thread or kernel. [Pi Durable](0047-native-thread-protocol.md)
+  owns the Thread and [a Computer](0048-computers-and-execution.md) can
+  run a kernel. A note can retain a completed answer without
   storing the conversation or a terminal's scrollback.
+
+The [17 December review](../research/2026-12-17-client-consolidation.md#coppermind)
+updates the execution references after ADRs 0047–0049. The Dispatcher
+remains the intended device-facing library authority. The storage experiment
+uses synthetic documents and leaves the transport and encoding open.
 
 The [implementation plan](../research/file-based-notes-in-weave.md#implementation-plan)
 records the proposed encoding, component boundaries and tests. This decision

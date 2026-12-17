@@ -119,7 +119,7 @@ A named, long-lived Thread with optional standing instructions. It keeps the sam
 _Avoid_: resident, persona, dot, always-on agent, profile
 
 **Home**:
-The optional Session a Thread uses for work that needs project files or compute. A Thread can have views in other Sessions.
+The optional Session whose resource defaults a Thread can follow. A Thread can choose its own resources, have views in other Sessions and keep working without a home.
 _Avoid_: workspace, memory store, Bot directory
 
 **Wake-up**:
@@ -149,7 +149,7 @@ One arrangement of Blocks in a Session: docked side by side and one above anothe
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows, docked or floating. Closing it closes a local thread, ends a terminal, stops viewing a Screen, returns an App Block’s window to the Mac or removes a view of a thread on another Host.
+What one place in a tab shows, docked or floating. Closing a view of a Thread or shared Process leaves the work running. Closing a Host terminal Block ends that terminal. Closing a Screen stops viewing it and closing an App Block returns its window to the Mac.
 _Avoid_: pane, panel, widget
 
 **App Block**:

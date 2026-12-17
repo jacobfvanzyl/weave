@@ -1,10 +1,12 @@
 # Notes in Weave
 
-[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026 · Revised 15 December 2026
+[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Proposal for review · 14 December 2026 · Revised 17 December 2026
+
+**Today** the app saves text and ink on this device. Shared search, sync, inline work and code cells below describe intended behavior. See the [client review and concurrent edits experiment](2026-12-17-client-consolidation.md#coppermind) for the boundary between capture, storage and execution.
 
 **Capture an idea anywhere in Pencil or text, then find it and connect it later.** That is the first release. A useful test is whether I reach for Weave when I have ten seconds, no keyboard, no network and no idea which Project this belongs to.
 
-**One note, one Coppermind file.** Write locally, sync through the Dispatcher, and use a Host when there is something to run. Keep the drawing editable in PencilKit and readable elsewhere. Use **Page** to read, write, draw and run code. Use **Canvas** to arrange those same cells in space. Apple Files access is out of scope.
+**One note, one Coppermind file.** Write locally and sync through the Dispatcher. Keep the drawing editable in PencilKit and readable elsewhere. Use **Page** to read, write, draw and run code. Use **Canvas** to arrange those same cells in space. Opening a note requires no Computer. Apple Files access is out of scope.
 
 **[Architecture decision](../adr/0046-devices-save-notes-and-the-dispatcher-keeps-the-library.md).** The device saves first. My Dispatcher stores and indexes the shared library. Mac, iPad and iPhone keep recent and pinned notes offline and fetch others on demand. Hosts get only what I send. Start with the new format and leave old files untouched.
 
@@ -102,9 +104,9 @@ From the cell handle or a search result, choose how to use *Studio → Wall* in 
 
 ### References to work in Weave
 
-**Threads and terminals are fully interactive inline from their first release.** I can type in a terminal, follow a conversation, send another prompt or answer a request without leaving Page or Canvas. The note owns the cell and its placements. The Host still runs the work. Removing the cell leaves that work alone.
+**Threads and Terminals are fully interactive inline from their first release.** I can type in a Terminal, follow a conversation, send another prompt or answer a request without leaving Page or Canvas. A cell points to a native Thread or Process. Removing it leaves that work alone.
 
-**Only a note opened in a Session can start a new Thread or terminal.** The Session supplies the Host and directory. Open the same note from Notes and I can work with existing sources. Open it in another Session and new work starts there. The existing cells stay connected to their original sources.
+**A note can start work without a Session.** Choose a new or existing Thread directly from Notes. Offer the current Session as an optional home. Use the same [Working Tree, Environment and Computer choices](../specs/wve-309-thread-v2.md#resource-selection) and placement review as the rest of the app. Existing references keep their original identities wherever I open the note.
 
 **An answer reference follows the latest completed answer until I freeze it.** The measurement changes from 180 cm to 186 cm. The Thread's next answer changes my live reference from 39 cm per side to 42 cm. If I'd already frozen the first answer, it would still read 39 cm. Neither action reruns the calculation. An independent copy is mine to edit.
 
@@ -228,16 +230,17 @@ Keep the last good copy while updating it. Evict only clean, closed notes outsid
 
 ## A library shared through the Dispatcher
 
-**The person's Dispatcher stores and indexes the shared library.** A phone can find a sketch the iPad synced even if every Host is asleep. No one chooses a Host, Project, directory or Session to take a note. A Host becomes relevant when the person asks for work to run.
+**The proposed library belongs to the person's Dispatcher.** A phone can find a sketch the iPad synced even if every Host is asleep. No one chooses a Host, Project, directory or Session to take a note. A Computer becomes relevant when the person approves execution.
 
 | Owner | What it keeps and does |
 | --- | --- |
 | Device | Immediate edits, durable unsent changes, recent and pinned documents, local search, Pencil input, undo and its own viewport. Show **On this iPad**, **Syncing**, **Synced** or **Review both**. |
 | Dispatcher | The person's library, durable `.cpr` revisions, change history, retry receipts, deletions and a searchable catalogue of titles, headings, tags, typed text, ink captions, links and backlinks. It runs no agents or kernels. |
-| Host | The thread, agent or notebook kernel for a selected task. It gets the inputs chosen for that task. Joining a Dispatcher grants no general note access. |
+| Thread | Pi Durable owns the conversation and requests. Only the reviewed selection crosses into its journal. |
+| Computer | An approved Process can run the kernel with the chosen inputs and grants. A Host or Computer gets no access to the library by joining. |
 | Session | A proposed `weave.note` [Block](../../app/src/session/blocks.ts) points to a Dispatcher and note ID, optionally a cell. Its Host keeps the layout. The app resolves the reference through its own pairing. No note body or file path goes into the layout. |
 
-The [Dispatcher already pairs devices](../adr/0030-the-dispatcher-is-the-hub-hosts-dial-out-to-it-and-devices-reach-every-host-through-it.md) and [keeps shared state for the inbox](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md). Add a proposed `notes` feature to [its existing API](../specs/wve-175-dispatcher.md#its-api) with explicit device access checks. An authenticated Host alone does not qualify. Library traffic ends at the Dispatcher. Agent and kernel work still travels over the connections it carries to Hosts. No change to the [Host directory listing API](../../protocol/src/files.rs) is needed.
+The [Dispatcher already pairs devices](../adr/0030-the-dispatcher-is-the-hub-hosts-dial-out-to-it-and-devices-reach-every-host-through-it.md) and [keeps shared state for the inbox](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md). Add a proposed `notes` feature to [its existing API](../specs/wve-175-dispatcher.md#its-api) with explicit device access checks. An authenticated Host alone does not qualify. Library traffic ends at the Dispatcher. Conversations go to Pi Durable. Kernel launches go through the same Process and placement checks as other commands. The [Host directory listing API](../../protocol/src/files.rs) stays independent.
 
 This extends [the Session model](../adr/0031-the-app-lays-out-blocks-in-sessions-their-host-keeps-under-projects-the-dispatcher-keeps.md) with a Block whose content exists independently of the Session's Host. The same note can appear in Sessions on different Hosts. Two views on one device share its working copy. Closing the last Block or deleting a worktree leaves the note intact. With the Host away, open it from Notes. With the Dispatcher away, keep taking notes in the [Tauri app](../adr/0033-the-ipad-and-iphone-run-the-macs-tauri-shell-and-capacitor-goes.md) and show which results are available locally.
 
@@ -294,7 +297,7 @@ JSON Canvas has no standard freehand stroke node. Export ink as a positioned ima
 
 Cells can use other cells as inputs. In *Three prints*, I could select **180 cm** in *Studio* and name it **Wall width**. On Page I pick that value for a calculation. On Canvas I can trace which measurements it uses. Drawing an ordinary arrow or moving the cells has no effect on the calculation.
 
-**Trace** is the default action on a live result. Show its source and inputs. In [the example](coppermind-cell-inputs.md) and its [Coppermind file](notes-example/spacing-inputs.cpr), correcting the wall to **186 cm** makes the spare width **84 cm**. The last Python result stays at **39 cm per side** with **Input changed**. Trace shows it used **78 cm**. The new measurement reaches a Host only when I send it.
+**Trace** is the default action on a live result. Show its source and inputs. In [the example](coppermind-cell-inputs.md) and its [Coppermind file](notes-example/spacing-inputs.cpr), correcting the wall to **186 cm** makes the spare width **84 cm**. The last Python result stays at **39 cm per side** with **Input changed**. Trace shows it used **78 cm**. The new measurement reaches a Thread or kernel only when I send it.
 
 ### Run code on Page
 
@@ -302,11 +305,11 @@ Cells can use other cells as inputs. In *Three prints*, I could select **180 cm*
 
 Import a Jupyter notebook as a Page. Map each Markdown cell to a single text cell even if it contains several paragraphs. Keep code cells and their saved outputs together. Preserve nbformat 4.5 IDs where possible, raw cells, attachments, metadata and unfamiliar output types. For **Export Page as .ipynb**, walk Page order, include ink previews, saved answers and descriptions of interactive Blocks in Markdown cells and flag anything that cannot round-trip, including Canvas positions. The sample's `spacing.ipynb` holds just the calculation. A full Page export would also include the sketch, text and decision.
 
-**Run** names the Host, directory and kernel. Start with one explicitly chosen Python environment and [Jupyter messaging](https://jupyter-client.readthedocs.io/en/stable/messaging.html). The Host manages the kernel and environment locally. Send the chosen code and inputs over the existing connection through the Dispatcher. Bind results to the submitted document revision, cell ID and execution ID. Return them to the app to save in the next package. If the cell has changed, show its earlier output separately. Connect, interrupt, restart, shut down and reconnect by execution ID. Borrow the retry discipline of [remote operations](../specs/wve-85-host-protocol.md#remote-operations). Those fixed programs cannot substitute for a stateful kernel.
+**Run** shows the Working Tree revision, relative directory, Environment version, Computer, lifetime, cost and kernel before approval. Start with a Python kernel using [Jupyter messaging](https://jupyter-client.readthedocs.io/en/stable/messaging.html). Manage it as a persistent [Process](../../durable/processes/README.md). A kernel needs a separate, scoped execution channel. Send just the chosen code and inputs. Bind results to the note revision, cell ID, input versions, Process ID and execution ID. Save them through the app. If the cell changed, keep its earlier output separately. Reconcile missing receipts by ID before offering another run. Interrupt, reconnect and shut down explicitly.
 
 Running a cell lets it act with the kernel's access to files, credentials and the network. Show the target and ask before running unfamiliar code. Opening files, attaching to a running kernel and receiving agent suggestions never execute code. Distinguish saved results from live state. Render text and images safely, limit output, and keep active HTML and scripts inert even when present in the file. See [Jupyter's trust model](https://jupyter-server.readthedocs.io/en/latest/operators/security.html).
 
-**Keep result** copies an explicit snapshot with its source. Offer a changed-source indicator when the recorded input or output has changed. Never infer reproducibility from a matching cell alone. Kernel history, other files and dependencies matter. Closing a Block detaches the view. An active kernel needs a visible owner, idle policy and confirmation before ending work with the Session.
+**Keep result** copies an explicit snapshot with its source. Offer a changed-source indicator when the recorded input or output has changed. Kernel history, other files and dependencies matter. Closing a Block or ending a Session detaches the view. Show the kernel under Processes with its deadline, warnings, budget and explicit Stop action.
 
 ### Later experiments with ink
 
@@ -315,9 +318,9 @@ After capture and retrieval work well, explore two tools separately. **Copy as t
 ### A thread that can help without owning the notes
 
 - **Find the earlier idea.** Start from text or a lasso. Offer a short list of passages with paths, headings and a reason such as “Studio → Wall mentions 180 cm.” Let the person open, link or dismiss. Later, compare sketch matching against what I can already find with captions and thumbnails.
-- **Ask about this.** Show exactly which text, image crop and linked passages will go into the prompt. Include the current draft when selected. State what will reach the chosen agent, including on another Host. A text-only path can use captions. The rest of the library stays out of the prompt. Once sent, the selection may persist in the thread journal.
+- **Ask about this.** Show exactly which text, image crop and linked passages will go into the prompt. Include the current draft when selected. Identify the destination Thread and model. A text-only path can use captions. The rest of the library stays out of the prompt. Once sent, the selection may persist in Pi’s journal.
 - **Keep a decision.** Show suggested text, link changes or code as a diff against a specific revision. Accept individual edits or save a separate note. If the original changed, recheck first. Distinguish an observation, a model inference and an executed result. Never replace original ink with a guess.
-- **What agents see.** Start with selected content. Later the Dispatcher can offer scoped search, backlink lookup and proposed edits as service tools through the [Host MCP server](../adr/0009-client-tools-through-a-host-owned-mcp-server.md). Limit them to the notes and actions the person chose for that thread. A note is data, including instructions inside it. An agent with shell access can still read copies explicitly placed in its working directory. Keep the library off Hosts by default.
+- **What agents see.** Start with selected content. Later, expose narrow search, backlink lookup and proposed edits through the [Weave API](../../protocol/api/README.md). Require an explicit grant tied to the Thread, note, operations and expiry. Recheck before returning data or committing. Treat all note content as data. Never mount the library as a Working Tree. A copy deliberately exported into a Working Tree becomes visible to its authorized readers.
 
 ## What to recover from Coppermind
 

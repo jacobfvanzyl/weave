@@ -1,16 +1,18 @@
 # Referencing work in Weave from a Coppermind note
 
-[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295/plan-file-based-notes-apple-pencil-canvases-and-notebooks-in-weave) · Design exploration · 15 December 2026 · [Notes in Weave](file-based-notes-in-weave.md)
+[WVE-295](https://linear.app/jacobfvanzyl/issue/WVE-295) · [WVE-299](https://linear.app/jacobfvanzyl/issue/WVE-299) · Design exploration · 15 December 2026 · Revised 17 December 2026 · [Notes in Weave](file-based-notes-in-weave.md)
+
+This proposal uses [native Threads](../adr/0047-native-thread-protocol.md), [Computers](../adr/0048-computers-and-execution.md) and [AG-UI](../adr/0049-ag-ui.md). The installed editor currently supports text and ink. See the [consolidation review](2026-12-17-client-consolidation.md#coppermind) for storage and access boundaries.
 
 ## Working inside the note
 
-**A Thread or terminal cell gives me the full interactive Block inline, from the first release that supports it. An answer reference follows the latest completed answer until I freeze it.** These choices apply on Page and Canvas. The note holds references to the work. The Host continues to run it.
+**A Thread or Terminal cell gives me the full interactive Block inline. An answer reference follows the latest completed answer until I freeze it.** Page and Canvas hold references to the same source. Pi Durable owns the conversation. Each running program has a Process ID.
 
 Take [Three prints](file-based-notes-in-weave.md#one-note-over-a-week) one step further. I open the note in my Studio Session on the Mac.
 
-1. In a blank cell I choose **New Thread**, select an agent and send my sketch and the three frame widths. I can read, prompt, steer, queue, interrupt and answer requests in the cell. The agent gets only what I send it.
+1. In a blank cell I choose **New Thread**, review its Template and resources, then send my sketch and the three frame widths. I can read, prompt, steer, queue, interrupt and answer requests in the cell. Pi gets only what I send it.
 2. I choose **Reference answer** below my sketch. The agent finishes with “Leave 39 cm at either end.” Weave saves that answer in the file automatically.
-3. I add a **New terminal** cell and check the measurement file in the same worktree. It says 186 cm. I can type, select, paste, search and scroll in the terminal. Its output stays out of the note unless I explicitly copy a selection.
+3. I add a **New Terminal** cell, review the chosen Computer and check the measurement file in the same Working Tree. It says 186 cm. I can type, select, paste, search and scroll. Its output stays out of the note unless I explicitly copy a selection.
 4. I send the correction in the Thread. The answer reference keeps 39 cm while the agent works. When the next answer completes it changes to 42 cm and saves again. My earlier calculation keeps its own inputs and saved result. Nothing reruns.
 5. I choose **Freeze answer**. That cell keeps the exact answer I see, even if a later turn finishes before my change reaches the Dispatcher. It still leads back to its turn. **Make independent copy** gives me editable text.
 
@@ -20,27 +22,27 @@ For a decision based on the first answer, freeze it before sending the correctio
 
 | Where I open the same note | Use existing work | Start from a blank cell |
 | --- | --- | --- |
-| Notes, outside a Session | Insert a reference and work in an existing Thread or terminal inline | Offer **Open in Session**. No new agent or shell here. |
-| Session A | The same references still resolve to their original sources | **New Thread** and **New terminal** use A's Host and directory. |
-| Session B, even on another Host | Work started in A still points to A | New work starts in B. Show its Host and directory before launch. |
-| Offline | Read saved answers and edit the note. Keep unsent prompt drafts local. | Wait for a connected Session. Never queue a shell launch, keystrokes or a prompt for automatic replay. |
+| Notes, outside a Session | Open a linked Thread or Process by ID | Start a Thread directly. For a Terminal, choose a Working Tree, Environment and Computer and review placement. |
+| Session A | Existing references keep their original IDs | Offer A as an optional home for a new Thread. Show which defaults are actually available. |
+| Session B on a different Host | The same IDs still resolve | Choose resources explicitly or use authorized defaults. Opening a view leaves the target alone. |
+| Offline | Read saved answers and edit the note. Keep unsent prompt drafts local. | Wait for the authority. Never replay a launch, keystroke or prompt automatically. |
 
-The context of this open view supplies the Session. Saving, syncing or copying the note never makes that Session a property of the file. A plain link remains available when I only want navigation.
+A Session can supply defaults. The note never takes ownership of the Session or its resources. Files-only access needs no lease. Choosing a Computer leaves it idle until execution is approved. Moving the home or changing resources preserves pending operations on their original approved targets.
 
-Use **Insert → From Weave**, paste a recognised link, or drag from another Block. Offer the full Block when the source is a Thread or terminal. From an answer, offer the live answer reference first. Reuse [the work index](../../app/src/session/work-index.ts) for suggestions. A closed Thread or disconnected Project can be missing from search. Resolve saved targets independently.
+Use **Insert → From Weave**, paste a recognised link, or drag from another Block. Offer a full Block for a Thread or Process and a live reference for an answer. Combine the native directory and Process list with the [Session index](../../app/src/session/work-index.ts). Resolve saved targets independently of discovery and check access each time.
 
-**Proposed ownership.** Create work through the Session's existing launch flow and record membership there, even if the inline cell is the only place showing it. Offer it under **From this directory**. Keep the note's own Block opaque to the [Session's membership and close handlers](../../app/src/components/session/session-view.tsx). A reference never adopts existing work into another Session. Removing a cell, undoing its insertion or closing Notes removes a view. Explicitly ending work or ending its owning Session follows the ordinary lifecycle. If closing the last Block would end that Session, identify the running work and offer to keep the Session. Reopening a reference cannot recreate an ended terminal.
+**Proposed ownership.** Save the Dispatcher and source identity in the cell. Closing Notes, removing the cell or ending a Session removes a view. Only an explicit Close Thread seals that Thread. Fresh commands follow their turn. An independent background Process or persistent Terminal has its own Stop control, budget and lifetime. Reopening a reference cannot recreate ended work.
 
-For a failed launch, separate “did the Host create it?” from “did the note save its ID?”. Keep a recoverable local record. Reconcile with the Session before offering another launch. Never guess by matching names. Respect existing restrictions, including the Bot Session's single Thread.
+For a failed launch, separate creation of the source from saving its ID. Keep the idempotency key and pending association in the local recovery store. Recover the Thread creation receipt or the original Process plan and approval before offering another launch. Never guess by matching names.
 
 ## The same controls in two places
 
-Reuse the [app's Thread and terminal bodies](../../app/src/components/session/blocks.tsx) with the source Host's controls. Today's terminal body looks up a terminal in the current Session. A reference needs to bind it to the source Host independently. Share the active connection and drafts across placements on a device. Keep scroll position, size and keyboard focus local to each view.
+Reuse the [Thread conversation](../../app/src/components/native-thread.tsx) and [Process view](../../app/src/components/processes/pane.tsx). Conversation turns can use AG-UI. Management, placement and Terminal control use the native API. Share drafts across views on one device. Keep scroll position, size and focus local to each view.
 
 - **Input.** Tap the composer or terminal and type directly. No activation step. The cell handle moves or resizes the cell. A gesture begun on paper stays with the note even if it crosses a Block. Pencil strokes begun in an ink cell stay there. Use the margin to scroll Page, and a two-finger gesture to pan Canvas. A visible focus control returns to the note. Escape inside a terminal goes to the program.
-- **Threads.** Only the focused input sends. Mark an [inbox request](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md) seen only when its actual card is visible in a focused window. Revalidate the exact pending ID before answering. A response on the Mac resolves that same request on iPad.
-- **Terminals.** Attach to the existing [Host stream](../../protocol/src/terminals.rs) using a fresh ticket. The [Host sizes the first stream, then follows the last one to type](../../host/src/terminals/mod.rs). Let that placement set the device's proposed size while other placements clip or scroll. Canvas zoom alone must never resize the shell.
-- **Navigation.** Reuse the active view when switching Page and Canvas. Drop hidden subscriptions when no longer needed. Opening a note can reconnect to existing work. A closed Thread shows saved history where available and an explicit action to reopen that same Thread. A missing owner leaves the view unavailable.
+- **Threads.** Only the focused input sends. A pending decision belongs to the exact Thread generation, turn and request. Recheck them before answering. Answering on the Mac resolves the same card on iPad. A glance at a note leaves unrelated Inbox items untouched.
+- **Terminals.** Restore the screen and output cursor passively. A person’s first input claims control at the current epoch. Hand back to Pi explicitly. If another view takes over, discard unacknowledged input and recheck the controller. Only an active controller may resize. Canvas zoom never resizes the shell.
+- **Navigation.** Reuse the current view when switching between Page and Canvas. Drop hidden subscriptions. A closed Thread shows readable history. A missing or replaced authority leaves a saved snapshot and an unavailable link. Opening or syncing a note never creates work.
 
 ## Which sources can work today?
 
@@ -49,34 +51,35 @@ The underlying reads below exist in Weave. The cell UI, cross-links and storage 
 | Source | Useful view | Identity and limits |
 | --- | --- | --- |
 | Project | Name, locations and **Notes mentioning this Project** | Use the [Dispatcher Project ID](../../protocol/src/dispatcher.rs). Refresh with `projects/get` by ID and verify the returned ID. Show when checked. [Project watches are still pending](../specs/wve-175-dispatcher.md). A new Session is a separate action. |
-| Thread or answer | Full interactive Thread, latest completed answer or frozen answer | Resolve the [Thread authority](../specs/wve-175-dispatcher.md#thread-authority). Keep the original Host ID for legacy Threads. A turn belongs to its Thread. |
-| Bot | Activity and the current Thread | Follow the Bot ID via `bots/watch`. Label a change of Thread. A citation from yesterday stays on yesterday's Thread. A disconnected Host can make the Bot look idle. Show connectivity separately. |
+| Thread or answer | Full interactive Thread, live answer or frozen answer | Resolve the [native Thread](../specs/wve-309-thread-v2.md) by Dispatcher, Thread ID and generation. Identify completed answers by turn ID and journal cursor. |
+| Bot | Named conversation | Persist the underlying Thread ID. A renamed Bot retains that identity. A different Thread using the old name cannot replace it. |
 | Inbox request | Whether a particular question still needs me | Use the [inbox item](../../app/src/session/inbox.ts). Open the actual request and recheck it there. A glance at the note must leave [seen state and alerts](../adr/0043-the-dispatcher-keeps-the-inbox-and-sends-pushes-directly.md) alone. |
-| Terminal | Full interactive terminal, or copy selected lines as text | Use the source Host and [terminal ID](../../protocol/src/terminals.rs). A later screen has no stable address for the same lines. |
+| Terminal or background command | Full Process view, or copied text | Resolve a [Process ID](../../durable/processes/README.md) through the paired directory. Surface gaps in bounded output and unpublished changes. Keep Host terminal IDs separate. |
 | Session or worktree | Jump back to the working context | The [Session](../../protocol/src/sessions.rs) uses a directory on one Host. A path can be reused. Check the recorded creation time, confirm ambiguous matches and never recreate a missing Session on open. |
-| File, generated diagram or report | Keep the chosen bytes and link to their origin | Start with a selected attachment or excerpt. [The file API](../../protocol/src/files.rs) lists names and kinds. Following a working file needs a scoped read from the chosen Host, a location and a way to detect changes. For a fixed Git version keep repository, commit and path. A new output needs an explicit identity before it can replace an older one. |
+| File | Saved bytes or a link | Pin a Working Tree, revision, relative path and digest. Recheck a scoped grant for live reads. Moving a Thread to another tree cannot retarget the reference. |
+| Visual or attachment | Follow an explicitly chosen publication or freeze a portable copy | Keep Thread generation and entry ID. Check the Visual handle, revision and SHA-256, or attachment ID, size and a verified content digest. A frozen export uses inert text or rendering and includes only approved bytes. |
 
 **Start from either end.** From a Project or Thread, choose **Mentioned in notes** to see the relevant sentence or ink thumbnail. Tap through to the exact cell. Build this list from the library's explicit references and local edits. The app can show the list beside work on a Host without giving that Host the library. One note can mention several Projects. Removing a Project leaves the note intact.
 
-**A different kind of live cell.** Imagine “Threads waiting on me in this Project”. That follows a changing set. Store the filter, compute [Project membership](../../protocol/src/projects.rs) in the app and show partial results if a Host is away. A result creates no permanent backlink unless I keep it. Try this after individual references work.
+**A different kind of live cell.** Imagine “Threads waiting on me in this Project”. Store the filter, show partial coverage and require an explicit source relationship. A view in a Session cannot establish Project ownership. A search result creates no backlink until I keep it.
 
 ## What travels with the file?
 
-The person's Dispatcher stores and indexes the library. Hosts get only what I send. The full Block is a way to interact with a source. An answer reference is the way to bring its latest completed answer into the file automatically. Keep full transcripts, terminal scrollback, connection tickets, unsent prompts and pending controls out of `.cpr`.
+The Dispatcher is the proposed library authority. An answer reference saves a completed answer in the file. Keep transcripts, Terminal scrollback, access grants, tickets, unsent prompts and pending controls out of `.cpr`. For a live Visual or attachment, keep the last verified snapshot while offline and show when it was captured. An export never runs supplied HTML or resolves remote resources.
 
-Three illustrative entries under `cells` in `document.json`. Page order and Canvas placements refer to these local keys. The names and IDs are examples.
+Three proposed entries under `cells` in `document.json`. These are examples for a future codec. The v3 capture reader accepts only text and ink. Page order and Canvas placements refer to local keys.
 
 ```json
 {
   "discussion": {
     "type": "weaveReference",
-    "target": {"kind": "thread", "dispatcherId": "studio-dispatcher", "threadId": "wt-h0J2Q0eBFkK1wBrrEWZpEg"},
+    "target": {"kind": "thread", "dispatcherId": "studio-dispatcher", "threadId": "wt-h0J2Q0eBFkK1wBrrEWZpEg", "generation": "g1"},
     "show": "block",
     "label": "Check the print spacing"
   },
   "shell": {
     "type": "weaveReference",
-    "target": {"kind": "terminal", "dispatcherId": "studio-dispatcher", "hostId": "studio-mac", "terminalId": "shell-2"},
+    "target": {"kind": "process", "dispatcherId": "studio-dispatcher", "processId": "wp-TvBk8sLDbwaQh_8GAs2cMw"},
     "show": "block",
     "label": "Studio terminal"
   },
@@ -85,12 +88,14 @@ Three illustrative entries under `cells` in `document.json`. Page order and Canv
     "target": {
       "kind": "thread",
       "dispatcherId": "studio-dispatcher",
-      "threadId": "wt-h0J2Q0eBFkK1wBrrEWZpEg"
+      "threadId": "wt-h0J2Q0eBFkK1wBrrEWZpEg",
+      "generation": "g1"
     },
     "show": "latestAnswer",
     "label": "Check the print spacing",
     "snapshot": {
       "turnId": "turn-7",
+      "completedAtEntry": 93,
       "capturedAt": "2026-12-15T08:30:00+02:00",
       "text": "With the new wall width of 186 cm, leave 42 cm at either end."
     }
@@ -98,7 +103,7 @@ Three illustrative entries under `cells` in `document.json`. Page order and Canv
 }
 ```
 
-**Freeze** keeps the cell ID and placements, puts the displayed `turnId` in the target, sets `show` to `frozenAnswer` and keeps the displayed text. Every placement of that cell freezes together. To keep following alongside it, add a second answer reference. An independent copy gets a new ID. For a turn with no stable ID, offer to save the text with a link to the Thread and explain that the exact turn cannot be reopened.
+**Freeze** preserves the cell ID, placements and displayed bytes. Pin the displayed generation, turn and completion cursor in the target and set `show` to `frozenAnswer`. Every placement freezes together. To keep following alongside it, add a second reference. An independent copy gets a new ID. If exact provenance cannot be verified, offer a plain copy with a link to the Thread.
 
 **Offline and export.** Show the saved answer, attribution and date. A Block has a label and connection state. A copied terminal selection is ordinary note content. Reading copies contain inert content and omit private routing details. An imported file shows previews until its sources have been verified and confirmed for this library. A prompt or kernel gets only the reviewed selection, even if it includes another Thread's answer.
 
@@ -106,16 +111,16 @@ Three illustrative entries under `cells` in `document.json`. Page order and Canv
 
 The following is a design to test. Weave has the Thread and terminal APIs. It has no Coppermind sync service yet.
 
-1. **Register the reference.** Derive a reverse index of live answer cells from the current library revisions. For each distinct Thread, [resolve its owner](../../dispatcher/src/authority.rs) and verify the returned IDs and version. The same Thread can supply many cells. Send the Host only the Thread lookup. Keep note IDs, surrounding text and backlinks in the library.
-2. **Find the last completed answer.** The Dispatcher already [follows turns](../../dispatcher/src/follows.rs) using watches and [`threads/get`](../../protocol/src/threads.rs). A listing preview may be partial. Use the final message of an `ended` turn with content. Keep the previous answer during a later turn, failure, interruption or cancellation. A first answer still pending has a clear empty state. Show failure separately.
-3. **Close the gap after a disconnect.** Today's read gives the latest turn or one named by ID. It can miss a successful answer followed immediately by a running or failed turn. Propose a narrow Host read for the latest completed answer with its turn ID and journal position. Recheck on reconnect and journal reset. Never infer order from opaque IDs or timestamps. Never wake an agent for this read.
-4. **Commit once per note.** A new completed answer creates a library revision, even with every device asleep. Refresh all matching live cells, reading copies, digests and the search entry together. Suppress duplicate delivery. Keep automated updates separate from the person's edit time and undo history. A device offline gets the last revision it downloaded. It catches up on reconnect.
+1. **Register the reference.** Index only explicitly linked cells. A paired device initially performs refresh while Weave is open. Background refresh with every device asleep would need separate revocable permission for the library to read that specific publication. No general Thread access is implied. Keep note IDs, text and backlinks out of the query.
+2. **Find a completed answer.** Project Pi’s ordered entries, associating assistant rows with their input. Commit a candidate only on `turnEnded` with `outcome.kind = completed` and nonempty content. Keep the preceding answer during a later run, pause, failure, interruption or cancellation. An AG-UI stream ending or reconnecting can occur inside the same turn.
+3. **Close gaps after a disconnect.** Follow the same Thread from its last verified cursor. Private entries produce legitimate gaps. Deduplicate by generation and completion entry. On reset or unavailable history, retain the previous answer and require a fresh binding before following a replacement generation. Never order by opaque IDs or clocks. Reading a reference must not start a model run.
+4. **Commit once per note.** Combine updates for matching live cells, reading copies, digests and the search index under one checked revision. Retrying the same receipt must be harmless. Keep automated updates separate from the person’s edit time and undo history.
 5. **Protect edits.** Apply only to the same still-following cell and target. Recheck the latest revision before publishing. A freeze, deletion or retarget wins against an in-flight refresh. An offline freeze carries the exact answer the person saw. Preserve unrelated edits, including unsent ink. Never write a derived preview back into a source note or feed output into a new turn.
 
 ## What to prove first
 
-After capture and note-to-note links, test a full Thread and terminal on a physical iPad with the same work visible on the Mac. Start both inside a Session, reopen in Notes and in another Session, move the cells, switch views mid-draft, answer a request once and type into just one terminal. Check that removing a reference sends no close or duplicate input. Test a failed launch acknowledgement and loss of the original Session.
+After capture and note-to-note links, test a full Thread and Terminal on a physical iPad with the same work visible on the Mac. Start both outside a Session, then open them in two Sessions. Move the cells, change resources while awaiting approval, switch views mid-draft, answer once and type into one Terminal. Test takeover and explicit handback. Lose a launch acknowledgement. Remove the reference and end the Session. Check that no command or input was duplicated and that work survived.
 
 Close the note, finish one answer and start a failing turn. Reconnect the phone and open the downloaded file offline. Verify the completed answer and the absence of history and scrollback. Place a second answer reference and an independent copy beside the first. Race another completion with a freeze on the iPad. Check the frozen text, live answer, independent copy, export, search results and revision count. Repeat after journal pruning and a conflicting ownership claim. No case may create a replacement process.
 
-**In-memory check, 15 December.** Starting with two references showing 39 cm, apply the 42 cm answer before or after freezing one reference at 39 cm. Both orders left the same frozen answer, the other reference at 42 cm and an unrelated ink draft unchanged. A subsequent failed turn left the answer in place. This checked the example data only. The Host read, package writes and two-device trial remain to be built.
+**In-memory check, 15 December.** Starting with two references showing 39 cm, applying the 42 cm answer before or after freezing one reference at 39 cm left the same frozen answer, the other reference at 42 cm and an unrelated ink draft unchanged. A subsequent failed turn left the answer in place. This checked the example data only. Live refresh, reference encoding and the two-device trial remain to be built.

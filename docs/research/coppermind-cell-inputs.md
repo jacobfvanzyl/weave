@@ -34,7 +34,7 @@ For this to work the Python cell has to offer `margin` as a named output in cm. 
 
 ## Making a connection
 
-**On Page**, open the destination's input list, pick a source, and preview what will be used. A source's **Used by** list jumps back to each consumer. From a selection, **Use as input** offers existing destinations or a new formula, calculation or Thread prompt. Keep new Thread creation [inside a Session](coppermind-weave-references.md#where-new-work-starts).
+**On Page**, open the destination's input list, pick a source, and preview what will be used. A source's **Used by** list jumps back to each consumer. From a selection, **Use as input** offers existing destinations or a new formula, calculation or Thread prompt. A new Thread [can start without a Session](coppermind-weave-references.md#where-new-work-starts).
 
 **On Canvas**, drag from a value to a destination's input, or use the same picker with touch or keyboard. Show the path when either end is selected. A normal drawn arrow carries no data. A Pencil stroke remains ink. Removing an arrow used for decoration has no effect on a calculation. Show **Disconnect input** separately from **Remove from Canvas**.
 
@@ -57,7 +57,7 @@ Try instant local arithmetic and charts over saved data. Limit formulas to built
 
 For code, **Run** reads one consistent set of inputs. Rebuild the cell's `inputs` dictionary for each execution. Pass values as data. Avoid inserting note text into executable source. Ordinary Python variables can still be shared across a Page's kernel.
 
-For a Thread, show the selected context alongside the prompt. If a source changes after review, show the difference before **Send**. A correction never sends a follow-up, types into a terminal or executes a notebook. If I send my sketch and the width, the Host gets that crop and measurement. It gets no access to the rest of the note. Label an earlier answer with the context used for that turn. Only the next completed answer replaces it in a following answer reference. A response to an unrelated prompt has its own context.
+For a Thread, show the selected context alongside the prompt. If a source changes after review, show the difference before **Send**. A correction never sends a follow-up, types into a Terminal or executes a notebook. If I send my sketch and the width, Pi and the model receive that crop and measurement. The rest of the note stays private. Label an earlier answer with the context used for that turn. Only the next completed answer replaces it in a following answer reference. A response to an unrelated prompt has its own context.
 
 **Run all** keeps [Page order](file-based-notes-in-weave.md#run-code-on-page). Resolve local formulas as needed. If an input needs a fresh result from later on Page, stop before sending any code and offer to reorder, run the producer separately or use an explicitly frozen result. Never execute a hidden dependency in another note. A chart of an old code result keeps that result's warning until the producer runs successfully.
 
@@ -79,4 +79,4 @@ For a Thread, show the selected context alongside the prompt. If a source change
 - `spacing.canvas` shows the four cells and their connections. The manifest owns the input definitions. Reading the exported Canvas or Markdown alone requires no computation.
 - `spacing.ipynb` includes a visible setup cell with the exact saved inputs, followed by the Python cell and its saved output. Run both to reproduce 39 cm. Change `spare_cm` to 84 and run both to get 42 cm. Treat imported values as local data until the person explicitly reconnects a source.
 
-The [old Coppermind code cell](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/packages/client/src/lib/coppermind-code-cell.ts#L34-L44) saved code, outputs and execution status. This proposal adds the record of what the code consumed. The sample exercises portable files. A production evaluator, Host kernel and device sync still need implementation.
+The [old Coppermind code cell](https://github.com/jacobfvanzyl/weave/blob/d2538ed9/packages/client/src/lib/coppermind-code-cell.ts#L34-L44) saved code, outputs and execution status. This proposal adds the record of what the code consumed. The sample exercises portable files. A production evaluator, a kernel on a chosen Computer and device sync still need implementation.

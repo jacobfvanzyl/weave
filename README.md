@@ -6,13 +6,17 @@ and keeps your Projects. A Bot is a named Thread.
 
 ## The app
 
-- Open **Home** to see what needs a decision. Choose **Next Waiting Request** to reveal
-  the exact thread, including one in a minimized Block or a Bot.
-- Use **⌘K** to find work. Type `>wt` to start a worktree, `>ns` to start a Session
+- Open **Home** for Host requests. Open a native Thread to see and answer its
+  pending decision. The [client review](docs/research/2026-12-17-client-consolidation.md)
+  lists which controls are available on each surface.
+- Use **⌘K** to find Session work. Type `>wt` to start a worktree, `>ns` to start a Session
   or `>vd` to open a Virtual Desktop on a supported Mac. Press Return to choose.
 - Put threads, terminals and live Mac windows side by side in a Session. The optional
   Mac helper can also add a dedicated display in your current login. Each viewer
   explicitly opens the view. Control starts off.
+- Choose **New note** for an offline Coppermind Page or **Recent** for saved
+  text and ink. Notes stay on that device. Pairing, a Project and a running
+  Computer are all optional for capture.
 
 See [Daily work in Weave](app/docs/specs/wve-276-daily-work.md) for the workflows,
 permissions and keyboard shortcuts. The [app guide](app/AGENTS.md#commands) covers
@@ -31,6 +35,7 @@ weave api list
 weave api describe thread.prompt
 weave thread ls
 weave thread inspect "$id"
+weave thread resources "$id"
 weave thread prompt "$id" --key review-1 "Review the current changes"
 weave thread events "$id" --follow
 ```
@@ -45,6 +50,18 @@ choose **New** to start without a Session. From a Session, choose **Open a
 Thread…** in New Block to view that same conversation. Removing the Block
 or ending the viewing Session leaves the Thread running. **Close Thread**
 stops it everywhere and keeps history readable.
+
+Open **Thread resources** in the header to choose a Working Tree. Use
+**Files only** for file tools without execution. Otherwise pick an
+Environment and leave the Computer on **Automatic** or choose a specific
+one. **Pin to Thread** keeps the current defaults even after moving home.
+The choice follows this Thread to other devices. It starts no work.
+Pending approvals and running Processes keep their original targets.
+The installed development pilot offers a synthetic tree and one isolated
+Linux Computer. A paired Host alone supplies neither.
+
+Use **Processes → New Process** for a separate launch. Review the exact Computer,
+revision, Environment and cost before approving. See the [CLI examples](protocol/api/README.md#resource-selection).
 
 For an interactive reply, try “Show the change from 12 minutes to 8 as a
 Visual with a button to switch units.” Then ask to revise the second value
