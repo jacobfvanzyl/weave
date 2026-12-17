@@ -17,6 +17,8 @@ import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { commands, HostProvider, PandoReplica, TreeCatalog, WorkingTree } from "./index.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
+import { ComputerPool } from "../durable/compute/pool.ts";
+import type { Operation } from "../durable/native/types.ts";
 
 import { assertNotStored } from "./catalog-fixture.ts";
 import { host, nativeComputer, until } from "./host-fixture.ts";
@@ -208,6 +210,66 @@ test("brokered Git recovers a verified local revision separately from an unconfi
   await f.restart();
   assert.deepEqual(await commands(f.provider).publish({ key }), result);
   assert.deepEqual(server.calls, ["upload-pack", "receive-pack"]);
+});
+
+test("placement recovers a reserved writer and refuses queued work on the changed revision", async (t) => {
+  const f = await fixture(t);
+  const {
+    tree,
+    placement: { environment, profile, computer },
+  } = f.provider.binding();
+  const db = new DatabaseSync(f.dir + "/queue.db");
+  const open = () =>
+    new ComputerPool({
+      db,
+      computers: [
+        {
+          provider: f.provider,
+          price: { runMicros: 0, warmMinuteMicros: 0 },
+          online: () => true,
+        },
+      ],
+    });
+  let pool = open();
+  t.after(async () => {
+    await pool.close();
+    db.close();
+  });
+  const service = (caller: string) =>
+    pool.service(caller, {
+      resolve: () => ({ tree, profile, environment, grant: "approved", revision: f.edit }),
+      current: () => true,
+    });
+  function propose(caller: string, command: string): Operation {
+    const name = "weave_shell",
+      args = { command },
+      key = "shell";
+    const target = service(caller).resolve({ key, name, args, home: "home", tree, compute: "shared" });
+    assert.ok(target);
+    return { key, callId: key, name, args, service: "compute", task: 1 as Operation["task"], target };
+  }
+  const run = propose("first", "cat source >> generated && exit 7");
+  await service("first").start(run);
+  await until(async () => (await service("first").reconcile!(run))?.state === "publish");
+  const queued = propose("second", "touch never");
+  assert.equal((await service("second").start(queued))?.state, "retry");
+  assert.ok(f.status().writer);
+  await f.tree.edit(f.edit, "other", Buffer.from("concurrent"), "independent");
+  await pool.close();
+  await f.restart();
+  pool = open();
+  await pool.sweep(computer);
+  assert.ok(f.status().writer);
+  assert.equal((await service("second").reconcile!(queued))?.state, "retry");
+  const result = await service("first").publish!(run);
+  assert.equal(result?.state, "failed");
+  assert.match(result?.text ?? "", /Exit 7/);
+  assert.ok(result?.revision);
+  assert.equal((await f.tree.read(result.revision, "generated")).toString(), "approved");
+  assert.equal((await f.tree.read(result.revision, "other")).toString(), "concurrent");
+  assert.match((await service("second").reconcile!(queued))?.text ?? "", /Working Tree changed/);
+  assert.ok(!f.status().writer && !existsSync(f.work + "/never"));
+  assert.equal(pool.status(computer).queued, 0);
 });
 
 test("live checkpoint preserves the cwd through a concurrent save, restart and exit 7", async (t) => {

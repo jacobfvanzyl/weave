@@ -1,0 +1,307 @@
+// One controller and private database for a person's Computers. Services
+// share a queue and a spending limit across Threads and their Sessions.
+import type { DatabaseSync } from "node:sqlite";
+import type { Operation, Receipt, Service } from "../native/types.ts";
+import { commands } from "./commands.ts";
+import { approved, describe, digest, propose, reachable, type Offer, type Policy } from "./proposal.ts";
+import { Queue, type Refusal, type Ticket } from "./queue.ts";
+import { amount } from "./selection.ts";
+export type { Offer, Policy } from "./proposal.ts";
+
+type Options = {
+  db: DatabaseSync;
+  computers: readonly Offer[];
+  budgetMicros?: number;
+  maxWarmMs?: number;
+  queueMs?: number;
+  now?: () => number;
+};
+
+const retry: Receipt = { state: "retry" };
+const unknown: Receipt = { state: "unknown" };
+const errors = {
+  expired: "The approved Computer did not become available in time",
+  denied: "Original placement or grant unavailable. A different target requires approval.",
+  budget: "Compute budget unavailable",
+  stale: "Working Tree changed. Approve the current revision before running.",
+  failed: "Preparation interrupted before launch",
+};
+function refusal(reason: Refusal): Receipt {
+  return reason === "cancelled" ? { state: "cancelled" } : { state: "failed", text: errors[reason] };
+}
+
+export class ComputerPool {
+  readonly #computers = new Map<string, Offer>();
+  readonly #queue: Queue;
+  readonly #now: () => number;
+  readonly #maxWarmMs: number;
+  readonly #queueMs: number;
+  readonly #working = new Map<string, Promise<void>>();
+  readonly #releasing = new Map<string, Promise<void>>();
+  #timer?: NodeJS.Timeout;
+  #closed = false;
+
+  constructor({
+    db,
+    computers,
+    budgetMicros = 0,
+    maxWarmMs = 0,
+    queueMs = 300_000,
+    now = Date.now,
+  }: Options) {
+    if (
+      !amount(budgetMicros) ||
+      !amount(maxWarmMs) ||
+      !amount(queueMs) ||
+      queueMs === 0 ||
+      !amount(now() + Math.max(maxWarmMs, queueMs))
+    )
+      throw Error("Invalid Computer limits");
+    this.#now = now;
+    this.#maxWarmMs = maxWarmMs;
+    this.#queueMs = queueMs;
+    const owners = new Set<string>();
+    for (const offer of computers) {
+      const {
+        placement: {
+          computer: { id },
+        },
+        exclusive,
+        source,
+      } = offer.provider.inventory();
+      if (!id || this.#computers.has(id)) throw Error("Duplicate or missing Computer");
+      for (const resource of [source, ...exclusive]) {
+        if (owners.has(resource)) throw Error("Overlapping Computer ownership");
+        owners.add(resource);
+      }
+      this.#computers.set(id, offer);
+    }
+    this.#queue = new Queue(db, budgetMicros);
+    this.#schedule();
+  }
+
+  get spentMicros() {
+    return this.#queue.spent;
+  }
+  status(computer: string) {
+    return this.#queue.status(computer);
+  }
+
+  #schedule() {
+    clearTimeout(this.#timer);
+    if (this.#closed) return;
+    const at = this.#queue.wake();
+    if (at !== null)
+      this.#timer = setTimeout(
+        () => void this.sweep(),
+        Math.min(2147483647, Math.max(0, at - this.#now())),
+      ).unref();
+  }
+
+  // Only release verified, detached leases. Other leases, including ones
+  // outside this queue, still protect their Computer inside the provider.
+  async sweep(releaseIdle?: string) {
+    if (this.#closed) throw Error("Computer pool closed");
+    const now = this.#now();
+    const tasks = this.#queue.expire(now, releaseIdle).map((item) => {
+      const { id } = item;
+      // A slow delete must neither block another Computer's deadline nor
+      // start a concurrent retry. Keep the next attempt durable until success.
+      this.#queue.retry(id, now + 1000);
+      const pending = this.#releasing.get(id);
+      if (pending) return pending;
+      const task = this.#release(item).finally(() => this.#releasing.delete(id));
+      this.#releasing.set(id, task);
+      return task;
+    });
+    this.#schedule();
+    await Promise.all(tasks);
+  }
+
+  async #release({ id, source, computer, lease }: Ticket) {
+    const provider = this.#computers.get(computer)?.provider;
+    if (!provider || !lease || provider.inventory().source !== source) return;
+    const proof = provider.reservation(id);
+    if (proof?.lease.id !== lease || (proof.state !== "detached" && proof.state !== "released")) return;
+    try {
+      await provider.release(proof.lease);
+    } catch {
+      // A lost reply leaves the provider's deletion proof intact.
+      return;
+    }
+    this.#queue.released(id);
+  }
+
+  async close() {
+    this.#closed = true;
+    clearTimeout(this.#timer);
+    await Promise.all([...this.#working.values(), ...this.#releasing.values()]);
+  }
+
+  service(caller: string, policy: Policy): Service {
+    if (!caller) throw Error("Missing caller");
+    const scope = {
+      pool: this.#queue.id,
+      caller,
+      policy,
+      maxWarmMs: this.#maxWarmMs,
+      queueMs: this.#queueMs,
+    };
+    const busy = (id: string) => {
+      const { running, queued, releasing } = this.status(id);
+      return !!(running || queued || releasing);
+    };
+    const current = (op: Operation, offer?: Offer) =>
+      !!offer && !this.#closed && this.#queue.owns(offer.provider.inventory()) && approved(scope, offer, op);
+    const selected = (op: Operation) => this.#computers.get(op.target.placement?.computer ?? "");
+    const apply =
+      (phase: "start" | "reconcile" | "publish") =>
+      async (op: Operation, signal?: AbortSignal): Promise<Receipt> => {
+        if (this.#closed || !op.key || op.service !== "compute" || op.name !== "weave_shell") return unknown;
+        const id = digest([this.#queue.id, caller, op.key]);
+        if (this.#working.has(id)) return retry;
+        const finished = Promise.withResolvers<void>();
+        this.#working.set(id, finished.promise);
+        try {
+          const offer = selected(op);
+          const fingerprint = digest([op.name, op.args, op.target]);
+          let item = this.#queue.find(id);
+          if (!item) {
+            // Pi persists start before handing over control. Absence of a
+            // ticket on recovery is never permission to execute.
+            if (phase !== "start") return unknown;
+            if (!offer || !current(op, offer)) return refusal("denied");
+            const { placement, source } = offer.provider.inventory();
+            item = this.#queue.enqueue(
+              id,
+              fingerprint,
+              placement.computer.id,
+              source,
+              this.#now() + this.#queueMs,
+            );
+            this.#schedule();
+          }
+          if (item.digest !== fingerprint) return unknown;
+          if (!offer || item.source !== offer.provider.inventory().source) {
+            return item.state === "queued" ? this.#stop(id, "denied") : unknown;
+          }
+          const allowed = () => current(op, offer);
+          return await this.#drive(item, offer, { ...op, key: id }, allowed, phase === "publish", signal);
+        } finally {
+          this.#working.delete(id);
+          finished.resolve();
+        }
+      };
+    return {
+      caller,
+      resolve: (request) => {
+        if (this.#closed) return null;
+        try {
+          return propose(
+            scope,
+            request,
+            [...this.#computers.values()].filter((offer) => this.#queue.owns(offer.provider.inventory())),
+            busy,
+            this.#queue.remaining,
+          );
+        } catch {
+          return null;
+        }
+      },
+      describe: (op) => describe(selected(op)!, op),
+      authorized: (op) => current(op, selected(op)),
+      start: apply("start"),
+      reconcile: apply("reconcile"),
+      publish: apply("publish"),
+    };
+  }
+
+  #stop(id: string, reason: Refusal) {
+    this.#queue.settle(id, reason);
+    return refusal(reason);
+  }
+
+  async #drive(
+    item: Ticket,
+    offer: Offer,
+    op: Operation,
+    allowed: () => boolean,
+    publish: boolean,
+    signal?: AbortSignal,
+  ): Promise<Receipt> {
+    const { id, computer, state } = item;
+    const { provider } = offer;
+    const { costMicros, warmMs } = op.target.decision!;
+    const current = () => !signal?.aborted && allowed() && this.#queue.owns(provider.inventory(), true);
+    const bridge = commands(provider, {
+      current,
+      retain: (lease) => {
+        if (state === "retained" || state === "releasing") return true;
+        if (!warmMs || !allowed() || provider.reservation(id)?.state === "released") return false;
+        const retained = this.#queue.retain(id, lease, this.#now() + warmMs);
+        this.#schedule();
+        return retained;
+      },
+    });
+    if (state === "queued") {
+      if (publish) return unknown;
+      const check = (): Receipt | undefined => {
+        if (signal?.aborted) return this.#stop(id, "cancelled");
+        if (this.#closed) return retry;
+        if (!allowed()) return this.#stop(id, "denied");
+        if (this.#now() >= item.deadline) return this.#stop(id, "expired");
+        if (costMicros > this.#queue.remaining) return this.#stop(id, "budget");
+        const { busy, unavailable } = provider.inventory();
+        if (
+          busy ||
+          unavailable ||
+          !reachable(offer) ||
+          this.status(computer).releasing ||
+          this.#queue.first(computer) !== id
+        )
+          return retry;
+      };
+      const waiting = check();
+      if (waiting) return waiting;
+      const revision = await provider.revision().catch(() => undefined);
+      const changed = check();
+      if (changed) return changed;
+      if (revision === undefined || revision < op.target.revision!) return retry;
+      if (revision !== op.target.revision) return this.#stop(id, "stale");
+      if (!this.#queue.claim(item, costMicros, this.#now())) return retry;
+      try {
+        const receipt = await bridge.start(op);
+        if (receipt.state === "failed") {
+          if (signal?.aborted) return this.#stop(id, "cancelled");
+          this.#queue.settle(id, "failed");
+        }
+        return receipt;
+      } catch {
+        // Lost preparation, cleanup or launch reply. Only the existing
+        // provider receipt can authorize recovery from here.
+        return retry;
+      }
+    }
+
+    if (state !== "running" && state !== "retained" && state !== "releasing" && state !== "done")
+      return refusal(state);
+    const proof = provider.reservation(id);
+    if (!proof) return unknown;
+    if (!proof.started) {
+      if (state !== "running" || publish) return unknown;
+      // Admission can survive a crash before dispatch. The provider always
+      // records launch intent first. Clean up incomplete setup, never repeat it.
+      try {
+        await provider.detach(proof.lease);
+        await provider.release(proof.lease);
+      } catch {
+        return retry;
+      }
+      return this.#stop(id, signal?.aborted ? "cancelled" : "failed");
+    }
+    if (!publish) return bridge.reconcile(op);
+    const receipt = await bridge.publish(op);
+    if (receipt.revision !== undefined && state === "running") this.#queue.settle(id, "done");
+    return receipt;
+  }
+}

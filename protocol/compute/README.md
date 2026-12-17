@@ -57,6 +57,90 @@ The bridge returns a preview of up to 32 KiB of output bytes. The
 [Node tests](../../durable/test/native.test.ts) select this bridge explicitly.
 The default local and Worker fixtures stay synthetic.
 
+## Placement and lifetime (WVE-324)
+
+The [Node Computer pool](../../durable/compute/pool.ts) supplies the same
+`weave_shell` service for a set of Computers. Create one pool per owner
+with a private SQLite database shared across Threads. Give each logical
+Computer a separate provider and receipt database. In the native service
+factory use `compute: pool.service(caller, policy)` with the authenticated
+Thread ID. File and MCP calls bypass the pool. The agent supplies only
+the shell command. App, CLI and deployed runtime wiring are separate work.
+
+### Before approval
+
+The trusted policy resolves a versioned grant, acknowledged revision and
+[requirements](policy.ts) from the Session and operation. The grant must
+cover the requested profile, tools, access, permitted Computers and cost
+limits. Its synchronous `current(op)` checks that exact grant on the
+original target, independently of the Thread's current home. Keep
+`resolve`, `current` and each offer's `online()` local and synchronous.
+They may read cached observations. They must never contact a Computer.
+
+[Selection](../../durable/compute/selection.ts) requires the same tree,
+versioned Environment, complete Compute Profile including trust and resource
+limits, and Git scope. The Computer must satisfy every OS, architecture,
+tool and hardware requirement. An allowlist or explicit override can only
+narrow the choices. Prefer a ready installation, then waiting for a busy
+one, then a cold start. An offline Computer can queue if selected explicitly
+or if there is no online match. Break ties by the lowest total ceiling,
+then Computer ID.
+
+Pi shows the choice, reason, capabilities, directory, revision, Environment,
+trust, Git permission, maximum wait, idle policy, cost ceiling and command.
+It saves the exact decision with the call. Changing Sessions leaves that
+approval where it was. A different Computer, provider database, command,
+quote or grant requires a new approval. Never switch to a fallback.
+
+### Spending and retention
+
+An offer needs a guaranteed upper bound for one operation, covering setup,
+execution, publication, recovery and cleanup. Only configure a paid offer
+if its provider can enforce that bound even when the controller is down.
+The fixtures use synthetic prices. There is no live metering or provider
+billing integration here.
+
+Both `budgetMicros` for the pool and `maxCostMicros` for the operation
+default to zero. All prices use integer millionths of one account currency.
+The ceiling is `runMicros` plus `warmMinuteMicros` for each started minute
+of requested managed retention. For example, 61 seconds at 3 per minute
+with a run ceiling of 8 needs 14. Queueing is free. Admission debits the
+entire ceiling atomically before acquisition. This conservative total
+survives restarts and includes failed preparations and early releases.
+Reopening a pool keeps prior debits. A lower limit blocks new paid work
+above the remaining balance.
+
+Managed Computers release immediately when idle. Explicit `warmMs`
+requires a sufficient pool `maxWarmMs` and an affordable quote. The
+deadline starts once, after verified publication and detach. A replay
+cannot extend it. Call `await pool.sweep(computerId)` for early release.
+Other active leases, live writers and pending edits still protect the
+Computer. A permanent Host keeps its directory.
+
+### Recovery
+
+Only an approved start creates a [ticket](../../durable/compute/queue.ts).
+The pool keeps order, fingerprints, charges and lease deadlines. Pi owns
+the command and approval. The provider owns process and publication proof.
+Each Computer admits one queued writer at a time in arrival order. Pi
+revisits a ticket until the Computer is available and the exact revision is
+ready. The default wait is five minutes. Cancellation, expiry, revocation
+or a newer revision stops the wait. Recheck authority immediately before
+launch, including after reserving a PandoFS writer.
+
+Only a still-queued ticket may proceed to first launch on recovery. If
+admission was interrupted before dispatch, release any unused lease.
+Once dispatch intent exists, reconcile and publish by key. An uncertain
+launch or conflict retains the lease and files. Publication and safe
+cleanup remain possible if a grant was revoked after launch.
+
+Keep the controller alive independently of viewers. Await `pool.close()`
+before closing the providers and their databases. Reopen the same stores
+after interruption. Pool timers resume expired waits and detached leases
+without a Thread. Two connector aliases cannot claim the same permanent
+Host identity under different provider stores. Keep each writable replica
+under one supervisor and isolate machines with different trust scopes.
+
 ## Fly.io Sprites (WVE-319)
 
 The [Node provider](../../durable/compute/sprites/index.ts) implements the

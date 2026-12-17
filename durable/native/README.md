@@ -100,6 +100,11 @@ The deterministic implementation in [`fixture.ts`](fixture.ts) exercises the
 contract on a single synthetic file. The opt-in [PandoFS file service](../../pandofs/README.md#native-pi-file-tools)
 provides revision-pinned operations on a shared Working Tree. The [compute contract](../../protocol/compute/README.md)
 defines how a provider can serve the shell tool with an approved placement.
+For multiple Computers, inject [one shared pool](../../protocol/compute/README.md#placement-and-lifetime-wve-324)
+through the Node service factory. Pi supplies the authenticated caller and
+operation key. A `toolStarted` event can mean the approved call is still
+queued. Cancellation withdraws that wait. A dispatched command still has
+to settle on its original Computer.
 
 1. Resolve the selected tree and relative directory using the Session's
    grants, or an explicitly granted tree when detached. File navigation,

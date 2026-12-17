@@ -2,6 +2,7 @@ import type { Agent, TaskId, SubmissionId, Storage, JsonObject } from "@earendil
 import type { createModels } from "@earendil-works/pi-ai/models";
 import type { Answer, Body, Cursor, Frame, Item } from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
+import type { Decision } from "../../protocol/compute/policy.ts";
 import type { ToolSpec, result, unknown } from "../waits.ts";
 
 export type Command = Extract<Body, { kind: "command" }>;
@@ -34,9 +35,12 @@ export type Target = Selection & {
   revision?: number;
   revisionId?: string;
   placement?: Pick<Execution, "computer" | "profile" | "environment" | "access">;
+  decision?: Decision;
 };
 export type Resolve = Selection & {
   home: string | null;
+  // Pi's operation identity for binding a compute decision before approval.
+  key?: string;
   name: string;
   args: JsonObject;
   minimumRevision?: number;
@@ -66,7 +70,9 @@ export type Call = {
 };
 export type Operation = Call & Required<Pick<Call, "service" | "key" | "target">>;
 type MaybeAsync<T> = T | Promise<T>;
-type Execute = (op: Operation) => MaybeAsync<Receipt | null | undefined>;
+// A service may still be waiting for capacity after Pi records toolStarted.
+// Withdraw the wait on cancellation. A launch receipt still has to settle.
+type Execute = (op: Operation, signal?: AbortSignal) => MaybeAsync<Receipt | null | undefined>;
 export type Service = {
   caller?: string;
   resolve(request: Resolve): Target | null;

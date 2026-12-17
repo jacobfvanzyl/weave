@@ -17,6 +17,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 export class Thread {
   #tail = Promise.resolve();
   #busy = false;
+  #launch?: AbortController;
   #pinKey?: string;
   #stopping = false;
   #last?: Pick<Snapshot, "head">;
@@ -240,7 +241,7 @@ export class Thread {
         reply = result("Permission denied", true);
       if (!reply) {
         if (!c.service || !c.key || !c.target) throw Error("Unbound tool");
-        return { dispatch: copy(c as Operation), retry: c.retry };
+        return { dispatch: copy(c as Operation), retry: c.retry, cancelled: !!t.cancel };
       }
       await tx.signal(c.task, ready, "result", JSON.stringify(reply));
       delete t.call;
@@ -251,7 +252,7 @@ export class Thread {
     if (step.resume) await this.root.submit({ type: "continue" }, context);
     if (step.signal) this.pi.resume();
     if (step.pin && this.#pinKey !== step.pin.key) this.#pin(step.pin);
-    if (step.dispatch) await this.#dispatch(step.dispatch);
+    if (step.dispatch) await this.#dispatch(step.dispatch, step.cancelled);
     await this.#publish();
     const { active, at } = this.pi.wake();
     const when = Math.min(
@@ -303,7 +304,8 @@ export class Thread {
   // Never hold the command queue across provider I/O. Persist start before
   // dispatch and a command receipt before publishing its changes. After
   // eviction only reconciliation or publication can run, never start again.
-  async #dispatch(c: Operation) {
+  async #dispatch(c: Operation, cancelled: boolean) {
+    if (cancelled) this.#launch?.abort();
     if (this.#busy || (c.retry ?? 0) > Date.now()) return;
     const service = this.services[c.service];
     const phase = c.publication ? "publish" : c.started ? "reconcile" : "start";
@@ -314,17 +316,22 @@ export class Thread {
       });
     }
     this.#busy = true;
+    if (c.service === "compute" && phase !== "publish") {
+      this.#launch = new AbortController();
+      if (cancelled) this.#launch.abort();
+    }
     const work = async () => {
       let receipt: Receipt | null | undefined;
       try {
         if (phase === "start" && (await service?.authorized(c)) !== true)
           receipt = { state: "failed", text: "Original grant unavailable" };
-        else receipt = await service?.[phase]?.(c);
+        else receipt = await service?.[phase]?.(c, this.#launch?.signal);
       } catch {
         if (phase === "publish") receipt = { state: "retry" };
       }
       await this.#serial(async () => {
         this.#busy = false;
+        this.#launch = undefined;
         if (this.#stopping) return;
         await this.#edit((s, { append }) => {
           if (receipt?.state === "retry") {

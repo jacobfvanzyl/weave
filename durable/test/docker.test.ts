@@ -8,7 +8,8 @@ import { test } from "node:test";
 import { DockerProvider } from "../compute/docker/index.ts";
 import type { Connector } from "../compute/host.ts";
 import { commands } from "../compute/commands.ts";
-import { exercise, plain } from "./machine.ts";
+import { exercise, plain, until } from "./machine.ts";
+import { controller, operation as placed, selection } from "./pool.ts";
 import { example, exerciseEnvironment, operation, replica } from "./environment-machine.ts";
 import { exerciseGit } from "./git-machine.ts";
 
@@ -38,6 +39,58 @@ function find(db: DatabaseSync) {
 function absent(id: string) {
   assert.equal(docker("ps", "-aq", "--filter", "id=" + id), "");
 }
+
+test(
+  "a second Thread reuses the warm container before explicit idle release",
+  { skip: !context || !image },
+  async (t) => {
+    const db = new DatabaseSync(":memory:");
+    const provider = new DockerProvider({
+      db,
+      placement,
+      plan: plain,
+      replica,
+      context: context!,
+      image: image!,
+    });
+    const { pool } = controller(
+      t,
+      [{ provider, online: () => true, price: { runMicros: 0, warmMinuteMicros: 0 } }],
+      0,
+      60000,
+    );
+    t.after(async () => {
+      await provider.close();
+      db.close();
+    });
+    const { tree, computer, environment, profile } = placement;
+    const run = async (caller: string, command: string) => {
+      const service = pool.service(caller, {
+        resolve: () => ({ tree, environment, profile, grant: "fixture", revision: 1, warmMs: 60000 }),
+        current: () => true,
+      });
+      const op = placed(service, "run", command, {
+        ...selection,
+        tree,
+        directory: "",
+        environment: environment.id,
+      });
+      assert.ok(["retry", "publish"].includes((await service.start(op))!.state));
+      await until(async () => (await service.reconcile!(op))?.state === "publish");
+      assert.equal((await service.publish!(op))?.state, "succeeded");
+      assert.ok(find(db));
+      return find(db)!;
+    };
+    const first = await run("writer", "printf attached > proof");
+    try {
+      assert.equal(await run("reader", 'test "$(cat proof)" = attached'), first);
+      assert.equal(pool.status(computer.id).retained, 2);
+    } finally {
+      await pool.sweep(computer.id);
+    }
+    absent(first);
+  },
+);
 
 test(
   "a network-disabled Docker Computer uses ordinary Git via the broker",

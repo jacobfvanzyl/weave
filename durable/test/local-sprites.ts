@@ -39,7 +39,7 @@ export async function until(check: () => boolean | Promise<boolean>) {
 }
 
 // Real HTTP and WebSocket frames, no command interpreter, external network or account.
-export async function localSprites(t: TestContext, maxRuntimeMs = 60000, plan = plain) {
+export async function localSprites(t: TestContext, maxRuntimeMs = 60000, plan = plain, id = computer) {
   const dir = mkdtempSync(join(tmpdir(), "weave-sprites-"));
   const file = join(dir, "provider.sqlite");
   let db = new DatabaseSync(file);
@@ -165,7 +165,7 @@ export async function localSprites(t: TestContext, maxRuntimeMs = 60000, plan = 
       plan,
       placement: {
         computer: {
-          id: computer,
+          id,
           capabilities: { os: "linux", arch: "amd64", tools: ["bash"] },
           lifetime: "managed",
         },

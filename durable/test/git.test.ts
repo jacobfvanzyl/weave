@@ -14,6 +14,7 @@ import { binary, permanent } from "./permanent.ts";
 import { open } from "./native-client.ts";
 import { plain, until } from "./machine.ts";
 import { replica } from "./environment-machine.ts";
+import { controller, operation as placed, selection } from "./pool.ts";
 
 const opts = { skip: !binary };
 const clone = "git clone " + repository + " checkout";
@@ -52,6 +53,33 @@ async function machine(t: TestContext) {
   }
   return { server, create, dir, root, state, placement, stop, start };
 }
+
+test("a queued placement keeps its original Git scope and rejects another Thread", opts, async (t) => {
+  const { server, placement, create } = await machine(t);
+  const { tree, environment, profile } = placement;
+  const git = await server.route(placement, "owner", false);
+  const { provider, db } = create(git);
+  let online = false;
+  const c = controller(t, [{ provider, online: () => online, price: { runMicros: 0, warmMinuteMicros: 0 } }]);
+  const service = (caller: string, access?: string) =>
+    c.pool.service(caller, {
+      resolve: () => ({ tree, environment, profile, access, revision: 1, grant: "test" }),
+      current: () => true,
+    });
+  const context = { ...selection, tree, environment: environment.id, directory: "" };
+  assert.equal(service("other", git.reference).resolve(context), null);
+  assert.equal(service("owner").resolve(context), null);
+  const owner = service("owner", git.reference);
+  const op = placed(owner, "git", clone, context);
+  assert.ok(owner.describe(op).includes("Git fetch only " + repository));
+  assert.ok(!owner.describe(op).includes(git.reference));
+  assert.equal((await owner.start(op))?.state, "retry");
+  server.state.active = false;
+  online = true;
+  assert.equal((await owner.reconcile!(op))?.state, "failed");
+  assert.equal(db.prepare("SELECT * FROM leases").get(), undefined);
+  assert.deepEqual(server.calls, []);
+});
 
 test("two accounts with the same Git URL use separate brokers and separate checkouts", opts, async (t) => {
   const personal = await machine(t),

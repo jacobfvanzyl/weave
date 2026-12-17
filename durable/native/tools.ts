@@ -167,13 +167,21 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   if (c.service !== "mcp" && !context?.tree) return refuse("Select a working tree first");
   if (c.service === "compute" && !context?.compute) return refuse("Select a compute policy first");
   const minimumRevision = s.revisions?.find((r) => r.tree === context?.tree)?.revision;
-  const target = service.resolve({ home: s.home, ...context, name, args, minimumRevision });
+  const key = s.generation + "/" + callId;
+  const target = service.resolve({
+    home: s.home,
+    ...context,
+    name,
+    args,
+    minimumRevision,
+    ...(c.service === "compute" ? { key } : {}),
+  });
   if (!target) return refuse("Target unavailable");
   const pin = file && !!services.files.pin;
   if (c.service !== "mcp" && (target.tree !== context?.tree || (!pin && target.revision == null)))
     return refuse("Invalid working tree binding");
   c.target = target;
-  c.key = s.generation + "/" + callId;
+  c.key = key;
   if (pin) {
     c.pinning = true;
     return;
