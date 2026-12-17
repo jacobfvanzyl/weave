@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util';
 import { casebook, checkSources } from './casebook';
 import { checkpoints } from './actions';
 import { destinationCheckpoints, destinationCorpus } from './destination-checks';
+import { publication, visualCheckpoints, visualCorpus } from './visual-checks';
 import { actionCorpus, corpus, type Reply, type Timeline, type Observation } from './corpus';
 import { checkReply } from './inspect.js';
 import { tickScale } from './zoom';
@@ -21,13 +22,14 @@ const { values } = parseArgs({
     out: { type: 'string' }, checkout: { type: 'string' }, captures: { type: 'string' },
     'weave-tests': { type: 'string' }, 'weave-retry': { type: 'string' }, 't3-retry': { type: 'string' },
     'linux-assets': { type: 'string' }, actions: { type: 'boolean' }, destinations: { type: 'boolean' },
+    visuals: { type: 'boolean' },
   },
 });
 const book = casebook();
 if (values.checkout) checkSources(book.refs, resolve(values.checkout));
 const ids = new Set(book.rows.map(({ id }) => id));
 const examples = [...scenes, ...samples];
-const allActions = [...checkpoints, ...destinationCheckpoints];
+const allActions = [...checkpoints, ...destinationCheckpoints, ...visualCheckpoints];
 for (const action of allActions) {
   for (const id of action.cases) assert(ids.has(id), 'Unknown action case ' + id);
 }
@@ -97,8 +99,7 @@ function collect(name: string, tick: boolean) {
   assert.equal(rows.size, layouts.length * samples.length);
   assert.equal(frames.size, layouts.length * scenes.reduce((n, s) => n + s.stages.length, 0));
   const captures: Record<string, unknown> = {};
-  function capture(id: string, key: string, state: Observation, width: number) {
-    const png = readFileSync(join(dir, key + '.png'));
+  function capture(id: string, key: string, state: Observation, width: number, png = readFileSync(join(dir, key + '.png'))) {
     assert.equal(png.subarray(1, 4).toString(), 'PNG', key);
     assert(Math.abs(png.readUInt32BE(16) - width - 24) <= (tick ? 1 : 0), 'Unexpected capture width ' + key);
     const values = measures[id].map(({ read }) => read(state));
@@ -108,6 +109,9 @@ function collect(name: string, tick: boolean) {
     pictures[image] = 'data:image/png;base64,' + png.toString('base64');
     captures[captureKey] = { image, state, values };
   }
+  const paired: (Timeline & { digest: string })[] = values.visuals && name !== 't3-chromium'
+    ? json(join(dir + '-visuals', 'results.json')).timelines : [];
+  if (values.visuals && name !== 't3-chromium') assert.equal(paired.length, layouts.length * publication.stages.length);
   for (const layout of layouts) {
     const prefix = layout.name + '-';
     for (const { id, steps } of samples) {
@@ -124,6 +128,23 @@ function collect(name: string, tick: boolean) {
       assert(state, 'Missing timeline ' + key);
       checkScene(id, stage, state.text);
       capture(id, key, state, layout.width);
+      if (values.visuals && id === 'visual') {
+        const target = prefix + publication.id + '-' + i;
+        if (name === 't3-chromium') {
+          const zoom = tick ? 'tick-' : '';
+          assert.equal(state.counts.iframe, 1);
+          captures[zoom + target] = captures[zoom + key];
+        } else {
+          assert(!state.counts.iframe, 'An ordinary tool reply opened a frame.');
+          const item = paired.find(row => row.key === target);
+          assert(item, 'Missing paired publication ' + target);
+          const png = readFileSync(join(dir + '-visuals', target + '.png'));
+          assert.equal(item.digest, createHash('sha256').update(png).digest('hex'));
+          checkScene(id, stage, item.state.text);
+          assert.equal(item.state.counts.iframe, 1);
+          capture(id, target, item.state, layout.width, png);
+        }
+      }
     });
   }
   return { name, revision: result.revision ?? result.nightly, modified: result.modified ?? false, captures };
@@ -143,9 +164,13 @@ assert.equal(data[1].modified, data[2].modified, 'Inconsistent Weave build state
 
 // The action run exercises Weave only. Keep its pictures out of the paired measurements.
 // A partial run, a different zoom or a screenshot left over from another run cannot qualify.
-function collectActions(kind: 'actions' | 'destinations', files: Record<string, string>) {
-  const expected = kind === 'actions' ? actionCorpus : destinationCorpus;
-  const steps = kind === 'actions' ? checkpoints : destinationCheckpoints;
+const interactions = {
+  actions: { expected: actionCorpus, steps: checkpoints },
+  destinations: { expected: destinationCorpus, steps: destinationCheckpoints },
+  visuals: { expected: visualCorpus, steps: visualCheckpoints },
+};
+function collectActions(kind: keyof typeof interactions, files: Record<string, string>) {
+  const { expected, steps } = interactions[kind];
   for (const { name, revision, modified } of data.slice(1)) {
     for (const tick of hasTick ? [false, true] : [false]) {
       const dir = join(root, name + (tick ? '-tick' : '') + '-' + kind);
@@ -171,11 +196,15 @@ function collectActions(kind: 'actions' | 'destinations', files: Record<string, 
   }
 }
 function collectInteractions() {
-  if (!values.actions && !values.destinations) return;
+  if (!values.actions && !values.destinations && !values.visuals) return;
   const files: Record<string, string> = {};
   collectActions('actions', files);
   if (values.destinations) collectActions('destinations', files);
-  return { corpus: actionCorpus, files, checkpoints: values.destinations ? allActions : checkpoints,
+  if (values.visuals) collectActions('visuals', files);
+  return { corpus: actionCorpus, files, checkpoints: [
+    ...checkpoints, ...(values.destinations ? destinationCheckpoints : []), ...(values.visuals ? visualCheckpoints : []),
+  ],
+    visualCorpus: values.visuals ? visualCorpus : undefined,
     destinationCorpus: values.destinations ? destinationCorpus : undefined };
 }
 const actions = collectInteractions();
@@ -193,12 +222,17 @@ const fixtures = examples.map((item) => ({
   role: 'steps' in item ? (item.user ? 'Prompt' : 'Agent') : 'Timeline',
   math: 'math' in item && !!item.math,
 }));
+if (values.visuals) {
+  const control = fixtures.find(item => item.id === 'visual')!;
+  fixtures.splice(fixtures.indexOf(control), 0, { ...control, id: publication.id, title: publication.title });
+  control.title = 'The same chart in an ordinary tool reply';
+}
 // A passing review belongs to this candidate and these criteria. Two local builds can
 // share HEAD, so also bind reviews of modified builds to their recorded observations.
 const candidate = data[1].revision;
 const reviewId = createHash('sha256').update(JSON.stringify([
   book, corpus, candidate, fixtures, hasTick, data[1].modified ? data.slice(1) : null,
-  ...(actions ? [actions.corpus, actions.destinationCorpus, data[1].modified ? actions.files : null] : []),
+  ...(actions ? [actions.corpus, actions.destinationCorpus, actions.visualCorpus, data[1].modified ? actions.files : null] : []),
 ])).digest('hex');
 const report = { ...book, corpus, reviewId, data, actions, runs, layouts, fixtures, tickScale: hasTick ? tickScale : null,
   renders: layouts.length * samples.length * data.length * (hasTick ? 2 : 1) };

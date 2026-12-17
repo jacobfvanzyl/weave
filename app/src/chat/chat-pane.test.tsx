@@ -36,6 +36,25 @@ describe('Visuals in the thread', () => {
     return () => { navigation.disableChildFrameNavigation = previous; };
   });
 
+  it('reads an exact adjacent conclusion once and keeps a past revision distinct', async () => {
+    const events: AcpTranscriptEvent[] = [
+      { type: 'prompt', prompt: [{ type: 'text', text: 'Compare these runs.' }] },
+      { type: 'visual', visual: firstVisual },
+      { type: 'visual', visual: revisedVisual },
+      { type: 'session/update', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: revisedVisual.text } } },
+    ];
+    const model = events.reduce(reduceAcpEvent, createTranscript('adjacent'));
+    const user = userEvent.setup();
+    const readVisual = vi.fn().mockResolvedValue({ html: '<p>Comparison</p>' });
+    render(<ChatPane model={model} actions={{ ...actions(), readVisual }} />);
+    await screen.findByTitle('Run times, revision 2');
+    expect(screen.getAllByText(revisedVisual.text)).toHaveLength(1);
+    expect(screen.getByRole('figure')).not.toHaveTextContent(revisedVisual.text);
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Revision of Run times' }), '1');
+    expect(screen.getByRole('figure')).toHaveTextContent(firstVisual.text);
+    expect(screen.getByText(revisedVisual.text)).toBeVisible();
+  });
+
   it('keeps the frame when the same bytes reconnect and unmounts on a different revision or refusal', async () => {
     const user = userEvent.setup();
     const readVisual = vi.fn().mockResolvedValue({ html: '<p>21 min</p>' });

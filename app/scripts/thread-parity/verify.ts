@@ -10,12 +10,14 @@ import { layouts, samples } from './samples';
 import { scenes } from './scenes';
 import { checkpoints } from './actions';
 import { destinationCheckpoints } from './destination-checks';
+import { publication, visualCheckpoints } from './visual-checks';
 
 const dir = Bun.argv[2];
 assert(dir, 'Pass the directory containing review.html');
 const url = pathToFileURL(resolve(dir, 'review.html')).href;
 const expectDestinations = Bun.argv.includes('--destinations');
-const expectActions = Bun.argv.includes('--actions') || expectDestinations;
+const expectVisuals = Bun.argv.includes('--visuals');
+const expectActions = Bun.argv.includes('--actions') || expectDestinations || expectVisuals;
 const scratch = mkdtempSync(join(tmpdir(), 'parity-review-'));
 try {
   for (const [engine, width, height, colorScheme] of [[chromium, 1280, 920, 'dark'], [webkit, 375, 800, 'light']] as const) {
@@ -49,8 +51,10 @@ try {
         await actions.click();
         const picker = page.getByLabel('Reply action', { exact: true });
         const options = await picker.locator('option').allTextContents();
-        const expanded = expectDestinations || options.length > checkpoints.length;
-        const expected = expanded ? [...checkpoints, ...destinationCheckpoints] : checkpoints;
+        const expanded = expectDestinations || options.includes(destinationCheckpoints[0].title);
+        const visuals = expectVisuals || options.includes(visualCheckpoints[0].title);
+        const expected = [...checkpoints, ...(expanded ? destinationCheckpoints : []),
+          ...(visuals ? visualCheckpoints : [])];
         assert.deepEqual(options, expected.map(({ title }) => title));
         assert.deepEqual(await picker.locator('option').evaluateAll((items) =>
           (items as HTMLOptionElement[]).map((item) => item.value)), expected.map(({ id }) => id));
@@ -81,6 +85,14 @@ try {
           assert.equal(await picker.inputValue(), 'git-file');
           await page.waitForURL('**#actions/git-file');
         }
+        if (visuals) {
+          await picker.selectOption('visual-revised');
+          await fits('visuals');
+          await button('V19').click();
+          await button('Action · Read an earlier revision').click();
+          assert.equal(await picker.inputValue(), 'visual-previous');
+          await page.waitForURL('**#actions/visual-previous');
+        }
         await button('Overview').click();
       }
       await page.getByText('Recommended delivery order', { exact:true }).click();
@@ -97,12 +109,13 @@ try {
       // Decode every capture through the actual selectors, including intermediate stream
       // states and WebKit output. The index width check alone cannot detect a damaged PNG.
       const scalePicker = page.getByLabel('Zoom', { exact: true });
+      const extra = expectVisuals || await page.locator('option[value="published"]').count() ? [publication] : [];
       const scales = await scalePicker.count() ? ['0', '1'] : ['0'];
       for (const scale of scales) for (const layout of layouts) for (const engine of ['1','2']) {
         if (scales.length > 1) await scalePicker.selectOption(scale);
         await widthPicker.selectOption(layout.name);
         await page.getByLabel('Weave engine').selectOption(engine);
-        for (const item of [...scenes,...samples]) {
+        for (const item of [...scenes,...extra,...samples]) {
           await page.getByLabel('Example', { exact:true }).selectOption(item.id);
           assert.deepEqual(failures, [], item.id);
           const stages = 'stages' in item ? item.stages :

@@ -24,6 +24,7 @@ import type {
   TurnEnd,
 } from './acp-transcript';
 import { isPrompt } from './acp-transcript';
+import { messageText } from './message-text';
 import {
   type NormalizedToolCall,
   normalizeToolCall,
@@ -65,9 +66,12 @@ export type WorkLogRow = {
   took?: number;
 };
 
+/** Only the projection can tell whether the next visible reply already says this. */
+export type TimelineVisual = TranscriptVisual & { repeatedByReply?: boolean };
+
 /** One top-level row rendered directly in the thread's scroller. */
 export type TimelineRow =
-  | { kind: 'visual'; id: string; entry: TranscriptVisual }
+  | { kind: 'visual'; id: string; entry: TimelineVisual }
   | { kind: 'message'; id: string; entry: TimelineMessage }
   | WorkLogRow
   | { kind: 'tool'; id: string; entry: TranscriptToolCall; normalized: NormalizedToolCall }
@@ -482,9 +486,7 @@ export function deriveTimelineRows(
   for (let index = 0; index < entries.length; index += 1) {
     if (isPrompt(entries[index])) starts.push(index);
   }
-  if (starts.length === 0) return projectOpenEntries(entries, running);
-
-  const rows: TimelineRow[] = projectOpenEntries(entries.slice(0, starts[0]), false);
+  const rows: TimelineRow[] = projectOpenEntries(entries.slice(0, starts[0]), !starts.length && running);
   const runningSubagents = new Set(subagents.filter(({ state }) => state === 'running').map(({ threadId }) => threadId));
 
   for (let turn = 0; turn < starts.length; turn += 1) {
@@ -500,6 +502,16 @@ export function deriveTimelineRows(
     }
   }
 
+  // Keep the real reply and its actions. A later revision, interrupted answer,
+  // or intervening row must never lose its own text alternative.
+  rows.forEach((row, index) => {
+    if (row.kind !== 'visual') return;
+    const next = rows[index + 1];
+    if (next?.kind === 'message' && next.entry.role === 'assistant'
+        && messageText(next.entry).trim() === row.entry.revisions.at(-1)!.text.trim()) {
+      row.entry = { ...row.entry, repeatedByReply: true };
+    }
+  });
   return rows;
 }
 

@@ -10,6 +10,7 @@ import { build } from 'vite';
 import { checkReply, equalReplay, inspectReply } from './inspect.js';
 import { tickLayouts, tickScale } from './zoom';
 import { checkDestinations, destinationCorpus } from './destination-checks';
+import { checkVisuals, comparePublication, visualCorpus } from './visual-checks';
 import { checkActions } from './actions';
 import { checkReading, checkWork } from './reading';
 import { layouts, samples } from './samples';
@@ -27,12 +28,14 @@ const { values } = parseArgs({
     sample: { type: 'string' },
     actions: { type: 'boolean' },
     destinations: { type: 'boolean' },
+    visuals: { type: 'boolean' },
     tick: { type: 'boolean' },
   },
 });
 const engine = values.browser;
 const scale = values.tick ? tickScale : 1;
-assert([values.sample, values.actions, values.destinations].filter(Boolean).length <= 1, 'Choose --actions, --destinations or --sample');
+assert([values.sample, values.actions, values.destinations, values.visuals].filter(Boolean).length <= 1,
+  'Choose --actions, --destinations, --visuals or --sample');
 assert(values.out, 'Pass --out <directory>');
 assert(engine === 'chromium' || engine === 'webkit', 'Choose chromium or webkit.');
 const selected = samples.filter((s) => !values.sample || s.id === values.sample);
@@ -41,12 +44,15 @@ const app = resolve(import.meta.dir, '../..');
 const revision = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: app }).stdout.toString().trim();
 const modified = Bun.spawnSync(['git', 'status', '--porcelain', '--', 'src', 'index.html', 'package.json',
   'bun.lock', 'vite.config.ts'], { cwd: app }).stdout.length > 0;
-const out = resolve(values.out, 'weave-' + engine + (values.tick ? '-tick' : '') + (values.destinations ? '-destinations' : values.actions ? '-actions' : values.sample ? '-' + values.sample : ''));
+const suffix = values.visuals ? '-visuals' : values.destinations ? '-destinations' : values.actions ? '-actions' : values.sample ? '-' + values.sample : '';
+const out = resolve(values.out, 'weave-' + engine + (values.tick ? '-tick' : '') + suffix);
 mkdirSync(out, { recursive: true });
 // A failed retry may have overwritten some pictures. Publish the index only on completion.
 const indexFile = join(out, 'results.json');
 rmSync(indexFile, { force: true });
 const destinations = values.destinations ? { corpus: destinationCorpus, pictures: {} } : undefined;
+const visuals = values.visuals ? { corpus: visualCorpus, pictures: {} } : undefined;
+const fixture = visuals ? 'visual-fixture' : destinations ? 'destinations' : 'fixture';
 const actions = values.actions ? { corpus: actionCorpus, pictures: {} } : undefined;
 const dist = mkdtempSync(join(tmpdir(), 'weave-reply-'));
 const results = [];
@@ -63,7 +69,7 @@ try {
       enforce: 'pre',
       transformIndexHtml: {
         order: 'pre',
-        handler: (html) => html.replace('/src/main.tsx', destinations ? '/scripts/thread-parity/destinations.tsx' : '/scripts/thread-parity/fixture.tsx'),
+        handler: (html) => html.replace('/src/main.tsx', '/scripts/thread-parity/' + fixture + '.tsx'),
       },
     }],
   });
@@ -71,13 +77,13 @@ try {
   const browser = await (engine === 'chromium' ? chromium : webkit).launch();
   try {
     for (const { name, width, dark } of values.tick ? tickLayouts : layouts) {
-      const viewport = destinations
+      const viewport = destinations || visuals
         ? { width: Math.round((dark ? 1040 : 390) / scale), height: Math.round((dark ? 820 : 844) / scale) }
         : { width: width + 24, height: 1100 };
       const context = await browser.newContext({
         viewport, deviceScaleFactor: scale, colorScheme: dark ? 'dark' : 'light',
-        hasTouch: !!(values.actions || destinations) && name === 'narrow',
-        reducedMotion: 'reduce', serviceWorkers: 'block',
+        hasTouch: !!(values.actions || destinations || visuals) && name === 'narrow',
+        reducedMotion: 'reduce', serviceWorkers: visuals ? 'allow' : 'block',
       });
       const page = await context.newPage();
       page.setDefaultTimeout(12_000);
@@ -100,9 +106,16 @@ try {
       // Two seconds into the recorded turn, for both the interactive and the read-only fixtures.
       await page.clock.setFixedTime(new Date('2026-11-12T11:40:23.867Z'));
       await page.goto(root);
-      await page.waitForFunction((review) => typeof (review ? window.drawDestinations : window.draw) === 'function', !!destinations);
+      await page.waitForFunction(entry => typeof window[entry] === 'function',
+        visuals ? 'drawVisual' as const : destinations ? 'drawDestinations' as const : 'draw' as const);
       assert(await page.locator('meta[http-equiv="Content-Security-Policy"]').count(), 'Missing production CSP');
       assert(Math.abs(await page.evaluate(() => devicePixelRatio) - scale) < 0.001, 'Unexpected page scale');
+      if (visuals) {
+        Object.assign(visuals.pictures, await checkVisuals(page, out, name === 'narrow'));
+        timelines.push(...await comparePublication(page, out, name, width, dark));
+        await context.close();
+        continue;
+      }
       if (destinations) {
         Object.assign(destinations.pictures, await checkDestinations(page, out, name === 'narrow'));
         await context.close();
@@ -175,6 +188,6 @@ try {
 } finally {
   rmSync(dist, { recursive: true, force: true });
 }
-await Bun.write(indexFile, JSON.stringify({ revision, modified, corpus, engine, scale, actions, destinations, results, timelines, failures }, null, 2));
-console.log('Weave', engine, destinations ? 'file, media and review destinations' : values.actions ? 'keyboard and touch actions' : results.length + ' renders and replays', 'in', out);
+await Bun.write(indexFile, JSON.stringify({ revision, modified, corpus, engine, scale, actions, destinations, visuals, results, timelines, failures }, null, 2));
+console.log('Weave', engine, visuals ? 'Visuals' : destinations ? 'file, media and review destinations' : values.actions ? 'keyboard and touch actions' : results.length + ' renders and replays', 'in', out);
 assert.deepEqual(failures, []);

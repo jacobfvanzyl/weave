@@ -1,5 +1,5 @@
 // Included only by the isolated verification entry point. All file and Git data is
-// synthetic. Real connection, permission and checkout coverage lives in local.host.test.
+// synthetic. Native connection and authorization tests live outside this scene.
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { applyAppearance } from '../../src/app/appearance';
@@ -8,7 +8,7 @@ import type { AppActions, AppController, OpenThread, ThreadSummary } from '../..
 import { createReviewTranscript } from '../../src/chat/acp-showcase';
 import type { TranscriptMessage } from '../../src/chat/acp-transcript';
 import { ThreadView } from '../../src/components/thread-view';
-import type { ReviewSource } from '../../src/host/protocol';
+import type { ReviewSource } from '../../src/chat/transcript-types';
 import video from './media/sample.webm?inline';
 
 const repo = '/workspace/weave';

@@ -23,6 +23,19 @@ function published(...insertions: [number, Visual][]) {
 }
 
 describe('a published Visual', () => {
+  it('indexes and copies an adjacent matching answer once without changing its journal', () => {
+    const text = 'Done: the parser reads its fixtures from tests/fixtures, and the tests pass.';
+    const model = follow(published([21, { ...chart, text }]), 'replayed');
+    const rows = deriveTimelineRows(model.entries, false, model);
+    expect(findMessages(rows, text).count).toBe(1);
+    expect(findMessages(rows, chart.title).count).toBe(1);
+    expect(conversationMarkdown(rows).split(text)).toHaveLength(2);
+    expect(model.entries.find(row => row.kind === 'visual')).not.toHaveProperty('repeatedByReply');
+    const solo = deriveTimelineRows(model.entries.filter(row => row.kind === 'visual'), false);
+    expect(findMessages(solo, text).count).toBe(1);
+    expect(conversationMarkdown(solo)).toBe('## ' + chart.title + '\n\n' + text);
+  });
+
   it('finds and copies the latest public conclusion, without the history or storage details', () => {
     const model = follow(published([9, chart], [21, revision]), 'replayed');
     const rows = deriveTimelineRows(model.entries, false, model);

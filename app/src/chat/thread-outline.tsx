@@ -21,7 +21,7 @@ export function conversationMarkdown(rows: readonly TimelineRow[]) {
   return rows.flatMap((row) => {
     if (row.kind === 'visual') {
       const { title, text } = row.entry.revisions.at(-1)!;
-      return [`## ${title}\n\n${text}`];
+      return [row.entry.repeatedByReply ? `## ${title}` : `## ${title}\n\n${text}`];
     }
     if (row.kind !== 'message') return [];
     const text = messageText(row.entry);

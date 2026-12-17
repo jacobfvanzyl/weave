@@ -283,7 +283,9 @@ function overview() {
   const examples = [
     ['paths','Which file?','Compare two identical basenames, the directory and line labels, and the inline path.'],
     ['turn','What survived folding?','Walk the same four actions through running, folded, expanded and reopened states.'],
-    ['visual','Where did the chart go?','Follow a structured HTML result through the work fold. Check the text that survives without a viewer.'],
+    book.actions?.visualCorpus
+      ? ['published','What did the agent publish?','Compare the chart in both threads. Choose Next to check an ordinary tool reply carrying the same reference.']
+      : ['visual','Where did the chart go?','Follow a structured HTML result through the work fold. Check the text that survives without a viewer.'],
     ['bidi','How does the sentence read?','Check Arabic and Hebrew direction, embedded code and a bold Chinese sentence ending in punctuation.'],
     ['notes','Where does that link land?','Check duplicate heading targets separately from footnote references.'],
   ];
@@ -361,7 +363,7 @@ function replyActions() {
 }
 function comparison() {
   const fixture = fixtures.find((f) => f.id === example);
-  const selected = step === -1 ? (example === 'turn' ? 1 : example === 'visual' ? 0 : fixture.stages.length - 1) : step;
+  const selected = step === -1 ? (example === 'turn' ? 1 : ['visual', 'published'].includes(example) ? 0 : fixture.stages.length - 1) : step;
   const stage = fixture.stages[selected];
   const key = (tick ? 'tick-' : '') + layout + '-' + example + stage.suffix;
   const values = [data[0], data[engine]].map((d) => d.captures[key]);
@@ -393,7 +395,9 @@ function comparison() {
   const picker = row(el('span','pill',fixture.role), ...fixture.stages.map((item, i) =>
     button(item.label, () => { step = i; render(); }, '', selected === i)));
   const casesForExample = row(quiet('Cases'), ...fixture.cases.map((id) => button(id, () => cases({q:id}), 'flat mono')));
-  const boundary = example === 'visual'
+  const boundary = example === 'published'
+    ? 'Both apps render the same chart in their real viewers. T3 uses a local Blob. Weave receives a Host publication and a scripted read. Next shows the control with an ordinary tool reply. Neither run calls a model.'
+    : example === 'visual'
     ? 'T3 promotes a completed tool result and loads the real sandboxed frame from a local Blob. Weave receives the reference as ordinary ACP tool output. No real attachment, model or network is involved.'
     : example === 'turn'
       ? 'T3 uses synthetic timeline entries with generic tool labels. Weave follows its recorded fake-agent journal. Both use the same words and action order. Compare grouping and visibility. Timestamps and provider detail differ.'

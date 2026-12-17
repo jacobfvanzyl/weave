@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { ThreadActions } from '@/app/app-controller';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
-import type { TranscriptVisual } from './acp-transcript';
+import type { TimelineVisual } from './timeline';
 import { VisualFrame } from './visual-frame';
 import { VisualDialog } from './visual-dialog';
 
@@ -10,7 +10,7 @@ type Page = { key: string; html?: string; offline?: boolean; failed?: boolean };
 
 /** Unavailable, old and offline clients can still read any revision's conclusion. */
 export function VisualEntry({ entry, read, attached, finding }: {
-  entry: TranscriptVisual;
+  entry: TimelineVisual;
   read?: ThreadActions['readVisual'];
   attached: boolean;
   finding: boolean;
@@ -57,9 +57,9 @@ export function VisualEntry({ entry, read, attached, finding }: {
         <VisualFrame key={key} visual={visual} html={page.html} onWarning={() => setWarning(key)}
           onError={() => setLoaded({ key, failed: true })} />
       </div>}
-      <p data-visual-text className="px-3 pb-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
+      {(!entry.repeatedByReply || visual !== latest) && <p data-visual-text className="px-3 pb-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere" dir="auto">
         {visual.text}
-      </p>
+      </p>}
       {read && (!page || page.failed || page.offline || warning === key) && (
         <div className="flex flex-wrap items-center gap-2 px-3 pb-2 text-xs text-muted-foreground" role="status">
           {!page && <Spinner aria-label="Loading Visual" className="size-4" />}
