@@ -1,0 +1,237 @@
+import { DurableObject } from "cloudflare:workers";
+import { z } from "zod";
+import { openDirectory, type Parent } from "../native/directory.ts";
+import type { Cursor, DirectoryRequest, ProcessAction } from "../../protocol/thread/v2.ts";
+import type { Atomic, OverviewUpdate, Sql } from "../native/types.ts";
+import type { Allow } from "../native/templates.ts";
+import { Devices } from "./devices.ts";
+import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
+import type { CloudThread } from "./authority.ts";
+
+export type Env = {
+  DISPATCHERS: DurableObjectNamespace<CloudDispatcher>;
+  THREADS: DurableObjectNamespace<CloudThread>;
+  OWNER_KEY: string;
+  PUBLIC_URL: string;
+};
+
+const resolve = z.strictObject({
+  threadId: z.string().regex(/^wt-d_[\w-]{20}$/),
+  hostId: z.string().optional(),
+});
+const version = (threadId: string) => ({ threadId, hostId: route(threadId), runtimeVersion: 2 });
+const unsupported = () => new Refusal(-32601, "Method not found");
+
+export const dispatcher = (env: Env) => env.DISPATCHERS.getByName("personal");
+
+// Both the operator and the devices have exactly one entry point. Neither
+// a URL component nor a bearer token is a Thread or an object selector.
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    const refuse = () => new Response(null, { status: 404 });
+    if (
+      !env.PUBLIC_URL ||
+      url.origin !== env.PUBLIC_URL ||
+      url.search ||
+      url.hash ||
+      (url.protocol !== "https:" && url.hostname !== "127.0.0.1")
+    )
+      return refuse();
+    const origin = request.headers.get("origin");
+    if (url.pathname === "/" && request.method === "GET") {
+      const protocol = request.headers.get("Sec-WebSocket-Protocol");
+      if (origin !== null && origin !== "capacitor://localhost") return refuse();
+      if (
+        request.headers.get("Upgrade")?.toLowerCase() !== "websocket" ||
+        (protocol !== api && protocol !== carry)
+      )
+        return refuse();
+      return dispatcher(env).fetch(request);
+    }
+    const operator = /^\/owner\/([a-z]+\/[a-z-]+)$/.exec(url.pathname);
+    if (
+      !operator ||
+      origin !== null ||
+      request.method !== "POST" ||
+      !env.OWNER_KEY ||
+      !/^[\w-]{43}$/.test(env.OWNER_KEY)
+    )
+      return refuse();
+    const raw = new TextEncoder();
+    const provided = raw.encode(request.headers.get("Authorization") ?? "");
+    const expected = raw.encode("Bearer " + env.OWNER_KEY);
+    if (provided.length !== expected.length || !crypto.subtle.timingSafeEqual(provided, expected))
+      return refuse();
+    const n = Number(request.headers.get("Content-Length"));
+    if (!n || n > 16_384 || request.headers.get("Content-Type") !== "application/json") return refuse();
+    try {
+      const reply = await dispatcher(env).operator(operator[1], await request.json());
+      return reply;
+    } catch {
+      return new Response(null, { status: 400 });
+    }
+  },
+} satisfies ExportedHandler<Env>;
+
+export abstract class CloudDispatcher extends DurableObject<Env> {
+  protected sql: Sql;
+  protected atomic: Atomic;
+  protected catalog: ReturnType<typeof openDirectory>;
+  private transport: Transport;
+  private alarmWork: Promise<void> = Promise.resolve();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    if (!ctx.id.equals(env.DISPATCHERS.idFromName("personal"))) throw Error("Unknown Dispatcher");
+    this.sql = (q, ...args) => ctx.storage.sql.exec(q, ...args).toArray();
+    this.atomic = (fn) => ctx.storage.transactionSync(fn);
+    const devices = new Devices(this.sql, this.atomic);
+    this.catalog = openDirectory(
+      this.sql,
+      this.atomic,
+      (id) => env.THREADS.idFromName(id).toString(),
+      (definition) => this.accepts(definition),
+    );
+    const ws = env.PUBLIC_URL.replace(/^http/, "ws");
+    this.transport = new Transport(
+      ctx,
+      devices,
+      {
+        features: () => ["carry", "projects", "nativeThreadsV2", "nativeDirectoryV1", ...this.features()],
+        owns: (id) => this.catalog.owns(id),
+        request: (method, params) => this.request(method, params),
+        owner: (method, params) => this.owner(method, params),
+        directory: (input) => this.directory(input),
+        thread: (id, state, frame) => env.THREADS.getByName(id).receive(state, frame),
+        changed: () => this.arm(),
+      },
+      ws,
+    );
+    this.sql(
+      "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created INTEGER, updated INTEGER)",
+    );
+    this.sql("INSERT OR IGNORE INTO projects VALUES('sample','Pilot sample',?,?)", Date.now(), Date.now());
+  }
+
+  protected abstract accepts: Allow;
+  protected features(): string[] {
+    return [];
+  }
+  protected async owner(_method: string, _params: unknown): Promise<unknown> {
+    throw unsupported();
+  }
+  protected async process(_action: ProcessAction): Promise<unknown> {
+    throw unsupported();
+  }
+  protected hasProcesses() {
+    return false;
+  }
+  protected async directory(input: unknown) {
+    const request = input as DirectoryRequest;
+    if (request.kind === "process" && this.hasProcesses() && Object.keys(request).length === 2) {
+      try {
+        return { kind: "process", result: await this.process(request.action) };
+      } catch {
+        return { kind: "error", message: "Process request unavailable" };
+      }
+    }
+    return this.catalog.handle(request, this.hasProcesses());
+  }
+
+  protected request(method: string, params: unknown): unknown {
+    switch (method) {
+      case "hosts/list":
+        return { hosts: [] };
+      case "threads/resolve": {
+        const { threadId, hostId } = resolve.parse(params);
+        if (!this.catalog.owns(threadId) || (hostId && hostId !== route(threadId)))
+          throw new Refusal(-32063, "Unknown Thread");
+        return version(threadId);
+      }
+      case "threads/placements":
+        return { destinations: [], threads: [] };
+      case "projects/list":
+        return { projects: this.projects() };
+      case "projects/get": {
+        const { project } = z.strictObject({ project: z.string() }).parse(params);
+        const match = this.projects().find(
+          (p) => p.id === project || p.name.toLowerCase() === project.toLowerCase(),
+        );
+        if (!match) throw new Refusal(-32602, "Unknown Project");
+        return { project: match };
+      }
+      default:
+        throw unsupported();
+    }
+  }
+  private projects() {
+    return this.sql("SELECT * FROM projects ORDER BY name").map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      kind: "directory",
+      locations: [],
+      createdAt: Number(row.created),
+      updatedAt: Number(row.updated),
+    }));
+  }
+
+  // Private RPC, reachable via the Worker's bindings only. No operation
+  // below accepts a device's claim that it is a trusted Thread authority.
+  lookup(object: string) {
+    const row = this.catalog.lookup(object);
+    if (!row || row.generation.startsWith("app/")) throw Error("Unknown Thread");
+    const heads = this.transport.subscribers(row.id).flatMap((s) => (s.head ? [s.head] : []));
+    return { row, after: heads.sort((a, b) => a.entryId - b.entryId)[0] };
+  }
+  report(id: string, head: Cursor, summary: OverviewUpdate) {
+    this.catalog.report(id, head, summary);
+  }
+  list(parent?: Parent) {
+    return this.catalog.list(parent);
+  }
+  create(key: string, parent?: Parent, template?: string) {
+    return this.catalog.create(key, parent, template);
+  }
+  template(id: string) {
+    return this.catalog.resolve(id);
+  }
+  deliver(id: string, batch: Delivery) {
+    this.transport.deliver(id, batch);
+  }
+  disconnect(id: string) {
+    this.transport.disconnect(id);
+  }
+  operator(method: string, params: unknown) {
+    return this.transport.owner(method, params);
+  }
+  fetch(request: Request) {
+    return this.transport.upgrade(request.headers.get("Sec-WebSocket-Protocol")!);
+  }
+  webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    return this.transport.message(ws, data);
+  }
+  webSocketClose(ws: WebSocket, code: number) {
+    if (ws.readyState !== WebSocket.CLOSED && code !== 1006) ws.close(code === 1005 ? 1000 : code);
+  }
+
+  protected nextWake() {
+    return Infinity;
+  }
+  protected async wake() {}
+  protected arm() {
+    const set = async () => {
+      const at = Math.min(this.transport.deadline(), this.nextWake());
+      if (Number.isFinite(at)) await this.ctx.storage.setAlarm(at);
+      else await this.ctx.storage.deleteAlarm();
+    };
+    this.alarmWork = this.alarmWork.then(set, set);
+    this.ctx.waitUntil(this.alarmWork);
+    return this.alarmWork;
+  }
+  async alarm() {
+    this.transport.expire();
+    await this.wake();
+    await this.arm();
+  }
+}
