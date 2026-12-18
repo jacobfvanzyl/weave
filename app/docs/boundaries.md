@@ -18,9 +18,7 @@ check also captures connection health on all three layouts.
   reaches each through a connection the Dispatcher carries, terminals' streams included (ADR 0030,
   `../docs/specs/wve-175-dispatcher.md`, "Devices reaching Hosts"). It never connects to a Host
   directly, and has no fallback while the Dispatcher is away: it says so and shows the Hosts it
-  last listed. A window uses one pairing at a time. WVE-345 adds an optional
-  independent cloud trial. Switching reloads the window. Keep the profile fixed
-  for the life of the page, including late replies and offered streams.
+  last listed. Each device has one pairing.
 - In the app's shell the Rust core opens every connection and proves the device itself, with its
   key in the Secure Enclave, then relays it to the page, which speaks the Host protocol and the
   Dispatcher's API on it as anywhere else (`src/host/routes.ts` is the seam, `src/mac/routes.ts`
@@ -31,10 +29,8 @@ check also captures connection health on all three layouts.
   and every other Host through the Dispatcher. The Mac shares the pairing and
   Secure Enclave key the computer's CLI keeps (`weave dispatcher connect`,
   `~/.local/state/weave/client/`): it's one device to the Dispatcher, and forgetting the
-  primary Dispatcher in the app forgets the CLI's pairing too. The trial uses
-  its own key and has no path to local Host sockets or push registration.
-  Scope drafts, recent choices and Host lists with `pairingKey`. Notes remain
-  on the device across pairing changes.
+  Dispatcher in the app forgets the CLI's pairing too. Notes stay on the
+  device across pairing changes.
 - Use the glossary's terms (`../CONTEXT.md`): threads, Hosts, directories, turns, steers,
   pending requests. A Session is a layout (ADR 0031). A native Thread may
   have a home Session. It can also open independently or in several views.

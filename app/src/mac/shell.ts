@@ -1,4 +1,3 @@
-import { inTrial } from '@/app/pairing-profile';
 // What the Mac's shell adds around the app (ADR 0032): its menu bar, built from the app's commands
 // and their keys; notifications for threads that need the person or finished while the app isn't
 // in front; and `weave://` links, which find work, open a thread or offer a pairing.
@@ -66,7 +65,7 @@ function useNotifications(controller: AppController) {
   const { threads: listed, known, bots, inbox, hosts } = controller.model;
   const threads = useMemo(() => ownThreads({ threads: listed, known, bots }), [listed, known, bots]);
   useEffect(() => {
-    if (inTrial || !onMac()) return;
+    if (!onMac()) return;
     const listening = onAction(({ actionId, notification }) => {
       const key = notification?.extra?.thread;
       const item = notification?.extra?.item;
@@ -82,7 +81,7 @@ function useNotifications(controller: AppController) {
     const source = { threads, hosts, inbox };
     const notices = macNotices(before.current, source, queued.current);
     before.current = source;
-    if (inTrial || !onMac()) return;
+    if (!onMac()) return;
     queued.current = new Set(notices.flatMap((notice) => notice.item ? [notice.item] : []));
     let cancelled = false;
     const deliver = async (notice: typeof notices[number]) => {
@@ -120,7 +119,6 @@ function useLinks() {
     const take = (urls: string[] | null) => {
       if (!live) return;
       for (const url of urls ?? []) {
-        if (inTrial && !pairingLink(url)) continue;
         const request = searchRequest(url);
         if (request) {
           setSearch(request);

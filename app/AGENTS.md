@@ -42,14 +42,10 @@ bun run mac:terminal-check   # the built app on a dev Host's terminal: what it d
 
 - Read [pairing and layout rules](docs/boundaries.md) before changing
   connections, Projects, tabs, Blocks or Session commands. Pair with the
-  Dispatcher. The Mac’s primary profile may reach its own Host locally, even
+  Dispatcher. The Mac may reach its own Host locally, even
   offline. Remote Hosts always require the Dispatcher. The Rust core owns keys and connections.
-- Keep one profile throughout a window's lifetime, including late replies
-  and stream offers. Switching reloads the window. The independent cloud
-  trial has its own key and no local Host sockets or push registration.
-  Scope drafts, recent choices and Host lists with `pairingKey`. Preserve
-  local notes across pairing changes. The Mac's primary pairing is shared
-  with its CLI.
+- Use one Dispatcher pairing per device. The Mac shares it with the CLI.
+  Keep the private key in the Rust core. Preserve local notes across changes.
 - Only the native directory creates Threads. A native Block stores the ID.
   Never add that Thread through `sessions/add` or close it on unmount.
   Naming a Bot preserves the Thread, draft, queue and pending decisions.

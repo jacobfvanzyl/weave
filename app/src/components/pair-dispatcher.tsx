@@ -2,8 +2,6 @@ import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent
 import { HugeiconsIcon } from '@hugeicons/react';
 import { SecurityCheckIcon } from '@hugeicons/core-free-icons';
 import type { AppController } from '@/app/app-controller';
-import { inTrial } from '@/app/pairing-profile';
-import { PairingSwitch } from '@/components/pairing-switch';
 import { dragsWindow, platform } from '@/app/platform';
 import { useSoftKeyboard } from '@/app/use-soft-keyboard';
 import { QuickNote } from '@/components/quick-note';
@@ -153,8 +151,7 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
   const touch = idiom === 'phone' || idiom === 'pad';
   return (
     <form aria-label='Pair with the Dispatcher' aria-busy={pairing} className={cn('grid min-w-0 gap-4 [@media(max-height:640px)]:gap-3', className)} onSubmit={pair}>
-      {inTrial && <p className='text-sm/relaxed text-muted-foreground'>Paste the trial pairing link or enter the address and one-time code. Use synthetic data only.</p>}
-      {!inTrial && (!fromOffer || !address) && (
+      {(!fromOffer || !address) && (
         <div className='grid min-w-0 gap-2 text-xs/relaxed'>
           <p className='font-medium'>Run this on the Dispatcher’s computer</p>
           <SetupCommand command='weave pair' />
@@ -167,7 +164,7 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
       {fromOffer && address && (
         <div className='grid min-w-0 gap-1 rounded-lg border border-border bg-muted/40 p-3 text-xs/relaxed wrap-anywhere'>
           <p className='font-medium'>Pair with <strong className='font-semibold'>{address.hostname}</strong>{address.port && ` on port ${address.port}`}?</p>
-          <p className='text-muted-foreground'>{inTrial ? 'Confirm the trial address before pairing.' : <>Check that this address matches the one shown by <code>weave pair</code>.</>}</p>
+          <p className='text-muted-foreground'>Check that this address matches the one shown by <code>weave pair</code>.</p>
         </div>
       )}
       <fieldset className='grid min-w-0 gap-3' disabled={pairing}>
@@ -200,7 +197,7 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
           Pair with <strong className='font-medium text-foreground'>{address.hostname}</strong>{address.port && ` on port ${address.port}`}?
         </p>
       )}
-      {current && !inTrial && (
+      {current && (
         <p className='text-xs/relaxed text-muted-foreground wrap-anywhere'>
           This replaces your pairing with <strong className='font-medium text-foreground'>{current.name}</strong>{platform().kind === 'mac' ? ' in Weave and the CLI on this Mac.' : ' on this device.'}
         </p>
@@ -215,8 +212,7 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
           </div>}
         </Alert>
       )}
-      {current && inTrial && <p className='text-xs text-muted-foreground'>Forget the current trial pairing in Connections before pairing again.</p>}
-      <Button type='submit' className='h-10 w-full gap-2 rounded-lg text-sm pointer-coarse:h-11' busy={pairing} disabled={!ready || invalid || (inTrial && !!current)}>
+      <Button type='submit' className='h-10 w-full gap-2 rounded-lg text-sm pointer-coarse:h-11' busy={pairing} disabled={!ready || invalid}>
         {pairing ? 'Pairing…' : 'Pair'}
       </Button>
     </form>
@@ -225,7 +221,6 @@ export function PairDispatcherForm({ controller, offer, onPaired, onBusy, classN
 
 /** Until paired, or after revocation. Keep the form reachable above a phone's keyboard. */
 export function PairingScreen({ controller, offer }: { controller: AppController; offer?: Offer }) {
-  const [busy, setBusy] = useState(false);
   const revoked = controller.model.dispatcher?.status === 'revoked' ? controller.model.dispatcher : undefined;
   const error = revoked?.error ?? controller.model.error;
   return (
@@ -236,14 +231,13 @@ export function PairingScreen({ controller, offer }: { controller: AppController
           <header className='flex flex-col items-center justify-center gap-3 text-center [@media(max-height:640px)]:flex-row'>
             <img src={icon} alt='Weave' className='size-14 rounded-2xl shadow-sm ring-1 ring-border [@media(max-height:640px)]:size-10 [@media(max-height:640px)]:rounded-xl' />
             <div className='grid gap-1.5'>
-              <h1 className='font-heading text-xl font-semibold tracking-tight sm:text-2xl'>{inTrial ? 'Pair with the cloud trial' : revoked ? 'Pair this device again' : 'Pair with your Dispatcher'}</h1>
-              <p className='text-sm text-muted-foreground [@media(max-height:640px)]:sr-only'>{inTrial ? 'Your main pairing stays on this device.' : 'One pairing connects Weave to your Hosts.'}</p>
+              <h1 className='font-heading text-xl font-semibold tracking-tight sm:text-2xl'>{revoked ? 'Pair this device again' : 'Pair with your Dispatcher'}</h1>
+              <p className='text-sm text-muted-foreground [@media(max-height:640px)]:sr-only'>One pairing connects Weave to your Hosts.</p>
             </div>
           </header>
           {!offer && <QuickNote search />}
           {error && <Alert><AlertDescription className='wrap-anywhere'>{error}</AlertDescription></Alert>}
-          <PairDispatcherForm className='rounded-2xl border border-border bg-card p-4 shadow-sm max-[360px]:p-3 sm:p-5' controller={controller} offer={offer} onBusy={setBusy} />
-          <PairingSwitch busy={busy} />
+          <PairDispatcherForm className='rounded-2xl border border-border bg-card p-4 shadow-sm max-[360px]:p-3 sm:p-5' controller={controller} offer={offer} />
           <div className='flex items-center justify-center gap-1.5 text-xs text-muted-foreground'>
             <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} className='size-4 shrink-0 text-icon-muted' aria-hidden />
             <p>Your private key stays on this device.</p>

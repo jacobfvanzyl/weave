@@ -5,13 +5,14 @@
 //! page ([`crate::relay`]), which speaks the Host protocol and the Dispatcher's API on it. The
 //! page never holds the key, nor asks for anything to be signed.
 //!
-//! The primary pairing is the CLI's ([`weave_host_client::paired`]).
-//! The optional cloud trial uses a separate device and has no local Host.
+//! The pairing is the one the CLI keeps ([`weave_host_client::paired`]): this computer is one
+//! device to the Dispatcher.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use weave_rpc::JsonRpcMessage as _;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
@@ -32,9 +33,7 @@ use weave_host_protocol::hello::Auth;
 use weave_host_protocol::hello::ClientInfo;
 use weave_host_protocol::hello::HelloRequest;
 use weave_host_protocol::hello::HelloResponse;
-use weave_rpc::JsonRpcMessage as _;
 
-use crate::pairing::Profile;
 use crate::relay::Pipe;
 use crate::relay::Relay;
 use crate::relay::Sink;
@@ -180,9 +179,7 @@ pub struct Core {
     /// This Mac's Host's socket; none where there's no home directory.
     socket: Option<PathBuf>,
     /// The terminals' and screens' streams the page opens for itself ([`crate::terminals`]).
-    streams: Arc<Streams>,
-    profile: Profile,
-    pairing_lock: Arc<tokio::sync::Mutex<()>>,
+    streams: Streams,
 }
 
 impl Core {
@@ -191,35 +188,14 @@ impl Core {
             relay: Arc::default(),
             client,
             socket,
-            streams: Arc::new(Streams::new(false)),
-            profile: Profile::Primary,
-            pairing_lock: Arc::default(),
-        }
-    }
-
-    /// Bind all operations, including deferred stream opens, to the page's
-    /// explicit pairing choice. A switch reloads the page, leaving calls in
-    /// flight bound to the old profile.
-    #[must_use]
-    pub fn for_profile(&self, profile: Profile) -> Self {
-        Self {
-            profile,
-            relay: self.relay.clone(),
-            streams: self.streams.clone(),
-            client: self.client.clone(),
-            socket: if profile == Profile::Primary {
-                self.socket.clone()
-            } else {
-                None
-            },
-            pairing_lock: self.pairing_lock.clone(),
+            streams: Streams::new(false),
         }
     }
 
     /// Takes terminal and screen streams from Vite's pages on this computer too, as under `tauri dev`.
     #[must_use]
     pub fn in_development(mut self, dev: bool) -> Self {
-        self.streams = Arc::new(Streams::new(dev));
+        self.streams = Streams::new(dev);
         self
     }
 
@@ -244,34 +220,26 @@ impl Core {
     /// Host's, or with `host` the one the Dispatcher carries to that Host. The page says the
     /// stream's `Open` there, with the ticket `terminals/attach` gave it on that Host.
     pub fn offer_terminal_stream(&self, host: Option<&str>) -> Result<String, Failure> {
-        self.streams
-            .offer(target(self.profile, host)?, Kind::Terminal)
+        self.streams.offer(target(host), Kind::Terminal)
     }
 
     /// Where the page opens a WebSocket of its own, soon, for a window's stream (WVE-236), as
     /// for a terminal's: the page says its `Open` there, with the ticket `screens/attach` gave.
     pub fn offer_screen_stream(&self, host: Option<&str>) -> Result<String, Failure> {
-        self.streams
-            .offer(target(self.profile, host)?, Kind::Screen)
+        self.streams.offer(target(host), Kind::Screen)
     }
 
     /// The Dispatcher this computer is paired with, if it is.
     pub fn pairing(&self) -> Result<Option<Pairing>, Failure> {
-        self.profile
-            .load()
+        paired::load()
             .map(|paired| paired.map(Pairing::from))
             .map_err(|error| Failure::new("connection", error.to_string()))
     }
 
-    /// Forgets this pairing and its key. Only the primary is shared with the CLI.
-    /// The Dispatcher lists the device until it is revoked there.
+    /// Forgets the pairing and its key, for the CLI too: the Dispatcher lists this computer
+    /// until it's revoked there.
     pub fn forget(&self) -> Result<(), Failure> {
-        let _guard = self
-            .pairing_lock
-            .try_lock()
-            .map_err(|_| Failure::new("connection", "Pairing is in progress"))?;
-        self.profile
-            .forget()
+        paired::forget()
             .map(|_| ())
             .map_err(|error| Failure::new("connection", error.to_string()))
     }
@@ -351,70 +319,32 @@ impl Core {
         name: &str,
         sink: Sink,
     ) -> Result<OpenedDispatcher, Failure> {
-        let _guard = self
-            .pairing_lock
-            .try_lock()
-            .map_err(|_| Failure::new("connection", "Pairing is in progress"))?;
-        if self.profile == Profile::Primary
-            && self
-                .pairing()?
-                .is_some_and(|old| old.url.trim_end_matches('/') != url.trim_end_matches('/'))
-        {
-            return Err(Failure::new(
-                "refused",
-                "Open the cloud trial for a different Dispatcher, or forget the existing pairing first.",
-            ));
-        }
-        let pending = self
-            .profile
-            .begin()
-            .map_err(|error| Failure::new("connection", error.to_string()))?;
-        let (socket, hello) = carry::pair(url, &self.client, code, name, &pending.key).await?;
+        let key =
+            paired::new_key().map_err(|error| Failure::new("connection", error.to_string()))?;
+        let (socket, hello) = carry::pair(url, &self.client, code, name, &key).await?;
         let Some(device) = hello.device.clone() else {
             return Err(Failure::new(
                 "refused",
                 "The Dispatcher paired no device. Is it a weave Dispatcher?",
             ));
         };
-        if hello.id.is_empty() || device.id.is_empty() {
-            return Err(Failure::new(
-                "refused",
-                "Missing Dispatcher or device identity",
-            ));
-        }
-        if self.profile == Profile::Primary
-            && self
-                .pairing()?
-                .is_some_and(|old| old.dispatcher_id != hello.id)
-        {
-            return Err(Failure::new(
-                "refused",
-                "Use the separate cloud trial or forget this pairing before changing Dispatchers.",
-            ));
-        }
-        pending
-            .commit(&Paired {
-                url: url.to_owned(),
-                dispatcher_id: hello.id.clone(),
-                device_id: device.id,
-                computer: None,
-                paired_at: paired::now_ms(),
-            })
-            .map_err(|error| Failure::new("connection", error.to_string()))?;
+        paired::save(&Paired {
+            url: url.to_owned(),
+            dispatcher_id: hello.id.clone(),
+            device_id: device.id,
+            computer: None,
+            paired_at: paired::now_ms(),
+        })
+        .map_err(|error| Failure::new("connection", error.to_string()))?;
         let id = self.relay.start(Pipe::WebSocket(Box::new(socket)), sink);
         Ok(OpenedDispatcher { id, hello })
     }
 
     pub(crate) fn via(&self) -> Result<Via, Failure> {
-        let paired = self
-            .profile
-            .load()
+        let paired = paired::load()
             .map_err(|error| Failure::new("connection", error.to_string()))?
             .ok_or_else(Failure::unpaired)?;
-        let key = self
-            .profile
-            .key()
-            .map_err(|error| Failure::new("unpaired", error.to_string()))?;
+        let key = paired::key().map_err(|error| Failure::new("unpaired", error.to_string()))?;
         Ok(Via::Paired {
             url: paired.url,
             dispatcher_id: paired.dispatcher_id,
@@ -425,15 +355,8 @@ impl Core {
 }
 
 /// This Mac's Host without `host`, else that Host through the Dispatcher.
-fn target(profile: Profile, host: Option<&str>) -> Result<Target, Failure> {
-    match (profile, host) {
-        (_, Some(host)) => Ok(Target::Host(profile, host.to_owned())),
-        (Profile::Primary, None) => Ok(Target::Local),
-        (Profile::Trial, None) => Err(Failure::new(
-            "connection",
-            "No local streams in the cloud trial",
-        )),
-    }
+fn target(host: Option<&str>) -> Target {
+    host.map_or(Target::Local, |host| Target::Host(host.to_owned()))
 }
 
 /// Says hello on this Mac's Host's socket as a local client, and gives its answer.

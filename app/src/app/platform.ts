@@ -6,7 +6,6 @@
 // it reaches the Dispatcher and the Hosts (the Mac's own Host among them), how it draws
 // terminals, and where its command keys come from. Nothing outside this file and `src/mac` asks
 // which shell it is.
-import { inTrial } from './pairing-profile';
 import { listen } from '@tauri-apps/api/event';
 import { websocketConnector } from '@/host/connection';
 import { type DeviceKey, webCryptoDeviceKey } from '@/host/device-key';
@@ -92,10 +91,10 @@ const mac: Platform = {
   notes: localNotes,
   terminals: 'page',
   keys: 'menu',
-  localHost: !inTrial,
+  localHost: true,
   windows: 'one',
   titleBar: 'overlay',
-  notify: inTrial ? undefined : macNotify,
+  notify: macNotify,
   quickMenu: (status) => tauriCore.invoke<void>('set_quick_menu', { status }),
   writeClipboard: macClipboard,
   openExternal: coreOpen,

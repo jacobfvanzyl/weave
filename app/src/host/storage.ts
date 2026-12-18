@@ -1,4 +1,3 @@
-import { pairingKey } from '@/app/pairing-profile';
 /**
  * What this device keeps about the Dispatcher it paired with (ADR 0030): the one pairing it has.
  * The key itself stays where the device keeps it: the Secure Enclave, in the app's shell.
@@ -24,7 +23,7 @@ export type PairingStorage = {
   save(record: DispatcherRecord | undefined): Promise<void>;
 };
 
-const KEY = pairingKey('weave.dispatcher');
+const KEY = 'weave.dispatcher';
 
 const parsed = (value: string | null): unknown => {
   if (!value) return undefined;

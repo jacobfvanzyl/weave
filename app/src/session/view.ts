@@ -1,4 +1,3 @@
-import { pairingKey } from '@/app/pairing-profile';
 // A device's own view of a Session's layout (ADR 0031): the tab in front, the Block with the
 // keyboard in each tab, and the one zoomed to fill its tab. None of it is in the document, so each
 // device looks where it likes at a layout they all share. It's kept in the web view's storage, by
@@ -86,8 +85,8 @@ export function trimView(view: SessionView, layout: SessionLayout): SessionView 
   };
 }
 
-const STORAGE_KEY = pairingKey('weave.sessionViews');
-const SESSION_KEY = pairingKey('weave.session');
+const STORAGE_KEY = 'weave.sessionViews';
+const SESSION_KEY = 'weave.session';
 /** Sessions whose views are kept, the most recently used. */
 const KEPT = 100;
 

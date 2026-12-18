@@ -137,7 +137,7 @@ is missing. It does not read the Mac app's pairing or write to the Keychain.
    and retire the schedule. Expect one Sprite creation, command and
    deletion. The full contract suite below also drops launch, publication,
    deletion and trigger responses.
-4. Revoke both trial devices and the separate grant. Restart workerd and
+4. Revoke both synthetic devices and the separate grant. Restart workerd and
    verify revocation persisted. Reopen the first installation using its
    untouched key, verify its original history and continue the conversation.
 
@@ -175,19 +175,13 @@ exercise physical device backgrounding, a public network, a live account
 or provider billing. Machine connections, legacy Host Sessions, push
 delivery and public webhook ingress still require separate verification.
 The optional homelab Computer need not be online for any tested step.
-Keep `cloud-1` disconnected. Never redirect the trial to an installed
-Dispatcher as an automatic fallback.
+Keep `cloud-1` disconnected.
 
-- **Pairing and recovery (WVE-345).** Save open edits. On each updated
-  device choose **Connections → Open cloud trial** before entering the
-  one-time trial offer. An unpaired device also has this choice on the
-  pairing screen. A reload disconnects this window and leaves work running.
-  **Return to main pairing** on either screen reopens the original device
-  identity without a code. Forget and revoke the trial separately after
-  draining it. The Mac CLI continues to use the main pairing.
-  Keep the previous service available and a separate
-  way to issue pairing codes. Pairing changes neither move nor merge
-  journals. Keep one owner for each active Thread, Bot and schedule.
+- **Devices.** Use the normal one-use offer on each device. The Mac app
+  and CLI use one Secure Enclave identity. The iPad has its own device key.
+  Each app connects to one Dispatcher. Replacing it does not move journals
+  or any work still running elsewhere. Keep an independent way to issue
+  device pairing codes.
 - **Storage.** The target is a scoped Tree service with R2 behind it, usable
   while every Computer is offline. The current R2 binding accepts only the
   explicit unencrypted development fixture on loopback. Keep personal data
@@ -200,11 +194,7 @@ Dispatcher as an automatic fallback.
   provider credential to a Computer. WVE-326 should measure request and
   active time, storage operations and actual Sprite usage, then repeat the
   handoff with the installed Mac and homelab unavailable to the iPad.
-- **Stop or roll back.** Pause new triggers first. Reconcile any accepted
-  submissions by their original keys. Inspect active Processes, recover
-  unpublished edits, verify receipts and release only known idle leases.
-  Preserve uncertain work, journals, keys needed for recovery and the
-  storage snapshot. Revoke the trial's device credentials and model grant
-  when drained. Use the independent previous pairing to resume its work.
-  Do not resubmit an uncertain command or duplicate schedules across the
-  two installations.
+- **Stopping work.** Pause triggers and reconcile accepted submissions
+  using their original keys. Inspect active Processes, recover unpublished
+  edits and release only verified idle leases. Never repeat an uncertain
+  command.

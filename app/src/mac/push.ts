@@ -1,4 +1,3 @@
-import { inTrial } from '@/app/pairing-profile';
 import { useEffect, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
@@ -25,12 +24,12 @@ type NativeStatus = {
 export function usePush({ model, actions }: AppController): PushPreference | undefined {
   const [status, setStatus] = useState<PushPreference['status']>();
   const check = (ask: boolean) => {
-    if (!inTrial && onIos()) void invoke('check_push', { ask }).catch(() => setStatus('failed'));
+    if (onIos()) void invoke('check_push', { ask }).catch(() => setStatus('failed'));
   };
   useAppResume(() => check(false));
   const update = actions.updatePush;
   useEffect(() => {
-    if (inTrial || !onIos() || !update) return;
+    if (!onIos() || !update) return;
     let stopped = false;
     const read = async () => {
       if (stopped) return;

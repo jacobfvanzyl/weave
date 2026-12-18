@@ -53,7 +53,6 @@ use weave_host_protocol::terminals::stream::SUBPROTOCOL as TERMINAL_SUBPROTOCOL;
 
 use crate::core::Core;
 use crate::core::Failure;
-use crate::pairing::Profile;
 
 /// How long the page has to open a stream it asked for.
 const KEY_LIFETIME: Duration = Duration::from_secs(30);
@@ -74,7 +73,7 @@ pub enum Target {
     /// This Mac's Host, on its terminal socket.
     Local,
     /// Another Host, by id, through the Dispatcher.
-    Host(Profile, String),
+    Host(String),
 }
 
 /// What a stream carries.
@@ -405,8 +404,8 @@ impl Core {
                 })?;
                 local(socket, kind).await.map(Box::new).map(Upstream::Local)
             }
-            Target::Host(profile, host) => {
-                let via = self.for_profile(*profile).via()?;
+            Target::Host(host) => {
+                let via = self.via()?;
                 let (carried, _) = carry::open(&via, self.client(), host, kind.carried()).await?;
                 match carried {
                     carry::Carried::WebSocket(socket) => Ok(Upstream::Carried(socket)),
@@ -683,18 +682,12 @@ mod tests {
                 .unwrap_or_default()
         };
         let first = key(streams
-            .offer(
-                Target::Host(Profile::Primary, "h-1".to_owned()),
-                Kind::Terminal,
-            )
+            .offer(Target::Host("h-1".to_owned()), Kind::Terminal)
             .unwrap_or_default());
         assert_eq!(first.len(), 64);
         assert_eq!(
             streams.take(&first),
-            Some((
-                Target::Host(Profile::Primary, "h-1".to_owned()),
-                Kind::Terminal
-            ))
+            Some((Target::Host("h-1".to_owned()), Kind::Terminal))
         );
         assert_eq!(streams.take(&first), None);
         assert_eq!(streams.take("nothing"), None);

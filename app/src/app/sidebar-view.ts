@@ -1,10 +1,9 @@
-import { pairingKey } from '@/app/pairing-profile';
 // What this device keeps of the sidebar (WVE-231): which view it shows,
 // and which Projects' and Hosts' headings are collapsed. The device's own, in the web view's
 // storage, as its width is (`sidebar-width.ts`).
 import { useCallback, useState } from 'react';
 
-const STORAGE_KEY = pairingKey('weave.sidebarView');
+const STORAGE_KEY = 'weave.sidebarView';
 
 /** The two sidebar views, plus Home on a phone where it cannot sit beside them. */
 export type SidebarViewName = 'sessions' | 'threads' | 'home';

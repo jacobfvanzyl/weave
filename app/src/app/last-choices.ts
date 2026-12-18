@@ -1,4 +1,3 @@
-import { pairingKey } from '@/app/pairing-profile';
 // What this device chose last when it started something (WVE-220): the defaults New Session and
 // New Block open with. The device's own, as its view of a layout is, and never written to one.
 
@@ -14,7 +13,7 @@ export type LastChoices = {
   hostId?: string;
 };
 
-const STORAGE_KEY = pairingKey('weave.last-choices');
+const STORAGE_KEY = 'weave.last-choices';
 
 export function loadLastChoices(storage: Pick<Storage, 'getItem'> | undefined = globalThis.localStorage): LastChoices {
   try {
