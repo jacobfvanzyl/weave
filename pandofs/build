@@ -21,8 +21,10 @@ jq -n --arg root "$source_dir" '{
   include:["../*.ts"]
 }' >dist/tsconfig.json
 if [[ ${1:-} == --production ]]; then
-  jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/production.ts"]' dist/tsconfig.json >dist/production.json
+  jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/production.ts","../cloud/audit.ts"]' dist/tsconfig.json >dist/production.json
   ../durable/node_modules/.bin/tsc -p dist/production.json
+  ../durable/node_modules/.bin/esbuild cloud/audit.ts --bundle --platform=node --format=esm \
+    --tsconfig=dist/production.json --outfile=dist/audit.mjs
   exit
 fi
 if [[ ${1:-} == --cloud ]]; then

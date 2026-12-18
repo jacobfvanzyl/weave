@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/ee60dd9cd15ec2cd9494c91cde360799697cdcf1).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/917c55a57cfa77fdbaea8dd16fc715f3b77e5451).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a dedicated R2 binding. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
@@ -13,6 +13,11 @@ A stage is scoped to the personal installation and exact approved base.
 Keep `personal-working-v1` stable while any import, publication or recovery
 is outstanding. The independent reader must understand the incremental
 format before the first new publication.
+
+`pandofs/build --production` also builds the owner-side [history
+verifier](cloud/audit.ts) against this same pin. The protected archive
+endpoint serves conditional ranges, so the verifier can check the whole
+history across many Worker requests. The R2 binding stays on Cloudflare.
 
 The local Rust attachment and S3 development endpoint below still require
 `--unencrypted-dev` and synthetic files. They have no credentials for
@@ -461,7 +466,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/ee60dd9cd15ec2cd9494c91cde360799697cdcf1/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -548,7 +553,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/ee60dd9cd15ec2cd9494c91cde360799697cdcf1/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

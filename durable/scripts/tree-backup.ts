@@ -9,14 +9,52 @@ export const treeStatus = z.strictObject({
   revisionId: z.string().regex(/^[0-9a-f]{64}$/),
 });
 
+export type ArchiveCall = (method: string, data?: object) => Promise<unknown>;
+export type Item = z.infer<typeof indexPage>["entries"][number];
+
+// The same production build pins the owner verifier and the Worker. Only
+// this command needs the verifier. Pairing and status still work without it.
+export async function verifyArchive(call: ArchiveCall) {
+  const module = await import(new URL("../../pandofs/dist/audit.mjs", import.meta.url).href);
+  return treeStatus.parse(await module.verify(call));
+}
+
+export async function* pages(call: ArchiveCall) {
+  let cursor: string | null = null;
+  const seen = new Set<string>();
+  do {
+    const page = indexPage.parse(await call("tree/archive", { cursor }));
+    cursor = page.cursor;
+    if (cursor !== null) {
+      if (seen.has(cursor)) throw Error("Invalid cursor");
+      seen.add(cursor);
+    }
+    yield page.entries;
+  } while (cursor !== null);
+}
+
+export async function* chunks(item: Item, call: ArchiveCall) {
+  let offset = 0;
+  do {
+    const { data } = chunk.parse(await call("tree/archive", { ...item, offset }));
+    const bytes = Buffer.from(data, "base64");
+    if (
+      bytes.toString("base64") !== data ||
+      (!bytes.length && item.size) ||
+      offset + bytes.length > item.size
+    )
+      throw Error("Invalid copy");
+    if (bytes.length) yield bytes;
+    offset += bytes.length;
+  } while (offset < item.size);
+}
+
 // Write the marker last. Never merge two exports or follow an existing
 // object symlink. The external reader checks the entire copy independently.
-export async function backup(directory: string, call: (method: string, data?: object) => Promise<unknown>) {
+export async function backup(directory: string, call: ArchiveCall) {
   const before = treeStatus.parse(await call("tree/status"));
   mkdirSync(directory, { mode: 0o700 });
-  type Item = z.infer<typeof indexPage>["entries"][number];
   let ref: Item | undefined;
-  let cursor: string | null = null;
   let objects = 0;
   const save = async (item: Item) => {
     const fd = openSync(
@@ -25,32 +63,17 @@ export async function backup(directory: string, call: (method: string, data?: ob
       0o600,
     );
     try {
-      let offset = 0;
-      do {
-        const { data } = chunk.parse(await call("tree/archive", { ...item, offset }));
-        const bytes = Buffer.from(data, "base64");
-        if (
-          bytes.toString("base64") !== data ||
-          (!bytes.length && item.size) ||
-          offset + bytes.length > item.size
-        )
-          throw Error("Invalid copy");
-        writeFileSync(fd, bytes);
-        offset += bytes.length;
-      } while (offset < item.size);
+      for await (const bytes of chunks(item, call)) writeFileSync(fd, bytes);
     } finally {
       closeSync(fd);
     }
   };
-  do {
-    const page = indexPage.parse(await call("tree/archive", { cursor }));
-    if (cursor && cursor === page.cursor) throw Error("Invalid cursor");
-    cursor = page.cursor;
+  for await (const entries of pages(call)) {
     // Keep a small window of independent immutable downloads. Drain the
     // window on any failure before reporting an incomplete backup.
-    for (let i = 0; i < page.entries.length; i += 4) {
+    for (let i = 0; i < entries.length; i += 4) {
       const batch = await Promise.allSettled(
-        page.entries.slice(i, i + 4).map(async (item) => {
+        entries.slice(i, i + 4).map(async (item) => {
           objects++;
           if (item.key !== marker) await save(item);
           else if (ref) throw Error("Duplicate marker");
@@ -59,7 +82,7 @@ export async function backup(directory: string, call: (method: string, data?: ob
       );
       for (const result of batch) if (result.status === "rejected") throw result.reason;
     }
-  } while (cursor);
+  }
   const after = treeStatus.parse(await call("tree/status"));
   if (!ref || after.revisionId !== before.revisionId || after.revision !== before.revision)
     throw Error("Changed during backup");

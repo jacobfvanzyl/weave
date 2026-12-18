@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { signIn } from "./chatgpt-login.ts";
 import { z } from "zod";
 import { computer } from "./computer-admin.ts";
-import { backup, treeStatus } from "./tree-backup.ts";
+import { backup, treeStatus, verifyArchive } from "./tree-backup.ts";
 import { importTree, ImportError } from "./tree-import.ts";
 
 process.umask(0o077);
@@ -146,10 +146,7 @@ async function run([command, arg, ...rest]: string[]) {
       signal: AbortSignal.timeout(
         method === "model/check" || method === "model/complete"
           ? 100000
-          : method === "tree/verify" ||
-              method === "tree/import" ||
-              method === "compute/rescue-page" ||
-              method === "compute/keep-both"
+          : method === "tree/import" || method === "compute/rescue-page" || method === "compute/keep-both"
             ? 300000
             : method === "compute/authorize"
               ? 60000
@@ -185,6 +182,21 @@ async function run([command, arg, ...rest]: string[]) {
     );
     if ("reason" in output && output.reason) return fail(output.reason);
     console.log(JSON.stringify(output));
+    return;
+  }
+  if (command === "tree-verify") {
+    try {
+      const head = await verifyArchive(async (method, data) => (await post(method, data)).json());
+      console.log(JSON.stringify(head));
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND")
+        return fail("Run npm run build in cloud/ to build the matching owner verifier.");
+      if (error instanceof Error && "code" in error && error.code === "limit")
+        return fail("This history needs an offline audit. Use tree-backup and the pinned recovery reader.");
+      return fail(
+        "Could not verify the complete history. Check for writes and preserve the original bucket.",
+      );
+    }
     return;
   }
   if (command === "tree-backup") {

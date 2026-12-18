@@ -9,7 +9,7 @@ import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { bootstrapReplica } from "../../compute/sprites/stream.ts";
 import { python } from "./replica.ts";
 import { importTree } from "../../scripts/tree-import.ts";
-import { backup } from "../../scripts/tree-backup.ts";
+import { backup, verifyArchive } from "../../scripts/tree-backup.ts";
 import { tmpdir } from "node:os";
 import { computer } from "../../scripts/computer-admin.ts";
 import { program } from "../../compute/commands.ts";
@@ -924,6 +924,8 @@ test(
     const archive = await backup(join(f.disk, "copy"), p.operator);
     assert.equal(archive.revision, 6);
     assert.ok(archive.objects > 520);
+    const audit = await verifyArchive(p.operator);
+    assert.equal(audit.revisionId, archive.revisionId);
   },
 );
 

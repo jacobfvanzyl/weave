@@ -69,9 +69,17 @@ npm run owner -- tree-verify
 The first command reserves a fixed empty genesis. Repeat that exact command
 after an interrupted initialization. On success it returns the **current**
 head. Do not run it to recover missing data. Normal reads, deployment and
-restarts never create a tree. `tree-verify` checks all retained revisions
-when they fit in one audit. For larger histories use [independent
-recovery](#independent-recovery). Keep a separate record of the last
+restarts never create a tree.
+
+Run `tree-verify` on the trusted owner Mac after building `cloud/`. The
+operator downloads the object index and streams retained contents into
+the pinned PandoFS verifier in memory. Each read checks the listed ETag
+and uses at most 512 KiB per request. This can take minutes. Devices can
+continue reading. An edit during verification invalidates the result.
+The check writes no local export. For histories beyond the verifier's
+bounds, use [independent recovery](#independent-recovery).
+
+Keep a separate record of the last
 confirmed revision number and hash to detect rollback. The Tree object
 checks continuity against its last confirmed revision after a restart.
 A brand new object with no independent anchor can still accept a
@@ -290,7 +298,7 @@ direct edits. The owner importer and the Sprite transfer file bodies in
 pages of up to 4 MiB. Disposable test grants still use small snapshots.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/ee60dd9cd15ec2cd9494c91cde360799697cdcf1/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

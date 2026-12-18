@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
-import { backup } from "../../scripts/tree-backup.ts";
+import { backup, verifyArchive } from "../../scripts/tree-backup.ts";
 import type { TreeAction, TreeResult } from "../../../protocol/thread/v2.ts";
 import { simulatedAccount } from "./subscription.ts";
 import { pair } from "./client.ts";
@@ -293,6 +293,69 @@ test("the owner can export a stable private copy, and a restart refuses rollback
   await bucket.put(marker, good);
   assert.deepEqual(await p.operator("tree/verify"), current);
 });
+
+test(
+  "owner verification pages through immutable objects and refuses stale or incomplete history",
+  options,
+  async (t) => {
+    const p = await privateTree(t);
+    const initial = await p.operator<Base>("tree/initialize", bootstrap);
+    const mac = await pair(p);
+    const write = async (expected: string, key: string, data: string) => {
+      const response = await mac.catalog({
+        kind: "tree",
+        action: { kind: "write", path: "file", key, expected, data: Buffer.from(data).toString("base64") },
+      });
+      assert.ok(response.kind === "tree" && response.result.kind === "saved");
+      return response.result.revision;
+    };
+    const old = await write(initial.revisionId, "old", "first");
+    const latest = await write(old, "now", "");
+    const original = await p.operator<Base>("tree/status");
+    assert.equal(latest, original.revisionId);
+    assert.deepEqual(await verifyArchive(p.operator), original);
+    let damaged = false;
+    await assert.rejects(
+      verifyArchive(async (method, params) => {
+        assert.ok(method === "tree/status" || method === "tree/archive");
+        const value = await p.operator(method, params);
+        if (
+          params &&
+          "key" in params &&
+          String(params.key).startsWith("private-v1-blob-") &&
+          "size" in params &&
+          params.size === 5
+        ) {
+          damaged = true;
+          return { data: Buffer.from("other").toString("base64") };
+        }
+        return value;
+      }),
+    );
+    assert.equal(damaged, true);
+    let advanced = false;
+    await assert.rejects(
+      verifyArchive(async (method, params) => {
+        const value = await p.operator(method, params);
+        if (method === "tree/archive" && params && "key" in params && !advanced) {
+          advanced = true;
+          await write(latest, "later", "raced");
+        }
+        return value;
+      }),
+    );
+    assert.equal(advanced, true);
+    const head = await p.operator<Base>("tree/status");
+    assert.equal(head.revision, original.revision + 1);
+    for (const invalid of [
+      { cursor: null, entries: [] },
+      { cursor: "repeat", entries: [] },
+      { cursor: null, entries: Array(2).fill({ key: "pandofs.private", size: 30, etag: "fake" }) },
+    ]) {
+      await assert.rejects(verifyArchive(async (method) => (method === "tree/status" ? head : invalid)));
+    }
+  },
+);
 
 test(
   "a paired reader can jump beyond 4096 siblings at the original revision while another device edits",
