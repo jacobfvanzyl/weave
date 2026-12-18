@@ -1,4 +1,4 @@
-// One pre-authorized, disposable Computer per grant. Persistent Process
+// One pre-authorized Computer per grant. Persistent Process
 // IDs, queue debits, leases and publication receipts outlive every grant.
 
 import { z } from "zod";
@@ -10,6 +10,8 @@ import {
   endpoint,
   lifetime,
   margin,
+  matches,
+  grantId,
   verifyScope,
   type Assignment,
 } from "../compute/sprites/assigned.ts";
@@ -64,12 +66,21 @@ function open(storage: DurableObjectStorage, copies: Copies, slot: Grant, retire
       {
         provider,
         online: (): boolean => !state.retired,
-        price: { metered: "USD", runMicros: charge, warmMinuteMicros: 0 },
+        // The monthly limit is enforced by Fly and verified before each
+        // wake. It is not a local per-command debit or a promise of free use.
+        price: slot.machine.reusable
+          ? {
+              metered: "USD",
+              runMicros: 0,
+              warmMinuteMicros: 0,
+              monthlyLimitMicros: slot.machine.spendCents * 10_000,
+            }
+          : { metered: "USD", runMicros: charge, warmMinuteMicros: 0 },
       },
     ],
   });
   const valid = (): boolean => !state.retired && Date.now() < deadline(slot);
-  const jobs = processes(pool, copies, "fly-" + slot.machine.id, charge, valid);
+  const jobs = processes(pool, copies, "fly-" + slot.machine.id, slot.machine.spendCents * 10_000, valid);
   const state = { slot, db, jobs, pool, provider, retired, valid };
   return state;
 }
@@ -141,25 +152,49 @@ export class Fly {
     const { machine, organization } = assignmentData;
     const prior = await this.manager();
     if (prior?.slot.machine.id === machine.id && prior.slot.token === assignmentData.token) return;
+    const renew =
+      prior &&
+      !prior.retired &&
+      prior.slot.machine.reusable &&
+      machine.reusable &&
+      matches(prior.slot.machine, machine);
     if (
       this.changing ||
       this.pending ||
       (prior &&
-        (!prior.retired || busy(prior) || staged(prior.db) || prior.slot.organization !== organization))
+        ((!prior.retired && !renew) ||
+          busy(prior) ||
+          staged(prior.db) ||
+          prior.slot.organization !== organization))
     )
       throw Error("Existing grant or unresolved work");
     this.changing = true;
     try {
       await this.copies.current();
       const expires = await verifyScope(assignmentData);
-      await api(assignmentData).fresh(machine);
-      const slot = { ...assignmentData, expires, budget: (prior?.pool.spentMicros ?? 0) + charge };
+      if (renew) await api(assignmentData).assignedCold(machine);
+      else await api(assignmentData).fresh(machine);
+      const slot = {
+        ...assignmentData,
+        expires,
+        budget: (prior?.pool.spentMicros ?? 0) + (machine.reusable ? machine.spendCents * 10_000 : charge),
+      };
       const iv = crypto.getRandomValues(new Uint8Array(12));
       const plain = new TextEncoder().encode(JSON.stringify(slot));
       const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await this.key(), plain);
       await this.arm();
       this.storage.transactionSync(() => {
         this.storage.sql.exec("UPDATE fly_slots SET iv=NULL,data=NULL WHERE retired=1 AND data IS NOT NULL");
+        if (renew) {
+          const result = this.storage.sql.exec(
+            "UPDATE fly_slots SET iv=?,data=? WHERE id=? AND retired=0 AND removed=0",
+            iv,
+            encrypted,
+            machine.id,
+          );
+          if (result.rowsWritten !== 1) throw Error("Unexpected grant change");
+          return;
+        }
         this.storage.sql.exec(
           "INSERT INTO fly_slots(id,retired,iv,data) VALUES(?,0,?,?)",
           machine.id,
@@ -184,6 +219,7 @@ export class Fly {
     if (!current) return { state: "empty", reservedCents: 0, invoiceCap: false };
     const { slot, pool } = current;
     this.finishRemoval(current);
+    const cleanupTicket = current.provider.cleanupAttempts?.blocked();
     const recovery = staged(current.db);
     const capture = blockedCapture(current.db);
     const retry =
@@ -196,7 +232,7 @@ export class Fly {
     return {
       state: current.retired
         ? "retired"
-        : recovery || retry
+        : recovery || retry || cleanupTicket
           ? "pending"
           : busy(current)
             ? "active"
@@ -208,10 +244,12 @@ export class Fly {
       organization: slot.organization,
       expires: slot.expires,
       startBy: deadline(slot),
-      limitCents: allowance,
+      limitCents: slot.machine.spendCents,
+      ...(slot.machine.reusable ? { reusable: true, grantId: await grantId(slot.token) } : {}),
       invoiceCap: false,
-      reservedCents: (charge - slot.budget + pool.spentMicros) / 10000,
+      reservedCents: slot.machine.reusable ? 0 : (charge - slot.budget + pool.spentMicros) / 10000,
       ...(retry ? { captureTicket: retry } : {}),
+      ...(cleanupTicket ? { cleanupTicket } : {}),
       ...(recovery
         ? {
             pending: {
@@ -225,7 +263,19 @@ export class Fly {
   }
   async owner(method: string, data: unknown) {
     if (method === "compute/authorize") await this.install(data);
-    else if (method === "compute/retry-capture") {
+    else if (method === "compute/retry-cleanup") {
+      const { ticket } = z.strictObject({ ticket: z.uuid() }).parse(data);
+      const current = await this.manager();
+      if (
+        !current?.provider.cleanupAttempts ||
+        this.changing ||
+        this.pending ||
+        current.retired ||
+        current.slot.expires - Date.now() < margin
+      )
+        throw Error("Computer unavailable");
+      await this.admit(async () => current.provider.cleanupAttempts!.retry(ticket));
+    } else if (method === "compute/retry-capture") {
       const current = await this.manager();
       if (
         !current ||
@@ -311,12 +361,12 @@ export class Fly {
     return true;
   }
 
-  // Idle grants are also single-use. If no launch claimed one in time,
+  // Idle disposable grants are also single-use. If no launch claimed one in time,
   // remove only an identified, unused cold Sprite. Never expire a lease,
   // an uncertain launch or retained edits to make room for a new grant.
   private async retire(current: Machine) {
     if (current.retired || busy(current) || staged(current.db) || this.pending || this.changing) return;
-    if (this.finishRemoval(current)) return;
+    if (current.slot.machine.reusable || this.finishRemoval(current)) return;
     const { machine } = current.slot;
     const service = api(current.slot);
     try {
@@ -339,6 +389,10 @@ export class Fly {
     await jobs.tick();
     await current.pool.sweep();
     const active = jobs.store.active(Date.now()).map((id) => jobs.store.read(id).info);
+    if (!this.pending && current.provider.cleanupAttempts?.blocked()) {
+      await this.storage.deleteAlarm();
+      return;
+    }
     if (active.length || this.pending) {
       if (
         !this.pending &&
@@ -353,6 +407,9 @@ export class Fly {
       const publishing = active.some((a) => a.state === "publishing" || a.detail.startsWith("Reconnecting"));
       this.failures = publishing ? Math.min(this.failures + 1, 7) : 0;
       await this.storage.setAlarm(Date.now() + (publishing ? 500 * 2 ** this.failures : 750));
+    } else if (slot.machine.reusable) {
+      // No polling, idle expiry or destruction for the private Computer.
+      if (!busy(current)) await this.storage.deleteAlarm();
     } else if (available(current)) await this.storage.setAlarm(deadline(slot));
     else {
       await this.retire(current);

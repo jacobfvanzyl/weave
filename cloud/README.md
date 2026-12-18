@@ -142,36 +142,55 @@ WEAVE_TEST_PANDOFS="$PWD/../pandofs/target/debug/pandofs" WEAVE_TEST_PRIVATE=1 b
 
 ## Run a command or Terminal
 
-Files work independently of compute. A Computer requires one explicitly
-funded, disposable [Fly Sprite](https://docs.fly.io/sprites/sprites-2/overview).
-An owner can prepare it on the Mac, then go offline. The Worker handles
-the launch, Terminal and recovery. Preparing the next Computer needs the
-owner terminal again. A paired device cannot create machines, change limits
-or request another allowance. There is no standing Fly organization key in
-the service.
+Chat and file tools run without a Computer. The default Linux placement
+wakes **one private [Fly Sprite](https://docs.fly.io/sprites/sprites-2/overview)**
+only for approved work. Select Files only in Thread resources to opt out.
+Either device can start another Process when the current one is finished.
+The Mac and homelab can both be offline. There is one writable checkout
+at a time.
 
-From `cloud/`, use the existing personal `flyctl` sign-in. Verify the
-organization and check that the tree and the previous Computer are clear
-before authorizing paid work.
+### Owner setup and renewal
+
+Run these commands from `cloud/` with the personal `flyctl` sign-in.
+Inspect the existing status first. A ready Computer requires no setup.
 
 ```sh
 npm run --silent owner -- tree-status
 npm run --silent owner -- computer-status
 flyctl sprites list --org personal --prefix weave- --json | jq -r '.org.name'
-# Only after authorizing the spend, with the verified name from above
-npm run --silent owner -- computer-provision "$personal_org"
+# Once, only for an authorized new installation, with that exact organization
+npm run --silent owner -- computer-install "$personal_org"
 ```
 
-The command prepares one cold, private Linux machine with 1 vCPU,
-1 GiB of memory, a 10 GiB disk and a 60-second idle setting. The owner
-sets a USD 0.10 monthly [spend limit](https://docs.fly.io/sprites/sprites-2/spend-limits)
-on that new machine and verifies it before handing it over. Weave reserves
-the whole allowance for one Process. **The actual bill can exceed that amount.** Metering
-can lag and cold storage is billed separately, including during recovery.
-The [two-hour grant](https://docs.fly.io/sprites/api/2026-12-01/tokens/mint-a-token)
-is restricted to read, exec, start, stop and destroy on the verified
-Sprite ID. The Worker stores it sealed. An unused grant closes at
-`startBy` (about 50 minutes after creation). Times are Unix milliseconds.
+The Mac creates a stopped machine with 1 vCPU, 1 GiB of memory, a 10 GiB
+disk and a 60-second idle setting. It sets and reads back a **USD 5 monthly
+limit** before handing over access. [Fly measures this per Sprite in UTC](https://docs.fly.io/sprites/sprites-2/spend-limits).
+It stops the Sprite on reaching the limit. Metering can lag. Cold storage
+and storage egress fall outside the limit. [Current cold storage](https://docs.fly.io/sprites/sprites-2/overview)
+costs about USD 0.02 per GiB per month. A zero reservation in the Process
+details means the provider meters actual usage against the shared limit.
+Weave doesn't charge a fixed amount per run. A limit reached before
+publication can leave work pending until the machine may start again.
+
+The Worker checks the grant before sealing it. Its [one-year child](https://docs.fly.io/sprites/api/2026-12-01/tokens/mint-a-token)
+allows read, exec, start and stop on the immutable ID. It cannot provision,
+destroy, change spending or mint access. The owner keeps organization access
+on the Mac. Before `startBy`, while the Sprite is cold and Weave is idle,
+renew with the name from `computer-status`. Times are Unix milliseconds.
+
+```sh
+npm run --silent owner -- computer-renew "$name"
+```
+
+The owner command checks the exact ID, label and organization, installs the
+replacement and confirms the new grant fingerprint before revoking the old
+child. A lost response requires checking `computer-status` against the
+private receipts. Never provision a replacement to recover an uncertain
+handoff. For isolated disposable tests only, `computer-provision` retains
+its separate USD 0.10 limit, two-hour child with destroy access and
+single-run behavior.
+
+### Using the Computer
 
 On the Mac or iPad, choose **Home → Open Process → New Process**, choose
 **Command**, **Background** or **Terminal**, then **Review placement**.
@@ -201,20 +220,24 @@ and before offering a new plan. An oversized tree still supports file edits.
 Keep supported files in the initial working directory. Direct edits
 from devices continue against R2. They do not appear in a running shell.
 Only regular files and the executable bit transfer. [Local-only paths](../pandofs/paths.json),
-including `.git`, `.env` and build caches, stay out and disappear on
-disposal. Do not put secrets in commands, logs or ordinary files.
-Use trusted code. The Sprite can reach the network and sees the checked-out
+including `.git`, `.env` and build caches, stay out of the publication.
+Each Process has a fresh checkout and home directory. Files elsewhere on
+the private machine can persist. Treat all code on this Sprite as belonging
+to one trust domain. The Sprite can reach the network and sees the checked-out
 contents. It receives no R2 credential, provider grant or Weave bearer.
+Do not put secrets in commands, logs or ordinary files.
 
 ### Recovery and cleanup
 
 Even after a nonzero exit or cancellation, Weave requires a confirmed exit,
 stops the machine cold, starts the collector alone, compares two scans and
 stops it again. It retains the exact bytes, operation and approved base
-through publication. Only a matching receipt and verified checkout permit
-normal disposal. After a lost reply, check `computer-status` and the existing
-Process before doing anything else. Never run the original command again
-to recover publication.
+through publication. A matching receipt and verified checkout allow a
+private helper to remove only that lease's checkout and home, then confirm
+a cold stop. The ID, spending limit and sealed grant survive. No wake is
+scheduled while idle. After a lost reply, check `computer-status` and the
+existing Process before doing anything else. Never rerun the original
+command to recover publication.
 
 - With `pending.digest`, save the stopped copy to a new private directory.
   If a newer revision won, inspect both. To retain the current files and
@@ -227,12 +250,16 @@ to recover publication.
   and provider failures. Keep a separate copy of any irreplaceable edits.
   If it is safe and there are at least ten minutes left on the grant, the
   owner can authorize **one** more paid scan. This cannot resume the command.
+- With `cleanupTicket`, both paid cleanup attempts went unconfirmed.
+  Check the stopped Sprite and receipt before authorizing one more
+  cleanup. This can only retry the recorded directories. A lost cleanup
+  reply cannot trigger a fresh command or repeat a successful publication.
 - With an unknown launch, uncertain provider state, expired grant or
   unsuccessful cleanup, retain the machine and receipts. Check the exact
   name, ID, owner label and state with the personal Fly account. A timeout
   cannot prove the command stopped, the files were saved or the disk was
   deleted. Do not authorize another machine over unresolved work.
-- Once `retired`, revoke the child using the saved name. The owner tool
+- For a disposable test Sprite only, once `retired`, revoke the child using the saved name. The owner tool
   checks absence independently. Local allocation receipts under
   `$XDG_CONFIG_HOME/cloudflare/weave/computers/` contain resource and child IDs.
   Keep them private, including after an interrupted handoff.
@@ -243,6 +270,7 @@ npm run --silent owner -- computer-status
 npm run --silent owner -- computer-rescue "$new_directory"
 npm run --silent owner -- computer-keep-both "$digest"
 npm run --silent owner -- computer-retry-capture "$capture_ticket"
+npm run --silent owner -- computer-retry-cleanup "$cleanup_ticket"
 npm run --silent owner -- computer-revoke "$retired_name"
 ```
 
@@ -309,6 +337,10 @@ The dedicated Personal installation passed its single live subscription
 check on 18 December 2026 (15 input tokens and 7 output tokens). The
 earlier installation was disabled. Its new authorization was revoked and
 both pairings removed. The legacy Codex grant stays sealed there.
+A separate synthetic Thread on Personal completed a live `weave_edit`
+after approval. The Mac verified the bytes and replayed one successful
+edit. The [cross-machine report](../docs/research/2026-12-18-personal-compute.md)
+covers live publication, Terminal reconnect, grant rotation and cost.
 
 See [the local harness](../durable/cloud/README.md) for synthetic model,
 authorization, replay, schedule and restart tests.

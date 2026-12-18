@@ -9,6 +9,10 @@ import {
   allowance,
   assignment,
   configuration,
+  grantId,
+  monthlyCents,
+  reusableActions,
+  reusableSeconds,
   version,
   verifyScope,
   unsampled,
@@ -65,7 +69,14 @@ export function personal(organization: string) {
   };
 }
 
-export type Receipt = { name: string; label: string; organization: string; id?: string; child?: string };
+export type Receipt = {
+  name: string;
+  label: string;
+  organization: string;
+  id?: string;
+  child?: string;
+  grantId?: string;
+};
 type Call = ReturnType<typeof personal>;
 export function owned(call: Call, r: Receipt) {
   const s = call("GET", "sprites/" + slug.parse(r.name), undefined, true);
@@ -86,11 +97,64 @@ export function revokeChild(call: Call, r: Receipt) {
   if (r.child) call("DELETE", "tokens/" + childId.parse(r.child), undefined, true);
 }
 
+// The renewable child has no right to change price, provision, mint or
+// destroy. A new receipt is written before a potentially ambiguous handoff.
+async function issue(call: Call, receipt: Receipt, reusable: boolean, record: (r: Receipt) => void) {
+  const { name, label, id, organization } = receipt;
+  const res = call("POST", "tokens", {
+    ttl: reusable ? reusableSeconds : 7200,
+    sprites: { [name]: reusable ? reusableActions : actions },
+    description: "Weave " + name,
+  });
+  receipt.child = childId.parse(res.id);
+  const grant = assignment.parse({
+    organization,
+    machine: {
+      name,
+      label,
+      id,
+      spendCents: reusable ? monthlyCents : allowance,
+      ...(reusable ? { reusable: true } : {}),
+    },
+    token: res.token,
+  });
+  if (reusable) receipt.grantId = await grantId(grant.token);
+  record(receipt);
+  await verifyScope(grant);
+  return grant;
+}
+
+export async function renew(
+  previous: Receipt,
+  record: (r: Receipt) => void,
+  authorize: (input: Assignment) => Promise<void>,
+) {
+  const { name, label, id, organization } = previous;
+  if (!previous.child || !previous.grantId || !id) throw Error("Missing assignment");
+  const call = personal(organization);
+  const vm = owned(call, previous);
+  if (vm?.status !== "cold" || vm.spend_limit?.amount_cents !== monthlyCents) fail("renewal");
+  const next: Receipt = { name, label, id, organization };
+  let grant: Assignment;
+  try {
+    grant = await issue(call, next, true, record);
+  } catch (error) {
+    if (next.child !== previous.child) revokeChild(call, next);
+    throw error;
+  }
+  if (next.child === previous.child || next.grantId === previous.grantId) fail("unchanged child");
+  // Never revoke either grant on an uncertain commit.
+  await authorize(grant);
+  revokeChild(call, previous);
+}
+
 export async function allocate(
   organization: string,
   record: (r: Receipt) => void,
   authorize: (input: Assignment) => Promise<void>,
+  reusable = false,
 ) {
+  const cents = reusable ? monthlyCents : allowance;
   const call = personal(organization);
   const receipt: Receipt = { organization, name: "weave-" + randomUUID(), label: "owner-" + randomUUID() };
   const { name, label } = receipt;
@@ -133,32 +197,18 @@ export async function allocate(
     // The PUT response may omit the immutable ID. Read it back by name and
     // require the same owner, ID, fresh machine and confirmed budget.
     stage = "spend limit";
-    call("PUT", path, { spend_limit: { amount_cents: allowance } });
+    call("PUT", path, { spend_limit: { amount_cents: cents } });
     stage = "spend readback";
     const limit = cold().spend_limit;
     if (
-      limit?.amount_cents !== allowance ||
+      limit?.amount_cents !== cents ||
       limit.reached !== false ||
       limit.reached_at != null ||
       (limit.month_spend_cents !== 0 && !unsampled(limit))
     )
       fail();
     stage = "mint";
-    const res = call("POST", "tokens", {
-      ttl: 7200,
-      sprites: { [name]: actions },
-      description: "Weave " + name,
-    });
-    stage = "child ID";
-    receipt.child = childId.parse(res.id);
-    record(receipt);
-    stage = "child scope";
-    const grant = assignment.parse({
-      organization,
-      machine: { name, label, id: receipt.id, spendCents: allowance },
-      token: res.token,
-    });
-    await verifyScope(grant);
+    const grant = await issue(call, receipt, reusable, record);
     stage = "handoff";
     sent = true;
     await authorize(grant);

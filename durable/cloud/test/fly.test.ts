@@ -7,10 +7,24 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { computer } from "../../scripts/computer-admin.ts";
+import { program } from "../../compute/commands.ts";
+import { Api } from "../../compute/sprites/api.ts";
+import { linux } from "../linux.ts";
 import { childId } from "../../scripts/fly-admin.ts";
 import { kept } from "../stopped.ts";
 import { Response, WebSocketPair } from "miniflare";
-import { actions, configuration, endpoint, version, allowance } from "../../compute/sprites/assigned.ts";
+import { simulatedAccount } from "./subscription.ts";
+import {
+  actions,
+  configuration,
+  endpoint,
+  version,
+  allowance,
+  grantId,
+  reusableActions,
+  monthlyCents,
+  type Assignment,
+} from "../../compute/sprites/assigned.ts";
 import { privateTree, bootstrap } from "./private.ts";
 import { control } from "./process.ts";
 import { pair } from "./client.ts";
@@ -21,6 +35,41 @@ test("local receipts accept only a child ID for revocation", () => {
   assert.ok(!childId.safeParse(parent).success);
   assert.ok(childId.safeParse(parent + ":" + "b".repeat(64)).success);
   assert.ok(!childId.safeParse(parent + "/../" + parent).success);
+});
+
+test("interactive Bash has a short prompt without exposing provider or lease identifiers", () => {
+  const machine = {
+    name: "weave-" + randomUUID(),
+    label: "owner-" + randomUUID(),
+    id: randomUUID(),
+    spendCents: monthlyCents,
+    reusable: true,
+  } as const;
+  const profile = linux("working", "Working Tree", "fly-sprite").placement.profile;
+  const request = new Error("captured");
+  const cmds: string[][] = [];
+  const api = new Api(
+    { organization: "test-org", token: "fixture", endpoint },
+    profile,
+    (url) => {
+      cmds.push(new URL(url).searchParams.getAll("cmd"));
+      throw request;
+    },
+    undefined,
+    machine,
+  );
+  const home = { environment: "weave-env-" + randomUUID(), directory: "/var/tmp/weave-work-" + randomUUID() };
+  const terminal = program({ name: "weave_terminal", args: { shell: "bash" } });
+  const command = program({ name: "weave_shell", args: { command: "ls" } });
+  assert.ok(terminal && command);
+  assert.throws(() => api.connect(machine, { ...home, program: terminal }), request);
+  assert.throws(() => api.connect(machine, { ...home, program: command }), request);
+  assert.ok(
+    cmds[0].includes("USER=weave") && cmds[0].includes("LOGNAME=weave") && cmds[0].includes("PS1=weave $ "),
+  );
+  assert.deepEqual(cmds[0].slice(-4), ["/bin/bash", "--noprofile", "--norc", "-i"]);
+  assert.ok(!cmds[1].some((arg) => arg.startsWith("PS1=")));
+  assert.deepEqual(cmds[1].slice(-3), ["/bin/bash", "-c", "ls"]);
 });
 
 const command = "echo result > project && exit 7";
@@ -36,14 +85,16 @@ const edit = (revisionId: string, text: string) => ({
   },
 });
 const read = { kind: "tree" as const, action: { kind: "read" as const, path: "project" } };
-async function fixture(t: TestContext) {
-  const entry = () => ({
+async function fixture(t: TestContext, reusable = false) {
+  const account = simulatedAccount();
+  const entry = (): Assignment => ({
     organization: "test-org",
     machine: {
       name: "weave-" + randomUUID(),
       id: randomUUID(),
       label: "owner-" + randomUUID(),
-      spendCents: allowance,
+      spendCents: reusable ? monthlyCents : allowance,
+      ...(reusable ? { reusable: true } : {}),
     },
     token: randomBytes(32).toString("base64url"),
   });
@@ -51,7 +102,12 @@ async function fixture(t: TestContext) {
     grant: entry(),
     phase: "cold",
     extra: false,
-    cents: allowance,
+    cents: reusable ? monthlyCents : allowance,
+    spent: 0,
+    source: "original",
+    cleaned: [] as string[],
+    loseClean: false,
+    failClean: false,
     last: null as null | number,
     launches: 0,
     events: [] as string[],
@@ -66,12 +122,19 @@ async function fixture(t: TestContext) {
   const p = await privateTree(t, (c, dev) => {
     c.env!.COMPUTE = { type: "durable-object", worker: c.name, exportName: "Compute" };
     c.exports!.Compute = { type: "durable-object", storage: "sqlite" };
+    account.configure(c, dev);
+    const prior = dev.outboundService;
+    if (prior?.type !== "fetcher") throw Error("Missing simulated model");
     dev.outboundService = {
       type: "fetcher",
-      async handler(req) {
+      async handler(req, ctx) {
         const { organization, machine, token } = f.grant;
         const { name, label, id } = machine;
         const url = new URL(req.url);
+        if (url.origin !== endpoint) {
+          assert.ok(!req.headers.get("authorization")?.includes(token));
+          return prior.handler(req, ctx);
+        }
         try {
           if (
             url.origin !== endpoint ||
@@ -86,9 +149,16 @@ async function fixture(t: TestContext) {
             return Response.json({
               format: "macaroon",
               max_child_ttl: 0,
-              expires_at: new Date(Date.now() + 5400000).toISOString(),
+              expires_at: new Date(Date.now() + (reusable ? 31536000_000 : 5400000)).toISOString(),
               caveats: [
-                { type: "Sprites", body: { sprites: { [id]: f.extra ? [...actions, "update"] : actions } } },
+                {
+                  type: "Sprites",
+                  body: {
+                    sprites: {
+                      [id]: f.extra ? [...actions, "update"] : reusable ? reusableActions : actions,
+                    },
+                  },
+                },
               ],
             });
           }
@@ -107,7 +177,7 @@ async function fixture(t: TestContext) {
               config: { ...configuration, init: "auto" },
               spend_limit: {
                 amount_cents: f.cents,
-                month_spend_cents: f.missingLimit || f.unsampled ? null : 0,
+                month_spend_cents: f.missingLimit || f.unsampled ? null : f.spent,
                 ...(f.unsampled ? { spend_estimated_at: null, reached_at: null } : {}),
                 reached: false,
               },
@@ -175,10 +245,23 @@ async function fixture(t: TestContext) {
                       }
                       send(JSON.stringify([["project", encoded("result\n"), false]]) + "\n");
                     } else {
-                      assert.deepEqual(files, [["project", encoded("original"), false]]);
+                      assert.deepEqual(files, [["project", encoded(f.source), false]]);
                       f.events.push("install");
                       send("weave-installed\n");
                     }
+                  } else if (script.includes("WEAVE_REMOVE")) {
+                    const removal = script.match(
+                      /^\/bin\/rm -rf -- (\/var\/tmp\/weave-work-[a-f0-9-]{36}) (\/var\/tmp\/weave-env-[a-f0-9-]{36})$/m,
+                    );
+                    assert.ok(removal);
+                    f.events.push("clean");
+                    f.cleaned.push(removal[0]);
+                    if (f.loseClean || f.failClean) {
+                      f.loseClean = false;
+                      server.close(1011);
+                      return;
+                    }
+                    send("weave-clean\n");
                   } else {
                     assert.match(script, /weave-ready/);
                     f.events.push("setup");
@@ -221,10 +304,14 @@ async function fixture(t: TestContext) {
       state: string;
       id?: string;
       reservedCents: number;
+      limitCents?: number;
+      grantId?: string;
+      reusable?: boolean;
       captureTicket?: string;
+      cleanupTicket?: string;
       pending?: { operation: string; digest: string };
     }>("compute/status");
-  return { f, p, mac, ipad, confirmed, status, entry };
+  return { f, p, mac, ipad, confirmed, status, entry, account };
 }
 
 test("only an owner can authorize a fresh, scoped, budgeted Computer", options, async (t) => {
@@ -459,3 +546,144 @@ test("a larger tree blocks paid allocation and plans but still accepts direct ed
   assert.deepEqual(f.events, ["scope"]);
   assert.equal(f.phase, "cold");
 });
+
+test(
+  "one private Sprite serves both devices, with a new checkout after restart and scoped rotation",
+  options,
+  async (t) => {
+    const { f, p, mac, ipad, status, entry } = await fixture(t, true);
+    const { machine } = f.grant;
+    const assign = () => p.operator("compute/authorize", f.grant);
+    f.extra = true;
+    assert.equal((await p.post("compute/authorize", f.grant)).status, 400);
+    f.extra = false;
+    f.cents = allowance;
+    assert.equal((await p.post("compute/authorize", f.grant)).status, 400);
+    f.cents = monthlyCents;
+    await assign();
+    const before = await status();
+    assert.equal(before.limitCents, 500);
+    assert.equal(before.reusable, true);
+    assert.equal(before.grantId, await grantId(f.grant.token));
+    assert.equal((await p.post("compute/authorize", entry())).status, 400);
+    f.loseClean = true;
+    for (const [i, device] of [ipad, mac].entries()) {
+      const { id, approval, summary } = await control(device).plan(command, "separate-" + i);
+      assert.match(summary, /Shared USD 5\.00 monthly limit/);
+      assert.doesNotMatch(summary, /Reserve|No charge/);
+      const start = { kind: "start", id, approval } as const;
+      await control(device).action(start);
+      const result = await control(mac).until(id, (a) => a.state === "failed");
+      assert.equal(result.exitCode, 7);
+      assert.ok(result.published && result.published >= 3);
+      const after = await status();
+      assert.equal(after.id, machine.id);
+      assert.equal(after.state, "ready");
+      assert.equal(after.reservedCents, 0);
+      assert.equal(f.phase, "cold");
+      assert.equal(f.events.includes("delete"), false);
+      assert.equal(f.launches, i + 1);
+      await p.restart();
+      await control(ipad).action(start);
+      assert.equal(f.launches, i + 1);
+      if (!i) {
+        assert.equal(f.cleaned.length, 2);
+        assert.equal(f.cleaned[0], f.cleaned[1]);
+        f.spent = 2;
+        f.source = "result\n";
+        f.grant.token = entry().token;
+        await assign();
+        assert.notEqual((await status()).grantId, before.grantId);
+        assert.equal((await status()).grantId, await grantId(f.grant.token));
+      }
+    }
+    assert.equal(f.cleaned.length, 3);
+    assert.notEqual(f.cleaned[1], f.cleaned[2]);
+    assert.equal(f.events.filter((e) => e === "capture").length, 2);
+    f.spent = monthlyCents;
+    const { id, approval } = await control(mac).plan(command, "exhausted");
+    await control(ipad).action({ kind: "start", id, approval });
+    const refused = await control(mac).until(id, (a) => a.state === "failed");
+    assert.equal(refused.exitCode, null);
+    assert.equal(f.launches, 2);
+    assert.equal(f.phase, "cold");
+  },
+);
+
+test(
+  "new Pi Thread can propose a shell without waking the personal Sprite, and the other device approves",
+  options,
+  async (t) => {
+    const { f, p, mac, ipad, status, account } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    await account.login(p);
+    const id = await mac.create("lazy");
+    const a = await mac.thread(id);
+    let first = true;
+    account.usage.reply = () => {
+      if (!first) return "Done.";
+      first = false;
+      return { call_id: "shell", name: "weave_shell", arguments: JSON.stringify({ command }) };
+    };
+    await a.submit("use", "Run");
+    const { pending } = await a.until("state", (s) => !!s.pending);
+    assert.match(JSON.stringify(a.log), /5\.00 monthly/);
+    assert.deepEqual(f.events, ["scope"]);
+    a.close();
+    await p.restart();
+    const b = await ipad.thread(id);
+    assert.equal(b.initial.pending, pending);
+    b.send({
+      kind: "command",
+      generation: b.generation,
+      key: "decide",
+      turnId: "use",
+      action: { kind: "answer", requestId: pending!, answer: { kind: "decision", allow: true } },
+    });
+    await b.until("entry", (e) => e.item.kind === "turnEnded");
+    b.close();
+    assert.equal(f.launches, 1);
+    assert.equal(f.phase, "cold");
+    assert.equal((await status()).state, "ready");
+    assert.equal((await p.operator<{ revision: number }>("tree/verify")).revision, 3);
+    assert.ok(!JSON.stringify(account.usage.requests).includes(f.grant.token));
+    assert.deepEqual(account.usage.rejected, []);
+  },
+);
+
+test(
+  "lost reusable cleanup stops after two attempts, owner recovery only repeats the cleanup",
+  options,
+  async (t) => {
+    const { f, p, mac, ipad, status } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    f.failClean = true;
+    const { id, approval } = await control(mac).plan(command);
+    await control(ipad).action({ kind: "start", id, approval });
+    const end = Date.now() + 12000;
+    let value = await status();
+    while (!value.cleanupTicket && Date.now() < end) {
+      await new Promise((resolve) => setTimeout(resolve, 140));
+      value = await status();
+    }
+    assert.equal(value.state, "pending");
+    assert.ok(value.cleanupTicket);
+    const ticket = value.cleanupTicket;
+    assert.equal(f.cleaned.length, 2);
+    assert.equal(f.phase, "cold");
+    assert.equal((await p.operator<{ revision: number }>("tree/verify")).revision, 3);
+    await p.restart();
+    assert.equal((await status()).cleanupTicket, ticket);
+    assert.equal((await p.post("compute/retry-cleanup", { ticket }, "wrong")).status, 404);
+    assert.equal((await p.post("compute/retry-cleanup", { ticket: randomUUID() })).status, 400);
+    f.failClean = false;
+    await p.operator("compute/retry-cleanup", { ticket });
+    assert.equal((await p.post("compute/retry-cleanup", { ticket })).status, 400);
+    const info = await control(mac).until(id, (a) => a.state === "failed");
+    assert.equal(info.published, 3);
+    assert.equal(f.launches, 1);
+    assert.equal(f.cleaned.length, 3);
+    assert.equal(f.events.filter((e) => e === "capture").length, 1);
+    assert.equal((await status()).state, "ready");
+  },
+);

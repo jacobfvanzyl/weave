@@ -9,7 +9,7 @@ import { program } from "./commands.ts";
 
 export type Offer = Readonly<{
   provider: LeasedProvider;
-  price: Price;
+  price: Price & { monthlyLimitMicros?: number };
   // Cached control-plane observation. Must not probe or wake a Computer.
   online(): boolean;
 }>;
@@ -225,13 +225,19 @@ export function describe(offer: Offer, op: Operation) {
   const cost = offer.price.simulated
     ? "Reserve " + price(costMicros) + " in test credit (simulation only)"
     : offer.price.metered
-      ? "Reserve USD " + price(costMicros) + " for one run · Metering can lag and cold storage is extra"
+      ? offer.price.monthlyLimitMicros
+        ? "Shared USD " +
+          (offer.price.monthlyLimitMicros / 1_000_000).toFixed(2) +
+          " monthly limit · Stops when idle · Metering can lag and cold storage is extra"
+        : "Reserve USD " + price(costMicros) + " for one run · Metering can lag and cold storage is extra"
       : costMicros
         ? "Maximum " + price(costMicros) + " in account currency"
         : "No charge";
   return [
     "Computer " + computer.id + (override ? " (explicit selection)" : ""),
-    reasons[availability],
+    offer.price.monthlyLimitMicros && availability === "cold"
+      ? "Wake the private Computer"
+      : reasons[availability],
     [os, arch, ...tools, ...hardware].join(", "),
     "Profile " + profile.id + " (" + profile.trust + ")",
     tree + "/" + directory + " at revision " + revision,

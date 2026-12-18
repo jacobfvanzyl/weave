@@ -54,7 +54,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -83,9 +83,12 @@ async function run([command, arg, ...rest]: string[]) {
         "tree-initialize",
         "tree-backup",
         "computer-provision",
+        "computer-install",
+        "computer-renew",
         "computer-rescue",
         "computer-keep-both",
         "computer-retry-capture",
+        "computer-retry-cleanup",
         "computer-revoke",
       ].includes(command))
   )
@@ -115,9 +118,12 @@ async function run([command, arg, ...rest]: string[]) {
       "tree-initialize",
       "tree-verify",
       "computer-provision",
+      "computer-install",
+      "computer-renew",
       "computer-rescue",
       "computer-keep-both",
       "computer-retry-capture",
+      "computer-retry-cleanup",
       "computer-revoke",
       "computer-status",
     ].includes(command)

@@ -248,12 +248,17 @@ export class Api {
     this.#checkLimit(after, spend.cents);
   }
 
-  async fresh(machine: Identity) {
+  async assignedCold(machine: Identity) {
     const sprite = await this.lookup(machine);
-    if (!this.#assigned || sprite.status !== "cold" || sprite.last_running_at != null)
-      throw Error("A fresh cold Computer is required");
+    if (!this.#assigned || sprite.status !== "cold") throw Error("A stopped Computer is required");
     this.#configuration(sprite);
     this.#checkLimit(sprite, this.#assigned.spendCents);
+    return sprite;
+  }
+
+  async fresh(machine: Identity) {
+    const sprite = await this.assignedCold(machine);
+    if (sprite.last_running_at != null) throw Error("A fresh cold Computer is required");
     if (!sprite.spend_limit || (!unsampled(sprite.spend_limit) && sprite.spend_limit.month_spend_cents !== 0))
       throw Error("Computer already used");
   }
@@ -286,6 +291,7 @@ export class Api {
   }
 
   async destroy(machine: Identity) {
+    if (this.#assigned?.reusable) throw Error("Permanent assignment cannot be destroyed");
     this.#bound(machine);
     await this.#request("DELETE", "/" + machine.name);
     if (this.#assigned) {
@@ -324,7 +330,9 @@ export class Api {
       const argv = !program
         ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
         : program.mode === "terminal"
-          ? [program.shell]
+          ? this.#assigned && program.shell === "/bin/bash"
+            ? ["/bin/bash", "--noprofile", "--norc", "-i"]
+            : [program.shell]
           : ["/bin/bash", "-c", program.command];
       if ("environment" in request) {
         const home = "/var/tmp/" + request.environment;
@@ -335,6 +343,10 @@ export class Api {
           "PATH=" + home + "/bin:" + systemPath,
           "XDG_CACHE_HOME=" + home + "/.cache",
           "TERM=xterm-256color",
+          // The unprivileged numeric UID has no entry in /etc/passwd. Keep
+          // opaque lease paths and the provider hostname out of the prompt.
+          ...(this.#assigned ? ["USER=weave", "LOGNAME=weave"] : []),
+          ...(this.#assigned && program?.mode === "terminal" ? ["PS1=weave $ "] : []),
         );
       }
       const directory = "directory" in request ? request.directory : "/var/tmp";

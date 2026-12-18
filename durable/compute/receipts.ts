@@ -93,10 +93,14 @@ export class Receipts {
     this.machine = machine;
   }
 
+  preparedDirectory() {
+    return this.#db.prepare("SELECT directory FROM preparation WHERE id=1").get()?.directory;
+  }
+
   // Write intent before sending any script. Even a lost response or a provider
   // crash can only lead to a read-only check of this same private directory.
   preparation(allowCreate: boolean) {
-    const directory = this.#db.prepare("SELECT directory FROM preparation WHERE id=1").get()?.directory;
+    const directory = this.preparedDirectory();
     if (typeof directory === "string") return { directory, create: false };
     if (!allowCreate) throw Error("No Environment receipt");
     const name = "weave-env-" + crypto.randomUUID();

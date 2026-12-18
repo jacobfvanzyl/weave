@@ -13,7 +13,8 @@ import {
 import { join, dirname } from "node:path";
 import { z } from "zod";
 import { treeStatus } from "./tree-backup.ts";
-import { allocate, personal, owned, childId, revokeChild, type Receipt } from "./fly-admin.ts";
+import { allocate, renew, personal, owned, childId, revokeChild, type Receipt } from "./fly-admin.ts";
+import { grantId, type Assignment } from "../compute/sprites/assigned.ts";
 import { stopped as pending, kept } from "../cloud/stopped.ts";
 import { parse, validateCopy } from "../cloud/transfer.ts";
 
@@ -24,6 +25,7 @@ const identity = z.object({
   organization: tokenId,
 });
 const base = { invoiceCap: z.literal(false), reservedCents: z.int().nonnegative() };
+const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 const status = z.union([
   z.strictObject({ ...base, state: z.literal("empty") }),
   z.strictObject({
@@ -33,11 +35,18 @@ const status = z.union([
     expires: z.int(),
     startBy: z.int(),
     limitCents: z.int().positive(),
+    reusable: z.literal(true).optional(),
+    grantId: fingerprint.optional(),
     pending: pending.optional(),
     captureTicket: z.uuid().optional(),
+    cleanupTicket: z.uuid().optional(),
   }),
 ]);
-const receipt = identity.extend({ label: z.string().regex(/^owner-[a-f0-9-]{36}$/), child: childId });
+const receipt = identity.extend({
+  label: z.string().regex(/^owner-[a-f0-9-]{36}$/),
+  child: childId,
+  grantId: fingerprint.optional(),
+});
 const rescue = pending.extend({ data: z.string().max(2097152) });
 
 function write(path: string, data: Uint8Array | string, mode = 0o600) {
@@ -63,11 +72,18 @@ function records(root: string) {
     save(r: Receipt) {
       // Independent exclusive records preserve every preceding step even
       // after a crash between creation, scope issuance and handoff.
-      const suffix = r.child ? "child" : r.id ? "id" : "intent";
+      const suffix = r.grantId
+        ? "grant-" + fingerprint.parse(r.grantId)
+        : r.child
+          ? "child"
+          : r.id
+            ? "id"
+            : "intent";
       write(join(folder, r.name + "." + suffix + ".json"), JSON.stringify(r) + "\n");
     },
-    get(name: string) {
-      const file = join(folder, identity.shape.name.parse(name) + ".child.json");
+    get(name: string, grant?: string) {
+      const suffix = grant ? "grant-" + fingerprint.parse(grant) : "child";
+      const file = join(folder, identity.shape.name.parse(name) + "." + suffix + ".json");
       const fd = openSync(file, constants.O_NOFOLLOW | constants.O_RDONLY);
       try {
         const attrs = fstatSync(fd);
@@ -89,7 +105,43 @@ export async function computer(
 ) {
   const current = status.parse(await call("compute/status"));
   if (command === "computer-status" && !arg) return current;
-  if (command === "computer-provision" && arg && (current.state === "empty" || current.state === "retired")) {
+  const authorize = async (input: Assignment) => {
+    const assigned = status.parse(await call("compute/authorize", input).catch(() => call("compute/status")));
+    if (
+      assigned.state === "empty" ||
+      assigned.state === "retired" ||
+      assigned.id !== input.machine.id ||
+      assigned.organization !== input.organization ||
+      assigned.name !== input.machine.name ||
+      (input.machine.reusable && (!assigned.reusable || assigned.grantId !== (await grantId(input.token))))
+    )
+      throw Error("Unconfirmed assignment");
+  };
+  if (
+    command === "computer-renew" &&
+    arg &&
+    (current.state === "ready" || current.state === "closing") &&
+    current.reusable &&
+    current.name === arg &&
+    current.grantId
+  ) {
+    const book = records(root);
+    const local = book.get(arg, current.grantId);
+    if (
+      local.id !== current.id ||
+      local.name !== arg ||
+      local.organization !== current.organization ||
+      local.grantId !== current.grantId
+    )
+      throw Error("Invalid renewal record");
+    await renew(local, book.save, authorize);
+    return status.parse(await call("compute/status"));
+  }
+  if (
+    (command === "computer-provision" || command === "computer-install") &&
+    arg &&
+    (current.state === "empty" || current.state === "retired")
+  ) {
     if (current.state === "retired" && arg !== current.organization) throw Error("Mismatched organization");
     const ready = treeStatus.nullable().parse(await call("tree/prepare-computer"));
     if (!ready)
@@ -99,12 +151,16 @@ export async function computer(
           "This Working Tree exceeds the Sprite transfer limits. No Computer was requested. Check the 64-file, 128-entry, 256 KiB per file and 1 MiB total limits.",
       };
     const book = records(root);
-    await allocate(tokenId.parse(arg), book.save, async (input) => {
-      const assigned = status.parse(await call("compute/authorize", input));
-      if (assigned.state === "empty" || assigned.id !== input.machine.id)
-        throw Error("Unconfirmed assignment");
-    });
+    await allocate(tokenId.parse(arg), book.save, authorize, command === "computer-install");
     return status.parse(await call("compute/status"));
+  }
+  if (
+    command === "computer-retry-cleanup" &&
+    current.state === "pending" &&
+    arg &&
+    current.cleanupTicket === arg
+  ) {
+    return status.parse(await call("compute/retry-cleanup", { ticket: arg }));
   }
   if (
     command === "computer-retry-capture" &&

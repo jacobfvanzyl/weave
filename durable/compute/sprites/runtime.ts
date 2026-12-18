@@ -3,6 +3,7 @@ import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
 import { type AssignedMachine, matches } from "./assigned.ts";
+import { cleanupGuard } from "./cleanup.ts";
 import { Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, prepare } from "./prepare.ts";
@@ -34,6 +35,7 @@ export class SpriteRuntime extends LeasedProvider {
   #transfer?: Transfer;
   #assigned?: AssignedMachine;
   #removed?: () => void;
+  readonly cleanupAttempts?: ReturnType<typeof cleanupGuard>;
 
   constructor(options: Options) {
     if (options.replica && "reserve" in options.replica)
@@ -69,6 +71,7 @@ export class SpriteRuntime extends LeasedProvider {
     this.runtime = maxRuntimeMs;
     this.#assigned = options.assigned;
     if (options.assigned) this.#removed = options.removed;
+    if (this.#assigned?.reusable) this.cleanupAttempts = cleanupGuard(options.db);
     if (this.#assigned && this.store.machine && !matches(this.#assigned, this.store.machine))
       throw Error("Stored Computer mismatch");
     this.#api = new Api(access, placement.profile, options.connect, options.spend, options.assigned);
@@ -108,7 +111,8 @@ export class SpriteRuntime extends LeasedProvider {
   protected async provision() {
     let machine = this.store.machine;
     if (!machine && this.#assigned) {
-      await this.#api.fresh(this.#assigned);
+      if (this.#assigned.reusable) await this.#api.assignedCold(this.#assigned);
+      else await this.#api.fresh(this.#assigned);
       machine = { ...this.#assigned };
     } else if (!machine) {
       machine = { name: "weave-" + crypto.randomUUID(), label: "owner-" + crypto.randomUUID() };
@@ -189,9 +193,56 @@ export class SpriteRuntime extends LeasedProvider {
     this.#live(entry.run!.handle).rearm(deadline);
   }
 
+  // The machine survives, the lease does not. Clean only our two recorded
+  // directories, after a cold stop and confirmed publication. A missing
+  // acknowledgement can repeat this step, never the user's command.
+  async #park() {
+    const [entry] = this.store.active.values();
+    if (
+      this.store.active.size !== 1 ||
+      entry?.state === "attached" ||
+      (entry.run && (entry.run.lost || !entry.run.exit || entry.run.published == null))
+    )
+      throw Error("Unpublished Computer");
+    const home = this.store.preparedDirectory();
+    if (home === undefined) await this.#api.cold(this.store.machine!);
+    else {
+      const work = this.#workdir(entry);
+      if (
+        typeof home !== "string" ||
+        !/^weave-env-[a-f0-9-]{36}$/.test(home) ||
+        !/^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/.test(work)
+      )
+        throw Error("Invalid lease directories");
+      const clean = `set -eu
+# WEAVE_REMOVE
+# Caches can contain read-only directories. No command is running now.
+# Only chmod directories in this lease. Never follow symlinks.
+/usr/bin/python3 -IS - <<'CLEAN'
+import os,stat
+for root in ["${work}", "/var/tmp/${home}"]:
+    if os.path.lexists(root) and stat.S_ISDIR(os.lstat(root).st_mode):
+        os.chmod(root,0o700)
+        for here,dirs,_ in os.walk(root):
+            for d in dirs:
+                path=os.path.join(here,d)
+                if stat.S_ISDIR(os.lstat(path).st_mode): os.chmod(path,0o700)
+CLEAN
+/bin/rm -rf -- ${work} /var/tmp/${home}
+printf 'weave-clean\n'
+`;
+      await this.cleanupAttempts!.run(entry.lease.id, async () => {
+        const result = await this.#collect(clean, 12);
+        if (result.toString() !== "weave-clean\n") throw Error("Cleanup not confirmed");
+      });
+    }
+    this.store.bind(null);
+  }
+
   protected async cleanup() {
     const machine = this.store.machine;
     if (machine) {
+      if (this.#assigned?.reusable) return this.#park();
       try {
         if (this.#assigned) await this.#api.cold(machine);
         const sprite = await this.#api.lookup(machine);

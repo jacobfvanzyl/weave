@@ -279,8 +279,10 @@ export class Authority extends Plain {
     const plain = await super.placement(id, child);
     const env = this.env;
     if (child || !configured(env)) return plain;
-    const defaults = selection(direct);
     const managed = !!compute(env);
+    // The lazy Linux placement does not touch a Sprite for chat or file
+    // tools. An explicit Files only selection still denies shell launches.
+    const defaults = managed ? flyOffer.defaults : selection(direct);
     return {
       grant: plain.grant,
       resources: defaults,

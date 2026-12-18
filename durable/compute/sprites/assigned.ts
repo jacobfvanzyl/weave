@@ -1,12 +1,15 @@
 import { z } from "zod";
 import type { Identity } from "../receipts.ts";
 
-// The operator creates a cold machine with the limit already set. The
-// service gets a short-lived child restricted to the immutable ID.
+// Only the owner terminal can set a limit. The service receives a
+// revocable child for one immutable ID. A reusable Sprite excludes DELETE.
 export const endpoint = "https://api.sprites.dev";
 export const version = "2026-12-01";
 export const actions = ["read", "exec", "start", "stop", "destroy"];
 export const allowance = 10;
+export const monthlyCents = 500;
+export const reusableActions = ["read", "exec", "start", "stop"];
+export const reusableSeconds = 365 * 24 * 3600;
 export const lifetime = 3600000;
 export const margin = 10 * 60 * 1000;
 export const configuration = {
@@ -20,16 +23,25 @@ export const configuration = {
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}";
 export const assignment = z.strictObject({
   organization: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
-  machine: z.strictObject({
-    name: z.string().regex(new RegExp("^weave-" + uuid + "$")),
-    label: z.string().regex(new RegExp("^owner-" + uuid + "$")),
-    id: z.string().regex(new RegExp("^" + uuid + "$")),
-    spendCents: z.literal(allowance),
-  }),
+  machine: z
+    .strictObject({
+      name: z.string().regex(new RegExp("^weave-" + uuid + "$")),
+      label: z.string().regex(new RegExp("^owner-" + uuid + "$")),
+      id: z.string().regex(new RegExp("^" + uuid + "$")),
+      spendCents: z.union([z.literal(allowance), z.literal(monthlyCents)]),
+      reusable: z.literal(true).optional(),
+    })
+    .refine((m) => m.spendCents === (m.reusable ? monthlyCents : allowance)),
   token: z.string().regex(/^[!-~]{16,10000}$/),
 });
 export type Assignment = z.infer<typeof assignment>;
 export type AssignedMachine = Assignment["machine"];
+
+// A non-secret receipt for confirming rotation after a lost reply.
+export async function grantId(token: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Buffer.from(digest).toString("hex");
+}
 
 // A new Sprite can have an enforced limit before the first usage sample.
 // Require the complete, explicit unsampled shape. Never interpret missing
@@ -73,11 +85,13 @@ export async function verifyScope({ machine, token }: Assignment) {
     .parse(await response.json());
   const limits = proof.caveats.filter((c) => c.type === "Sprites");
   const end = Date.parse(proof.expires_at);
+  const allowed = machine.reusable ? reusableActions : actions;
+  const seconds = machine.reusable ? reusableSeconds : 7200;
   if (
     limits.length !== 1 ||
     !Number.isFinite(end) ||
     end < Date.now() + lifetime + margin ||
-    end > Date.now() + 2 * 3600000 + 60000
+    end > Date.now() + seconds * 1000 + 60000
   )
     throw Error("Unusable Computer grant");
   const { sprites } = z
@@ -86,8 +100,8 @@ export async function verifyScope({ machine, token }: Assignment) {
   const scope = sprites[machine.id];
   if (
     Object.keys(sprites).length !== 1 ||
-    scope?.length !== actions.length ||
-    !actions.every((a) => scope.includes(a))
+    scope?.length !== allowed.length ||
+    !allowed.every((a) => scope.includes(a))
   )
     throw Error("Unscoped Computer access");
   return end;
