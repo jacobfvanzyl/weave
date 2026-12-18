@@ -8,13 +8,14 @@ import { NoteLibrary, QuickNote } from './quick-note';
 
 function setup() {
   const notes = {
+    titles: vi.fn<Notes['titles']>().mockResolvedValue([]),
     save: vi.fn(async (page: Page) => page.revision + 1),
     load: vi.fn(async () => blankNote()),
     recent: vi.fn<Notes['recent']>().mockResolvedValue([]),
     finish: vi.fn<Notes['finish']>().mockResolvedValue(undefined),
   };
   vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), notes });
-  render(<><QuickNote /><NoteLibrary unpaired /></>);
+  render(<NoteLibrary><QuickNote /></NoteLibrary>);
   return notes;
 }
 
@@ -86,7 +87,7 @@ describe('device notes', () => {
     const notes = setup();
     notes.recent.mockResolvedValue([{ id: 'a', title: 'Field notes', excerpt: 'river', updated: 1, thumbnail: 'abc' }]);
     notes.load.mockResolvedValue({ page: { id: 'a', revision: 42, title: 'Field notes', cells: [{ id: 'b', text: 'river', ink: 'c' }] }, images: { c: 'abcd' } });
-    act(() => { runCommand('palette.open'); });
+    act(() => { runCommand('notes.recent'); });
     await user.click(await screen.findByText('Field notes'));
     expect((await screen.findByRole('img', { name: 'river' })).getAttribute('src')).toBe('data:image/png;base64,abcd');
     await user.type(screen.getByRole('textbox', { name: 'Ink caption' }), 's');

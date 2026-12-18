@@ -45,7 +45,7 @@ import { ThreadReadState } from './thread-read-state';
  * and floating, and a Block of a type the app doesn't have; `screens`, a Session of windows'
  * Blocks (WVE-236), one in each way one can't be shown, on a Host that shows its windows.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps', 'native'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps', 'native', 'home'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -772,7 +772,7 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
   if (scenario === 'empty') {
     return { model: { dispatcher: DISPATCHER, hosts: [], threads: [], agents: {}, unread: new Set() }, transcripts: {}, queued: {}, repositories: {}, terminals: {}, layouts: {}, saved: [], shown: [], schedules: {} };
   }
-  const list = [
+  const list = scenario === 'home' ? [] : [
     ...(scenario === 'review' ? [summary(MAC, REVIEW, WEAVE, 'Keep closed threads out of Recent', 'codex', 0, now, {
       git: onMain, lastMessage: 'Closed threads now disappear from Recent.',
     })] : []),
@@ -803,7 +803,7 @@ const initialState = (scenario: MockScenario, now: number): MockState => {
       known: kept(),
       selectedKey,
       unread: new Set(),
-      bots: bots(now),
+      bots: scenario === 'home' ? [] : bots(now),
       canAddBots: true,
       canSetBotAvatars: true,
       canMarkBotRead: true,
@@ -869,7 +869,7 @@ const localId = (prefix: string) => `${prefix}-${++nextId}`;
 /** A controller over fixtures: turns end on their own after a moment, as a fake agent's would. */
 export function useMockController(scenario: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
   const { turnMs = 1500, bannerMs = 2500 } = options;
-  const native = useMemo(() => scenario === 'native' ? nativeFixture() : undefined, [scenario]);
+  const native = useMemo(() => scenario === 'native' || scenario === 'home' ? nativeFixture(scenario === 'home') : undefined, [scenario]);
   const launched = useRef<ScreenWindow[]>([]);
   const state = useRef<MockState>(undefined as unknown as MockState);
   state.current ??= initialState(scenario, Date.now());

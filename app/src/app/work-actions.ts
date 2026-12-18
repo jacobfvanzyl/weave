@@ -27,9 +27,11 @@ export function primaryAction(item: Destination) {
   if (item.request) return 'Review request';
   switch (item.kind) {
     case 'Host': return 'Show connections';
-    case 'Project': return 'New Session…';
+    case 'Project': return item.state === 'away' ? 'Open Connections' : 'New Session…';
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
+    case 'Note': return 'Open note';
+    case 'Process': return item.terminal ? 'Open Terminal' : 'Open Process';
     case 'Terminal': return 'Go to terminal';
     case 'App': return 'Go to App Block';
     case 'Screen': return 'Go to Screen Block';
@@ -49,6 +51,12 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
   const links = (id: string) => visit('links', 'Manage Project links…', () => navigate.links(id));
   const host = (id: string) => model.hosts.find((value) => value.id === id && value.status === 'connected');
   switch (item.kind) {
+    case 'Process':
+      copy('process', 'Copy Process ID', item.process);
+      break;
+    case 'Note':
+      // The title and note ID are device-local. No share link or Host actions.
+      break;
     case 'Link':
       copy('url', 'Copy link address', item.link.href);
       links(item.link.projectId);
@@ -58,6 +66,11 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
     case 'Screen':
     case 'Thread':
     case 'Session': {
+      if (item.kind === 'Thread' && item.native !== undefined) {
+        copy('thread', 'Copy Thread link', threadLink('native', item.native));
+        copy('id', 'Copy Thread ID', item.native);
+        break;
+      }
       if (item.kind === 'Thread') {
         const thread = model.threads.find((thread) => thread.key === item.key);
         if (thread) copy('thread', 'Copy thread link', threadLink(thread.hostId, thread.threadId));

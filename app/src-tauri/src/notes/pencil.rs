@@ -8,11 +8,14 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::OnceLock;
+use tauri::AppHandle;
+use tauri::Emitter as _;
 
 type Save = unsafe extern "C" fn(*const u8, usize) -> i64;
 type Open = extern "C" fn(Save, *const u8, usize);
 static OPEN: OnceLock<Open> = OnceLock::new();
 static LIBRARY: OnceLock<Library> = OnceLock::new();
+static APP: OnceLock<AppHandle> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 extern "C" fn weave_capture_install(open: Open) {
@@ -29,8 +32,9 @@ pub fn migrate(lib: &Library) {
     });
 }
 
-pub fn open(lib: &Library, id: Option<String>) -> Result<()> {
+pub fn open(lib: &Library, id: Option<String>, app: AppHandle) -> Result<()> {
     let open = OPEN.get().ok_or("PencilKit unavailable")?;
+    APP.get_or_init(|| app);
     LIBRARY.get_or_init(|| lib.clone());
     let loaded = id.map(|id| lib.load(&id, true)).transpose()?;
     let data = serde_json::to_vec(&loaded).map_err(|_| "Couldn’t open note")?;
@@ -70,6 +74,12 @@ fn apply(lib: &Library, change: Change) -> Result<i64> {
             Ok(0)
         }
         Change::Finish { id, revision, copy } => {
+            // Swift has already saved the Page. Presenting the editor does
+            // not necessarily blur the web view. Even a failed export can
+            // leave a new title. Send no note data in the event.
+            if let Some(app) = APP.get() {
+                let _ = app.emit_to("main", "note-titles-changed", ());
+            }
             let bytes = lib.checkpoint(&id, revision)?;
             if let Some(path) = copy {
                 std::fs::write(path, bytes).map_err(|_| "Couldn’t share note")?;

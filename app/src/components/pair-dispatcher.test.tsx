@@ -37,7 +37,7 @@ describe('PairingScreen', () => {
     const app = controller();
     document.documentElement.dataset.deviceIdiom = 'pad';
     vi.spyOn(platforms, 'platform').mockReturnValue({ ...platforms.platform(), kind: 'ios', notes: { ...localNotes, pencil: openCapture } });
-    render(<><PairingScreen controller={app} /><NoteLibrary unpaired /></>);
+    render(<NoteLibrary><PairingScreen controller={app} /></NoteLibrary>);
     await userEvent.click(screen.getByRole('button', { name: /New note/ }));
     expect(openCapture).toHaveBeenCalledOnce();
     expect(app.actions.pairDispatcher).not.toHaveBeenCalled();

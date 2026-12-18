@@ -13,7 +13,8 @@ import type { SearchRequest } from '@/app/search-link';
 import { useProjectLinks } from '@/app/project-links';
 import { ProjectLinksDialog } from '@/components/project-links-dialog';
 import { useSessionHistory, useWorkspaceNavigation, WorkspaceContext } from '@/app/workspace';
-import { NoteLibrary } from '@/components/quick-note';
+import { NoteLibrary, useNoteIndex } from '@/components/quick-note';
+import type { Notes } from '@/app/notes';
 import { Home } from '@/components/home';
 import { InboxContext } from '@/app/inbox-context';
 import { useInboxNavigation } from './inbox';
@@ -143,7 +144,7 @@ type ShellProps = {
   /** The Bot on screen, and its Session once the store shows it. */
   bot?: BotSummary;
   botSession?: OpenSession;
-  /** How many Sessions and Bots other than the one on screen have something waiting on the person. */
+  /** Waiting work outside the current destination. */
   waiting: number;
   onOpenBotPage(): void;
   onNewBot(): void;
@@ -242,6 +243,7 @@ function SplitShell({ controller, sidebarView, sessions, session, selected, fron
  * Dispatcher revoked it, it shows the pairing screen instead.
  */
 type AppShellProps = {
+  notes?: Notes;
   push?: import('@/mac/push').PushPreference;
   controller: AppController;
   /** A `weave pair` link the app was opened with, for the person to confirm. */
@@ -261,10 +263,9 @@ export function AppShell(props: AppShellProps) {
   if (pairing.id !== id) {
     setPairing({ id, generation: pairing.generation + (pairing.id ? 1 : 0) });
   }
-  return <>
+  return <NoteLibrary notes={props.notes}>
     <WorkspaceShell key={pairing.generation} {...props} restore={pairing.generation === 0 && Boolean(starting || id)} />
-    <NoteLibrary unpaired={!starting && !id && !props.pairingOffer} />
-  </>;
+  </NoteLibrary>;
 }
 
 const noThreads = () => () => {};
@@ -455,7 +456,10 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   }, [palette, pairedWith]);
 
   // On the Mac the menu bar has the keys; elsewhere a hardware keyboard's reach the page.
-  useCommandKeys(platform().keys === 'page' && (!unpaired || (!!platform().notes && !pairingOffer)));
+  const notes = useNoteIndex();
+  const localSearch = unpaired && !!notes && !pairingOffer;
+  useCommandKeys(platform().keys === 'page' && (!unpaired || localSearch));
+  useEffect(() => { if (palette) notes?.refresh(); }, [palette, notes?.refresh]);
   const independent = useSyncExternalStore(model.native?.subscribe ?? noThreads, model.native?.ids ?? noInventory);
   const ordered = useMemo(() => {
     const view = sessionListView(sessions, model.hosts, model.projects);
@@ -498,9 +502,9 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
     search: (query) => setPalette({ dispatcher: pairedWith, query }),
     manageBot: (key) => { select(key); setBotPage(true); },
-  }, projectLinks.links, openInbox);
-  useSessionHistory(selected, ordered, select);
-  useCommand('palette.open', () => setPalette({ dispatcher: pairedWith }), !unpaired);
+  }, projectLinks.links, openInbox, !!palette);
+  useSessionHistory(selected, [...ordered, ...workspace.work.filter(item => item.kind === 'Process').map(item => item.key)], select);
+  useCommand('palette.open', () => setPalette({ dispatcher: pairedWith }), !unpaired || localSearch);
   useCommand('settings.open', () => setSettings(true), !unpaired);
   useCommand('connections.open', openHosts, !unpaired);
   const sidebarView = useSidebarView();
@@ -508,14 +512,18 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   useCommand('home.open', () => {
     if (phone) changeSidebar((current) => ({ ...current, view: 'home' }));
     select();
-  }, !unpaired && (!!selected || (phone && sidebar.view !== 'home' && model.hosts.length > 0)));
+  }, !unpaired && (!!selected || (phone && sidebar.view !== 'home' && (model.hosts.length > 0 || !!model.native))));
   useCommand('bot.new', () => setNewBot(true), !unpaired && (!!model.native?.managed || (canStart && !!model.canAddBots && !!actions.addBot)));
 
   const quickMenu = useQuickMenu(platform().quickMenu, {
     paired: !model.starting && !unpaired, waiting: workspace.waiting.length, canStart, canWorktree,
   });
 
-  if (unpaired) return <PairingScreen controller={controller} offer={pairingOffer} />;
+  if (unpaired) return <WorkspaceContext.Provider value={workspace}>
+    <PairingScreen controller={controller} offer={pairingOffer} />
+    {localSearch && palette && !palette.dispatcher &&
+      <CommandPalette open localOnly onOpenChange={next => { if (!next) setPalette(undefined); }} />}
+  </WorkspaceContext.Provider>;
   // Only a Session there is shows: one this device last showed may have ended since.
   const shown = model.session?.key === selected && sessions.some(({ key }) => key === selected) ? model.session : undefined;
   const shell: ShellProps = {
@@ -526,7 +534,8 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     selected,
     bot,
     botSession: bot && botSessionAt && model.session?.key === botSessionAt ? model.session : undefined,
-    waiting: waitingSessions(sessions, selected) + waitingBots(model.bots, botId),
+    waiting: waitingSessions(sessions, selected) + waitingBots(model.bots, botId) +
+      workspace.waiting.filter(item => item.kind === 'Thread' && item.native && item.key !== selected).length,
     onOpenBotPage: () => setBotPage(true),
     onNewBot: () => setNewBot(true),
     reveal: shown || (bot && botSessionAt === model.session?.key) ? reveal : undefined,

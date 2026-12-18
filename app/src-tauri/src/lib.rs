@@ -354,6 +354,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             #[cfg(target_os = "ios")]
             notes::open_capture,
+            notes::note_titles,
             notes::recent_notes,
             notes::load_note,
             notes::save_note,

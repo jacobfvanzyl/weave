@@ -3,9 +3,11 @@ import { type AppModel, type SessionSummary, threadKey } from './app-controller'
 import { useCommand } from './commands';
 import { type AppWindowViews, useAppWindowViews } from './app-window-views';
 import { type WaitingRow, waitingRows } from '@/session/inbox';
-import { type Destination, indexWork, nextWaiting } from '@/session/work-index';
+import { type Destination, indexWork, nextWaiting, noteWork } from '@/session/work-index';
+import { useDirectoryWork } from './use-directory-work';
+import { useNoteIndex } from '@/components/quick-note';
 import { openExternal } from './external-links';
-import { selection } from '@/host/native-threads';
+import { selection, type DecisionRef } from '@/host/native-threads';
 import type { ProjectLink } from './project-links';
 import { type Navigate, type WorkAction, workActions } from './work-actions';
 
@@ -13,6 +15,11 @@ type Workspace = {
   apps?: AppWindowViews;
   work: Destination[];
   waiting: WaitingRow[];
+  expected?: { key: string; decision: DecisionRef };
+  checked?(): void;
+  refresh?(): void;
+  failure?: string;
+  loading?: boolean;
   openInbox?(id: string): void;
   pinned: Destination[];
   pins: ReadonlySet<string>;
@@ -41,8 +48,14 @@ function loadPins(dispatcher?: string): string[] {
 }
 
 /** Pins stay on this device, including while the Host which owns a destination is away. */
-export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[], openInbox?: (id: string) => void): Workspace {
-  const dispatcher = model.dispatcher?.id;
+export function useWorkspaceNavigation(model: AppModel, sessions: readonly SessionSummary[], selected: string | undefined, navigate: Navigate, links: ProjectLink[], openInbox?: (id: string) => void, searching = false): Workspace {
+  const dispatcher = model.dispatcher?.status === 'revoked' ? undefined : model.dispatcher?.id;
+  const notes = useNoteIndex();
+  const local = useMemo(() => noteWork(notes?.titles), [notes?.titles]);
+  const remote = useDirectoryWork(dispatcher ? model.native : undefined, model.dispatcher?.status === 'connected',
+    searching ? 'search' : selected ? 'detail' : 'home');
+  const [expected, setExpected] = useState<Workspace['expected']>();
+  useEffect(() => { if (expected && selected !== expected.key) setExpected(undefined); }, [selected, expected]);
   const apps = useAppWindowViews(model);
   const [saved, setSaved] = useState<{ dispatcher?: string; ids: string[] }>();
   const pins = useMemo(() => new Set(saved && saved.dispatcher === dispatcher ? saved.ids : loadPins(dispatcher)), [saved, dispatcher]);
@@ -58,8 +71,9 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
     }
   };
 
-  const work = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.session?.key, model.session?.layout, model.session?.terminals, model.threads, model.unread, sessions]);
-  const waiting = useMemo(() => waitingRows(model, work), [work, model.inbox, model.dispatcher?.status]);
+  const hostWork = useMemo(() => indexWork(model, sessions, links), [links, model.hosts, model.bots, model.projects, model.known, model.session?.key, model.session?.layout, model.session?.terminals, model.threads, model.unread, sessions]);
+  const work = useMemo(() => dispatcher ? [...remote.items, ...hostWork, ...local] : local, [dispatcher, hostWork, remote.items, local]);
+  const waiting = useMemo(() => dispatcher ? waitingRows(model, work) : [], [dispatcher, work, model.inbox, model.dispatcher?.status]);
   const pinned = useMemo(() => {
     const indexed = new Map(work.map((item) => [item.id, item]));
     return [...pins].flatMap((id) => indexed.get(id) ?? []);
@@ -69,13 +83,23 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
       case 'App':
       case 'Screen':
       case 'Terminal': navigate.block(item.session, item.key); break;
-      case 'Thread': navigate.reveal(item.key); break;
+      case 'Thread':
+        if (item.native) {
+          setExpected(item.decision ? { key: item.key, decision: item.decision } : undefined);
+          navigate.select(item.key);
+        } else navigate.reveal(item.key);
+        break;
+      case 'Process': navigate.select(item.key); break;
+      case 'Note': notes?.open(item.key); break;
       case 'Bot':
         if (item.bot.thread && item.request) navigate.reveal(threadKey(item.bot.hostId, item.bot.thread));
         else navigate.select(item.key);
         break;
       case 'Session': navigate.select(item.key); break;
-      case 'Project': navigate.start({ projectId: item.key }); break;
+      case 'Project':
+        if (item.state === 'away') navigate.connections();
+        else navigate.start({ projectId: item.key });
+        break;
       case 'Link': void openExternal(item.link.href); break;
       case 'Host': navigate.connections(); break;
     }
@@ -94,7 +118,8 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
     else open(next);
   }, !!available.length);
   const actionsFor = (item: Destination) => workActions(item, model, sessions, navigate, pins.has(item.id), togglePin);
-  return { apps, work, waiting, openNative: model.native ? id => navigate.select(selection(id)) : undefined,
+  return { apps, work, waiting, expected, checked: () => setExpected(undefined), refresh: remote.refresh,
+    failure: remote.failure, loading: remote.loading, openNative: model.native ? id => navigate.select(selection(id)) : undefined,
     openInbox: (id) => { last.current = id; openInbox?.(id); }, pinned, pins, togglePin, open, openSearch: navigate.search, actionsFor, editLinks: dispatcher ? navigate.links : undefined };
 }
 

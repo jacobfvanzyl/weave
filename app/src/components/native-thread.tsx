@@ -6,7 +6,7 @@ import { BotSchedules } from './bots/bot-schedules';
 import type { AppController } from '@/app/app-controller';
 import { dragsWindow, platform } from '@/app/platform';
 import { useWorkspace } from '@/app/workspace';
-import { type NativeThreads, type NativeView, threadId } from '@/host/native-threads';
+import { type NativeThreads, type NativeView, selection, threadId } from '@/host/native-threads';
 import { hydrate, resources, sendMessage, treeAccess } from '@/host/thread-resources';
 import { choiceLabel, ThreadResources, useThreadResources } from './resource-choices';
 import { ChatPane, type ChatPaneActions } from '@/chat/chat-pane';
@@ -43,7 +43,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const [schedules, showSchedules] = useState(false);
   const [related, showRelated] = useState(false);
   const [choosing, showResources] = useState(false);
-  const { openNative } = useWorkspace();
+  const { openNative, expected, checked, refresh: refreshIndex } = useWorkspace();
   const [home, choose] = useState('');
   const [copy, copiedId] = useState<string>();
   const copyTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -61,7 +61,10 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   }, [client]);
   const bot = useSyncExternalStore(client.subscribe, client.bots).get(id);
   const name = bot ?? (first?.kind === 'input' ? first.text : '');
-  useEffect(() => { client.remember(id, name); }, [client, id, name]);
+  const canRemember = !!state && !state.application;
+  useEffect(() => {
+    if (canRemember) client.remember(id, name);
+  }, [client, id, name, canRemember]);
   useEffect(() => { reply(''); }, [state?.head.generation, state?.active, state?.pending]);
 
   const [preparing, prepare] = useState(false);
@@ -124,9 +127,20 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   useBlockCommand('thread.changes', () => setReviewing(true), focused, canReview);
   const locked = !!state?.closed;
   const disabled = !online || locked || Boolean(sending || uncertain || preparing);
-  const request = state?.pending && entries.find(({ item }) =>
+  const request = state?.pending ? entries.find(({ item }) =>
     (item.kind === 'question' && item.requestId === state.pending || item.kind === 'toolProposed' && item.approvalId === state.pending)
-    && item.turnId === state.active)?.item;
+    && item.turnId === state.active)?.item : undefined;
+  const decision = !block && expected?.key === selection(id) && expected.decision;
+  const changed = decision && online && state && (state.head.generation !== decision.generation ||
+    state.pending !== decision.requestId || (decision.kind === 'question' ? request?.kind !== 'question' : request?.kind !== 'toolProposed'));
+  useEffect(() => {
+    if (decision && online && state && !changed) checked?.();
+  }, [decision, online, state, changed, checked]);
+  useEffect(() => {
+    if (!online || !refreshIndex) return;
+    const timer = setTimeout(refreshIndex, 250);
+    return () => clearTimeout(timer);
+  }, [online, state?.pending, state?.active, state?.closed, refreshIndex]);
 
   const status = !online ? (error ? 'Unavailable' : 'Connecting')
     : state?.closed ? 'Closed' : state?.pending ? 'Waiting for you' : state?.active ? 'Running' : 'Ready';
@@ -145,8 +159,12 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
       <Button disabled={!online || state?.head.generation !== uncertain.generation} onClick={() => view.retry()}>Retry same command</Button>
       <Button variant='ghost' onClick={() => view.dismiss()}>Dismiss</Button>
     </div>}
-    {state?.pending && !request && <p role='alert'>Waiting for the original request. Its details are unavailable.</p>}
-    {request && (request.kind === 'toolProposed' || request.kind === 'question') &&
+    {changed && <div role='alert' className='flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3'>
+      That request is no longer current.
+      <Button variant='outline' onClick={checked}>View current Thread</Button>
+    </div>}
+    {!changed && state?.pending && !request && <p role='alert'>Waiting for the original request. Its details are unavailable.</p>}
+    {!changed && request && (request.kind === 'toolProposed' || request.kind === 'question') &&
       <div role='region' aria-label={request.kind === 'toolProposed' ? 'Approval required' : 'Question'} className='space-y-2 rounded-xl border border-warning/50 bg-warning/5 p-3'>
         <h3 className='text-xs font-medium'>{request.kind === 'question' ? 'Question' : 'Approval required · ' + request.tool}</h3>
         {request.kind === 'toolProposed' ? <>

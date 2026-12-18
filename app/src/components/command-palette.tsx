@@ -6,6 +6,8 @@ import { platform } from '@/app/platform';
 import { searchLink, searchPin } from '@/app/search-link';
 import { primaryAction } from '@/app/work-actions';
 import { useWorkspace } from '@/app/workspace';
+import { useNoteIndex } from './quick-note';
+import { WorkStatus } from './work-status';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
@@ -23,34 +25,36 @@ type Result = { id: string; group: string } & ({ command: CommandSpec } | { item
 const rows = (items: WaitingRow[], group: string): Result[] => items.map((item) => ({ item, group, id: item.id }));
 
 /** Search here only touches the summaries this device already has. Full message search lives in a thread. */
-export function CommandPalette({ open, onOpenChange, linkedQuery }: {
+export function CommandPalette({ open, onOpenChange, linkedQuery, localOnly = false }: {
   open: boolean;
   onOpenChange(open: boolean): void;
   linkedQuery?: string;
+  localOnly?: boolean;
 }) {
   const [query, setQuery] = useState(linkedQuery ?? '');
   const [feedback, setFeedback] = useState<{ link: string; message: string }>();
   const input = useRef<HTMLInputElement>(null);
   const [acting, setActing] = useState<string>();
   useLayoutEffect(() => { input.current?.focus(); }, [acting]);
-  const { work, open: visit, openInbox, waiting, pinned, pins, togglePin } = useWorkspace();
+  const { work, open: visit, openInbox, waiting, pinned, pins, togglePin, loading } = useWorkspace();
+  const notes = useNoteIndex();
   const commands = useCommandsOn().filter(({ id }) => id !== 'palette.open');
-  const onlyCommands = query.trimStart().startsWith('>');
-  const { words, selected } = useMemo(() => onlyCommands
+  const onlyCommands = !localOnly && query.trimStart().startsWith('>');
+  const { words, selected } = useMemo(() => localOnly ? { words: searchTerms(query), selected: [] } : onlyCommands
     ? { words: searchTerms(query.replace(/^\s*>/, '')), selected: [] }
-    : parseSearch(query), [query, onlyCommands]);
+    : parseSearch(query), [query, onlyCommands, localOnly]);
   // A search from outside the app must never preselect a command, even before the
   // first Host has connected. Typing a new query returns to normal search.
   const linked = linkedQuery !== undefined && query === linkedQuery;
-  const matches = linked || selected.length ? [] : findCommands(commands, words, onlyCommands);
+  const matches = localOnly || linked || selected.length ? [] : findCommands(commands, words, onlyCommands);
   const grouped = !words.length || matches.every((command) => command.group === matches[0].group);
   const matching: Result[] = matches.map((command) => ({ id: command.id, command, group: grouped ? command.group : 'Commands' }));
-  const places = useMemo(() => onlyCommands ? [] : selected.length || words.length
+  const places = useMemo(() => onlyCommands ? [] : localOnly || selected.length || words.length
     ? rows(findWork(selected.length ? filterWork(work, selected, pins) : work, words), 'Results') : [
       ...rows(waiting, 'Needs you'),
       ...rows(pinned.filter((item) => !item.request), 'Pinned'),
       ...rows(recentWork(work, pins).slice(0, 4), 'Recent'),
-    ], [onlyCommands, selected, words, work, pins, waiting, pinned]);
+    ], [onlyCommands, selected, words, work, pins, waiting, pinned, localOnly]);
   const results = [...places, ...matching];
   const run = (result: Result) => {
     onOpenChange(false);
@@ -67,12 +71,14 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
   const start = commands.find(({ id }) => id === 'session.new') ?? commands.find(({ id }) => id === 'project.add');
   const cursor = useResultCursor(results, run);
   const list = usePaletteRows(results.length, places[0]?.group === 'Results' ? places.length : 0, cursor.index, query, !!acting);
-  const active = cursor.active && 'item' in cursor.active && cursor.active.item.kind !== 'Request' ? cursor.active.item : undefined;
+  const active = !localOnly && cursor.active && 'item' in cursor.active && cursor.active.item.kind !== 'Request' ? cursor.active.item : undefined;
   const showActions = (item: Destination) => {
     cursor.select(item.id);
     setActing(item.id);
   };
-  const link = searchLink(query);
+  const noteSearch = localOnly || selected.includes('type:note');
+  const link = noteSearch ? undefined : searchLink(query);
+  const loadingResults = (noteSearch && notes && !notes.titles && !notes.failed) || (!noteSearch && !onlyCommands && loading);
   const pin = searchPin(query);
   const toggleSearch = () => {
     if (!pin || !link) return;
@@ -120,8 +126,9 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
       <DialogContent data-work-search='' className='flex w-[min(36rem,calc(100%-1.25rem))] translate-y-0 flex-col gap-0 overflow-hidden rounded-2xl p-0 shadow-2xl sm:max-w-xl'
         showCloseButton={false} initialFocus={input}>
         <DialogHeader className='sr-only'>
-          <DialogTitle>Commands</DialogTitle>
-          <DialogDescription>Search by name, branch, path or last message. Start with &gt; for commands only. Use arrows and Return to choose. Press Command or Control and Return for result actions.</DialogDescription>
+          <DialogTitle>{localOnly ? 'Find a note' : 'Commands'}</DialogTitle>
+          <DialogDescription>{localOnly ? 'Search note titles on this device.' :
+            'Search by name, branch, path or note title. Start with > for commands only. Use arrows and Return to choose. Press Command or Control and Return for result actions.'}</DialogDescription>
         </DialogHeader>
         {acting ? (
           <PaletteActions input={input} item={work.find((item) => item.id === acting)}
@@ -130,7 +137,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
           <>
             <div className='flex shrink-0 items-center gap-2 border-b px-3.5 py-1.5'>
               <HugeiconsIcon icon={onlyCommands ? CommandIcon : Search01Icon} strokeWidth={1.8} className='size-[18px] shrink-0 text-muted-foreground' />
-              <Input ref={input} aria-label='Search work and commands' placeholder='Search Weave' autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
+              <Input ref={input} aria-label={localOnly ? 'Search note titles' : 'Search work and commands'} placeholder={localOnly ? 'Search note titles' : 'Search Weave'} autoComplete='off' spellCheck={false} autoCapitalize='off' value={query}
                 className='h-9 min-w-0 flex-1 rounded-none border-0 bg-transparent px-0 text-base shadow-none md:text-sm focus-visible:ring-0 dark:bg-transparent'
                 {...cursor.input} onKeyDown={(event) => {
                   if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
@@ -139,7 +146,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                     if (active) showActions(active);
                   } else cursor.input.onKeyDown(event);
                 }} onChange={(event) => { setQuery(event.target.value); cursor.reset(); }} />
-              {!onlyCommands && <PaletteFilters selected={selected} apply={apply} copy={link ? copySearch : undefined}
+              {!onlyCommands && !localOnly && <PaletteFilters selected={selected} apply={apply} copy={link ? copySearch : undefined}
                 pin={pin && link ? { pinned: pins.has(pin), toggle: toggleSearch } : undefined} />}
               <Button size='icon-lg' variant='ghost' aria-label='Close search' onClick={() => onOpenChange(false)} className='text-muted-foreground'>
                 <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.8} />
@@ -158,7 +165,7 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                     <div {...cursor.option(result, at)} style={list.optionStyle(at)}
                       aria-setsize={results.length} aria-posinset={at + 1}
                       onContextMenu={(event) => {
-                        if ('item' in result && result.item.kind !== 'Request') {
+                        if (!localOnly && 'item' in result && result.item.kind !== 'Request') {
                           event.preventDefault();
                           showActions(result.item);
                         }
@@ -178,11 +185,11 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                             </span>
                           </span>
                           <span className='shrink-0 text-xs text-muted-foreground [@media(hover:hover)]:group-aria-selected/option:hidden'>{result.item.kind}</span>
-                          <span aria-hidden='true' title={`Actions for ${result.item.title}`}
+                          {!localOnly && <span aria-hidden='true' title={`Actions for ${result.item.title}`}
                             className='-my-1 -mr-1 flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-background/60 hover:text-foreground active:bg-background [@media(hover:hover)]:hidden [@media(hover:hover)]:group-aria-selected/option:flex'
                             onClick={(event) => { event.stopPropagation(); if (result.item.kind !== 'Request') showActions(result.item); }}>
                             <HugeiconsIcon icon={MoreHorizontalIcon} className='size-4' strokeWidth={2} />
-                          </span>
+                          </span>}
                         </>
                       )}
                     </div>
@@ -190,9 +197,10 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                 );
               })}
             </ul>
-            {!results.length && (
+            {!onlyCommands && <WorkStatus notesOnly={noteSearch} />}
+            {!results.length && !loadingResults && !(noteSearch && notes?.failed) && (
               <div className='min-h-0 overflow-auto px-3 py-7 text-center'>
-                <p role='status' className='text-sm text-muted-foreground'>{onlyCommands ? 'No command matches.' : linked ? 'No matching work.' : 'No matching work or commands.'}</p>
+                <p role='status' className='text-sm text-muted-foreground'>{noteSearch ? 'No matching notes on this device.' : onlyCommands ? 'No command matches.' : linked ? 'No matching work.' : 'No matching work or commands.'}</p>
                 <div className='mt-3 flex flex-wrap items-center justify-center gap-2'>
                   <Button variant='outline' className='pointer-coarse:h-10' onClick={() => {
                     if (selected.length) apply();
@@ -202,11 +210,12 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                       input.current?.focus();
                     }
                   }}>{selected.length ? 'Clear filters' : 'Clear search'}</Button>
-                  {start && !onlyCommands && !linked && <Button className='pointer-coarse:h-10' onClick={() => run({ id: start.id, group: 'Commands', command: start })}>{start.title}</Button>}
+                  {start && !onlyCommands && !noteSearch && !linked && <Button className='pointer-coarse:h-10' onClick={() => run({ id: start.id, group: 'Commands', command: start })}>{start.title}</Button>}
                 </div>
               </div>
             )}
             <div className='flex shrink-0 flex-wrap items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground'>
+              {localOnly ? <span>Titles only · On this device</span> :
               <button type='button' className='-my-1 min-h-7 rounded-sm outline-ring hover:text-foreground focus-visible:outline-2 pointer-coarse:min-h-9'
                 onClick={() => {
                   cursor.reset();
@@ -214,11 +223,11 @@ export function CommandPalette({ open, onOpenChange, linkedQuery }: {
                   input.current?.focus();
                 }}>
                 {onlyCommands ? 'Search everything' : <><kbd className='mr-1 rounded border px-1'>&gt;</kbd> Commands only</>}
-              </button>
+              </button>}
               <span className='ml-auto hidden items-center gap-1.5 sm:flex' aria-live='polite'>{results.length} {results.length === 1 ? 'result' : 'results'}</span>
               {cursor.active && (
                 <span className='hidden h-7 items-center gap-1 text-foreground sm:flex'>
-                  {active ? primaryAction(active) : 'command' in cursor.active ? 'Run command' : 'Open request'}
+                  {localOnly ? 'Open note' : active ? primaryAction(active) : 'command' in cursor.active ? 'Run command' : 'Open request'}
                   <HugeiconsIcon icon={ArrowTurnBackwardIcon} className='size-3.5 text-muted-foreground' strokeWidth={2} />
                 </span>
               )}

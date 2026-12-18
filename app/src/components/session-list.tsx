@@ -339,7 +339,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
   const pull = usePullToRefresh(actions.refresh);
   const [sidebar, changeSidebar] = sidebarView;
   const selectedView = !phone && sidebar.view === 'home' ? 'sessions' : sidebar.view;
-  const home = selectedView === 'home' && model.hosts.length > 0;
+  const home = selectedView === 'home' && (model.hosts.length > 0 || !!model.native);
   const threadsView = selectedView === 'threads';
   const view = sessionListView(sessions, model.hosts, model.projects, { query });
   const tabs = threadsView ? threadTabs(sessions, model, { query }) : [];
@@ -471,8 +471,8 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
         {dispatcher && !away && !model.native && model.hosts.length === 0 && (phone
           ? <div className='min-w-0 px-2'><FirstHost /></div>
           : <p className='px-4 py-3 text-sm text-muted-foreground'>Waiting for your first Host</p>)}
-        {model.native && <NativeList client={model.native} onNewBot={onNewBot} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
-        {model.native?.managed && <ProcessLauncher client={model.native} selected={selected} onOpen={onOpen} />}
+        {!home && model.native && <NativeList client={model.native} onNewBot={onNewBot} query={query} selected={selected} onPick={(id) => onOpen(selection(id))} />}
+        {!home && model.native?.managed && <ProcessLauncher client={model.native} selected={selected} onOpen={onOpen} />}
         {home ? <Home model={model} inline /> : (
           <>
             {phone && !query && pinned.length > 0 && (
@@ -579,7 +579,7 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
             <Badge variant='destructive' className='absolute -top-1 -right-1' aria-label={`${unreachable} unreachable`}>{unreachable}</Badge>
           )}
         </Button>
-        {model.hosts.length > 0 && <ViewToggle phone={phone} view={selectedView}
+        {(model.hosts.length > 0 || !!model.native && phone) && <ViewToggle phone={phone} view={selectedView}
           onChange={(next) => changeSidebar((current) => ({ ...current, view: next }))} />}
         <Button variant='ghost' size='icon-lg' aria-label='Settings' title={`Settings (${keysLabel('Mod+,')})`} className='ml-auto shrink-0 rounded-lg pointer-coarse:size-11' onClick={() => navigate('settings.open')}>
           <HugeiconsIcon icon={Settings02Icon} strokeWidth={1.8} />

@@ -1,5 +1,5 @@
 import { HugeiconsIcon } from '@hugeicons/react';
-import { AppWindowMacIcon, BubbleChatIcon, ComputerTerminal01Icon, MonitorDotIcon, Folder02Icon, GitBranchIcon, LaptopIcon, Link01Icon, PinIcon, PinOffIcon } from '@hugeicons/core-free-icons';
+import { AppWindowMacIcon, BotIcon, BubbleChatIcon, ComputerTerminal01Icon, MonitorDotIcon, Folder02Icon, GitBranchIcon, LaptopIcon, Link01Icon, PencilEdit02Icon, PinIcon, PinOffIcon } from '@hugeicons/core-free-icons';
 import { useWorkspace } from '@/app/workspace';
 import { BotAvatar } from '@/components/bots/bot-avatar';
 import { Button } from '@/components/ui/button';
@@ -8,14 +8,16 @@ import { sinceLabel } from '@/lib/since-label';
 import { type Destination } from '@/session/work-index';
 import { botStateLabel } from '@/session/bots';
 
-const icons = { App: AppWindowMacIcon, Terminal: ComputerTerminal01Icon, Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
+const icons = { App: AppWindowMacIcon, Terminal: ComputerTerminal01Icon, Process: ComputerTerminal01Icon, Note: PencilEdit02Icon,
+  Screen: MonitorDotIcon, Link: Link01Icon, Thread: BubbleChatIcon, Project: Folder02Icon, Host: LaptopIcon, Session: GitBranchIcon };
 
 export function WorkIcon({ item }: { item: Destination }) {
   return item.kind === 'Bot'
     ? <BotAvatar bot={item.bot} size='sm' className='border-border bg-muted' />
     : <span className={cn('flex size-6 shrink-0 items-center justify-center text-muted-foreground',
-      item.kind === 'Project' && 'text-green', item.kind === 'Link' && 'text-info', item.kind === 'Host' && 'text-peach', item.kind === 'Session' && 'text-primary')}>
-      <HugeiconsIcon icon={icons[item.kind]} strokeWidth={1.7} className='size-[18px]' />
+      item.kind === 'Project' && 'text-green', item.kind === 'Link' && 'text-info', item.kind === 'Host' && 'text-peach', item.kind === 'Session' && 'text-primary',
+      item.state === 'working' && 'text-info', !!item.request && 'text-warning')}>
+      <HugeiconsIcon icon={item.kind === 'Thread' && item.native && item.named ? BotIcon : icons[item.kind]} strokeWidth={1.7} className='size-[18px]' />
     </span>;
 }
 
@@ -23,7 +25,8 @@ export function WorkRow({ item }: { item: Destination }) {
   const { open, togglePin, pins } = useWorkspace();
   const pinned = pins.has(item.id);
   const { title, detail, request, state } = item;
-  const status = state && state !== 'idle' && !request ? botStateLabel[state] : undefined;
+  const detailed = item.kind === 'Process' || (item.kind === 'Thread' && item.native);
+  const status = !detailed && state && state !== 'idle' && !request ? botStateLabel[state] : undefined;
   const spot = request ? [request, detail].join(' · ') : detail;
   return (
     <li className='group/row flex min-w-0 items-center rounded-xl pr-1.5 transition-colors hover:bg-muted/45 focus-within:bg-muted/45'>

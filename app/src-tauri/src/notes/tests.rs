@@ -21,6 +21,34 @@ fn page(text: &str) -> Page {
 }
 
 #[test]
+fn title_search_reads_only_explicit_titles_even_if_preview_or_page_is_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Library(dir.path().join("notes"));
+    lib.save(page("private text"), HashMap::new(), false)
+        .unwrap();
+    let mut named = page("a caption");
+    named.id = "b".into();
+    named.title = "Field sketches".into();
+    lib.save(named, HashMap::new(), false).unwrap();
+    let db = rusqlite::Connection::open(lib.0.join("library.sqlite3")).unwrap();
+    db.execute_batch(
+        "UPDATE notes SET page='broken',excerpt=x'ff',updated=1;
+         UPDATE notes SET updated=2 WHERE id='b'; DROP TABLE ink;",
+    )
+    .unwrap();
+    let rows = serde_json::to_value(lib.titles().unwrap()).unwrap();
+    assert_eq!(
+        rows,
+        serde_json::json!([
+            {"id":"b","title":"Field sketches","updated":2},
+            {"id":"a","title":"","updated":1},
+        ])
+    );
+    assert!(lib.recent().is_err());
+    assert!(lib.load("a", false).is_err());
+}
+
+#[test]
 fn cancel_and_stale_writer() {
     let dir = tempfile::tempdir().unwrap();
     let lib = Library(dir.path().join("private"));

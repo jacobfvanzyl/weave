@@ -11,7 +11,7 @@ const initial = (): State => ({
   queued: [], partial: '', head: { generation: 'fixture', entryId: 0 },
 });
 
-export function nativeFixture() {
+export function nativeFixture(home = false) {
   const process = processFixture(first);
   const pins = new Map<string, string>();
   const items: (Item | undefined)[] = [
@@ -22,8 +22,26 @@ export function nativeFixture() {
   ];
   const pending: State = { ...initial(), active: 'test', pending: 'permit', home: 'a' };
   const threads = new Map([[first, { items, state: pending }]]);
+  const updatedAt = Date.now() - 90_000;
   const child = 'wt-d_11234567890123456789';
   const bots = new Map<string, string>();
+  if (home) {
+    const completed = (text: string): (Item | undefined)[] => [
+      { kind: 'input', turnId: 'review', text },
+      { kind: 'turnEnded', turnId: 'review', outcome: { kind: 'completed' } },
+    ];
+    threads.set('wt-d_81245746177193020499', { items: completed('Review the release checklist'), state: initial() });
+    const named = 'wt-d_21946963037382818106';
+    bots.set(named, 'Scout');
+    threads.set(named, { items: completed('Check for open issues'), state: initial() });
+    threads.set('wt-d_91346230941381818253', {
+      items: [
+        { kind: 'input', turnId: 'plan', text: 'Plan the offline editing test' },
+        { kind: 'question', turnId: 'plan', requestId: 'device', question: 'Which device should go offline first?' },
+      ],
+      state: { ...initial(), active: 'plan', pending: 'device' },
+    });
+  }
   const keys = new Map<string, string>();
   const client = new NativeThreads(true, (id) => async (events) => ({
     close() {},
@@ -31,7 +49,17 @@ export function nativeFixture() {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
-        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1'] }));
+        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1', 'overviewV1', 'processListV1'] }));
+        if (request.kind === 'overview') return events.message(JSON.stringify({
+          kind: 'overview', before: null,
+          threads: [...threads].reverse().map(([threadId, { items, state }], index) => ({
+            threadId, bot: bots.get(threadId) ?? null, updatedAt: updatedAt - index * 300_000,
+            title: bots.has(threadId) ? null : items.find(entry => entry?.kind === 'input')?.text.slice(0, 100) ?? null,
+            activity: state.closed ? 'closed' : state.pending ? 'waiting' : state.active ? 'running' : 'idle',
+            decision: state.pending ? { generation: state.head.generation, requestId: state.pending,
+              kind: items.at(-1)?.kind === 'question' ? 'question' : 'approval' } : null,
+          })),
+        }));
         if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
@@ -97,6 +125,5 @@ export function nativeFixture() {
       emit(state);
     },
   }), async () => [], true);
-  client.remember(first, title);
   return client;
 }

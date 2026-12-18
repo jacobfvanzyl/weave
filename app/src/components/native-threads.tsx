@@ -33,8 +33,7 @@ export function NativeList({ client, selected, query, onPick, visible, onNewBot 
   useEffect(() => {
     let current = true;
     fail(undefined);
-    client.loadBots().catch(() => { if (current) fail('Bot names unavailable. Check the directory version.'); });
-    client.list().catch((e) => { if (current) fail(String(e)); });
+    client.refreshThreads().catch((e) => { if (current) fail(String(e)); });
     return () => { current = false; };
   }, [client, revision]);
   async function create() {

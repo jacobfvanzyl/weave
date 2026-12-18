@@ -59,6 +59,14 @@ it.skipIf(!devHostAvailable() || !existsSync(computeHost) || !existsSync(join(du
       view.command({ kind: 'submit', prompt: [{ kind: 'text', text: 'terminal sh' }] }, 'term');
       await until(() => !!view.snapshot().state?.pending, 'wait for Terminal approval');
       expect(await other.process({ kind: 'list' })).toMatchObject({ processes: [] });
+      await until(async () => {
+        await other.refreshThreads();
+        return other.summaries()?.get(thread)?.activity === 'waiting';
+      }, 'discover the same decision before opening the conversation');
+      expect(other.summaries()?.get(thread)).toMatchObject({
+        title: 'terminal sh', activity: 'waiting',
+        decision: { kind: 'approval', generation: view.snapshot().state!.head.generation, requestId: view.snapshot().state!.pending },
+      });
       expect(view.snapshot().interrupt?.reason).toBe('tool_call');
       const active = view.snapshot().state!.active!;
       expect(active).toMatch(/^ag-ui\//);
@@ -107,6 +115,12 @@ it.skipIf(!devHostAvailable() || !existsSync(computeHost) || !existsSync(join(du
       expect((await inspect()).controller).toBe(thread);
       view.manage({ kind: 'close' });
       await until(() => view.snapshot().state?.closed === true, 'close only the Thread');
+      await until(async () => {
+        await other.refreshThreads();
+        return other.summaries()?.get(thread)?.activity === 'closed';
+      }, 'discover the closed conversation independently of its Process');
+      expect(other.summaries()?.get(thread)).toMatchObject({ activity: 'closed', decision: null });
+      expect(await other.processSummaries()).toContainEqual(expect.objectContaining({ id: processId, state: 'running' }));
       unsubscribe();
       unsubscribe = undefined;
       expect((await inspect()).state).toBe('running');

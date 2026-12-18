@@ -1,4 +1,5 @@
 import { useHostController } from '@/app/use-host-controller';
+import { noteFixture } from '@/host/testing/note-fixture';
 import { mockScenarioFromLocation, useMockController } from '@/app/use-mock-controller';
 import { watchSoftKeyboard } from '@/app/use-soft-keyboard';
 import { useEffect, useState } from 'react';
@@ -18,8 +19,9 @@ function HostApp() {
 
 function MockApp() {
   const scenario = mockScenarioFromLocation();
+  const [notes] = useState(noteFixture);
   const [enabled, setEnabled] = useState(false);
-  return <AppShell controller={useMockController(scenario)} push={scenario === 'inbox' ? {
+  return <AppShell controller={useMockController(scenario)} notes={scenario === 'native' || scenario === 'home' ? notes : undefined} push={scenario === 'inbox' ? {
     status: enabled ? 'registered' : 'available',
     enable: () => setEnabled(true),
   } : undefined} />;

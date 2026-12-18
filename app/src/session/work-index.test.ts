@@ -3,7 +3,43 @@ import type { AppModel, BotSummary, SessionSummary, ThreadSummary } from '@/app/
 import { appBlock, desktopBlock, screenBlock, terminalBlock } from './blocks';
 import { LAYOUT_VERSION } from './layout';
 import { botSelection } from './bots';
-import { filterWork, findWork, indexWork, nextWaiting, recentWork, searchTerms, waitingWork } from './work-index';
+import { directoryWork, filterWork, findWork, indexWork, nextWaiting, noteWork, recentWork, searchTerms, waitingWork } from './work-index';
+import type { ThreadOverview } from '@/host/native-threads';
+
+it('keeps native Threads independent of Sessions and treats a Bot as one named Thread', () => {
+  const rows: ThreadOverview[] = [
+    { threadId: 'first', bot: null, title: 'Check the test', activity: 'idle', decision: null, updatedAt: 1 },
+    { threadId: 'bot', bot: 'Scout', title: null, activity: 'running', decision: null, updatedAt: 2 },
+    { threadId: 'closed', bot: null, title: 'Earlier work', activity: 'closed', decision: null, updatedAt: 3 },
+    { threadId: 'waiting', bot: null, title: 'Change the test', activity: 'waiting', updatedAt: 4,
+      decision: { generation: 'run', kind: 'question', requestId: 'q' } },
+  ];
+  const indexed = (online: boolean) => directoryWork(rows.map(r => r.threadId),
+    new Map(rows.map(r => [r.threadId, r])), undefined, new Map([['bot', 'Scout']]), [], online, false);
+  const work = indexed(true);
+  const pinned = new Set([work[1].id]);
+  expect(filterWork(work, ['type:bot'], pinned)).toEqual([work[1]]);
+  expect(filterWork(work, ['type:thread'], pinned)).toHaveLength(4);
+  expect(filterWork(work, ['is:running', 'is:pinned'], pinned)).toEqual([work[1]]);
+  expect(waitingWork(work)).toMatchObject([{ native: 'waiting', request: 'Question', decision: rows[3].decision }]);
+  expect(recentWork(work, new Set())).toEqual([work[1], work[0]]);
+  expect(recentWork(work, pinned)).toEqual([work[0]]);
+  expect(findWork(work, ['closed'])).toEqual([work[2]]);
+  expect(indexed(false).every(item => item.state === 'away' && !item.request)).toBe(true);
+  expect(waitingWork(indexed(false))).toEqual([]);
+});
+
+it('never infers a note title from the body or stores previews in the workspace', () => {
+  const rows = [{ id: 'private-id', title: ' ', updated: 3, excerpt: 'private caption', thumbnail: 'data:image' }];
+  const work = noteWork(rows);
+  expect(work[0].title).toBe('Untitled note');
+  expect(work[0]).not.toHaveProperty('excerpt');
+  expect(work[0]).not.toHaveProperty('thumbnail');
+  expect(recentWork(work, new Set())).toEqual([]);
+  expect(findWork(work, ['coppermind'])).toEqual(work);
+  expect(findWork(work, ['private'])).toEqual([]);
+  expect(filterWork(work, ['type:note', 'is:pinned'], new Set([work[0].id]))).toEqual(work);
+});
 
 const thread = (id: string, overrides: Partial<ThreadSummary> = {}): ThreadSummary => ({
   key: `mac/${id}`, hostId: 'mac', threadId: id, title: id, cwd: '/src/reader',
@@ -114,7 +150,9 @@ describe('the work index', () => {
       threads, hosts: [{ id: 'mac', name: 'Desk', status: 'reconnecting' }], bots: [{ ...bot, connected: false }],
     });
     expect(waitingWork(offline)).toEqual([]);
-    expect(offline.some(({ kind }) => kind === 'Project')).toBe(false);
+    expect(filterWork(offline, ['type:project'], new Set())).toMatchObject([
+      { title: 'Reader Kit', state: 'away', detail: 'No connected location · Open Connections' },
+    ]);
   });
 
   it('offers only the most recent thread per Session and skips a Session represented elsewhere', () => {

@@ -5,17 +5,21 @@ import { tauriCore } from '@/mac/routes';
 export type Cell = { id: string; text: string; ink?: string };
 export type Page = { id: string; title: string; revision: number; cells: Cell[] };
 export type Loaded = { page: Page; images: Record<string, string> };
-export type RecentNote = { id: string; title: string; excerpt: string; updated: number; thumbnail: string | null };
+export type NoteTitle = { id: string; title: string; updated: number };
+export type RecentNote = NoteTitle & { excerpt: string; thumbnail: string | null };
 
 export type Notes = {
+  titles(): Promise<NoteTitle[]>;
   recent(): Promise<RecentNote[]>;
   load(id: string): Promise<Loaded>;
   save(page: Page): Promise<number>;
   finish(id: string, revision: number, exportCopy: boolean): Promise<void>;
   pencil?(id?: string): Promise<void>;
+  onTitlesChanged?(refresh: () => void): () => void;
 };
 
 export const localNotes: Notes = {
+  titles: () => tauriCore.invoke('note_titles'),
   recent: () => tauriCore.invoke('recent_notes'),
   load: (id) => tauriCore.invoke('load_note', { id }),
   save: (page) => tauriCore.invoke('save_note', { page }),

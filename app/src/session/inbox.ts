@@ -59,12 +59,13 @@ export function waitingRows(model: AppModel, work: Destination[]): WaitingRow[] 
   const threads = new Map(model.threads.map((thread) => [thread.key, thread]));
   const destinations = new Map<string, Destination>();
   for (const destination of work) {
-    if (destination.kind === 'Thread') destinations.set(destination.key, destination);
+    if (destination.kind === 'Thread' && !destination.native) destinations.set(destination.key, destination);
     if (destination.kind === 'Bot' && destination.bot.thread)
       destinations.set(threadKey(destination.bot.hostId, destination.bot.thread), destination);
   }
   const local = new Set<string>();
   const fallback = legacy.filter((entry) => {
+    if (entry.kind === 'Thread' && entry.native) return true;
     const hostId = entry.kind === 'Bot' ? entry.bot.hostId : threads.get(entry.key)?.hostId;
     const host = hostId && names.get(hostId);
     if (host && host.reportsRequests && (inbox.current || inbox.preferences)) return false;

@@ -1,5 +1,8 @@
 import { sessionKey, sessionOfKey, threadKey, type AppModel, type BotSummary, type SessionSummary } from '@/app/app-controller';
 import type { ProjectLink } from '@/app/project-links';
+import type { NoteTitle } from '@/app/notes';
+import { processSelection, selection, type DecisionRef, type ThreadOverview } from '@/host/native-threads';
+import type { ProcessSummary } from '@/host/work-pages';
 import { botRowState, botRowSubscript, botSelection, type BotRowState } from './bots';
 import { windowName } from '@/screen/screens';
 import { terminalName } from '@/terminal/terminals';
@@ -20,7 +23,10 @@ export type Destination = {
 } & (
   | { kind: 'Session'; key: string }
   | { kind: 'Bot'; key: string; bot: BotSummary }
-  | { kind: 'Thread'; key: string; session: string }
+  | { kind: 'Thread'; key: string; session: string; native?: never }
+  | { kind: 'Thread'; key: string; native: string; named: boolean; closed: boolean; decision?: DecisionRef }
+  | { kind: 'Process'; key: string; process: string; terminal: boolean }
+  | { kind: 'Note'; key: string }
   | { kind: 'Screen' | 'Terminal'; key: string; session: string }
   | { kind: 'App'; key: string; session: string; owner: string; hostId: string; binding: string; window: number; pid: number }
   | { kind: 'Project'; key: string }
@@ -29,6 +35,54 @@ export type Destination = {
 );
 
 const join = (...parts: (string | undefined)[]) => [...new Set(parts.filter(Boolean))].join(' · ');
+
+/** Directory identity wins over the number of Blocks showing this work.
+ * A Bot is one named Thread. A Terminal is one interactive Process. */
+export function directoryWork(
+  ids: readonly string[] | undefined, summaries: ReadonlyMap<string, ThreadOverview> | undefined,
+  titles: ReadonlyMap<string, string> | undefined, bots: ReadonlyMap<string, string> | undefined,
+  processes: readonly ProcessSummary[], threadsOK: boolean, processesOK: boolean,
+): Destination[] {
+  const result: Destination[] = [];
+  for (const id of ids ?? []) {
+    const row = summaries?.get(id);
+    const name = bots?.get(id);
+    const decision = threadsOK ? row?.decision ?? undefined : undefined;
+    const closed = row?.activity === 'closed';
+    const state = !threadsOK ? 'away' : decision ? 'needsYou' : row?.activity === 'running' ? 'working' : 'idle';
+    const key = selection(id);
+    result.push({
+      kind: 'Thread', key, id: key, native: id, named: !!name, closed, decision, state, at: row?.updatedAt || undefined,
+      title: name ?? titles?.get(id) ?? row?.title ?? 'Thread ' + id.slice(-7),
+      detail: join(name ? 'Bot' : 'Thread', !threadsOK ? 'Disconnected' : closed ? 'Closed' :
+        state === 'working' ? 'Running' : undefined, id.slice(-7)),
+      keywords: id, request: decision && (decision.kind === 'approval' ? 'Approval required' : 'Question'),
+    });
+  }
+  for (const p of processes) {
+    const terminal = p.mode === 'terminal';
+    const running = ['queued', 'starting', 'running', 'stopping', 'publishing'].includes(p.state);
+    const key = processSelection(p.id);
+    const status = p.state === 'conflict' ? 'Publication blocked' : p.state === 'unknown' ? 'Outcome unknown'
+      : p.state[0].toUpperCase() + p.state.slice(1);
+    result.push({
+      kind: 'Process', key, id: key, process: p.id, terminal, title: p.name || (terminal ? 'Terminal' : 'Process'),
+      at: p.createdAt, state: !processesOK ? 'away' : running ? 'working' : 'idle',
+      detail: join(terminal ? 'Terminal' : 'Process', processesOK ? status : 'Disconnected', p.computer, p.tree),
+      keywords: join(p.id, p.mode, p.state, p.environment, p.directory),
+    });
+  }
+  return result;
+}
+
+const noteDate = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+export function noteWork(titles: readonly NoteTitle[] | undefined): Destination[] {
+  return (titles ?? []).map(({ id, title, updated }) => ({
+    kind: 'Note', key: id, id: 'note:' + id, title: title.trim() || 'Untitled note',
+    detail: join('On this device', noteDate.format(updated)),
+    at: updated, keywords: 'Coppermind',
+  }));
+}
 
 export function indexWork(model: AppModel, sessions: readonly SessionSummary[], links: readonly ProjectLink[] = []): Destination[] {
   const result: Destination[] = [];
@@ -115,10 +169,12 @@ export function indexWork(model: AppModel, sessions: readonly SessionSummary[], 
     }
   }
   for (const project of model.projects ?? []) {
-    if (!project.locations.some(({ hostId }) => hosts.get(hostId)?.status === 'connected')) continue;
+    const connected = project.locations.some(({ hostId }) => hosts.get(hostId)?.status === 'connected');
     result.push({
       kind: 'Project', id: `project:${project.id}`, key: project.id, title: project.name,
-      detail: 'Start a Session', keywords: project.locations.map(({ hostId, path }) => join(hosts.get(hostId)?.name, path)).join(' '),
+      state: connected ? undefined : 'away',
+      detail: connected ? 'Start a Session' : 'No connected location · Open Connections',
+      keywords: project.locations.map(({ hostId, path }) => join(hosts.get(hostId)?.name, path)).join(' '),
     });
   }
   const projects = new Map(model.projects?.map(({ id, name }) => [id, name]));
@@ -146,18 +202,19 @@ export const waitingWork = (work: readonly Destination[]) =>
 
 export function nextWaiting(waiting: readonly Destination[], selected?: string, front?: string) {
   if (!waiting.length) return;
-  const current = waiting.findIndex((item) => item.kind === 'Thread' ? item.key === front : item.key === selected);
+  const current = waiting.findIndex((item) => item.kind === 'Thread' && !item.native ? item.key === front : item.key === selected);
   return waiting[(current + 1) % waiting.length];
 }
 
 /** One recent destination per Session or Bot, opening the last active thread in a Session. */
 export function recentWork(work: readonly Destination[], omit: ReadonlySet<string> = new Set()): Destination[] {
-  const group = (item: Destination) => item.kind === 'Thread' ? `session:${item.session}` : item.id;
+  const group = (item: Destination) => item.kind === 'Thread' && item.native === undefined ? `session:${item.session}` : item.id;
   const seen = new Set(omit);
   for (const item of work) {
     if (item.request || omit.has(item.id)) seen.add(group(item));
   }
-  return work.filter((item) => item.kind === 'Session' || item.kind === 'Thread' || item.kind === 'Bot')
+  return work.filter((item) => item.kind === 'Session' || item.kind === 'Thread' && !(item.native && item.closed)
+      || item.kind === 'Bot' || item.kind === 'Process')
     .filter((item) => item.state !== 'away' && item.state !== 'needsYou' && item.at && !omit.has(item.id))
     .sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || Number(a.kind === 'Session') - Number(b.kind === 'Session'))
     .filter((item) => {
@@ -173,6 +230,7 @@ export const searchTerms = (query: string) => query.trim().toLocaleLowerCase().s
 export const filters = {
   'is:waiting': 'Needs you', 'is:running': 'Running', 'is:unread': 'Unread', 'is:pinned': 'Pinned',
   'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects',
+  'type:process': 'Processes', 'type:note': 'Notes',
   'type:terminal': 'Terminals', 'type:app': 'Apps', 'type:screen': 'Screens', 'type:host': 'Hosts', 'type:link': 'Links',
 } as const;
 
@@ -186,7 +244,7 @@ export function parseSearch(query: string) {
 export function filterWork(work: readonly Destination[], selected: WorkFilter[], pins: ReadonlySet<string>) {
   const kind = selected.some((term) => term.startsWith('type:'));
   const collapse = !kind && !selected.includes('is:pinned') && selected.some((term) => ['is:waiting', 'is:running', 'is:unread'].includes(term));
-  const children = collapse ? new Set(work.flatMap((item) => item.kind === 'Thread' ? [`${item.state}:${item.session}`] : [])) : undefined;
+  const children = collapse ? new Set(work.flatMap((item) => item.kind === 'Thread' && item.native === undefined ? [`${item.state}:${item.session}`] : [])) : undefined;
   return work.filter((item) => {
     // Show the exact thread or Bot once. A type restriction can request the Session itself.
     if (item.kind === 'Session' && children?.has(`${item.state}:${item.key}`)) return false;
@@ -196,6 +254,8 @@ export function filterWork(work: readonly Destination[], selected: WorkFilter[],
         case 'is:waiting': return item.state === 'needsYou';
         case 'is:running': return item.state === 'working';
         case 'is:unread': return item.state === 'unread';
+        case 'type:bot': return item.kind === 'Bot' || (item.kind === 'Thread' && !!item.native && item.named);
+        case 'type:terminal': return item.kind === 'Terminal' || (item.kind === 'Process' && item.terminal);
         default: return term === `type:${item.kind.toLowerCase()}`;
       }
     });
@@ -205,6 +265,11 @@ export function filterWork(work: readonly Destination[], selected: WorkFilter[],
 /** Names outrank metadata. A word may also match a branch, Host, tab title or last message. */
 function workScore(item: Destination, words: readonly string[], phrase: string) {
   const name = item.title.toLocaleLowerCase();
+  if (item.kind === 'Note') {
+    if (phrase === item.keywords.toLocaleLowerCase() || phrase === 'notes') return 4;
+    if (!words.every(word => name.includes(word))) return;
+    return name === phrase ? 0 : name.startsWith(phrase) ? 1 : name.includes(phrase) ? 2 : 3;
+  }
   const detail = `${name} ${item.kind} ${item.detail} ${item.request ?? ''}`.toLocaleLowerCase();
   const text = `${detail} ${item.keywords.toLocaleLowerCase()}`;
   if (!words.every((word) => text.includes(word))) return;

@@ -742,7 +742,7 @@ export class HostStore {
         const { threads } = await api().request('threads/placements', {});
         return threads.filter(({ authority }) => authority.runtimeVersion === 2).map(({ authority }) => authority.threadId);
       }, triggers);
-    }
+    } else dispatcher.native.reconnected();
     dispatcher.connected = true;
     dispatcher.status = 'connected';
     dispatcher.error = undefined;

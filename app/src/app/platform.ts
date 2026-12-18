@@ -6,6 +6,7 @@
 // it reaches the Dispatcher and the Hosts (the Mac's own Host among them), how it draws
 // terminals, and where its command keys come from. Nothing outside this file and `src/mac` asks
 // which shell it is.
+import { listen } from '@tauri-apps/api/event';
 import { websocketConnector } from '@/host/connection';
 import { type DeviceKey, webCryptoDeviceKey } from '@/host/device-key';
 import type { HostStoreOptions } from '@/host/host-store';
@@ -104,7 +105,16 @@ const mac: Platform = {
 /** The iPad and iPhone (WVE-221): the Mac's core, with a pairing of the device's own and no Host beside it. */
 const ios: Platform = {
   kind: 'ios',
-  notes: { ...localNotes, pencil: (id) => tauriCore.invoke<void>('open_capture', { id: id ?? null }) },
+  notes: {
+    ...localNotes,
+    pencil: (id) => tauriCore.invoke<void>('open_capture', { id: id ?? null }),
+    onTitlesChanged(refresh) {
+      const listener = listen('note-titles-changed', refresh);
+      // Search and foreground refresh remain available if events are unavailable.
+      void listener.catch(() => {});
+      return () => { void listener.then(stop => stop()).catch(() => {}); };
+    },
+  },
   windowActive: iosWindowActive,
   terminals: 'page',
   keys: 'page',

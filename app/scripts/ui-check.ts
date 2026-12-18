@@ -68,6 +68,57 @@ async function terminalDrawn(page: Page) {
   });
 }
 const flows: Record<string, Flow> = {
+  findWork: {
+    mock: 'home',
+    async run({ page, mod, phone, role, button, capture }) {
+      if (phone) await role('tab', 'Home').click();
+      const needs = role('region', 'Needs you');
+      const decision = needs.getByRole('button', { name: /Open Thread Fix the reconnect test/ });
+      await decision.waitFor();
+      await needs.getByRole('button', { name: /Open Thread Plan the offline editing test.*Question/ }).waitFor();
+      await role('region', 'Recent').getByText('Scout', { exact: true }).waitFor();
+      await capture('home');
+      await button('Recent notes').click();
+      const recent = role('dialog', 'Recent notes');
+      await recent.getByText('Private sketch caption', { exact: true }).waitFor();
+      await capture('recent');
+      await page.keyboard.press('Escape');
+      await recent.waitFor({ state: 'hidden' });
+      await button('Browse Processes').click();
+      const search = role('combobox', 'Search work and commands');
+      assert.equal(await search.inputValue(), 'type:process ');
+      await role('option', /Check types/).waitFor();
+      await capture('processes');
+      await search.fill('type:process is:running');
+      assert.equal(await role('option', /Preview server/).count(), 1);
+      await search.press('Enter');
+      await role('region', 'Process').getByText('Preview server', { exact: true }).first().waitFor();
+      await page.keyboard.press(mod + '+k');
+      await search.fill('type:note');
+      await role('option', /Release checklist/).waitFor();
+      assert.equal(await page.getByText(/Private sketch caption/).count(), 0);
+      await capture('notes');
+      await search.fill('type:note Private sketch caption');
+      await page.getByText('No matching notes on this device.').waitFor();
+      await search.fill('Release checklist');
+      await search.press('Enter');
+      await role('textbox', 'Note title').waitFor();
+      assert.equal(await role('textbox', 'Note title').inputValue(), 'Release checklist');
+      await button('Done').click();
+      await role('dialog', 'Note').waitFor({ state: 'hidden' });
+      await page.keyboard.press(mod + '+k');
+      await search.fill('type:bot');
+      assert.equal(await role('option', /Scout/).count(), 1);
+      await search.fill('type:thread is:waiting');
+      await role('option', /Question/).click();
+      await role('region', 'Question').getByText('Which device should go offline first?').waitFor();
+      await page.keyboard.press(mod + '+k');
+      await search.fill('type:thread is:waiting reconnect test');
+      await role('option', /Approval required/).click();
+      await role('region', 'Approval required').waitFor();
+      await capture('original');
+    },
+  },
   processBlock: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone, mod }) {

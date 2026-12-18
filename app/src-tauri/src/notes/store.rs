@@ -50,6 +50,13 @@ pub struct Row {
 }
 
 #[derive(Serialize)]
+pub struct Title {
+    id: String,
+    title: String,
+    updated: i64,
+}
+
+#[derive(Serialize)]
 pub struct Recent {
     id: String,
     title: String,
@@ -139,6 +146,25 @@ impl Library {
         )
         .map_err(sql)?;
         Ok(db)
+    }
+
+    // Home and search must never load Recent previews, including the
+    // first line of untitled notes. Only opening a result reads its Page.
+    pub fn titles(&self) -> Result<Vec<Title>> {
+        let db = self.db()?;
+        let mut statement = db
+            .prepare("SELECT id,title,updated FROM notes ORDER BY updated DESC,id")
+            .map_err(sql)?;
+        let rows = statement
+            .query_map([], |r| {
+                Ok(Title {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                    updated: r.get(2)?,
+                })
+            })
+            .map_err(sql)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(sql)
     }
 
     pub fn recent(&self) -> Result<Vec<Recent>> {

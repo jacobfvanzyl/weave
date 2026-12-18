@@ -6,7 +6,9 @@ import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
 import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item, ResourceAction, ResourceResult } from '../../../protocol/thread/v2';
 import type { Connector, Transport } from './connection';
-import type { ProcessAction, ProcessResult } from '../../../protocol/thread/v2';
+import type { ProcessAction, ProcessResult, ThreadOverview } from '../../../protocol/thread/v2';
+import { collectPages, validOverview, processSummary, type ProcessSummary } from './work-pages';
+export type { ThreadOverview, DecisionRef } from '../../../protocol/thread/v2';
 export type { ProcessAction, ProcessInfo, ProcessResult } from '../../../protocol/thread/v2';
 export type { ResourceChoices, ResourceOption } from '../../../protocol/thread/v2';
 
@@ -51,8 +53,8 @@ export class NativeThreads {
     readonly triggers = false,
   ) {}
 
-  // Labels are derived from conversations this device has already read.
-  // Never persist a copy of the journal or open every Thread for a preview.
+  // Labels come from the paired directory or a conversation already read
+  // on this device. They never leave this pairing or enter local storage.
   #titles = new Map<string, string>();
   #bots = new Map<string, string>();
   bots = () => this.#bots;
@@ -87,14 +89,81 @@ export class NativeThreads {
   }
   #ids?: string[];
   #revision = 0;
-  #features?: Promise<boolean>;
+  #features?: Promise<string[]>;
+  // A Dispatcher can reconnect to an upgraded or downgraded authority
+  // while existing views keep the same pairing and client instance.
+  reconnected() {
+    ++this.#revision;
+    this.#features = undefined;
+    this.#refreshing = undefined;
+    this.#listingProcesses = undefined;
+  }
   // Probe on the short-lived directory channel. Older v2 authorities
   // reject unknown actions by closing a conversation's transport.
-  supportsResourceChoices() {
-    if (!this.managed) return Promise.resolve(false);
-    return this.#features ??= this.#request({ kind: 'features' }).then(
-      reply => reply.kind === 'features' && reply.features.includes('resourceChoicesV1'),
-    ).catch(() => { this.#features = undefined; return false; });
+  async #supports(feature: string) {
+    if (!this.managed) return false;
+    const active = this.#features ??= this.#request({ kind: 'features' }).then(reply => {
+      if (reply.kind !== 'features' || !Array.isArray(reply.features)) throw Error('Invalid directory features.');
+      return reply.features;
+    });
+    const features: string[] = await active.catch(() => {
+      if (active === this.#features) this.#features = undefined;
+      return [];
+    });
+    return features.includes(feature);
+  }
+  supportsResourceChoices = () => this.#supports('resourceChoicesV1');
+  #summaries?: Map<string, ThreadOverview>;
+  summaries = () => this.#summaries;
+  #refreshing?: Promise<void>;
+  refreshThreads() {
+    const active = this.#refreshing ??= this.#readThreads().finally(() => {
+      if (active === this.#refreshing) this.#refreshing = undefined;
+    });
+    return active;
+  }
+  async #readThreads() {
+    const revision = ++this.#revision;
+    const supported = await this.#supports('overviewV1');
+    if (revision !== this.#revision) return;
+    if (!supported) {
+      // Static placements and older v2 authorities keep their ID-only list.
+      this.#summaries = undefined;
+      await Promise.all([this.list(), this.loadBots().catch(() => {})]);
+      return;
+    }
+    const rows = await collectPages(async before => {
+      const reply = await this.#request({ kind: 'overview', before });
+      if (reply.kind !== 'overview' || !Array.isArray(reply.threads) || reply.threads.length > 64 ||
+          !reply.threads.every(row => validOverview(row, threadId))) throw Error('Invalid Thread overview.');
+      return { before: reply.before, items: reply.threads };
+    }, row => row.threadId);
+    if (revision !== this.#revision) return;
+    this.#summaries = new Map(rows.map(row => [row.threadId, row]));
+    const titles = new Map(this.#titles);
+    const names = new Map(this.#bots);
+    for (const row of rows) {
+      if (row.title) titles.set(row.threadId, row.title);
+      if (row.bot) names.set(row.threadId, row.bot);
+    }
+    this.#titles = titles;
+    this.#bots = names;
+    this.#inventory([...this.#summaries.keys()]);
+  }
+  #listingProcesses?: Promise<ProcessSummary[]>;
+  processSummaries() {
+    const active = this.#listingProcesses ??= this.#readProcesses().finally(() => {
+      if (active === this.#listingProcesses) this.#listingProcesses = undefined;
+    });
+    return active;
+  }
+  async #readProcesses() {
+    if (!await this.#supports('processListV1')) return [];
+    return collectPages(async before => {
+      const reply = await this.process({ kind: 'list', before });
+      if (reply.kind !== 'list' || reply.processes.length > 50) throw Error('Invalid Process list.');
+      return { before: reply.before, items: reply.processes.map(processSummary) };
+    }, row => row.id);
   }
   ids = () => this.#ids;
   #inventory(ids: string[]) {
@@ -108,7 +177,7 @@ export class NativeThreads {
     return () => { this.#listeners.delete(listener); };
   };
   remember(id: string, text: string) {
-    const title = text.trim().slice(0, 100);
+    const title = Array.from(text.trim().replace(/\s+/gu, ' ')).slice(0, 100).join('');
     if (!title || this.#titles.get(id) === title) return;
     this.#titles = new Map(this.#titles).set(id, title);
     this.#listeners.forEach((notify) => notify());
