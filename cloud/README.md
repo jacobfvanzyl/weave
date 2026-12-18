@@ -6,6 +6,12 @@ dedicated ChatGPT grant. The Mac CLI, Mac app and iPad app use their usual
 signed connections. They do not need a Host to keep a Thread alive. Pairing a
 device replaces its current Dispatcher and does not migrate previous work.
 
+**Already paired?** You can skip setup. From the Mac, [preview and import
+one project](#import-a-project) into the shared root. On either device,
+open **Working Tree files** from Home or [start a Process](#using-the-computer).
+Exit the Process and wait for its published revision before editing the
+same files elsewhere. You can close a view and reconnect while it runs.
+
 ## Build and configure
 
 Use Node 24, jq, Cargo and read access to the private PandoFS repository.
@@ -88,8 +94,15 @@ consistent older copy.
 Open **Working Tree files** from Home or search for it with ⌘K. The Mac and
 iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
 draft in the open window. Retry the identical operation if the reply was
-lost. A conflict offers a separate copy or explicit reload. The CLI can
-read larger files in chunks and write binary data.
+lost. A conflict offers a separate copy or explicit reload.
+
+**Client limits.** The current app rejects a directory listing if one
+direct child exceeds 8 MiB or if there are over 4,096 direct children.
+Other folders remain intact. The current `weave tree read` also refuses
+files above 8 MiB. Use a Process to work with those paths. The underlying
+file API can page through the directory and read larger files in pinned
+chunks. The owner import and independent restore support the larger
+storage profile.
 
 ```sh
 weave tree ls
@@ -120,7 +133,8 @@ npm run --silent owner -- tree-preview "$project" > "$preview" && jq . "$preview
 ```
 
 Review the additions, replacements and excluded paths before continuing.
-The local preview contains filenames. Keep it private.
+The local preview contains filenames. Keep it private. If `changed` is
+zero, the selection already matches and you can skip the import command.
 
 ```sh
 approval="$(jq -er .approval "$preview")"
@@ -281,6 +295,13 @@ on its disk. On reuse it checks the entire local selection and transfers
 only missing content. Renames can reuse local files and verified R2
 objects. A stale approval cannot silently select a newer revision.
 The cold checkout and later verification both take time on large trees.
+See the [live measurements and local load tests](../docs/research/2026-12-18-incremental-working-trees.md).
+
+Long transfers can span multiple Worker alarms. Leave the same Process open
+or reopen it later. During checkout, Weave rechecks the approval and disk
+before it launches the command. During publication, it resumes the stopped
+copy at a verified page boundary. A successful checkpoint keeps the original
+reservation. An unconfirmed launch never authorizes a second execution.
 
 A command owns this directory until it exits. Direct edits from devices
 continue against R2. A running shell sees the files it started with plus
@@ -296,6 +317,11 @@ disk space and execution time can impose lower limits. In particular the
 The app's 256 KiB text editor and CLI write limit still apply to individual
 direct edits. The owner importer and the Sprite transfer file bodies in
 pages of up to 4 MiB. Disposable test grants still use small snapshots.
+
+For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
+of input. Globs and subtree moves can examine up to 16,384 descendants.
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/service/private.md).
+For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
 format](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/service/private.md)

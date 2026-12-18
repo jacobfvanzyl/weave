@@ -3,7 +3,9 @@
 WVE-345 and WVE-326, 18 December 2026. Times below are UTC. The first
 section describes the **live Personal installation**. The [earlier
 tests](#earlier-isolated-runs) used a local service and separate machines.
-All test files were synthetic.
+All test files were synthetic. The [incremental Working Tree
+measurements](2026-12-18-incremental-working-trees.md) cover the later
+project import and reusable Sprite deployment.
 
 ## Live installation
 
@@ -90,8 +92,9 @@ agreed. No test files were left at the head. The [recovery instructions](../../c
 cover retained work, conflicts and lost replies.
 
 One Process can hold the checkout at a time. It publishes on exit.
-The shell checkout currently accepts 64 files and 1 MiB total, with
-256 KiB per file. The shared machine is one trust domain. Files written
+The initial snapshot checkout accepted 64 files and 1 MiB total, with
+256 KiB per file. WVE-348 replaced it on the reusable Computer.
+The shared machine is one trust domain. Files written
 outside the managed home and working directory can persist. The Mac
 rebuild used the offline copy. Managed Mac and homelab placement and an
 iPad-only launch with both machines powered off were not exercised here.
@@ -132,21 +135,23 @@ $0.02/GiB-month) and storage egress fall outside the limit.
 
 Cloudflare SQL for 11:25:00 through 12:10:59 included the five live
 Worker versions, pairing, devices, diagnostics, approval, recovery and
-idle traffic. We summed `sampleInterval` and weighted `cpuTimeUs` by that
-interval. These counts are estimates from adaptive samples.
+idle traffic. Correction on 18 December during WVE-348. The original query
+weighted sampled events twice. [Cloudflare SQL](https://developers.cloudflare.com/api/sql/methods/datasets/)
+weights `count(*)` and `sum(cpuTimeUs)` automatically. Rerunning the
+same UTC window gave the following estimates.
 
-| Source | Samples | Weighted events | Weighted CPU ms |
-| --- | ---: | ---: | ---: |
-| Worker invocations | 999 | 1,089 | 728.963 |
-| Durable Object invocations | 5,210 | 10,290 | 7,546.887 |
-| R2 successes for this bucket | 1,233 | 11,701 | — |
-| R2 compatibility probes returning 404 | 480 | 3,696 | — |
+| Source | Estimated events | Estimated CPU ms |
+| --- | ---: | ---: |
+| Worker invocations | 1,001 | 667.843 |
+| Durable Object invocations | 5,212 | 5,544.161 |
+| R2 successes for this bucket | 1,233 | — |
+| R2 compatibility probes returning 404 | 480 | — |
 
 Every sampled R2 user error was a request for one of two intentionally
 absent format markers (`pandofs.dev` or `pfs-current-v1`). The storage
 series still showed zero objects despite the verified export.
 [Worker requests and invocation CPU](https://developers.cloudflare.com/workers/platform/pricing/)
-alone give about **$0.000341** at marginal list rates before allowances.
+alone give about **$0.000314** at marginal list rates before allowances.
 The SQL datasets did not establish [Object](https://developers.cloudflare.com/durable-objects/platform/pricing/)
 active time, SQLite rows, billable WebSocket traffic or [R2](https://developers.cloudflare.com/r2/pricing/)
 operation classes. There is no measured total bill for this window.

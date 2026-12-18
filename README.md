@@ -165,8 +165,10 @@ See [Cloudflare setup and recovery](cloud/README.md) for pairing, the
 shared Working Tree, [project import](cloud/README.md#import-a-project), a reusable Fly Sprite and the separate
 inference gate. The private PandoFS service uses one R2 bucket. It can
 serve files while all Computers are offline. See the
-[execution and cost measurements](docs/research/2026-12-18-personal-compute.md)
-for what ran on live infrastructure and what ran locally.
+[incremental Working Tree measurements](docs/research/2026-12-18-incremental-working-trees.md)
+for project sizes, transfer times, recovery and costs, and the
+[installation checks](docs/research/2026-12-18-personal-compute.md)
+for the model grant and device pairings.
 
 ## Rehearse the cloud pilot locally
 
