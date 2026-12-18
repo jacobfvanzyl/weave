@@ -159,6 +159,15 @@ Consider what code a build can run from that directory, and what its output coul
 to the calling agent. Keep credentials out of arguments and output. The Host clears the
 inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
 
+## Use the personal cloud installation
+
+See [Cloudflare setup and recovery](cloud/README.md) for pairing, the
+shared Working Tree, file access, a disposable Fly Sprite and the separate
+inference gate. The private PandoFS service uses one R2 bucket. It can
+serve files while all Computers are offline. See the
+[execution and cost measurements](docs/research/2026-12-18-personal-compute.md)
+for what ran on live infrastructure and what ran locally.
+
 ## Rehearse the cloud pilot locally
 
 The [two-device rehearsal](durable/cloud/README.md#rehearse-the-handoff-wve-344)
@@ -170,8 +179,7 @@ and follows one Thread through naming, approval and a published Process.
 The rehearsal uses synthetic files, local R2 storage and simulated model
 and Fly services. Keep personal data out of the unencrypted PandoFS
 development profile. Keep the installed pairing separate. See the
-[rollout and recovery requirements](durable/cloud/README.md#boundaries-for-a-future-pilot)
-before considering a live deployment.
+[limits of the local rehearsal](durable/cloud/README.md#limits-of-the-local-rehearsal).
 
 ## This repository
 

@@ -182,12 +182,12 @@ Keep `cloud-1` disconnected.
   Each app connects to one Dispatcher. Replacing it does not move journals
   or any work still running elsewhere. Keep an independent way to issue
   device pairing codes.
-- **Storage.** The target is a scoped Tree service with R2 behind it, usable
-  while every Computer is offline. The current R2 binding accepts only the
-  explicit unencrypted development fixture on loopback. Keep personal data
-  out until WVE-328, production transport, scope isolation and a tested
-  restore path are complete. The existing S3 transport still refuses
-  cloud endpoints.
+- **Storage.** The optional development build requires a loopback origin
+  and synthetic data. Its local S3 transport refuses cloud endpoints. The
+  [personal deployment](../../cloud/README.md) has a separate entrypoint
+  and uses `@pandofs/contracts/private` with a dedicated R2 binding.
+  Service operators can read retained history. WVE-328 remains separate.
+  See the [live Sprite and offline restore checks](../../docs/research/2026-12-18-personal-compute.md).
 - **Identity and cost.** Live verification requires separate approval,
   a dedicated Pi device sign-in, protected keys, enforced limits and a
   verified cleanup path. Do not copy the homelab grant or forward a
