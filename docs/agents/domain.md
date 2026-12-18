@@ -1,3 +1,6 @@
 # Domain documentation
 
-Read `CONTEXT-MAP.md`, the weave glossary in `CONTEXT.md`, and `docs/adr/` before changing domain terminology or architecture. Dated research is evidence, not an implementation requirement. Use the domain-modeling skill when changing the glossary or recording a decision.
+Read the [context map](../../CONTEXT-MAP.md), [glossary](../../CONTEXT.md)
+and relevant [decisions](../adr/) before changing terminology or architecture.
+Use dated research to understand the history. Check current contracts and
+accepted decisions before carrying a proposal forward.
