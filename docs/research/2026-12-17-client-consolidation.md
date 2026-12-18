@@ -1,6 +1,6 @@
 # What you can do in Weave today
 
-17 December 2026 · [WVE-310](https://linear.app/jacobfvanzyl/issue/WVE-310) · [WVE-299](https://linear.app/jacobfvanzyl/issue/WVE-299)
+18 December 2026 · [WVE-310](https://linear.app/jacobfvanzyl/issue/WVE-310) · [WVE-299](https://linear.app/jacobfvanzyl/issue/WVE-299)
 
 **Start with the work.** Open a Thread on either device, choose **Thread resources**
 in its header and select a Working Tree. Leave the Environment on **Files only**
@@ -14,6 +14,15 @@ homelab. The MacBook and homelab also run Hosts. A Host can show a Session
 without being offered as a Computer. The old Fly Host stays offline.
 
 ## What changed
+
+Start from **Home** or **⌘K**. Questions and approvals open at the
+original request. A named Bot appears once. Threads without a Session,
+independent Processes, Projects, Sessions and local note titles are also
+searchable. Visible Home and Search refresh the owner listings every
+15 seconds. Other foreground views refresh every minute. The device
+checks again on focus and reconnect. The listing can lag a change on
+another device, so the conversation checks the request before showing
+controls. See [Daily work](../../app/docs/specs/wve-276-daily-work.md).
 
 The owner picker reads complete eligible combinations from the authority. On
 this installation **Pilot sample** has three Thread choices. Its `pilot`
@@ -42,12 +51,12 @@ restrict it further. “Proposed” identifies work outside this delivery.
 
 | Area | Capability | MacBook and iPad | Rust CLI and native API | Pi | Boundary |
 | --- | --- | --- | --- | --- | --- |
-| Find work | Home and search | Home and ⌘K index Host and Session work. Threads, Processes and Recent notes open separately. | Separate inventories and Host inbox | Scoped lists only | Proposed shared navigation, with on-device note titles only |
+| Find work | Home and search | Threads, decisions, Processes, Projects, Sessions and local note titles | Owner directory, Process listings and Host inbox | Scoped lists only | Matching runs on-device. Note text and drawings stay out of the index. |
 | Find work | Projects | Create and manage Projects and Host locations | `projects` lists, adds, clones, updates and removes | No Project administrator | A Project location on a Host does not grant a Thread access |
 | Find work | Sessions and Blocks | Open a Session, share its layout and show a Thread or Process in a Block | Host protocol and terminal attach | No layout controls | A Block points to the work. Closing the view preserves shared work. |
 | Find work | Worktrees | Host checkout and Git worktree actions | `projects` and `worktrees` | No Host checkout access | A Git worktree and a Working Tree have different lifetimes |
 | Threads | Start and resume | New, reopen by ID, optional home and multiple views | `thread create`, `ls`, `inspect`, `events`, `set-home`, `detach-home`, `close` | List within scope. Parent can create a child. | The configured sample has no Session-backed grant |
-| Threads | Conversations | Submit, queue, steer, cancel, answer and decide. Replay on reconnect. | `thread prompt`, `steer`, `cancel`, `answer`, `decide`, `run` | Can ask and wait. Parent can prompt or cancel a child. | Approval belongs to the exact proposal. No central Pi approval inbox yet. |
+| Threads | Conversations | Submit, queue, steer, cancel, answer and decide. Replay on reconnect. | `thread prompt`, `steer`, `cancel`, `answer`, `decide`, `run` | Can ask and wait. Parent can prompt or cancel a child. | Needs you links to the original question or approval. The Thread checks the exact proposal. |
 | Threads | Models and reasoning | Uses the installed configuration | Immutable Template versions and `thread use-template` within granted settings | Cannot change the provider grant | Subscription pilot uses GPT-6.3 Astra with medium reasoning. No app picker yet. |
 | Threads | Templates and Bots | Open a Bot as a named Thread | `template list/show/create/revise` and `bots list/add/show/send` | No Template or Bot administration | A Template constrains tools and placement. A Bot keeps its own Thread ID. |
 | Threads | Schedules and webhooks | Schedule a native Thread or run it now | `schedules`, `rules`, `edge` and signed ingress | Receives queued prompts | Dispatcher triggers remain separate from the model loop |
@@ -70,7 +79,7 @@ restrict it further. “Proposed” identifies work outside this delivery.
 | Connections | Embedded agents | Paired app uses the native Thread identity for a conversation | Application bindings and client-tool policy through a private owner socket | Only declared actions and client tools | An embedded Application cannot open this personal resource picker |
 | Coppermind | Offline capture | New note and Recent work before pairing. Text on Mac, PencilKit on iPad. | Rust library and app-local commands | No note access | No Project, Session, Host or Computer required |
 | Coppermind | Save, recover and export | Local autosave, recovery, reopen and portable .cpr export | Tauri store, local journal and document codec | No note access | Current notes remain on that device. Physical interruption tests remain in review. |
-| Coppermind | Shared library and search | Proposed sync, titles in global search, previews in Recent | Proposed device-only library with conditional revisions | No library scan | WVE-303 and WVE-304. A paired device alone cannot see another device's notes today. |
+| Coppermind | Local search | Titles in global search and before pairing, previews in Recent | Proposed device-only library with conditional revisions | No library scan | Cross-device sync remains separate under WVE-303 and WVE-304. |
 | Coppermind | References, Canvas and notebooks | Proposed cell references, inline work, frozen answers and optional execution | Proposed scoped Page actions and independent work IDs | Only explicitly selected cells and permitted operations | WVE-305 through WVE-307. Opening a note executes nothing. |
 
 ## Coppermind
@@ -80,9 +89,9 @@ while disconnected. The current [document library](../../coppermind)
 round-trips text and ink in a self-contained `.cpr` with readable HTML and
 Markdown. The [device store](../../app/src-tauri/src/notes/store.rs)
 owns recovery. The iPad editor keeps the original drawing as well as its
-portable rendering. A global search should read a bounded local title index,
-without loading previews, exporting notes, sending queries to Pi or mounting
-a library on a Computer. Keep excerpts and thumbnails behind Recent.
+portable rendering. Global search reads local IDs, titles and modification
+times without loading previews, exporting notes, sending queries to Pi or
+mounting a library on a Computer. Recent loads excerpts and thumbnails.
 
 **Use a private library with per-note revisions.** Keep the device-only
 Dispatcher boundary in [ADR 0046](../adr/0046-devices-save-notes-and-the-dispatcher-keeps-the-library.md).
@@ -157,26 +166,28 @@ kill, reopen and export checks before closing offline recovery.
   access. The owner selects resources and answers approvals.
 * **Legacy surfaces.** The runtime, Bot, trigger and CLI paths use native
   Threads. No ACP execution fallback is needed. [Earlier transcript types](../../app/src/chat/acp-transcript.ts)
-  still support shared presentation and Host-era fixtures. [Session search](../../app/src/session/work-index.ts)
-  and the Host inbox cannot represent the independent inventory. Move their
-  consumers onto explicit Thread and Process identities before removing the
-  remaining compatibility code. Keep Host terminals, screens, Git checkouts
-  and layout operations where they belong.
+  still support shared presentation and Host-era fixtures. The [work index](../../app/src/session/work-index.ts)
+  uses explicit Thread and Process identities alongside Host requests.
+  Host terminals, screens, Git checkouts and layout operations stay with
+  their Host.
 * **Evidence.** The new [authority tests](../../durable/test/resources.test.ts)
   exercise denied access, stale menus, missing offers, restart and pending
   approvals. [Paired client tests](../../app/src/host/native.host.test.ts)
   use the real Dispatcher. [UI flows](../../app/scripts/ui-check.ts) run across
-  three sizes in WebKit and Chromium. Both signed builds launched and both
-  installed CLIs read the pilot inventory after the Pi restart. These checks
-  do not establish physical touch, Pencil, VoiceOver or system sharing behavior.
+  three sizes in WebKit and Chromium. The resource picker rollout verified
+  both signed builds and both installed CLIs. For Home, the [directory
+  tests](../../durable/test/overview.test.ts) cover recovery and pagination.
+  [Search tests](../../app/src/components/home-search.test.tsx) cover
+  decisions, lookup before pairing and local title privacy. These checks do
+  not establish physical touch, Pencil, VoiceOver or system sharing behavior.
 
 ## Suggested sequence
 
-1. **Choose resources** (this pass). Share the choice across clients and
-   prove an earlier approval keeps its original target.
-2. **Find and resume work** (WVE-310). Offer one Home and ⌘K route for
-   Threads, personal decisions, Processes, Projects, Sessions and local note
-   titles. Preserve each resource's own identity, privacy and lifecycle.
+1. **Choose resources** (implemented). Both clients share the choice.
+   An earlier approval keeps its original target.
+2. **Find and resume work** (implemented). Home and ⌘K use the
+   [directory overview](../specs/wve-309-thread-v2.md#discovering-work-wve-310)
+   and keep note search local.
 3. **Configure a Thread** (WVE-310). Show the actual model, reasoning,
    Template version and eligible alternatives before the first prompt.
    Honor grant limits and keep the previous version on existing work.

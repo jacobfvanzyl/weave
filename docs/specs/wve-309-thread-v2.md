@@ -125,6 +125,38 @@ The relationship is checked independently of any home or compute assignment.
 Host v3 and [native v1](wve-308-native-threads.md) keep their own formats.
 Never reinterpret a v1 sequence number as a v2 entry ID.
 
+## Discovering work (WVE-310)
+
+The paired owner's directory accepts `{"kind":"features"}`. A client
+probes again on reconnect. `overviewV1` permits a request like
+`{"kind":"overview","before":null}`. Read newest reservations first,
+up to 64 per reply. Pass the returned positive `before` cursor unchanged
+until it is null. New reservations appear on a subsequent refresh.
+Reject duplicate identities or a cursor that fails to advance. Older
+authorities can still answer `list` and `bots`. A static placement needs
+no directory. `processListV1` separately advertises the existing paged
+Process list, so an authority without compute can still list Threads.
+
+Each [ThreadOverview](../../protocol/thread/v2.ts) identifies a Thread once,
+even if a Bot names it or several Sessions show it. It carries activity,
+time of last reported change, Bot name, title and an optional decision
+reference. A personal title uses up to 100 Unicode code points of the first
+committed input with whitespace collapsed. A named Thread or an Application
+Thread omits the input title. Drafts, queued text, tool arguments, question
+text and approval details stay out of the listing. Reading summaries does
+not attach conversations or request Process output.
+
+Pi remains the only journal. Each authority reports its current head and
+state into one replaceable directory row. Retrying an identical report
+preserves the displayed time. A missing row still leaves the reservation
+discoverable by ID. A report failure cannot block the turn. The next
+successful observation or recovery can repair the listing.
+
+A listing allows navigation only. To act on a decision, attach the original
+Thread and compare the current generation, request ID and kind. A changed
+or answered request requires a fresh look at the Thread. Never transfer an
+answer to a new request. Keep local note titles and queries on the device.
+
 ## Resource selection
 
 Probe `{"kind":"features"}` on a short-lived directory connection. Only

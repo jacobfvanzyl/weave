@@ -6,11 +6,13 @@ and keeps your Projects. A Bot is a named Thread.
 
 ## The app
 
-- Open **Home** for Host requests. Open a native Thread to see and answer its
-  pending decision. The [client review](docs/research/2026-12-17-client-consolidation.md)
-  lists which controls are available on each surface.
-- Use **⌘K** to find Session work. Type `>wt` to start a worktree, `>ns` to start a Session
-  or `>vd` to open a Virtual Desktop on a supported Mac. Press Return to choose.
+- Open **Home** to see what needs you, pin work or resume a conversation.
+  Choose a question or approval to check the original request in its Thread.
+  A Thread can have no Session, and a Process can outlive its Thread.
+- Use **⌘K** to find Threads, Processes, Projects, Sessions and local note titles.
+  Try `type:thread is:waiting` or `type:process is:running`. Type `>wt` to start a
+  worktree, `>ns` to start a Session or `>vd` to open a Virtual Desktop on a
+  supported Mac. Press Return to choose.
 - Put threads, terminals and live Mac windows side by side in a Session. The optional
   Mac helper can also add a dedicated display in your current login. Each viewer
   explicitly opens the view. Control starts off.
@@ -21,7 +23,8 @@ and keeps your Projects. A Bot is a named Thread.
 See [Daily work in Weave](app/docs/specs/wve-276-daily-work.md) for the workflows,
 permissions and keyboard shortcuts. The [app guide](app/AGENTS.md#commands) covers
 building and pairing. To explore with sample data, run `bun install` and `bun run dev`
-in `app/`, then open [a split Session](http://localhost:5174/?mock=desk) or
+in `app/`, then open [Home](http://localhost:5174/?mock=home),
+[a split Session](http://localhost:5174/?mock=desk) or
 [the simulated desktop](http://localhost:5174/?mock=desktop).
 
 ## Use the Rust CLI

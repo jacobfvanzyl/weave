@@ -260,6 +260,12 @@ in Vitest's `node` environment, since happy-dom's WebSocket fails the upgrade.
 Transcript rendering tests use static journals in `src/chat/fixtures/journals/`.
 Review changes to these fixtures with the snapshot diffs.
 
+Use `?mock=home` to exercise the paired directory, an approval, a question,
+a named Thread, Processes and a synthetic local note library with no network.
+Run `bun run ui:check --flow findWork --browser webkit` after building.
+The work index joins local titles with owner summaries in memory. Keep
+queries local and never open a Thread or fetch a Process log to build it.
+
 Use `?mock=native` to exercise an approval during a home move. After building,
 run `bun run ui:check --flow native` and repeat with `--browser webkit`.
 With the workspace debug binaries built, Node available and dependencies
@@ -405,8 +411,10 @@ Dispatcher and Host and prints a URL and code; a simulator reaches it at `ws://1
 `Info.ios.plist` allows for local networking only. A device has one pairing, so pairing it with a
 dev Dispatcher takes it off the person's: use a simulator.
 
-**New note** and **Recent** (WVE-302) work offline from Home and the pairing
-screen. Keep device notes outside the pairing and Session lifecycle. The app
+**New note**, **Recent** and title search work offline from Home and the pairing
+screen. The `note_titles` command returns IDs, titles and modification times.
+Only **Recent** should request excerpt and thumbnail previews. Keep device
+notes outside the pairing and Session lifecycle. The app
 core in `src-tauri/src/notes/` journals Pages and immutable drawings in the
 private Coppermind directory. SQLite is the recovery source. Done and Export
 publish a complete local `.cpr` through `weave-coppermind`. Only a future

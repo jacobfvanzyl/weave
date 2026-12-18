@@ -2,16 +2,18 @@
 
 WVE-276 · Mac, iPad and iPhone
 
-Use **Home** to see decisions, pins and recent work across the Hosts you can reach.
-A **Project** groups directories. A **Session** keeps the tabs and Blocks for one directory
-on one Host. A **Bot** has its own home and history of threads. You can leave a Session,
-check another and return while its Host keeps working.
+Use **Home** to see decisions, pins and recent work. A **Thread** keeps its conversation
+even if it has no Session. A **Bot** names a Thread. A **Project** groups directories.
+A **Session** keeps the tabs and Blocks for one directory on one Host. You can leave a
+Session, check another and return while its Host keeps working.
 
 ## Find a task and act on it
 
-Choose **Open next** under **Needs you** to go straight to a pending request. Weave finds
-the thread even when it sits in another tab, a minimized Block or a Bot. Jumping to a
-request leaves the answer to you.
+Choose **Open next** under **Needs you** to go straight to a pending request. You can
+open a Thread from either device without finding a particular tab or Block.
+Check the details in the conversation before you answer. If another device already
+answered, Weave tells you the request changed. Choose **View current Thread** to see
+what is waiting now. Opening a row never grants permission.
 
 On a Dispatcher and Host with the shared inbox, **Needs you** lists each permission and
 question separately. Open one from Home or **⌘K**. Use **⌘⇧U** to move through the live
@@ -31,9 +33,25 @@ iPad, open Home from the top of the sidebar. Pin a row with the pin at its right
 the result's actions. Pins stay on this device for this Dispatcher. An urgent pinned item
 appears under Needs you until it no longer needs a decision.
 
-Use the search field or **⌘K**. Type words in any order to narrow the list. Examples
-include `type:thread is:waiting reconnect`, `type:terminal build`, `type:app safari`, `type:screen desktop`
-and `is:pinned`. Filters are also available as controls.
+Choose a category under the search field or press **⌘K**. Type words in any order.
+
+| To find | Try |
+| --- | --- |
+| An approval or question | `type:thread is:waiting reconnect` |
+| A named Thread | `type:bot Scout` |
+| A running job or live Terminal | `type:process is:running` or `type:terminal build` |
+| A Project, even with every Host offline | `type:project weave` |
+| A Session by path or branch | `type:session fix-reconnect` |
+| A Coppermind Page by title | `type:note checklist` |
+
+**Processes** includes jobs whose Thread closed. Opening a Terminal shows its output.
+Input control changes only when you take over. Choosing a Project opens New Session
+when a location is connected, or Connections when none are.
+
+**Notes** searches titles on this device. A Page with no title appears as **Untitled
+note**. Choose **Recent** beside **New note** to see text excerpts and ink previews.
+Before pairing, use **Find a note** or **⌘K** on the pairing screen. The title search
+and editor both work offline. Changes and pins stay on the device.
 
 Type `>` for commands. Start with `>ns` for New Session, `>wt` for New Worktree, `>vd` for
 Open Virtual Desktop or `>wait` for the next waiting request. Press Return to run the
@@ -43,7 +61,7 @@ Search and are listed under **Settings → Shortcuts**.
 | Filter | Values |
 | --- | --- |
 | `is:` | `waiting`, `running`, `unread`, `pinned` |
-| `type:` | `session`, `thread`, `bot`, `terminal`, `app`, `screen`, `project`, `host`, `link` |
+| `type:` | `session`, `thread`, `bot`, `process`, `terminal`, `app`, `screen`, `project`, `host`, `link`, `note` |
 
 Return runs the action named for the selected row. **⌘Return**, a right-click or the row's
 actions button opens a second search for actions on *that result*. Escape goes back to the
