@@ -148,10 +148,14 @@ The optional homelab Computer need not be online for any tested step.
 Keep `cloud-1` disconnected. Never redirect the trial to an installed
 Dispatcher as an automatic fallback.
 
-- **Pairing and recovery.** Pairing another Dispatcher in the same app
-  replaces the old key. Use separate protected client storage and key
-  identities for a trial. If that cannot be arranged, keep the installed
-  clients untouched. Keep the previous service available and a separate
+- **Pairing and recovery (WVE-345).** Save open edits. On each updated
+  device choose **Connections → Open cloud trial** before entering the
+  one-time trial offer. An unpaired device also has this choice on the
+  pairing screen. A reload disconnects this window and leaves work running.
+  **Return to main pairing** on either screen reopens the original device
+  identity without a code. Forget and revoke the trial separately after
+  draining it. The Mac CLI continues to use the main pairing.
+  Keep the previous service available and a separate
   way to issue pairing codes. Pairing changes neither move nor merge
   journals. Keep one owner for each active Thread, Bot and schedule.
 - **Storage.** The target is a scoped Tree service with R2 behind it, usable

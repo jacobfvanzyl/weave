@@ -1,8 +1,9 @@
 // The Mac's side of the platform seam (ADR 0032): the app's Rust core (`../../src-tauri`) opens
 // every connection and proves the device with the computer's key in the Secure Enclave, then
 // relays the connection to the page over a channel. The page speaks the Host protocol and the
-// Dispatcher's API on it as on any other device, and never holds the key. The pairing is the one
-// the computer's CLI keeps (`weave dispatcher connect`): the Mac is one device to the Dispatcher.
+// Dispatcher's API on it as on any other device, and never holds the key.
+// Only the primary pairing is shared with the computer's CLI.
+import { inTrial, pairingKey, pairingProfile } from '@/app/pairing-profile';
 import { Channel, invoke, isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { ConnectError, type ConnectErrorKind, type Connector } from '@/host/connection';
@@ -56,7 +57,7 @@ export type Core = {
 };
 
 export const tauriCore: Core = {
-  invoke: (command, args) => invoke(command, args),
+  invoke: (command, args) => invoke(command, { ...args, profile: pairingProfile }),
   channel: <T = Incoming>() => new Channel<T>(),
 };
 
@@ -192,7 +193,7 @@ export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers
     dispatcher: ({ client, onClosed, onNotification, signal }) => api((channel) => core.invoke('open_dispatcher', { channel }), { client, onClosed, onNotification, signal }),
     pair: ({ url, code, name, client, onClosed, onNotification }) => api((channel) => core.invoke('pair_dispatcher', { url, code, name, channel }), { client, onClosed, onNotification }),
     host: ({ hostId }) => relayed(core, (channel) => core.invoke('open_host', { host: hostId, channel })),
-    local: {
+    local: inTrial ? undefined : {
       find: async () => (await core.invoke<{ hostId: string } | null>('local_host'))?.hostId,
       connector: relayed(core, (channel) => core.invoke('open_local', { channel })),
     },
@@ -204,12 +205,12 @@ export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers
     screenStream: ({ hostId, local }) => core.invoke<string>('screen_stream', { host: local ? null : hostId }).catch((error) => {
       throw failed(error);
     }),
-    ...(layers ? { screenLayers: macLayers(core) } : {}),
+    ...(layers && !inTrial ? { screenLayers: macLayers(core) } : {}),
   };
 };
 
-/** The key's name in the record: the core keeps the computer's one key. */
-export const MAC_KEY = 'computer';
+/** The opaque key name in the record. Only the core can open it. */
+export const MAC_KEY = pairingKey('computer');
 
 /** The computer's key, which the core holds: the page has nothing to sign with, nor to delete. */
 export const macKey: DeviceKey = {
@@ -223,7 +224,7 @@ export const macKey: DeviceKey = {
 type Pairing = { url: string; dispatcherId: string; deviceId: string; name: string };
 
 /** The Hosts the Dispatcher last listed, kept for when it can't be reached. */
-const HOSTS = 'weave.mac.hosts';
+const HOSTS = pairingKey('weave.mac.hosts');
 
 const keptHosts = (dispatcherId: string): DispatcherRecord['hosts'] => {
   try {
@@ -237,8 +238,8 @@ const keptHosts = (dispatcherId: string): DispatcherRecord['hosts'] => {
 };
 
 /**
- * The pairing the core reads, which the CLI shares, with the Hosts last listed kept in the page.
- * Forgetting it forgets the CLI's too.
+ * The pairing the core reads, with a separate cached Host list for each profile.
+ * Forgetting the primary pairing forgets the CLI's too.
  */
 export const macStorage = (core: Core = tauriCore): PairingStorage => ({
   async load() {

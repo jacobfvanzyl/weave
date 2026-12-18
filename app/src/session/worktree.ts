@@ -1,3 +1,4 @@
+import { pairingKey } from '@/app/pairing-profile';
 import type { BranchRef, NewCheckout, ProjectSummary, RepositoryListing, WorktreeBases, WorktreeSummary } from '@/app/app-controller';
 import { projectAt } from './sessions';
 
@@ -9,7 +10,7 @@ export function worktreeTarget(projects: readonly ProjectSummary[] | undefined, 
 }
 
 export type WorktreeSettings = { useWorktree: boolean; fromOrigin: boolean };
-const key = 'weave.worktrees';
+const key = pairingKey('weave.worktrees');
 
 /** A new Session defaults to the checkout you picked. Starting a separate checkout is opt-in. */
 export function worktreeSettings(): WorktreeSettings {

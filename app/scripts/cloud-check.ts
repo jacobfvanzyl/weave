@@ -1,12 +1,16 @@
 // Manual integration check against workerd. Use isolated page storage, fixed
 // synthetic replies and the app's browser keys. No saved pairing or live Host.
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { promisify } from 'node:util';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
 import { clean, sprites } from '../../durable/cloud/test/sprites.ts';
-import type { Pilot } from '../../durable/cloud/test/runtime.ts';
+import { stage, type Pilot } from '../../durable/cloud/test/runtime.ts';
 import type { Reply } from '../../durable/cloud/test/subscription.ts';
 
 const dist = join(import.meta.dirname, '../dist');
@@ -167,4 +171,120 @@ test('the rendered app pairs two devices and turns a waiting Thread into a Bot w
   } finally {
     await browser.close();
   }
+});
+
+// Exercise the native-only picker and a failed offer. The relay integration
+// test uses the real Rust key store, two Dispatchers and a real revocation.
+test('switching on Mac and iPad never forgets a pairing or sends the main push token to a trial', { timeout: 45_000 }, async t => {
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  for (const device of ['MacBook', 'iPad'] as const) {
+    const tablet = device === 'iPad';
+    const page = await browser.newPage({
+      viewport: tablet ? { width: 820, height: 1180 } : { width: 1260, height: 810 },
+      isMobile: tablet, hasTouch: tablet, reducedMotion: 'reduce', serviceWorkers: 'block',
+    });
+    page.setDefaultTimeout(6_000);
+    const errors: string[] = [];
+    page.on('pageerror', e => errors.push(e.message));
+    await page.route(/.*/, route => {
+      const address = new URL(route.request().url());
+      if (address.href === origin + (tablet ? '/?idiom=pad' : '/')) return route.fulfill({ path: join(dist, 'index.html') });
+      if (address.origin === origin && address.pathname.startsWith('/assets/') && assets.has(address.pathname.slice(8)))
+        return route.fulfill({ path: join(dist, address.pathname) });
+      errors.push('Unexpected external request');
+      return route.abort();
+    });
+    await page.addInitScript(ios => {
+      const metadata = { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } };
+      let next = 0;
+      Object.assign(window, {
+        isTauri: true,
+        __WEAVE_DEVICE__: ios ? 'ios' : 'mac',
+        __TAURI_INTERNALS__: {
+          metadata,
+          transformCallback: () => ++next,
+          unregisterCallback() {},
+          async invoke(command: string, args?: { profile?: string }) {
+            const active = localStorage.getItem('weave.pairingProfile') ?? 'primary';
+            const log = JSON.parse(sessionStorage.getItem('calls') ?? '[]');
+            log.push([active, command, args?.profile]);
+            sessionStorage.setItem('calls', JSON.stringify(log));
+            if (command === 'pair_dispatcher') throw { kind: 'refused', message: 'Trial code expired' };
+            if (command === 'plugin:event|listen') return ++next;
+            if (command === 'plugin:window|is_focused') return true;
+            if (command === 'note_titles' || command === 'recent_notes') return [];
+            if (command === 'push_status') return { status: 'unavailable' };
+            return null;
+          },
+        },
+        __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener() {} },
+      });
+    }, tablet);
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const capture = async (step: string) => {
+      const out = process.env.WEAVE_TEST_CLOUD_SCREENS;
+      if (out) await page.screenshot({ path: join(out, device + '-' + step + '.png'), animations: 'disabled' });
+    };
+    const change = async (name: string) => {
+      await button(name).click();
+      const dialog = page.getByRole('alertdialog');
+      await dialog.getByRole('button', { name, exact: true }).click();
+    };
+    await page.goto(origin + (tablet ? '/?idiom=pad' : '/'));
+    assert.deepEqual(errors, []);
+    await button('Open cloud trial').waitFor();
+    await page.evaluate(() => localStorage.setItem('weave.composerDrafts', '{"same":"private draft"}'));
+    await button('Open cloud trial').click();
+    await capture('switch');
+    await button('Cancel').click();
+    await page.getByRole('alertdialog').waitFor({ state: 'hidden' });
+    await change('Open cloud trial');
+    await page.getByRole('heading', { name: 'Pair with the cloud trial' }).waitFor();
+    await capture('trial');
+    await page.locator('#pair-url').fill('wss://trial.invalid');
+    await page.locator('#pair-code').fill('TEST1234');
+    await button('Pair').click();
+    await page.getByText('Trial code expired').waitFor();
+    await change('Return to main pairing');
+    await button('Open cloud trial').waitFor();
+    const calls: string[][] = await page.evaluate(() => JSON.parse(sessionStorage.getItem('calls') ?? '[]'));
+    assert.deepEqual(calls.filter(([, op]) => op === 'pairing').map(([, , slot]) => slot), ['primary', 'trial', 'primary']);
+    assert.deepEqual(calls.filter(([, op]) => op === 'pair_dispatcher'), [['trial', 'pair_dispatcher', 'trial']]);
+    assert.ok(!calls.some(([active, op]) => op === 'forget_pairing' ||
+      (active === 'trial' && ['local_host', 'check_push', 'push_status'].includes(op))));
+    assert.equal(await page.evaluate(() => localStorage.getItem('weave.composerDrafts')), '{"same":"private draft"}');
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+});
+
+const core = process.env.WEAVE_TEST_CLOUD_CORE;
+test('the native device returns to its original pairing after separate Worker and app restarts', { skip: !core, timeout: 45_000 }, async t => {
+  const main = await stage(t);
+  const trial = await stage(t);
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'weave-profile-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const run = async (step: string, pilot: Pilot, code?: string) => {
+    assert.match(pilot.url, /^ws:\/\/127\.0\.0\.1:\d+$/);
+    const { stdout } = await promisify(execFile)(core!, ['--ignored', '--exact', 'trial_device', '--nocapture'], {
+      timeout: 8_000, cwd,
+      env: { XDG_STATE_HOME: cwd, HOME: cwd, WEAVE_TEST_CLOUD_URL: pilot.url, WEAVE_TEST_STEP: step, WEAVE_TEST_CLOUD_CODE: code },
+    });
+    assert.match(stdout, /1 passed/);
+    return stdout.match(/paired-device ([^\s]+)/)?.[1];
+  };
+  const original = await run('primary-pair', main, (await main.offer()).code);
+  assert.ok(original);
+  const bytes = () => Promise.all(['dispatcher.json', 'key.json'].map(name => readFile(join(cwd, 'weave/client', name))));
+  const keep = await bytes();
+  const deviceId = await run('trial-pair', trial, (await trial.offer()).code);
+  assert.ok(deviceId && deviceId !== original);
+  await trial.restart();
+  await run('trial-reconnect', trial);
+  await trial.operator('devices/revoke', { deviceId });
+  await run('trial-revoked', trial);
+  await main.restart();
+  await run('primary-reconnect', main);
+  assert.ok((await bytes()).every((value, index) => value.equals(keep[index])), 'main pairing must not change');
 });

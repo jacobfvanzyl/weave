@@ -12,6 +12,7 @@ mod layers;
 #[cfg(desktop)]
 mod menu;
 mod notes;
+pub mod pairing;
 #[cfg(target_os = "ios")]
 mod push;
 #[cfg(target_os = "macos")]
@@ -37,6 +38,7 @@ use crate::core::Failure;
 use crate::core::LocalHost;
 use crate::core::OpenedDispatcher;
 use crate::core::Pairing;
+use crate::pairing::Profile;
 use crate::relay::Incoming;
 use crate::relay::Sink;
 
@@ -71,51 +73,64 @@ fn sink(channel: Channel<Incoming>) -> Sink {
 type State<'a> = tauri::State<'a, Arc<Core>>;
 
 #[tauri::command]
-fn pairing(core: State<'_>) -> Result<Option<Pairing>, Failure> {
-    core.pairing()
+fn pairing(profile: Profile, core: State<'_>) -> Result<Option<Pairing>, Failure> {
+    core.for_profile(profile).pairing()
 }
 
 #[tauri::command]
-fn forget_pairing(core: State<'_>) -> Result<(), Failure> {
-    core.forget()
+fn forget_pairing(profile: Profile, core: State<'_>) -> Result<(), Failure> {
+    core.for_profile(profile).forget()
 }
 
 #[tauri::command]
-async fn local_host(core: State<'_>) -> Result<Option<LocalHost>, Failure> {
-    Ok(core.local_host().await)
+async fn local_host(profile: Profile, core: State<'_>) -> Result<Option<LocalHost>, Failure> {
+    Ok(core.for_profile(profile).local_host().await)
 }
 
 #[tauri::command]
-async fn open_local(core: State<'_>, channel: Channel<Incoming>) -> Result<u64, Failure> {
-    core.open_local(sink(channel)).await
+async fn open_local(
+    profile: Profile,
+    core: State<'_>,
+    channel: Channel<Incoming>,
+) -> Result<u64, Failure> {
+    core.for_profile(profile).open_local(sink(channel)).await
 }
 
 #[tauri::command]
 async fn open_host(
+    profile: Profile,
     core: State<'_>,
     host: String,
     channel: Channel<Incoming>,
 ) -> Result<u64, Failure> {
-    core.open_host(&host, sink(channel)).await
+    core.for_profile(profile)
+        .open_host(&host, sink(channel))
+        .await
 }
 
 #[tauri::command]
 async fn open_dispatcher(
+    profile: Profile,
     core: State<'_>,
     channel: Channel<Incoming>,
 ) -> Result<OpenedDispatcher, Failure> {
-    core.open_dispatcher(sink(channel)).await
+    core.for_profile(profile)
+        .open_dispatcher(sink(channel))
+        .await
 }
 
 #[tauri::command]
 async fn pair_dispatcher(
+    profile: Profile,
     core: State<'_>,
     url: String,
     code: String,
     name: String,
     channel: Channel<Incoming>,
 ) -> Result<OpenedDispatcher, Failure> {
-    core.pair(&url, &code, &name, sink(channel)).await
+    core.for_profile(profile)
+        .pair(&url, &code, &name, sink(channel))
+        .await
 }
 
 /// Messages the page sends on connection `id`, in order: those it sent while the last call was
@@ -135,14 +150,24 @@ fn relay_close(core: State<'_>, id: u64) {
 /// Where the page opens a WebSocket for a terminal's stream: this Mac's Host's, or with `host`
 /// that Host's, through the Dispatcher.
 #[tauri::command]
-fn terminal_stream(core: State<'_>, host: Option<String>) -> Result<String, Failure> {
-    core.offer_terminal_stream(host.as_deref())
+fn terminal_stream(
+    profile: Profile,
+    core: State<'_>,
+    host: Option<String>,
+) -> Result<String, Failure> {
+    core.for_profile(profile)
+        .offer_terminal_stream(host.as_deref())
 }
 
 /// A window's stream, as for a terminal. The page presents its ticket over the WebSocket.
 #[tauri::command]
-fn screen_stream(core: State<'_>, host: Option<String>) -> Result<String, Failure> {
-    core.offer_screen_stream(host.as_deref())
+fn screen_stream(
+    profile: Profile,
+    core: State<'_>,
+    host: Option<String>,
+) -> Result<String, Failure> {
+    core.for_profile(profile)
+        .offer_screen_stream(host.as_deref())
 }
 
 /// Only surfaces offered on an open stream from the local Host may be drawn over the page.

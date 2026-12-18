@@ -33,6 +33,7 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use weave_app::core::Core;
+use weave_app::pairing::Profile;
 use weave_app::relay::Incoming;
 use weave_app::relay::Sink;
 use weave_app::terminals;
@@ -430,6 +431,86 @@ async fn the_core_relays_this_macs_host_and_the_hosts_the_dispatcher_carries() {
         })
     })
     .await;
+
+    // A cloud trial is a second independent device. Use a different real
+    // Dispatcher to catch any accidental fallback to this Mac's identity.
+    {
+        let second = Dev::start().await;
+        let primary = dev.root.path().join("mac/weave/client");
+        let preserved = || {
+            ["key.json", "dispatcher.json"]
+                .map(|name| std::fs::read(primary.join(name)).expect("primary"))
+        };
+        let before = preserved();
+        let trial = core.for_profile(Profile::Trial);
+        assert_eq!(trial.pairing().expect("no trial"), None);
+        assert!(trial.local_host().await.is_none());
+        assert!(trial.open_local(page().0).await.is_err());
+        assert!(trial.offer_terminal_stream(None).is_err());
+        assert!(trial.offer_screen_stream(None).is_err());
+        assert!(trial.open_dispatcher(page().0).await.is_err());
+        let (other, _) = second.offer().await;
+        assert!(
+            trial
+                .pair(&other, "not-an-offer", "Trial", page().0)
+                .await
+                .is_err()
+        );
+        assert_eq!(trial.pairing().expect("failed pairing"), None);
+        assert_eq!(preserved(), before);
+        let (_, code) = second.offer().await;
+        let (sink, mut online) = page();
+        let cloud = trial
+            .pair(&other, &code, "Trial", sink)
+            .await
+            .expect("trial");
+        assert_ne!(cloud.hello.id, opened.hello.id);
+        let active = trial.pairing().expect("record").expect("paired");
+        assert_eq!(active.dispatcher_id, cloud.hello.id);
+        let separate = dev.root.path().join("mac/weave/cloud-trial/active");
+        assert_ne!(
+            std::fs::read(separate.join("key.json")).expect("trial key"),
+            before[0]
+        );
+        let rebound = core.for_profile(Profile::Trial);
+        assert_eq!(
+            rebound
+                .open_dispatcher(page().0)
+                .await
+                .expect("reopened trial")
+                .hello
+                .id,
+            cloud.hello.id
+        );
+        assert!(
+            trial
+                .pair(&url, &code, "Overwriting", page().0)
+                .await
+                .is_err()
+        );
+        assert_eq!(trial.pairing().expect("retained").as_ref(), Some(&active));
+        assert_eq!(preserved(), before);
+
+        second.run(&["devices", "revoke", &active.device_id]).await;
+        assert!(matches!(
+            online.closed().await,
+            Incoming::Closed {
+                code: Some(4000),
+                ..
+            }
+        ));
+        assert!(trial.open_dispatcher(page().0).await.is_err());
+        trial.forget().expect("forget revoked trial");
+        assert!(!separate.exists());
+        assert_eq!(trial.pairing().expect("forgot trial"), None);
+        assert_eq!(preserved(), before);
+        assert_eq!(core.pairing().expect("primary survives"), Some(pairing));
+        asked += 1;
+        core.relay()
+            .send(opened.id, request(asked, "hosts/list", json!({})))
+            .expect("still connected");
+        assert!(api.answer(asked).await["result"]["hosts"].is_array());
+    }
 
     // Once paired, the API again, as the app opens it at launch.
     let (sink, mut again) = page();

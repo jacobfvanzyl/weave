@@ -1,3 +1,4 @@
+import { pairingKey } from '@/app/pairing-profile';
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { type AppModel, type SessionSummary, threadKey } from './app-controller';
 import { useCommand } from './commands';
@@ -36,7 +37,7 @@ export const WorkspaceContext = createContext<Workspace>({
 });
 export const useWorkspace = () => useContext(WorkspaceContext);
 
-const storageKey = (dispatcher: string) => `weave.pins.${dispatcher}`;
+const storageKey = (dispatcher: string) => pairingKey(`weave.pins.${dispatcher}`);
 function loadPins(dispatcher?: string): string[] {
   if (!dispatcher) return [];
   try {

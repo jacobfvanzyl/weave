@@ -1,3 +1,4 @@
+import { pairingKey } from '@/app/pairing-profile';
 import { useEffect, useMemo, useState } from 'react';
 
 export type ProjectLink = { id: string; projectId: string; name: string; href: string };
@@ -44,7 +45,7 @@ function readLinks(key?: string): ProjectLink[] {
 
 /** Explicit bookmarks only. No network previews or clipboard reads, including while searching. */
 export function useProjectLinks(dispatcher?: string) {
-  const key = dispatcher && `weave.links.${dispatcher}`;
+  const key = dispatcher && pairingKey(`weave.links.${dispatcher}`);
   const [revision, reload] = useState(0);
   useEffect(() => {
     const changed = (event: StorageEvent) => {

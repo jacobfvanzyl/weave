@@ -1,3 +1,4 @@
+import { pairingKey } from '@/app/pairing-profile';
 import { draftPrompt, isCitation, type Citation } from './citation';
 import type { PromptAttachment } from '@/app/app-controller';
 
@@ -21,7 +22,7 @@ export type ComposerDraft = {
   unsent?: UnsentMessage[];
 };
 
-const STORAGE_KEY = 'weave.composerDrafts';
+const STORAGE_KEY = pairingKey('weave.composerDrafts');
 
 /**
  * Drafts by thread, kept in the web view's storage too: iOS may discard the web view while the

@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { ArrowLeft01Icon, ComputerIcon, Delete02Icon, RefreshIcon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppController, DispatcherSummary, HostSummary } from '@/app/app-controller';
+import { inTrial } from '@/app/pairing-profile';
+import { PairingSwitch } from '@/components/pairing-switch';
 import { platform } from '@/app/platform';
 import { ScreenPermissionHelp } from '@/components/session/screen-notice';
 import { PairDispatcherForm } from '@/components/pair-dispatcher';
@@ -167,15 +169,15 @@ function ForgetDispatcher({ dispatcher, busy, onForget }: { dispatcher: Dispatch
         <AlertDialogHeader>
           <AlertDialogTitle>Forget the Dispatcher on {dispatcher.name}?</AlertDialogTitle>
           <AlertDialogDescription>
-            {platform().kind === 'mac'
+            {inTrial ? 'This deletes only the trial key. Your main pairing stays on this device.' : platform().kind === 'mac'
               ? 'This deletes the key shared by Weave and the CLI on this Mac. Both will need to pair again.'
               : 'This deletes the key on this device. You’ll need to pair again to reach your Hosts.'}
-            {' '}Your threads keep running on their Hosts.
+            {' '}Threads and Processes keep running.
           </AlertDialogDescription>
         </AlertDialogHeader>
-        <p className='text-xs/relaxed text-muted-foreground'>
+        {!inTrial && <p className='text-xs/relaxed text-muted-foreground'>
           To remove this device from the Dispatcher too, run <code className='select-text'>weave devices revoke &lt;id&gt;</code> on its computer.
-        </p>
+        </p>}
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancel} className={touch}>Cancel</AlertDialogCancel>
           <AlertDialogAction className={touch} variant='destructive' onClick={onForget}>Forget Dispatcher</AlertDialogAction>
@@ -203,7 +205,7 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
   const title = useRef<HTMLHeadingElement>(null);
   const hostsHeading = useId();
   const paired = dispatcher && dispatcher.status !== 'revoked' ? dispatcher : undefined;
-  const showPairing = !paired || (pairing ?? dispatcher?.status === 'refused');
+  const showPairing = !paired || (!inTrial && (pairing ?? dispatcher?.status === 'refused'));
   const online = hosts.filter((host) => host.status === 'connected').length;
   const locked = busy === 'pair' || busy === 'forget';
 
@@ -250,7 +252,7 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
               <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden />
             </Button>
           )}
-          <DialogTitle ref={title} tabIndex={-1} className='text-base outline-none'>Connections</DialogTitle>
+          <DialogTitle ref={title} tabIndex={-1} className='text-base outline-none'>{inTrial ? 'Cloud trial' : 'Connections'}</DialogTitle>
           <DialogDescription className='sr-only'>Manage this device’s pairing and check which Hosts are reachable.</DialogDescription>
         </DialogHeader>
         {showPairing ? (
@@ -262,10 +264,12 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
               </Alert>
             )}
             <PairDispatcherForm controller={controller} offer={pendingOffer} onBusy={(pending) => setBusy(pending ? 'pair' : undefined)} onPaired={back} />
+            <PairingSwitch busy={!!busy} />
           </div>
         ) : (
           <>
             <div className='grid min-h-0 min-w-0 gap-4 overflow-y-auto overscroll-contain px-4 pb-3 sm:px-5'>
+              <PairingSwitch busy={!!busy} />
               <DispatcherRow dispatcher={paired} busy={busy} onRetry={() => void perform('dispatcher', actions.reconnectDispatcher)} />
               <section aria-labelledby={hostsHeading} className='grid min-w-0 gap-1'>
                 <div className='flex items-center gap-2'>
@@ -302,7 +306,7 @@ export function HostsDialog({ controller, open, onOpenChange, offer }: {
             </Alert>}
             <div className='flex shrink-0 items-center justify-between gap-2 border-t border-border p-3 sm:px-4'>
               <ForgetDispatcher dispatcher={paired} busy={busy} onForget={() => void perform('forget', actions.forgetDispatcher)} />
-              <Button variant='outline' className={touch} disabled={!!busy} onClick={() => { setError(undefined); setPairing(true); }}>Pair again</Button>
+              {!inTrial && <Button variant='outline' className={touch} disabled={!!busy} onClick={() => { setError(undefined); setPairing(true); }}>Pair again</Button>}
             </div>
           </>
         )}

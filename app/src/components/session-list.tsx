@@ -1,3 +1,4 @@
+import { inTrial } from '@/app/pairing-profile';
 import { NativeList } from './native-threads';
 import { selection } from '@/host/native-threads';
 import { Spinner } from '@/components/ui/spinner';
@@ -461,6 +462,12 @@ export function SessionList({ controller, sidebarView, sessions, selected, selec
           <p role='status' className='py-2 text-center text-xs text-muted-foreground'>
             {pull.state === 'pulled' ? 'Release to refresh' : <><Spinner aria-hidden className='mr-1.5 size-4' />Refreshing…</>}
           </p>
+        )}
+        {inTrial && (
+          <button type='button' className='mx-2 mt-1 flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs hover:bg-accent pointer-coarse:min-h-11' onClick={onOpenHosts}>
+            <strong className='font-medium'>Cloud trial</strong>
+            <span className='text-muted-foreground'>Switch pairing</span>
+          </button>
         )}
         {dispatcher && away && dispatcher.status !== 'connecting' && (
           <DispatcherBanner dispatcher={dispatcher} actions={actions} onOpenHosts={onOpenHosts} />
