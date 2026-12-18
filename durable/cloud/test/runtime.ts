@@ -9,6 +9,10 @@ import { build } from "esbuild";
 import { Miniflare, Response, type MiniflareWorkerConfig } from "miniflare";
 
 export async function compile(entry: string) {
+  if (entry === "production") {
+    const { readFile } = await import("node:fs/promises");
+    return readFile(join(import.meta.dirname, "../../../cloud/dist/worker.mjs"), "utf8");
+  }
   if (entry === "with-pando") {
     const { readFile } = await import("node:fs/promises");
     return readFile(join(import.meta.dirname, "../../../pandofs/dist/cloud.mjs"), "utf8");

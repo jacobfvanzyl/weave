@@ -6,19 +6,24 @@ import { resolve } from "node:path";
 
 const config = await build({
   absWorkingDir: resolve(import.meta.dirname, ".."),
-  entryPoints: ["cloud/entry.ts"],
+  entryPoints: ["../pandofs/cloud/production.ts"],
+  tsconfig: "../pandofs/dist/production.json",
   format: "esm",
   external: ["cloudflare:*", "node:*"],
   bundle: true,
   platform: "neutral",
+  mainFields: ["module", "main"],
   conditions: ["workerd", "worker", "browser"],
   metafile: true,
   write: false,
 });
-const banned = /^(?:cloud\/test\/|native\/fixture\.ts|\.\.\/pandofs\/|test\/|worker\/model\.ts)/;
+const banned =
+  /^(?:cloud\/test\/|native\/fixture\.ts|test\/|worker\/model\.ts|\.\.\/pandofs\/cloud\/(?:contract|worker|repository|objects|service)\b)/;
 for (const path of Object.keys(config.metafile.inputs)) {
   if (banned.test(path)) throw Error("Development dependency in production Worker: " + path);
 }
+if (!Object.keys(config.metafile.inputs).some((path) => path.endsWith("/service/private/index.ts")))
+  throw Error("Missing pinned private PandoFS implementation");
 const dir = resolve(import.meta.dirname, "../../cloud/dist");
 await mkdir(dir, { recursive: true });
 await writeFile(resolve(dir, "worker.mjs"), config.outputFiles[0].contents);

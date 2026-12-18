@@ -1,0 +1,72 @@
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
+import { tmpdir } from "node:os";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { privateTree, bootstrap } from "./private.ts";
+import { pair } from "./client.ts";
+
+const binary = process.env.WEAVE_TEST_TREE_CLI;
+test(
+  "the Rust CLI and a second device use one private tree without a Host",
+  { skip: !binary || process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 60000 },
+  async (t) => {
+    assert.ok(binary && isAbsolute(binary));
+    const p = await privateTree(t);
+    const dir = await mkdtemp(join(tmpdir(), "weave-cli-pair-"));
+    t.after(() => rm(dir, { force: true, recursive: true }));
+    const { url, code } = await p.offer("Development console");
+    assert.match(url, /^ws:\/\/127\.0\.0\.1:\d+$/);
+    const env = {
+      HOME: dir,
+      XDG_STATE_HOME: dir,
+      WEAVE_DAEMON_DIR: join(dir, "no-host"),
+      PATH: "/usr/bin:/bin",
+    };
+    async function cli(args: string[], input = Buffer.alloc(0), rejected = false) {
+      const child = spawn(binary!, args, { env, cwd: dir, timeout: 20000 });
+      const out: Buffer[] = [],
+        err: Buffer[] = [];
+      child.stdout.on("data", (b) => out.push(b));
+      child.stderr.on("data", (b) => err.push(b));
+      child.stdin.on("error", () => {});
+      const exit = new Promise<number | null>((resolve, reject) => {
+        child.once("error", reject);
+        child.once("close", resolve);
+      });
+      child.stdin.end(input);
+      const status = await exit;
+      const diagnostic = Buffer.concat(err).toString().replaceAll(code, "[pair]");
+      if (rejected) {
+        assert.ok(status !== 0 && status !== null);
+        assert.match(diagnostic, /changed|key reused/);
+      } else assert.equal(status, 0, diagnostic);
+      return Buffer.concat(out);
+    }
+    await p.operator("tree/initialize", bootstrap);
+    await cli(["dispatcher", "connect", url, code, "--name", "Development console", "--no-host"]);
+    const list = JSON.parse((await cli(["tree", "ls"])).toString());
+    assert.equal(list.kind, "list");
+    const path = "bin/example.dat";
+    const write = ["tree", "write", path, "--expected", list.revision, "--key", "fixture", "--create-only"];
+    const bytes = Buffer.from([0, 1, 13, 10, 65, 255, 216, 0]);
+    const receipt = JSON.parse((await cli(write, bytes)).toString());
+    assert.equal(receipt.kind, "saved");
+    assert.deepEqual(await cli(["tree", "read", path]), bytes);
+    const tablet = await pair(p);
+    const received = await tablet.catalog({ kind: "tree", action: { kind: "read", path } });
+    assert.ok(received.kind === "tree" && received.result.kind === "read");
+    assert.equal(received.result.data, bytes.toString("base64"));
+    const moved = await tablet.catalog({
+      kind: "tree",
+      action: { kind: "rename", path, to: "after", expected: receipt.revision, key: "move" },
+    });
+    assert.ok(moved.kind === "tree" && moved.result.kind === "saved");
+    await p.restart();
+    assert.deepEqual(JSON.parse((await cli(write, bytes)).toString()), receipt);
+    await cli(["tree", "write", "after", "--expected", receipt.revision, "--key", "stale"], bytes, true);
+    assert.deepEqual(await cli(["tree", "read", path, "--revision", receipt.revision]), bytes);
+    assert.deepEqual(await cli(["tree", "read", "after"]), bytes);
+  },
+);

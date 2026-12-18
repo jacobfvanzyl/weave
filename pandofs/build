@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
-if [[ ${1:-} != --cloud ]]; then cargo build --locked; fi
+if [[ ${1:-} != --cloud && ${1:-} != --production ]]; then cargo build --locked; fi
 manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
   jq -er '.packages[] | select(.name == "pandofs") | .manifest_path')
 source_dir=$(dirname "$manifest")
@@ -13,12 +13,18 @@ jq -n --arg root "$source_dir" '{
   extends:"../../durable/tsconfig.json",
   compilerOptions:{noUnusedParameters:false,erasableSyntaxOnly:false,module:"ESNext",moduleResolution:"Bundler",types:["node"],
     typeRoots:["../../durable/node_modules/@types","../../durable/node_modules"],paths:{
+      "@pandofs/contracts/private":[($root+"/service/private/index.ts")],
       "@pandofs/contracts/sdk":[($root+"/sdk/index.ts")],
       "@pandofs/contracts":[($root+"/contracts/snapshot.ts")],
       "@pandofs/contracts/revisions":[($root+"/contracts/revisions.ts")],
       "diff":["../../durable/node_modules/diff"]}},
   include:["../*.ts"]
 }' >dist/tsconfig.json
+if [[ ${1:-} == --production ]]; then
+  jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/production.ts"]' dist/tsconfig.json >dist/production.json
+  ../durable/node_modules/.bin/tsc -p dist/production.json
+  exit
+fi
 if [[ ${1:-} == --cloud ]]; then
   jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/*.ts"]' dist/tsconfig.json >dist/cloud.json
   ../durable/node_modules/.bin/tsc -p dist/cloud.json

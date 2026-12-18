@@ -8,15 +8,18 @@ device replaces its current Dispatcher and does not migrate previous work.
 
 ## Build and configure
 
-Use Node 24. In a trusted terminal at the repository root, install both
-lockfiles and build the bundle. This also checks that local test providers
-are absent.
+Use Node 24, jq, Cargo and read access to the private PandoFS repository.
+The build resolves its TypeScript client through `pandofs/Cargo.lock`. The
+bundle check requires the private service and rejects the local simulator.
+From the Weave root, use the two package lockfiles and run the isolated tests.
 
 ```sh
 npm ci --prefix durable
 npm ci --prefix cloud
+cargo build -p weave-cli
+export WEAVE_TEST_TREE_CLI="$PWD/target/debug/weave"
 cd cloud
-npm run check
+npm test
 export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$PWD/node_modules/.bin:$PATH"
 cf auth whoami --profile default
@@ -24,6 +27,11 @@ cf auth whoami --profile default
 
 Select the verified personal account in `CLOUDFLARE_ACCOUNT_ID`. Check the
 target account, Worker name, bindings and subdomain before every deploy.
+The account must have R2 enabled. Create `weave-personal-tree` as a new
+private Standard bucket on that same account. Check public development
+access and custom domains are off. Leave lifecycle expiry, CORS, public
+caching and other writers off. Keep the bucket dedicated to this tree.
+Give the service only the Worker binding. No S3 keys are needed.
 Only on first installation run `npm run owner -- init https://weave.YOUR-SUBDOMAIN.workers.dev`
 with the actual origin. This exclusively creates a mode-0600 file under
 `$XDG_CONFIG_HOME/cloudflare/weave/production.json`. Keep it in protected
@@ -43,6 +51,64 @@ npm run owner -- status
 Keep preview URLs and invocation logging disabled. An unauthenticated GET
 returns 404. Status checks the authenticated service, connected devices and
 inference policy without opening a Thread or refreshing OAuth.
+
+## Working Tree files
+
+Create the empty history once, after checking the deployed binding and
+confirming an unused bucket. Keep `CHATGPT_INFERENCE` blocked.
+
+```sh
+npm run owner -- tree-initialize initialize-empty
+npm run owner -- tree-status
+npm run owner -- tree-verify
+```
+
+The first command reserves a fixed empty genesis. Repeat that exact command
+after an interrupted initialization. On success it returns the **current**
+head. Do not run it to recover missing data. Normal reads, deployment and
+restarts never create a tree. `tree-verify` checks every retained revision
+against R2. Retain an independent record of the last confirmed revision
+number and hash when checking for rollback. A consistent older copy can
+verify successfully.
+
+Open **Working Tree files** from Home or search for it with ⌘K. The Mac and
+iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
+draft in the open window. Retry the identical operation if the reply was
+lost. A conflict offers a separate copy or explicit reload. The CLI can
+read larger files in chunks and write binary data.
+
+```sh
+weave tree ls
+# Use the exact revision from ls. Keep the key for a retry of this edit only.
+printf 'First line\n' | weave tree write notes/hello.md --create-only --expected "$revision" --key example-1
+weave tree read notes/hello.md
+```
+
+Paired devices reach the single `working` tree through the signed directory.
+Pi tools use a separate scoped client. No Thread, running Computer or model
+grant is needed to browse, create, rename or remove files. The bucket is
+private. Its administrators and the service can read the files. Removing a
+file retains its history. There is no PandoFS client-side encryption in this
+profile. Exclusions such as `.git`, `.env`, private key names and build caches
+are a path policy. They cannot detect a secret in a normal source file.
+
+To rehearse recovery, `npm test` copies the R2 objects into a new isolated
+installation without Durable Object state. It checks historical receipts and
+the current file, corrupts a copy and checks that access fails. The original
+bucket stays intact. In an incident preserve the whole original bucket,
+including metadata, head, intent and history pages. Stop writers. Verify a
+consistent copy in isolation and compare the expected head before restoring
+service. File history alone does not restore device identities, the grant,
+Pi journals, Processes or unpublished edits.
+
+After building both bundles, run the two-device WebKit check from the root.
+
+```sh
+pandofs/build --cloud
+cd app
+bun run build
+WEAVE_TEST_PANDOFS="$PWD/../pandofs/target/debug/pandofs" WEAVE_TEST_PRIVATE=1 bun run ui:cloud
+```
 
 ## Administer devices
 

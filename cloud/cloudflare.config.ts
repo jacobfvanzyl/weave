@@ -16,12 +16,15 @@ export default defineConfig({
     exports: {
       Dispatcher: exports.durableObject({ storage: "sqlite" }),
       Authority: exports.durableObject({ storage: "sqlite" }),
+      Tree: exports.durableObject({ storage: "sqlite" }),
       ModelGrant: exports.durableObject({ storage: "sqlite" }),
     },
     env: {
       DISPATCHERS: object("Dispatcher"),
       THREADS: object("Authority"),
       MODEL: object("ModelGrant"),
+      TREES: object("Tree"),
+      BUCKET: bindings.r2({ name: "weave-personal-tree" }),
       PUBLIC_URL: bindings.secret(),
       OWNER_KEY: bindings.secret(),
       CHATGPT_INFERENCE: bindings.text("blocked"),

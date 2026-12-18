@@ -51,7 +51,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -70,7 +70,10 @@ function credentials() {
 }
 
 async function run([command, arg, ...rest]: string[]) {
-  if (rest.length || (arg !== undefined && !["init", "pair", "revoke-device"].includes(command)))
+  if (
+    rest.length ||
+    (arg !== undefined && !["init", "pair", "revoke-device", "tree-initialize"].includes(command))
+  )
     return fail(usage);
   if (command === "init") {
     if (!url.safeParse(arg).success) return fail(usage);
@@ -84,7 +87,19 @@ async function run([command, arg, ...rest]: string[]) {
     console.log("Created " + file);
     return;
   }
-  if (!["status", "pair", "login", "revoke-device", "revoke-grant"].includes(command)) return fail(usage);
+  if (
+    ![
+      "status",
+      "pair",
+      "login",
+      "revoke-device",
+      "revoke-grant",
+      "tree-status",
+      "tree-initialize",
+      "tree-verify",
+    ].includes(command)
+  )
+    return fail(usage);
   if ((command === "pair" || command === "login") && !process.stdout.isTTY)
     return fail("Use an interactive terminal for codes.");
   const { OWNER_KEY, PUBLIC_URL } = credentials();
@@ -94,11 +109,26 @@ async function run([command, arg, ...rest]: string[]) {
       redirect: "error",
       headers: { authorization: "Bearer " + OWNER_KEY, "content-type": "application/json" },
       body: JSON.stringify(data),
-      signal: AbortSignal.timeout(method === "model/login" ? 960000 : 20000),
+      signal: AbortSignal.timeout(
+        method === "model/login" ? 960000 : method === "tree/verify" ? 300000 : 20000,
+      ),
     });
     if (!r.ok) return fail("Operator request failed (HTTP " + r.status + ").");
     return r;
   };
+  if (command.startsWith("tree-")) {
+    if (command === "tree-initialize" && arg !== "initialize-empty") return fail(usage);
+    const response = await post(command.replace("-", "/"), arg ? { confirm: arg } : {});
+    const value = z
+      .strictObject({
+        tree: z.literal("working"),
+        revision: z.int().positive(),
+        revisionId: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .parse(await response.json());
+    console.log(JSON.stringify(value));
+    return;
+  }
   if (command === "status") {
     const model = status.parse(await (await post("model/status")).json());
     const clients = devices.parse(await (await post("devices/list")).json());

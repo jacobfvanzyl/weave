@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
+import { bootstrap, privateTree } from '../../durable/cloud/test/private.ts';
 import { withTree } from '../../durable/cloud/test/tree.ts';
 import { clean, sprites } from '../../durable/cloud/test/sprites.ts';
 import type { Pilot } from '../../durable/cloud/test/runtime.ts';
@@ -172,11 +173,14 @@ test('the rendered app pairs two devices and turns a waiting Thread into a Bot w
 
 
 test('two paired clients edit the same tree with no model, Thread or Computer', {timeout: 60_000}, async t => {
-  const {p, usage} = await withTree(t);
+  const liveBundle = process.env.WEAVE_TEST_PRIVATE === '1';
+  const {p, usage} = liveBundle ? {p:await privateTree(t), usage:undefined} : await withTree(t);
+  if (liveBundle) await p.operator('tree/initialize', bootstrap);
   const browser = await webkit.launch();
   try {
     const mac = await pair(browser, p, 'MacBook');
     const pad = await pair(browser, p, 'iPad');
+    if (liveBundle) await pad.page.getByText('ChatGPT is paused. New prompts are blocked.', {exact:true}).first().waitFor();
     await mac.button('Working Tree files').click();
     await mac.button('New file').click();
     const file = (d: typeof pad) => d.page.getByRole('textbox', {name:'File contents'});
@@ -205,7 +209,8 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     await mac.button('New file').waitFor();
     await mac.capture('files-list');
     assert.deepEqual([...mac.failures,...pad.failures],[]);
-    assert.equal(usage.requests.length,0);
+    if (usage) assert.equal(usage.requests.length,0);
+    else assert.deepEqual(p.outbound, []);
   } finally {
     await browser.close();
   }
