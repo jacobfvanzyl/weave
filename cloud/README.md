@@ -68,8 +68,9 @@ after an interrupted initialization. On success it returns the **current**
 head. Do not run it to recover missing data. Normal reads, deployment and
 restarts never create a tree. `tree-verify` checks every retained revision
 against R2. Retain an independent record of the last confirmed revision
-number and hash when checking for rollback. A consistent older copy can
-verify successfully.
+number and hash when checking for rollback. The Tree object checks continuity against its last confirmed revision
+after a restart. A brand new object with no independent anchor can still
+accept a consistent older copy.
 
 Open **Working Tree files** from Home or search for it with ⌘K. The Mac and
 iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
@@ -91,6 +92,32 @@ private. Its administrators and the service can read the files. Removing a
 file retains its history. There is no PandoFS client-side encryption in this
 profile. Exclusions such as `.git`, `.env`, private key names and build caches
 are a path policy. They cannot detect a secret in a normal source file.
+
+### Independent recovery
+
+Pause all writers and choose a new directory in private storage. Only the
+owner terminal can request a flat archive. The Worker reads objects with
+their original ETags. It refuses unexpected keys. The terminal writes
+`pandofs.private` last and aborts if the head changed. A copy can include
+abandoned uploads. Treat the whole export as private, including failed
+attempts. Keep incomplete directories separate from verified backups.
+
+```sh
+# From cloud/, after building the bundle
+npm run owner -- tree-backup "$new_directory"
+# Use the exact pinned PandoFS source and build the independent reader.
+manifest="$(jq -r '.compilerOptions.paths["@pandofs/contracts/private"][0]' ../pandofs/dist/tsconfig.json)"
+root="$(dirname "$(dirname "$(dirname "$manifest")")")"
+CARGO_TARGET_DIR="$PWD/dist/reader" cargo build --locked --manifest-path "$root/Cargo.toml" --example recover_private
+reader="$PWD/dist/reader/debug/examples/recover_private"
+"$reader" --private-service --tree working --bucket-copy "$new_directory" --since "$trusted_id" --restore "$restore_directory"
+```
+
+Compare the last printed ID with the independently recorded head. Choose
+an absolute destination with no symlinks outside the archive. The reader
+requires a fresh restore directory. Use `--revision "$older_id"` to
+restore a previous snapshot. Set `WEAVE_TEST_PRIVATE_READER="$reader"`
+for `npm test` to exercise this offline path as well.
 
 To rehearse recovery, `npm test` copies the R2 objects into a new isolated
 installation without Durable Object state. It checks historical receipts and

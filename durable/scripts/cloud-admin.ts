@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { z } from "zod";
+import { backup, treeStatus } from "./tree-backup.ts";
 
 process.umask(0o077);
 const file = join(
@@ -51,7 +52,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -72,7 +73,8 @@ function credentials() {
 async function run([command, arg, ...rest]: string[]) {
   if (
     rest.length ||
-    (arg !== undefined && !["init", "pair", "revoke-device", "tree-initialize"].includes(command))
+    (arg !== undefined &&
+      !["init", "pair", "revoke-device", "tree-initialize", "tree-backup"].includes(command))
   )
     return fail(usage);
   if (command === "init") {
@@ -95,6 +97,7 @@ async function run([command, arg, ...rest]: string[]) {
       "revoke-device",
       "revoke-grant",
       "tree-status",
+      "tree-backup",
       "tree-initialize",
       "tree-verify",
     ].includes(command)
@@ -116,16 +119,16 @@ async function run([command, arg, ...rest]: string[]) {
     if (!r.ok) return fail("Operator request failed (HTTP " + r.status + ").");
     return r;
   };
+  if (command === "tree-backup") {
+    if (!arg) return fail(usage);
+    const head = await backup(arg, async (method, data) => (await post(method, data)).json());
+    console.log(JSON.stringify(head));
+    return;
+  }
   if (command.startsWith("tree-")) {
     if (command === "tree-initialize" && arg !== "initialize-empty") return fail(usage);
     const response = await post(command.replace("-", "/"), arg ? { confirm: arg } : {});
-    const value = z
-      .strictObject({
-        tree: z.literal("working"),
-        revision: z.int().positive(),
-        revisionId: z.string().regex(/^[0-9a-f]{64}$/),
-      })
-      .parse(await response.json());
+    const value = treeStatus.parse(await response.json());
     console.log(JSON.stringify(value));
     return;
   }

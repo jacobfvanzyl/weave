@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/9b90dbc2fa3d3d126f73d07b7fdf9a4e3f698233).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/7219cdc12effcc300cd19a34932244b3d9b95f23).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a dedicated R2 binding. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
@@ -453,7 +453,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/9b90dbc2fa3d3d126f73d07b7fdf9a4e3f698233/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/7219cdc12effcc300cd19a34932244b3d9b95f23/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -540,7 +540,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/9b90dbc2fa3d3d126f73d07b7fdf9a4e3f698233/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/7219cdc12effcc300cd19a34932244b3d9b95f23/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained
