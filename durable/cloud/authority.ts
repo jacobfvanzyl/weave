@@ -12,7 +12,7 @@ import { submit } from "./trigger.ts";
 import type { Job } from "./schedules.ts";
 
 type Context = { thread: Thread; row: Reservation };
-type Placement = Pick<Options, "services" | "grant" | "resources">;
+export type Placement = Pick<Options, "services" | "grant" | "resources">;
 
 // Pi owns all durable conversation state. The public sockets hibernate on
 // the Dispatcher. This outbox is deliberately volatile, ordered and bounded.
@@ -23,7 +23,7 @@ export abstract class CloudThread extends DurableObject<Env> {
   private queued: Delivery[] = [];
   private sending?: Promise<void>;
   private bytes = 0;
-  protected abstract placement(id: string): Promise<Placement>;
+  protected abstract placement(id: string, child: boolean): Promise<Placement>;
 
   private ready() {
     return (this.starting ??= this.open().catch((error) => {
@@ -39,7 +39,7 @@ export abstract class CloudThread extends DurableObject<Env> {
     const store = ctx.storage;
     const prior = await store.getAlarm();
     await store.setAlarm(Math.min(prior ?? Infinity, Date.now() + 60_000));
-    const deployment = await this.placement(row.id);
+    const deployment = await this.placement(row.id, !!row.parent);
     const children = row.parent
       ? undefined
       : delegation(row.id, {

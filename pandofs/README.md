@@ -24,6 +24,44 @@ and Node library. Tests start a loopback development service and a private
 Host in temporary directories. No installed daemon,
 cloud account or personal project is needed.
 
+## Cloud storage rehearsal (WVE-343)
+
+The cloud target is a private R2 repository with scoped Working Tree access
+available when all Computers are offline. Run the local rehearsal with the
+locked native verifier from the test build above.
+
+```sh
+pandofs/build --cloud
+WEAVE_TEST_PANDOFS="$PWD/pandofs/target/debug/pandofs" npm run test:cloud --prefix durable
+```
+
+This optional bundle requires a loopback public origin, the explicit
+`synthetic-r2-unencrypted-v1` profile, a fresh Miniflare R2 bucket and a
+single SQLite-backed Tree object named `sample`. Only the Tree reads or
+writes bucket contents. A personal Thread gets a scoped TreeClient. Its numeric
+revision is a position in accepted history. A child receives no inherited
+grant. There is no public object, checkout or publication route.
+
+The Tree serializes operations, stores immutable PFS1 objects and operation
+pins, records a proposed successor in SQLite and conditionally replaces
+`pfs-current-v1`. A restart can recover that successor even when the reply
+was lost. A missing or unexpected head after initialization blocks access.
+Preserve the SQLite state and bucket together. The Rust CLI verifies the
+exported chain and all retained snapshots in the integration test.
+
+For a deliberately small fixture, the service scans the whole snapshot.
+It accepts up to 64 regular files, 256 KiB each and 1 MiB total. It excludes
+private and generated paths, links, case aliases and file/directory
+collisions. It models directories by their files. Glob supports `*`, `**`
+and `?`. Conflicting publication keeps the original edits for reconciliation.
+Staging has one writer of the current reference and no automatic merge.
+
+**Never connect this profile to a remote bucket or use personal data.**
+This is an unencrypted format rehearsal. WVE-328, a supported production
+PandoFS transport, authenticated recovery and a separate live validation
+are prerequisites for trusting a cloud tree. The local S3 supervisor's
+endpoint restrictions remain in force.
+
 ## Storage and coordination
 
 The [storage investigation](../docs/research/2026-12-15-working-tree-storage-and-sync.md)

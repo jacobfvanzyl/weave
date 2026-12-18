@@ -5,7 +5,7 @@ import { createTwoFilesPatch } from "diff";
 import { digest, TreeError } from "@pandofs/contracts/sdk";
 import { fileRead, relativePath } from "../durable/native/file-policy.ts";
 import type { Operation, Receipt, Services, Target } from "../durable/native/types.ts";
-import type { WorkingTree } from "./index.ts";
+import type { WorkingTree } from "./working-tree.ts";
 
 // The owner resolves this on every use. id identifies an immutable grant,
 // never a bearer token. The scoped service remains the final authority.

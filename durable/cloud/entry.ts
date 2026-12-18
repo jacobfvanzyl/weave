@@ -1,6 +1,6 @@
 import { capabilities } from "../native/templates.ts";
 import { CloudDispatcher } from "./dispatcher.ts";
-import { CloudThread } from "./authority.ts";
+import { CloudThread, type Placement } from "./authority.ts";
 import { brokered } from "./model.ts";
 
 export { ModelGrant } from "./model.ts";
@@ -15,7 +15,7 @@ export class Dispatcher extends CloudDispatcher {
 }
 
 export class Authority extends CloudThread {
-  protected async placement() {
+  protected async placement(_id: string, _child: boolean): Promise<Placement> {
     return {
       grant: brokered(this.env),
       services: () => ({

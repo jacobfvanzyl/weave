@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { isAbsolute } from "node:path";
 import type { ChangedFile, FileComparison, Review, ReviewSource } from "../protocol/thread/v2.ts";
-import type { WorkingTree } from "./index.ts";
+import type { WorkingTree } from "./working-tree.ts";
 import { relativePath } from "../durable/native/file-policy.ts";
 import { git } from "./git.ts";
 import { privatePath } from "./paths.ts";

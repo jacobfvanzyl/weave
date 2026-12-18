@@ -4,17 +4,30 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 export CARGO_NET_GIT_FETCH_WITH_CLI=true
-cargo build --locked
+if [[ ${1:-} != --cloud ]]; then cargo build --locked; fi
 manifest=$(cargo metadata --locked --format-version 1 --filter-platform "$(rustc -vV | sed -n 's/^host: //p')" |
   jq -er '.packages[] | select(.name == "pandofs") | .manifest_path')
 source_dir=$(dirname "$manifest")
 mkdir -p dist
-jq -n --arg sdk "$source_dir/sdk/index.ts" '{
+jq -n --arg root "$source_dir" '{
   extends:"../../durable/tsconfig.json",
   compilerOptions:{noUnusedParameters:false,erasableSyntaxOnly:false,module:"ESNext",moduleResolution:"Bundler",types:["node"],
-    typeRoots:["../../durable/node_modules/@types"],paths:{"@pandofs/contracts/sdk":[$sdk],"diff":["../../durable/node_modules/diff"]}},
+    typeRoots:["../../durable/node_modules/@types","../../durable/node_modules"],paths:{
+      "@pandofs/contracts/sdk":[($root+"/sdk/index.ts")],
+      "@pandofs/contracts":[($root+"/contracts/snapshot.ts")],
+      "@pandofs/contracts/revisions":[($root+"/contracts/revisions.ts")],
+      "diff":["../../durable/node_modules/diff"]}},
   include:["../*.ts"]
 }' >dist/tsconfig.json
+if [[ ${1:-} == --cloud ]]; then
+  jq '.compilerOptions.types+=["@cloudflare/workers-types"]|.include=["../cloud/*.ts"]' dist/tsconfig.json >dist/cloud.json
+  ../durable/node_modules/.bin/tsc -p dist/cloud.json
+  ../durable/node_modules/.bin/esbuild cloud/worker.ts --bundle --platform=neutral --format=esm \
+    --tsconfig=dist/tsconfig.json --conditions=workerd,worker,browser --main-fields=module,main '--external:cloudflare:*' '--external:node:*' --outfile=dist/cloud.mjs
+  ../durable/node_modules/.bin/esbuild cloud/contract.test.ts --bundle --platform=node --format=esm \
+    --tsconfig=dist/tsconfig.json --outfile=dist/cloud.test.mjs
+  exit
+fi
 cargo build --locked --manifest-path "$manifest" --target-dir "$PWD/target" --features s3 --example tree_backend --bin pandofs
 bun build "$source_dir/service/index.ts" --target bun --outfile dist/development.mjs
 bun build authority.mjs --target bun --outfile dist/authority.mjs

@@ -1,5 +1,9 @@
 # Weave cloud pilot
 
+The [PandoFS staging build](../../pandofs/README.md#cloud-storage-rehearsal-wve-343)
+adds scoped file access through the local R2 emulator. The default Worker
+build has no private storage dependency.
+
 This is a **local workerd stage**. Keep the installed Dispatcher, Pi process, device credentials and Thread directories independent of it. There is no public deployment or data migration in this change. WVE-326 covers separately authorized live verification.
 
 Run `npm ci --prefix durable` with Node 24. To exercise the real Rust client too, from the checkout root use the following commands.
