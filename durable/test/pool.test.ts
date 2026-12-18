@@ -2,8 +2,58 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { controller, fixture, operation, selection } from "./pool.ts";
 import { request } from "./local-sprites.ts";
+import { TransferPending } from "../compute/receipts.ts";
 
 const { computer } = request;
+
+for (const outcome of ["finish", "cancel", "revoke", "stale", "stalled", "uncertain"] as const)
+  test("checkout checkpoint and restart · " + outcome, async (t) => {
+    const a = await fixture(t);
+    a.price.runMicros = a.flags.maxCostMicros = 3;
+    const c = controller(t, [a.offer], 3);
+    const service = () => c.pool.service("caller", a.policy);
+    const op = operation(service());
+    function pause(remaining: number) {
+      Object.defineProperty(a.offer.provider, "materialize", {
+        value: async () => {
+          throw new TransferPending(remaining);
+        },
+      });
+    }
+    pause(8);
+    assert.equal((await service().start!(op))?.state, "retry");
+    const key = c.pool.process("caller", op)!.key;
+    const first = a.offer.provider.reservation(key)!;
+    assert.equal(first.state, "installing");
+    assert.equal(a.state.exec.length, 0);
+    await a.restart();
+    await c.restart();
+    if (outcome === "stalled") pause(8);
+    if (outcome === "revoke") a.flags.active = false;
+    if (outcome === "stale") a.state.revision++;
+    if (outcome === "uncertain") a.state.loseHandshake = true;
+    const result = await service().reconcile!(op, outcome === "cancel" ? AbortSignal.abort() : undefined);
+    const proof = a.offer.provider.reservation(key)!;
+    assert.deepEqual(proof.lease, first.lease);
+    assert.equal(c.pool.spentMicros, 3);
+    assert.equal(a.state.creates, 1);
+    if (outcome === "finish") {
+      assert.equal(result?.state, "retry");
+      assert.equal(proof.confirmed, true);
+      await a.exit(service(), op);
+      assert.equal((await service().publish!(op))?.state, "succeeded");
+    } else if (outcome === "uncertain") {
+      assert.equal(result?.state, "unknown");
+      a.state.loseHandshake = false;
+      await a.restart();
+      await c.restart();
+      assert.equal((await service().reconcile!(op))?.state, "unknown");
+    } else {
+      assert.equal(result?.state, outcome === "cancel" ? "cancelled" : "failed");
+      assert.equal(proof.state, "released");
+    }
+    assert.equal(a.state.exec.length, outcome === "finish" || outcome === "uncertain" ? 1 : 0);
+  });
 
 test("an explicit Computer stays pinned offline and cannot override the grant or Environment", async (t) => {
   const a = await fixture(t);

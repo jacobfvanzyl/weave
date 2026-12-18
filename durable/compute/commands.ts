@@ -5,6 +5,7 @@ import type { ComputeProvider, Lease, Output, Program } from "../../protocol/com
 import { isDeepStrictEqual } from "node:util";
 import type { Operation, Receipt, Service, Target } from "../native/types.ts";
 import type { LeasedProvider } from "./leased.ts";
+import { TransferPending } from "./receipts.ts";
 
 // Bind an already resolved Computer to one grant. The caller owns policy,
 // including selecting the grant and rechecking it when approval arrives.
@@ -126,6 +127,7 @@ export function commands(provider: ComputeProvider, controls: Controls = {}) {
         if (controls.current && !controls.current()) throw new SpawnRefused("Original grant unavailable");
         await provider.attach(lease);
       } catch (error) {
+        if (error instanceof TransferPending) return { state: "retry" };
         await release(lease);
         return {
           state: "failed",
@@ -158,6 +160,7 @@ export function commands(provider: ComputeProvider, controls: Controls = {}) {
       } catch (error) {
         // Keep the dirty replica and stop the turn. Transient errors still go
         // through Pi's publication-only retry path.
+        if (error instanceof TransferPending) return { state: "retry" };
         if (error instanceof PublicationConflict) return { state: "unknown" };
         throw error;
       }

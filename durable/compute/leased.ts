@@ -5,7 +5,7 @@ import { EnvironmentUnavailable, SpawnRefused } from "../../protocol/compute/ind
 import type { ComputeProvider, Execution, Lease, ProcessHandle, Size } from "../../protocol/compute/index.ts";
 import { validate } from "./placement.ts";
 import type { Placement } from "./placement.ts";
-import { Receipts, type Reservation, type ReservationProof } from "./receipts.ts";
+import { Receipts, TransferPending, type Reservation, type ReservationProof } from "./receipts.ts";
 import { bindEnvironment, type Definition, type EnvironmentPlan } from "./environment.ts";
 import { bootstrap, type Bootstrap } from "./bootstrap.ts";
 
@@ -296,6 +296,17 @@ export abstract class LeasedProvider implements ComputeProvider {
     return this.serial(async () => {
       const r = this.#lease(lease);
       if (r.state === "attached") return;
+      if (r.state === "installing" && !r.run) {
+        // Consume the checkpoint before doing more work. An interruption
+        // from here to the next checkpoint has ordinary fail-closed semantics.
+        this.authorize(current);
+        r.state = "prepared";
+        this.store.save(r);
+        await this.#check(r);
+        this.authorize(current);
+        await this.ready();
+        return;
+      }
       if (r.state !== "acquired" && r.state !== "prepared") throw Error("Cannot prepare lease");
       this.authorize(current);
       await this.provision();
@@ -331,7 +342,20 @@ export abstract class LeasedProvider implements ComputeProvider {
           await this.replica.verify(sibling, r.request.revision);
         } else await this.replica.ready(r.request.revision);
       }
-      await this.materialize(r);
+      try {
+        await this.materialize(r);
+      } catch (error) {
+        if (error instanceof TransferPending) {
+          const left = error.remaining;
+          if (r.run || !Number.isSafeInteger(left) || left < 0 || left >= (r.missing ?? Infinity))
+            throw Error("No verified checkout progress");
+          r.missing = left;
+          r.state = "installing";
+          this.store.save(r);
+        }
+        throw error;
+      }
+      delete r.missing;
       r.state = "attached";
       this.store.save(r);
     });

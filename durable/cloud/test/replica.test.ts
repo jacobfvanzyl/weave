@@ -21,8 +21,9 @@ import { replica } from "../replica/transfer.ts";
 import { source, privateSession } from "./replica.ts";
 import { compare, sha, type Store, type Entry, type Change } from "../replica/store.ts";
 import { initializeTransfers, blockedCapture } from "../transfer.ts";
+import { TransferPending } from "../../compute/receipts.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, requests?: number) {
   const cwd = await mkdtemp(join(tmpdir(), "weave-replica-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const session = privateSession(cwd);
@@ -118,13 +119,67 @@ async function fixture(t: TestContext) {
       return stats.unconfirmed ? null : pin();
     },
   };
-  const stage = () => replica(db, store, "machine", source);
+  const stage = () => replica(db, store, "machine", source, requests);
   const dir = join(cwd, basename(stage().directory));
   const install = (key: string) => stage().install(key, stats.revision, session);
   const put = (path: string, bytes: Buffer, executable = false) => data.set(path, { bytes, executable });
   const capture = (key: string, at: number) => stage().capture(key, at, "test-" + key, session);
   return { db, data, stats, cwd, dir, put, install, capture, stage, session };
 }
+
+test("bounded checkout and capture resume from clean exits without spending failure attempts", async (t) => {
+  const { db, data, stats, put, dir, install, capture } = await fixture(t, 1);
+  const big = randomBytes((5 << 20) + 123);
+  put("z", big);
+  for (let i = 0; i < 155; i++) put("d/" + i, Buffer.from(String(i)));
+  const total = Array.from(data.values()).reduce((n, f) => n + f.bytes.length, 0);
+  for (const remaining of [92, 28, 1, 0]) {
+    await assert.rejects(
+      install("bounded"),
+      (error) => error instanceof TransferPending && error.remaining === remaining,
+    );
+    assert.equal(db.prepare("SELECT * FROM staged").get(), undefined);
+  }
+  await install("bounded");
+  assert.equal(stats.manifests, Math.ceil(data.size / 37));
+  assert.equal(db.prepare("SELECT * FROM replica_plans").get(), undefined);
+  assert.equal(stats.pulled, total);
+  assert.deepEqual(await readFile(join(dir, "z")), big);
+  await rm(join(dir, "d"), { recursive: true });
+  big[0] ^= 1;
+  await writeFile(join(dir, "z"), big);
+  for (const remaining of [28, 1, 0]) {
+    await assert.rejects(
+      capture("bounded", 1),
+      (error) => error instanceof TransferPending && error.remaining === remaining,
+    );
+    assert.equal(stats.revision, 1);
+    assert.equal(db.prepare("SELECT remaining FROM collections").get()?.remaining, 2);
+  }
+  assert.equal(await capture("bounded", 1), 2);
+  assert.equal(stats.pushed, big.length);
+  assert.deepEqual([...data.keys()], ["z"]);
+  assert.deepEqual(data.get("z")?.bytes, big);
+});
+
+test("a checkpoint trusts neither an altered index nor a plan for another revision", async (t) => {
+  const { db, stats, put, dir, install, stage, session } = await fixture(t, 1);
+  for (let i = 0; i < 140; i++) put(String(i), Buffer.from(String(i)));
+  await assert.rejects(install("pending"), TransferPending);
+  assert.equal(stats.manifests, 4);
+  await writeFile(dir + ".index", JSON.stringify(["changed", sha("x"), 1, true]) + "\n");
+  await assert.rejects(install("pending"), TransferPending);
+  assert.equal(stats.manifests, 8);
+  put("0", Buffer.from("remote edit"));
+  stats.revision++;
+  await assert.rejects(stage().install("pending", 1, session), PublicationConflict);
+  await assert.rejects(install("new"), TransferPending);
+  assert.equal(stats.manifests, 12);
+  await install("new");
+  assert.equal(stats.manifests, 12);
+  assert.equal(await readFile(join(dir, "0"), "utf8"), "remote edit");
+  assert.equal(db.prepare("SELECT count(*) AS n FROM staged").get()?.n, 1);
+});
 
 test("resumes a cold checkout and reuses verified files, a dependency cache and the local manifest", async (t) => {
   const { data, stats, dir, put, install, capture } = await fixture(t);

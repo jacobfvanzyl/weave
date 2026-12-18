@@ -9,6 +9,7 @@ import { source, privateSession } from "./replica.ts";
 import { replica } from "../replica/transfer.ts";
 import { sha, type Store, type Entry } from "../replica/store.ts";
 import { initializeTransfers } from "../transfer.ts";
+import { TransferPending } from "../../compute/receipts.ts";
 
 const count = 100000;
 const total = 10 * 2 ** 30;
@@ -33,6 +34,7 @@ try {
       }),
     );
   let sent = 0,
+    manifests = 0,
     received = 0,
     pulled = 0,
     pushed = 0;
@@ -65,6 +67,7 @@ try {
       return head;
     },
     async manifest({ cursor }) {
+      manifests++;
       const at = Number(cursor ?? 0);
       return { files: files.slice(at, at + 512), next: at + 512 < files.length ? String(at + 512) : null };
     },
@@ -104,20 +107,49 @@ try {
     (frame) => (sent += frame.length),
     (frame) => (received += frame.length),
   );
-  await peer().install("first", 1, session);
+  async function capture(key: string, revision: number, operation: string) {
+    let left = Infinity;
+    for (;;) {
+      try {
+        return await peer().capture(key, revision, operation, session);
+      } catch (error) {
+        if (!(error instanceof TransferPending)) throw error;
+        assert.ok(error.remaining >= 0 && error.remaining < left);
+        left = error.remaining;
+        log("pending changes " + left);
+      }
+    }
+  }
+  // Fresh orchestration and helper for every completed transfer step.
+  let missing = count;
+  for (;;) {
+    try {
+      await peer().install("first", 1, session);
+      break;
+    } catch (error) {
+      if (!(error instanceof TransferPending)) throw error;
+      assert.ok(error.remaining >= 0 && error.remaining < missing);
+      missing = error.remaining;
+      log("remaining " + missing);
+      assert.equal(db.prepare("SELECT * FROM staged").get(), undefined);
+    }
+  }
+  assert.ok(missing < count);
+  assert.equal(manifests, Math.ceil(count / 512));
   assert.equal(pulled, total);
   log("installed");
   const work = join(cwd, basename(peer().directory));
   await mkdir(join(work, "node_modules"));
   await writeFile(join(work, "node_modules", "cache"), "cached");
   await writeFile(join(work, "new"), "hello");
-  assert.equal(await peer().capture("first", 1, "edit", session), 2);
+  assert.equal(await capture("first", 1, "edit"), 2);
   assert.equal(pushed, 5);
   log("published");
   await peer().install("second", 2, session);
   log("warm");
   assert.equal(await readFile(join(work, "node_modules", "cache"), "utf8"), "cached");
-  assert.equal(await peer().capture("second", 2, "none", session), 2);
+  assert.equal(await capture("second", 2, "none"), 2);
+  assert.equal(manifests, Math.ceil(count / 512));
   assert.equal(pulled, total);
   assert.equal(pushed, 5);
   log("unchanged");

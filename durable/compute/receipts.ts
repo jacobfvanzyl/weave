@@ -36,9 +36,20 @@ export type Run = {
 export type Reservation = {
   lease: Lease;
   request: Execution;
-  state: "acquired" | "prepared" | "attached" | "detached" | "released";
+  state: "acquired" | "prepared" | "installing" | "attached" | "detached" | "released";
+  missing?: number;
   run?: Run;
 };
+
+// Only a successful, bounded transfer step may issue this signal. A lost
+// reply or an interrupted helper is never proof that work can continue.
+export class TransferPending extends Error {
+  readonly remaining: number;
+  constructor(remaining: number) {
+    super("Transfer checkpoint");
+    this.remaining = remaining;
+  }
+}
 
 const limit = 64 * 1024;
 

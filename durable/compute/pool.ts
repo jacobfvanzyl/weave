@@ -296,6 +296,20 @@ export class ComputerPool {
         return retained;
       },
     });
+    const launch = async () => {
+      try {
+        const receipt = await bridge.start(op);
+        if (receipt.state === "failed") {
+          if (signal?.aborted) return this.#stop(id, "cancelled");
+          this.#queue.settle(id, "failed");
+        }
+        return receipt;
+      } catch {
+        // Lost preparation, cleanup or launch reply. Only the existing
+        // provider receipt can authorize recovery from here.
+        return retry;
+      }
+    };
     if (state === "queued") {
       if (publish) return unknown;
       const check = (): Receipt | undefined => {
@@ -322,18 +336,7 @@ export class ComputerPool {
       if (revision === undefined || revision < op.target.revision!) return retry;
       if (revision !== op.target.revision) return this.#stop(id, "stale");
       if (!this.#queue.claim(item, costMicros, this.#now())) return retry;
-      try {
-        const receipt = await bridge.start(op);
-        if (receipt.state === "failed") {
-          if (signal?.aborted) return this.#stop(id, "cancelled");
-          this.#queue.settle(id, "failed");
-        }
-        return receipt;
-      } catch {
-        // Lost preparation, cleanup or launch reply. Only the existing
-        // provider receipt can authorize recovery from here.
-        return retry;
-      }
+      return launch();
     }
 
     if (
@@ -348,8 +351,11 @@ export class ComputerPool {
     if (!proof) return unknown;
     if (!proof.started) {
       if (state !== "running" || publish) return unknown;
-      // Admission can survive a crash before dispatch. The provider always
-      // records launch intent first. Clean up incomplete setup, never repeat it.
+      // Only an explicit checkpoint on this exact lease can resume an
+      // installation. The queue already charged it. Acquire must return the
+      // same lease and the provider rechecks the approved revision.
+      if (proof.state === "installing" && current() && reachable(offer)) return launch();
+      // A crash during preparation or dispatch grants no such permission.
       try {
         await provider.detach(proof.lease);
         await provider.release(proof.lease);

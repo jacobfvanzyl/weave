@@ -3,6 +3,7 @@ import { z } from "zod";
 import { PublicationConflict } from "../../../protocol/compute/index.ts";
 import rules from "../../../pandofs/paths.json" with { type: "json" };
 import type { Database } from "../../compute/database.ts";
+import { TransferPending } from "../../compute/receipts.ts";
 import { blockSize, type ReplicaSession, type Talk } from "../../compute/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
 import { entry, hash, path, sha, manifest, publish, readBlocks, type Change, type Store } from "./store.ts";
@@ -17,6 +18,14 @@ const stats = z.strictObject({
 });
 const count = z.int().min(0).max(262144);
 
+// Leave room in each alarm for the index, the end of a split file, a
+// verification scan and a clean helper shutdown. Yield only at a completed
+// file or a durable publication token, never inside a command.
+function windowFor(requests: number) {
+  const deadline = Date.now() + 7 * 60_000;
+  return (pages = 1) => (requests -= pages) <= 0 || Date.now() >= deadline;
+}
+
 export function initializeReplica(db: Database) {
   db.exec(`CREATE TABLE IF NOT EXISTS replicas (
     machine TEXT PRIMARY KEY, folder TEXT UNIQUE, revision TEXT, digest TEXT, applying INTEGER DEFAULT 0);
@@ -25,6 +34,8 @@ export function initializeReplica(db: Database) {
     sealed INTEGER DEFAULT 0);
     CREATE TABLE IF NOT EXISTS replica_parts (
     lease TEXT PRIMARY KEY, path TEXT, id TEXT, receipts TEXT);
+    CREATE TABLE IF NOT EXISTS replica_plans (
+    machine TEXT PRIMARY KEY, revision TEXT, digest TEXT);
     CREATE TABLE IF NOT EXISTS replica_downloads (
     machine TEXT PRIMARY KEY, revision TEXT, path TEXT, id TEXT, hashes TEXT);`);
 }
@@ -51,8 +62,10 @@ async function installMissing(
   base: Base,
   talk: Talk,
   digest: string,
+  checkpoint: ReturnType<typeof windowFor>,
 ) {
   const missing = count.parse(await control(talk, { kind: "prepare", digest }));
+  let remaining = missing;
   for (let offset = 0; offset < missing;) {
     const files = z
       .array(entry)
@@ -79,6 +92,14 @@ async function installMissing(
                 JSON.stringify(hashes),
               );
             }
+          }
+          const pause = checkpoint();
+          // A split file always travels alone. Intermediate ranges have
+          // their own receipts, but still hold an open file on the helper.
+          const last = blocks.at(-1)!;
+          if (last.offset + last.bytes.length === last.size) {
+            remaining -= blocks.length;
+            if (pause) throw new TransferPending(remaining);
           }
         },
         offset,
@@ -181,7 +202,7 @@ async function collectPage(
 // All durable data here is metadata. A stage token identifies immutable
 // objects in private storage. The stopped replica survives every uncertain
 // page and the exact same base and page are used after a lost response.
-export function replica(db: Database, store: Store, machine: string, source: string) {
+export function replica(db: Database, store: Store, machine: string, source: string, requests = 512) {
   initializeReplica(db);
   db.prepare("INSERT OR IGNORE INTO replicas(machine,folder) VALUES(?,?)").run(
     machine,
@@ -200,6 +221,7 @@ export function replica(db: Database, store: Store, machine: string, source: str
     source,
     directory: "/var/tmp/" + name,
     async install(key: string, at: number, session: ReplicaSession) {
+      const checkpoint = windowFor(requests);
       const base = await store.current();
       if (base.revision !== at) throw new PublicationConflict();
       const prior = cache();
@@ -209,18 +231,46 @@ export function replica(db: Database, store: Store, machine: string, source: str
           throw Error("Unexpected local changes on the idle Computer");
         let approved = start.digest;
         if (prior.applying || prior.revision !== base.revisionId || prior.digest !== approved) {
-          approved = (await sendIndex(store, base, talk)).digest;
+          // A partial checkout can reuse the target manifest, never a
+          // previous scan. Treat the local copy as an untrusted cache.
+          const plan = prior.applying
+            ? db
+                .prepare("SELECT digest FROM replica_plans WHERE machine=? AND revision=?")
+                .get(machine, base.revisionId)
+            : null;
+          const cached = plan && hash.parse(plan.digest);
+          const loaded =
+            cached &&
+            (cached === start.digest || (await control(talk, { kind: "load", digest: cached })) === true);
+          approved = loaded ? cached : (await sendIndex(store, base, talk)).digest;
           if (approved !== start.digest) {
             // No command has been dispatched. Partial installs are safe to
             // resume from a fresh scan even when the request is interrupted.
             db.prepare("UPDATE replicas SET applying=1 WHERE machine=?").run(machine);
-            await installMissing(db, machine, store, base, talk, approved);
+            try {
+              await installMissing(db, machine, store, base, talk, approved, checkpoint);
+            } catch (error) {
+              // Finish the authenticated exchange before accepting a pause.
+              if (error instanceof TransferPending) {
+                if (!loaded) required(await control(talk, { kind: "remember" }));
+                return { pending: error, approved };
+              }
+              throw error;
+            }
           }
         }
         const final = stats.parse(await control(talk, { kind: "seal", digest: approved }));
         if (final.digest !== approved) throw Error("Unconfirmed replica");
         return approved;
       });
+      if (typeof installed !== "string") {
+        db.prepare("INSERT OR REPLACE INTO replica_plans VALUES(?,?,?)").run(
+          machine,
+          base.revisionId,
+          installed.approved,
+        );
+        throw installed.pending;
+      }
       atomic(() => {
         const previous = saved(key);
         if (
@@ -237,6 +287,7 @@ export function replica(db: Database, store: Store, machine: string, source: str
           machine,
         );
         db.prepare("DELETE FROM replica_downloads WHERE machine=?").run(machine);
+        db.prepare("DELETE FROM replica_plans WHERE machine=?").run(machine);
         if (previous) return;
         db.prepare("INSERT INTO staged(path,position,base) VALUES(?,?,?)").run(key, at, base.revisionId);
         db.prepare("INSERT INTO replica_runs(lease,machine,initial) VALUES(?,?,?)").run(
@@ -262,6 +313,7 @@ export function replica(db: Database, store: Store, machine: string, source: str
       if (row.published) return Number(row.published);
       const base = { revision: at, revisionId: String(row.base) };
       if (!state.sealed) {
+        const checkpoint = windowFor(requests);
         db.prepare("INSERT OR IGNORE INTO collections(path,operation,remaining,ticket) VALUES(?,?,2,?)").run(
           key,
           operation,
@@ -274,7 +326,7 @@ export function replica(db: Database, store: Store, machine: string, source: str
           .run(key, operation);
         if (!claimed.changes) throw new PublicationConflict();
         try {
-          await session(async (talk) => {
+          const paused = await session(async (talk) => {
             const stopped = await open(talk, "capture");
             if (row.digest && row.digest !== stopped.digest) throw Error("Stopped copy changed");
             db.prepare("UPDATE staged SET operation=?,digest=? WHERE path=?").run(
@@ -307,11 +359,22 @@ export function replica(db: Database, store: Store, machine: string, source: str
                   if (changes[0].kind === "parts")
                     db.prepare("DELETE FROM replica_parts WHERE lease=?").run(key);
                 });
+                const cost = 1 + (changes[0].kind === "parts" ? changes[0].parts.length : 0);
+                if (checkpoint(cost)) return new TransferPending(total - cursor);
               }
             }
             const final = stats.parse(await control(talk, { kind: "confirm" }));
             if (final.digest !== stopped.digest) throw Error("Stopped copy changed");
           });
+          if (paused) {
+            // The private cursor advanced and the collector stopped cleanly.
+            // Return only this attempt. Failures still consume their budget.
+            db.prepare("UPDATE collections SET remaining=remaining+1 WHERE path=? AND operation=?").run(
+              key,
+              operation,
+            );
+            throw paused;
+          }
           // The helper exited and Fly confirmed the cold stop. Commit can
           // now retry indefinitely without waking or executing on the VM.
           db.prepare("UPDATE replica_runs SET sealed=1 WHERE lease=?").run(key);

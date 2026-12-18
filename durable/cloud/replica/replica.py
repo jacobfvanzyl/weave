@@ -314,12 +314,13 @@ class Replica:
         for path, item in self.current.items():
             progress()
             wanted = self.base.get(path)
-            with parent(self.root, path) as (folder, name):
-                if not wanted:
+            if not wanted:
+                with parent(self.root, path) as (folder, name):
                     os.unlink(name, dir_fd=folder)
-                elif item[:2] == wanted[:2]:
-                    self.reuse[item[0]] = path
-                    if item[2] != wanted[2]:
+            elif item[:2] == wanted[:2]:
+                self.reuse[item[0]] = path
+                if item[2] != wanted[2]:
+                    with parent(self.root, path) as (folder, name):
                         fd = os.open(name, READ, dir_fd=folder)
                         try:
                             signature(os.fstat(fd))
@@ -515,6 +516,12 @@ class Replica:
             require(at == len(data))
         elif kind == "seal":
             return self.seal(op["digest"]), EMPTY
+        elif kind == "remember":
+            # Cache the intended index only. A new helper must scan again
+            # and prove the actual files before authorizing a command.
+            require(self.install and self.dirty and self.writing is None and self.download is None)
+            with replacement(None, self.sidecar, False) as f:
+                f.writelines(lines(self.base))
         elif kind == "load":
             return self.load(op["digest"]), EMPTY
         elif kind == "diff":
