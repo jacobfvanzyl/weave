@@ -705,6 +705,42 @@ describe('a Session someone arranged', () => {
     expect(message).toHaveValue('');
   });
 
+  it('names the open Thread in place, leaving its home, draft and pending decision alone', async () => {
+    const user = userEvent.setup();
+    render(<MockApp scenario='home' />);
+    act(() => requestOpenThread('native/wt-d_01234567890123456789'));
+    const allow = await screen.findByRole('button', { name: 'Allow' });
+    const conversation = await screen.findByRole('region', { name: 'Thread conversation' });
+    const draft = screen.getByRole('textbox', { name: 'Message Thread' });
+    await user.type(draft, 'Keep this draft');
+    await user.click(screen.getByRole('button', { name: 'Thread actions' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Turn into Bot' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Turn into Bot' });
+    const name = within(dialog).getByRole('textbox', { name: 'Name' });
+    const button = within(dialog).getByRole('button', { name: 'Turn into Bot' });
+    expect(button).toBeDisabled();
+    await user.type(name, 'wt-reserved');
+    expect(button).toBeDisabled();
+    await user.clear(name);
+    await user.type(name, 'scout');
+    await user.type(within(dialog).getByRole('textbox', { name: /Standing instructions/ }), 'Always check for broken links');
+    await user.click(button);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('Bot name already reserved');
+    await user.clear(name);
+    await user.type(name, 'Watchtower');
+    await user.click(button);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Copy Thread ID' })).toHaveTextContent('Watchtower');
+    expect(allow).toBeEnabled();
+    expect(conversation).toBeInTheDocument();
+    expect(draft).toHaveValue('Keep this draft');
+    expect(screen.getByText('Home · a')).toBeInTheDocument();
+    expect(screen.queryByText(/Always check for broken links/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Thread actions' }));
+    await screen.findByRole('menuitem', { name: 'Close Thread' });
+    expect(screen.queryByRole('menuitem', { name: 'Turn into Bot' })).not.toBeInTheDocument();
+  });
+
   it('opens a paired Thread link with a device-local, reversible interaction preference', async () => {
     const user = userEvent.setup();
     localStorage.setItem('weave.ag-ui', 'on');

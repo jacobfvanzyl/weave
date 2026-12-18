@@ -94,40 +94,66 @@ export function NativePicker({ onClose, ...props }: Props & { onClose(): void })
   </Dialog>;
 }
 
-export function NewNamedThread({ client, onPick, onClose }: Pick<Props, 'client' | 'onPick'> & { onClose(): void }) {
+export function NewNamedThread({ client, existing, onPick, onClose }: Pick<Props, 'client' | 'onPick'> & {
+  existing?: { id: string; title: string; disabled: boolean };
+  onClose(): void;
+}) {
   const [name, setName] = useState('');
   const [instructions, setInstructions] = useState('');
   const [busy, saving] = useState(false);
   const [error, fail] = useState<string>();
   const attempt = useRef<{ key: string; name: string; instructions: string } | null>(null);
+  const valid = /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(name.trim()) && !/^wt-/i.test(name.trim());
+  const problem = name.trim() && !valid
+    ? 'Start with a letter. Use only letters, digits, _ and -. The prefix wt- is reserved.' : '';
   async function create() {
-    if (busy || !name.trim()) return;
+    if (busy || !valid || existing?.disabled) return;
     saving(true);
     fail(undefined);
     if (attempt.current?.name !== name.trim() || attempt.current.instructions !== instructions) {
       attempt.current = { key: crypto.randomUUID(), name: name.trim(), instructions };
     }
     const input = attempt.current;
-    try { onPick(await client.createBot(input.key, input.name, input.instructions)); }
-    catch (e) { fail(String(e)); saving(false); }
+    try {
+      onPick(existing
+        ? await client.turnIntoBot(existing.id, input.key, input.name, input.instructions)
+        : await client.createBot(input.key, input.name, input.instructions));
+    } catch (e) { fail(e instanceof Error ? e.message : String(e)); saving(false); }
   }
   return <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
-    <DialogContent>
+    <DialogContent className='max-h-[85dvh] min-w-0 overflow-y-auto sm:max-w-md'>
       <DialogHeader>
-        <DialogTitle>New Bot</DialogTitle>
-        <DialogDescription>A Bot is a long-lived Thread. Its name and instructions stay with it.</DialogDescription>
+        <DialogTitle className='flex items-center gap-2'>
+          <HugeiconsIcon icon={BotIcon} className='size-4' aria-hidden />{existing ? 'Turn into Bot' : 'New Bot'}
+        </DialogTitle>
+        <DialogDescription>{existing
+          ? 'History, queue and approvals stay in place. No new turn starts.'
+          : 'A Bot is a long-lived Thread. Its name and instructions stay with it.'}</DialogDescription>
       </DialogHeader>
-      <form className='space-y-4' onSubmit={(event) => { event.preventDefault(); void create(); }}>
-        <label className='block space-y-2 text-sm'>Name
-          <Input autoFocus required maxLength={48} value={name} placeholder='Scout' onChange={(e) => setName(e.target.value)} disabled={busy} />
+      {existing && <div className='flex min-w-0 items-center gap-2 rounded-lg bg-muted px-3 py-2 text-sm'>
+        <HugeiconsIcon icon={BubbleChatIcon} className='size-4 shrink-0 text-muted-foreground' aria-hidden />
+        <span className='truncate'>{existing.title || 'Thread ' + existing.id.slice(-7)}</span>
+      </div>}
+      <form className='min-w-0 space-y-4' onSubmit={(event) => { event.preventDefault(); void create(); }}>
+        <div className='space-y-1.5'>
+          <label className='grid gap-1.5 text-sm font-medium'>Name
+            <Input autoFocus required autoCapitalize='none' autoCorrect='off' spellCheck={false}
+              aria-invalid={!!problem} maxLength={48} value={name} placeholder='Scout'
+              onChange={(e) => { setName(e.target.value); fail(undefined); }} disabled={busy} />
+          </label>
+          {problem ? <p role='alert' className='text-xs text-destructive'>{problem}</p>
+            : existing && <p className='text-xs text-muted-foreground'>The name and instructions stay with this Bot.</p>}
+        </div>
+        <label className='grid gap-1.5 text-sm font-medium'>
+          <span>Standing instructions <span className='font-normal text-muted-foreground'>(optional)</span></span>
+          <Textarea className='min-h-20 font-normal' maxLength={2048} value={instructions} placeholder='What should this Bot do?'
+            onChange={(e) => { setInstructions(e.target.value); fail(undefined); }} disabled={busy} />
         </label>
-        <label className='block space-y-2 text-sm'>Standing instructions (optional)
-          <Textarea maxLength={2048} value={instructions} placeholder='What should this Bot do?' onChange={(e) => setInstructions(e.target.value)} disabled={busy} />
-        </label>
+        {existing && <p className='text-xs/relaxed text-muted-foreground'>Instructions apply from the next turn.{client.triggers && ' You can add a schedule later.'}</p>}
         {error && <p role='alert' className='text-sm text-destructive'>{error}</p>}
         <div className='flex justify-end gap-2'>
           <Button type='button' variant='outline' disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type='submit' disabled={!name.trim()} busy={busy}>Create Bot</Button>
+          <Button type='submit' disabled={!valid || existing?.disabled} busy={busy}>{existing ? 'Turn into Bot' : 'Create Bot'}</Button>
         </div>
       </form>
     </DialogContent>

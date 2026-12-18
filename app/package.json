@@ -10,6 +10,7 @@
     "build": "bun --bun run tsc -p tsconfig.json && bun --bun run vite build",
     "check": "bun run test && bun run build",
     "ui:check": "bun --no-install scripts/ui-check.ts",
+    "ui:cloud": "node --test scripts/cloud-check.ts",
     "ghostty:web": "bun scripts/ghostty.ts web",
     "ios:build": "bun scripts/ios.ts build",
     "ios:install": "bun scripts/ios.ts install",

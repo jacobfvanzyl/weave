@@ -222,6 +222,46 @@ const flows: Record<string, Flow> = {
       await capture('view');
     },
   },
+  promote: {
+    mock: 'home',
+    async run({ page, mod, phone, role, button, capture }) {
+      if (phone) await role('tab', 'Home').click();
+      const needs = role('region', 'Needs you');
+      await needs.getByRole('button', { name: /Open Thread Fix the reconnect test/ }).click();
+      const approval = role('region', 'Approval required');
+      await approval.waitFor();
+      const draft = role('textbox', 'Message Thread');
+      await draft.fill('Check the first connection as well.');
+      await button('Thread actions').click();
+      const action = role('menuitem', 'Turn into Bot');
+      await action.waitFor();
+      await capture('menu');
+      await action.click();
+      const dialog = role('dialog', 'Turn into Bot');
+      await dialog.waitFor();
+      await role('textbox', 'Name').fill('Watchtower');
+      await role('textbox', 'Standing instructions (optional)').fill('Check reconnect behavior on both devices. Flag any gaps in replay.');
+      await capture('name');
+      assert.ok(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth));
+      await button('Turn into Bot').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(await button('Copy Thread ID').textContent(), 'Watchtower');
+      assert.equal(await draft.inputValue(), 'Check the first connection as well.');
+      await approval.getByText('Edit src/host/reconnect.test.ts on a').waitFor();
+      await capture('unchanged');
+      await page.keyboard.press(mod + '+k');
+      await role('combobox', 'Search work and commands').fill('type:bot Watchtower');
+      const result = role('option', /Watchtower/);
+      await result.waitFor();
+      assert.equal(await result.count(), 1);
+      await capture('search');
+      await result.click();
+      await button('Allow').waitFor();
+      await button('Thread actions').click();
+      await role('menuitem', 'Close Thread').waitFor();
+      assert.equal(await action.count(), 0);
+    },
+  },
   named: {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {

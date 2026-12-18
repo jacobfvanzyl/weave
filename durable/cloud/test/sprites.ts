@@ -104,7 +104,7 @@ export async function sprites(t: TestContext) {
     }
     server.addEventListener("message", (e) => {
       try {
-        const bytes = typeof e.data === "string" ? Buffer.from(e.data) : Buffer.from(e.data);
+        const bytes = typeof e.data === "string" ? Buffer.from(e.data) : Buffer.from(new Uint8Array(e.data));
         if (bytes[0] === 0) {
           chunks.push(bytes.subarray(1));
           return;

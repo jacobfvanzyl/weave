@@ -24,6 +24,7 @@ export async function collectPages<T>(
 
 const timestamp = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 8.64e15;
 export function validOverview(row: ThreadOverview, validId: (id: string) => boolean) {
+  if (row?.canTurnIntoBot != null && typeof row.canTurnIntoBot !== 'boolean') return false;
   const { activity, decision, bot, title, updatedAt } = row;
   return validId(row.threadId) && timestamp(updatedAt) &&
     (bot === null || typeof bot === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(bot)) &&

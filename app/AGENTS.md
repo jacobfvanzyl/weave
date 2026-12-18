@@ -90,6 +90,10 @@ check also captures connection health on all three layouts.
 - New Bot on a Dispatcher with a native directory creates a named Thread.
   Use the same conversation and Block as any native Thread. `?mock=native`
   and `bun run ui:check --flow named` exercise this path.
+  Turn into Bot in Thread actions names an eligible personal Thread in place.
+  Keep its view, draft, pending decision and queue intact. Never create,
+  submit or schedule as part of naming it. Use `?mock=home` and
+  `bun run ui:check --flow promote` to check both the menu and ⌘K.
 - In historical fixtures only, a legacy Host Bot is a Session of its own kind (WVE-178): the one at its home on its Host
   (`botDirectory`, `botSessionKey`), which the Host keeps as any other and knows nothing of. The
   app lists it under Bots only (`sessionSummaries` leaves it out, `botSessionKeys`), and as an

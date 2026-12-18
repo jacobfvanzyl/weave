@@ -49,11 +49,12 @@ export function nativeFixture(home = false) {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
-        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1', 'overviewV1', 'processListV1'] }));
+        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1', 'overviewV1', 'processListV1', 'turnIntoBotV1'] }));
         if (request.kind === 'overview') return events.message(JSON.stringify({
           kind: 'overview', before: null,
           threads: [...threads].reverse().map(([threadId, { items, state }], index) => ({
             threadId, bot: bots.get(threadId) ?? null, updatedAt: updatedAt - index * 300_000,
+            canTurnIntoBot: !state.closed && threadId !== child && !bots.has(threadId),
             title: bots.has(threadId) ? null : items.find(entry => entry?.kind === 'input')?.text.slice(0, 100) ?? null,
             activity: state.closed ? 'closed' : state.pending ? 'waiting' : state.active ? 'running' : 'idle',
             decision: state.pending ? { generation: state.head.generation, requestId: state.pending,
@@ -63,6 +64,15 @@ export function nativeFixture(home = false) {
         if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));
+        if (request.kind === 'turnIntoBot') {
+          const { name, threadId, key } = request;
+          if (!threads.has(threadId) || threads.get(threadId)?.state.closed || threadId === child || bots.has(threadId))
+            return events.message(JSON.stringify({ kind: 'error', message: 'Choose an open personal Thread.' }));
+          if ([...bots.values()].some(n => n.toLowerCase() === name.toLowerCase()))
+            return events.message(JSON.stringify({ kind: 'error', message: 'Bot name already reserved.' }));
+          bots.set(threadId, name);
+          return events.message(JSON.stringify({ kind: 'bot', key, bot: { threadId, name } }));
+        }
         if (request.kind !== 'createBot' && request.kind !== 'create') throw Error('Unsupported fixture request');
         const threadId = keys.get(request.key) ?? 'wt-' + crypto.randomUUID().slice(0, 22);
         keys.set(request.key, threadId);

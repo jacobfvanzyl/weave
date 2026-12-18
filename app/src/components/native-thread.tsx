@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { ComputerIcon } from '@hugeicons/core-free-icons';
+import { BotIcon, ComputerIcon } from '@hugeicons/core-free-icons';
+import { NewNamedThread } from './native-threads';
 import { Calendar03Icon, Delete02Icon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { BotSchedules } from './bots/bot-schedules';
 import type { AppController } from '@/app/app-controller';
@@ -41,6 +42,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const [answer, reply] = useState('');
   const [dialog, show] = useState<'close' | 'home'>();
   const [schedules, showSchedules] = useState(false);
+  const [naming, showNaming] = useState(false);
   const [related, showRelated] = useState(false);
   const [choosing, showResources] = useState(false);
   const { openNative, expected, checked, refresh: refreshIndex } = useWorkspace();
@@ -57,9 +59,10 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const first = entries.find(({ item }) => item.kind === 'input')?.item;
   // A restored phone view can open before the sidebar has mounted.
   useEffect(() => {
-    if (!client.ids()) void client.loadBots().catch(() => {});
-  }, [client]);
+    if (online && client.managed && !client.summaries()?.has(id)) void client.refreshThreads().catch(() => {});
+  }, [client, id, online]);
   const bot = useSyncExternalStore(client.subscribe, client.bots).get(id);
+  const summary = useSyncExternalStore(client.subscribe, client.summaries)?.get(id);
   const name = bot ?? (first?.kind === 'input' ? first.text : '');
   const canRemember = !!state && !state.application;
   useEffect(() => {
@@ -127,6 +130,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   useBlockCommand('thread.changes', () => setReviewing(true), focused, canReview);
   const locked = !!state?.closed;
   const disabled = !online || locked || Boolean(sending || uncertain || preparing);
+  const canName = privateView && !locked && !bot && summary?.canTurnIntoBot === true;
   const request = state?.pending ? entries.find(({ item }) =>
     (item.kind === 'question' && item.requestId === state.pending || item.kind === 'toolProposed' && item.approvalId === state.pending)
     && item.turnId === state.active)?.item : undefined;
@@ -208,6 +212,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
     <section aria-label='Thread conversation' data-interaction={view.agUI ? 'ag-ui' : 'native'} className='flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background text-sm'>
       <header {...(!block && dragsWindow())} className={'flex shrink-0 items-center gap-1.5 border-b px-2 ' + (block ? 'h-10' : 'h-[calc(env(safe-area-inset-top)+var(--title-bar-height))] pt-[env(safe-area-inset-top)]')}>
         {leading}
+        {bot && <HugeiconsIcon icon={BotIcon} className='size-4 shrink-0 text-muted-foreground' aria-label='Bot' />}
         <button className='min-w-0 flex-1 truncate px-1 text-left font-medium' title={'Copy ' + id} aria-label='Copy Thread ID'
           onClick={copyId}>
           {copy ?? (name || 'Thread ' + id.slice(-7))}
@@ -246,6 +251,9 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
                 clearTimeout(copyTimer.current);
                 copyTimer.current = setTimeout(() => copiedId(undefined), 3000);
               }}><HugeiconsIcon icon={Link01Icon} />Copy Thread link</DropdownMenuItem>
+              {canName && <DropdownMenuItem disabled={disabled} onClick={() => showNaming(true)}>
+                <HugeiconsIcon icon={BotIcon} />Turn into Bot
+              </DropdownMenuItem>}
               {client.managed && !locked && <DropdownMenuItem disabled={disabled} onClick={() => show('close')}>
                 <HugeiconsIcon icon={Delete02Icon} />Close Thread
               </DropdownMenuItem>}
@@ -275,6 +283,8 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
         apply={(choice, expected) => { view.manage({ kind: 'useResources', choice, expected }); showResources(false); }} />}
       {related && openNative && <NativeRelations key={generation} view={view} client={client}
         online={online} close={() => showRelated(false)} open={openNative} />}
+      {naming && canName && <NewNamedThread client={client} existing={{ id, title: summary.title ?? name.slice(0, 100), disabled }}
+        onClose={() => showNaming(false)} onPick={() => { showNaming(false); refreshIndex?.(); }} />}
       {schedules && <Dialog open onOpenChange={showSchedules}>
         <DialogContent className='max-h-[85dvh] overflow-y-auto text-sm'>
           <DialogHeader>

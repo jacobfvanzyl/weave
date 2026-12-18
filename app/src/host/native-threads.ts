@@ -69,11 +69,26 @@ export class NativeThreads {
       !reply.bots.every((bot) => threadId(bot.threadId) && typeof bot.name === 'string')) {
       throw new Error('Invalid named Thread list.');
     }
-    // Names are immutable. A refresh in flight must not drop a new name.
-    const names = new Map(this.#bots);
-    for (const bot of reply.bots) names.set(bot.threadId, bot.name);
-    this.#bots = names;
+    this.#rememberBots(reply.bots);
     this.#listeners.forEach((notify) => notify());
+  }
+
+  // Names are permanent. Replace the personal title in every local view,
+  // even if an older overview or transcript arrives after the receipt.
+  #rememberBots(named: { threadId: string; name: string }[]) {
+    const names = new Map(this.#bots);
+    for (const bot of named) names.set(bot.threadId, bot.name);
+    const titles = new Map(this.#titles);
+    const summaries = this.#summaries && new Map(this.#summaries);
+    for (const [id, name] of names) {
+      titles.set(id, name);
+      const row = summaries?.get(id);
+      if (row && (row.bot !== name || row.title || row.canTurnIntoBot))
+        summaries?.set(id, { ...row, bot: name, title: null, canTurnIntoBot: false });
+    }
+    this.#titles = titles;
+    this.#bots = names;
+    this.#summaries = summaries;
   }
 
   async createBot(key: string, name: string, instructions: string) {
@@ -82,9 +97,19 @@ export class NativeThreads {
       throw new Error('Invalid Bot receipt.');
     }
     const id = reply.bot.threadId;
-    this.#bots = new Map(this.#bots).set(id, name);
+    this.#rememberBots([reply.bot]);
     ++this.#revision;
     this.#inventory([id, ...(this.#ids ?? []).filter((old) => old !== id)]);
+    return id;
+  }
+  async turnIntoBot(id: string, key: string, name: string, instructions: string) {
+    if (!threadId(id) || !await this.#supports('turnIntoBotV1')) throw Error('This Dispatcher cannot turn a Thread into a Bot.');
+    const reply = await this.#request({ kind: 'turnIntoBot', threadId: id, key, name, instructions });
+    if (reply.kind !== 'bot' || reply.key !== key || reply.bot?.threadId !== id || reply.bot.name !== name)
+      throw new Error('Invalid Bot receipt.');
+    ++this.#revision;
+    this.#rememberBots([reply.bot]);
+    this.#inventory(this.#ids?.includes(id) ? this.#ids : [id, ...(this.#ids ?? [])]);
     return id;
   }
   #ids?: string[];
@@ -140,14 +165,9 @@ export class NativeThreads {
     }, row => row.threadId);
     if (revision !== this.#revision) return;
     this.#summaries = new Map(rows.map(row => [row.threadId, row]));
-    const titles = new Map(this.#titles);
-    const names = new Map(this.#bots);
-    for (const row of rows) {
-      if (row.title) titles.set(row.threadId, row.title);
-      if (row.bot) names.set(row.threadId, row.bot);
-    }
-    this.#titles = titles;
-    this.#bots = names;
+    this.#titles = new Map(this.#titles);
+    for (const row of rows) if (row.title) this.#titles.set(row.threadId, row.title);
+    this.#rememberBots(rows.flatMap(row => row.bot ? [{ threadId: row.threadId, name: row.bot }] : []));
     this.#inventory([...this.#summaries.keys()]);
   }
   #listingProcesses?: Promise<ProcessSummary[]>;
@@ -177,6 +197,7 @@ export class NativeThreads {
     return () => { this.#listeners.delete(listener); };
   };
   remember(id: string, text: string) {
+    if (this.#bots.has(id)) return;
     const title = Array.from(text.trim().replace(/\s+/gu, ' ')).slice(0, 100).join('');
     if (!title || this.#titles.get(id) === title) return;
     this.#titles = new Map(this.#titles).set(id, title);

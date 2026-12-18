@@ -113,6 +113,14 @@ export async function exercise(stage: Stage) {
     assert.equal(client.summaries()?.get(thread)?.decision?.requestId, request);
     const v = await pad.attach(thread);
     assert.equal(v.snapshot().state?.pending, request);
+    const pendingHistory = v.snapshot().entries;
+    assert.equal(client.summaries()?.get(thread)?.canTurnIntoBot, true);
+    assert.equal(await client.turnIntoBot(thread, 'name', 'Builder', 'Inspect the outcome.'), thread);
+    assert.equal(client.bots().get(thread), 'Builder');
+    assert.equal(client.summaries()?.get(thread)?.decision?.requestId, request);
+    assert.equal(v.snapshot().state?.pending, request);
+    assert.deepEqual(v.snapshot().entries, pendingHistory);
+    stage.noCompute();
     approve(v);
     await finished(v, 1);
     stage.noCompute();
@@ -142,8 +150,12 @@ export async function exercise(stage: Stage) {
     pad.stop();
     await stage.wake();
     const back = await mac.reopen();
+    await back.refreshThreads();
+    assert.equal(back.summaries()?.get(thread)?.bot, 'Builder');
+    assert.equal(back.summaries()?.get(thread)?.title, null);
     const replay = await mac.attach(thread);
     assert.deepEqual(replay.snapshot().entries.map(({ item }) => item), entries);
+    assert.doesNotMatch(JSON.stringify(replay.snapshot().entries), /Inspect the outcome/);
     await published(back, link.processId);
     const scheduled = await mac.attach(bot);
     await finished(scheduled, 1);

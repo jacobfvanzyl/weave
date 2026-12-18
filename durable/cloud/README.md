@@ -95,11 +95,13 @@ is missing. It does not read the Mac app's pairing or write to the Keychain.
    see zero Hosts. Have the MacBook request a file edit, then close both
    clients and restart workerd.
 2. Reopen only the iPad client, locate the outstanding decision through
-   Home's directory and answer it. Confirm no Computer was contacted.
+   Home's directory and turn the Thread into a Bot. Check that the same
+   edit is still pending, answer it and confirm no Computer was contacted.
+   The standing instructions first reach the model on the following turn.
    Approve a separate shell call that prints the new input and writes an
    output file. Verify the published revision, read the file back through
    Pi with no Computer and check the private result at the model boundary.
-3. Schedule a Bot, disconnect the iPad and check that both devices have
+3. Schedule a second Bot, disconnect the iPad and check that both devices have
    zero connections when it wakes. Reopen the MacBook, compare the
    transcript, recover the Process logs, observe one run, restart again
    and retire the schedule. Expect one Sprite creation, command and
@@ -119,6 +121,22 @@ test -x "$client" && test -x pandofs/target/debug/pandofs &&
   WEAVE_TEST_CLOUD_CLIENT="$client" WEAVE_TEST_PANDOFS="$PWD/pandofs/target/debug/pandofs" \
   npm run test:cloud --prefix durable
 ```
+
+### Rendered handoff
+
+After `rehearse:cloud`, with Playwright's WebKit installed, run
+`(cd app && bun run build && bun run ui:cloud)`. This loads the built app
+in two clean WebKit contexts at MacBook and iPad sizes. It pairs through
+the form on each device, without mock UI data or registered Hosts. It
+names a waiting Thread on the tablet, finds the original approval under
+the Bot’s name on the Mac, approves the edit, runs one approved command
+and opens its Process to verify output and publication.
+
+Only the synthetic installation is reachable. The browser harness supplies
+the bundled assets in memory. A loopback Node WebSocket stands in for each
+native socket and the two pages generate independent temporary WebCrypto
+keys. The Worker's origin checks are unchanged. Set `WEAVE_TEST_CLOUD_SCREENS`
+to a fresh directory to save screenshots of this synthetic run after pairing.
 
 ## Boundaries for a future pilot
 

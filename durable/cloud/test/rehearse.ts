@@ -94,6 +94,10 @@ test(
       call_id: "read",
       output: "Revision 3\nBytes 0..9 of 9\ncomplete\n",
     });
+    assert.doesNotMatch(JSON.stringify(usage.requests.slice(0, 2)), /Inspect the outcome/);
+    for (const request of usage.requests.slice(2, 6))
+      assert.match(JSON.stringify(request), /Inspect the outcome/);
+    assert.doesNotMatch(JSON.stringify(usage.requests[6]), /Inspect the outcome/);
     assert.match(JSON.stringify(usage.requests[6]), /Only give the summary/);
     assert.ok(!JSON.stringify(usage.requests).includes(token));
     assert.deepEqual(state.failures, []);

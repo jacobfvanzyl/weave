@@ -30,6 +30,43 @@ function directory(reply: (request: DirectoryRequest) => unknown) {
   return { client, requests };
 }
 
+it('checks the promotion receipt before replacing a title and preserves the exact decision across stale pages', async () => {
+  const promotion = { kind: 'turnIntoBot', threadId: second, key: 'k', name: 'Tester', instructions: 'Verify the result.' };
+  const valid = { kind: 'bot', key: 'k', bot: { threadId: second, name: 'Tester' } };
+  const replies = [
+    { ...valid, key: 'unrelated' }, { ...valid, bot: { ...valid.bot, threadId: first } },
+    { ...valid, bot: { ...valid.bot, name: 'Other' } }, valid,
+  ];
+  const { client, requests } = directory(request => {
+    if (request.kind === 'features') return { kind: 'features', features: [...features.features, 'turnIntoBotV1'] };
+    if (request.kind === 'overview')
+      return { kind: 'overview', before: null, threads: [{ ...latest, canTurnIntoBot: true }, older] };
+    if (request.kind === 'turnIntoBot') return replies.shift();
+    throw Error('Unexpected action');
+  });
+  await client.refreshThreads();
+  const submit = () => client.turnIntoBot(second, promotion.key, promotion.name, promotion.instructions);
+  for (let index = 0; index < 3; index++) {
+    await expect(submit()).rejects.toThrow('Invalid Bot receipt');
+    expect(client.bots().has(second)).toBe(false);
+    expect(client.titles().get(second)).toBe(latest.title);
+  }
+  expect(await submit()).toBe(second);
+  expect(requests.slice(-4)).toEqual(Array(4).fill(promotion));
+  expect(client.titles().get(second)).toBe('Tester');
+  await client.refreshThreads();
+  client.remember(second, latest.title!);
+  expect(client.ids()).toEqual([second, first]);
+  expect(client.titles().get(second)).toBe('Tester');
+  expect(client.summaries()?.get(second)).toEqual({ ...latest, title: null, bot: 'Tester', canTurnIntoBot: false });
+});
+
+it('never sends standing instructions to a Dispatcher without promotion support', async () => {
+  const { client, requests } = directory(() => features);
+  await expect(client.turnIntoBot(first, 'name', 'Scout', 'Read the report.')).rejects.toThrow('cannot turn');
+  expect(requests).toEqual([{ kind: 'features' }]);
+});
+
 it('coalesces refreshes and only publishes complete pages from the paired directory', async () => {
   const process = processFixture(first)({ kind: 'list' });
   if (process.kind !== 'list') throw Error('Missing fixtures');
