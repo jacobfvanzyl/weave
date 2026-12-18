@@ -115,6 +115,7 @@ async function fixture(t: TestContext, reusable = false) {
     disk,
     work: "",
     run: (_work: string) => {},
+    beforeTransfer: async () => {},
     cleaned: [] as string[],
     loseClean: false,
     failClean: false,
@@ -231,6 +232,7 @@ async function fixture(t: TestContext, reusable = false) {
             server.accept();
             if (argv.at(-1) === bootstrapReplica) {
               assert.ok(reusable);
+              await f.beforeTransfer();
               let opening = true;
               const peer = python(
                 disk,
@@ -354,6 +356,58 @@ async function fixture(t: TestContext, reusable = false) {
     }>("compute/status");
   return { f, p, mac, ipad, confirmed, status, entry, account };
 }
+
+test(
+  "both devices can inspect and follow a Process during slow checkout and publication",
+  options,
+  async (t) => {
+    const { f, p, mac, ipad } = await fixture(t, true);
+    await p.operator("compute/authorize", f.grant);
+    const gates = ["starting", "publishing"].map((state) => ({
+      state,
+      open: Promise.withResolvers<void>(),
+      resume: Promise.withResolvers<void>(),
+    }));
+    let index = 0;
+    f.beforeTransfer = async () => {
+      const gate = gates[index++];
+      gate.open.resolve();
+      await gate.resume.promise;
+    };
+    const { id, approval } = await control(mac).plan(command, "slow");
+    const deadlines: ReturnType<typeof setTimeout>[] = [];
+    try {
+      await control(mac).action({ kind: "start", id, approval });
+      for (const gate of gates) {
+        await gate.open.promise;
+        let timedOut = false;
+        deadlines.push(
+          setTimeout(() => {
+            timedOut = true;
+            gate.resume.resolve();
+          }, 5000),
+        );
+        const [info, logs] = await Promise.all([
+          control(ipad).action({ kind: "inspect", id }),
+          control(mac).action({ kind: "logs", id, cursor: 0, screen: true }),
+        ]);
+        assert.ok(!timedOut, "read stalled on transfer");
+        assert.ok(info.kind === "status" && logs.kind === "logs");
+        assert.equal(info.process.state, gate.state);
+        assert.equal(logs.process.state, gate.state);
+        if (gate.state === "starting") assert.equal(logs.next, 0);
+        else assert.equal(info.process.exitCode, 7);
+        gate.resume.resolve();
+      }
+      const receipt = await control(ipad).until(id, (job) => job.published != null);
+      assert.equal(receipt.exitCode, 7);
+      assert.equal(f.launches, 1);
+    } finally {
+      for (const d of deadlines) clearTimeout(d);
+      for (const gate of gates) gate.resume.resolve();
+    }
+  },
+);
 
 test("only an owner can authorize a fresh, scoped, budgeted Computer", options, async (t) => {
   const { f, p, status, mac } = await fixture(t);

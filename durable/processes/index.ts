@@ -288,7 +288,17 @@ export class Processes implements Context, Access, ProcessPort {
 
   async #action(caller: string, action: Exclude<ProcessAction, { kind: "plan" | "start" | "resources" }>) {
     if (action.kind === "list") return list(this, caller, action.before);
-    if (!("key" in action)) return this.#serial(action.id, () => control(this, caller, action));
+    if (!("key" in action)) {
+      // The monitor persists starting and publishing before it waits for a
+      // transfer. Readers can use that committed state and the log cursor
+      // immediately. A live Terminal snapshot still orders with input.
+      if (action.kind === "logs" && action.screen) {
+        const { info } = this.store.read(action.id);
+        if (info.mode === "terminal" && info.state === "running")
+          return this.#serial(action.id, () => control(this, caller, action));
+      }
+      return control(this, caller, action);
+    }
     // Control keys belong to the caller across all Processes. Serialize
     // retries before interrupting even a launch on a different Computer.
     return this.#serial("control-" + digest([caller, action.key]), async () => {

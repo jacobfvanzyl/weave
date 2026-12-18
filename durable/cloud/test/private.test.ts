@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { Response } from "miniflare";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -347,5 +348,95 @@ test(
     assert.ok(latest.kind === "tree" && latest.result.kind === "list");
     assert.equal(latest.result.items[0].path, "docs/04097");
     assert.equal(latest.result.items.length, 127);
+  },
+);
+
+test(
+  "a paused import page leaves the published revision readable and a device save wins",
+  options,
+  async (t) => {
+    const paused = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    // Hold the first immutable blob PUT inside the real Tree until a signed
+    // client has read and saved. Only the test bucket receives this wrapper.
+    const p = await privateTree(t, (cfg, dev) => {
+      const modules = cfg.manifest!.modules;
+      modules["production.mjs"] = modules["pilot.mjs"];
+      modules["pilot.mjs"] = {
+        type: "esm",
+        contents: `
+        import { Tree as ProductionTree } from "./production.mjs";
+        export { default, Authority, Compute, Dispatcher, ModelGrant } from "./production.mjs";
+        export class Tree extends ProductionTree {
+          constructor(ctx, env) {
+            const bucket = env.BUCKET;
+            let waiting = true;
+            super(ctx, {...env, BUCKET: {
+              get: bucket.get.bind(bucket),
+              list: bucket.list.bind(bucket),
+              async put(key, ...args) {
+                if (waiting && key.startsWith("private-v1-blob-")) {
+                  waiting = false;
+                  await fetch("https://delay.invalid/blob");
+                }
+                return bucket.put(key, ...args);
+              },
+            }});
+          }
+        }
+      `,
+      };
+      dev.outboundService = {
+        type: "fetcher",
+        async handler(req) {
+          assert.equal(req.url, "https://delay.invalid/blob");
+          paused.resolve();
+          await release.promise;
+          return new Response(null, { status: 204 });
+        },
+      };
+    });
+    const { revision, revisionId } = await p.operator<Base>("tree/initialize", bootstrap);
+    const device = await pair(p);
+    const base = { revision, revisionId };
+    const operation = "import-" + "a".repeat(64);
+    const upload = p.operator<{ token: string }>("tree/import", {
+      kind: "stage",
+      base,
+      operation,
+      previous: null,
+      changes: [{ kind: "put", path: "bulk", data: "eA==", executable: false }],
+    });
+    let timedOut = false;
+    const deadline = setTimeout(() => {
+      timedOut = true;
+      release.resolve();
+    }, 8000);
+    try {
+      await Promise.race([paused.promise, upload.then(() => assert.fail("missing upload barrier"))]);
+      const read = await device.catalog(list);
+      assert.ok(read.kind === "tree" && read.result.kind === "list");
+      assert.equal(read.result.revision, revisionId);
+      assert.deepEqual(read.result.items, []);
+      const save = await device.catalog({
+        kind: "tree",
+        action: { kind: "write", key: "edit", path: "live", data: "eQ==", expected: revisionId },
+      });
+      assert.ok(save.kind === "tree" && save.result.kind === "saved");
+      assert.ok(!timedOut, "client waited behind upload");
+    } finally {
+      clearTimeout(deadline);
+      release.resolve();
+    }
+    const { token } = await upload;
+    assert.deepEqual(await p.operator("tree/import", { kind: "publish", base, operation, token }), {
+      kind: "conflict",
+    });
+    const current = await device.catalog(list);
+    assert.ok(current.kind === "tree" && current.result.kind === "list");
+    assert.deepEqual(
+      current.result.items.map((f) => f.path),
+      ["live"],
+    );
   },
 );

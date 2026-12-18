@@ -128,11 +128,12 @@ export class Dispatcher extends Basic {
   }
 }
 
-// R2 holds every revision and operation receipt. The object orders access,
-// including device changes, Pi tools and publication from a Computer.
+// R2 holds every revision and operation receipt. The object orders head
+// changes from devices, Pi tools and publication from a Computer.
 // An in-flight operation can be interrupted and must be retried unchanged.
 export class Tree extends DurableObject<Live> implements Copies, Store {
   private tail: Promise<void> = Promise.resolve();
+  private pages: Promise<void> = Promise.resolve();
   private earliest = 0;
   private opened?: PrivateRepository;
   private async open() {
@@ -228,19 +229,34 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   current() {
     return this.order(false, (repo) => repo.head());
   }
+  // Limit transfer memory to one page. These calls use an exact retained
+  // base and only write immutable objects. Release the head queue after
+  // opening the repository so devices can read and save during a transfer.
+  // Only commit can advance the head and it must still match the base.
+  private page<T>(fn: (repo: PrivateRepository) => Promise<T>) {
+    const task = this.pages.then(async () => {
+      const repo = await this.order(false, async (repo) => repo);
+      return fn(repo);
+    });
+    this.pages = task.then(
+      () => {},
+      () => {},
+    );
+    return task;
+  }
   // Only internal bindings and the authenticated owner may access the
   // transfer surface. The Thread and device APIs never accept staged data.
   manifest(input: Parameters<Store["manifest"]>[0]) {
-    return this.order(false, (repo) => repo.manifest({ ...input, base: input.base as PrivateBase }));
+    return this.page((repo) => repo.manifest({ ...input, base: input.base as PrivateBase }));
   }
   readFiles(input: Parameters<Store["readFiles"]>[0]) {
-    return this.order(false, (repo) => repo.readFiles({ ...input, base: input.base as PrivateBase }));
+    return this.page((repo) => repo.readFiles({ ...input, base: input.base as PrivateBase }));
   }
   stagePart(input: Part) {
-    return this.order(false, (repo) => repo.stagePart({ ...input, base: input.base as PrivateBase }));
+    return this.page((repo) => repo.stagePart({ ...input, base: input.base as PrivateBase }));
   }
   stage(input: Page) {
-    return this.order(false, (repo) =>
+    return this.page((repo) =>
       repo.stage({
         ...input,
         base: input.base as PrivateBase,
