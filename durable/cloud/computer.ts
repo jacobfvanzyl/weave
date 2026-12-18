@@ -8,6 +8,7 @@ import { execution, filesOnly, selection } from "../native/selection.ts";
 import { connect } from "./socket.ts";
 import { sample, type Copies } from "./checkout.ts";
 import { database } from "./database.ts";
+import type { Limits } from "./budget.ts";
 import { transfer } from "./transfer.ts";
 
 const plan = resolveEnvironment({
@@ -15,7 +16,6 @@ const plan = resolveEnvironment({
   environment: { id: "linux", version: "1", setup: "test -x /bin/bash && test -x /usr/bin/python3" },
 });
 const computer = "sprite";
-const grant = "weave-local-synthetic-sprite-1";
 const profile = {
   id: "small",
   trust: "private",
@@ -28,13 +28,23 @@ const options = execution(filesOnly("files", sample, "Pilot sample"), plan.envir
 ]);
 export const offer = { options, defaults: selection(options[0]) };
 
-export function fleet(storage: DurableObjectStorage, copies: Copies, port: number, token: string) {
+export function fleet(
+  storage: DurableObjectStorage,
+  copies: Copies,
+  port: number,
+  token: string,
+  limitToken: string,
+  limits: Limits,
+) {
+  const grant = `weave-local-synthetic-sprite-2-${limits.pool}-${limits.perRun}`;
+  const runMicros = limits.perRun * 10_000;
   const db = database(storage);
   const provider = new SpriteRuntime({
     db,
     plan,
     connect,
     maxRuntimeMs: 3600000,
+    spend: { cents: limits.perRun, token: limitToken },
     transfer: transfer(db, copies),
     placement: {
       computer: {
@@ -51,7 +61,8 @@ export function fleet(storage: DurableObjectStorage, copies: Copies, port: numbe
   const pool = new ComputerPool({
     db,
     externalClock: true,
-    computers: [{ provider, online: () => true, price: { runMicros: 0, warmMinuteMicros: 0 } }],
+    budgetMicros: limits.pool * 10_000,
+    computers: [{ provider, online: () => true, price: { simulated: true, runMicros, warmMinuteMicros: 0 } }],
   });
   return new Processes({
     pool,
@@ -78,7 +89,14 @@ export function fleet(storage: DurableObjectStorage, copies: Copies, port: numbe
       resolve: () =>
         revision === undefined
           ? null
-          : { tree: sample, grant, revision, profile, environment: plan.environment },
+          : {
+              tree: sample,
+              grant,
+              revision,
+              profile,
+              environment: plan.environment,
+              maxCostMicros: runMicros,
+            },
       current: (op) => op.target.grant === grant && op.target.tree === sample,
     }),
   });

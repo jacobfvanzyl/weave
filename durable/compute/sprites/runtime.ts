@@ -1,7 +1,7 @@
 import type { ProcessHandle, Size } from "../../../protocol/compute/index.ts";
 import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
-import { Api, ApiError, type Access, type Connector } from "./api.ts";
+import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
 import { Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, prepare } from "./prepare.ts";
@@ -15,8 +15,8 @@ export type Transfer = {
 };
 type Options = Omit<ComputerOptions, "replica"> &
   (
-    | { replica: ComputerOptions["replica"]; transfer?: undefined }
-    | { transfer: Transfer; replica?: undefined }
+    | { replica: ComputerOptions["replica"]; transfer?: undefined; spend?: undefined }
+    | { transfer: Transfer; replica?: undefined; spend: Spend }
   ) & { access: Access; maxRuntimeMs: number; connect: Connector };
 
 export class SpriteRuntime extends LeasedProvider {
@@ -52,7 +52,7 @@ export class SpriteRuntime extends LeasedProvider {
     );
     this.#transfer = transfer;
     this.runtime = maxRuntimeMs;
-    this.#api = new Api(access, placement.profile, options.connect);
+    this.#api = new Api(access, placement.profile, options.connect, options.spend);
     for (const entry of this.store.active.values()) {
       if (entry.run && !entry.run.exit && !entry.run.lost) void this.#track(entry).open();
     }
@@ -96,6 +96,7 @@ export class SpriteRuntime extends LeasedProvider {
       machine.id = (await this.#api.lookup(machine)).id;
     }
     this.store.bind(machine);
+    await this.#api.setLimit(machine, () => this.store.bind(machine));
     await this.#api.ready(machine, true);
   }
   protected async ready() {

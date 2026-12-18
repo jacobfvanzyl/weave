@@ -159,7 +159,8 @@ export class Session {
         return;
       }
       try {
-        await this.#api.lookup(machine);
+        if (machine.spendCents !== undefined) await this.#api.ready(machine);
+        else await this.#api.lookup(machine);
       } catch {
         if (!this.#closed) this.#disconnected();
         return;

@@ -4,7 +4,7 @@ import type { Database } from "./database.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Execution, Lease, Output, ProcessStatus } from "../../protocol/compute/index.ts";
 import type { Placement } from "./placement.ts";
-export type Identity = { name: string; label: string; id?: string; deleting?: boolean };
+export type Identity = { name: string; label: string; id?: string; spendCents?: number; deleting?: boolean };
 
 // Private execution evidence. Neither the writer nor machine identity is
 // exposed through ProcessHandle or the Thread journal.

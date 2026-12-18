@@ -34,7 +34,16 @@ export type Access = {
 
 import type { Identity } from "../receipts.ts";
 
+export type Spend = { cents: number; token: string };
+
 type Sprite = {
+  backend?: string;
+  stop_reason?: { reason?: string };
+  spend_limit?: {
+    amount_cents: number;
+    month_spend_cents: number;
+    reached: boolean;
+  } | null;
   name: string;
   organization: string;
   id: string;
@@ -54,12 +63,13 @@ export class ApiError extends Error {
 
 export class Api {
   #base: string;
+  #spend?: Spend;
   #connect: Connector;
   #headers: Record<string, string>;
   #organization: string;
   #config: Record<string, number | boolean>;
 
-  constructor(access: Access, profile: Execution["profile"], connect: Connector) {
+  constructor(access: Access, profile: Execution["profile"], connect: Connector, spend?: Spend) {
     this.#connect = connect;
     const { endpoint, token, organization } = access;
     const cpu = profile.maxCpus ?? 1;
@@ -75,6 +85,20 @@ export class Api {
       ephemeral_disk: false,
     };
     if (!organization || !token) throw Error("Missing Computer credentials");
+    // The pilot provisioner is scoped to a loopback fixture. A qualified
+    // service would need separate custody of the privileged limit setter.
+    if (spend) {
+      if (
+        typeof endpoint === "string" ||
+        !Number.isSafeInteger(spend.cents) ||
+        spend.cents < 1 ||
+        spend.cents > 100_000_000 ||
+        !spend.token ||
+        spend.token === token
+      )
+        throw Error("Invalid Computer allowance");
+      this.#spend = { ...spend };
+    }
     this.#organization = organization;
     this.#headers = { Authorization: "Bearer " + token, "Sprites-Api-Version": "2026-12-01" };
     if (endpoint === "https://api.sprites.dev") this.#base = endpoint;
@@ -93,7 +117,11 @@ export class Api {
       // workerd accepts manual redirects. Fail them below without forwarding authorization.
       const response = await fetch(this.#base + path, {
         method,
-        headers: { ...this.#headers, "Content-Type": "application/json" },
+        headers: {
+          ...this.#headers,
+          ...(method === "PUT" ? { Authorization: "Bearer " + this.#spend!.token } : {}),
+          "Content-Type": "application/json",
+        },
         redirect: "manual",
         body: data === undefined ? undefined : JSON.stringify(data),
         signal: AbortSignal.timeout(30000),
@@ -146,13 +174,60 @@ export class Api {
     return this.#owned(machine, await this.#request("GET", "/" + machine.name));
   }
 
-  async ready(machine: Identity, start = false) {
-    const sprite = await this.lookup(machine);
+  #configuration(sprite: Sprite) {
     if (
       sprite.url_settings?.auth !== "sprite" ||
       Object.entries(this.#config).some(([k, v]) => sprite.config?.[k] !== v)
     )
       throw Error("Computer configuration mismatch");
+  }
+
+  #checkLimit(sprite: Sprite, cents: number) {
+    const limit = sprite.spend_limit;
+    if (
+      sprite.backend !== "sprites_2" ||
+      limit?.amount_cents !== cents ||
+      !Number.isSafeInteger(limit.month_spend_cents) ||
+      limit.month_spend_cents < 0 ||
+      limit.month_spend_cents >= cents ||
+      limit.reached !== false ||
+      sprite.stop_reason?.reason === "spend_limit"
+    )
+      throw Error("Computer spend limit unverified");
+  }
+
+  async setLimit(machine: Identity, persist: () => void) {
+    const spend = this.#spend;
+    if (!spend || machine.spendCents !== undefined) return;
+    const before = await this.lookup(machine);
+    this.#configuration(before);
+    // Set only once, on a newly allocated, cold machine. Record intent
+    // before PUT. Never raise or silently replace an existing limit.
+    if (
+      !machine.id ||
+      before.backend !== "sprites_2" ||
+      before.status !== "cold" ||
+      before.spend_limit != null ||
+      before.stop_reason?.reason === "spend_limit"
+    )
+      throw Error("Cannot set Computer spend limit");
+    machine.spendCents = spend.cents;
+    persist();
+    const body = await this.#request("PUT", "/" + machine.name, {
+      spend_limit: { amount_cents: spend.cents },
+    });
+    const after = this.#owned(machine, body);
+    if (after.status !== "cold") throw Error("Unexpected Computer start");
+    this.#checkLimit(after, spend.cents);
+  }
+
+  async ready(machine: Identity, start = false) {
+    const sprite = await this.lookup(machine);
+    this.#configuration(sprite);
+    if (this.#spend) {
+      if (machine.spendCents !== this.#spend.cents) throw Error("Computer allowance changed");
+      this.#checkLimit(sprite, machine.spendCents);
+    }
     if (sprite.status === "running") return;
     if (!start || !["cold", "warm", "suspended"].includes(sprite.status)) throw Error("Computer unavailable");
     // /start streams status lines. Verify the final state independently.

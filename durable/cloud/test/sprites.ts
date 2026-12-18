@@ -16,11 +16,16 @@ export const command =
 export const clean = "cat src/main.txt; echo complete >result";
 const wait = "sleep 45";
 
-export async function sprites(t: TestContext) {
+export async function sprites(t: TestContext, pool = "30", perRun = "10") {
+  const provisioner = randomBytes(32).toString("base64url");
+  const allowance = { type: "text", value: pool } as const;
   const token = randomBytes(32).toString("base64url");
   const root = mkdtempSync(join(tmpdir(), "weave-fly-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const state = {
+    limits: [] as number[],
+    spendFault: "" as
+      "" | "denied" | "lost" | "higher" | "reached" | "over" | "wrongVM" | "drift" | "unsupported",
     creates: 0,
     deletes: 0,
     installs: 0,
@@ -37,7 +42,16 @@ export async function sprites(t: TestContext) {
     hang: false,
     failTransfer: false,
   };
-  let machine: { name: string; id: string; organization: string; status: string } | undefined;
+  let machine:
+    | {
+        name: string;
+        id: string;
+        organization: string;
+        status: string;
+        backend: string;
+        spend_limit?: { amount_cents: number; reached: boolean; month_spend_cents: number };
+      }
+    | undefined;
   let dir = "",
     current: WebSocket | undefined;
   function output(ws: WebSocket, data: Uint8Array, stream = 1) {
@@ -138,6 +152,9 @@ export async function sprites(t: TestContext) {
     return new Response(null, { status: 101, webSocket: client });
   }
   const options = await withTree(t, undefined, (c, dev) => {
+    c.env!.SPRITES_TEST_LIMIT_TOKEN = { type: "text", value: provisioner };
+    c.env!.SPRITES_TEST_POOL_CENTS = allowance;
+    c.env!.SPRITES_TEST_LIMIT_CENTS = { type: "text", value: perRun };
     c.env!.SPRITES_TEST_PORT = { type: "text", value: "39542" };
     c.env!.SPRITES_TEST_TOKEN = { type: "text", value: token };
     c.env!.COMPUTE = { type: "durable-object", worker: c.name, exportName: "Compute" };
@@ -149,12 +166,16 @@ export async function sprites(t: TestContext) {
       async handler(req, ctx) {
         const url = new URL(req.url);
         if (url.origin !== "http://127.0.0.1:39542") {
-          if (req.headers.get("authorization")?.includes(token)) throw Error("Secret escaped the broker");
+          if ([token, provisioner].some((t) => req.headers.get("authorization")?.includes(t)))
+            throw Error("Secret escaped the broker");
           return prior.handler(req, ctx);
         }
         state.calls++;
         try {
-          assert.equal(req.headers.get("authorization"), "Bearer " + token);
+          assert.equal(
+            req.headers.get("authorization"),
+            "Bearer " + (req.method === "PUT" ? provisioner : token),
+          );
           assert.equal(req.headers.get("sprites-api-version"), "2026-12-01");
           const path = "/v1/sprites/" + machine?.name;
           if (req.method === "POST" && url.pathname === "/v1/sprites") {
@@ -170,17 +191,44 @@ export async function sprites(t: TestContext) {
             assert.equal(data.config.max_cpus, 1);
             if (state.refuse) return new Response(token, { status: 403 });
             if (machine) return new Response(token, { status: 409 });
-            machine = { ...data, id: "staged-vm", organization: "local", status: "cold" };
+            machine = {
+              ...data,
+              id: crypto.randomUUID(),
+              organization: "local",
+              status: "cold",
+              backend: state.spendFault === "unsupported" ? "sprites_1" : "sprites_2",
+            };
             return Response.json(machine);
           }
           if (!machine) return new Response(null, { status: 404 });
-          if (req.method === "GET" && url.pathname === path) return Response.json(machine);
+          if (req.method === "PUT" && url.pathname === path) {
+            assert.equal(machine.status, "cold");
+            assert.equal(machine.spend_limit, undefined);
+            const cents = Number(perRun);
+            assert.deepEqual(await req.json(), { spend_limit: { amount_cents: cents } });
+            state.limits.push(cents);
+            if (state.spendFault === "denied") return new Response(provisioner, { status: 403 });
+            machine.spend_limit = {
+              amount_cents: state.spendFault === "higher" ? cents + 1 : cents,
+              reached: state.spendFault === "reached",
+              month_spend_cents: state.spendFault === "over" ? cents : 0,
+            };
+            if (state.spendFault === "lost") return new Response(null, { status: 502 });
+            if (state.spendFault === "wrongVM") return Response.json({ ...machine, id: "other" });
+            return Response.json(machine);
+          }
+          if (req.method === "GET" && url.pathname === path) {
+            if (state.spendFault === "drift" && machine.spend_limit) machine.spend_limit.amount_cents++;
+            return Response.json(machine);
+          }
           if (req.method === "DELETE" && url.pathname === path) {
             state.deletes++;
             machine = undefined;
             return new Response(null, { status: state.loseDelete ? 502 : 204 });
           }
           if (req.method === "POST" && url.pathname === path + "/start") {
+            assert.equal(machine.spend_limit?.amount_cents, Number(perRun));
+            assert.equal(machine.spend_limit?.reached, false);
             state.starts++;
             machine.status = "running";
             return new Response('{"type":"vm"}\n');
@@ -204,5 +252,14 @@ export async function sprites(t: TestContext) {
       },
     };
   });
-  return { ...options, state, finish, token };
+  return {
+    ...options,
+    state,
+    finish,
+    token,
+    provisioner,
+    setPool(value: string) {
+      Object.assign(allowance, { value });
+    },
+  };
 }

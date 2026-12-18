@@ -17,6 +17,9 @@ export type Requirements = Readonly<{
 // A guaranteed ceiling in millionths of the owner's currency, including
 // setup, runtime, publication and cleanup. Quotes are never estimates.
 export type Price = Readonly<{
+  // Isolated fixtures can reserve simulated credits. No promise about an
+  // external invoice follows from delayed provider spend measurements.
+  simulated?: true;
   runMicros: number;
   warmMinuteMicros: number;
   // Absent means the offer cannot be renewed.

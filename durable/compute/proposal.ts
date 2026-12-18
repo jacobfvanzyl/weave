@@ -222,7 +222,11 @@ export function describe(offer: Offer, op: Operation) {
     const digits = String(amount).padStart(7, "0");
     return digits.slice(0, -6) + "." + digits.slice(-6);
   };
-  const cost = costMicros ? "Maximum " + price(costMicros) + " in account currency" : "No charge";
+  const cost = offer.price.simulated
+    ? "Reserve " + price(costMicros) + " in test credit (simulation only)"
+    : costMicros
+      ? "Maximum " + price(costMicros) + " in account currency"
+      : "No charge";
   return [
     "Computer " + computer.id + (override ? " (explicit selection)" : ""),
     reasons[availability],

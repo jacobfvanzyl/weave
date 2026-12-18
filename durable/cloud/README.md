@@ -42,11 +42,41 @@ bounded logs, lease receipts and Sprites session parser as Node. The
 from alarms. It is separate from both Pi and the Dispatcher. The person port
 is reachable through a signed directory connection. The agent port derives
 its identity from the calling Thread. Plans are cheap and provision nothing.
-The fixture advertises one small Computer with a synthetic zero price and a
-one-hour limit. There is no paid offer.
+The only offer reserves simulated credit for one hour at most. It cannot be
+extended. There is no paid offer.
 
-The test additionally supplies `COMPUTE`, `SPRITES_TEST_PORT` and a disposable
-`SPRITES_TEST_TOKEN`. Only a loopback endpoint is accepted. The fixture
+### Spend controls (WVE-345)
+
+The optional build requires `COMPUTE`, `SPRITES_TEST_PORT`, two distinct
+disposable fixture keys (`SPRITES_TEST_TOKEN` and `SPRITES_TEST_LIMIT_TOKEN`)
+and two positive, integral amounts in simulated cents. `SPRITES_TEST_POOL_CENTS`
+limits the whole installation. `SPRITES_TEST_LIMIT_CENTS` sets the reservation
+and simulated monthly spend limit on each new Sprite. The allowance cannot
+exceed the pool. Missing or invalid configuration disables compute and
+leaves direct file access available.
+
+Planning holds no funds. Changing either amount invalidates outstanding
+approvals. Claim and debit are a single SQLite statement shared by devices,
+Pi and Bots. Exhaustion blocks the next allocation. A lost reply or failed
+run keeps its debit through restarts. The ledger never resets automatically.
+Read `POST /owner/compute/budget` for configured, reserved and remaining
+credit. Its `invoiceCap` is always false.
+
+The fixture creates a cold Sprite. It checks ownership and configuration,
+records intent, sets the spend limit once with the separate provisioner
+credential, then verifies the response and re-reads the Sprite before start.
+A missing, changed, exhausted or unsupported limit prevents startup. The
+provisioner key is never used for execution.
+
+[Fly's monthly spend limit](https://docs.fly.io/sprites/sprites-2/spend-limits)
+requires an administrator or full organization token. Enforcement can lag,
+excludes cold storage and resets monthly. It cannot bound the final invoice.
+Keep the cloud provider disabled pending independently scoped provisioning,
+an agreed billing boundary, external monitoring and authorization for live
+measurement. Never use provider spend estimates as refunds. Do not restore
+the ledger independently of deployment and provider state.
+
+Only a loopback endpoint is accepted. The fixture
 intercepts every outbound request including WebSocket upgrades and executes
 only fixed examples in a temporary directory. It requires Python 3 and Bash.
 The model sees `weave_shell` and the native Process controls. It receives

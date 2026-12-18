@@ -5,6 +5,7 @@ import { nativeFiles } from "../files.ts";
 import { WorkingTree } from "../working-tree.ts";
 import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
 import { processTools } from "../../durable/native/processes.ts";
+import { budgetReport, limits, type BudgetEnv } from "../../durable/cloud/budget.ts";
 import { fleet, offer } from "../../durable/cloud/computer.ts";
 import type { AgentRequest } from "../../durable/processes/contract.ts";
 import type { ProcessAction } from "../../protocol/thread/v2.ts";
@@ -25,14 +26,16 @@ import { repository } from "./repository.ts";
 
 export { default, ModelGrant } from "../../durable/cloud/entry.ts";
 
-type Stage = Env & {
-  BUCKET: R2Bucket;
-  TREES: DurableObjectNamespace<Tree>;
-  PANDOFS_PROFILE: string;
-  COMPUTE?: DurableObjectNamespace<Compute>;
-  SPRITES_TEST_PORT?: string;
-  SPRITES_TEST_TOKEN?: string;
-};
+type Stage = Env &
+  BudgetEnv & {
+    BUCKET: R2Bucket;
+    TREES: DurableObjectNamespace<Tree>;
+    PANDOFS_PROFILE: string;
+    COMPUTE?: DurableObjectNamespace<Compute>;
+    SPRITES_TEST_PORT?: string;
+    SPRITES_TEST_TOKEN?: string;
+    SPRITES_TEST_LIMIT_TOKEN?: string;
+  };
 
 function valid(env: Partial<Stage>): env is Stage {
   return !!env.TREES && !!env.BUCKET && development(env.PUBLIC_URL ?? "", env.PANDOFS_PROFILE);
@@ -41,7 +44,10 @@ function valid(env: Partial<Stage>): env is Stage {
 function computer(env: Partial<Stage>) {
   if (
     !valid(env) ||
+    !limits(env) ||
     !env.SPRITES_TEST_TOKEN ||
+    !env.SPRITES_TEST_LIMIT_TOKEN ||
+    env.SPRITES_TEST_TOKEN === env.SPRITES_TEST_LIMIT_TOKEN ||
     !/^[1-9]\d{0,4}$/.test(env.SPRITES_TEST_PORT ?? "") ||
     Number(env.SPRITES_TEST_PORT) > 65535
   )
@@ -50,6 +56,14 @@ function computer(env: Partial<Stage>) {
 }
 
 export class Dispatcher extends Basic {
+  protected override async owner(method: string, params: unknown): Promise<unknown> {
+    if (method === "compute/budget") {
+      const port = computer(this.env);
+      if (!port) throw Error("Computer unavailable");
+      return port.budget();
+    }
+    return super.owner(method, params);
+  }
   protected override hasProcesses() {
     return !!computer(this.env);
   }
@@ -73,7 +87,12 @@ export class Compute extends DurableObject<Stage> {
       env.TREES.getByName(sample),
       Number(env.SPRITES_TEST_PORT),
       env.SPRITES_TEST_TOKEN!,
+      env.SPRITES_TEST_LIMIT_TOKEN!,
+      limits(env)!,
     ));
+  }
+  budget() {
+    return budgetReport(limits(this.env)!, this.manager().pool.spentMicros);
   }
   private async arm() {
     const storage = this.ctx.storage;
