@@ -1,16 +1,18 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { importTree } from "../../scripts/tree-import.ts";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
 
 const binary = process.env.WEAVE_TEST_TREE_CLI;
 test(
   "the Rust CLI and a second device use one private tree without a Host",
-  { skip: !binary || process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 60000 },
+  { skip: !binary || process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 120000 },
   async (t) => {
     assert.ok(binary && isAbsolute(binary));
     const p = await privateTree(t);
@@ -68,5 +70,22 @@ test(
     await cli(["tree", "write", "after", "--expected", receipt.revision, "--key", "stale"], bytes, true);
     assert.deepEqual(await cli(["tree", "read", path, "--revision", receipt.revision]), bytes);
     assert.deepEqual(await cli(["tree", "read", "after"]), bytes);
+
+    const project = join(dir, "project");
+    const receipts = join(dir, "receipts");
+    await mkdir(project);
+    const large = randomBytes((9 << 20) + 107);
+    await writeFile(join(project, "large.bin"), large);
+    const plan = await importTree(project, undefined, receipts, p.operator);
+    assert.ok("approval" in plan && plan.approval);
+    await importTree(project, plan.approval, receipts, p.operator);
+    const snapshot = JSON.parse((await cli(["tree", "ls"])).toString());
+    assert.equal(snapshot.items.find((e: { path: string }) => e.path === "large.bin").size, large.length);
+    const replacement = randomBytes(256 << 10);
+    await cli(["tree", "write", "large.bin", "--expected", snapshot.revision], replacement);
+    const streamed = await cli(["tree", "read", "large.bin", "--revision", snapshot.revision]);
+    assert.ok(streamed.equals(large), "all 37 chunks of the retained revision must match");
+    assert.ok((await cli(["tree", "read", "large.bin"])).equals(replacement));
+    assert.deepEqual(p.outbound, []);
   },
 );

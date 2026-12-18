@@ -514,7 +514,7 @@ Usage: weave tree <COMMAND>
 
 Commands:
   ls      List one directory page and its revision. Omit path for the root
-  read    Write the complete file to stdout. Use redirection for binary data
+  read    Stream one revision to stdout. Redirect binary data to a file
   write   Create or replace a file with stdin (up to 256 KiB)
   rename  Move one file to an unused path
   remove  Remove one file. Earlier revisions remain readable
@@ -544,7 +544,9 @@ Options:
           Print help
 
 $ weave tree read --help
-Write the complete file to stdout. Use redirection for binary data
+Stream one revision to stdout. Redirect binary data to a file.
+
+Check the exit status before using the result. A failed read can leave a partial file.
 
 Usage: weave tree read [OPTIONS] <PATH>
 
@@ -557,7 +559,7 @@ Options:
           Read this revision even if another device has edited the file
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 
 $ weave tree write --help
 Create or replace a file with stdin (up to 256 KiB)

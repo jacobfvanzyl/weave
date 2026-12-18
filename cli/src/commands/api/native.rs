@@ -41,6 +41,7 @@ use weave_thread_protocol::v2::Protocol;
 use weave_thread_protocol::v2::Rejection;
 use weave_thread_protocol::v2::ResourceAction;
 use weave_thread_protocol::v2::ResourceResult;
+use weave_thread_protocol::v2::TreeAction;
 
 use super::call::Call;
 use crate::dispatcher;
@@ -48,6 +49,7 @@ use crate::host::client_info;
 use crate::paired;
 
 pub(super) const WAIT: Duration = Duration::from_secs(30);
+const REQUEST_LIMIT: usize = 128 * 1024;
 
 // A joined Host's service identity is not a person's device grant.
 async fn connect() -> anyhow::Result<(DispatcherConnection, Via)> {
@@ -118,6 +120,7 @@ impl View {
                 thread_id: self.id.clone(),
                 body,
             },
+            REQUEST_LIMIT,
         )
         .await
     }
@@ -132,9 +135,13 @@ impl View {
     }
 }
 
-async fn write(wire: &mut Carried, value: &impl serde::Serialize) -> anyhow::Result<()> {
+async fn write(
+    wire: &mut Carried,
+    value: &impl serde::Serialize,
+    limit: usize,
+) -> anyhow::Result<()> {
     let mut line = serde_json::to_string(value)?;
-    ensure!(line.len() <= 128 * 1024, "Thread request too large");
+    ensure!(line.len() <= limit, "Thread request too large");
     match wire {
         Carried::Socket(_, w) => {
             line.push('\n');
@@ -165,36 +172,63 @@ async fn read<T: serde::de::DeserializeOwned>(wire: &mut Carried) -> anyhow::Res
     Ok(frame)
 }
 
-async fn directory(via: &Via, request: DirectoryRequest) -> anyhow::Result<DirectoryReply> {
-    timeout(WAIT, async {
-        let (mut wire, opened) = carry::open(
-            via,
-            &client_info("weave-cli"),
-            DIRECTORY_ROUTE,
-            CarriedStream::Host,
+// Directory replies have no request IDs. Keep one request in flight at a
+// time and discard the connection on error, including a timeout.
+pub(super) struct Directory(Carried);
+
+impl Directory {
+    pub(super) async fn connect() -> anyhow::Result<Self> {
+        let (api, via) = timeout(WAIT, connect()).await??;
+        ensure!(
+            api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
+            "Dispatcher has no native Thread directory. Configure a v2 directory for native runs and Bots."
+        );
+        api.shutdown().await;
+        Self::open(&via).await
+    }
+
+    async fn open(via: &Via) -> anyhow::Result<Self> {
+        let (wire, opened) = timeout(
+            WAIT,
+            carry::open(
+                via,
+                &client_info("weave-cli"),
+                DIRECTORY_ROUTE,
+                CarriedStream::Host,
+            ),
         )
-        .await?;
+        .await??;
         ensure!(
             opened.host_id == DIRECTORY_ROUTE,
             "Dispatcher changed directory"
         );
-        write(&mut wire, &request).await?;
-        match read(&mut wire).await? {
-            DirectoryReply::Error { message } => bail!("Thread directory: {message}"),
-            reply => Ok(reply),
-        }
-    })
-    .await?
+        Ok(Self(wire))
+    }
+
+    pub(super) async fn request(
+        &mut self,
+        input: DirectoryRequest,
+    ) -> anyhow::Result<DirectoryReply> {
+        timeout(WAIT, async {
+            // One 256 KiB write needs room for its base64 and JSON envelope.
+            let limit = match &input {
+                DirectoryRequest::Tree {
+                    action: TreeAction::Write { .. },
+                } => 384 * 1024,
+                _ => REQUEST_LIMIT,
+            };
+            write(&mut self.0, &input, limit).await?;
+            match read(&mut self.0).await? {
+                DirectoryReply::Error { message } => bail!("Thread directory: {message}"),
+                reply => Ok(reply),
+            }
+        })
+        .await?
+    }
 }
 
 pub(super) async fn request(input: DirectoryRequest) -> anyhow::Result<DirectoryReply> {
-    let (api, via) = timeout(WAIT, connect()).await??;
-    ensure!(
-        api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
-        "Dispatcher has no native Thread directory. Configure a v2 directory for native runs and Bots."
-    );
-    api.shutdown().await;
-    directory(&via, input).await
+    Directory::connect().await?.request(input).await
 }
 
 enum Operation {
@@ -320,8 +354,10 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                     json!({"caller":"person", "dispatcherId":hello.id, "device":hello.device})
                 );
             } else if hello.features.iter().any(|s| s == NATIVE_DIRECTORY) {
-                let DirectoryReply::List { thread_ids } =
-                    directory(&via, DirectoryRequest::List {}).await?
+                let DirectoryReply::List { thread_ids } = Directory::open(&via)
+                    .await?
+                    .request(DirectoryRequest::List {})
+                    .await?
                 else {
                     bail!("expected Thread inventory")
                 };
