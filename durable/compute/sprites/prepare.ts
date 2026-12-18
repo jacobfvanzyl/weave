@@ -4,10 +4,24 @@ import type { Api } from "./api.ts";
 // A short-lived, non-TTY exec. No script in the URL, viewer, output journal,
 // retry loop or process handles. A lost exit can only lead to a new *check*.
 export async function prepare(api: Api, machine: Identity, script: string, signal: AbortSignal) {
+  const proof = Buffer.from("weave-ready\n");
+  const data = await exchange(api, machine, script, signal, proof.length);
+  if (!data.equals(proof)) throw Error("Environment preparation failed");
+}
+
+// Transfer data only through stdin and bounded stdout of a private helper.
+// Nothing from a helper is forwarded into the user's Process stream.
+export async function exchange(
+  api: Api,
+  machine: Identity,
+  script: string,
+  signal: AbortSignal,
+  limit: number,
+) {
   signal.throwIfAborted();
   const socket = api.connect(machine, { bootstrap: true });
-  await new Promise<void>((resolve, reject) => {
-    const proof = Buffer.from("weave-ready\n");
+  return new Promise<Buffer>((resolve, reject) => {
+    const parts: Buffer[] = [];
     let offset = 0;
     let started = false;
     let finished = false;
@@ -17,7 +31,7 @@ export async function prepare(api: Api, machine: Identity, script: string, signa
       finished = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", fail);
-      if (ok) resolve();
+      if (ok) resolve(Buffer.concat(parts));
       else reject(Error("Environment preparation failed"));
       socket.terminate();
     }
@@ -40,15 +54,15 @@ export async function prepare(api: Api, machine: Identity, script: string, signa
           )
             return fail();
           started = true;
-          socket.send(Buffer.concat([Buffer.from([0]), Buffer.from(script)]));
+          const body = Buffer.from(script);
+          for (let sent = 0; sent < body.length; sent += 65536) {
+            socket.send(Buffer.concat([Buffer.from([0]), body.subarray(sent, sent + 65536)]));
+          }
           socket.send(Buffer.from([4]));
-        } else if (
-          binary &&
-          data[0] === 1 &&
-          data.subarray(1).equals(proof.subarray(offset, offset + data.length - 1))
-        ) {
+        } else if (binary && data[0] === 1 && data.length > 1 && offset + data.length - 1 <= limit) {
+          parts.push(data.subarray(1));
           offset += data.length - 1;
-        } else if (binary && data.length === 2 && data[0] === 3 && data[1] === 0 && offset === proof.length) {
+        } else if (binary && data.length === 2 && data[0] === 3 && data[1] === 0) {
           finish(true);
         } else fail();
       } catch {

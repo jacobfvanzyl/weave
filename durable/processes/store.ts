@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "../compute/database.ts";
 import type { ProcessInfo } from "../../protocol/thread/v2.ts";
 import type { Operation, Receipt } from "../native/types.ts";
 import { inaccessible, type Plan } from "./contract.ts";
@@ -21,8 +21,8 @@ export type Job = {
   renew?: number;
 };
 export class ProcessStore {
-  readonly db: DatabaseSync;
-  constructor(db: DatabaseSync) {
+  readonly db: Database;
+  constructor(db: Database) {
     this.db = db;
     db.exec(`
       CREATE TABLE IF NOT EXISTS processes (
@@ -40,6 +40,7 @@ export class ProcessStore {
   }
 
   atomic<T>(f: () => T) {
+    if (this.db.transactionSync) return this.db.transactionSync(f);
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const result = f();

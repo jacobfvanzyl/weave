@@ -8,6 +8,7 @@ export type Base = Omit<Checkout, "files">;
 export type Publication = { operation: string; base: Base; files: File[] };
 export type Outcome = { kind: "published"; head: Base } | { kind: "conflict" };
 export interface Copies {
+  current(): Promise<Base>;
   checkout(base: Base): Promise<Checkout>;
   publish(proposal: Publication): Promise<Outcome>;
 }

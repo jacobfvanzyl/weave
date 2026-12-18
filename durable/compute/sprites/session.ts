@@ -1,8 +1,14 @@
-import WebSocket from "ws";
+import type { Socket } from "./api.ts";
 import type { Size } from "../../../protocol/compute/index.ts";
 import { checkSize } from "../placement.ts";
 import type { Api } from "./api.ts";
 import type { Receipts, Reservation, Run } from "../receipts.ts";
+
+function timer(action: () => void, ms: number) {
+  const handle = setTimeout(action, ms);
+  handle.unref?.();
+  return handle;
+}
 
 // A viewer only reads SQLite. This connection belongs to the provider and
 // survives the last viewer. Only open() with a directory can start a command.
@@ -11,7 +17,7 @@ export class Session {
   #store: Receipts;
   #entry: Reservation;
   #run: Run;
-  #socket?: WebSocket;
+  #socket?: Socket;
   #retry?: NodeJS.Timeout;
   #deadline?: NodeJS.Timeout;
   #closed = false;
@@ -42,16 +48,19 @@ export class Session {
   async #signal(signal: "TERM" | "KILL") {
     const machine = this.#store.machine!;
     await this.#api.lookup(machine);
-    if (!this.#run.exit && !this.#closed) await this.#api.signal(machine, this.#run.session!, signal);
+    if (this.#run.exit || this.#closed) return;
+    // The exit frame can arrive before the HTTP response to the signal.
+    // Record the stop intent first. Only the exit confirms termination.
+    if (signal === "TERM" && !this.#run.cancelling) {
+      this.#run.cancelling = true;
+      this.#store.save(this.#entry);
+    }
+    await this.#api.signal(machine, this.#run.session!, signal);
   }
 
   async cancel() {
     if (!this.#run.session) throw Error("Unknown process");
     await this.#signal("TERM");
-    if (!this.#closed && !this.#run.exit) {
-      this.#run.cancelling = true;
-      this.#store.save(this.#entry);
-    }
   }
 
   rearm(until: number) {
@@ -67,13 +76,13 @@ export class Session {
       } catch {
         /* Retry while there is still a known session. */
       }
-      if (!this.#closed && !this.#run.exit) this.#deadline = setTimeout(enforce, 5000).unref();
+      if (!this.#closed && !this.#run.exit) this.#deadline = timer(enforce, 5000);
     };
-    this.#deadline = setTimeout(enforce, Math.max(0, until - Date.now())).unref();
+    this.#deadline = timer(enforce, Math.max(0, until - Date.now()));
   }
 
   #send(frame: string | Buffer) {
-    if (!this.#connected || this.#socket?.readyState !== WebSocket.OPEN) throw Error("Process disconnected");
+    if (!this.#connected || this.#socket?.readyState !== 1) throw Error("Process disconnected");
     this.#socket.send(frame);
   }
 
@@ -137,7 +146,7 @@ export class Session {
       return;
     }
     this.#store.save(this.#entry);
-    this.#retry = setTimeout(() => void this.open(), this.#delay).unref();
+    this.#retry = timer(() => void this.open(), this.#delay);
     this.#delay = Math.min(2000, this.#delay * 2);
   }
 
@@ -160,7 +169,7 @@ export class Session {
     const request = launch
       ? { ...launch, program: this.#entry.request.program }
       : { session: run.session!, offset: this.#store.offset(run.handle.id) };
-    let ws: WebSocket;
+    let ws: Socket;
     try {
       ws = this.#api.connect(machine, request);
     } catch {
@@ -171,8 +180,8 @@ export class Session {
     await new Promise<void>((resolve) => {
       let alive = true;
       const heartbeat = setInterval(() => {
-        if (!alive || !this.#connected || ws.readyState !== WebSocket.OPEN) ws.terminate();
-        else {
+        if (!alive || !this.#connected || ws.readyState !== 1) ws.terminate();
+        else if (ws.ping) {
           alive = false;
           ws.ping();
         }

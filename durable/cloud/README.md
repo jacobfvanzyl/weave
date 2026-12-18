@@ -33,3 +33,41 @@ Operator requests use authenticated JSON POSTs under `/owner/` with no browser O
 The model grant belongs exclusively to this installation. `model/status` reports whether it is present or signing in. An authorized future login uses `model/login` with `{"confirm":"device-code"}` and a protected streaming connection. Only the human operator should see the URL and one-time code. Never open that URL automatically. Wait for the final configured flag. An interrupted login may require a new code. Check status before retrying.
 
 `model/revoke` deletes this installation's grant and fences late sign-in and refresh replies. It does not revoke the upstream account or recall a request already sent. Only ModelGrant can update a stored refresh token. Each model invocation needs a current access token. Pi limits a turn to 24 requests of up to 4,096 output tokens each. There is no API-key fallback. This path has only been tested against local substitutes.
+
+## Computers in the optional local build (WVE-343)
+
+The R2 stage uses the same Process service, ComputerPool, launch approval,
+bounded logs, lease receipts and Sprites session parser as Node. The
+`Compute` Durable Object owns a single managed Linux slot and drives recovery
+from alarms. It is separate from both Pi and the Dispatcher. The person port
+is reachable through a signed directory connection. The agent port derives
+its identity from the calling Thread. Plans are cheap and provision nothing.
+The fixture advertises one small Computer with a synthetic zero price and a
+one-hour limit. There is no paid offer.
+
+The test additionally supplies `COMPUTE`, `SPRITES_TEST_PORT` and a disposable
+`SPRITES_TEST_TOKEN`. Only a loopback endpoint is accepted. The fixture
+intercepts every outbound request including WebSocket upgrades and executes
+only fixed examples in a temporary directory. It requires Python 3 and Bash.
+The model sees `weave_shell` and the native Process controls. It receives
+neither provider tokens nor a storage credential.
+
+A fresh lease gets an exclusive copy of the approved revision in a private
+temporary directory. The helper transfers files over framed stdin and
+stdout with the environment cleared. The service verifies the approved
+position again immediately before launch and records intent before sending
+argv. A lost session receipt cannot cause a new exec. On an observed exit,
+including cancellation and nonzero status, the helper inventories twice,
+rejects changing or linked files and excludes local-only paths. It journals
+a bounded payload in the Compute object before asking the Tree to publish.
+Retry uses the original operation and payload. Only a receipt lets the
+service discard the payload, detach and delete the owned Sprite. An
+unconfirmed launch or a publication conflict retains recovery evidence.
+A newer independent revision always needs a new plan.
+
+The fixture has no surviving descendants. A double scan cannot prove that
+background writers have stopped on a live machine. Before a live provider
+can dispose of a writable copy it needs verified quiescence, a tested
+reconciliation and rescue path, and an enforceable spend ceiling.
+This stage does not claim live bidirectional sync or an online personal
+Computer. Neither a real endpoint nor a billing credential is configured.

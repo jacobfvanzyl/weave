@@ -15,15 +15,18 @@ import { control, list, person, type Access } from "./controls.ts";
 
 type Options = {
   pool: ComputerPool;
-  policy(caller: string): Policy;
+  policy(caller: string, atRevision?: number): Policy;
   resources?(): { options: readonly ResourceOption[]; defaults?: Selection };
   // Resolve personal defaults or a Thread's binding even without a home.
-  select(caller: string, request: Resolve): Selection | null | Promise<Selection | null>;
+  select(caller: string, request: Resolve): Selected | null | Promise<Selected | null>;
   // Optional access for a different, explicitly chosen Thread.
   canHandOff?(threadId: string, process: ProcessInfo): boolean;
   now?: () => number;
   pollMs?: number;
 };
+// An asynchronous selection may observe a revision on another authority.
+// Keep that observation local to one proposal, even with concurrent plans.
+type Selected = Selection & { atRevision?: number };
 type Launch = Extract<ProcessAction, { kind: "plan" }>;
 const failed = (text: string): Receipt => ({ state: "failed", text });
 function launch(request: Resolve): Launch {
@@ -81,12 +84,12 @@ export class Processes implements Context, Access, ProcessPort {
     this.#schedule(0);
   }
 
-  service(caller: string): Service {
+  service(caller: string, atRevision?: number): Service {
     // The originating Thread may no longer exist. Fail closed for admission
     // and spending, while retaining a route to reconcile and publish.
     let policy: Policy;
     try {
-      policy = this.#options.policy(caller);
+      policy = this.#options.policy(caller, atRevision);
     } catch {
       policy = { resolve: () => null, current: () => false };
     }
@@ -175,10 +178,11 @@ export class Processes implements Context, Access, ProcessPort {
       if (!resolved || (request.tree && resolved.tree !== request.tree)) throw Error(inaccessible);
       // Selection can supply defaults and restrict a grant. It cannot
       // redirect a field that was already chosen, even by clearing it.
-      const binding = { ...request, ...resolved };
+      const { atRevision, ...resource } = resolved;
+      const binding = { ...request, ...resource };
       for (const k of ["directory", "environment", "compute", "environmentVersion", "computer"] as const)
         if (request[k] != null && binding[k] !== request[k]) throw Error(inaccessible);
-      const service = this.service(caller);
+      const service = this.service(caller, atRevision);
       const target = service.resolve(binding);
       if (!target?.decision || !target.placement || !target.tree || target.revision == null)
         throw Error(inaccessible);

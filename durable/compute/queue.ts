@@ -1,7 +1,7 @@
 // One private database per pool, shared by all of its callers. Pi keeps the
 // approved operation. The provider owns process and publication receipts.
 // This queue stores only routing evidence, FIFO order, charges and idle leases.
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "./database.ts";
 import type { Lease } from "../../protocol/compute/index.ts";
 
 export type Refusal = "cancelled" | "expired" | "denied" | "budget" | "stale" | "failed";
@@ -17,10 +17,10 @@ export type Ticket = {
 };
 
 export class Queue {
-  readonly #db: DatabaseSync;
+  readonly #db: Database;
   readonly id: string;
   readonly limit: number;
-  constructor(db: DatabaseSync, limit: number) {
+  constructor(db: Database, limit: number) {
     this.#db = db;
     this.limit = limit;
     db.exec(`

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "./database.ts";
 import { isDeepStrictEqual } from "node:util";
 import { EnvironmentUnavailable, SpawnRefused } from "../../protocol/compute/index.ts";
 import type { ComputeProvider, Execution, Lease, ProcessHandle, Size } from "../../protocol/compute/index.ts";
@@ -31,14 +31,15 @@ export interface WriterReplica {
 export type Replica =
   | WriterReplica
   | {
-      revision(tree: string): number;
-      checkpoint(tree: string, base: number, process: string, final: boolean): number;
+      readonly exclusive?: boolean;
+      revision(tree: string): number | Promise<number>;
+      checkpoint(tree: string, base: number, process: string, final: boolean): number | Promise<number>;
     };
 
 export interface ComputerOptions {
   placement: Placement;
   plan: EnvironmentPlan;
-  db: DatabaseSync;
+  db: Database;
   replica: Replica;
 }
 
@@ -95,6 +96,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   abstract cancel(handle: ProcessHandle): Promise<void>;
   protected abstract provision(): Promise<void>;
   protected abstract prepareEnvironment(step: Bootstrap): Promise<void>;
+  protected async materialize(_entry: Reservation): Promise<void> {}
   protected abstract ready(): Promise<void>;
   protected abstract dispatch(entry: Reservation, current?: () => boolean): Promise<void>;
   protected abstract cleanup(): Promise<void>;
@@ -142,7 +144,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   inventory() {
     const permanent = this.placement.computer.lifetime === "permanent";
     const host = permanent ? this.store.host() : undefined;
-    const sharing = !this.permission && (!("reserve" in this.replica) || this.replica.live === true);
+    const sharing = this.shareable();
     return {
       sharing,
       runtime: this.runtime,
@@ -187,13 +189,14 @@ export abstract class LeasedProvider implements ComputeProvider {
     );
   }
 
-  #compatible(entry: Reservation, other: Reservation) {
+  private shareable() {
     return (
-      entry.request.shared &&
-      this.#live(other) &&
-      !this.permission &&
-      (!("reserve" in this.replica) || this.replica.live === true)
+      !this.permission && ("reserve" in this.replica ? this.replica.live === true : !this.replica.exclusive)
     );
+  }
+
+  #compatible(entry: Reservation, other: Reservation) {
+    return entry.request.shared && this.#live(other) && this.shareable();
   }
 
   protected sibling(entry: Reservation) {
@@ -328,6 +331,7 @@ export abstract class LeasedProvider implements ComputeProvider {
           await this.replica.verify(sibling, r.request.revision);
         } else await this.replica.ready(r.request.revision);
       }
+      await this.materialize(r);
       r.state = "attached";
       this.store.save(r);
     });
@@ -429,7 +433,7 @@ export abstract class LeasedProvider implements ComputeProvider {
           last,
         );
       } else {
-        run.base = this.replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
+        run.base = await this.replica.checkpoint(r.request.tree, run.base, handle.id, !!run.exit);
       }
       if (run.exit) run.published = run.base;
       this.store.save(r);

@@ -1,6 +1,6 @@
 // One controller and private database for a person's Computers. Services
 // share a queue and a spending limit across Threads and their Sessions.
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "./database.ts";
 import type { Operation, Receipt, Service } from "../native/types.ts";
 import { commands } from "./commands.ts";
 import { approved, describe, digest, propose, reachable, type Offer, type Policy } from "./proposal.ts";
@@ -9,11 +9,13 @@ import { amount } from "./selection.ts";
 export type { Offer, Policy } from "./proposal.ts";
 
 type Options = {
-  db: DatabaseSync;
+  db: Database;
   computers: readonly Offer[];
   budgetMicros?: number;
   maxWarmMs?: number;
   queueMs?: number;
+  // The enclosing Durable Object drives sweep() from its alarm.
+  externalClock?: boolean;
   now?: () => number;
 };
 
@@ -33,10 +35,11 @@ function refusal(reason: Refusal): Receipt {
 export class ComputerPool {
   readonly #computers = new Map<string, Offer>();
   readonly #queue: Queue;
-  readonly database: DatabaseSync;
+  readonly database: Database;
   readonly #now: () => number;
   readonly #maxWarmMs: number;
   readonly #queueMs: number;
+  readonly #external: boolean;
   readonly #working = new Map<string, Promise<void>>();
   readonly #releasing = new Map<string, Promise<void>>();
   #timer?: NodeJS.Timeout;
@@ -48,6 +51,7 @@ export class ComputerPool {
     budgetMicros = 0,
     maxWarmMs = 0,
     queueMs = 300_000,
+    externalClock = false,
     now = Date.now,
   }: Options) {
     if (
@@ -59,6 +63,7 @@ export class ComputerPool {
     )
       throw Error("Invalid Computer limits");
     this.#now = now;
+    this.#external = externalClock;
     this.#maxWarmMs = maxWarmMs;
     this.#queueMs = queueMs;
     const owners = new Set<string>();
@@ -90,6 +95,7 @@ export class ComputerPool {
   }
 
   #schedule() {
+    if (this.#external) return;
     clearTimeout(this.#timer);
     if (this.#closed) return;
     const at = this.#queue.wake();
@@ -98,6 +104,10 @@ export class ComputerPool {
         () => void this.sweep(),
         Math.min(2147483647, Math.max(0, at - this.#now())),
       ).unref();
+  }
+
+  nextSweep() {
+    return this.#queue.wake();
   }
 
   // Only release verified, detached leases. Other leases, including ones

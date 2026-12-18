@@ -1,6 +1,6 @@
 // One private SQLite database and one provider owner per logical Computer.
 // Output and its replay offset commit together, independently of Pi's journal.
-import type { DatabaseSync } from "node:sqlite";
+import type { Database } from "./database.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Execution, Lease, Output, ProcessStatus } from "../../protocol/compute/index.ts";
 import type { Placement } from "./placement.ts";
@@ -43,12 +43,12 @@ export type Reservation = {
 const limit = 64 * 1024;
 
 export class Receipts {
-  #db: DatabaseSync;
+  #db: Database;
   readonly source: string;
   active = new Map<string, Reservation>();
   machine: Identity | null = null;
 
-  constructor(db: DatabaseSync, placement: Placement, organization: string) {
+  constructor(db: Database, placement: Placement, organization: string) {
     this.#db = db;
     db.exec(`
       CREATE TABLE IF NOT EXISTS host (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT);
@@ -129,11 +129,15 @@ export class Receipts {
     // Keep a rolling tail for attached clients and a separate bounded
     // prefix for command results. Offsets always count unencoded bytes.
     const end = offset + bytes.length;
-    this.#db.exec("SAVEPOINT append_frame");
-    try {
+    const write = () => {
       this.#db.prepare("INSERT INTO scrollback VALUES(?,?,?,?)").run(id, end, stream, bytes.subarray(-limit));
       this.#db.prepare("DELETE FROM scrollback WHERE id=? AND offset<=?").run(id, end - limit);
       this.#preview(id, stream, bytes, offset);
+    };
+    if (this.#db.transactionSync) return this.#db.transactionSync(write);
+    this.#db.exec("SAVEPOINT append_frame");
+    try {
+      write();
       this.#db.exec("RELEASE append_frame");
     } catch (error) {
       this.#db.exec("ROLLBACK TO append_frame; RELEASE append_frame");

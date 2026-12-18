@@ -1,7 +1,30 @@
-// Node transport. Keep deployment credentials, URLs and upstream errors on this side.
-import WebSocket from "ws";
+// Sprites transport. Keep deployment credentials, URLs and upstream errors on this side.
+
 import type { Execution } from "../../../protocol/compute/index.ts";
 import { systemPath } from "../bootstrap.ts";
+
+export interface Socket {
+  readonly readyState: number;
+  send(body: Buffer | string): void;
+  terminate(): void;
+  ping?(): void;
+  on(kind: "message", listen: (body: Buffer, binary: boolean) => void): void;
+  on(
+    kind: "unexpected-response",
+    listen: (request: unknown, response: { statusCode?: number; destroy(): void }) => void,
+  ): void;
+  on(kind: "error" | "pong", listen: () => void): void;
+  once(kind: "error" | "close", listen: () => void): void;
+}
+export type Connector = (
+  url: string,
+  options: {
+    headers: Record<string, string>;
+    followRedirects: false;
+    handshakeTimeout: number;
+    maxPayload: number;
+  },
+) => Socket;
 
 export type Access = {
   endpoint: { loopbackPort: number } | "https://api.sprites.dev";
@@ -31,11 +54,13 @@ export class ApiError extends Error {
 
 export class Api {
   #base: string;
+  #connect: Connector;
   #headers: Record<string, string>;
   #organization: string;
   #config: Record<string, number | boolean>;
 
-  constructor(access: Access, profile: Execution["profile"]) {
+  constructor(access: Access, profile: Execution["profile"], connect: Connector) {
+    this.#connect = connect;
     const { endpoint, token, organization } = access;
     const cpu = profile.maxCpus ?? 1;
     const ram = (profile.maxMemoryMiB ?? 1024) / 1024;
@@ -65,10 +90,11 @@ export class Api {
 
   async #request(method: string, path: string, data?: unknown) {
     try {
+      // workerd accepts manual redirects. Fail them below without forwarding authorization.
       const response = await fetch(this.#base + path, {
         method,
         headers: { ...this.#headers, "Content-Type": "application/json" },
-        redirect: "error",
+        redirect: "manual",
         body: data === undefined ? undefined : JSON.stringify(data),
         signal: AbortSignal.timeout(30000),
       });
@@ -183,7 +209,7 @@ export class Api {
         query.set("cols", String(program.size.columns));
       }
     }
-    return new WebSocket(url.href, {
+    return this.#connect(url.href, {
       headers: this.#headers,
       followRedirects: false,
       handshakeTimeout: 5000,
