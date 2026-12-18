@@ -16,6 +16,7 @@ export default defineConfig({
     exports: {
       Dispatcher: exports.durableObject({ storage: "sqlite" }),
       Authority: exports.durableObject({ storage: "sqlite" }),
+      Compute: exports.durableObject({ storage: "sqlite" }),
       Tree: exports.durableObject({ storage: "sqlite" }),
       ModelGrant: exports.durableObject({ storage: "sqlite" }),
     },
@@ -24,6 +25,7 @@ export default defineConfig({
       THREADS: object("Authority"),
       MODEL: object("ModelGrant"),
       TREES: object("Tree"),
+      COMPUTE: object("Compute"),
       BUCKET: bindings.r2({ name: "weave-personal-tree" }),
       PUBLIC_URL: bindings.secret(),
       OWNER_KEY: bindings.secret(),

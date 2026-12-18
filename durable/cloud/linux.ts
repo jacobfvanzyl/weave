@@ -1,0 +1,82 @@
+// Both deployments use the same placement and native Process service.
+// Only the provisioner, access scope and spending authority differ.
+import type { ComputerPool } from "../compute/pool.ts";
+import { resolveEnvironment } from "../compute/environment.ts";
+import { Processes } from "../processes/index.ts";
+import { execution, filesOnly, selection } from "../native/selection.ts";
+import type { Copies } from "./checkout.ts";
+
+export function linux(tree: string, label: string, computer: string) {
+  const plan = resolveEnvironment({
+    tree,
+    environment: { id: "linux", version: "1", setup: "test -x /bin/bash && test -x /usr/bin/python3" },
+  });
+
+  const profile = {
+    id: "small",
+    trust: "private",
+    requires: { os: "linux", tools: ["bash", "python3"] },
+    maxCpus: 1,
+    maxMemoryMiB: 1024,
+  };
+  const options = execution(filesOnly("files", tree, label), plan.environment, profile.id, [computer]);
+  const offer = { options, defaults: selection(options[0]) };
+
+  const placement = {
+    computer: {
+      id: computer,
+      lifetime: "managed" as const,
+      capabilities: { os: "linux", arch: "amd64", tools: ["bash", "python3"] },
+    },
+    tree,
+    environment: plan.environment,
+    profile,
+  };
+  function processes(
+    pool: ComputerPool,
+    copies: Copies,
+    grant: string,
+    runMicros: number,
+    valid: () => boolean = () => true,
+  ) {
+    return new Processes({
+      pool,
+      pollMs: 0,
+      resources: () => (valid() ? offer : { options: [], defaults: offer.defaults }),
+      async select(_caller, r) {
+        if (
+          !valid() ||
+          r.home ||
+          (r.tree && r.tree !== tree) ||
+          r.directory ||
+          (r.computer && r.computer !== computer) ||
+          (r.environment && r.environment !== plan.environment.id) ||
+          (r.compute && r.compute !== profile.id) ||
+          (r.tree && r.compute === null)
+        )
+          return null;
+        return {
+          ...offer.defaults,
+          ...(r.computer ? { computer } : {}),
+          atRevision: (await copies.current()).revision,
+        };
+      },
+      policy: (_caller, revision) => ({
+        resolve: () =>
+          revision === undefined
+            ? null
+            : {
+                tree,
+                grant,
+                revision,
+                profile,
+                environment: plan.environment,
+                maxCostMicros: runMicros,
+              },
+        current: (op) => valid() && op.target.grant === grant && op.target.tree === tree,
+      }),
+    });
+  }
+
+  return { offer, placement, plan, processes };
+}

@@ -10,7 +10,12 @@ import type { Placement } from "../../durable/cloud/authority.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
-import type { TreeAction } from "../../protocol/thread/v2.ts";
+import { Fly, flyOffer } from "../../durable/cloud/fly.ts";
+import { processTools } from "../../durable/native/processes.ts";
+import type { AgentRequest } from "../../durable/processes/contract.ts";
+import type { ProcessAction, TreeAction } from "../../protocol/thread/v2.ts";
+import { Buffer } from "node:buffer";
+import { validateCopy } from "../../durable/cloud/transfer.ts";
 import { archive } from "../../durable/cloud/archive.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
@@ -19,7 +24,11 @@ export { default, ModelGrant } from "../../durable/cloud/entry.ts";
 
 const tree = "working";
 const genesis = "weave-empty-v1";
-type Live = Env & { BUCKET: R2Bucket; TREES: DurableObjectNamespace<Tree> };
+type Live = Env & {
+  COMPUTE?: DurableObjectNamespace<Compute>;
+  BUCKET: R2Bucket;
+  TREES: DurableObjectNamespace<Tree>;
+};
 function configured(env: Partial<Live>): env is Live {
   return !!env.TREES && !!env.BUCKET;
 }
@@ -32,8 +41,55 @@ function binding(env: Env) {
 const status = (base: Base) => ({ tree, revision: base.revision, revisionId: base.revisionId });
 type Inspection = "initialize" | "status" | "verify";
 
+function compute(env: Env) {
+  if (configured(env) && env.MODEL_SEAL) return env.COMPUTE?.getByName("personal");
+}
+
+export class Compute extends DurableObject<Live> {
+  private fly: Fly;
+  constructor(ctx: DurableObjectState, env: Live) {
+    super(ctx, env);
+    if (!env.COMPUTE || !env.MODEL_SEAL || !ctx.id.equals(env.COMPUTE.idFromName("personal")))
+      throw Error("Unavailable");
+    this.fly = new Fly(
+      ctx.storage,
+      {
+        current: () => binding(env).current(),
+        checkout: (base) => binding(env).checkout(base),
+        publish: (data) => binding(env).publish(data),
+      },
+      env.MODEL_SEAL,
+    );
+  }
+  owner(method: string, data: unknown) {
+    return this.fly.owner(method, data);
+  }
+  person(action: ProcessAction) {
+    return this.fly.person(action);
+  }
+  agent(id: string, request: AgentRequest) {
+    return this.fly.agent(id, request);
+  }
+  alarm() {
+    return this.fly.alarm();
+  }
+}
+
 export class Dispatcher extends Basic {
+  protected override hasProcesses() {
+    return !!compute(this.env);
+  }
+  protected override async process(action: ProcessAction) {
+    const port = compute(this.env);
+    if (!port) throw Error("No Computer");
+    return port.person(action);
+  }
   protected override async owner(method: string, params: unknown): Promise<unknown> {
+    if (method.startsWith("compute/")) {
+      const port = compute(this.env);
+      if (!port) throw Error("Computer unavailable");
+      return port.owner(method, params);
+    }
     if (!method.startsWith("tree/")) return super.owner(method, params);
     if (!params || typeof params !== "object" || Array.isArray(params)) throw Error("Invalid input");
     if (
@@ -165,6 +221,7 @@ export class Tree extends DurableObject<Live> implements Copies {
   publish({ base, operation, files }: Publication) {
     return this.order(true, async (repo) => {
       if (!/^computer-[a-zA-Z0-9_.-]{1,100}$/.test(operation)) throw Error("Bad publication");
+      validateCopy(files);
       const result = await repo.publish({ base: base as PrivateBase, operation, files });
       if (result.kind === "published") {
         const receipt = await repo.receipt(operation);
@@ -174,6 +231,19 @@ export class Tree extends DurableObject<Live> implements Copies {
           receipt.revisionId !== result.head.revisionId
         )
           throw Error("Publication unconfirmed");
+        // A receipt alone does not prove which bytes won. Verify the
+        // retained revision even if a subsequent edit has advanced head.
+        const copy = await repo.checkout(result.head);
+        const expected = new Map(files.map((file) => [file.path, file]));
+        if (
+          expected.size !== files.length ||
+          copy.files.length !== expected.size ||
+          !copy.files.every((f) => {
+            const match = expected.get(f.path);
+            return match && match.executable === f.executable && Buffer.from(match.bytes).equals(f.bytes);
+          })
+        )
+          throw Error("Publication does not match stopped snapshot");
       }
       return result;
     });
@@ -187,6 +257,7 @@ export class Authority extends Plain {
     const env = this.env;
     if (child || !configured(env)) return plain;
     const defaults = selection(direct);
+    const managed = !!compute(env);
     return {
       grant: plain.grant,
       resources: defaults,
@@ -202,7 +273,27 @@ export class Authority extends Plain {
         });
         return {
           defaults,
-          resources: () => [direct],
+          resources: () => (managed ? [direct, ...flyOffer.options] : [direct]),
+          ...(managed
+            ? {
+                processes: processTools(
+                  {
+                    person: async () => {
+                      throw Error("Owner required");
+                    },
+                    agent: async (thread, request) => {
+                      const reply = await compute(env)!.agent(thread, request);
+                      try {
+                        return structuredClone(reply);
+                      } finally {
+                        reply[Symbol.dispose]?.();
+                      }
+                    },
+                  },
+                  id,
+                ),
+              }
+            : {}),
           session: () => null,
           files: nativeFiles((t) =>
             t === tree && configured(env) ? { id: "personal-files-v1", files, writable: true } : undefined,

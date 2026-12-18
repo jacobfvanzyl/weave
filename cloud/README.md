@@ -137,6 +137,110 @@ bun run build
 WEAVE_TEST_PANDOFS="$PWD/../pandofs/target/debug/pandofs" WEAVE_TEST_PRIVATE=1 bun run ui:cloud
 ```
 
+## Run a command or Terminal
+
+Files work independently of compute. A Computer requires one explicitly
+funded, disposable [Fly Sprite](https://docs.fly.io/sprites/sprites-2/overview).
+An owner can prepare it on the Mac, then go offline. The Worker handles
+the launch, Terminal and recovery. Preparing the next Computer needs the
+owner terminal again. A paired device cannot create machines, change limits
+or request another allowance. There is no standing Fly organization key in
+the service.
+
+From `cloud/`, use the existing personal `flyctl` sign-in. Verify the
+organization and check that the tree and the previous Computer are clear
+before authorizing paid work.
+
+```sh
+npm run --silent owner -- tree-status
+npm run --silent owner -- computer-status
+flyctl sprites list --org personal --prefix weave- --json | jq -r '.org.name'
+# Only after authorizing the spend, with the verified name from above
+npm run --silent owner -- computer-provision "$personal_org"
+```
+
+The command prepares one cold, private Linux machine with 1 vCPU,
+1 GiB of memory, a 10 GiB disk and a 60-second idle setting. The owner
+sets a USD 0.10 monthly [spend limit](https://docs.fly.io/sprites/sprites-2/spend-limits)
+on that new machine and verifies it before handing it over. Weave reserves
+the whole allowance for one Process. **The actual bill can exceed that amount.** Metering
+can lag and cold storage is billed separately, including during recovery.
+The [two-hour grant](https://docs.fly.io/sprites/api/2026-12-01/tokens/mint-a-token)
+is restricted to read, exec, start, stop and destroy on the verified
+Sprite ID. The Worker stores it sealed. An unused grant closes at
+`startBy` (about 50 minutes after creation). Times are Unix milliseconds.
+
+On the Mac or iPad, choose **Home → Open Process → New Process**, choose
+**Command**, **Background** or **Terminal**, then **Review placement**.
+Check the Working Tree revision, Computer and spending before **Approve
+and start**. Reopen the Process from the other device to follow output
+or take control. Closing a view leaves it running. Exit the shell or
+explicitly stop it to publish. The maximum duration is one hour.
+
+Alternatively, use a fresh key from a paired Mac. Reuse the key and exact
+arguments if a reply is lost. A changed proposal requires a fresh review.
+
+```sh
+weave process resources
+key="$(uuidgen)"
+weave process terminal --shell bash --key "$key" --plan
+# Repeat without --plan to confirm interactively
+weave process terminal --shell bash --key "$key"
+weave process attach "$process_id"
+# Ctrl-] detaches
+weave process inspect "$process_id"
+```
+
+Each launch gets one exclusive copy of the approved tree, limited to
+64 files, 128 entries including directories, 256 KiB per file and 1 MiB
+total. Keep supported files in the initial working directory. Direct edits
+from devices continue against R2. They do not appear in a running shell.
+Only regular files and the executable bit transfer. [Local-only paths](../pandofs/paths.json),
+including `.git`, `.env` and build caches, stay out and disappear on
+disposal. Do not put secrets in commands, logs or ordinary files.
+Use trusted code. The Sprite can reach the network and sees the checked-out
+contents. It receives no R2 credential, provider grant or Weave bearer.
+
+### Recovery and cleanup
+
+Even after a nonzero exit or cancellation, Weave requires a confirmed exit,
+stops the machine cold, starts the collector alone, compares two scans and
+stops it again. It retains the exact bytes, operation and approved base
+through publication. Only a matching receipt and verified checkout permit
+normal disposal. After a lost reply, check `computer-status` and the existing
+Process before doing anything else. Never run the original command again
+to recover publication.
+
+- With `pending.digest`, save the stopped copy to a new private directory.
+  If a newer revision won, inspect both. To retain the current files and
+  import the stopped files under a separate `Recovered-…/files/` folder,
+  explicitly confirm the digest. The combined tree must fit the same limits.
+  If the current files change again, inspect the latest revision before
+  repeating. Wait for the Process to show a published revision.
+- With `captureTicket`, collection failed twice before usable bytes were
+  staged. Preserve the machine. Investigate unsupported files, links, size
+  and provider failures. Keep a separate copy of any irreplaceable edits.
+  If it is safe and there are at least ten minutes left on the grant, the
+  owner can authorize **one** more paid scan. This cannot resume the command.
+- With an unknown launch, uncertain provider state, expired grant or
+  unsuccessful cleanup, retain the machine and receipts. Check the exact
+  name, ID, owner label and state with the personal Fly account. A timeout
+  cannot prove the command stopped, the files were saved or the disk was
+  deleted. Do not authorize another machine over unresolved work.
+- Once `retired`, revoke the child using the saved name. The owner tool
+  checks absence independently. Local allocation receipts under
+  `$XDG_CONFIG_HOME/cloudflare/weave/computers/` contain resource and child IDs.
+  Keep them private, including after an interrupted handoff.
+
+```sh
+npm run --silent owner -- computer-status
+# Use only the action matching the verified state
+npm run --silent owner -- computer-rescue "$new_directory"
+npm run --silent owner -- computer-keep-both "$digest"
+npm run --silent owner -- computer-retry-capture "$capture_ticket"
+npm run --silent owner -- computer-revoke "$retired_name"
+```
+
 ## Administer devices
 
 Run `npm run owner -- pair "My iPad"` or `npm run owner -- pair "My Mac"`.

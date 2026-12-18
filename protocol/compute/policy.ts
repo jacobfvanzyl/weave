@@ -14,12 +14,14 @@ export type Requirements = Readonly<{
   maxCostMicros?: number;
 }>;
 
-// A guaranteed ceiling in millionths of the owner's currency, including
-// setup, runtime, publication and cleanup. Quotes are never estimates.
+// The full admission charge in millionths of the owner's currency. Fixed
+// prices cover the run through cleanup. Metered providers reserve a budget
+// and must disclose that the external invoice can differ.
 export type Price = Readonly<{
   // Isolated fixtures can reserve simulated credits. No promise about an
   // external invoice follows from delayed provider spend measurements.
   simulated?: true;
+  metered?: "USD";
   runMicros: number;
   warmMinuteMicros: number;
   // Absent means the offer cannot be renewed.

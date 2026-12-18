@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { z } from "zod";
+import { computer } from "./computer-admin.ts";
 import { backup, treeStatus } from "./tree-backup.ts";
 
 process.umask(0o077);
@@ -52,7 +53,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -74,7 +75,18 @@ async function run([command, arg, ...rest]: string[]) {
   if (
     rest.length ||
     (arg !== undefined &&
-      !["init", "pair", "revoke-device", "tree-initialize", "tree-backup"].includes(command))
+      ![
+        "init",
+        "pair",
+        "revoke-device",
+        "tree-initialize",
+        "tree-backup",
+        "computer-provision",
+        "computer-rescue",
+        "computer-keep-both",
+        "computer-retry-capture",
+        "computer-revoke",
+      ].includes(command))
   )
     return fail(usage);
   if (command === "init") {
@@ -100,6 +112,12 @@ async function run([command, arg, ...rest]: string[]) {
       "tree-backup",
       "tree-initialize",
       "tree-verify",
+      "computer-provision",
+      "computer-rescue",
+      "computer-keep-both",
+      "computer-retry-capture",
+      "computer-revoke",
+      "computer-status",
     ].includes(command)
   )
     return fail(usage);
@@ -113,12 +131,25 @@ async function run([command, arg, ...rest]: string[]) {
       headers: { authorization: "Bearer " + OWNER_KEY, "content-type": "application/json" },
       body: JSON.stringify(data),
       signal: AbortSignal.timeout(
-        method === "model/login" ? 960000 : method === "tree/verify" ? 300000 : 20000,
+        method === "model/login"
+          ? 960000
+          : method === "tree/verify"
+            ? 300000
+            : method === "compute/authorize"
+              ? 60000
+              : 20000,
       ),
     });
     if (!r.ok) return fail("Operator request failed (HTTP " + r.status + ").");
     return r;
   };
+  if (command.startsWith("computer-")) {
+    const output = await computer(command, arg, dirname(file), async (method, data) =>
+      (await post(method, data)).json(),
+    );
+    console.log(JSON.stringify(output));
+    return;
+  }
   if (command === "tree-backup") {
     if (!arg) return fail(usage);
     const head = await backup(arg, async (method, data) => (await post(method, data)).json());

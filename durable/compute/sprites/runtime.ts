@@ -2,6 +2,7 @@ import type { ProcessHandle, Size } from "../../../protocol/compute/index.ts";
 import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
+import { type AssignedMachine, matches } from "./assigned.ts";
 import { Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, prepare } from "./prepare.ts";
@@ -15,8 +16,15 @@ export type Transfer = {
 };
 type Options = Omit<ComputerOptions, "replica"> &
   (
-    | { replica: ComputerOptions["replica"]; transfer?: undefined; spend?: undefined }
-    | { transfer: Transfer; replica?: undefined; spend: Spend }
+    | { replica: ComputerOptions["replica"]; transfer?: undefined; spend?: undefined; assigned?: undefined }
+    | { transfer: Transfer; replica?: undefined; spend: Spend; assigned?: undefined }
+    | {
+        transfer: Transfer;
+        replica?: undefined;
+        assigned: AssignedMachine;
+        removed(): void;
+        spend?: undefined;
+      }
   ) & { access: Access; maxRuntimeMs: number; connect: Connector };
 
 export class SpriteRuntime extends LeasedProvider {
@@ -24,6 +32,8 @@ export class SpriteRuntime extends LeasedProvider {
   #sessions = new Map<string, Session>();
   #lifetime = new AbortController();
   #transfer?: Transfer;
+  #assigned?: AssignedMachine;
+  #removed?: () => void;
 
   constructor(options: Options) {
     if (options.replica && "reserve" in options.replica)
@@ -44,7 +54,12 @@ export class SpriteRuntime extends LeasedProvider {
             if (!final) return at;
             const entry = [...this.store.active.values()].find((r) => r.run?.handle.id === id);
             if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit receipt");
-            return transfer!.capture(this.#workdir(entry), at, id, this.#exchange);
+            return transfer!.capture(
+              this.#workdir(entry),
+              at,
+              id,
+              this.#assigned ? this.#collect : this.#exchange,
+            );
           },
         },
       },
@@ -52,10 +67,21 @@ export class SpriteRuntime extends LeasedProvider {
     );
     this.#transfer = transfer;
     this.runtime = maxRuntimeMs;
-    this.#api = new Api(access, placement.profile, options.connect, options.spend);
+    this.#assigned = options.assigned;
+    if (options.assigned) this.#removed = options.removed;
+    if (this.#assigned && this.store.machine && !matches(this.#assigned, this.store.machine))
+      throw Error("Stored Computer mismatch");
+    this.#api = new Api(access, placement.profile, options.connect, options.spend, options.assigned);
     for (const entry of this.store.active.values()) {
       if (entry.run && !entry.run.exit && !entry.run.lost) void this.#track(entry).open();
     }
+  }
+
+  override inventory() {
+    // One interactive shell may own the entire checkout. Additional
+    // viewers use the existing session. There is still only one writer.
+    const current = super.inventory();
+    return this.#assigned ? { ...current, terminals: true } : current;
   }
 
   #track(entry: Reservation) {
@@ -81,7 +107,10 @@ export class SpriteRuntime extends LeasedProvider {
 
   protected async provision() {
     let machine = this.store.machine;
-    if (!machine) {
+    if (!machine && this.#assigned) {
+      await this.#api.fresh(this.#assigned);
+      machine = { ...this.#assigned };
+    } else if (!machine) {
       machine = { name: "weave-" + crypto.randomUUID(), label: "owner-" + crypto.randomUUID() };
       this.store.bind(machine);
       try {
@@ -120,6 +149,16 @@ export class SpriteRuntime extends LeasedProvider {
     await this.#api.ready(machine);
     return bytes;
   };
+  #collect: Exchange = async (script, limit) => {
+    const machine = this.store.machine!;
+    await this.#api.cold(machine);
+    try {
+      await this.#api.ready(machine, true);
+      return await this.#exchange(script, limit);
+    } finally {
+      await this.#api.cold(machine);
+    }
+  };
   protected override async materialize(r: Reservation) {
     await this.#transfer?.install(this.#workdir(r), r.request.revision, this.#exchange);
   }
@@ -154,12 +193,14 @@ export class SpriteRuntime extends LeasedProvider {
     const machine = this.store.machine;
     if (machine) {
       try {
+        if (this.#assigned) await this.#api.cold(machine);
         const sprite = await this.#api.lookup(machine);
         this.store.bind({ ...machine, id: sprite.id, deleting: true });
         await this.#api.destroy(machine);
       } catch (error) {
         if (!machine.deleting || !(error instanceof ApiError && error.status === 404)) throw error;
       }
+      this.#removed?.();
       this.store.bind(null);
     }
   }

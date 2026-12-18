@@ -2,6 +2,7 @@
 
 import type { Execution } from "../../../protocol/compute/index.ts";
 import { systemPath } from "../bootstrap.ts";
+import { type AssignedMachine, matches, isolated, unsampled, version } from "./assigned.ts";
 
 export interface Socket {
   readonly readyState: number;
@@ -38,10 +39,14 @@ export type Spend = { cents: number; token: string };
 
 type Sprite = {
   backend?: string;
+  secret_env_names?: string[];
+  last_running_at?: number | null;
   stop_reason?: { reason?: string };
   spend_limit?: {
     amount_cents: number;
-    month_spend_cents: number;
+    month_spend_cents: number | null;
+    spend_estimated_at?: string | null;
+    reached_at?: string | null;
     reached: boolean;
   } | null;
   name: string;
@@ -63,13 +68,22 @@ export class ApiError extends Error {
 
 export class Api {
   #base: string;
+  #assigned?: AssignedMachine;
   #spend?: Spend;
   #connect: Connector;
   #headers: Record<string, string>;
   #organization: string;
   #config: Record<string, number | boolean>;
 
-  constructor(access: Access, profile: Execution["profile"], connect: Connector, spend?: Spend) {
+  constructor(
+    access: Access,
+    profile: Execution["profile"],
+    connect: Connector,
+    spend?: Spend,
+    assigned?: AssignedMachine,
+  ) {
+    if (assigned && (spend || typeof access.endpoint !== "string")) throw Error("Invalid assigned Computer");
+    this.#assigned = assigned;
     this.#connect = connect;
     const { endpoint, token, organization } = access;
     const cpu = profile.maxCpus ?? 1;
@@ -100,7 +114,7 @@ export class Api {
       this.#spend = { ...spend };
     }
     this.#organization = organization;
-    this.#headers = { Authorization: "Bearer " + token, "Sprites-Api-Version": "2026-12-01" };
+    this.#headers = { Authorization: "Bearer " + token, "Sprites-Api-Version": version };
     if (endpoint === "https://api.sprites.dev") this.#base = endpoint;
     else if (
       Number.isInteger(endpoint.loopbackPort) &&
@@ -158,6 +172,7 @@ export class Api {
   }
 
   async create(machine: Identity) {
+    if (this.#assigned) throw Error("Creation unavailable");
     return this.#owned(
       machine,
       await this.#request("POST", "", {
@@ -170,13 +185,22 @@ export class Api {
     ).id;
   }
 
+  #bound(machine: Identity) {
+    if (this.#assigned && !matches(this.#assigned, machine)) throw Error("Wrong assigned Computer");
+  }
+
   async lookup(machine: Identity) {
+    this.#bound(machine);
     return this.#owned(machine, await this.#request("GET", "/" + machine.name));
   }
 
   #configuration(sprite: Sprite) {
     if (
       sprite.url_settings?.auth !== "sprite" ||
+      (this.#assigned &&
+        (!Array.isArray(sprite.secret_env_names) ||
+          sprite.secret_env_names.length !== 0 ||
+          sprite.config?.init !== "auto")) ||
       Object.entries(this.#config).some(([k, v]) => sprite.config?.[k] !== v)
     )
       throw Error("Computer configuration mismatch");
@@ -187,9 +211,12 @@ export class Api {
     if (
       sprite.backend !== "sprites_2" ||
       limit?.amount_cents !== cents ||
-      !Number.isSafeInteger(limit.month_spend_cents) ||
-      limit.month_spend_cents < 0 ||
-      limit.month_spend_cents >= cents ||
+      (!(this.#assigned && unsampled(limit)) &&
+        (limit.month_spend_cents === null ||
+          !Number.isSafeInteger(limit.month_spend_cents) ||
+          limit.month_spend_cents < 0 ||
+          limit.month_spend_cents >= cents)) ||
+      limit.reached_at != null ||
       limit.reached !== false ||
       sprite.stop_reason?.reason === "spend_limit"
     )
@@ -221,9 +248,32 @@ export class Api {
     this.#checkLimit(after, spend.cents);
   }
 
+  async fresh(machine: Identity) {
+    const sprite = await this.lookup(machine);
+    if (!this.#assigned || sprite.status !== "cold" || sprite.last_running_at != null)
+      throw Error("A fresh cold Computer is required");
+    this.#configuration(sprite);
+    this.#checkLimit(sprite, this.#assigned.spendCents);
+    if (!sprite.spend_limit || (!unsampled(sprite.spend_limit) && sprite.spend_limit.month_spend_cents !== 0))
+      throw Error("Computer already used");
+  }
+
+  async cold(machine: Identity) {
+    if (!this.#assigned) throw Error("No assigned Computer");
+    const before = await this.lookup(machine);
+    this.#configuration(before);
+    if (before.status === "cold") return;
+    if (!["running", "warm", "suspended"].includes(before.status)) throw Error("Cannot confirm stop");
+    await this.#request("POST", "/" + machine.name + "/stop", { cold: true });
+    const stopped = await this.lookup(machine);
+    this.#configuration(stopped);
+    if (stopped.status !== "cold") throw Error("Stop unconfirmed");
+  }
+
   async ready(machine: Identity, start = false) {
     const sprite = await this.lookup(machine);
     this.#configuration(sprite);
+    if (this.#assigned) this.#checkLimit(sprite, this.#assigned.spendCents);
     if (this.#spend) {
       if (machine.spendCents !== this.#spend.cents) throw Error("Computer allowance changed");
       this.#checkLimit(sprite, machine.spendCents);
@@ -236,10 +286,21 @@ export class Api {
   }
 
   async destroy(machine: Identity) {
+    this.#bound(machine);
     await this.#request("DELETE", "/" + machine.name);
+    if (this.#assigned) {
+      try {
+        await this.lookup(machine);
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 404) return;
+        throw e;
+      }
+      throw Error("Disposal unconfirmed");
+    }
   }
 
   async signal(machine: Identity, session: string, signal: "TERM" | "KILL") {
+    this.#bound(machine);
     await this.#request("POST", "/" + machine.name + "/exec/" + session + "/kill", { signal });
   }
 
@@ -250,6 +311,7 @@ export class Api {
       | { bootstrap: true }
       | { program: Execution["program"]; directory: string; environment: string },
   ) {
+    this.#bound(machine);
     const url = new URL(this.#base + "/" + machine.name + "/exec");
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
     const query = url.searchParams;
@@ -275,9 +337,11 @@ export class Api {
           "TERM=xterm-256color",
         );
       }
-      query.set("dir", "directory" in request ? request.directory : "/var/tmp");
-      query.set("path", argv[0]);
-      for (const arg of argv) query.append("cmd", arg);
+      const directory = "directory" in request ? request.directory : "/var/tmp";
+      const command = this.#assigned ? isolated(argv, directory, !program) : argv;
+      query.set("dir", this.#assigned ? "/var/tmp" : directory);
+      query.set("path", command[0]);
+      for (const arg of command) query.append("cmd", arg);
       if (program?.mode === "terminal") {
         query.set("tty", "true");
         query.set("rows", String(program.size.rows));

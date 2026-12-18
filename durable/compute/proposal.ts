@@ -224,9 +224,11 @@ export function describe(offer: Offer, op: Operation) {
   };
   const cost = offer.price.simulated
     ? "Reserve " + price(costMicros) + " in test credit (simulation only)"
-    : costMicros
-      ? "Maximum " + price(costMicros) + " in account currency"
-      : "No charge";
+    : offer.price.metered
+      ? "Reserve USD " + price(costMicros) + " for one run · Metering can lag and cold storage is extra"
+      : costMicros
+        ? "Maximum " + price(costMicros) + " in account currency"
+        : "No charge";
   return [
     "Computer " + computer.id + (override ? " (explicit selection)" : ""),
     reasons[availability],
@@ -243,6 +245,9 @@ export function describe(offer: Offer, op: Operation) {
       ? "Stops after " +
         duration(decision!.limitMs) +
         (decision!.hourMicros == null ? "" : " unless extended")
+      : undefined,
+    offer.price.metered && !decision!.shared
+      ? "One writable copy · File changes publish on exit · Concurrent edits can require recovery"
       : undefined,
     decision!.hourMicros != null
       ? "Additional hours " +
