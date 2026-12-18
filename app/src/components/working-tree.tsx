@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, ArrowLeft01Icon, FileEditIcon, Folder01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import { encodeFile, FileRefusal, type FileContents, type Listing, type WorkingTreeFiles } from '@/host/working-tree';
+import { Add01Icon, ArrowLeft01Icon, File01Icon, FileEditIcon, Folder01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { editorLimit, encodeFile, FileRefusal, type FileContents, type Listing, type WorkingTreeFiles } from '@/host/working-tree';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
@@ -9,11 +9,16 @@ import { Spinner } from './ui/spinner';
 import { Textarea } from './ui/textarea';
 
 type Change = Parameters<WorkingTreeFiles['change']>[0];
+type Folder = Listing & { up?: Folder };
 type Draft = { path: string; text: string; original?: FileContents };
 type Confirmation = 'rename' | 'delete' | 'close' | 'back' | 'reload' | 'copy';
 const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 const label = (path: string) => path.slice(path.lastIndexOf('/') + 1);
-const bytes = (n: number) => (n > 1024 ? (n / 1024).toFixed(1) + ' KiB' : n + ' B');
+function bytes(n: number) {
+  if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MiB';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KiB';
+  return n + ' B';
+}
 const tap = 'min-h-9 pointer-coarse:min-h-11';
 const iconTap = tap + ' min-w-9 pointer-coarse:min-w-11';
 const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not open the Working Tree.');
@@ -21,7 +26,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not o
 // Drafts live only in this pairing's open window. Never silently apply an
 // edit to a newer revision, even when a connection drops during a save.
 export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles; onClose(): void }) {
-  const [listing, show] = useState<Listing>();
+  const [listing, show] = useState<Folder>();
   const [draft, edit] = useState<Draft>();
   const [confirm, ask] = useState<Confirmation>();
   const [target, name] = useState('');
@@ -58,13 +63,13 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
     }
   }, []);
   const browse = useCallback(
-    (path: string, revision?: string) =>
+    (path: string, revision?: string, position?: Listing['next'], up?: Folder) =>
       run(async (valid) => {
-        const listing = await files.list(path, revision);
+        const listing = await files.list(path, revision, position);
         if (!valid()) return;
         reset();
         edit(undefined);
-        show(listing);
+        show({ ...listing, up });
       }),
     [files, run, reset],
   );
@@ -94,7 +99,15 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
   const revision = original?.revision ?? listing?.revision;
   const back = () => {
     if (dirty) return ask('back');
+    if (draft && listing && original?.revision === listing.revision) {
+      reset();
+      return edit(undefined);
+    }
     if (draft) return void browse(parent(draft.path));
+    if (listing?.up) {
+      reset();
+      return show(listing.up);
+    }
     void browse(parent(listing?.path ?? ''), revision);
   };
   const apply = async (change: Change, valid: () => boolean) => {
@@ -221,34 +234,43 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
           )}
         </div>
         {!draft ? (
-          <div className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3'>
+          <div
+            key={JSON.stringify([listing?.path, listing?.revision, listing?.offset])}
+            className='min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3'
+          >
             {listing?.items.length === 0 && (
               <p className='px-1 py-10 text-center text-sm text-muted-foreground'>
                 No files yet. Create a file to get started.
               </p>
             )}
-            {listing?.items.map((item) => (
-              <button
-                key={item.path}
-                disabled={busy}
-                className='flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
-                title={item.path}
-                onClick={() =>
-                  item.kind === 'file'
-                    ? void open(item.path, listing.revision)
-                    : void browse(item.path, listing.revision)
-                }
-              >
-                <HugeiconsIcon
-                  icon={item.kind === 'directory' ? Folder01Icon : FileEditIcon}
-                  className='size-4 shrink-0 text-muted-foreground'
-                />
-                <span className='flex-1 truncate'>{label(item.path)}</span>
-                {item.kind === 'file' && (
-                  <span className='text-xs text-muted-foreground tabular-nums'>{bytes(item.size)}</span>
-                )}
-              </button>
-            ))}
+            {listing?.items.map((item) => {
+              const large = item.kind === 'file' && item.size > editorLimit;
+              return (
+                <button
+                  key={item.path}
+                  disabled={busy || large}
+                  className='flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
+                  title={large ? 'Use weave tree read for the complete file.' : item.path}
+                  onClick={() =>
+                    item.kind === 'file'
+                      ? void open(item.path, listing.revision)
+                      : void browse(item.path, listing.revision, undefined, listing)
+                  }
+                >
+                  <HugeiconsIcon
+                    icon={item.kind === 'directory' ? Folder01Icon : large ? File01Icon : FileEditIcon}
+                    className='size-4 shrink-0 text-muted-foreground'
+                  />
+                  <span className='flex-1 truncate'>{label(item.path)}</span>
+                  {item.kind === 'file' && (
+                    <span className='shrink-0 text-right text-xs text-muted-foreground tabular-nums'>
+                      {bytes(item.size)}
+                      {large && <span className='block'>Too large to edit</span>}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
         ) : (
           <div className='flex min-h-0 flex-1 flex-col gap-2 px-4'>
@@ -295,6 +317,29 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
             <div role='alert' className='text-destructive'>
               {problem}
             </div>
+          )}
+          {!draft && listing && (listing.previous || listing.next) && (
+            <nav aria-label='Folder pages' className='flex items-center justify-between gap-2'>
+              <Button
+                className={tap}
+                variant='outline'
+                disabled={busy || !listing.previous}
+                onClick={() => void browse(listing.path, listing.revision, listing.previous, listing.up)}
+              >
+                Previous
+              </Button>
+              <span className='text-xs tabular-nums' aria-live='polite'>
+                {listing.offset + 1}–{listing.offset + listing.items.length}
+              </span>
+              <Button
+                className={tap}
+                variant='outline'
+                disabled={busy || !listing.next}
+                onClick={() => void browse(listing.path, listing.revision, listing.next, listing.up)}
+              >
+                Next
+              </Button>
+            </nav>
           )}
           {confirm ? (
             <div className='flex flex-wrap items-center justify-end gap-2'>

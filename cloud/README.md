@@ -96,19 +96,27 @@ iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
 draft in the open window. Retry the identical operation if the reply was
 lost. A conflict offers a separate copy or explicit reload.
 
-**Client limits.** The current app rejects a directory listing if one
-direct child exceeds 8 MiB or if there are over 4,096 direct children.
-Other folders remain intact. The current `weave tree read` also refuses
-files above 8 MiB. Use a Process to work with those paths. The underlying
-file API can page through the directory and read larger files in pinned
-chunks. The owner import and independent restore support the larger
-storage profile.
+Use **Next** and **Previous** to browse up to 128 entries at a time.
+The pages stay on the same revision, including when another device saves.
+**Refresh files** opens the latest revision. Files over the editor limit
+remain visible with their sizes. Browsing does not download their contents.
+
+`weave tree read` streams files up to 256 MiB in chunks of at most 256 KiB.
+It pins the first revision unless you specify `--revision`. Redirect binary
+data to a file. If the command fails, the output may contain a prefix, so
+check the exit status before using the download. `weave tree write` accepts
+up to 256 KiB. Use [project import](#import-a-project) or a Process to
+publish larger files.
 
 ```sh
 weave tree ls
 # Use the exact revision from ls. Keep the key for a retry of this edit only.
 printf 'First line\n' | weave tree write notes/hello.md --create-only --expected "$revision" --key example-1
 weave tree read notes/hello.md
+
+# Keep the existing download until the new one is complete.
+weave tree read assets/archive.bin --revision "$revision" > archive.bin.part &&
+  mv archive.bin.part archive.bin
 ```
 
 Paired devices reach the single `working` tree through the signed directory.

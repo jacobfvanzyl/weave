@@ -67,6 +67,14 @@ revision 17 confirmed the paired text edit and the binary's edited tail.
 The private bucket had no public endpoint or custom domain. Its only
 lifecycle rule cleaned up incomplete multipart uploads after seven days.
 
+### Installed CLI follow-up
+
+The signed Mac CLI streamed the 9,437,291-byte fixture from retained
+revision 17 with one `weave tree read --revision` command. All 37 chunks
+matched the original edited file's SHA-256 when hashed together. The
+download took 50.47 seconds over the live connection. This check made
+no edits and required no Sprite or model request.
+
 ## Checks away from live infrastructure
 
 The [cloud tests](../../durable/cloud/test/fly.test.ts) use workerd with
@@ -106,6 +114,22 @@ Weave project, compared their text with the source and resolved a
 two-device editing conflict without losing the draft. The checkout's
 largest file was 1,052,032 bytes. Nine files exceeded the editor limit.
 The widest directory contained 124 children.
+
+### Client boundaries
+
+In local workerd, the release CLI streamed a synthetic 256 MiB binary
+through the paired directory into a SHA-256 digest. The first bytes
+arrived after 44 ms and the digest matched at 23.88 s. macOS
+`/usr/bin/time -l` reported 16,515,072 bytes of maximum resident memory
+for the CLI. The import and Worker ran separately. These loopback timings
+exclude the latency of the live service.
+
+The [WebKit check](../../app/scripts/cloud-check.ts) used Mac and iPad
+layouts with 4,097 siblings, including a 9 MiB binary. It browsed to
+the final entry, went back a page, refreshed and opened an edit from the
+other client. The [CLI check](../../durable/cloud/test/tree-cli.test.ts)
+replaced a large file with exactly 256 KiB, then compared the retained
+and current revisions against their respective source bytes.
 
 ### Split file boundary
 

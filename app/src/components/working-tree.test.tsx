@@ -19,6 +19,65 @@ function setup(send: (action: TreeAction) => TreeResult) {
   return { user: userEvent.setup(), close };
 }
 
+it('keeps large files visible and opens small siblings on a later page without reading large bodies', async () => {
+  const requests: TreeAction[] = [];
+  let fail = true;
+  const { user } = setup((action) => {
+    requests.push(action);
+    if (action.kind === 'read') {
+      return {
+        kind: 'read', path: action.path, size: 2, executable: false,
+        data: btoa('ok'), offset: 0, next: null, revision: base,
+      };
+    }
+    if (action.kind !== 'list') throw Error();
+    const page = { kind: 'list' as const, revision: base, path: action.path ?? '' };
+    if (action.path) return { ...page, items: [], next: null };
+    if (!action.offset)
+      return { ...page, items: [{ kind: 'file', path: 'large.bin', size: 256 << 20, executable: false }], next: 1 };
+    if (fail) {
+      fail = false;
+      return { kind: 'refused', reason: 'unavailable' };
+    }
+    return {
+      ...page,
+      items: [
+        { kind: 'file', path: 'plan.md', size: 2, executable: false },
+        { kind: 'directory', path: 'src' },
+      ],
+      next: null,
+    };
+  });
+  const large = await screen.findByRole('button', { name: /large.bin.*256.0 MiB.*Too large to edit/ });
+  expect(large).toHaveProperty('disabled', true);
+  await user.click(large);
+  expect(requests).toHaveLength(1);
+  expect(button('Previous')).toHaveProperty('disabled', true);
+  await user.click(button('Next'));
+  await screen.findByRole('alert');
+  expect(screen.getByText('large.bin')).toBeTruthy();
+  await user.click(button('Next'));
+  await screen.findByText('2–3');
+  expect(screen.queryByText('large.bin')).toBeNull();
+  expect(button('Next')).toHaveProperty('disabled', true);
+  await user.click(screen.getByText('src'));
+  await screen.findByText(/No files yet/);
+  await user.click(button('Back to files'));
+  await user.click(screen.getByText('plan.md'));
+  expect(await screen.findByLabelText('File contents')).toHaveProperty('value', 'ok');
+  await user.click(button('Back to files'));
+  await screen.findByText('2–3');
+  await user.click(button('Previous'));
+  await screen.findByText('large.bin');
+  expect(requests.slice(1)).toEqual([
+    { kind: 'list', offset: 1, revision: base },
+    { kind: 'list', offset: 1, revision: base },
+    { kind: 'list', path: 'src', offset: 0, revision: base },
+    { kind: 'read', path: 'plan.md', revision: base },
+    { kind: 'list', offset: 0, revision: base },
+  ]);
+});
+
 it('retains the draft and retries the exact original operation after a lost save reply', async () => {
   const writes: TreeAction[] = [];
   const { user, close } = setup((action) => {

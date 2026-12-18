@@ -1,11 +1,13 @@
 // Manual integration check against workerd. Use isolated page storage, fixed
 // synthetic replies and the app's browser keys. No saved pairing or live Host.
 import assert from 'node:assert/strict';
-import { readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
 import { bootstrap, privateTree } from '../../durable/cloud/test/private.ts';
+import { importTree } from '../../durable/scripts/tree-import.ts';
 import { withTree } from '../../durable/cloud/test/tree.ts';
 import { clean, sprites } from '../../durable/cloud/test/sprites.ts';
 import type { Pilot } from '../../durable/cloud/test/runtime.ts';
@@ -171,6 +173,58 @@ test('the rendered app pairs two devices and turns a waiting Thread into a Bot w
   }
 });
 
+
+test('Mac and iPad browse past 4096 entries alongside a large binary', {
+  skip: process.env.WEAVE_TEST_PRIVATE !== '1', timeout: 180_000,
+}, async t => {
+  const p = await privateTree(t);
+  await p.operator('tree/initialize', bootstrap);
+  const dir = mkdtempSync(join(tmpdir(), 'weave-files-'));
+  t.after(() => rmSync(dir, { force: true, recursive: true }));
+  const project = join(dir, 'project');
+  const receipts = join(dir, 'receipts');
+  mkdirSync(project);
+  writeFileSync(join(project, 'archive.bin'), Buffer.alloc((9 << 20) + 107, 0xab));
+  for (let i = 1; i <= 4096; i++)
+    writeFileSync(join(project, 'note-' + String(i).padStart(4, '0') + '.md'), 'Original note\n');
+  const plan = await importTree(project, undefined, receipts, p.operator);
+  assert.ok('approval' in plan && plan.approval);
+  await importTree(project, plan.approval, receipts, p.operator);
+  const browser = await webkit.launch();
+  try {
+    const mac = await pair(browser, p, 'MacBook');
+    const pad = await pair(browser, p, 'iPad');
+    for (const client of [mac, pad]) {
+      await client.button('Working Tree files').click();
+      const large = client.button(/archive.bin.*9.0 MiB.*Too large to edit/);
+      await large.waitFor();
+      assert.equal(await large.isDisabled(), true);
+      await client.capture('large-files');
+    }
+    await mac.page.getByText('note-0001.md', { exact: true }).click();
+    await mac.page.getByLabel('File contents').fill('Updated note\n');
+    await mac.button('Save').click();
+    await mac.page.getByText('Saved', { exact: true }).waitFor();
+    // Another device saved while this client was browsing. Page through
+    // the original revision, then explicitly refresh to see that edit.
+    for (let i = 1; i <= 32; i++) {
+      await pad.button('Next').click();
+      await pad.page.getByText('note-' + String(128 * i).padStart(4, '0') + '.md', { exact: true }).waitFor();
+    }
+    assert.equal(await pad.button('Next').isDisabled(), true);
+    await pad.page.getByText('note-4096.md', { exact: true }).click();
+    assert.equal(await pad.page.getByLabel('File contents').inputValue(), 'Original note\n');
+    await pad.button('Back to files').click();
+    await pad.button('Previous').click();
+    await pad.page.getByText('note-3968.md', { exact: true }).waitFor();
+    await pad.button('Refresh files').click();
+    await pad.page.getByText('note-0001.md', { exact: true }).click();
+    assert.equal(await pad.page.getByLabel('File contents').inputValue(), 'Updated note\n');
+    assert.deepEqual([...mac.failures, ...pad.failures, ...p.outbound], []);
+  } finally {
+    await browser.close();
+  }
+});
 
 test('two paired clients edit the same tree with no model, Thread or Computer', {timeout: 60_000}, async t => {
   const liveBundle = process.env.WEAVE_TEST_PRIVATE === '1';

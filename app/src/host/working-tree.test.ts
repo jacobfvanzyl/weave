@@ -11,25 +11,66 @@ function directory(respond: (action: TreeAction) => TreeResult) {
   });
 }
 
-it('pins the entire directory to the first revision and rejects skipped, repeated or outside entries', async () => {
-  const page = { kind: 'list', path: 'work', revision, items: [item], next: 1 } as const;
-  const first = { ...page, items: [item] };
-  const second = { ...page, items: [{ ...item, path: 'work/b' }], next: null };
-  const listing = await directory((action) => {
+it('loads one page at a time and pins all navigation to the first revision', async () => {
+  const total = 4097;
+  const offsets: number[] = [];
+  const files = directory((action) => {
     if (action.kind !== 'list') throw Error();
-    if (!action.offset) return first;
-    expect(action).toEqual({ kind: 'list', path: 'work', revision, offset: 1 });
-    return second;
-  }).list('work');
-  expect(listing.items.map((i) => i.path)).toEqual(['work/a', 'work/b']);
+    const offset = action.offset ?? 0;
+    if (offsets.length) expect(action.revision).toBe(revision);
+    offsets.push(offset);
+    const items = Array.from({ length: Math.min(total - offset, 128) }, (_, i) => ({
+      ...item,
+      path: 'work/' + String(offset + i).padStart(4, '0'),
+      size: i ? 0 : 256 * 1024 * 1024,
+    }));
+    return { kind: 'list', path: 'work', revision, items, next: offset + 128 < total ? offset + 128 : null };
+  });
+  let page = await files.list('work');
+  expect(offsets).toEqual([0]);
+  while (page.next) {
+    expect(page.items).toHaveLength(128);
+    page = await files.list(page.path, page.revision, page.next);
+  }
+  expect(offsets).toHaveLength(33);
+  expect(page.items.map((i) => i.path)).toEqual(['work/4096']);
+  expect(page.previous?.offset).toBe(3968);
+  const back = await files.list(page.path, page.revision, page.previous);
+  expect(back.items[0].path).toBe('work/3968');
+  expect(back.next?.offset).toBe(4096);
+});
+
+it('rejects skipped, repeated, oversized or outside entries, including across short pages', async () => {
+  const first = { kind: 'list' as const, path: 'work', revision, items: [item], next: 1 };
+  const second = { ...first, items: [{ ...item, path: 'work/b' }], next: null };
+  const nextPage = async (reply: TreeResult) => {
+    const files = directory((action) => {
+      if (action.kind !== 'list') throw Error();
+      if (!action.offset) return first;
+      expect(action).toEqual({ kind: 'list', path: 'work', revision, offset: 1 });
+      return reply;
+    });
+    const start = await files.list('work');
+    return files.list(start.path, start.revision, start.next);
+  };
+  expect((await nextPage(second)).items).toEqual(second.items);
   for (const bad of [
     first,
+    { ...second, items: [] },
     { ...second, revision: 'b'.repeat(64) },
     { ...second, next: 4 },
-    ...['other/a', 'work/../a', 'work/x/y', 'work/'].map((path) => ({ ...second, items: [{ ...item, path }] })),
+    { ...second, items: [{ ...item, path: 'work/b' }, { ...item, path: 'work/b' }] },
+    ...['other/a', 'work/../a', 'work/x/y', 'work/', 'work/A'].map((path) => ({ ...second, items: [{ ...item, path }] })),
+    ...[-1, 0.1, 256 * 1024 * 1024 + 1].map((size) => ({ ...second, items: [{ ...item, path: 'work/b', size }] })),
   ]) {
-    await expect(directory((a) => ('offset' in a && a.offset ? bad : first)).list('work')).rejects.toThrow('Invalid');
+    await expect(nextPage(bad)).rejects.toThrow('Invalid');
   }
+});
+
+it('compares Unicode names in the UTF-8 order returned by the server', async () => {
+  const items = ['work/é', 'work/\ue000', 'work/🌲'].map((path) => ({ ...item, path }));
+  const page = await directory(() => ({ kind: 'list', path: 'work', revision, items, next: null })).list('work');
+  expect(page.items).toEqual(items);
 });
 
 it('keeps UTF-8, byte order mark and line endings without exposing a partial or binary file to the editor', async () => {
@@ -51,6 +92,7 @@ it('keeps UTF-8, byte order mark and line endings without exposing a partial or 
   for (const data of ['\0hello', 'A\xff', 'A\nB\r\n']) await expect(from(data)).rejects.toThrow();
   expect(encodeFile('')).toBe('');
   expect(() => encodeFile('é'.repeat(131073))).toThrow('256 KiB');
+  expect((await from('x'.repeat(262144))).size).toBe(262144);
   await expect(from('x'.repeat(262145))).rejects.toThrow('256 KiB');
 });
 

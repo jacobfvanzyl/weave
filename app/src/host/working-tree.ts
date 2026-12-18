@@ -9,7 +9,17 @@ import type {
 
 type Send = (request: DirectoryRequest) => Promise<DirectoryReply>;
 type Change = Extract<TreeAction, { key: string }>;
-export type Listing = { path: string; revision: string; items: TreeEntry[] };
+// Keep one boundary per visited page. A directory may have thousands of
+// pages, and the service can return a short page before the last one.
+type Position = { offset: number; after?: string; previous?: Position };
+export type Listing = {
+  path: string;
+  revision: string;
+  items: TreeEntry[];
+  offset: number;
+  previous?: Position;
+  next?: Position;
+};
 export type FileContents = {
   path: string;
   text: string;
@@ -18,7 +28,9 @@ export type FileContents = {
   revision: string;
   size: number;
 };
-const chunk = 256 * 1024;
+export const editorLimit = 256 * 1024;
+const maxEntries = 262_144;
+const maxFileSize = 256 * 1024 * 1024;
 const reasons: Record<TreeRefusal, string> = {
   conflict: 'The Working Tree changed. Your edit has not replaced the newer version.',
   missing: 'This file or revision is missing.',
@@ -50,14 +62,25 @@ function validPath(path: unknown): path is string {
 export function encodeFile(text: string, original?: FileContents) {
   const normal = text.replace(/\r\n?/g, '\n').replaceAll('\n', original?.newline ?? '\n');
   const bytes = new TextEncoder().encode((original?.bom ? '\ufeff' : '') + normal);
-  if (bytes.length > chunk) throw Error('Save a text file of 256 KiB or less.');
+  if (bytes.length > editorLimit) throw Error('Save a text file of 256 KiB or less.');
   let raw = '';
   for (let i = 0; i < bytes.length; i += 8192) raw += String.fromCharCode(...bytes.subarray(i, i + 8192));
   return btoa(raw);
 }
 
 const validRevision = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const validSize = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 8 * 1024 * 1024;
+const validSize = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= maxFileSize;
+
+// Both directory implementations order siblings by UTF-8 bytes. Check that
+// order across page boundaries too, without retaining all the preceding names.
+const encoder = new TextEncoder();
+function follows(previous: Uint8Array, current: Uint8Array) {
+  const length = Math.min(previous.length, current.length);
+  for (let i = 0; i < length; ++i) {
+    if (previous[i] !== current[i]) return previous[i] < current[i];
+  }
+  return previous.length < current.length;
+}
 
 // The paired directory owns file access. As with a Thread, don't retry an
 // unconfirmed mutation automatically or consult a different pairing.
@@ -79,43 +102,47 @@ export class WorkingTreeFiles {
     return result;
   }
 
-  async list(path = '', revision?: string): Promise<Listing> {
-    const items: TreeEntry[] = [];
-    const seen = new Set<string>();
+  async list(path = '', revision?: string, position: Position = { offset: 0 }): Promise<Listing> {
+    const { offset, previous, after } = position;
+    check(Number.isSafeInteger(offset) && offset >= 0 && offset < maxEntries);
+    check(!offset || (validRevision(revision) && after));
+    const result = await this.#request({ kind: 'list', path: path || undefined, revision, offset });
+    check(result.kind === 'list' && result.path === path && (revision === undefined || revision === result.revision));
+    const { items, next } = result;
+    check(Array.isArray(items) && items.length <= 128 && (!offset || items.length));
+    const end = offset + items.length;
+    check(end <= maxEntries && (next === null || (items.length && next === end && next < maxEntries)));
     const prefix = path ? path + '/' : '';
-    for (;;) {
-      const result = await this.#request({ kind: 'list', path: path || undefined, revision, offset: items.length });
-      check(result.kind === 'list' && result.path === path && (!revision || revision === result.revision));
-      check(Array.isArray(result.items) && result.items.length <= 128 && items.length + result.items.length <= 4096);
-      revision = result.revision;
-      for (const item of result.items) {
-        check(
-          item &&
-            validPath(item.path) &&
-            item.path.startsWith(prefix) &&
-            !item.path.slice(prefix.length).includes('/') &&
-            !seen.has(item.path),
-        );
-        check(
-          item.kind === 'directory' ||
-            (item.kind === 'file' && validSize(item.size) && typeof item.executable === 'boolean'),
-        );
-        seen.add(item.path);
-        items.push(item);
-      }
-      if (result.next === null) break;
-      check(result.items.length && result.next === items.length);
+    let boundary = encoder.encode(after ?? '');
+    for (const item of items) {
+      check(
+        item &&
+          validPath(item.path) &&
+          item.path.startsWith(prefix) &&
+          !item.path.slice(prefix.length).includes('/'),
+      );
+      check(
+        item.kind === 'directory' ||
+          (item.kind === 'file' && validSize(item.size) && typeof item.executable === 'boolean'),
+      );
+      const current = encoder.encode(item.path);
+      check(follows(boundary, current));
+      boundary = current;
     }
-    items.sort(
-      (a, b) => Number(b.kind === 'directory') - Number(a.kind === 'directory') || a.path.localeCompare(b.path),
-    );
-    return { path, revision, items };
+    return {
+      path,
+      revision: result.revision,
+      offset,
+      items,
+      previous,
+      next: next === null ? undefined : { offset: next, after: items[items.length - 1].path, previous: position },
+    };
   }
 
   async open(path: string, revision: string): Promise<FileContents> {
     const r = await this.#request({ kind: 'read', path, revision });
     check(r.kind === 'read' && r.revision === revision && r.path === path && r.offset === 0 && validSize(r.size));
-    if (r.size > chunk) throw Error('This file is over 256 KiB. Use weave tree read for the complete file.');
+    if (r.size > editorLimit) throw Error('This file is over 256 KiB. Use weave tree read for the complete file.');
     check(r.next === null && typeof r.data === 'string' && r.data.length <= 349528);
     let text: string;
     try {
