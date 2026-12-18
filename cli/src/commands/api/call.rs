@@ -1,8 +1,10 @@
 // Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
+use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
+use weave_thread_protocol::v2::TreeAction;
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -46,6 +48,39 @@ pub enum Call {
         expected: String,
         key: String,
         generation: Option<String>,
+    },
+    #[serde(rename = "tree.list")]
+    TreeList {
+        path: Option<String>,
+        revision: Option<String>,
+        offset: Option<u64>,
+    },
+    #[serde(rename = "tree.read")]
+    TreeRead {
+        path: String,
+        revision: Option<String>,
+        offset: Option<u64>,
+    },
+    #[serde(rename = "tree.write")]
+    TreeWrite {
+        path: String,
+        expected: String,
+        key: String,
+        data: String,
+        create_only: Option<bool>,
+    },
+    #[serde(rename = "tree.rename")]
+    TreeRename {
+        path: String,
+        expected: String,
+        key: String,
+        to: String,
+    },
+    #[serde(rename = "tree.remove")]
+    TreeRemove {
+        path: String,
+        expected: String,
+        key: String,
     },
     #[serde(rename = "process.resources")]
     ProcessResources {},
@@ -219,10 +254,75 @@ pub enum Call {
     },
 }
 impl Call {
-    pub(super) fn process(self) -> Option<ProcessAction> {
+    pub(super) fn directory(self) -> Option<DirectoryRequest> {
         match self {
-            Self::ProcessResources {} => Some(ProcessAction::Resources {}),
-            Self::ProcessList { before } => Some(ProcessAction::List { before }),
+            Self::TreeList {
+                path,
+                revision,
+                offset,
+            } => Some(DirectoryRequest::Tree {
+                action: TreeAction::List {
+                    path,
+                    revision,
+                    offset,
+                },
+            }),
+            Self::TreeRead {
+                path,
+                revision,
+                offset,
+            } => Some(DirectoryRequest::Tree {
+                action: TreeAction::Read {
+                    path,
+                    revision,
+                    offset,
+                },
+            }),
+            Self::TreeWrite {
+                path,
+                expected,
+                key,
+                data,
+                create_only,
+            } => Some(DirectoryRequest::Tree {
+                action: TreeAction::Write {
+                    path,
+                    expected,
+                    key,
+                    data,
+                    create_only,
+                },
+            }),
+            Self::TreeRename {
+                path,
+                expected,
+                key,
+                to,
+            } => Some(DirectoryRequest::Tree {
+                action: TreeAction::Rename {
+                    path,
+                    expected,
+                    key,
+                    to,
+                },
+            }),
+            Self::TreeRemove {
+                path,
+                expected,
+                key,
+            } => Some(DirectoryRequest::Tree {
+                action: TreeAction::Remove {
+                    path,
+                    expected,
+                    key,
+                },
+            }),
+            Self::ProcessResources {} => Some(DirectoryRequest::Process {
+                action: ProcessAction::Resources {},
+            }),
+            Self::ProcessList { before } => Some(DirectoryRequest::Process {
+                action: ProcessAction::List { before },
+            }),
             Self::ProcessPlan {
                 key,
                 command,
@@ -232,31 +332,39 @@ impl Call {
                 tree,
                 choice,
                 expected,
-            } => Some(ProcessAction::Plan {
-                key,
-                command,
-                background,
-                shell,
-                name,
-                tree,
-                choice,
-                expected,
+            } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Plan {
+                    key,
+                    command,
+                    background,
+                    shell,
+                    name,
+                    tree,
+                    choice,
+                    expected,
+                },
             }),
-            Self::ProcessStart { id, approval } => Some(ProcessAction::Start { id, approval }),
-            Self::ProcessInspect { id } => Some(ProcessAction::Inspect { id }),
-            Self::ProcessLogs { id, cursor, screen } => {
-                Some(ProcessAction::Logs { id, cursor, screen })
-            }
+            Self::ProcessStart { id, approval } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Start { id, approval },
+            }),
+            Self::ProcessInspect { id } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Inspect { id },
+            }),
+            Self::ProcessLogs { id, cursor, screen } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Logs { id, cursor, screen },
+            }),
             Self::ProcessInput {
                 id,
                 key,
                 epoch,
                 text,
-            } => Some(ProcessAction::Input {
-                id,
-                key,
-                epoch,
-                text,
+            } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Input {
+                    id,
+                    key,
+                    epoch,
+                    text,
+                },
             }),
             Self::ProcessResize {
                 id,
@@ -264,36 +372,46 @@ impl Call {
                 epoch,
                 columns,
                 rows,
-            } => Some(ProcessAction::Resize {
-                id,
-                key,
-                epoch,
-                columns,
-                rows,
+            } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Resize {
+                    id,
+                    key,
+                    epoch,
+                    columns,
+                    rows,
+                },
             }),
             Self::ProcessHandoff {
                 id,
                 key,
                 epoch,
                 thread_id,
-            } => Some(ProcessAction::Handoff {
-                id,
-                key,
-                epoch,
-                thread_id,
+            } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Handoff {
+                    id,
+                    key,
+                    epoch,
+                    thread_id,
+                },
             }),
-            Self::ProcessStop { id, key } => Some(ProcessAction::Stop { id, key }),
-            Self::ProcessBackground { id, key } => Some(ProcessAction::Background { id, key }),
+            Self::ProcessStop { id, key } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Stop { id, key },
+            }),
+            Self::ProcessBackground { id, key } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Background { id, key },
+            }),
             Self::ProcessExtend {
                 id,
                 key,
                 hours,
                 keep_alive,
-            } => Some(ProcessAction::Extend {
-                id,
-                key,
-                hours,
-                keep_alive,
+            } => Some(DirectoryRequest::Process {
+                action: ProcessAction::Extend {
+                    id,
+                    key,
+                    hours,
+                    keep_alive,
+                },
             }),
             _ => None,
         }

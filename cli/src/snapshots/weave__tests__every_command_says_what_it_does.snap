@@ -11,6 +11,7 @@ Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
+  tree         Browse and edit the shared Working Tree without starting a Computer
   process      List and control shared Processes and persistent Terminals
   whoami       Show your Dispatcher and authenticated device
   run          Run one prompt on a native Thread
@@ -502,6 +503,121 @@ Options:
 
       --key <KEY>
           Reuse only with the same definition and base revision
+
+  -h, --help
+          Print help
+
+$ weave tree --help
+Browse and edit the shared Working Tree without starting a Computer
+
+Usage: weave tree <COMMAND>
+
+Commands:
+  ls      List one directory page and its revision. Omit path for the root
+  read    Write the complete file to stdout. Use redirection for binary data
+  write   Create or replace a file with stdin (up to 256 KiB)
+  rename  Move one file to an unused path
+  remove  Remove one file. Earlier revisions remain readable
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+$ weave tree ls --help
+List one directory page and its revision. Omit path for the root
+
+Usage: weave tree ls [OPTIONS] [PATH]
+
+Arguments:
+  [PATH]
+
+
+Options:
+      --revision <REVISION>
+
+
+      --offset <OFFSET>
+          Continue at the previous page's next offset
+
+  -h, --help
+          Print help
+
+$ weave tree read --help
+Write the complete file to stdout. Use redirection for binary data
+
+Usage: weave tree read [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>
+
+
+Options:
+      --revision <REVISION>
+          Read this revision even if another device has edited the file
+
+  -h, --help
+          Print help
+
+$ weave tree write --help
+Create or replace a file with stdin (up to 256 KiB)
+
+Usage: weave tree write [OPTIONS] --expected <EXPECTED> <PATH>
+
+Arguments:
+  <PATH>
+          A file path relative to the Working Tree root
+
+Options:
+      --expected <EXPECTED>
+          Exact revision from tree ls. A newer save causes a conflict
+
+      --key <KEY>
+          Retry only with the identical path, revision and contents
+
+      --create-only
+          Refuse to replace an existing file
+
+  -h, --help
+          Print help
+
+$ weave tree rename --help
+Move one file to an unused path
+
+Usage: weave tree rename [OPTIONS] --expected <EXPECTED> <PATH> <TO>
+
+Arguments:
+  <PATH>
+          A file path relative to the Working Tree root
+
+  <TO>
+
+
+Options:
+      --expected <EXPECTED>
+          Exact revision from tree ls. A newer save causes a conflict
+
+      --key <KEY>
+          Retry only with the identical path, revision and contents
+
+  -h, --help
+          Print help
+
+$ weave tree remove --help
+Remove one file. Earlier revisions remain readable
+
+Usage: weave tree remove [OPTIONS] --expected <EXPECTED> <PATH>
+
+Arguments:
+  <PATH>
+          A file path relative to the Working Tree root
+
+Options:
+      --expected <EXPECTED>
+          Exact revision from tree ls. A newer save causes a conflict
+
+      --key <KEY>
+          Retry only with the identical path, revision and contents
 
   -h, --help
           Print help

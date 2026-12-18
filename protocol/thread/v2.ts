@@ -32,7 +32,7 @@ export type Body =
       partial: string;
     };
 export type Rejection =
-  "staleGeneration" | "keyConflict" | "staleTurn" | "requestClosed" | "forbidden" | "invalid";
+  "staleGeneration" | "keyConflict" | "staleTurn" | "requestClosed" | "forbidden" | "inferenceBlocked" | "invalid";
 export type Queued =
   { kind: "input"; turnId: string; text: string } | { kind: "steer"; turnId: string; text: string };
 export type Item =
@@ -215,6 +215,7 @@ export type DirectoryRequest =
   | { kind: "features" }
   | { kind: "overview"; before: number | null }
   | { kind: "process"; action: ProcessAction }
+  | { kind: "tree"; action: TreeAction }
   | { kind: "templates" }
   | { kind: "template"; template: string }
   | { kind: "publishTemplate"; key: string; name: string; base: number; definition: TemplateDefinition }
@@ -230,11 +231,29 @@ export type DirectoryReply =
   | { kind: "templates"; refs: string[] }
   | { kind: "template"; version: TemplateVersion }
   | { kind: "process"; result: ProcessResult }
+  | { kind: "tree"; result: TreeResult }
   | { kind: "bot"; key: string; bot: NamedThread }
   | { kind: "bots"; bots: NamedThread[] }
   | { kind: "created"; key: string; threadId: string }
   | { kind: "list"; threadIds: string[] }
   | { kind: "error"; message: string };
+
+/** The paired person's shared Working Tree. Never accepts a bucket, URL or arbitrary object ID. */
+export type TreeAction =
+  | { kind: "list"; path?: string | null; revision?: string | null; offset?: number | null }
+  | { kind: "read"; path: string; revision?: string | null; offset?: number | null }
+  | { kind: "write"; path: string; expected: string; key: string; data: string; createOnly?: boolean | null }
+  | { kind: "rename"; path: string; expected: string; key: string; to: string }
+  | { kind: "remove"; path: string; expected: string; key: string };
+export type TreeEntry =
+  | { kind: "directory"; path: string }
+  | { kind: "file"; path: string; size: number; executable: boolean };
+export type TreeResult =
+  | { kind: "list"; path: string; revision: string; items: TreeEntry[]; next: number | null }
+  | { kind: "read"; path: string; revision: string; offset: number; data: string; size: number; executable: boolean; next: number | null }
+  | { kind: "saved"; path: string; revision: string; key: string }
+  | { kind: "refused"; reason: TreeRefusal };
+export type TreeRefusal = "conflict" | "missing" | "invalid" | "forbidden" | "limit" | "unavailable";
 
 /** Only the authenticated directory accepts person actions. References convey no authority. */
 export type ProcessAction =

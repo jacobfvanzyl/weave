@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { verifyPairedFiles } from "./paired-files.ts";
 import { withTree } from "./tree.ts";
 import { pair } from "./client.ts";
 import { development, profile } from "../checkout.ts";
@@ -92,5 +93,17 @@ test(
     assert.equal(list.objects.filter(({ key }) => key.startsWith("pfs-operation-v1-")).length, 2);
     assert.equal(usage.rejected.length, 0);
     second.close();
+  },
+);
+
+test(
+  "paired devices share files without a Thread and preserve racing edits and exact receipts",
+  options,
+  async (t) => {
+    const { p, usage } = await withTree(t);
+    await verifyPairedFiles(p);
+    assert.equal(usage.requests.length, 0);
+    assert.equal(usage.refresh, 0);
+    assert.deepEqual(usage.rejected, []);
   },
 );

@@ -215,7 +215,7 @@ test(
     assert.deepEqual(await thread.until("rejected"), {
       kind: "rejected",
       key: "paused",
-      reason: "forbidden",
+      reason: "inferenceBlocked",
     });
     thread.close();
     await p.restart();

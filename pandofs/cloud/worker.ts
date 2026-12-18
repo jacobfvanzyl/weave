@@ -8,7 +8,7 @@ import { processTools } from "../../durable/native/processes.ts";
 import { budgetReport, limits, type BudgetEnv } from "../../durable/cloud/budget.ts";
 import { fleet, offer } from "../../durable/cloud/computer.ts";
 import type { AgentRequest } from "../../durable/processes/contract.ts";
-import type { ProcessAction } from "../../protocol/thread/v2.ts";
+import type { ProcessAction, TreeAction } from "../../protocol/thread/v2.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import {
   profile,
@@ -21,6 +21,7 @@ import {
 import { filesOnly, selection } from "../../durable/native/selection.ts";
 import type { Sql } from "../../durable/native/types.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
+import { pairedFiles } from "./paired.ts";
 import { service } from "./service.ts";
 import { repository } from "./repository.ts";
 
@@ -63,6 +64,13 @@ export class Dispatcher extends Basic {
       return port.budget();
     }
     return super.owner(method, params);
+  }
+  protected override hasTree() {
+    return valid(this.env);
+  }
+  protected override async tree(action: TreeAction) {
+    if (!valid(this.env)) throw Error("Disabled");
+    return pairedFiles(client(this.env), action);
   }
   protected override hasProcesses() {
     return !!computer(this.env);
@@ -175,13 +183,15 @@ export class Tree extends DurableObject<Stage> implements Copies {
   }
 }
 
-function scoped(env: Stage, sql: Sql) {
-  const client = new TreeClient(sample, async (r) => {
+function client(env: Stage) {
+  return new TreeClient(sample, async (r) => {
     const result = await env.TREES.getByName(sample).scoped(r);
     if ("error" in result) throw new TreeError(result.error!);
     return result.value;
   });
-  return new WorkingTree(client, {
+}
+function scoped(env: Stage, sql: Sql) {
+  return new WorkingTree(client(env), {
     exec: sql,
     prepare: (q) => ({ get: (...args) => sql(q, ...args)[0], run: (...args) => sql(q, ...args) }),
   });

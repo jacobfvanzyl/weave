@@ -1021,6 +1021,7 @@
         "staleTurn",
         "requestClosed",
         "forbidden",
+        "inferenceBlocked",
         "invalid"
       ]
     },

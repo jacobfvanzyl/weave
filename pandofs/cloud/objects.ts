@@ -3,25 +3,13 @@
 import { Buffer } from "node:buffer";
 import { decode, digest, encode, type BlobId, type DirectoryId, type Entry } from "@pandofs/contracts";
 import { TreeError } from "@pandofs/contracts/sdk";
-import { relativePath } from "../../durable/native/file-policy.ts";
+import { allowed } from "./path.ts";
 import type { File } from "../../durable/cloud/checkout.ts";
-import { generatedDirectory, privatePath } from "../paths.ts";
 
 export function check(ok: unknown, reason = "invalid"): asserts ok {
   if (!ok) throw new TreeError(reason);
 }
-export function allowed(path: string) {
-  return (
-    relativePath(path) &&
-    !!path &&
-    path !== "." &&
-    !privatePath(path) &&
-    Buffer.byteLength(path) <= 512 &&
-    !/[\p{Cc}]/u.test(path) &&
-    path.split("/").length <= 12 &&
-    path.split("/").every((part) => !generatedDirectory(part) && Buffer.byteLength(part) <= 200)
-  );
-}
+export { allowed } from "./path.ts";
 const key = (kind: "blob" | "directory", hash: string) =>
   `v1/sha256/${kind}/${hash.slice(0, 2)}/${hash.slice(2)}`;
 const fileLimit = 256 * 1024;

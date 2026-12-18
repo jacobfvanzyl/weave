@@ -178,7 +178,7 @@ export async function admit(
   const { action, turnId } = command;
   // Return an existing receipt before checking current policy. Never park a
   // new prompt for later transmission when inference has been disabled.
-  if (blocked && (action.kind === "submit" || action.kind === "steer")) return reject("forbidden");
+  if (blocked && (action.kind === "submit" || action.kind === "steer")) return reject("inferenceBlocked");
   const submit = action.kind === "submit";
   const t = s.turn;
   const queued = inbox.items.findIndex(

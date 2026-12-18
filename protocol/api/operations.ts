@@ -7,12 +7,18 @@ import type {
   NamedThread,
   TurnOutcome,
   ProcessResult,
+  TreeResult,
   ResourceChoices,
   TemplateDefinition,
   TemplateVersion,
 } from "../thread/v2.ts";
 
 const string = { type: "string", minLength: 1 } as const;
+const data = {
+  type: "string",
+  minLength: 0,
+  description: "Base64 file contents, at most 256 KiB decoded.",
+} as const;
 const boolean = { type: "boolean" } as const;
 const threadId = { ...string, pattern: "^wt-[A-Za-z0-9_-]{22}$" };
 const after = {
@@ -41,8 +47,9 @@ const definition = {
   additionalProperties: false,
 } as const;
 const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
-type Field = typeof string | typeof boolean | typeof after | typeof integer | typeof definition;
+type Field = typeof string | typeof data | typeof boolean | typeof after | typeof integer | typeof definition;
 type Outputs = {
+  tree: TreeResult;
   resources: ResourceChoices;
   processResources: Extract<ProcessResult, { kind: "resources" }>;
   templates: { refs: string[] };
@@ -138,6 +145,39 @@ export const operations = {
     "managed",
     { threadId, choice: string, expected: string, key, generation },
     ["generation"],
+  ),
+  "tree.list": operation(
+    "Browse the shared Working Tree. Pin revision when paging by offset. Omit path for the root.",
+    "owner",
+    "tree",
+    { path: string, revision: string, offset: integer },
+    ["path", "revision", "offset"],
+  ),
+  "tree.read": operation(
+    "Read a file as base64. Pin revision to read subsequent chunks at next.",
+    "owner",
+    "tree",
+    { path: string, revision: string, offset: integer },
+    ["revision", "offset"],
+  ),
+  "tree.write": operation(
+    "Create or replace one file at the exact expected Working Tree revision.",
+    "owner",
+    "tree",
+    { path: string, expected: string, key, data, createOnly: boolean },
+    ["createOnly"],
+  ),
+  "tree.rename": operation("Move one file to an unused path at the expected revision.", "owner", "tree", {
+    path: string,
+    expected: string,
+    key,
+    to: string,
+  }),
+  "tree.remove": operation(
+    "Remove one file from the next revision. Retained history is unchanged.",
+    "owner",
+    "tree",
+    { path: string, expected: string, key },
   ),
   "process.resources": operation(
     "List authorized launch choices without provisioning a Computer.",

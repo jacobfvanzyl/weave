@@ -1,13 +1,20 @@
 import { DurableObject } from "cloudflare:workers";
 import { z } from "zod";
 import { openDirectory, type Parent } from "../native/directory.ts";
-import type { Cursor, DirectoryRequest, ProcessAction } from "../../protocol/thread/v2.ts";
+import type {
+  Cursor,
+  DirectoryRequest,
+  ProcessAction,
+  TreeAction,
+  TreeResult,
+} from "../../protocol/thread/v2.ts";
 import type { Atomic, OverviewUpdate, Sql } from "../native/types.ts";
 import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
 import type { CloudThread } from "./authority.ts";
 import type { ModelGrant } from "./model.ts";
+import { treeAction } from "./tree-action.ts";
 import { schedules } from "./schedules.ts";
 
 export type Env = {
@@ -140,8 +147,23 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   protected hasProcesses() {
     return false;
   }
+  protected hasTree() {
+    return false;
+  }
+  protected async tree(_action: TreeAction): Promise<TreeResult> {
+    throw unsupported();
+  }
   protected async directory(input: unknown) {
     const request = input as DirectoryRequest;
+    if (request.kind === "tree" && this.hasTree()) {
+      const action = Object.keys(request).length === 2 ? treeAction(request.action) : undefined;
+      if (!action) return { kind: "tree", result: { kind: "refused", reason: "invalid" } };
+      try {
+        return { kind: "tree", result: await this.tree(action) };
+      } catch {
+        return { kind: "tree", result: { kind: "refused", reason: "unavailable" } };
+      }
+    }
     if (request.kind === "turnIntoBot")
       return this.catalog.promote(request, (id) => this.env.THREADS.getByName(id).promotionPoint());
     if (request.kind === "process" && this.hasProcesses() && Object.keys(request).length === 2) {
@@ -151,7 +173,12 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
         return { kind: "error", message: "Process request unavailable" };
       }
     }
-    return this.catalog.handle(request, this.hasProcesses());
+    const reply = this.catalog.handle(request, this.hasProcesses());
+    if (reply.kind === "features") {
+      if (this.hasTree()) reply.features.push("workingTreeV1");
+      if (this.env.MODEL && this.env.CHATGPT_INFERENCE !== "enabled") reply.features.push("inferenceBlocked");
+    }
+    return reply;
   }
 
   protected request(method: string, params: unknown): unknown {

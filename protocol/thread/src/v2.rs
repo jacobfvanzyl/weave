@@ -106,6 +106,7 @@ pub enum Rejection {
     StaleTurn,
     RequestClosed,
     Forbidden,
+    InferenceBlocked,
     Invalid,
 }
 
@@ -678,6 +679,9 @@ pub enum DirectoryRequest {
     Process {
         action: ProcessAction,
     },
+    Tree {
+        action: TreeAction,
+    },
     Templates {},
     Template {
         template: String,
@@ -740,6 +744,9 @@ pub enum DirectoryReply {
     Process {
         result: Box<ProcessResult>,
     },
+    Tree {
+        result: Box<TreeResult>,
+    },
     Bot {
         key: String,
         bot: NamedThread,
@@ -757,6 +764,123 @@ pub enum DirectoryReply {
     Error {
         message: String,
     },
+}
+
+/// The paired person's shared Working Tree. Never accepts a bucket, URL or arbitrary object ID.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TreeAction {
+    List {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+    },
+    Read {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+    },
+    Write {
+        path: String,
+        expected: String,
+        key: String,
+        data: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        create_only: Option<bool>,
+    },
+    Rename {
+        path: String,
+        expected: String,
+        key: String,
+        to: String,
+    },
+    Remove {
+        path: String,
+        expected: String,
+        key: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TreeEntry {
+    Directory {
+        path: String,
+    },
+    File {
+        path: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        size: u64,
+        executable: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum TreeResult {
+    List {
+        path: String,
+        revision: String,
+        items: Vec<TreeEntry>,
+        next: Option<u64>,
+    },
+    Read {
+        path: String,
+        revision: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        offset: u64,
+        data: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        size: u64,
+        executable: bool,
+        next: Option<u64>,
+    },
+    Saved {
+        path: String,
+        revision: String,
+        key: String,
+    },
+    Refused {
+        reason: TreeRefusal,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum TreeRefusal {
+    Conflict,
+    Missing,
+    Invalid,
+    Forbidden,
+    Limit,
+    Unavailable,
 }
 
 /// Only the authenticated directory accepts person actions. References convey no authority.

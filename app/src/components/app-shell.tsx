@@ -1,6 +1,8 @@
 import { NativeThread } from './native-thread';
 import { ProcessPane } from './processes/pane';
-import { selectedProcess } from '@/host/native-threads';
+import { WorkingTreeDialog } from './working-tree';
+import { ProcessPicker } from './processes/picker';
+import { processSelection, selectedProcess } from '@/host/native-threads';
 import { NativePicker, NewNamedThread } from './native-threads';
 import { selectedNative, selection } from '@/host/native-threads';
 import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react';
@@ -495,6 +497,15 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   useCommand('session.end', () => setEnding(current), !unpaired && endable);
   // With a Session on screen, a new thread starts in it: the Session's own command.
   const [pickNative, showPicker] = useState(false);
+  const [filesFor, showFiles] = useState<string>();
+  const [processFor, showProcesses] = useState<string>();
+  const service = useSyncExternalStore(model.native?.subscribeService ?? noThreads, model.native?.service ?? noInventory);
+  useCommand('tree.open', () => showFiles(pairedWith), !!pairedWith && !!service?.tree);
+  useCommand('process.open', () => showProcesses(pairedWith), !!pairedWith && !showing && !!service?.compute);
+  useEffect(() => {
+    if (filesFor !== pairedWith) showFiles(undefined);
+    if (processFor !== pairedWith) showProcesses(undefined);
+  }, [pairedWith, filesFor, processFor]);
   useCommand('thread.new', () => model.native ? showPicker(true) : setNewSession({}),
     !unpaired && (model.native ? !showing : canStart && model.session?.key !== showing));
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
@@ -557,6 +568,10 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     <InboxContext.Provider value={inbox.context}>
     <WorkspaceContext.Provider value={workspace}>
     <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
+      {filesFor && filesFor === pairedWith && model.native && <WorkingTreeDialog key={filesFor} files={model.native.files}
+        onClose={() => showFiles(undefined)} />}
+      {processFor && processFor === pairedWith && model.native && <ProcessPicker key={processFor} client={model.native}
+        onClose={() => showProcesses(undefined)} onPick={id => { showProcesses(undefined); select(processSelection(id)); }} />}
       {pickNative && model.native && <NativePicker client={model.native} onClose={() => showPicker(false)}
         onPick={(id) => { showPicker(false); select(selection(id)); }} />}
       {phone ? <PhoneShell {...shell} /> : <SplitShell {...shell} />}

@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, ArrowRight02Icon, BubbleChatIcon, PinOffIcon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
+import { Add01Icon, ArrowRight02Icon, BubbleChatIcon, ComputerTerminal01Icon, Folder01Icon, PinOffIcon, Search01Icon, ServerStack01Icon } from '@hugeicons/core-free-icons';
 import type { AppModel } from '@/app/app-controller';
 import { keysLabel, runCommand } from '@/app/commands';
 import { pinnedQueries } from '@/app/search-link';
@@ -61,9 +61,13 @@ function Offline({ model }: { model: AppModel }) {
   );
 }
 
+const noService = () => undefined;
+const noSubscription = () => () => {};
+
 function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
   const { work, openSearch } = useWorkspace();
   const notes = useNoteIndex();
+  const service = useSyncExternalStore(model.native?.subscribeService ?? noSubscription, model.native?.service ?? noService);
   const kinds = (['Thread', 'Process', 'Project', 'Session', 'Note'] as const).filter(kind => {
     if (kind === 'Note') return !!notes;
     if (kind === 'Process') return !!model.native?.managed;
@@ -93,6 +97,13 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
           <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} /><span className='truncate'>Open Thread</span>
         </Button>}
       </nav>
+      {(service?.tree || service?.compute) && <div className='flex min-w-0 flex-wrap gap-2'>
+        {service.tree && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
+          onClick={() => runCommand('tree.open')}><HugeiconsIcon icon={Folder01Icon} />Working Tree files</Button>}
+        {service.compute && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
+          onClick={() => runCommand('process.open')}><HugeiconsIcon icon={ComputerTerminal01Icon} />Open Process</Button>}
+      </div>}
+      {service?.blocked && <p role='status' className='text-xs text-muted-foreground'>ChatGPT is paused. New prompts are blocked.</p>}
       <WorkStatus />
     </div>
   );

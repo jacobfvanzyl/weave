@@ -166,3 +166,22 @@ it('renegotiates on reconnect and cannot reuse an old decision on an ID-only aut
   expect(client.summaries()).toBeUndefined();
   expect(client.ids()).toEqual([second]);
 });
+
+it('keeps service discovery separate from inventory and refreshes it across a Worker update', async () => {
+  let live = true;
+  const {client} = directory(request => {
+    if (request.kind === 'features') return {kind:'features', features:live ? ['workingTreeV1', 'inferenceBlocked'] : []};
+    throw Error('Unexpected directory method');
+  });
+  const changes: boolean[] = [];
+  const stop = client.subscribeService(() => changes.push(client.service().tree));
+  await client.supportsResourceChoices();
+  expect(client.service()).toEqual({tree:true, compute:false, blocked:true});
+  live = false;
+  client.reconnected();
+  await client.supportsResourceChoices();
+  stop();
+  expect(changes).toEqual([true,false]);
+  expect(client.service()).toEqual({tree:false, compute:false, blocked:false});
+  await expect(client.files.list()).rejects.toThrow('unavailable');
+});

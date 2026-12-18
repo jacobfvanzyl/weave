@@ -3,6 +3,7 @@ mod call;
 pub mod jobs;
 mod native;
 pub mod templates;
+pub mod tree;
 
 use std::io::Read as _;
 use std::process::ExitCode;
@@ -341,7 +342,8 @@ fn decode(method: &str, source: &str) -> anyhow::Result<Call> {
     ensure!(args.is_object(), "--args must be a JSON object");
     ensure!(
         args.as_object()
-            .is_some_and(|o| o.values().all(|v| !v.is_null() && v.as_str() != Some(""))),
+            .is_some_and(|o| o.iter().all(|(name, v)| !v.is_null()
+                && (v.as_str() != Some("") || (method == "tree.write" && name == "data")))),
         "omit absent arguments and supply nonempty strings"
     );
     serde_json::from_value(json!({"method":method,"args":args}))

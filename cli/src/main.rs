@@ -54,6 +54,9 @@ enum Command {
     /// Publish and inspect immutable Thread configurations.
     #[command(subcommand)]
     Template(commands::api::templates::Template),
+    /// Browse and edit the shared Working Tree without starting a Computer.
+    #[command(subcommand)]
+    Tree(commands::api::tree::Tree),
     /// List and control shared Processes and persistent Terminals.
     Process(commands::process::Args),
     /// Show your Dispatcher and authenticated device.
@@ -153,6 +156,7 @@ async fn command(
         Command::Api(args) => logged("warn", commands::api::command(args)).await,
         Command::Thread(args) => logged("warn", commands::api::thread(args)).await,
         Command::Template(args) => logged("warn", commands::api::templates::command(args)).await,
+        Command::Tree(action) => logged("warn", commands::api::tree::command(action)).await,
         Command::Process(args) => {
             logged(commands::process::LOG, commands::process::command(args)).await
         }

@@ -328,6 +328,164 @@
     }
   },
   {
+    "name": "tree.list",
+    "description": "Browse the shared Working Tree. Pin revision when paging by offset. Omit path for the root.",
+    "access": "owner",
+    "output": "tree",
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "tree.read",
+    "description": "Read a file as base64. Pin revision to read subsequent chunks at next.",
+    "access": "owner",
+    "output": "tree",
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "tree.write",
+    "description": "Create or replace one file at the exact expected Working Tree revision.",
+    "access": "owner",
+    "output": "tree",
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "data": {
+          "type": "string",
+          "minLength": 0,
+          "description": "Base64 file contents, at most 256 KiB decoded."
+        },
+        "createOnly": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "expected",
+        "key",
+        "data"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "tree.rename",
+    "description": "Move one file to an unused path at the expected revision.",
+    "access": "owner",
+    "output": "tree",
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "to": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "path",
+        "expected",
+        "key",
+        "to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "tree.remove",
+    "description": "Remove one file from the next revision. Retained history is unchanged.",
+    "access": "owner",
+    "output": "tree",
+    "input": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "expected": {
+          "type": "string",
+          "minLength": 1
+        },
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        }
+      },
+      "required": [
+        "path",
+        "expected",
+        "key"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "process.resources",
     "description": "List authorized launch choices without provisioning a Computer.",
     "access": "owner",

@@ -37,6 +37,7 @@ export function NativeThread(props: Props) {
 }
 
 function Conversation({ id, client, leading, block, controller, focused = true, focusRequest }: Props & { client: NativeThreads }) {
+  const { blocked } = useSyncExternalStore(client.subscribeService, client.service);
   const view = useMemo(() => client.view(id), [client, id]);
   const { state, entries, interrupt, online, error, sending, uncertain } = useSyncExternalStore(view.subscribe, view.snapshot);
   const [answer, reply] = useState('');
@@ -147,7 +148,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   }, [online, state?.pending, state?.active, state?.closed, refreshIndex]);
 
   const status = !online ? (error ? 'Unavailable' : 'Connecting')
-    : state?.closed ? 'Closed' : state?.pending ? 'Waiting for you' : state?.active ? 'Running' : 'Ready';
+    : state?.closed ? 'Closed' : state?.pending ? 'Waiting for you' : state?.active ? 'Running' : blocked ? 'ChatGPT paused' : 'Ready';
   const homeName = state?.home ? 'Home · ' + state.home : 'No home';
 
   const indicator = <span role='status' className='flex items-center gap-1.5 truncate px-1 text-xs text-muted-foreground'>
@@ -156,6 +157,9 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   </span>;
   const controls = <div className='mx-auto flex max-h-[45%] w-full max-w-4xl shrink-0 flex-col gap-2 overflow-y-auto px-3 empty:hidden sm:px-5'>
     {locked && <div className='pb-[max(0.75rem,env(safe-area-inset-bottom))]'>{indicator}</div>}
+    {blocked && !locked && <div role='status' className='flex items-center gap-3 text-xs text-muted-foreground'>
+      <span>ChatGPT is paused. New prompts are blocked.</span>
+    </div>}
     {(error || problem) && <div role='alert' className='text-xs text-destructive'>{error || problem} {!online &&
       <Button variant='outline' onClick={view.connect}>Reconnect</Button>}</div>}
     {uncertain && <div role='alert' className='space-x-2 text-xs'>
@@ -192,6 +196,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
     },
     readVisual: privateView ? access.readVisual : undefined,
     async send(text, files, intent) {
+      if (blocked) throw Error('ChatGPT is paused. Your prompt was not queued.');
       if (disabled) throw Error('Thread unavailable');
       const steer = !intent && !state?.pending && state?.active || undefined;
       prepare(true);
@@ -268,7 +273,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
             preview={online && tree ? files.previewFile : undefined} add={addQuote}>
             {reviewing && <ChangesSheet repo={repo} edits={edits} onClose={() => setReviewing(false)}
               onReveal={edit => { setReviewing(false); reveal(edit); }} />}
-            <ChatPane model={model} focused={focused} focusRequest={focusRequest} title={name || 'Thread'} actions={actions} attached={online} readOnly={locked}
+            <ChatPane model={model} focused={focused} focusRequest={focusRequest} title={name || 'Thread'} actions={actions} attached={online} readOnly={locked || blocked}
               queued={state?.queued.map(q => ({ id: q.turnId, text: q.text || 'Attachment', steering: q.kind === 'steer' }))}
               loading={!state && !error} canSteer={Boolean(state?.active && !state.pending)}
               canAttachImages={privateView} canAttachTextFiles={privateView}

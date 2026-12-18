@@ -38,6 +38,7 @@ use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::Frame;
 use weave_thread_protocol::v2::Item;
 use weave_thread_protocol::v2::Protocol;
+use weave_thread_protocol::v2::Rejection;
 use weave_thread_protocol::v2::ResourceAction;
 use weave_thread_protocol::v2::ResourceResult;
 
@@ -447,8 +448,16 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
             },
         ),
         other => {
-            let action = other.process().context("unimplemented operation")?;
-            println!("{}", serde_json::to_string(&super::process(action).await?)?);
+            match other.directory().context("unimplemented operation")? {
+                DirectoryRequest::Process { action } => {
+                    println!("{}", serde_json::to_string(&super::process(action).await?)?)
+                }
+                DirectoryRequest::Tree { action } => println!(
+                    "{}",
+                    serde_json::to_string(&super::tree::send(action).await?)?
+                ),
+                _ => bail!("unimplemented directory action"),
+            }
             return Ok(ExitCode::SUCCESS);
         }
     };
@@ -615,6 +624,9 @@ pub(super) async fn submit(
     .await;
     match result {
         Ok(Ok(None)) => Ok(receipt),
+        Ok(Ok(Some(Rejection::InferenceBlocked))) => {
+            bail!("ChatGPT inference is blocked. The prompt was not queued.")
+        }
         Ok(Ok(Some(reason))) => bail!("command rejected ({reason:?})"),
         other => bail!(
             "missing receipt ({other:?}), retry identical arguments with --key {key:?} --generation {:?}",

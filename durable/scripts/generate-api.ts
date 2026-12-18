@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { catalog } from "../../protocol/api/operations.ts";
 
 const methods = catalog("person");
-const processActions: string[] = [];
+const actions: string[] = [];
 const variants = methods.map(({ name, input }) => {
   const variant = name
     .split(".")
@@ -25,10 +25,12 @@ const variants = methods.map(({ name, input }) => {
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
-  if (name.startsWith("process.")) {
+  if (name.startsWith("process.") || name.startsWith("tree.")) {
     const args = fields.map((s) => s.split(":")[0]).join(", ");
-    processActions.push(
-      "Self::" + variant + "{" + args + "} => Some(ProcessAction::" + variant.slice(7) + "{" + args + "})",
+    const tree = name.startsWith("tree.");
+    const type = tree ? "Tree" : "Process";
+    actions.push(
+      `Self::${variant}{${args}} => Some(DirectoryRequest::${type}{action:${type}Action::${variant.slice(type.length)}{${args}}})`,
     );
   }
   return '#[serde(rename = "' + name + '")] ' + variant + " { " + fields.join(", ") + " }";
@@ -38,15 +40,17 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
   input: `// Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
+use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
+use weave_thread_protocol::v2::TreeAction;
 
 #[derive(Debug, Deserialize)]
 #[serde(tag="method", content="args", rename_all_fields="camelCase", deny_unknown_fields)]
 pub enum Call { ${variants.join(",\n")} }
 impl Call {
-    pub(super) fn process(self) -> Option<ProcessAction> {
-        match self { ${processActions.join(",\n")}, _ => None }
+    pub(super) fn directory(self) -> Option<DirectoryRequest> {
+        match self { ${actions.join(",\n")}, _ => None }
     }
 }
 `,

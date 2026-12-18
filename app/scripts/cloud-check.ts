@@ -5,6 +5,7 @@ import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
+import { withTree } from '../../durable/cloud/test/tree.ts';
 import { clean, sprites } from '../../durable/cloud/test/sprites.ts';
 import type { Pilot } from '../../durable/cloud/test/runtime.ts';
 import type { Reply } from '../../durable/cloud/test/subscription.ts';
@@ -164,6 +165,47 @@ test('the rendered app pairs two devices and turns a waiting Thread into a Bot w
     assert.doesNotMatch(JSON.stringify(usage.requests.slice(0, 2)), /Inspect the outcome/);
     assert.match(JSON.stringify(usage.requests[2]), /Inspect the outcome/);
     assert.deepEqual([...mac.failures, ...pad.failures], []);
+  } finally {
+    await browser.close();
+  }
+});
+
+
+test('two paired clients edit the same tree with no model, Thread or Computer', {timeout: 60_000}, async t => {
+  const {p, usage} = await withTree(t);
+  const browser = await webkit.launch();
+  try {
+    const mac = await pair(browser, p, 'MacBook');
+    const pad = await pair(browser, p, 'iPad');
+    await mac.button('Working Tree files').click();
+    await mac.button('New file').click();
+    const file = (d: typeof pad) => d.page.getByRole('textbox', {name:'File contents'});
+    await mac.page.getByRole('textbox', {name:'File path'}).fill('example.md');
+    await file(mac).fill('# Field notes\n\nSaved on the MacBook.\n');
+    await mac.button('Save').click();
+    await mac.page.getByText('Saved', {exact:true}).waitFor();
+    await pad.capture('files-home');
+    await pad.button('Working Tree files').click();
+    await pad.page.getByText('example.md',{exact:true}).click();
+    assert.match(await file(pad).inputValue(), /MacBook/);
+    await file(pad).fill('# Field notes\n\nSaved on the MacBook.\nEdited on the iPad.\n');
+    await pad.button('Save').click();
+    await pad.page.getByText('Saved', {exact:true}).waitFor();
+    await pad.capture('files-editor');
+    await file(mac).fill('Keep this draft');
+    await mac.button('Save').click();
+    await mac.button('Save a copy').waitFor();
+    assert.equal(await file(mac).inputValue(),'Keep this draft');
+    await mac.capture('files-conflict');
+    await mac.button('Reload').click();
+    await mac.button('Discard and reload').click();
+    await mac.button('Rename').waitFor();
+    assert.match(await file(mac).inputValue(),/Edited on the iPad/);
+    await mac.button('Back to files').click();
+    await mac.button('New file').waitFor();
+    await mac.capture('files-list');
+    assert.deepEqual([...mac.failures,...pad.failures],[]);
+    assert.equal(usage.requests.length,0);
   } finally {
     await browser.close();
   }
