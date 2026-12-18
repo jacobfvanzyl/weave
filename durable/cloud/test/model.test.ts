@@ -12,8 +12,13 @@ test(
     const p = await stage(t, "../entry.ts", configure);
     const owner = await pair(p);
     assert.equal((await p.post("model/login", {})).status, 400);
-    assert.deepEqual(await p.operator("model/status"), { configured: false, signingIn: false });
+    assert.deepEqual(await p.operator("model/status"), {
+      configured: false,
+      signingIn: false,
+      inference: "enabled",
+    });
     const api = await owner.connect();
+    assert.deepEqual(await api.request("projects/list"), { projects: [] });
     await assert.rejects(api.request("model/login", { confirm: "device-code" }), /Method not found/);
     assert.equal(usage.signIn, 0);
     const a = await owner.create("one"),
@@ -36,7 +41,11 @@ test(
     assert.equal((await p.post("model/login", { confirm: "device-code" })).status, 409);
     api.close();
     await p.restart();
-    assert.deepEqual(await p.operator("model/status"), { configured: true, signingIn: false });
+    assert.deepEqual(await p.operator("model/status"), {
+      configured: true,
+      signingIn: false,
+      inference: "enabled",
+    });
     const threads = await Promise.all([owner.thread(a), owner.thread(b)]);
     await Promise.all(
       threads.map(async (thread, i) => {
@@ -78,7 +87,11 @@ test("revocation wins when a device login or refresh completes late", { timeout:
   while (!(await reader.read()).done) {
     /* drain the aborted attempt */
   }
-  assert.deepEqual(await p.operator("model/status"), { configured: false, signingIn: false });
+  assert.deepEqual(await p.operator("model/status"), {
+    configured: false,
+    signingIn: false,
+    inference: "enabled",
+  });
   const again = await p.post("model/login", { confirm: "device-code" });
   assert.match(await again.text(), /"configured":true/);
   const owner = await pair(p);
@@ -93,7 +106,11 @@ test("revocation wins when a device login or refresh completes late", { timeout:
     refresh.resolve();
   }
   await th.until("entry", (e) => e.item.kind === "turnEnded");
-  assert.deepEqual(await p.operator("model/status"), { configured: false, signingIn: false });
+  assert.deepEqual(await p.operator("model/status"), {
+    configured: false,
+    signingIn: false,
+    inference: "enabled",
+  });
   assert.equal(usage.requests.length, 0);
   assert.deepEqual(usage.rejected, []);
   th.close();
@@ -167,5 +184,46 @@ test(
     );
     assert.deepEqual(usage.rejected, []);
     next.close();
+  },
+);
+
+test(
+  "missing inference permission leaves the grant sealed, rejects prompts and never queues them",
+  { timeout: 30_000 },
+  async (t) => {
+    const { configure, usage } = simulatedAccount();
+    const p = await stage(t, "../entry.ts", (cfg, dev) => {
+      configure(cfg, dev);
+      delete cfg.env!.CHATGPT_INFERENCE;
+    });
+    await (await p.post("model/login", { confirm: "device-code" })).text();
+    assert.deepEqual(await p.operator("model/status"), {
+      configured: true,
+      signingIn: false,
+      inference: "blocked",
+    });
+    const owner = await pair(p);
+    const id = await owner.create("paused");
+    const thread = await owner.thread(id);
+    thread.send({
+      kind: "command",
+      generation: thread.generation,
+      key: "paused",
+      turnId: "paused",
+      action: { kind: "submit", prompt: [{ kind: "text", text: "private prompt" }] },
+    });
+    assert.deepEqual(await thread.until("rejected"), {
+      kind: "rejected",
+      key: "paused",
+      reason: "forbidden",
+    });
+    thread.close();
+    await p.restart();
+    const back = await owner.thread(id);
+    assert.doesNotMatch(JSON.stringify(back.log), /private prompt/);
+    assert.equal(usage.refresh, 0);
+    assert.equal(usage.requests.length, 0);
+    assert.deepEqual(usage.rejected, []);
+    back.close();
   },
 );

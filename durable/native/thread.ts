@@ -31,6 +31,7 @@ export class Thread {
   #report?: ReturnType<typeof reporter>;
   #retryReport = false;
   private scope?: Runtime["scope"];
+  private blocked = false;
   #revoke = () => {
     if (!this.#stopping) this.background(this.closeThread());
   };
@@ -50,6 +51,7 @@ export class Thread {
     thread.related = options.related;
     const { storage, grant, placement, services, sql, alarm, background, broadcast, threadId } = options;
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
+    thread.blocked = !!grant.blocked;
     const model = configure(grant, placement);
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = { ...(await services(sql, options.atomic, threadId)) };
@@ -375,7 +377,16 @@ export class Thread {
           : undefined;
       const receipt = await this.#edit((s, pi) => {
         if (this.scope && !this.scope.active()) close(s, pi);
-        return admit(s, pi, b, hash, view.owner ? this.services : undefined, version, transfers);
+        return admit(
+          s,
+          pi,
+          b,
+          hash,
+          view.owner ? this.services : undefined,
+          version,
+          transfers,
+          this.blocked,
+        );
       });
       if (
         receipt.kind === "accepted" &&

@@ -1,10 +1,10 @@
-# Weave cloud pilot
+# Weave Dispatcher and Pi on Cloudflare
 
 The [PandoFS staging build](../../pandofs/README.md#cloud-storage-rehearsal-wve-343)
 adds scoped file access through the local R2 emulator. The default Worker
 build has no private storage dependency.
 
-This is a **local workerd stage**. Keep the installed Dispatcher, Pi process, device credentials and Thread directories independent of it. There is no public deployment or data migration in this change. WVE-326 covers separately authorized live verification.
+See the [installation guide](../../cloud/README.md) for the live Worker, owner commands and inference policy. The following harness runs an independent local workerd with synthetic data. WVE-326 covers separately authorized live verification.
 
 Run `npm ci --prefix durable` with Node 24. To exercise the real Rust client too, from the checkout root use the following commands.
 
@@ -30,9 +30,9 @@ Use separate protected bindings for the canonical HTTP(S) origin `PUBLIC_URL`, t
 
 Operator requests use authenticated JSON POSTs under `/owner/` with no browser Origin. There is no equivalent device RPC. `devices/offer` accepts an optional name and returns the WebSocket URL with a five-minute code. `devices/list` returns device metadata. `devices/revoke` takes a device ID. Empty requests use `{}`.
 
-The model grant belongs exclusively to this installation. `model/status` reports whether it is present or signing in. An authorized future login uses `model/login` with `{"confirm":"device-code"}` and a protected streaming connection. Only the human operator should see the URL and one-time code. Never open that URL automatically. Wait for the final configured flag. An interrupted login may require a new code. Check status before retrying.
+The model grant belongs exclusively to this installation. `model/status` reports sign-in and inference permission independently. An authorized future login uses `model/login` with `{"confirm":"device-code"}` and a protected streaming connection. Only the human operator should see the URL and one-time code. Never open that URL automatically. Wait for the final configured flag. An interrupted login may require a new code. Check status before retrying.
 
-`model/revoke` deletes this installation's grant and fences late sign-in and refresh replies. It does not revoke the upstream account or recall a request already sent. Only ModelGrant can update a stored refresh token. Each model invocation needs a current access token. Pi limits a turn to 24 requests of up to 4,096 output tokens each. There is no API-key fallback. This path has only been tested against local substitutes.
+`model/revoke` deletes this installation's grant and fences late sign-in and refresh replies. It does not revoke the upstream account or recall a request already sent. Only ModelGrant can update a stored refresh token. Each model invocation needs a current access token. Pi limits a turn to 24 requests of up to 4,096 output tokens each. There is no API-key fallback. Production disables inference at admission and the broker. See the [live verification notes](../../cloud/README.md#subscription).
 
 ## Computers in the optional local build (WVE-343)
 
@@ -168,7 +168,7 @@ native socket and the two pages generate independent temporary WebCrypto
 keys. The Worker's origin checks are unchanged. Set `WEAVE_TEST_CLOUD_SCREENS`
 to a fresh directory to save screenshots of this synthetic run after pairing.
 
-## Boundaries for a future pilot
+## Limits of the local rehearsal
 
 The rehearsal covers the app's protocol paths on loopback. It does not
 exercise physical device backgrounding, a public network, a live account

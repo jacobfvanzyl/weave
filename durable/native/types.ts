@@ -42,6 +42,8 @@ export type Grant = {
   subscription?: import("@earendil-works/pi-ai").CredentialStore;
   // Only the Worker can obtain an access-only credential from its private binding.
   brokered?: true;
+  /** Installation policy, independent of a Thread’s immutable model binding. */
+  blocked?: boolean;
   provider: Parameters<ReturnType<typeof createModels>["setProvider"]>[0];
 };
 export type Selection = {

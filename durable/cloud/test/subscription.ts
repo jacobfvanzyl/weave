@@ -71,6 +71,7 @@ export function simulatedAccount() {
   const configure = (config: MiniflareWorkerConfig, dev: DevConfig) => {
     config.compatibilityFlags = ["nodejs_compat"];
     config.exports!.ModelGrant = { type: "durable-object", storage: "sqlite" };
+    config.env!.CHATGPT_INFERENCE = { type: "text", value: "enabled" };
     config.env!.MODEL = { type: "durable-object", worker: config.name, exportName: "ModelGrant" };
     config.env!.MODEL_SEAL = { type: "text", value: randomBytes(32).toString("base64url") };
     dev.outboundService = {

@@ -15,6 +15,7 @@ export type Env = {
   THREADS: DurableObjectNamespace<CloudThread>;
   MODEL?: DurableObjectNamespace<ModelGrant>;
   MODEL_SEAL?: string;
+  CHATGPT_INFERENCE?: string;
   OWNER_KEY: string;
   PUBLIC_URL: string;
 };
@@ -121,10 +122,6 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
       },
       ws,
     );
-    this.sql(
-      "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, name TEXT UNIQUE COLLATE NOCASE, created INTEGER, updated INTEGER)",
-    );
-    this.sql("INSERT OR IGNORE INTO projects VALUES('sample','Pilot sample',?,?)", Date.now(), Date.now());
   }
 
   protected abstract accepts: Allow;
@@ -188,15 +185,16 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
         throw unsupported();
     }
   }
-  private projects() {
-    return this.sql("SELECT * FROM projects ORDER BY name").map((row) => ({
-      id: String(row.id),
-      name: String(row.name),
-      kind: "directory",
-      locations: [],
-      createdAt: Number(row.created),
-      updatedAt: Number(row.updated),
-    }));
+  // Only a configured Project catalog can advertise real Projects.
+  protected projects(): Array<{
+    id: string;
+    name: string;
+    kind: string;
+    locations: never[];
+    createdAt: number;
+    updatedAt: number;
+  }> {
+    return [];
   }
 
   // Private RPC, reachable via the Worker's bindings only. No operation

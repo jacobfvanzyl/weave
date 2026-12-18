@@ -1,0 +1,7 @@
+.cloudflare/
+.dev.vars*
+*.secrets.json
+production.json
+
+.wrangler/
+.cf/

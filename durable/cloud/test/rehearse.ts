@@ -83,7 +83,11 @@ test(
         await p.operator("model/revoke");
         await p.restart();
         assert.deepEqual(await devices(), []);
-        assert.deepEqual(await p.operator("model/status"), { configured: false, signingIn: false });
+        assert.deepEqual(await p.operator("model/status"), {
+          configured: false,
+          signingIn: false,
+          inference: "enabled",
+        });
       },
     });
     assert.deepEqual(usage.rejected, []);

@@ -127,6 +127,7 @@ export async function admit(
   owner?: Services,
   template?: TemplateVersion,
   transfers?: import("./resources.ts").Transfers,
+  blocked = false,
 ): Promise<Body> {
   const { tx, root, append, live, inbox } = pi;
   const { generation, key } = command;
@@ -175,6 +176,9 @@ export async function admit(
   }
   if (!validCommand(command)) return reject("invalid");
   const { action, turnId } = command;
+  // Return an existing receipt before checking current policy. Never park a
+  // new prompt for later transmission when inference has been disabled.
+  if (blocked && (action.kind === "submit" || action.kind === "steer")) return reject("forbidden");
   const submit = action.kind === "submit";
   const t = s.turn;
   const queued = inbox.items.findIndex(

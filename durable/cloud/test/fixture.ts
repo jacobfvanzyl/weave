@@ -9,6 +9,11 @@ export { default } from "../dispatcher.ts";
 const resources = { environment: "test", compute: "small" };
 
 export class Dispatcher extends CloudDispatcher {
+  protected override projects() {
+    return [
+      { id: "sample", name: "Pilot sample", kind: "directory", locations: [], createdAt: 1, updatedAt: 1 },
+    ];
+  }
   protected accepts = capabilities(grant().settings, ["weave_ask", "weave_api"], resources);
 }
 

@@ -13,6 +13,7 @@ import type { Env } from "./dispatcher.ts";
 registerBunOAuthFlows();
 
 const provider = "openai-codex";
+const blocked = (env: Env) => env.CHATGPT_INFERENCE !== "enabled";
 const deny = () => new Error("Dedicated ChatGPT sign-in required");
 const empty = z.strictObject({});
 const json = (data: unknown, status = 200) =>
@@ -24,7 +25,7 @@ export function brokered(env: Env) {
       return [];
     },
     async read(id, options) {
-      if (id !== provider || !env.MODEL) throw deny();
+      if (blocked(env) || id !== provider || !env.MODEL) throw deny();
       options?.signal?.throwIfAborted();
       const result = await env.MODEL.getByName("subscription").access();
       options?.signal?.throwIfAborted();
@@ -40,7 +41,7 @@ export function brokered(env: Env) {
       throw deny();
     },
   };
-  return { ...subscription(credentials).grant(), brokered: true as const };
+  return { ...subscription(credentials).grant(), brokered: true as const, blocked: blocked(env) };
 }
 
 const valid = (c?: Credential) => {
@@ -117,6 +118,7 @@ export class ModelGrant extends DurableObject<Env> {
   }
 
   async access() {
+    if (blocked(this.env)) return null;
     try {
       const revision = this.revision;
       const credentials = this.store(revision);
@@ -137,7 +139,11 @@ export class ModelGrant extends DurableObject<Env> {
   async operator(method: string, params: unknown) {
     if (method === "model/status") {
       empty.parse(params);
-      return json({ configured: !!this.record(), signingIn: !!this.attempt });
+      return json({
+        configured: !!this.record(),
+        signingIn: !!this.attempt,
+        inference: blocked(this.env) ? "blocked" : "enabled",
+      });
     }
     if (method === "model/revoke") {
       empty.parse(params);
