@@ -71,3 +71,88 @@ can dispose of a writable copy it needs verified quiescence, a tested
 reconciliation and rescue path, and an enforceable spend ceiling.
 This stage does not claim live bidirectional sync or an online personal
 Computer. Neither a real endpoint nor a billing credential is configured.
+
+## Rehearse the handoff (WVE-344)
+
+With Node 24, Rust, jq, Bun, Python 3, Bash and read access to the pinned
+private PandoFS dependency, run these commands from the repository root.
+
+```sh
+npm ci --prefix durable --ignore-scripts
+(cd app && bun install --frozen-lockfile)
+npm run rehearse:cloud --prefix durable
+```
+
+The command rebuilds the synthetic Worker, bundles the app's actual
+`HostStore`, Dispatcher connection and native Thread views and runs them
+as two isolated devices with ephemeral WebCrypto keys. The test uses two
+independent loopback installations. All external model and Sprite traffic
+is intercepted. It fails if a required dependency or the optional build
+is missing. It does not read the Mac app's pairing or write to the Keychain.
+
+1. Create a Thread in the first installation and keep its signed pairing.
+   In the second, pair the MacBook and iPad clients separately. Both must
+   see zero Hosts. Have the MacBook request a file edit, then close both
+   clients and restart workerd.
+2. Reopen only the iPad client, locate the outstanding decision through
+   Home's directory and answer it. Confirm no Computer was contacted.
+   Approve a separate shell call that prints the new input and writes an
+   output file. Verify the published revision, read the file back through
+   Pi with no Computer and check the private result at the model boundary.
+3. Schedule a Bot, disconnect the iPad and check that both devices have
+   zero connections when it wakes. Reopen the MacBook, compare the
+   transcript, recover the Process logs, observe one run, restart again
+   and retire the schedule. Expect one Sprite creation, command and
+   deletion. The full contract suite below also drops launch, publication,
+   deletion and trigger responses.
+4. Revoke both trial devices and the separate grant. Restart workerd and
+   verify revocation persisted. Reopen the first installation using its
+   untouched key, verify its original history and continue the conversation.
+
+To include the Rust connection and PandoFS format checks in the contract
+suite, run the client build above, then use the following additional steps.
+
+```sh
+pandofs/build --test
+pandofs/build --cloud
+test -x "$client" && test -x pandofs/target/debug/pandofs &&
+  WEAVE_TEST_CLOUD_CLIENT="$client" WEAVE_TEST_PANDOFS="$PWD/pandofs/target/debug/pandofs" \
+  npm run test:cloud --prefix durable
+```
+
+## Boundaries for a future pilot
+
+The rehearsal covers the app's protocol paths on loopback. It does not
+exercise physical device backgrounding, a public network, a live account
+or provider billing. Machine connections, legacy Host Sessions, push
+delivery and public webhook ingress still require separate verification.
+The optional homelab Computer need not be online for any tested step.
+Keep `cloud-1` disconnected. Never redirect the trial to an installed
+Dispatcher as an automatic fallback.
+
+- **Pairing and recovery.** Pairing another Dispatcher in the same app
+  replaces the old key. Use separate protected client storage and key
+  identities for a trial. If that cannot be arranged, keep the installed
+  clients untouched. Keep the previous service available and a separate
+  way to issue pairing codes. Pairing changes neither move nor merge
+  journals. Keep one owner for each active Thread, Bot and schedule.
+- **Storage.** The target is a scoped Tree service with R2 behind it, usable
+  while every Computer is offline. The current R2 binding accepts only the
+  explicit unencrypted development fixture on loopback. Keep personal data
+  out until WVE-328, production transport, scope isolation and a tested
+  restore path are complete. The existing S3 transport still refuses
+  cloud endpoints.
+- **Identity and cost.** Live verification requires separate approval,
+  a dedicated Pi device sign-in, protected keys, enforced limits and a
+  verified cleanup path. Do not copy the homelab grant or forward a
+  provider credential to a Computer. WVE-326 should measure request and
+  active time, storage operations and actual Sprite usage, then repeat the
+  handoff with the installed Mac and homelab unavailable to the iPad.
+- **Stop or roll back.** Pause new triggers first. Reconcile any accepted
+  submissions by their original keys. Inspect active Processes, recover
+  unpublished edits, verify receipts and release only known idle leases.
+  Preserve uncertain work, journals, keys needed for recovery and the
+  storage snapshot. Revoke the trial's device credentials and model grant
+  when drained. Use the independent previous pairing to resume its work.
+  Do not resubmit an uncertain command or duplicate schedules across the
+  two installations.

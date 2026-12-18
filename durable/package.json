@@ -9,6 +9,7 @@
     "test": "node --test test/*.test.ts",
     "test:worker": "node --test worker/native-restart.ts",
     "test:cloud": "node --test --test-concurrency=1 cloud/test/*.test.ts",
+    "rehearse:cloud": "../pandofs/build --cloud && node --test cloud/test/rehearse.ts",
     "typecheck": "tsc -p tsconfig.json && node scripts/generate-thread.ts --check && node scripts/generate-api.ts --check",
     "generate": "node scripts/generate-thread.ts && node scripts/generate-api.ts"
   },
