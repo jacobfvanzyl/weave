@@ -73,6 +73,7 @@ export class NativeThread extends DurableObject<NativeEnv> {
         threadId: this.#env.THREAD_ID,
         grant: grant(),
         instructions: row?.instructions ?? undefined,
+        report: row ? (head, summary) => directory(env).report(row.id, head, summary) : undefined,
         resources: { environment: "test", compute: "small" },
         initialTemplate: row?.template,
         resolveTemplate: row ? (id) => directory(env).resolve(id) : undefined,

@@ -197,8 +197,21 @@ export type ApplicationRef = { application: string; binding: string; version: nu
 export type TemplateVersion = { id: string; definition: TemplateDefinition };
 /** Separate authenticated directory channel. No Thread has to exist yet. */
 export type NamedThread = { threadId: string; name: string };
+/** The owner's directory projection. A decision is a locator, never permission to act. */
+export type ThreadOverview = {
+  threadId: string;
+  bot: string | null;
+  title: string | null;
+  updatedAt: number;
+  activity: ThreadActivity;
+  decision: DecisionRef | null;
+};
+export type ThreadActivity = "idle" | "running" | "closed" | "waiting";
+export type DecisionRef = { generation: string; requestId: string; kind: DecisionKind };
+export type DecisionKind = "question" | "approval";
 export type DirectoryRequest =
   | { kind: "features" }
+  | { kind: "overview"; before: number | null }
   | { kind: "process"; action: ProcessAction }
   | { kind: "templates" }
   | { kind: "template"; template: string }
@@ -210,6 +223,7 @@ export type DirectoryRequest =
   | { kind: "bots" };
 export type DirectoryReply =
   | { kind: "features"; features: string[] }
+  | { kind: "overview"; threads: ThreadOverview[]; before: number | null }
   | { kind: "templates"; refs: string[] }
   | { kind: "template"; version: TemplateVersion }
   | { kind: "process"; result: ProcessResult }

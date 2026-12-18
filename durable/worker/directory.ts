@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
-import type { DirectoryReply, DirectoryRequest } from "../../protocol/thread/v2.ts";
+import type { Cursor, DirectoryReply, DirectoryRequest } from "../../protocol/thread/v2.ts";
+import type { OverviewUpdate } from "../native/types.ts";
 import type { Env } from "./bridge.ts";
 import { authenticate, upgrade } from "./bridge.ts";
 import { processPort } from "../processes/binding.ts";
@@ -50,6 +51,9 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
   lookup(id: string) {
     return this.#db.lookup(id);
   }
+  report(id: string, head: Cursor, summary: OverviewUpdate) {
+    this.#db.report(id, head, summary);
+  }
   list(parent?: Parent) {
     return this.#db.list(parent);
   }
@@ -90,7 +94,7 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
           });
         }
       }
-      return send(this.#db.handle(input));
+      return send(this.#db.handle(input, !!this.env.PROCESSES));
     } catch {
       socket.close(1008, "Invalid directory request");
     }

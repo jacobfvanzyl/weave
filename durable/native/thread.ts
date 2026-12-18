@@ -15,6 +15,7 @@ import { catalog, finish, present, propose } from "./tools.ts";
 import { checkedSource, displays, preview, render, saveDisplay, savedBody } from "./publications.ts";
 import { selectFiles, stored, Transfers, unavailable } from "./resources.ts";
 import { threadChoices } from "./selection.ts";
+import { reporter } from "./overview.ts";
 
 const heartbeat = 60_000;
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
@@ -27,6 +28,8 @@ export class Thread {
   #pinKey?: string;
   #stopping = false;
   #last?: Pick<Snapshot, "head">;
+  #report?: ReturnType<typeof reporter>;
+  #retryReport = false;
   private scope?: Runtime["scope"];
   #revoke = () => {
     if (!this.#stopping) this.background(this.closeThread());
@@ -163,6 +166,8 @@ export class Thread {
       context,
     );
     thread.root = await thread.pi.root(context, { agent: model.agent });
+    if (options.report)
+      thread.#report = reporter(thread.root, options.report, !!scope || options.instructions !== undefined);
     await thread.#edit(async (s, { tx, root }) => {
       const first = !s.generation;
       bind(s, threadId, model.binding);
@@ -244,14 +249,24 @@ export class Thread {
   }
 
   // The watermark and the replacement view come from the same Pi commit.
-  // No cursor, projected entry or partial response is written back to disk.
+  // The separate directory summary can never supply a replay cursor.
   async #publish() {
-    const state = await this.pi.commit((tx) => snapshot(tx, this.root), context);
+    const { state, question } = await this.pi.commit((tx) => snapshot(tx, this.root), context);
     if (JSON.stringify(this.#last) !== JSON.stringify(state)) {
       if (this.#last?.head.generation === state.head.generation)
         await this.#history(this.#last.head.entryId, state.head, this.broadcast);
       this.broadcast(this.#frame(state));
       this.#last = state;
+    }
+    if (this.#report) {
+      try {
+        await this.#report(state, question);
+        this.#retryReport = false;
+      } catch {
+        // Reconcile on the next wake. A missing index must not abort
+        // execution, withdraw an approval or change a command receipt.
+        this.#retryReport = true;
+      }
     }
     return state;
   }
@@ -423,7 +438,7 @@ export class Thread {
     await this.#publish();
     const { active, at } = this.pi.wake();
     const when = Math.min(
-      active || this.#busy || step.pin ? Date.now() + heartbeat : Infinity,
+      active || this.#busy || step.pin || this.#retryReport ? Date.now() + heartbeat : Infinity,
       at ?? Infinity,
       this.#busy ? Infinity : (step.retry ?? Infinity),
     );

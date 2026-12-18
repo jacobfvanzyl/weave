@@ -618,6 +618,48 @@ pub struct NamedThread {
     pub name: String,
 }
 
+/// The owner's directory projection. A decision is a locator, never permission to act.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ThreadOverview {
+    pub thread_id: String,
+    pub bot: Option<String>,
+    pub title: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub updated_at: u64,
+    pub activity: ThreadActivity,
+    pub decision: Option<DecisionRef>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ThreadActivity {
+    Idle,
+    Running,
+    Closed,
+    Waiting,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct DecisionRef {
+    pub generation: String,
+    pub request_id: String,
+    pub kind: DecisionKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum DecisionKind {
+    Question,
+    Approval,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -628,6 +670,9 @@ pub struct NamedThread {
 )]
 pub enum DirectoryRequest {
     Features {},
+    Overview {
+        before: Option<u64>,
+    },
     Process {
         action: ProcessAction,
     },
@@ -671,15 +716,39 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
-    Features { features: Vec<String> },
-    Templates { refs: Vec<String> },
-    Template { version: TemplateVersion },
-    Process { result: Box<ProcessResult> },
-    Bot { key: String, bot: NamedThread },
-    Bots { bots: Vec<NamedThread> },
-    Created { key: String, thread_id: String },
-    List { thread_ids: Vec<String> },
-    Error { message: String },
+    Features {
+        features: Vec<String>,
+    },
+    Overview {
+        threads: Vec<ThreadOverview>,
+        before: Option<u64>,
+    },
+    Templates {
+        refs: Vec<String>,
+    },
+    Template {
+        version: TemplateVersion,
+    },
+    Process {
+        result: Box<ProcessResult>,
+    },
+    Bot {
+        key: String,
+        bot: NamedThread,
+    },
+    Bots {
+        bots: Vec<NamedThread>,
+    },
+    Created {
+        key: String,
+        thread_id: String,
+    },
+    List {
+        thread_ids: Vec<String>,
+    },
+    Error {
+        message: String,
+    },
 }
 
 /// Only the authenticated directory accepts person actions. References convey no authority.

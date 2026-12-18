@@ -9,6 +9,7 @@ import type {
   TemplateVersion,
   ResourceOption,
   ApplicationRef,
+  ThreadOverview,
 } from "../../protocol/thread/v2.ts";
 import type { Execution } from "../../protocol/compute/index.ts";
 import type { Decision } from "../../protocol/compute/policy.ts";
@@ -17,6 +18,7 @@ import type { ToolSpec, result, unknown } from "../waits.ts";
 
 export type Command = Extract<Body, { kind: "command" }>;
 export type Snapshot = Extract<Body, { kind: "state" }>;
+export type OverviewUpdate = Pick<ThreadOverview, "title" | "activity" | "decision">;
 export type Send = (frame: Frame) => void;
 export type View = {
   connection?: object;
@@ -154,6 +156,7 @@ export type AgentScope = {
   reserve(tokens: number): boolean;
 };
 export type Options = {
+  report?: (head: Cursor, summary: OverviewUpdate) => MaybeAsync<void>;
   scope?: AgentScope;
   initialTemplate?: TemplateVersion;
   resources?: Selection;

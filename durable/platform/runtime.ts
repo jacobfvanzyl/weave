@@ -48,6 +48,7 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
       scope,
       resources,
       instructions: row.instructions ?? undefined,
+      report: (head, summary) => directory.report(id, head, summary),
       initialTemplate: row.template,
       resolveTemplate: directory.resolve,
       related: (generation) => ({
@@ -131,7 +132,7 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
         return { kind: "error", message: "Process request failed or unavailable" };
       }
     }
-    return directory.handle(input);
+    return directory.handle(input, !!processes);
   }
   async function close() {
     stopping = true;

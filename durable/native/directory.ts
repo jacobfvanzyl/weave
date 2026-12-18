@@ -1,6 +1,7 @@
 import type { DirectoryReply, DirectoryRequest, TemplateVersion } from "../../protocol/thread/v2.ts";
 import type { Atomic, Sql } from "./types.ts";
 import { DirectoryError, templates, commandKey, type Allow } from "./templates.ts";
+import { overview } from "./overview.ts";
 
 export type Parent = { threadId: string; generation: string };
 export type Reservation = {
@@ -23,6 +24,7 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     instructions TEXT NOT NULL)`);
   sql(`CREATE TABLE IF NOT EXISTS creation_templates (
     id TEXT PRIMARY KEY REFERENCES threads(id), template TEXT NOT NULL)`);
+  const index = overview(sql);
 
   function lookup(object: string): Reservation | null {
     const [row] = sql(
@@ -84,6 +86,7 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
       .replaceAll("/", "_");
     const id = "wt-d_" + suffix;
     sql("INSERT INTO threads VALUES(?,?,?,?,?)", id, objectId(id), ...args);
+    index.reserve(id);
     if (template) sql("INSERT INTO creation_templates VALUES(?,?)", id, template);
     return id;
   }
@@ -112,12 +115,17 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     });
   }
 
-  function handle(input: DirectoryRequest): DirectoryReply {
+  function handle(input: DirectoryRequest, processes = false): DirectoryReply {
     const fields = Object.keys(input).length;
     try {
       switch (input.kind) {
         case "features":
-          if (fields === 1) return { kind: "features", features: ["resourceChoicesV1"] };
+          if (fields === 1)
+            return { kind: "features", features: ["resourceChoicesV1", "overviewV1", ...(processes ? ["processListV1"] : [])] };
+          break;
+        case "overview":
+          if (fields === 2 && (input.before === null || (Number.isSafeInteger(input.before) && input.before > 0)))
+            return index.page(input.before);
           break;
         case "list":
           if (fields === 1) return { kind: "list", threadIds: list() };
@@ -191,6 +199,7 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     },
     lookup,
     list,
+    report: index.report,
     create,
     handle,
     resolve,

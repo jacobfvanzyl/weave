@@ -232,14 +232,14 @@ export async function admit(
   return accepted;
 }
 
-export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
+export async function snapshot(tx: Tx, root: Conversation) {
   const s = await tx.doc(Policy, root.id);
   const live = await tx.doc(LiveDoc, root.id);
   const inbox = (await tx.doc(InboxDoc, root.id)) as Inbox;
   const current = live.run?.inputs[0];
   const input = current && (await tx.entry((await tx.submission(current))!.entry!));
   const c = s.turn?.submission === current ? s.turn?.call : undefined;
-  return {
+  const state: Snapshot = {
     kind: "state",
     head: { generation: s.generation, entryId: (await tx.latestEntryId(root.id)) ?? 0 },
     closed: s.closed,
@@ -255,4 +255,5 @@ export async function snapshot(tx: Tx, root: Conversation): Promise<Snapshot> {
     pending: c?.requestId && !c.answer && !s.turn!.cancel ? c.requestId : null,
     partial: visible(live.generation?.message),
   };
+  return { state, question: c?.name === "weave_ask" };
 }
