@@ -107,6 +107,49 @@ it('retains the draft and retries the exact original operation after a lost save
   expect(close).not.toHaveBeenCalled();
 });
 
+it('keeps the page after a confirmed overwrite and advances the parent folder to the saved revision', async () => {
+  const reads: TreeAction[] = [];
+  const { user } = setup((action) => {
+    if (action.kind === 'write') return { kind: 'saved', path: action.path, revision: saved, key: action.key };
+    if (action.kind === 'read') {
+      reads.push(action);
+      const text = action.revision === base ? 'a' : 'updated';
+      return {
+        kind: 'read', path: action.path, offset: 0, data: btoa(text), revision: action.revision ?? base,
+        size: text.length, executable: false, next: null,
+      };
+    }
+    if (action.kind !== 'list') throw Error();
+    const page = { kind: 'list' as const, revision: action.revision ?? base, path: action.path ?? '' };
+    const file = { kind: 'file' as const, executable: false, path: 'src/a', size: 262145 };
+    if (!action.path) return { ...page, items: [{ kind: 'directory', path: 'src' }], next: null };
+    return action.offset
+      ? { ...page, items: [{ ...file, path: 'src/b', size: 1 }], next: null }
+      : { ...page, items: [file], next: 1 };
+  });
+  await user.click(await screen.findByText('src'));
+  await screen.findByText((262_145).toLocaleString() + ' B');
+  await user.click(button('Next'));
+  await user.click(await screen.findByText('b'));
+  const area = await screen.findByLabelText('File contents');
+  fireEvent.change(area, { target: { value: 'updated' } });
+  await user.click(button('Save'));
+  await screen.findByText('Saved');
+  await user.click(button('Back to files'));
+  await screen.findByText('7 B');
+  expect(button('Previous')).toHaveProperty('disabled', false);
+  await user.click(screen.getByText('b'));
+  expect(await screen.findByLabelText('File contents')).toHaveProperty('value', 'updated');
+  expect(reads[1]).toMatchObject({ revision: saved, path: 'src/b' });
+  fireEvent.change(screen.getByLabelText('File contents'), { target: { value: 'discard me' } });
+  await user.click(button('Back to files'));
+  await user.click(button('Discard'));
+  await screen.findByText('7 B');
+  await user.click(button('Back to files'));
+  await screen.findByText('src');
+  expect(screen.getByTitle(saved)).toBeTruthy();
+});
+
 it('offers a separate create-only copy on a newer revision and requires deletion confirmation', async () => {
   const changes: TreeAction[] = [];
   const { user } = setup((action) => {

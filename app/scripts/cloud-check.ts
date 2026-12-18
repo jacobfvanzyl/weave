@@ -201,15 +201,25 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
       assert.equal(await large.isDisabled(), true);
       await client.capture('large-files');
     }
-    await mac.page.getByText('note-0001.md', { exact: true }).click();
+    await mac.button('Next').click();
+    await mac.page.getByText('note-0128.md', { exact: true }).click();
     await mac.page.getByLabel('File contents').fill('Updated note\n');
     await mac.button('Save').click();
     await mac.page.getByText('Saved', { exact: true }).waitFor();
+    await mac.button('Back to files').click();
+    await mac.page.getByText('129–256', { exact: true }).waitFor();
+    await mac.page.getByText('note-0128.md', { exact: true }).click();
+    assert.equal(await mac.page.getByLabel('File contents').inputValue(), 'Updated note\n');
     // Another device saved while this client was browsing. Page through
     // the original revision, then explicitly refresh to see that edit.
     for (let i = 1; i <= 32; i++) {
       await pad.button('Next').click();
       await pad.page.getByText('note-' + String(128 * i).padStart(4, '0') + '.md', { exact: true }).waitFor();
+      if (i === 1) {
+        await pad.page.getByText('note-0128.md', { exact: true }).click();
+        assert.equal(await pad.page.getByLabel('File contents').inputValue(), 'Original note\n');
+        await pad.button('Back to files').click();
+      }
     }
     assert.equal(await pad.button('Next').isDisabled(), true);
     await pad.page.getByText('note-4096.md', { exact: true }).click();
@@ -218,7 +228,8 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
     await pad.button('Previous').click();
     await pad.page.getByText('note-3968.md', { exact: true }).waitFor();
     await pad.button('Refresh files').click();
-    await pad.page.getByText('note-0001.md', { exact: true }).click();
+    await pad.button('Next').click();
+    await pad.page.getByText('note-0128.md', { exact: true }).click();
     assert.equal(await pad.page.getByLabel('File contents').inputValue(), 'Updated note\n');
     assert.deepEqual([...mac.failures, ...pad.failures, ...p.outbound], []);
   } finally {

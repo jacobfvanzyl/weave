@@ -16,8 +16,24 @@ const parent = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')
 const label = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 function bytes(n: number) {
   if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MiB';
-  if (n >= 1024) return (n / 1024).toFixed(1) + ' KiB';
-  return n + ' B';
+  if (n < 1024) return n + ' B';
+  const kib = (n / 1024).toFixed(1);
+  // A file one byte over the limit would otherwise look editable.
+  if (n > editorLimit && Number(kib) === editorLimit / 1024) return n.toLocaleString() + ' B';
+  return kib + ' KiB';
+}
+
+// An exact, in-place overwrite changes no names or page boundaries. Move
+// the open page and its parents together to the confirmed revision.
+function afterOverwrite(folder: Folder, file: FileContents): Folder {
+  return {
+    ...folder,
+    revision: file.revision,
+    up: folder.up && afterOverwrite(folder.up, file),
+    items: folder.items.map((item) =>
+      item.kind === 'file' && item.path === file.path ? { ...item, size: file.size } : item,
+    ),
+  };
 }
 const tap = 'min-h-9 pointer-coarse:min-h-11';
 const iconTap = tap + ' min-w-9 pointer-coarse:min-w-11';
@@ -97,13 +113,16 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
     else onClose();
   };
   const revision = original?.revision ?? listing?.revision;
-  const back = () => {
-    if (dirty) return ask('back');
-    if (draft && listing && original?.revision === listing.revision) {
+  const returnToFolder = () => {
+    if (listing && !retry && !conflict && (!original || original.revision === listing.revision)) {
       reset();
       return edit(undefined);
     }
-    if (draft) return void browse(parent(draft.path));
+    void browse(dirty ? '' : parent(draft?.path ?? ''));
+  };
+  const back = () => {
+    if (dirty) return ask('back');
+    if (draft) return returnToFolder();
     if (listing?.up) {
       reset();
       return show(listing.up);
@@ -138,6 +157,8 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
         newline: original?.newline ?? '\n',
         bom: original?.bom ?? false,
       };
+      if (listing && !change.createOnly && listing.revision === change.expected && original?.path === change.path)
+        show(afterOverwrite(listing, file));
       edit({ original: file, text: file.text, path: file.path });
       notify('Saved');
     } else if (change.kind === 'rename' && original) {
@@ -175,7 +196,7 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
   const discard = () => {
     if (confirm === 'close') onClose();
     else if (confirm === 'reload') discardLatest();
-    else void browse('');
+    else returnToFolder();
   };
   const heading = draft?.path || (draft ? 'New file' : listing?.path || 'All files');
   return (
