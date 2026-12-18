@@ -55,6 +55,7 @@ export class Compute extends DurableObject<Live> {
       ctx.storage,
       {
         current: () => binding(env).current(),
+        forLaunch: () => binding(env).forLaunch(),
         checkout: (base) => binding(env).checkout(base),
         publish: (data) => binding(env).publish(data),
       },
@@ -103,6 +104,10 @@ export class Dispatcher extends Basic {
     if (Object.keys(params).length === 0) {
       if (method === "tree/verify") return binding(this.env).inspect("verify");
       if (method === "tree/status") return binding(this.env).inspect("status");
+      if (method === "tree/prepare-computer" && compute(this.env)) {
+        const ready = await binding(this.env).forLaunch();
+        return ready ? status(ready) : null;
+      }
     }
     throw Error("Unknown Working Tree request");
   }
@@ -208,6 +213,24 @@ export class Tree extends DurableObject<Live> implements Copies {
   }
   current() {
     return this.order(false, (repo) => repo.head());
+  }
+  // Validate a revision before owner allocation and before quoting work.
+  // Cache only the immutable ID. Never return file contents in a plan.
+  private eligible?: string;
+  forLaunch() {
+    return this.order(false, async (repo) => {
+      const base = await repo.head();
+      if (this.eligible !== base.revisionId) {
+        const copy = await repo.checkout(base);
+        try {
+          validateCopy(copy.files);
+        } catch {
+          return null;
+        }
+        this.eligible = base.revisionId;
+      }
+      return base;
+    });
   }
   checkout(base: Base) {
     return this.order(false, async (repo) => {

@@ -193,7 +193,9 @@ weave process inspect "$process_id"
 
 Each launch gets one exclusive copy of the approved tree, limited to
 64 files, 128 entries including directories, 256 KiB per file and 1 MiB
-total. Keep supported files in the initial working directory. Direct edits
+total. Weave checks the selected revision before requesting a paid machine
+and before offering a new plan. An oversized tree still supports file edits.
+Keep supported files in the initial working directory. Direct edits
 from devices continue against R2. They do not appear in a running shell.
 Only regular files and the executable bit transfer. [Local-only paths](../pandofs/paths.json),
 including `.git`, `.env` and build caches, stay out and disappear on

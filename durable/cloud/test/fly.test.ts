@@ -425,3 +425,37 @@ test(
     assert.equal(f.phase, "gone");
   },
 );
+
+test("a larger tree blocks paid allocation and plans but still accepts direct edits", options, async (t) => {
+  const { f, p, mac, ipad, confirmed } = await fixture(t);
+  const ready = await p.operator<{ revisionId: string }>("tree/prepare-computer");
+  assert.equal(ready.revisionId, confirmed);
+  assert.equal((await p.post("tree/prepare-computer", {}, "wrong")).status, 404);
+  let head = confirmed;
+  for (let i = 0; i < 4; i++) {
+    const request = edit(head, "x".repeat(256 * 1024));
+    request.action.path = "large-" + i;
+    const saved = await mac.catalog(request);
+    assert.ok(saved.kind === "tree" && saved.result.kind === "saved");
+    head = saved.result.revision;
+  }
+  assert.equal(await p.operator("tree/prepare-computer"), null);
+  // Even if the guard regresses an invalid organization cannot reach flyctl.
+  const root = await mkdtemp(join(tmpdir(), "weave-size-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const check = await computer("computer-provision", "not a slug", root, p.operator);
+  assert.ok("reason" in check && check.reason?.includes("No Computer was requested"));
+  assert.deepEqual(f.events, []);
+  // An already funded machine must remain cold until the tree fits again.
+  await p.operator("compute/authorize", f.grant);
+  await assert.rejects(control(ipad).plan(command, "too-large"));
+  assert.deepEqual(f.events, ["scope"]);
+  const request = edit(head, "short");
+  request.action.path = "large-1";
+  const saved = await ipad.catalog(request);
+  assert.ok(saved.kind === "tree" && saved.result.kind === "saved");
+  const plan = await control(mac).plan(command, "fits");
+  assert.ok(plan.summary.includes("Reserve USD"));
+  assert.deepEqual(f.events, ["scope"]);
+  assert.equal(f.phase, "cold");
+});

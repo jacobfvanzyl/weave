@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { z } from "zod";
+import { treeStatus } from "./tree-backup.ts";
 import { allocate, personal, owned, childId, revokeChild, type Receipt } from "./fly-admin.ts";
 import { stopped as pending, kept } from "../cloud/stopped.ts";
 import { parse, validateCopy } from "../cloud/transfer.ts";
@@ -90,6 +91,13 @@ export async function computer(
   if (command === "computer-status" && !arg) return current;
   if (command === "computer-provision" && arg && (current.state === "empty" || current.state === "retired")) {
     if (current.state === "retired" && arg !== current.organization) throw Error("Mismatched organization");
+    const ready = treeStatus.nullable().parse(await call("tree/prepare-computer"));
+    if (!ready)
+      return {
+        state: "unavailable" as const,
+        reason:
+          "This Working Tree exceeds the Sprite transfer limits. No Computer was requested. Check the 64-file, 128-entry, 256 KiB per file and 1 MiB total limits.",
+      };
     const book = records(root);
     await allocate(tokenId.parse(arg), book.save, async (input) => {
       const assigned = status.parse(await call("compute/authorize", input));

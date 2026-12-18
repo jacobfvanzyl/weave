@@ -147,6 +147,7 @@ async function run([command, arg, ...rest]: string[]) {
     const output = await computer(command, arg, dirname(file), async (method, data) =>
       (await post(method, data)).json(),
     );
+    if ("reason" in output && output.reason) return fail(output.reason);
     console.log(JSON.stringify(output));
     return;
   }

@@ -55,10 +55,12 @@ export function linux(tree: string, label: string, computer: string) {
           (r.tree && r.compute === null)
         )
           return null;
+        const base = await copies.forLaunch();
+        if (!base || !valid()) return null;
         return {
           ...offer.defaults,
           ...(r.computer ? { computer } : {}),
-          atRevision: (await copies.current()).revision,
+          atRevision: base.revision,
         };
       },
       policy: (_caller, revision) => ({

@@ -167,6 +167,10 @@ export class Tree extends DurableObject<Stage> implements Copies {
       return { error: e instanceof TreeError ? e.code : "unavailable" };
     }
   }
+  // The synthetic sample is fixed and fits the test provider.
+  forLaunch() {
+    return this.current();
+  }
   current() {
     return this.order(async (store) => {
       const {
