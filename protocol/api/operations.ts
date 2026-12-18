@@ -237,6 +237,13 @@ export const operations = {
     { key, name: string, instructions: string, template },
     ["instructions", "template"],
   ),
+  "bot.promote": operation(
+    "Name an open personal Thread in place. Keeps its queue and decisions. Does not submit a prompt.",
+    "owner",
+    "botCreated",
+    { key, threadId, name: string, instructions: string },
+    ["instructions"],
+  ),
   "bot.show": operation("Resolve a Bot name or Thread ID.", "read", "bot", { bot: string }),
   "bot.send": operation(
     "Run one prompt on the Bot's Thread. Uses the ordinary Pi queue and approvals.",

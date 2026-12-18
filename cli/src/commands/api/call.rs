@@ -123,6 +123,13 @@ pub enum Call {
         instructions: Option<String>,
         template: Option<String>,
     },
+    #[serde(rename = "bot.promote")]
+    BotPromote {
+        key: String,
+        thread_id: String,
+        name: String,
+        instructions: Option<String>,
+    },
     #[serde(rename = "bot.show")]
     BotShow { bot: String },
     #[serde(rename = "bot.send")]

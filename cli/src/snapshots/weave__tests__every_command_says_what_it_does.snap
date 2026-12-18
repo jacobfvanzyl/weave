@@ -1986,11 +1986,12 @@ Named long-lived Pi Threads for messages, schedules and webhook rules
 Usage: weave bots [COMMAND]
 
 Commands:
-  list  List named Threads
-  add   Reserve a long-lived Thread. Its name and instructions stay with it
-  show  Look up the Thread ID by name
-  send  Run a prompt on this Bot's Thread
-  help  Print this message or the help of the given subcommand(s)
+  list     List named Threads
+  add      Reserve a long-lived Thread. Its name and instructions stay with it
+  promote  Turn an open personal Thread into a Bot. Keeps its queue and starts no work
+  show     Look up the Thread ID by name
+  send     Run a prompt on this Bot's Thread
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -2023,6 +2024,28 @@ Options:
 
       --key <KEY>
           Retry the same reservation
+
+  -h, --help
+          Print help
+
+$ weave bots promote --help
+Turn an open personal Thread into a Bot. Keeps its queue and starts no work
+
+Usage: weave bots promote [OPTIONS] <THREAD_ID> <NAME>
+
+Arguments:
+  <THREAD_ID>
+          ID of the existing personal Thread
+
+  <NAME>
+          A unique, permanent Bot name
+
+Options:
+      --instructions <INSTRUCTIONS>
+          Standing instructions starting next turn. Never include credentials
+
+      --key <KEY>
+          Retry this exact change after a lost reply
 
   -h, --help
           Print help

@@ -157,6 +157,30 @@ Thread and compare the current generation, request ID and kind. A changed
 or answered request requires a fresh look at the Thread. Never transfer an
 answer to a new request. Keep local note titles and queries on the device.
 
+## Turn into Bot
+
+With `turnIntoBotV1`, an authenticated owner can send
+`{"kind":"turnIntoBot","threadId":"…","name":"Scout","instructions":"","key":"…"}`
+on the directory connection. Use the overview's optional
+`canTurnIntoBot: true` to offer the action. The directory rechecks the
+reservation and asks its authority whether it is open. Only personal root
+Threads qualify. A one-off run, child, Application Thread, existing Bot
+or closed Thread cannot acquire a name.
+
+The directory records a unique case-insensitive name, standing instructions,
+the active turn to exclude and the request key together. A matching retry
+returns the original `bot` receipt even after closure. Reusing a key with
+different fields fails. No name is held while waiting for the authority.
+The first input title is removed from the overview and late reports cannot
+restore it.
+
+Pi checks for standing instructions at the first model request of a new
+turn, including a queued follow-up. Once adopted, they stay in its private
+policy alongside the existing Template. Ongoing calls, steers and approval
+targets are unchanged. No new conversation, journal entry, schedule, model
+invocation or additional grant is created by naming. Neither listing nor
+replay exposes the instructions. Schedules continue to target the same ID.
+
 ## Resource selection
 
 Probe `{"kind":"features"}` on a short-lived directory connection. Only

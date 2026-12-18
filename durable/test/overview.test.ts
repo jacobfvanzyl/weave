@@ -112,3 +112,78 @@ test("a named Thread exposes the Bot name and approval locator, never a command 
   await c.command("stop", "build", { kind: "cancel" });
   await until(async () => read().decision === null);
 });
+
+test("owner promotion is one atomic, case-insensitive claim and a private receipt", async (t) => {
+  const { dir, page, store } = fixture(t);
+  const id = dir.create("owner");
+  const other = dir.create("other");
+  const child = dir.create("child", { threadId: id, generation: "one" });
+  const run = dir.handle({ kind: "run", key: "temporary" });
+  assert.equal(run.kind, "created");
+  assert.deepEqual(
+    page()
+      .threads.filter((r) => r.canTurnIntoBot)
+      .map((r) => r.threadId),
+    [other, id],
+  );
+  const op = {
+    kind: "turnIntoBot",
+    key: "convert",
+    threadId: id,
+    name: "Scout",
+    instructions: "Only in Pi.",
+  } as const;
+  const refused = async () => assert.fail("Do not contact an ineligible Thread");
+  for (const change of [
+    { threadId: child },
+    { threadId: run.threadId },
+    { threadId: "missing" },
+    { key: "" },
+    { name: "wt-bad" },
+    { name: "9bad" },
+    { name: "a".repeat(49) },
+    { instructions: "x".repeat(2049) },
+    { role: "owner" },
+    { template: "change@1" },
+  ]) {
+    assert.equal((await dir.promote({ ...op, ...change }, refused)).kind, "error");
+  }
+  assert.equal((await dir.promote(op, async () => null)).kind, "error");
+  const head = { generation: "one", entryId: 2 };
+  const live = { activity: "idle", title: "A private title", decision: null } as const;
+  dir.report(id, head, live);
+  const point = Promise.withResolvers<{ active: string }>();
+  const naming = dir.promote(op, () => point.promise);
+  const same = dir.promote(op, () => point.promise);
+  const contested = dir.promote({ ...op, key: "other", threadId: other, name: "scout" }, () => point.promise);
+  point.resolve({ active: "active" });
+  const receipt = await naming;
+  assert.deepEqual(receipt, { kind: "bot", bot: { name: "Scout", threadId: id }, key: op.key });
+  assert.deepEqual(await same, receipt);
+  assert.equal((await contested).kind, "error");
+  assert.equal(dir.standing(id, "active"), null);
+  assert.equal(dir.standing(id, "future"), op.instructions);
+  assert.equal(dir.standing(other, "future"), null);
+  assert.deepEqual(await dir.promote(op, refused), receipt);
+  assert.equal(dir.create("owner"), id);
+  assert.equal(dir.handle({ kind: "createBot", name: "SCOUT", key: "new", instructions: "" }).kind, "error");
+  for (const change of [
+    { key: "another" },
+    { instructions: "changed" },
+    { threadId: other },
+    { name: "Changed" },
+  ]) {
+    assert.equal((await dir.promote({ ...op, ...change }, refused)).kind, "error");
+  }
+  // A late projection from the hot Thread must never restore its personal title.
+  dir.report(id, { ...head, entryId: 3 }, live);
+  assert.doesNotMatch(JSON.stringify(page()), /private title|Only in Pi/);
+  assert.doesNotMatch(JSON.stringify(store.sql("SELECT summary FROM thread_overview")), /private title/);
+  assert.equal(page().threads.find((r) => r.threadId === id)?.canTurnIntoBot, undefined);
+  const closed = dir.promote({ ...op, key: "closed", threadId: other, name: "Second" }, async () => {
+    dir.report(other, head, { ...live, activity: "closed" });
+    return { active: null };
+  });
+  assert.equal((await closed).kind, "error");
+  assert.deepEqual(dir.handle({ kind: "bots" }), { kind: "bots", bots: [{ threadId: id, name: "Scout" }] });
+});

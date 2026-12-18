@@ -6,6 +6,7 @@ import type { Applications, Scope } from "./applications.ts";
 import type { ProcessPort } from "../processes/contract.ts";
 import type { Store } from "./store.ts";
 import { delegation } from "../native/delegation.ts";
+import { botOptions } from "../native/directory.ts";
 import { control, unavailable } from "../native/children.ts";
 import { processTools } from "../native/processes.ts";
 import { clients } from "./clients.ts";
@@ -47,7 +48,7 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
       grant: grant(),
       scope,
       resources,
-      instructions: row.instructions ?? undefined,
+      ...botOptions(row, (turn) => directory.standing(id, turn)),
       report: (head, summary) => directory.report(id, head, summary),
       initialTemplate: row.template,
       resolveTemplate: directory.resolve,
@@ -124,6 +125,8 @@ export function runtime({ store, apps, grant, services, resources, processes, fa
     else observers.get(id)?.delete(view);
   }
   async function request(input: DirectoryRequest): Promise<DirectoryReply> {
+    if (input.kind === "turnIntoBot")
+      return directory.promote(input, async (id) => (await get(id)).thread.promotionPoint());
     if (input.kind === "process") {
       try {
         if (!processes) throw Error();

@@ -1,5 +1,5 @@
 import type { DirectoryReply, DirectoryRequest, TemplateVersion } from "../../protocol/thread/v2.ts";
-import type { Atomic, Sql } from "./types.ts";
+import type { Atomic, Options, Sql } from "./types.ts";
 import { DirectoryError, templates, commandKey, type Allow } from "./templates.ts";
 import { overview } from "./overview.ts";
 
@@ -12,6 +12,16 @@ export type Reservation = {
   template?: TemplateVersion;
 };
 
+type Promotion = Extract<DirectoryRequest, { kind: "turnIntoBot" }>;
+type Inspect = (id: string) => Promise<{ active: string | null } | null>;
+
+// A Bot created by name has instructions in Pi's initial agent. A personal
+// Thread can acquire them later, without replacing the root or its history.
+export function botOptions(row: Reservation, standing: NonNullable<Options["standing"]>) {
+  if (!row.parent && row.generation === "") return { standing };
+  return { instructions: row.instructions ?? undefined };
+}
+
 // One durable reservation ledger for Node and Durable Objects. Immutable
 // creation choices live here. Subsequent policy changes live only in Pi.
 export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) => string, allow: Allow) {
@@ -22,6 +32,9 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
   sql(`CREATE TABLE IF NOT EXISTS named_threads (
     thread_id TEXT PRIMARY KEY REFERENCES threads(id), name TEXT UNIQUE COLLATE NOCASE NOT NULL,
     instructions TEXT NOT NULL)`);
+  sql(`CREATE TABLE IF NOT EXISTS bot_promotions (
+    request TEXT PRIMARY KEY, thread_id TEXT UNIQUE NOT NULL REFERENCES named_threads(thread_id),
+    active TEXT)`);
   sql(`CREATE TABLE IF NOT EXISTS creation_templates (
     id TEXT PRIMARY KEY REFERENCES threads(id), template TEXT NOT NULL)`);
   const index = overview(sql);
@@ -93,13 +106,16 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
   function create(key: string, parent?: Parent, template?: string | null) {
     return atomic(() => reserve(key, parent?.threadId ?? "", parent?.generation ?? "", template));
   }
-  function bot(key: string, name: string, instructions: string, template?: string | null) {
+  function validateBot(name: string, instructions: string) {
     if (!/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/.test(name) || /^wt-/i.test(name))
       throw new DirectoryError(
         "Use a Bot name of up to 48 letters, digits, underscores or hyphens, starting with a letter. The wt- prefix is reserved.",
       );
     if (instructions.length > 2048)
       throw new DirectoryError("Bot instructions are limited to 2048 characters.");
+  }
+  function bot(key: string, name: string, instructions: string, template?: string | null) {
+    validateBot(name, instructions);
     return atomic(() => {
       const threadId = reserve(key, "", "bot", template);
       const [prior] = sql("SELECT name,instructions FROM named_threads WHERE thread_id=?", threadId);
@@ -115,16 +131,101 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     });
   }
 
+  function standing(id: string, turn: string) {
+    const [row] = sql(
+      `SELECT instructions FROM bot_promotions p JOIN named_threads n USING(thread_id)
+        WHERE thread_id=? AND (active IS NULL OR active<>?)`,
+      id,
+      turn,
+    );
+    return row ? String(row.instructions) : null;
+  }
+
+  // No pending name reservation across the call to Pi. Look up an accepted
+  // key first so a dropped reply can be recovered even after a later close.
+  function prior(input: Promotion): DirectoryReply | undefined {
+    const { threadId, key, name, instructions } = input;
+    const [row] = sql(
+      "SELECT thread_id,name,instructions FROM bot_promotions JOIN named_threads USING(thread_id) WHERE request=?",
+      key,
+    );
+    if (row) {
+      if (row.thread_id !== threadId || row.name !== name || row.instructions !== instructions)
+        throw new DirectoryError("Bot promotion key conflict.");
+      return { kind: "bot", key, bot: { threadId, name } };
+    }
+    if (!sql("SELECT 1 FROM threads WHERE id=? AND parent='' AND generation=''", threadId).length)
+      throw new DirectoryError("Choose an open personal Thread.");
+    if (sql("SELECT 1 FROM named_threads WHERE thread_id=?", threadId).length)
+      throw new DirectoryError("This Thread is already a Bot.");
+    if (sql("SELECT 1 FROM named_threads WHERE name=?", name).length)
+      throw new DirectoryError("Bot name already reserved.");
+  }
+
+  async function promote(input: Promotion, inspect: Inspect): Promise<DirectoryReply> {
+    try {
+      const { threadId, key, name, instructions } = input;
+      if (
+        Object.keys(input).length !== 5 ||
+        typeof threadId !== "string" ||
+        !commandKey.safeParse(key).success ||
+        typeof name !== "string" ||
+        typeof instructions !== "string"
+      )
+        throw new DirectoryError("Invalid Bot request.");
+      validateBot(name, instructions);
+      const receipt = prior(input);
+      if (receipt) return receipt;
+      const point = await inspect(threadId);
+      return atomic(() => {
+        // Another device may have closed or named it while we waited.
+        const accepted = prior(input);
+        if (accepted) return accepted;
+        if (
+          !point ||
+          sql(
+            "SELECT 1 FROM thread_overview WHERE id=? AND json_extract(summary,'$.activity')='closed'",
+            threadId,
+          ).length
+        )
+          throw new DirectoryError("Choose an open personal Thread.");
+        sql("INSERT INTO named_threads VALUES(?,?,?)", threadId, name, instructions);
+        sql("INSERT INTO bot_promotions VALUES(?,?,?)", key, threadId, point.active);
+        index.hideTitle(threadId);
+        return { kind: "bot", key, bot: { threadId, name } };
+      });
+    } catch (error) {
+      return {
+        kind: "error",
+        message:
+          error instanceof DirectoryError
+            ? error.message
+            : "Could not confirm the Bot. Retry with the same key.",
+      };
+    }
+  }
+
   function handle(input: DirectoryRequest, processes = false): DirectoryReply {
     const fields = Object.keys(input).length;
     try {
       switch (input.kind) {
         case "features":
           if (fields === 1)
-            return { kind: "features", features: ["resourceChoicesV1", "overviewV1", ...(processes ? ["processListV1"] : [])] };
+            return {
+              kind: "features",
+              features: [
+                "resourceChoicesV1",
+                "overviewV1",
+                "turnIntoBotV1",
+                ...(processes ? ["processListV1"] : []),
+              ],
+            };
           break;
         case "overview":
-          if (fields === 2 && (input.before === null || (Number.isSafeInteger(input.before) && input.before > 0)))
+          if (
+            fields === 2 &&
+            (input.before === null || (Number.isSafeInteger(input.before) && input.before > 0))
+          )
             return index.page(input.before);
           break;
         case "list":
@@ -200,6 +301,8 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     lookup,
     list,
     report: index.report,
+    standing,
+    promote,
     create,
     handle,
     resolve,

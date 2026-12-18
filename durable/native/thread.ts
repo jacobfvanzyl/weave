@@ -127,8 +127,8 @@ export class Thread {
       {
         registry,
         models: model.install(
-          () =>
-            thread.#edit((s) => {
+          async () => {
+            const reservation = await thread.#edit((s) => {
               if (
                 !s.turn ||
                 (scope && !scope.active()) ||
@@ -147,8 +147,27 @@ export class Thread {
                 }
               }
               s.turn.spent++;
-              return { template: s.template ? copy(s.template.definition) : undefined };
-            }),
+              return {
+                template: s.template ? copy(s.template.definition) : undefined,
+                turnId: s.turn.id,
+                first: s.turn.spent === 1,
+                standing: s.standing,
+              };
+            });
+            if (!reservation || !reservation.first || reservation.standing !== undefined || !options.standing)
+              return reservation;
+            // Never change the prompt halfway through a turn, including a
+            // parked tool, recovery or a steer. Once active the binding is
+            // immutable. It grants no tools or permissions.
+            const standing = await options.standing(reservation.turnId);
+            if (standing === null) return reservation;
+            return thread.#edit((s) => {
+              if (s.closed || s.application || s.turn?.id !== reservation.turnId || s.turn.cancel)
+                return false as const;
+              s.standing = standing;
+              return { ...reservation, standing };
+            });
+          },
           (name) =>
             (!scope || scope.allows(name)) &&
             (!name.startsWith("client_") || tools.client?.available(name) === true) &&
@@ -227,6 +246,12 @@ export class Thread {
   // and recover its receipt without replaying unrelated earlier history.
   position() {
     return this.#serial(async () => (await this.#publish()).head);
+  }
+
+  promotionPoint() {
+    return this.#serial(() =>
+      this.#edit((s) => (s.application || s.closed ? null : { active: s.turn?.id ?? null })),
+    );
   }
 
   #frame(body: Body): Frame {

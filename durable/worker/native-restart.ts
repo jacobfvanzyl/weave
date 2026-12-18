@@ -1349,3 +1349,56 @@ test(
     await assert.rejects(cli("template", "revise", "review@3", "--file", file));
   },
 );
+
+test(
+  "weave bots promote preserves the original approval, queue, home and Thread identity",
+  { skip: !binary, timeout: 45000 },
+  async (t) => {
+    const { cli, run, thread, wait, events, restart, restartDispatcher } = await managed(t);
+    const { threadId: id } = await thread("create", "--key", "personal");
+    await thread("set-home", id, "a");
+    await thread("prompt", id, "edit original", "--key", "edit");
+    const original = await wait(id, true);
+    assert.match(original.request.summary, /on a/);
+    await thread("set-home", id, "b");
+    await thread("prompt", id, "read notes", "--key", "queued");
+    const before = await thread("inspect", id);
+    assert.equal(before.state.queued.length, 1);
+    const prior = await events(id);
+    const args = ["bots", "promote", id, "Scout", "--key", "convert", "--instructions", "Private policy"];
+    const receipt = await cli(...args);
+    assert.deepEqual(receipt, { name: "Scout", key: "convert", threadId: id });
+    assert.deepEqual(await thread("inspect", id), before);
+    assert.deepEqual(await events(id), prior);
+    await restart();
+    await restartDispatcher();
+    assert.deepEqual(
+      await cli(
+        "api",
+        "call",
+        "bot.promote",
+        "--args",
+        JSON.stringify({ ...receipt, instructions: "Private policy" }),
+      ),
+      receipt,
+    );
+    assert.equal((await cli("bots", "show", "scout")).threadId, id);
+    assert.deepEqual((await thread("ls")).threadIds, [id]);
+    assert.deepEqual(await thread("inspect", id), before);
+    await thread("decide", id, "edit", original.request.approvalId, "allow");
+    const finished = await wait(id);
+    assert.equal(finished.state.home, "b");
+    const log = await events(id);
+    assert.equal(log.filter((e) => e.kind === "input").length, 2);
+    assert.ok(log.some((e) => e.text === "Received b"));
+    assert.doesNotMatch(JSON.stringify(log), /Private policy/);
+    await thread("set-home", id, "a");
+    assert.equal(await run("bots", "send", "Scout", "read notes"), "Received original");
+    await thread("close", id);
+    assert.deepEqual(await cli(...args), receipt);
+    const closed = (await thread("create")).threadId;
+    await thread("close", closed);
+    await assert.rejects(run("bots", "promote", closed, "Closed"), /open personal Thread/);
+    assert.equal((await cli("bots", "list")).bots.length, 1);
+  },
+);

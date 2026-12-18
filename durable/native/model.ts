@@ -5,7 +5,10 @@ import { createModels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
-export function configure({ provider, apiKey, settings, subscription, brokered }: Grant, placement: Placement) {
+export function configure(
+  { provider, apiKey, settings, subscription, brokered }: Grant,
+  placement: Placement,
+) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
   const model = { provider: settings.model.provider, modelId: settings.model.modelId };
   if (
@@ -33,7 +36,8 @@ export function configure({ provider, apiKey, settings, subscription, brokered }
     !apiKey &&
     !!subscription &&
     !provider.auth.apiKey;
-  if (subscription || brokered ? !subscribed : !fixture && !paid) throw Error("Unsupported placement or model grant");
+  if (subscription || brokered ? !subscribed : !fixture && !paid)
+    throw Error("Unsupported placement or model grant");
   const models = createModels({
     credentials: subscription,
     authContext: { env: async () => undefined, fileExists: async () => false },
@@ -45,7 +49,7 @@ export function configure({ provider, apiKey, settings, subscription, brokered }
     binding: { model, thinkingLevel, requests, tokens, billing, data, placement },
     agent: { model, thinkingLevel, instructions: "Use Weave tools. Never repeat an uncertain operation." },
     install(
-      reserve: () => Promise<false | { template?: TemplateDefinition }>,
+      reserve: () => Promise<false | { template?: TemplateDefinition; standing?: string }>,
       available: (name: string) => boolean = () => true,
       scope?: AgentScope,
     ) {
@@ -58,6 +62,7 @@ export function configure({ provider, apiKey, settings, subscription, brokered }
           const reservation = await reserve();
           if (!reservation) throw Error("Request limit reached");
           const policy = reservation.template;
+          const instructions = [reservation.standing, policy?.instructions].filter(Boolean).join("\n\n");
           const maxTokens = Math.floor((policy?.tokens ?? tokens) / (policy?.requests ?? requests));
           if (options?.signal?.aborted) throw Error("Request aborted");
           if (scope && !scope.active()) throw Error("Application access revoked");
@@ -67,16 +72,16 @@ export function configure({ provider, apiKey, settings, subscription, brokered }
             available(tool.name) && (!policy || policy.tools.includes(tool.name));
           const visible = {
             ...context,
-            ...(policy?.instructions && context.messages[0]?.role !== "system"
-              ? { systemPrompt: (context.systemPrompt ?? "") + "\n\n" + policy.instructions }
+            ...(instructions && context.messages[0]?.role !== "system"
+              ? { systemPrompt: (context.systemPrompt ?? "") + "\n\n" + instructions }
               : {}),
             tools: context.tools?.filter(include),
             messages: context.messages.map((m, i) =>
               m.role === "system"
                 ? {
                     ...m,
-                    ...(i === 0 && policy?.instructions
-                      ? { sections: { ...m.sections, "weave.template": "\n\n" + policy.instructions } }
+                    ...(i === 0 && instructions
+                      ? { sections: { ...m.sections, "weave.template": "\n\n" + instructions } }
                       : {}),
                     toolsAdded: m.toolsAdded?.filter(include),
                     toolsRemoved: m.toolsRemoved?.filter(include),

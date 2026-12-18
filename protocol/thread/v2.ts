@@ -201,6 +201,8 @@ export type NamedThread = { threadId: string; name: string };
 export type ThreadOverview = {
   threadId: string;
   bot: string | null;
+  /** A hint for owner controls. The authority checks again when naming. */
+  canTurnIntoBot?: boolean | null;
   title: string | null;
   updatedAt: number;
   activity: ThreadActivity;
@@ -220,6 +222,7 @@ export type DirectoryRequest =
   | { kind: "list" }
   | { kind: "run"; key: string }
   | { kind: "createBot"; key: string; name: string; instructions: string; template?: string | null }
+  | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
   | { kind: "features"; features: string[] }

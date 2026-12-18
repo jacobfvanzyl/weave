@@ -14,6 +14,7 @@ export type NativeEnv = Env & {
 import { openDirectory, type Parent } from "../native/directory.ts";
 import { capabilities } from "../native/templates.ts";
 import { grant } from "../native/fixture.ts";
+import type { NativeThread } from "./native.ts";
 export type { Parent };
 export const directory = (env: NativeEnv) => env.DIRECTORIES.getByName(env.DIRECTORY_ID!);
 
@@ -54,6 +55,9 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
   report(id: string, head: Cursor, summary: OverviewUpdate) {
     this.#db.report(id, head, summary);
   }
+  standing(id: string, turn: string) {
+    return this.#db.standing(id, turn);
+  }
   list(parent?: Parent) {
     return this.#db.list(parent);
   }
@@ -82,6 +86,12 @@ export class ThreadDirectory extends DurableObject<NativeEnv> {
         return socket.send(JSON.stringify({ type: "ownership", owns }));
       }
       const input: DirectoryRequest = request;
+      if (input.kind === "turnIntoBot")
+        return send(
+          await this.#db.promote(input, (id) =>
+            (this.env.THREADS.getByName(id) as DurableObjectStub<NativeThread>).promotionPoint(),
+          ),
+        );
       if (input.kind === "process" && fields === 2) {
         if (!this.env.PROCESSES) return send({ kind: "error", message: "Process service unavailable" });
         try {

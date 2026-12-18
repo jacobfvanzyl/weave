@@ -165,6 +165,8 @@ export type Options = {
   resolveTemplate?: (id: string) => MaybeAsync<TemplateVersion | undefined>;
   related?: (generation: string) => MaybeAsync<{ parent: string | null; children: string[] }>;
   instructions?: string;
+  /** Immutable once set. Read at the start of a personal turn, outside Pi's transaction. */
+  standing?: (turnId: string) => MaybeAsync<string | null>;
   threadId: string;
   grant: Grant;
   services: (sql: Sql, atomic: Atomic, threadId: string) => MaybeAsync<Services>;
@@ -190,6 +192,7 @@ export type Turn = {
 };
 export type PolicyState = {
   application?: ApplicationRef;
+  standing?: string;
   template?: TemplateVersion;
   threadId: string;
   generation: string;

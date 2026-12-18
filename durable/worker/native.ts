@@ -13,6 +13,7 @@ import { processPort } from "../processes/binding.ts";
 import { processTools } from "../native/processes.ts";
 import { control, unavailable, type ChildOperation } from "../native/children.ts";
 import { directory, type NativeEnv, type Parent } from "./directory.ts";
+import { botOptions } from "../native/directory.ts";
 export { ThreadDirectory } from "./directory.ts";
 
 export default {
@@ -72,7 +73,7 @@ export class NativeThread extends DurableObject<NativeEnv> {
         placement: "worker",
         threadId: this.#env.THREAD_ID,
         grant: grant(),
-        instructions: row?.instructions ?? undefined,
+        ...(row ? botOptions(row, (turn) => directory(env).standing(row.id, turn)) : {}),
         report: row ? (head, summary) => directory(env).report(row.id, head, summary) : undefined,
         resources: { environment: "test", compute: "small" },
         initialTemplate: row?.template,
@@ -132,6 +133,9 @@ export class NativeThread extends DurableObject<NativeEnv> {
   }
   setHome(id: string | null) {
     return this.#thread.setHome(id);
+  }
+  promotionPoint() {
+    return this.#thread.promotionPoint();
   }
   grantTree(id: string | null) {
     return this.#thread.grantTree(id);

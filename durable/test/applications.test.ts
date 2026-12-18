@@ -32,6 +32,11 @@ test("bindings isolate identities, creation keys, budgets and revocation after r
   assert.throws(() => apps.install({ ...a, bindings: [{ ...a.bindings[0], tree: "other" }] }, 1));
   const own = store.directory.create("same");
   const one = apps.create(token, "review", "same").threadId;
+  const converted = await store.directory.promote(
+    { kind: "turnIntoBot", threadId: one, key: "claim", name: "Personal", instructions: "" },
+    async () => assert.fail("An Application Thread must never be offered for promotion"),
+  );
+  assert.equal(converted.kind, "error");
   const two = apps.create(token, "review", "other").threadId;
   assert.equal(apps.create(token, "review", "same").threadId, one);
   assert.throws(() => apps.create(token, "review", "extra"));
@@ -216,5 +221,29 @@ test(
     assert.equal((await w.wait(id)).state.closed, true);
     assert.doesNotMatch(await w.run("thread", "events", id), /private-reply/);
     assert.equal(w.state.apps.inspect("reviewer")?.used.requests, 1);
+  },
+);
+
+test(
+  "a personal Template, identity and private permission boundary survive owner promotion",
+  live,
+  async (t) => {
+    const w = await platform(t);
+    const app = w.state.apps.install(spec());
+    const dedicated = w.state.apps.create(app.token, "review", "dedicated").threadId;
+    await assert.rejects(w.cli("bots", "promote", dedicated, "Reporter"), /open personal Thread/);
+    const personal = (await w.cli("thread", "create", "--template", "review@1")).threadId;
+    const before = await w.inspect(personal);
+    const args = ["bots", "promote", personal, "Reporter", "--key", "promote-once"];
+    const receipt = await w.cli(...args);
+    assert.deepEqual(receipt, { name: "Reporter", threadId: personal, key: "promote-once" });
+    assert.deepEqual(await w.inspect(personal), before);
+    assert.equal(w.state.apps.authorize(app.token, personal), undefined);
+    await w.restart();
+    assert.deepEqual(await w.cli(...args), receipt);
+    assert.deepEqual(await w.inspect(personal), before);
+    assert.equal(w.state.apps.authorize(app.token, personal), undefined);
+    assert.equal(await w.run("bots", "send", "Reporter", "hello"), "Echo hello");
+    assert.equal((await w.inspect(personal)).state.template, "review@1");
   },
 );

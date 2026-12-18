@@ -625,6 +625,8 @@ pub struct NamedThread {
 pub struct ThreadOverview {
     pub thread_id: String,
     pub bot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub can_turn_into_bot: Option<bool>,
     pub title: Option<String>,
     #[serde(deserialize_with = "safe_integer")]
     #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
@@ -703,6 +705,12 @@ pub enum DirectoryRequest {
         instructions: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         template: Option<String>,
+    },
+    TurnIntoBot {
+        thread_id: String,
+        key: String,
+        name: String,
+        instructions: String,
     },
     Bots {},
 }

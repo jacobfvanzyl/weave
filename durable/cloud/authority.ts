@@ -3,7 +3,7 @@ import { openDurableObjectSqliteStorage } from "@earendil-works/pi-durable/stora
 import { Thread } from "../native/thread.ts";
 import { control, unavailable, type ChildOperation } from "../native/children.ts";
 import { delegation } from "../native/delegation.ts";
-import type { Parent, Reservation } from "../native/directory.ts";
+import { botOptions, type Parent, type Reservation } from "../native/directory.ts";
 import type { Options } from "../native/types.ts";
 import type { Frame } from "../../protocol/thread/v2.ts";
 import { dispatcher, type Env } from "./dispatcher.ts";
@@ -55,7 +55,7 @@ export abstract class CloudThread extends DurableObject<Env> {
       placement: "worker",
       threadId: row.id,
       grant: deployment.grant,
-      instructions: row.instructions ?? undefined,
+      ...botOptions(row, (turn) => dispatcher(env).standing(row.id, turn)),
       report: (head, summary) => dispatcher(env).report(row.id, head, summary),
       resources: deployment.resources,
       initialTemplate: row.template,
@@ -132,6 +132,9 @@ export abstract class CloudThread extends DurableObject<Env> {
 
   async position() {
     return (await this.ready()).thread.position();
+  }
+  async promotionPoint() {
+    return (await this.ready()).thread.promotionPoint();
   }
   async trigger(job: Required<Job>) {
     const { row, thread } = await this.ready();

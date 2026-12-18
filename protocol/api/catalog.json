@@ -763,6 +763,41 @@
     }
   },
   {
+    "name": "bot.promote",
+    "description": "Name an open personal Thread in place. Keeps its queue and decisions. Does not submit a prompt.",
+    "access": "owner",
+    "output": "botCreated",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^wt-[A-Za-z0-9_-]{22}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "instructions": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "threadId",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "bot.show",
     "description": "Resolve a Bot name or Thread ID.",
     "access": "read",

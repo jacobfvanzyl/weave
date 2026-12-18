@@ -60,6 +60,10 @@ export function overview(sql: Sql) {
     sql("INSERT INTO thread_overview(id,updated) VALUES(?,?)", id, Date.now());
   }
   function report(id: string, head: Cursor, value: OverviewUpdate) {
+    // A hot or reconnecting reporter may have scanned the original title
+    // before promotion. Never put it back in the owner's index.
+    if (value.title !== null && sql("SELECT 1 FROM named_threads WHERE thread_id=?", id).length)
+      value = { ...value, title: null };
     sql(
       `INSERT INTO thread_overview(id,generation,entry,summary,updated) VALUES(?,?,?,?,?)
       ON CONFLICT(id) DO UPDATE SET generation=excluded.generation, entry=excluded.entry,
@@ -75,9 +79,15 @@ export function overview(sql: Sql) {
       value.activity,
     );
   }
+  function hideTitle(id: string) {
+    sql(
+      "UPDATE thread_overview SET summary=json_set(summary,'$.title',NULL) WHERE id=? AND summary IS NOT NULL",
+      id,
+    );
+  }
   function page(before: number | null) {
     const rows = sql(
-      `SELECT t.rowid AS seq,t.id,name,summary,updated FROM threads t
+      `SELECT t.rowid AS seq,t.id,t.parent,t.generation,name,summary,updated FROM threads t
       LEFT JOIN named_threads n ON n.thread_id=t.id LEFT JOIN thread_overview o ON o.id=t.id
       WHERE t.rowid<? ORDER BY t.rowid DESC LIMIT 65`,
       before ?? Number.MAX_SAFE_INTEGER,
@@ -91,9 +101,12 @@ export function overview(sql: Sql) {
         bot: row.name === null ? null : String(row.name),
         updatedAt: Number(row.updated ?? 0),
         ...summary,
+        ...(row.name === null && row.parent === "" && row.generation === "" && summary.activity !== "closed"
+          ? { canTurnIntoBot: true }
+          : {}),
       };
     });
     return { kind: "overview" as const, threads, before: rows.length > 64 ? Number(rows[63].seq) : null };
   }
-  return { reserve, report, page };
+  return { reserve, report, hideTitle, page };
 }

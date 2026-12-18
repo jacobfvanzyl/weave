@@ -145,6 +145,8 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
   protected async directory(input: unknown) {
     const request = input as DirectoryRequest;
+    if (request.kind === "turnIntoBot")
+      return this.catalog.promote(request, (id) => this.env.THREADS.getByName(id).promotionPoint());
     if (request.kind === "process" && this.hasProcesses() && Object.keys(request).length === 2) {
       try {
         return { kind: "process", result: await this.process(request.action) };
@@ -207,6 +209,9 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
   report(id: string, head: Cursor, summary: OverviewUpdate) {
     this.catalog.report(id, head, summary);
+  }
+  standing(id: string, turn: string) {
+    return this.catalog.standing(id, turn);
   }
   list(parent?: Parent) {
     return this.catalog.list(parent);

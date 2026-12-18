@@ -181,6 +181,15 @@ Closing seals the Thread and retains the name and history. No rotation or
 background polling is required. Model and reasoning come from the runtime
 grant. The local test Worker has only a synthetic model.
 
+Use `weave bots promote THREAD_ID Scout --instructions "Review open work"`
+to name an existing open personal Thread. This is the owner's
+`bot.promote` operation. It returns the same Thread ID, name and retry key.
+The name stays reserved. A retry after a lost reply must use the same
+`--key`, name, instructions and Thread ID. The current turn and pending
+approval keep their original context. New turns, including queued
+follow-ups, receive the instructions. Naming starts no work. Add schedules
+separately with `weave schedules add --bot Scout`.
+
 Runs and sends accept stdin, `--json`, `--detach`, `--timeout 30s` and
 `--key`. A detached run prints the Thread ID, or a receipt with `--json`.
 Otherwise the CLI prints just the selected turn's assistant text. JSON

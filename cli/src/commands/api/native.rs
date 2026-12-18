@@ -287,6 +287,7 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         | Call::BotList {}
         | Call::BotShow { .. }
         | Call::BotCreate { .. }
+        | Call::BotPromote { .. }
         | Call::BotSend { .. } => return super::jobs::execute(call, true).await,
         Call::ThreadCreate { key, template } => {
             let reply = request(DirectoryRequest::Create {

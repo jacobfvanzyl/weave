@@ -88,6 +88,19 @@ enum BotCommand {
         #[arg(long, default_value_t = key(), hide_default_value = true)]
         key: String,
     },
+    /// Turn an open personal Thread into a Bot. Keeps its queue and starts no work.
+    Promote {
+        /// ID of the existing personal Thread.
+        thread_id: String,
+        /// A unique, permanent Bot name.
+        name: String,
+        /// Standing instructions starting next turn. Never include credentials.
+        #[arg(long)]
+        instructions: Option<String>,
+        /// Retry this exact change after a lost reply.
+        #[arg(long, default_value_t = key(), hide_default_value = true)]
+        key: String,
+    },
     /// Look up the Thread ID by name.
     Show { bot: String },
     /// Run a prompt on this Bot's Thread.
@@ -129,6 +142,17 @@ pub async fn bots(args: Bots) -> anyhow::Result<ExitCode> {
             instructions,
             key,
         },
+        BotCommand::Promote {
+            thread_id,
+            name,
+            instructions,
+            key,
+        } => Call::BotPromote {
+            thread_id,
+            name,
+            instructions,
+            key,
+        },
         BotCommand::Send { bot, prompt: p } => {
             return execute(
                 Call::BotSend {
@@ -162,6 +186,26 @@ async fn resolve(name: &str) -> anyhow::Result<NamedThread> {
         .context("unknown Bot, see weave bots list")
 }
 
+fn named(
+    reply: DirectoryReply,
+    key: &str,
+    name: &str,
+    existing: Option<&str>,
+) -> anyhow::Result<ExitCode> {
+    let DirectoryReply::Bot { key: returned, bot } = reply else {
+        bail!("expected a Bot receipt")
+    };
+    ensure!(
+        returned == key && bot.name == name && existing.is_none_or(|id| id == bot.thread_id),
+        "wrong Bot receipt"
+    );
+    println!(
+        "{}",
+        json!({"threadId":bot.thread_id,"name":bot.name,"key":key})
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
 pub(super) async fn execute(call: Call, json: bool) -> anyhow::Result<ExitCode> {
     let (thread, key, text, generation, detach, duration) = match call {
         Call::BotList {} => {
@@ -186,15 +230,23 @@ pub(super) async fn execute(call: Call, json: bool) -> anyhow::Result<ExitCode> 
             })
             .await
             .with_context(|| format!("creating Bot with key {key:?}"))?;
-            let DirectoryReply::Bot { key: returned, bot } = reply else {
-                bail!("expected a Bot receipt")
-            };
-            ensure!(returned == key && bot.name == name, "wrong Bot receipt");
-            println!(
-                "{}",
-                json!({"threadId":bot.thread_id,"name":bot.name,"key":key})
-            );
-            return Ok(ExitCode::SUCCESS);
+            return named(reply, &key, &name, None);
+        }
+        Call::BotPromote {
+            thread_id,
+            name,
+            instructions,
+            key,
+        } => {
+            let reply = request(DirectoryRequest::TurnIntoBot {
+                thread_id: thread_id.clone(),
+                name: name.clone(),
+                key: key.clone(),
+                instructions: instructions.unwrap_or_default(),
+            })
+            .await
+            .with_context(|| format!("naming Thread {thread_id} with key {key:?}"))?;
+            return named(reply, &key, &name, Some(&thread_id));
         }
         Call::BotSend {
             bot,
