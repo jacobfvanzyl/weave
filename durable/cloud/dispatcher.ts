@@ -76,7 +76,21 @@ export default {
     if (provided.length !== expected.length || !crypto.subtle.timingSafeEqual(provided, expected))
       return refuse();
     const n = Number(request.headers.get("Content-Length"));
-    if (!n || n > 16_384 || request.headers.get("Content-Type") !== "application/json") return refuse();
+    // Only a verified owner may send one encoded import page. Leave all
+    // other control-plane requests on their original small envelope.
+    const max =
+      operator[1] === "tree/import"
+        ? 6 * 1024 * 1024
+        : operator[1] === "compute/rescue-page"
+          ? 128 * 1024
+          : 16_384;
+    if (
+      !Number.isSafeInteger(n) ||
+      n < 1 ||
+      n > max ||
+      request.headers.get("Content-Type") !== "application/json"
+    )
+      return refuse();
     try {
       const params = await request.json();
       if (env.MODEL && operator[1].startsWith("model/"))

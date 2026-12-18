@@ -9,6 +9,7 @@ import type { Transfer } from "../compute/sprites/runtime.ts";
 import { sample, type Base, type Copies, type File } from "./checkout.ts";
 import { allowed } from "../../pandofs/cloud/path.ts";
 import rules from "../../pandofs/paths.json" with { type: "json" };
+import { initializeReplica } from "./replica/transfer.ts";
 
 const rootPattern = /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/;
 const maximum = 1572864;
@@ -24,10 +25,10 @@ def b64(b):
     return base64.b64encode(b).decode("ascii")
 def decode(s):
     return base64.b64decode(s, validate=True)
-def component(p):
+def component(p,directory):
     key = unicodedata.normalize("NFD",p).casefold()
-    require(p and p not in (".","..") and "/" not in p and "\\" not in p and len(p.encode())<=200)
-    return not (key in rules["names"] or key in rules["directories"] or key.startswith(tuple(rules["prefixes"])) or key.endswith(tuple(rules["suffixes"])))
+    require(p and p not in (".","..") and "/" not in p and "\\" not in p and len(p.encode())<=255)
+    return not (key in rules["names"] or (directory and key in rules["directories"]) or key.startswith(tuple(rules["prefixes"])) or key.endswith(tuple(rules["suffixes"])))
 def regular(s):
     require(stat.S_ISREG(s.st_mode) and s.st_nlink==1 and s.st_size<=262144)
     return (s.st_dev,s.st_ino,s.st_size,s.st_mode,s.st_ctime_ns,s.st_mtime_ns)
@@ -38,11 +39,11 @@ def scan(root):
         nonlocal count, size
         prior = os.fstat(d).st_mtime_ns
         for part in sorted(os.listdir(d)):
-            if not component(part): continue
+            meta=os.stat(part,dir_fd=d,follow_symlinks=False)
+            if not component(part,stat.S_ISDIR(meta.st_mode)): continue
             count += 1
             path = prefix+part
-            require(len(path.encode())<=512 and count<=128 and path.count("/")<12)
-            meta=os.stat(part,dir_fd=d,follow_symlinks=False)
+            require(len(path.encode())<=512 and count<=128 and path.count("/")<64)
             if stat.S_ISDIR(meta.st_mode):
                 child=os.open(part,os.O_DIRECTORY|os.O_NOFOLLOW|os.O_RDONLY,dir_fd=d)
                 try: visit(child,path+"/")
@@ -68,7 +69,7 @@ def transfer(root, ruleset, contents):
     if contents is not None:
         os.mkdir(root,0o700)
         for path,data,executable in contents:
-            require(all(component(p) for p in path.split("/")))
+            require(all(component(p,i<path.count("/")) for i,p in enumerate(path.split("/"))))
             name=os.path.join(root,path)
             os.makedirs(os.path.dirname(name),exist_ok=True)
             with open(name,"xb") as f:
@@ -136,19 +137,25 @@ export function blockedCapture(db: Database) {
   return db
     .prepare(
       `SELECT c.ticket,c.operation FROM collections c JOIN staged s ON s.path=c.path
-    WHERE c.remaining=0 AND s.published IS NULL AND s.data IS NULL`,
+    WHERE c.remaining=0 AND s.published IS NULL AND s.data IS NULL
+      AND NOT EXISTS(SELECT 1 FROM replica_runs WHERE lease=s.path AND sealed=1)`,
     )
     .get();
 }
 
-export function transfer(db: Database, copies: Copies, target: string = sample): Transfer {
+export function initializeTransfers(db: Database, managed: boolean) {
   db.exec(`CREATE TABLE IF NOT EXISTS staged(
     path TEXT PRIMARY KEY, position INTEGER NOT NULL, base TEXT NOT NULL,
     operation TEXT UNIQUE, digest TEXT, data BLOB, published INTEGER)`);
-  const managed = target !== sample;
+  if (managed) initializeReplica(db);
   if (managed)
     db.exec(`CREATE TABLE IF NOT EXISTS collections(
      path TEXT PRIMARY KEY, operation TEXT UNIQUE NOT NULL, remaining INTEGER NOT NULL, ticket TEXT UNIQUE NOT NULL)`);
+}
+
+export function transfer(db: Database, copies: Copies, target: string = sample): Transfer {
+  const managed = target !== sample;
+  initializeTransfers(db, managed);
   return {
     async revision(tree) {
       if (tree !== target) throw Error("Unknown tree");

@@ -24,9 +24,12 @@ import { database } from "./database.ts";
 import { connect } from "./socket.ts";
 import { decode } from "./devices.ts";
 import { blockedCapture, transfer } from "./transfer.ts";
-import { allowCapture, detail, initialize, keepBoth, snapshot, staged } from "./stopped.ts";
+import { allowCapture, detail, initialize, keepBoth, snapshot, staged, rescueReplica } from "./stopped.ts";
 import { checked } from "../processes/contract.ts";
 import type { Copies } from "./checkout.ts";
+import { replica } from "./replica/transfer.ts";
+import type { Store } from "./replica/store.ts";
+import source from "./replica/replica.py";
 
 const tree = "working";
 const { placement, processes, plan, offer } = linux(tree, "Working Tree", "fly-sprite");
@@ -41,7 +44,7 @@ const api = (slot: Assignment) => new Api(access(slot), placement.profile, conne
 const deadline = (slot: Grant) => slot.expires - lifetime - margin;
 const empty = z.strictObject({});
 
-function open(storage: DurableObjectStorage, copies: Copies, slot: Grant, retired: boolean) {
+function open(storage: DurableObjectStorage, copies: Copies & Store, slot: Grant, retired: boolean) {
   const db = database(storage);
   initialize(db);
   const provider = new SpriteRuntime({
@@ -57,6 +60,7 @@ function open(storage: DurableObjectStorage, copies: Copies, slot: Grant, retire
       db.prepare("UPDATE fly_slots SET removed=1 WHERE id=?").run(slot.machine.id);
     },
     transfer: transfer(db, copies, tree),
+    persistent: slot.machine.reusable ? replica(db, copies, slot.machine.id, source) : undefined,
   });
   const pool: ComputerPool = new ComputerPool({
     db,
@@ -80,7 +84,13 @@ function open(storage: DurableObjectStorage, copies: Copies, slot: Grant, retire
     ],
   });
   const valid = (): boolean => !state.retired && Date.now() < deadline(slot);
-  const jobs = processes(pool, copies, "fly-" + slot.machine.id, slot.machine.spendCents * 10_000, valid);
+  const jobs = processes(
+    pool,
+    slot.machine.reusable ? { forLaunch: () => copies.current() } : copies,
+    "fly-" + slot.machine.id,
+    slot.machine.spendCents * 10_000,
+    valid,
+  );
   const state = { slot, db, jobs, pool, provider, retired, valid };
   return state;
 }
@@ -98,14 +108,14 @@ function available(current: Machine) {
 
 export class Fly {
   private storage: DurableObjectStorage;
-  private copies: Copies;
+  private copies: Copies & Store;
   private seal: string;
   private opening?: Promise<Machine | undefined>;
   private changing = false;
   private preserving = false;
   private failures = 0;
   private pending = 0;
-  constructor(storage: DurableObjectStorage, copies: Copies, seal: string) {
+  constructor(storage: DurableObjectStorage, copies: Copies & Store, seal: string) {
     this.storage = storage;
     this.copies = copies;
     this.seal = seal;
@@ -286,10 +296,23 @@ export class Fly {
       )
         throw Error("Computer unavailable");
       await this.admit(async () => allowCapture(current.jobs, data));
+    } else if (method === "compute/rescue-page") {
+      const current = await this.manager();
+      if (!current) throw Error("No stopped Computer");
+      return rescueReplica(current.db, this.copies, data);
     } else if (method === "compute/rescue") {
       const { digest } = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/) }).parse(data);
       const current = await this.manager();
       if (!current) throw Error("No stopped Computer");
+      const pending = staged(current.db);
+      if (pending?.token && pending.digest === digest)
+        return {
+          digest,
+          operation: pending.operation,
+          revisionId: pending.base,
+          revision: pending.position,
+          incremental: true,
+        };
       const saved = snapshot(current.db, digest);
       return {
         digest,

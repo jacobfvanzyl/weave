@@ -34,7 +34,7 @@ export function linux(tree: string, label: string, computer: string) {
   };
   function processes(
     pool: ComputerPool,
-    copies: Copies,
+    copies: Pick<Copies, "forLaunch">,
     grant: string,
     runMicros: number,
     valid: () => boolean = () => true,

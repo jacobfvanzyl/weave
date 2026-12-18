@@ -2,6 +2,7 @@
 
 import type { Execution } from "../../../protocol/compute/index.ts";
 import { systemPath } from "../bootstrap.ts";
+import { bootstrapReplica } from "./stream.ts";
 import { type AssignedMachine, matches, isolated, unsampled, version } from "./assigned.ts";
 
 export interface Socket {
@@ -315,6 +316,7 @@ export class Api {
     request:
       | { session: string; offset: number }
       | { bootstrap: true }
+      | { replica: true }
       | { program: Execution["program"]; directory: string; environment: string },
   ) {
     this.#bound(machine);
@@ -327,13 +329,17 @@ export class Api {
       query.set("output_offset", String(request.offset));
     } else {
       const program = "program" in request ? request.program : null;
-      const argv = !program
-        ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
-        : program.mode === "terminal"
-          ? this.#assigned && program.shell === "/bin/bash"
-            ? ["/bin/bash", "--noprofile", "--norc", "-i"]
-            : [program.shell]
-          : ["/bin/bash", "-c", program.command];
+      const replica = "replica" in request;
+      if (replica && !this.#assigned?.reusable) throw Error("Private replica unavailable");
+      const argv = replica
+        ? ["/usr/bin/python3", "-I", "-S", "-u", "-c", bootstrapReplica]
+        : !program
+          ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
+          : program.mode === "terminal"
+            ? this.#assigned && program.shell === "/bin/bash"
+              ? ["/bin/bash", "--noprofile", "--norc", "-i"]
+              : [program.shell]
+            : ["/bin/bash", "-c", program.command];
       if ("environment" in request) {
         const home = "/var/tmp/" + request.environment;
         argv.unshift(
@@ -350,7 +356,7 @@ export class Api {
         );
       }
       const directory = "directory" in request ? request.directory : "/var/tmp";
-      const command = this.#assigned ? isolated(argv, directory, !program) : argv;
+      const command = this.#assigned ? isolated(argv, directory, replica ? "replica" : !program) : argv;
       query.set("dir", this.#assigned ? "/var/tmp" : directory);
       query.set("path", command[0]);
       for (const arg of command) query.append("cmd", arg);

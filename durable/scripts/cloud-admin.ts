@@ -8,6 +8,7 @@ import { signIn } from "./chatgpt-login.ts";
 import { z } from "zod";
 import { computer } from "./computer-admin.ts";
 import { backup, treeStatus } from "./tree-backup.ts";
+import { importTree, ImportError } from "./tree-import.ts";
 
 process.umask(0o077);
 const file = join(
@@ -54,7 +55,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -74,7 +75,7 @@ function credentials() {
 
 async function run([command, arg, ...rest]: string[]) {
   if (
-    rest.length ||
+    (rest.length && !(command === "tree-import" && rest.length === 1)) ||
     (arg !== undefined &&
       ![
         "init",
@@ -82,6 +83,8 @@ async function run([command, arg, ...rest]: string[]) {
         "revoke-device",
         "tree-initialize",
         "tree-backup",
+        "tree-preview",
+        "tree-import",
         "computer-provision",
         "computer-install",
         "computer-renew",
@@ -115,6 +118,8 @@ async function run([command, arg, ...rest]: string[]) {
       "revoke-grant",
       "tree-status",
       "tree-backup",
+      "tree-preview",
+      "tree-import",
       "tree-initialize",
       "tree-verify",
       "computer-provision",
@@ -141,16 +146,39 @@ async function run([command, arg, ...rest]: string[]) {
       signal: AbortSignal.timeout(
         method === "model/check" || method === "model/complete"
           ? 100000
-          : method === "tree/verify"
+          : method === "tree/verify" ||
+              method === "tree/import" ||
+              method === "compute/rescue-page" ||
+              method === "compute/keep-both"
             ? 300000
             : method === "compute/authorize"
               ? 60000
               : 20000,
       ),
     });
-    if (!r.ok) return fail("Operator request failed (HTTP " + r.status + ").");
+    if (!r.ok) {
+      if (method === "tree/import")
+        throw new ImportError(
+          "Import request failed (HTTP " +
+            r.status +
+            "). Check tree-status and retry with the same directory and approval to confirm publication.",
+        );
+      return fail("Operator request failed (HTTP " + r.status + ").");
+    }
     return r;
   };
+  if (command === "tree-preview" || command === "tree-import") {
+    if (!arg || (command === "tree-import" && !rest[0])) return fail(usage);
+    const output = await importTree(
+      arg,
+      rest[0],
+      join(dirname(file), "imports"),
+      async (method, data) => (await post(method, data)).json(),
+      PUBLIC_URL,
+    );
+    console.log(JSON.stringify(output));
+    return;
+  }
   if (command.startsWith("computer-")) {
     const output = await computer(command, arg, dirname(file), async (method, data) =>
       (await post(method, data)).json(),
@@ -221,6 +249,10 @@ async function run([command, arg, ...rest]: string[]) {
   );
 }
 // Do not print validation details or an upstream body that could contain credentials.
-run(process.argv.slice(2)).catch(() =>
-  fail("Cloud administration failed. Verify the command, private configuration and connection."),
+run(process.argv.slice(2)).catch((error) =>
+  fail(
+    error instanceof ImportError
+      ? error.message
+      : "Cloud administration failed. Verify the command, private configuration and connection.",
+  ),
 );

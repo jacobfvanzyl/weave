@@ -11,7 +11,14 @@ export function allowed(path: string) {
     !privatePath(path) &&
     Buffer.byteLength(path) <= 512 &&
     !/[\p{Cc}]/u.test(path) &&
-    path.split("/").length <= 12 &&
-    path.split("/").every((part) => !generatedDirectory(part) && Buffer.byteLength(part) <= 200)
+    path.split("/").length <= 64 &&
+    // A regular file can be called "build". Block generated directories
+    // when traversing a path, including during import and publication.
+    path
+      .split("/")
+      .every(
+        (part, i, parts) =>
+          (i === parts.length - 1 || !generatedDirectory(part)) && Buffer.byteLength(part) <= 255,
+      )
   );
 }

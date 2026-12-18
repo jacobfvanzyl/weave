@@ -9,6 +9,7 @@ import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/ent
 import type { Placement } from "../../durable/cloud/authority.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
+import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
 import { Fly, flyOffer } from "../../durable/cloud/fly.ts";
 import { processTools } from "../../durable/native/processes.ts";
@@ -17,6 +18,7 @@ import type { ProcessAction, TreeAction } from "../../protocol/thread/v2.ts";
 import { Buffer } from "node:buffer";
 import { validateCopy } from "../../durable/cloud/transfer.ts";
 import { archive } from "../../durable/cloud/archive.ts";
+import { importPage } from "../../durable/cloud/replica/import.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
 
@@ -58,6 +60,12 @@ export class Compute extends DurableObject<Live> {
         forLaunch: () => binding(env).forLaunch(),
         checkout: (base) => binding(env).checkout(base),
         publish: (data) => binding(env).publish(data),
+        manifest: (input) => binding(env).manifest(input),
+        readFiles: (input) => binding(env).readFiles(input),
+        stage: (input) => binding(env).stage(input),
+        stagePart: (input) => binding(env).stagePart(input),
+        commit: (input) => binding(env).commit(input),
+        proof: (input) => binding(env).proof(input),
       },
       env.MODEL_SEAL,
     );
@@ -101,6 +109,7 @@ export class Dispatcher extends Basic {
     )
       return binding(this.env).inspect("initialize");
     if (method === "tree/archive" && configured(this.env)) return archive(this.env.BUCKET, params);
+    if (method === "tree/import" && configured(this.env)) return importPage(binding(this.env), params);
     if (Object.keys(params).length === 0) {
       if (method === "tree/verify") return binding(this.env).inspect("verify");
       if (method === "tree/status") return binding(this.env).inspect("status");
@@ -122,13 +131,18 @@ export class Dispatcher extends Basic {
 // R2 holds every revision and operation receipt. The object orders access,
 // including device changes, Pi tools and publication from a Computer.
 // An in-flight operation can be interrupted and must be retried unchanged.
-export class Tree extends DurableObject<Live> implements Copies {
+export class Tree extends DurableObject<Live> implements Copies, Store {
   private tail: Promise<void> = Promise.resolve();
   private earliest = 0;
   private opened?: PrivateRepository;
   private async open() {
     if (this.opened) return this.opened;
-    const repo = privateRepository({ bucket: this.env.BUCKET, tree, allowPath: allowed });
+    const repo = privateRepository({
+      bucket: this.env.BUCKET,
+      tree,
+      allowPath: allowed,
+      stagingScope: "personal-working-v1",
+    });
     // Only continuity evidence lives here. A fresh installation can still
     // reconstruct all files, history and receipts from the bucket alone.
     const anchor = await this.ctx.storage.get<PrivateBase>("last-confirmed");
@@ -200,7 +214,7 @@ export class Tree extends DurableObject<Live> implements Copies {
   }
   paired(action: TreeAction) {
     return this.order(action.kind !== "list" && action.kind !== "read", (repo) =>
-      pairedFiles(new TreeClient(tree, repo.request), action),
+      pairedFiles(new TreeClient(tree, repo.request), action, (input) => repo.browseAt(input)),
     );
   }
   async scoped(input: TreeRequest) {
@@ -213,6 +227,34 @@ export class Tree extends DurableObject<Live> implements Copies {
   }
   current() {
     return this.order(false, (repo) => repo.head());
+  }
+  // Only internal bindings and the authenticated owner may access the
+  // transfer surface. The Thread and device APIs never accept staged data.
+  manifest(input: Parameters<Store["manifest"]>[0]) {
+    return this.order(false, (repo) => repo.manifest({ ...input, base: input.base as PrivateBase }));
+  }
+  readFiles(input: Parameters<Store["readFiles"]>[0]) {
+    return this.order(false, (repo) => repo.readFiles({ ...input, base: input.base as PrivateBase }));
+  }
+  stagePart(input: Part) {
+    return this.order(false, (repo) => repo.stagePart({ ...input, base: input.base as PrivateBase }));
+  }
+  stage(input: Page) {
+    return this.order(false, (repo) =>
+      repo.stage({
+        ...input,
+        base: input.base as PrivateBase,
+        changes: input.changes.map((c) =>
+          c.kind === "copy" ? { ...c, source: { ...c.source, base: c.source.base as PrivateBase } } : c,
+        ),
+      }),
+    );
+  }
+  commit(input: Pending) {
+    return this.order(true, (repo) => repo.commit({ ...input, base: input.base as PrivateBase }));
+  }
+  proof(input: Pending) {
+    return this.order(false, (repo) => repo.proof({ ...input, base: input.base as PrivateBase }));
   }
   // Validate a revision before owner allocation and before quoting work.
   // Cache only the immutable ID. Never return file contents in a plan.

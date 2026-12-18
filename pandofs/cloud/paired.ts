@@ -1,7 +1,13 @@
 // Share the scoped SDK with the native file tools, keeping directory actions
 // independent of Threads, Computers and any individual replica.
 import { Buffer } from "node:buffer";
-import { digest, TreeError, type RevisionId, type TreeClient } from "@pandofs/contracts/sdk";
+import {
+  digest,
+  TreeError,
+  type RevisionId,
+  type TreeClient,
+  type TreeResults,
+} from "@pandofs/contracts/sdk";
 import type { TreeAction, TreeEntry, TreeRefusal, TreeResult } from "../../protocol/thread/v2.ts";
 import { allowed } from "./path.ts";
 
@@ -26,7 +32,18 @@ const reason = (e: unknown): TreeRefusal => {
   return "unavailable";
 };
 
-export async function pairedFiles(client: TreeClient, action: TreeAction): Promise<TreeResult> {
+type Browse = (input: {
+  revision: RevisionId;
+  path: string;
+  offset: number;
+  limit: number;
+}) => Promise<{ items: TreeResults["browse"]["items"]; more: boolean }>;
+
+export async function pairedFiles(
+  client: TreeClient,
+  action: TreeAction,
+  pageAt?: Browse,
+): Promise<TreeResult> {
   const path = action.path ?? "";
   if ((path || action.kind !== "list") && !allowed(path)) return refused("forbidden");
   try {
@@ -36,9 +53,16 @@ export async function pairedFiles(client: TreeClient, action: TreeAction): Promi
         : (await client.request({ kind: "head" })).revision;
       const offset = action.offset ?? 0;
       if (action.kind === "list") {
-        const page = await client.request({ kind: "browse", revision, path });
-        if (offset > page.items.length) return refused("invalid");
-        const items = page.items.slice(offset, offset + pageSize).map((node): TreeEntry => {
+        const browse: Browse =
+          pageAt ??
+          (async () => {
+            const { items } = await client.request({ kind: "browse", revision, path });
+            if (offset > items.length) throw new TreeError("range");
+            return { items: items.slice(offset, offset + pageSize), more: offset + pageSize < items.length };
+          });
+        const page = await browse({ revision, path, offset, limit: pageSize });
+        if (page.items.length > pageSize || (page.more && !page.items.length)) return refused("unavailable");
+        const items = page.items.map((node): TreeEntry => {
           const prefix = path ? path + "/" : "";
           if (
             !allowed(node.path) ||
@@ -52,7 +76,7 @@ export async function pairedFiles(client: TreeClient, action: TreeAction): Promi
           return { kind: "directory", path: node.path };
         });
         const end = offset + items.length;
-        return { kind: "list", revision, path, items, next: end < page.items.length ? end : null };
+        return { kind: "list", revision, path, items, next: page.more ? end : null };
       }
       const { node } = await client.request({ kind: "stat", revision, path });
       if (node.kind !== "file" || offset > node.size) return refused("invalid");

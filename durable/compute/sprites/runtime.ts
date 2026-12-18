@@ -7,6 +7,7 @@ import { cleanupGuard } from "./cleanup.ts";
 import { Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, prepare } from "./prepare.ts";
+import { stream, type ReplicaSession, type Talk } from "./stream.ts";
 export type { Replica } from "../leased.ts";
 
 export type Exchange = (stdin: string, maximum: number) => Promise<Buffer>;
@@ -14,6 +15,12 @@ export type Transfer = {
   revision(tree: string): Promise<number>;
   install(directory: string, at: number, send: Exchange): Promise<void>;
   capture(directory: string, at: number, id: string, send: Exchange): Promise<number>;
+};
+export type PersistentReplica = {
+  directory: string;
+  source: string;
+  install(key: string, at: number, session: ReplicaSession): Promise<void>;
+  capture(key: string, at: number, id: string, session: ReplicaSession): Promise<number>;
 };
 type Options = Omit<ComputerOptions, "replica"> &
   (
@@ -26,7 +33,7 @@ type Options = Omit<ComputerOptions, "replica"> &
         removed(): void;
         spend?: undefined;
       }
-  ) & { access: Access; maxRuntimeMs: number; connect: Connector };
+  ) & { access: Access; maxRuntimeMs: number; connect: Connector; persistent?: PersistentReplica };
 
 export class SpriteRuntime extends LeasedProvider {
   #api: Api;
@@ -34,6 +41,7 @@ export class SpriteRuntime extends LeasedProvider {
   #lifetime = new AbortController();
   #transfer?: Transfer;
   #assigned?: AssignedMachine;
+  #persistent?: PersistentReplica;
   #removed?: () => void;
   readonly cleanupAttempts?: ReturnType<typeof cleanupGuard>;
 
@@ -45,7 +53,8 @@ export class SpriteRuntime extends LeasedProvider {
       throw Error("Expected a managed Linux Computer");
     if (!Number.isSafeInteger(maxRuntimeMs) || maxRuntimeMs < 1 || maxRuntimeMs > 2147483647)
       throw Error("Invalid runtime limit");
-    const { transfer } = options;
+    const { transfer, persistent } = options;
+    if (!!persistent !== !!options.assigned?.reusable) throw Error("Unexpected replica binding");
     super(
       {
         ...options,
@@ -56,6 +65,8 @@ export class SpriteRuntime extends LeasedProvider {
             if (!final) return at;
             const entry = [...this.store.active.values()].find((r) => r.run?.handle.id === id);
             if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit receipt");
+            if (persistent)
+              return persistent.capture(entry.lease.id, at, id, (use) => this.#replica(true, use));
             return transfer!.capture(
               this.#workdir(entry),
               at,
@@ -68,6 +79,7 @@ export class SpriteRuntime extends LeasedProvider {
       access.organization,
     );
     this.#transfer = transfer;
+    this.#persistent = persistent;
     this.runtime = maxRuntimeMs;
     this.#assigned = options.assigned;
     if (options.assigned) this.#removed = options.removed;
@@ -144,7 +156,21 @@ export class SpriteRuntime extends LeasedProvider {
     await this.#api.ready(machine);
   }
   #workdir(entry: Reservation) {
+    if (this.#persistent) return this.#persistent.directory;
     return this.#transfer ? "/var/tmp/weave-work-" + entry.lease.id : "/workspace";
+  }
+  async #replica<T>(capture: boolean, use: (talk: Talk) => Promise<T>): Promise<T> {
+    const machine = this.store.machine!;
+    if (capture) await this.#api.cold(machine);
+    try {
+      await this.#api.ready(machine, capture);
+      const socket = this.#api.connect(machine, { replica: true });
+      const result = await stream(socket, this.#persistent!.source, this.#lifetime.signal, use);
+      await this.#api.ready(machine);
+      return result;
+    } finally {
+      if (capture) await this.#api.cold(machine);
+    }
   }
   #exchange: Exchange = async (script, limit) => {
     const machine = this.store.machine!;
@@ -164,6 +190,8 @@ export class SpriteRuntime extends LeasedProvider {
     }
   };
   protected override async materialize(r: Reservation) {
+    if (this.#persistent)
+      return this.#persistent.install(r.lease.id, r.request.revision, (use) => this.#replica(false, use));
     await this.#transfer?.install(this.#workdir(r), r.request.revision, this.#exchange);
   }
   protected async dispatch(r: Reservation) {
@@ -193,8 +221,8 @@ export class SpriteRuntime extends LeasedProvider {
     this.#live(entry.run!.handle).rearm(deadline);
   }
 
-  // The machine survives, the lease does not. Clean only our two recorded
-  // directories, after a cold stop and confirmed publication. A missing
+  // Keep the verified replica. Remove only the per-lease Environment
+  // directory after a cold stop and confirmed publication. A missing
   // acknowledgement can repeat this step, never the user's command.
   async #park() {
     const [entry] = this.store.active.values();
@@ -207,12 +235,7 @@ export class SpriteRuntime extends LeasedProvider {
     const home = this.store.preparedDirectory();
     if (home === undefined) await this.#api.cold(this.store.machine!);
     else {
-      const work = this.#workdir(entry);
-      if (
-        typeof home !== "string" ||
-        !/^weave-env-[a-f0-9-]{36}$/.test(home) ||
-        !/^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/.test(work)
-      )
+      if (typeof home !== "string" || !/^weave-env-[a-f0-9-]{36}$/.test(home))
         throw Error("Invalid lease directories");
       const clean = `set -eu
 # WEAVE_REMOVE
@@ -220,7 +243,7 @@ export class SpriteRuntime extends LeasedProvider {
 # Only chmod directories in this lease. Never follow symlinks.
 /usr/bin/python3 -IS - <<'CLEAN'
 import os,stat
-for root in ["${work}", "/var/tmp/${home}"]:
+for root in ["/var/tmp/${home}"]:
     if os.path.lexists(root) and stat.S_ISDIR(os.lstat(root).st_mode):
         os.chmod(root,0o700)
         for here,dirs,_ in os.walk(root):
@@ -228,7 +251,7 @@ for root in ["${work}", "/var/tmp/${home}"]:
                 path=os.path.join(here,d)
                 if stat.S_ISDIR(os.lstat(path).st_mode): os.chmod(path,0o700)
 CLEAN
-/bin/rm -rf -- ${work} /var/tmp/${home}
+/bin/rm -rf -- /var/tmp/${home}
 printf 'weave-clean\n'
 `;
       await this.cleanupAttempts!.run(entry.lease.id, async () => {

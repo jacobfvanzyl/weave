@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, realpath, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { verifyPairedFiles } from "./paired-files.ts";
@@ -80,7 +80,8 @@ test(
     const store = await bucket();
     const last = await (await store.get("pfs-current-v1"))?.text();
     assert.ok(last && last !== prior, JSON.stringify(second.log).slice(-1200));
-    const repository = await mkdtemp(join(tmpdir(), "weave-stage-"));
+    // PandoFS refuses symlink ancestors, including the macOS /var alias.
+    const repository = await mkdtemp(join(await realpath(tmpdir()), "weave-stage-"));
     t.after(() => rm(repository, { recursive: true, force: true }));
     const list = await store.list();
     for (const { key } of list.objects) {

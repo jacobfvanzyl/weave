@@ -162,7 +162,7 @@ inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
 ## Use the personal cloud installation
 
 See [Cloudflare setup and recovery](cloud/README.md) for pairing, the
-shared Working Tree, file access, a disposable Fly Sprite and the separate
+shared Working Tree, [project import](cloud/README.md#import-a-project), a reusable Fly Sprite and the separate
 inference gate. The private PandoFS service uses one R2 bucket. It can
 serve files while all Computers are offline. See the
 [execution and cost measurements](docs/research/2026-12-18-personal-compute.md)

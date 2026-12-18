@@ -69,11 +69,13 @@ npm run owner -- tree-verify
 The first command reserves a fixed empty genesis. Repeat that exact command
 after an interrupted initialization. On success it returns the **current**
 head. Do not run it to recover missing data. Normal reads, deployment and
-restarts never create a tree. `tree-verify` checks every retained revision
-against R2. Retain an independent record of the last confirmed revision
-number and hash when checking for rollback. The Tree object checks continuity against its last confirmed revision
-after a restart. A brand new object with no independent anchor can still
-accept a consistent older copy.
+restarts never create a tree. `tree-verify` checks all retained revisions
+when they fit in one audit. For larger histories use [independent
+recovery](#independent-recovery). Keep a separate record of the last
+confirmed revision number and hash to detect rollback. The Tree object
+checks continuity against its last confirmed revision after a restart.
+A brand new object with no independent anchor can still accept a
+consistent older copy.
 
 Open **Working Tree files** from Home or search for it with ⌘K. The Mac and
 iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
@@ -96,7 +98,59 @@ file retains its history. There is no PandoFS client-side encryption in this
 profile. Exclusions such as `.git`, `.env`, private key names and build caches
 are a path policy. They cannot detect a secret in a normal source file.
 
+### Import a project
+
+Run the owner tool from `cloud/` on the Mac. Point it at the **root** of
+an existing Git working copy or an ordinary folder. The Mac is needed for
+the initial import. After that you can use the shared files and start
+commands directly from either paired device.
+
+```sh
+project=/absolute/path/to/project
+preview="$(mktemp)"
+npm run --silent owner -- tree-preview "$project" > "$preview" && jq . "$preview"
+```
+
+Review the additions, replacements and excluded paths before continuing.
+The local preview contains filenames. Keep it private.
+
+```sh
+approval="$(jq -er .approval "$preview")"
+npm run --silent owner -- tree-import "$project" "$approval"
+weave tree ls
+```
+
+Preview reads the source locally and compares it with a retained R2
+revision. It sends no source contents. A Git root contributes the working
+bytes of **tracked files**, including dirty edits. Untracked files, Git
+history and submodules stay out. For an ordinary directory the selection
+includes hidden files as well as visible ones. Review the [path
+exclusions](../pandofs/paths.json) and remove sensitive content yourself.
+Regular executable files named `build` are eligible. Directories named
+`build` are local. Symlinks, multiply linked files and special files
+cannot be published. Empty directories have no independent identity.
+
+Import places the approved files at the Working Tree root. A replacement
+overwrites the path shown in preview. Other remote files stay in place.
+This is a one-time import. Editing the source folder later does not update
+R2 automatically. Repeating an import requires a fresh preview for any
+new selection. A preview with no changes needs no upload.
+
+For a lost reply, keep the original directory unchanged and use the same
+approval. The owner tool checks the source again, resumes from private
+receipts beside the installation settings and verifies the exact published
+operation, even after a later edit. If the Working Tree changed first, the
+import cannot commit against that newer revision. Review a new preview.
+There is no automatic overwrite on conflict. An interrupted upload can
+leave unreferenced private objects in the bucket.
+
 ### Independent recovery
+
+Before the first incremental publication, export the original bucket and
+verify that the pinned reader can restore it. The new reader handles both
+PFSP1 and PFSP2. Once PFSP2 is published, keep using a compatible Worker
+and reader. Restoring the previous Worker in place would strand newer
+revisions.
 
 Pause all writers and choose a new directory in private storage. Only the
 owner terminal can request a flat archive. The Worker reads objects with
@@ -111,8 +165,8 @@ npm run owner -- tree-backup "$new_directory"
 # Use the exact pinned PandoFS source and build the independent reader.
 manifest="$(jq -r '.compilerOptions.paths["@pandofs/contracts/private"][0]' ../pandofs/dist/tsconfig.json)"
 root="$(dirname "$(dirname "$(dirname "$manifest")")")"
-CARGO_TARGET_DIR="$PWD/dist/reader" cargo build --locked --manifest-path "$root/Cargo.toml" --example recover_private
-reader="$PWD/dist/reader/debug/examples/recover_private"
+CARGO_TARGET_DIR="$PWD/dist/reader" cargo build --release --locked --manifest-path "$root/Cargo.toml" --example recover_private
+reader="$PWD/dist/reader/release/examples/recover_private"
 "$reader" --private-service --tree working --bucket-copy "$new_directory" --since "$trusted_id" --restore "$restore_directory"
 ```
 
@@ -213,31 +267,54 @@ weave process attach "$process_id"
 weave process inspect "$process_id"
 ```
 
-Each launch gets one exclusive copy of the approved tree, limited to
-64 files, 128 entries including directories, 256 KiB per file and 1 MiB
-total. Weave checks the selected revision before requesting a paid machine
-and before offering a new plan. An oversized tree still supports file edits.
-Keep supported files in the initial working directory. Direct edits
-from devices continue against R2. They do not appear in a running shell.
-Only regular files and the executable bit transfer. [Local-only paths](../pandofs/paths.json),
-including `.git`, `.env` and build caches, stay out of the publication.
-Each Process has a fresh checkout and home directory. Files elsewhere on
-the private machine can persist. Treat all code on this Sprite as belonging
+The personal Sprite has a persistent working directory and a fresh home
+directory for each Process. On first use Weave places the approved files
+on its disk. On reuse it checks the entire local selection and transfers
+only missing content. Renames can reuse local files and verified R2
+objects. A stale approval cannot silently select a newer revision.
+The cold checkout and later verification both take time on large trees.
+
+A command owns this directory until it exits. Direct edits from devices
+continue against R2. A running shell sees the files it started with plus
+its own changes. A conflicting device save leaves the stopped selection
+available for recovery. Keep project files in the initial working directory.
+
+The private PandoFS profile supports up to 131,072 regular files, 262,144
+entries including directories, 256 MiB per file and 32 GiB of logical
+content. Weave also checks 512 UTF-8 bytes per path, 255 per component
+and 64 components. Metadata bounds, the Worker request budget, available
+disk space and execution time can impose lower limits. In particular the
+10 GiB Sprite needs room for the system, dependencies and temporary files.
+The app's 256 KiB text editor and CLI write limit still apply to individual
+direct edits. The owner importer and the Sprite transfer file bodies in
+pages of up to 4 MiB. Disposable test grants still use small snapshots.
+
+Budget for retained history as well as the current tree. This [storage
+format](https://github.com/jacobfvanzyl/pandofs/blob/ee60dd9cd15ec2cd9494c91cde360799697cdcf1/docs/service/private.md)
+retains at most 16,384 revisions including genesis. Plan a verified export
+and migration before reaching that limit. The online audit has its own
+bounds including 9,000 verification reads and 512 MiB of distinct file
+contents. A large project can require the offline reader from the start.
+
+Regular files and their executable bit sync. [Local-only paths](../pandofs/paths.json),
+including `.git`, `.env` and dependency caches, stay on this machine and
+can survive across Processes. Treat all code on this Sprite as belonging
 to one trust domain. The Sprite can reach the network and sees the checked-out
 contents. It receives no R2 credential, provider grant or Weave bearer.
-Do not put secrets in commands, logs or ordinary files.
+Keep credentials out of commands, logs and project files.
 
 ### Recovery and cleanup
 
 Even after a nonzero exit or cancellation, Weave requires a confirmed exit,
 stops the machine cold, starts the collector alone, compares two scans and
-stops it again. It retains the exact bytes, operation and approved base
-through publication. A matching receipt and verified checkout allow a
-private helper to remove only that lease's checkout and home, then confirm
-a cold stop. The ID, spending limit and sealed grant survive. No wake is
-scheduled while idle. After a lost reply, check `computer-status` and the
-existing Process before doing anything else. Never rerun the original
-command to recover publication.
+stops it again. The Compute object records the approved base, operation,
+digest, page position and private receipts. File bodies stay on disk and
+in R2. Weave commits only a complete selection and checks its exact proof.
+Unchanged commands reuse the original revision. A private helper removes
+only the per-lease home, then confirms a cold stop. The replica, ID, spending
+limit and sealed grant survive. No wake is scheduled while idle. After
+a lost reply, check `computer-status` and the existing Process before
+doing anything else. Never rerun the original command to recover publication.
 
 - With `pending.digest`, save the stopped copy to a new private directory.
   If a newer revision won, inspect both. To retain the current files and

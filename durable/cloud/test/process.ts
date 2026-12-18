@@ -16,8 +16,8 @@ export function control(device: Owner) {
     assert.equal(proposal.kind, "plan");
     return proposal;
   }
-  async function until(id: string, predicate: (p: ProcessInfo) => boolean) {
-    const end = Date.now() + 12000;
+  async function until(id: string, predicate: (p: ProcessInfo) => boolean, timeout = 12000) {
+    const end = Date.now() + timeout;
     for (;;) {
       const result = await action({ kind: "inspect", id });
       assert.equal(result.kind, "status");

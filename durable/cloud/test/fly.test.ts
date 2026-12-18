@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { test, type TestContext } from "node:test";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, basename } from "node:path";
+import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
+import { bootstrapReplica } from "../../compute/sprites/stream.ts";
+import { python } from "./replica.ts";
+import { importTree } from "../../scripts/tree-import.ts";
+import { backup } from "../../scripts/tree-backup.ts";
 import { tmpdir } from "node:os";
 import { computer } from "../../scripts/computer-admin.ts";
 import { program } from "../../compute/commands.ts";
@@ -86,6 +91,8 @@ const edit = (revisionId: string, text: string) => ({
 });
 const read = { kind: "tree" as const, action: { kind: "read" as const, path: "project" } };
 async function fixture(t: TestContext, reusable = false) {
+  const disk = await mkdtemp(join(tmpdir(), "weave-fly-"));
+  t.after(() => rm(disk, { recursive: true, force: true }));
   const account = simulatedAccount();
   const entry = (): Assignment => ({
     organization: "test-org",
@@ -105,6 +112,9 @@ async function fixture(t: TestContext, reusable = false) {
     cents: reusable ? monthlyCents : allowance,
     spent: 0,
     source: "original",
+    disk,
+    work: "",
+    run: (_work: string) => {},
     cleaned: [] as string[],
     loseClean: false,
     failClean: false,
@@ -219,6 +229,28 @@ async function fixture(t: TestContext, reusable = false) {
             assert.equal(url.searchParams.get("path"), "/usr/bin/sudo");
             const [client, server] = Object.values(new WebSocketPair());
             server.accept();
+            if (argv.at(-1) === bootstrapReplica) {
+              assert.ok(reusable);
+              let opening = true;
+              const peer = python(
+                disk,
+                (bytes) => {
+                  if (server.readyState === 1) server.send(new Uint8Array(bytes));
+                },
+                (frame) => {
+                  if (!opening || frame[0] !== 0 || frame[1] !== 0) return;
+                  const value = JSON.parse(frame.subarray(9).toString());
+                  assert.equal(value.kind, "open");
+                  assert.ok(["capture", "install"].includes(value.mode));
+                  f.events.push(value.mode);
+                  opening = false;
+                },
+              );
+              server.addEventListener("message", (e) => peer.send(Buffer.from(e.data as ArrayBuffer)));
+              server.addEventListener("close", () => peer.end());
+              server.send(JSON.stringify({ type: "session_info", session_id: "replica-1", tty: false }));
+              return new Response(null, { status: 101, webSocket: client });
+            }
             const chunks: Buffer[] = [];
             const send = (s: string) => server.send(Buffer.concat([Buffer.from([1]), Buffer.from(s)]));
             server.addEventListener("message", (e) => {
@@ -250,9 +282,7 @@ async function fixture(t: TestContext, reusable = false) {
                       send("weave-installed\n");
                     }
                   } else if (script.includes("WEAVE_REMOVE")) {
-                    const removal = script.match(
-                      /^\/bin\/rm -rf -- (\/var\/tmp\/weave-work-[a-f0-9-]{36}) (\/var\/tmp\/weave-env-[a-f0-9-]{36})$/m,
-                    );
+                    const removal = script.match(/^\/bin\/rm -rf -- (\/var\/tmp\/weave-env-[a-f0-9-]{36})$/m);
                     assert.ok(removal);
                     f.events.push("clean");
                     f.cleaned.push(removal[0]);
@@ -270,13 +300,24 @@ async function fixture(t: TestContext, reusable = false) {
                   server.send(Buffer.from([3, 0]));
                 } else {
                   assert.equal(argv.at(-1), command);
+                  if (reusable) {
+                    const folder = argv[argv.indexOf("-C") + 1];
+                    assert.match(folder, /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
+                    const work = join(disk, basename(folder));
+                    if (f.work) assert.equal(f.work, work);
+                    f.work = work;
+                    assert.equal(readFileSync(join(work, "project"), "utf8"), f.source);
+                    writeFileSync(join(work, "project"), "result\n");
+                    f.run(work);
+                  }
                   f.events.push("launch");
                   f.launches++;
                   send("done");
                   f.release = () => server.send(Buffer.from([3, 7]));
                   if (!f.delay) f.release();
                 }
-              } catch {
+              } catch (error) {
+                if (process.env.WEAVE_TEST_HELPER_TRACE === "1") console.error(error);
                 f.bad.push("frame");
                 server.close(1011);
               }
@@ -513,7 +554,7 @@ test(
   },
 );
 
-test("a larger tree blocks paid allocation and plans but still accepts direct edits", options, async (t) => {
+test("a larger tree blocks disposable snapshots but still accepts direct edits", options, async (t) => {
   const { f, p, mac, ipad, confirmed } = await fixture(t);
   const ready = await p.operator<{ revisionId: string }>("tree/prepare-computer");
   assert.equal(ready.revisionId, confirmed);
@@ -548,7 +589,7 @@ test("a larger tree blocks paid allocation and plans but still accepts direct ed
 });
 
 test(
-  "one private Sprite serves both devices, with a new checkout after restart and scoped rotation",
+  "one private Sprite serves both devices, retaining verified files after restart and scoped rotation",
   options,
   async (t) => {
     const { f, p, mac, ipad, status, entry } = await fixture(t, true);
@@ -575,7 +616,7 @@ test(
       await control(device).action(start);
       const result = await control(mac).until(id, (a) => a.state === "failed");
       assert.equal(result.exitCode, 7);
-      assert.ok(result.published && result.published >= 3);
+      assert.equal(result.published, 3);
       const after = await status();
       assert.equal(after.id, machine.id);
       assert.equal(after.state, "ready");
@@ -687,3 +728,218 @@ test(
     assert.equal((await status()).state, "ready");
   },
 );
+
+test(
+  "large private overlay resumes after an interrupted upload and one lost commit response, replays and rescues a conflict",
+  { ...options, timeout: 180000 },
+  async (t) => {
+    const { f, p, mac, ipad, status } = await fixture(t, true);
+    const project = join(f.disk, "src");
+    const receipts = join(f.disk, "progress");
+    mkdirSync(project);
+    const big = randomBytes((5 << 20) + 123);
+    writeFileSync(join(project, "blob"), big, { mode: 0o700 });
+    writeFileSync(join(project, "build"), "script", { mode: 0o700 });
+    writeFileSync(join(project, ".env"), "private");
+    mkdirSync(join(project, "target"));
+    writeFileSync(join(project, "target", "ignored"), "generated");
+    for (let i = 0; i < 520; i++) writeFileSync(join(project, "a" + i), String(i));
+    const preview = await importTree(project, undefined, receipts, p.operator);
+    assert.ok("approval" in preview && preview.approval);
+    assert.equal(preview.replaced, 0);
+    assert.equal(preview.files, 522);
+    assert.equal(preview.changed, 522);
+    const original = await p.operator("tree/status");
+    assert.equal((await p.post("tree/import", { kind: "stage" }, "wrong")).status, 404);
+    assert.equal((await p.post("tree/import", { kind: "stage" })).status, 400);
+    assert.equal((await p.post("tree/status", { data: "x".repeat(20000) })).status, 404);
+    const { approval } = preview;
+    const run = () => importTree(project, approval, receipts, transmit);
+    let stages = 0,
+      parts = 0,
+      lost = false;
+    const transmit = async (method: string, data?: object) => {
+      const response = await p.operator(method, data);
+      if (data && "kind" in data) {
+        if (data.kind === "stage" && ++stages === 2) throw Error("upload interrupted");
+        if (data.kind === "part") parts++;
+        if (data.kind === "publish" && !lost) {
+          lost = true;
+          throw Error("lost response");
+        }
+      }
+      return response;
+    };
+    writeFileSync(join(project, "a1"), "changed");
+    await assert.rejects(run(), /Source or approval changed/);
+    writeFileSync(join(project, "a1"), "1");
+    await assert.rejects(run(), /upload interrupted/);
+    assert.deepEqual(await p.operator("tree/status"), original);
+    await p.restart();
+    await assert.rejects(run(), /lost response/);
+    assert.equal(stages, 8);
+    assert.equal(parts, 2);
+    await p.restart();
+    const confirmed = await run();
+    assert.ok("published" in confirmed && confirmed.published);
+    assert.equal(confirmed.published.revision, 3);
+    assert.equal(stages, 8);
+    assert.equal(parts, 2);
+    const remote = await ipad.catalog({ kind: "tree", action: { kind: "read", path: "a519" } });
+    assert.ok(
+      remote.kind === "tree" && remote.result.kind === "read" && remote.result.data === encoded("519"),
+    );
+    await p.operator("compute/authorize", f.grant);
+    f.delay = true;
+    f.run = (work) => {
+      assert.deepEqual(readFileSync(join(work, "blob")), big);
+      assert.ok(statSync(join(work, "build")).mode & 0o100);
+      assert.throws(() => statSync(join(work, ".env")));
+      assert.throws(() => statSync(join(work, "target")));
+      mkdirSync(join(work, "node_modules"));
+      writeFileSync(join(work, "node_modules", "cache"), "cache");
+      big[8] ^= 1;
+      writeFileSync(join(work, "blob"), big);
+    };
+    const { id, approval: ok } = await control(mac).plan(command, "large");
+    const start = { kind: "start", id, approval: ok } as const;
+    await control(ipad).action(start);
+    await control(mac).until(id, (a) => a.state === "running");
+    const save = await ipad.catalog(edit(confirmed.published.revisionId, "my edit"));
+    assert.ok(save.kind === "tree" && save.result.kind === "saved");
+    f.release();
+    await control(mac).until(id, (a) => a.state === "conflict");
+    const pending = (await status()).pending;
+    assert.ok(pending);
+    assert.equal(f.phase, "cold");
+    await p.restart();
+    assert.equal(
+      (
+        await p.post(
+          "compute/rescue-page",
+          { digest: pending.digest, kind: "manifest", cursor: null },
+          "wrong",
+        )
+      ).status,
+      404,
+    );
+    const dest = join(f.disk, "restore");
+    await computer("computer-rescue", dest, f.disk, p.operator);
+    assert.deepEqual(await readFile(join(dest, "files", "blob")), big);
+    assert.ok(statSync(join(dest, "files", "blob")).mode & 0o100);
+    assert.throws(() => statSync(join(dest, "files", "node_modules")));
+    const both = kept.parse(await computer("computer-keep-both", pending.digest, f.disk, p.operator));
+    assert.equal(both.revision, 5);
+    await control(mac).until(id, (a) => a.state === "failed" && a.published === 5);
+    await p.restart();
+    assert.deepEqual(await p.operator("compute/keep-both", pending), both);
+    await control(ipad).action(start);
+    assert.equal(f.launches, 1);
+    assert.equal(f.phase, "cold");
+    const again = await run();
+    assert.deepEqual(again, confirmed);
+    assert.equal(stages, 8);
+    const after = await ipad.catalog(read);
+    assert.ok(
+      after.kind === "tree" && after.result.kind === "read" && after.result.data === encoded("my edit"),
+    );
+    const recovered = await mac.catalog({
+      kind: "tree",
+      action: { kind: "read", path: both.folder + "/files/project" },
+    });
+    assert.ok(
+      recovered.kind === "tree" &&
+        recovered.result.kind === "read" &&
+        recovered.result.data === encoded("result\n"),
+    );
+    f.delay = false;
+    f.source = "my edit";
+    f.run = (work) => {
+      assert.equal(readFileSync(join(work, "node_modules/cache"), "utf8"), "cache");
+      assert.deepEqual(readFileSync(join(work, both.folder, "files", "blob")), big);
+      assert.notDeepEqual(readFileSync(join(work, "blob")), big);
+    };
+    const next = await control(ipad).plan(command, "posted");
+    await control(mac).action({ kind: "start", id: next.id, approval: next.approval });
+    const done = await control(ipad).until(next.id, (a) => a.state === "failed");
+    assert.equal(done.exitCode, 7);
+    assert.equal(done.published, 6);
+    assert.equal(f.phase, "cold");
+    assert.equal(f.launches, 2);
+    assert.equal((await p.operator<{ revision: number }>("tree/verify")).revision, 6);
+    const archive = await backup(join(f.disk, "copy"), p.operator);
+    assert.equal(archive.revision, 6);
+    assert.ok(archive.objects > 520);
+  },
+);
+
+// Explicit local-only rehearsal. Use a clean git archive in a private
+// directory. Neither the source nor its paths may go to an external service.
+if (process.env.WEAVE_TEST_PROJECT)
+  test(
+    "offline project round trip via private R2 and a reusable Computer",
+    { ...options, timeout: 600000 },
+    async (t) => {
+      const source = process.env.WEAVE_TEST_PROJECT!;
+      const { p, f, mac, ipad, status } = await fixture(t, true);
+      const receipts = join(f.disk, "imports");
+      const start = performance.now();
+      const measure = (phase: string, extra?: object) =>
+        t.diagnostic(JSON.stringify({ phase, ms: Math.round(performance.now() - start), ...extra }));
+      const plan = await importTree(source, undefined, receipts, p.operator);
+      assert.ok("approval" in plan && plan.approval && plan.entries);
+      assert.ok(plan.files >= 1400 && plan.bytes > 20 << 20);
+      assert.equal(plan.files, plan.changed);
+      assert.equal(plan.replaced, 0);
+      measure("preview", { files: plan.files, bytes: plan.bytes, skipped: plan.skipped.length });
+      const overlay = await importTree(source, plan.approval, receipts, p.operator);
+      assert.ok("published" in overlay && overlay.published);
+      assert.equal(overlay.published.revision, 3);
+      measure("commit");
+      await p.restart();
+      const second = await importTree(source, undefined, receipts, p.operator);
+      assert.equal(second.changed, 0);
+      assert.deepEqual(await p.operator("tree/verify"), { tree: "working", ...overlay.published });
+      measure("verified");
+      await p.operator("compute/authorize", f.grant);
+      let verified = 0;
+      f.run = (work) => {
+        for (const item of plan.entries) {
+          const path = join(work, item.path);
+          assert.equal(!!(statSync(path).mode & 0o111), item.executable);
+          assert.ok(readFileSync(path).equals(readFileSync(join(source, item.path))));
+          verified++;
+        }
+        if (verified === plan.files) {
+          mkdirSync(join(work, "node_modules"));
+          writeFileSync(join(work, "node_modules", "local"), "retained");
+        } else assert.equal(readFileSync(join(work, "node_modules", "local"), "utf8"), "retained");
+      };
+      for (let i = 0; i < 2; i++) {
+        const { id, approval } = await control(mac).plan(command, "full-" + i);
+        await control(ipad).action({ kind: "start", id, approval });
+        const end = await control(mac).until(id, (a) => a.state === "failed", 180000);
+        assert.equal(end.exitCode, 7);
+        assert.equal(end.published, 4);
+        assert.equal(f.phase, "cold");
+        assert.equal(verified, plan.files * (i + 1));
+        f.source = "result\n";
+        measure(i ? "warm" : "cold");
+        await p.restart();
+      }
+      assert.equal((await status()).state, "ready");
+      assert.equal(f.launches, 2);
+      const changed = await ipad.catalog(read);
+      assert.ok(
+        changed.kind === "tree" &&
+          changed.result.kind === "read" &&
+          changed.result.data === encoded("result\n"),
+      );
+      assert.deepEqual(p.outbound, []);
+      if (process.env.WEAVE_TEST_PROJECT_COPY) {
+        const archive = await backup(process.env.WEAVE_TEST_PROJECT_COPY, p.operator);
+        assert.equal(archive.revision, 4);
+        measure("export", { objects: archive.objects });
+      }
+    },
+  );

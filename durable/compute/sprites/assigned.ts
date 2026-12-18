@@ -111,7 +111,7 @@ export async function verifyScope({ machine, token }: Assignment) {
 // execute checkout contents during setup or as the image's sudo user.
 // The PID namespace dies with its init, including daemonized grandchildren.
 // A provider cold-stop separates the command from the final collector.
-export function isolated(argv: string[], directory: string, helper: boolean) {
+export function isolated(argv: string[], directory: string, helper: boolean | "replica") {
   if (helper ? directory !== "/var/tmp" : !/^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/.test(directory))
     throw Error("Invalid isolated directory");
   return [
@@ -138,7 +138,7 @@ export function isolated(argv: string[], directory: string, helper: boolean) {
     "/usr/bin/timeout",
     "--foreground",
     "--kill-after=3s",
-    helper ? "90s" : "3600s",
+    helper === true ? "90s" : "3600s",
     ...argv,
   ];
 }

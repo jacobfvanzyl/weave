@@ -9,6 +9,7 @@ const config = await build({
   entryPoints: ["../pandofs/cloud/production.ts"],
   tsconfig: "../pandofs/dist/production.json",
   format: "esm",
+  loader: { ".py": "text" },
   external: ["cloudflare:*", "node:*"],
   bundle: true,
   platform: "neutral",

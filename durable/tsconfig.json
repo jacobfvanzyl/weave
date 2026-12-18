@@ -7,6 +7,7 @@
     "target": "ES2024",
     "module": "NodeNext",
     "allowImportingTsExtensions": true,
+    "allowArbitraryExtensions": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,

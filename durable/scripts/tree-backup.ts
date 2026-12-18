@@ -46,11 +46,18 @@ export async function backup(directory: string, call: (method: string, data?: ob
     const page = indexPage.parse(await call("tree/archive", { cursor }));
     if (cursor && cursor === page.cursor) throw Error("Invalid cursor");
     cursor = page.cursor;
-    for (const item of page.entries) {
-      objects++;
-      if (item.key !== marker) await save(item);
-      else if (ref) throw Error("Duplicate marker");
-      else ref = item;
+    // Keep a small window of independent immutable downloads. Drain the
+    // window on any failure before reporting an incomplete backup.
+    for (let i = 0; i < page.entries.length; i += 4) {
+      const batch = await Promise.allSettled(
+        page.entries.slice(i, i + 4).map(async (item) => {
+          objects++;
+          if (item.key !== marker) await save(item);
+          else if (ref) throw Error("Duplicate marker");
+          else ref = item;
+        }),
+      );
+      for (const result of batch) if (result.status === "rejected") throw result.reason;
     }
   } while (cursor);
   const after = treeStatus.parse(await call("tree/status"));

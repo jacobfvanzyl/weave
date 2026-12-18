@@ -292,3 +292,60 @@ test("the owner can export a stable private copy, and a restart refuses rollback
   await bucket.put(marker, good);
   assert.deepEqual(await p.operator("tree/verify"), current);
 });
+
+test(
+  "a paired reader can jump beyond 4096 siblings at the original revision while another device edits",
+  options,
+  async (t) => {
+    const p = await privateTree(t);
+    const { revision, revisionId } = await p.operator<Base>("tree/initialize", bootstrap);
+    const base = { revision, revisionId },
+      operation = "import-" + "c".repeat(64);
+    let previous: string | null = null;
+    for (let i = 0; i < 33; i++) {
+      const changes = Array.from({ length: 128 }, (_, j) => ({
+        kind: "put",
+        executable: false,
+        data: "eA==",
+        path: "docs/" + String(i * 128 + j).padStart(5, "0"),
+      }));
+      const page: { token: string } = await p.operator<{ token: string }>("tree/import", {
+        kind: "stage",
+        operation,
+        base,
+        previous,
+        changes,
+      });
+      previous = page.token;
+    }
+    await p.operator("tree/import", { kind: "publish", operation, base, token: previous });
+    await p.restart();
+    const a = await pair(p),
+      b = await pair(p);
+    const first = await a.catalog({ kind: "tree", action: { kind: "list", path: "docs" } });
+    assert.ok(first.kind === "tree" && first.result.kind === "list");
+    assert.equal(first.result.next, 128);
+    const at = first.result.revision;
+    const edited = await b.catalog({
+      kind: "tree",
+      action: { kind: "remove", path: "docs/00000", key: "delete", expected: at },
+    });
+    assert.ok(edited.kind === "tree" && edited.result.kind === "saved");
+    const last = await a.catalog({
+      kind: "tree",
+      action: { kind: "list", path: "docs", revision: at, offset: 4096 },
+    });
+    assert.ok(last.kind === "tree" && last.result.kind === "list");
+    assert.equal(last.result.next, null);
+    assert.equal(last.result.items.length, 128);
+    assert.equal(last.result.items[0].path, "docs/04096");
+    assert.equal(last.result.items.at(-1)?.path, "docs/04223");
+    const latest = await a.catalog({
+      kind: "tree",
+      action: { kind: "list", path: "docs", revision: edited.result.revision, offset: 4096 },
+    });
+    assert.ok(latest.kind === "tree" && latest.result.kind === "list");
+    assert.equal(latest.result.items[0].path, "docs/04097");
+    assert.equal(latest.result.items.length, 127);
+  },
+);

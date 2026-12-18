@@ -8,6 +8,7 @@ import type { Database } from "../compute/database.ts";
 import type { Processes } from "../processes/index.ts";
 import type { Copies, File } from "./checkout.ts";
 import { blockedCapture, parse, validateCopy } from "./transfer.ts";
+import { DirectoryPage, manifest, publish, path, type Selection, type Store } from "./replica/store.ts";
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/);
 export const stopped = z.strictObject({
@@ -33,9 +34,54 @@ export function initialize(db: Database) {
 export function staged(db: Database) {
   return db
     .prepare(
-      "SELECT path,position,base,digest,data,operation FROM staged WHERE published IS NULL AND data IS NOT NULL",
+      `SELECT s.path,s.position,s.base,s.digest,s.data,s.operation,r.token,r.machine
+       FROM staged s LEFT JOIN replica_runs r ON s.path=r.lease
+       WHERE s.published IS NULL AND (s.data IS NOT NULL OR (r.sealed=1 AND r.token IS NOT NULL))`,
     )
     .get();
+}
+
+// This server-side selection is never accepted as input from an owner,
+// device, or command. Only the stopped job can identify the stored token.
+function stoppedSelection(db: Database, digest: string) {
+  const row = staged(db);
+  if (!row || row.digest !== digest || typeof row.token !== "string") throw Error("No pending replica");
+  const proof = stopped.parse({ digest, operation: row.operation, revisionId: row.base });
+  const selection: Selection = {
+    base: { revision: Number(row.position), revisionId: proof.revisionId },
+    staged: { operation: proof.operation, token: row.token },
+  };
+  return { proof, selection };
+}
+
+const rescuePage = z.discriminatedUnion("kind", [
+  z.strictObject({ digest: hash, kind: z.literal("manifest"), cursor: z.string().max(8192).nullable() }),
+  z.strictObject({
+    digest: hash,
+    kind: z.literal("files"),
+    requests: z
+      .array(
+        z.strictObject({
+          path,
+          id: hash,
+          offset: z.int().nonnegative(),
+          length: z
+            .int()
+            .min(0)
+            .max(4 << 20),
+        }),
+      )
+      .min(1)
+      .max(64),
+  }),
+]);
+
+export async function rescueReplica(db: Database, store: Store, raw: unknown) {
+  const request = rescuePage.parse(raw);
+  const { selection } = stoppedSelection(db, request.digest);
+  if (request.kind === "manifest") return store.manifest({ ...selection, cursor: request.cursor });
+  const files = await store.readFiles({ ...selection, requests: request.requests });
+  return files.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
 }
 function unpack(data: unknown, digest: unknown) {
   if (!(data instanceof Uint8Array)) throw Error("Missing snapshot");
@@ -103,7 +149,7 @@ export function allowCapture(jobs: Processes, input: unknown) {
 // Only the exit-proven blocked job may settle this specific selection.
 // Store the exact combined bytes and retry ID before crossing the RPC
 // boundary. A confirmed conflict is the only reason to plan again.
-export async function keepBoth(jobs: Processes, copies: Copies, input: unknown) {
+export async function keepBoth(jobs: Processes, copies: Copies & Store, input: unknown) {
   const proof = stopped.parse(input);
   const { operation, digest, revisionId } = proof;
   const { db } = jobs.store;
@@ -112,6 +158,7 @@ export async function keepBoth(jobs: Processes, copies: Copies, input: unknown) 
   let intent = read();
   if (intent && (intent.origin !== revisionId || intent.digest !== digest)) throw Error("Approval mismatch");
   if (intent?.published) return kept.parse({ ...proof, folder: directory, revision: intent.published });
+  if (staged(db)?.token) return keepReplica(jobs, copies, proof);
   const data = snapshot(db, digest);
   if (data.operation !== operation || data.revisionId !== revisionId) throw Error("Stale approval");
   const process = stoppedProcess(jobs, operation);
@@ -167,6 +214,88 @@ export async function keepBoth(jobs: Processes, copies: Copies, input: unknown) 
       .run(revision, operation, digest, revisionId);
     if (Number(changed.changes) !== 1) throw Error("Staged files changed");
     db.prepare("UPDATE kept_copies SET published=?,selection=NULL WHERE original=?").run(revision, operation);
+  });
+  return kept.parse({ ...proof, folder: directory, revision });
+}
+
+async function keepReplica(jobs: Processes, store: Store, proof: z.infer<typeof stopped>) {
+  const { db } = jobs.store;
+  const { operation, digest, revisionId } = proof;
+  const copy = stoppedSelection(db, digest);
+  if (copy.proof.operation !== operation || copy.proof.revisionId !== revisionId)
+    throw Error("Approval mismatch");
+  const process = stoppedProcess(jobs, operation);
+  const directory = folder(operation);
+  const intent = db.prepare("SELECT * FROM kept_copies WHERE original=?").get(operation);
+  const base = intent
+    ? { revision: Number(intent.at_revision), revisionId: String(intent.head) }
+    : await store.current();
+  const keep = "computer-keep-" + sha(JSON.stringify([proof, base]));
+  let token: string;
+  if (intent) token = String(intent.fingerprint);
+  else {
+    await manifest(store, { base }, async (entries) => {
+      if (entries.some((f) => f.path === directory || f.path.startsWith(directory + "/")))
+        throw Error("Recovery path unavailable");
+    });
+    let previous: string | null = null;
+    const proofOfFiles = await manifest(store, copy.selection, async (entries) => {
+      for (let i = 0; i < entries.length;) {
+        const directories = new DirectoryPage("write");
+        let end = i;
+        while (
+          end < entries.length &&
+          end - i < 128 &&
+          directories.accept(directory + "/files/" + entries[end].path)
+        )
+          end++;
+        if (end === i) throw Error("Recovery path unavailable");
+        const changes = entries.slice(i, end).map((f) => ({
+          kind: "copy" as const,
+          path: directory + "/files/" + f.path,
+          source: { ...copy.selection, path: f.path, id: f.id },
+        }));
+        previous = (await store.stage({ base, operation: keep, previous, changes })).token;
+        i = end;
+      }
+    });
+    if (proofOfFiles.digest !== digest) throw Error("Wrong stopped selection");
+    const about = {
+      kind: "put" as const,
+      path: directory + "/source.json",
+      executable: false,
+      bytes: Buffer.from(JSON.stringify(proof) + "\n"),
+    };
+    token = (await store.stage({ base, operation: keep, previous, changes: [about] })).token;
+    db.prepare("INSERT INTO kept_copies VALUES(?,?,?,?,?,?,NULL,?,NULL)").run(
+      operation,
+      digest,
+      revisionId,
+      process.info.id,
+      base.revision,
+      base.revisionId,
+      token,
+    );
+  }
+  const outcome = await publish(store, { base, operation: keep, token });
+  if (outcome.kind === "conflict") {
+    db.prepare("DELETE FROM kept_copies WHERE original=? AND published IS NULL").run(operation);
+    throw Error("Latest files changed. Check the current revision before retrying.");
+  }
+  const revision = outcome.head.revision;
+  jobs.store.atomic(() => {
+    const changed = db
+      .prepare(
+        "UPDATE staged SET published=? WHERE operation=? AND digest=? AND base=? AND published IS NULL",
+      )
+      .run(revision, operation, digest, revisionId);
+    if (Number(changed.changes) !== 1) throw Error("Staged files changed");
+    // The retained directory matches the rescued revision's subfolder,
+    // not the root. Reconcile explicitly on the next authorized launch.
+    db.prepare(
+      "UPDATE replicas SET revision=NULL,digest=? WHERE machine=(SELECT machine FROM replica_runs WHERE lease=(SELECT path FROM staged WHERE operation=?))",
+    ).run(digest, operation);
+    db.prepare("UPDATE kept_copies SET published=? WHERE original=?").run(revision, operation);
   });
   return kept.parse({ ...proof, folder: directory, revision });
 }

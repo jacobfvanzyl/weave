@@ -9,6 +9,7 @@ import {
   writeFileSync,
   readFileSync,
   fstatSync,
+  fsyncSync,
 } from "node:fs";
 import { join, dirname } from "node:path";
 import { z } from "zod";
@@ -17,6 +18,7 @@ import { allocate, renew, personal, owned, childId, revokeChild, type Receipt } 
 import { grantId, type Assignment } from "../compute/sprites/assigned.ts";
 import { stopped as pending, kept } from "../cloud/stopped.ts";
 import { parse, validateCopy } from "../cloud/transfer.ts";
+import { entry, manifest, readBlocks } from "../cloud/replica/store.ts";
 
 const tokenId = z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/);
 const identity = z.object({
@@ -47,7 +49,73 @@ const receipt = identity.extend({
   child: childId,
   grantId: fingerprint.optional(),
 });
-const rescue = pending.extend({ data: z.string().max(2097152) });
+const rescue = z.union([
+  pending.extend({ data: z.string().max(2097152) }),
+  pending.extend({ incremental: z.literal(true), revision: z.int().positive() }),
+]);
+
+async function rescueIncremental(
+  proof: z.infer<typeof pending>,
+  revision: number,
+  directory: string,
+  call: (method: string, data?: object) => Promise<unknown>,
+) {
+  const page = z.strictObject({ files: z.array(entry).max(512), next: z.string().max(8192).nullable() });
+  const ranges = z
+    .array(entry.extend({ offset: z.int().nonnegative(), data: z.string().max(6 << 20) }))
+    .max(64);
+  const fetch = (request: object) => call("compute/rescue-page", { digest: proof.digest, ...request });
+  mkdirSync(directory, { mode: 0o700 });
+  const root = join(directory, "files");
+  mkdirSync(root, { mode: 0o700 });
+  let fd: number | undefined;
+  try {
+    const result = await manifest(
+      { manifest: async ({ cursor }) => page.parse(await fetch({ kind: "manifest", cursor })) },
+      { base: { revision, revisionId: proof.revisionId } },
+      async (files) => {
+        await readBlocks(
+          {
+            readFiles: async ({ requests }) =>
+              ranges.parse(await fetch({ kind: "files", requests })).map(({ data, ...block }) => {
+                const bytes = Buffer.from(data, "base64");
+                if (bytes.toString("base64") !== data) throw Error("Invalid rescue range");
+                return { ...block, bytes };
+              }),
+          },
+          { base: { revision, revisionId: proof.revisionId } },
+          files,
+          async (blocks) => {
+            for (const block of blocks) {
+              if (!block.offset) {
+                if (fd !== undefined) throw Error("Unexpected file");
+                const path = join(root, block.path);
+                mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+                fd = openSync(
+                  path,
+                  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
+                  block.executable ? 0o700 : 0o600,
+                );
+              }
+              if (fd === undefined) throw Error("Missing file");
+              writeFileSync(fd, block.bytes);
+              if (block.offset + block.bytes.length === block.size) {
+                fsyncSync(fd);
+                closeSync(fd);
+                fd = undefined;
+              }
+            }
+          },
+        );
+      },
+    );
+    if (fd !== undefined || result.digest !== proof.digest) throw Error("Incomplete rescue");
+    write(join(directory, "receipt.json"), JSON.stringify(proof) + "\n");
+    return { ...proof, files: result.files };
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 function write(path: string, data: Uint8Array | string, mode = 0o600) {
   const fd = openSync(
@@ -143,12 +211,14 @@ export async function computer(
     (current.state === "empty" || current.state === "retired")
   ) {
     if (current.state === "retired" && arg !== current.organization) throw Error("Mismatched organization");
-    const ready = treeStatus.nullable().parse(await call("tree/prepare-computer"));
+    const ready = treeStatus
+      .nullable()
+      .parse(await call(command === "computer-install" ? "tree/status" : "tree/prepare-computer"));
     if (!ready)
       return {
         state: "unavailable" as const,
         reason:
-          "This Working Tree exceeds the Sprite transfer limits. No Computer was requested. Check the 64-file, 128-entry, 256 KiB per file and 1 MiB total limits.",
+          "This Working Tree exceeds the disposable snapshot limits. No Computer was requested. Use a reusable Sprite for incremental transfer.",
       };
     const book = records(root);
     await allocate(tokenId.parse(arg), book.save, authorize, command === "computer-install");
@@ -200,6 +270,15 @@ export async function computer(
   if (command === "computer-rescue" && arg && current.state === "pending" && current.pending) {
     const proof = current.pending;
     const result = rescue.parse(await call("compute/rescue", { digest: proof.digest }));
+    if ("incremental" in result) {
+      if (
+        result.digest !== proof.digest ||
+        result.operation !== proof.operation ||
+        result.revisionId !== proof.revisionId
+      )
+        throw Error("Changed recovery");
+      return rescueIncremental(proof, result.revision, arg, call);
+    }
     const bytes = Buffer.from(result.data, "base64");
     if (
       result.operation !== proof.operation ||
