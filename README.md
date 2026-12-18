@@ -87,6 +87,13 @@ Session can display a Thread but cannot yet supply its working tree.
 
 ### Headless runs and Bots
 
+To keep a conversation going under a permanent name, open a personal
+Thread and choose **Thread actions → Turn into Bot**. From the CLI, use
+`weave bots promote "$id" ReviewBot --key name-reviewbot`. Both keep the same ID,
+history, queue, permissions and pending approvals. Optional standing
+instructions apply starting with the next turn. Naming the Thread starts
+no work. Add a schedule separately if you want one.
+
 With a native directory, `weave run` starts a Thread and waits for its
 reply. A Bot is a long-lived Pi Thread with a name and optional standing
 instructions. Choose **New Bot** in the app’s Threads section or run
@@ -151,6 +158,20 @@ The program runs as the Host user. Choose trusted programs, arguments and direct
 Consider what code a build can run from that directory, and what its output could reveal
 to the calling agent. Keep credentials out of arguments and output. The Host clears the
 inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
+
+## Rehearse the cloud pilot locally
+
+The [two-device rehearsal](durable/cloud/README.md#rehearse-the-handoff-wve-344)
+runs the TypeScript Dispatcher and Pi Durable in workerd with no Hosts.
+Use the [rendered handoff](durable/cloud/README.md#rendered-handoff) to
+try the built app at MacBook and iPad sizes. It pairs two isolated clients
+and follows one Thread through naming, approval and a published Process.
+
+The rehearsal uses synthetic files, local R2 storage and simulated model
+and Fly services. Keep personal data out of the unencrypted PandoFS
+development profile. Keep the installed pairing separate. See the
+[rollout and recovery requirements](durable/cloud/README.md#boundaries-for-a-future-pilot)
+before considering a live deployment.
 
 ## This repository
 

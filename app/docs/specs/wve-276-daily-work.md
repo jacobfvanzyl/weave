@@ -72,6 +72,25 @@ On a Mac, **Show Weave in the menu bar** in Settings adds a shortcut to Search W
 Next Waiting Request, Home, New Session and New Worktree. The status item shows the number
 waiting. It leaves titles, message text and window names out of the menu.
 
+### Turn a Thread into a Bot
+
+On a Dispatcher that supports naming existing Threads, open your personal
+Thread and choose **Thread actions → Turn into Bot**. Check the conversation
+title and choose a permanent name, such as `Scout`. Use up to 48 letters,
+digits, underscores or hyphens. Start with a letter and avoid the reserved
+`wt-` prefix. Names are unique even when capitalized differently.
+
+Add standing instructions if you want them to apply to future turns. Keep
+credentials out of this field. Choose **Turn into Bot** to confirm. The
+current turn keeps its original instructions. A queued follow-up will
+use the new ones. Any pending approval still applies to the original
+proposal, including its Working Tree and Computer.
+
+Open **⌘K** and search for `type:bot Scout` on either device to find the
+same conversation. Naming leaves your draft, home Session and resource
+choices alone. It starts no work. Use **Thread schedules** to add a
+schedule separately.
+
 ### Keep a search on Home
 
 In **⌘K**, try `type:bot is:waiting` or `type:terminal build`. Choose **Filter results →
