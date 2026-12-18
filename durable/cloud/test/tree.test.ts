@@ -53,6 +53,14 @@ test(
     await thread.submit("edit", "Make the change.");
     const decision = await thread.until("state", (s) => !!s.pending);
     assert.ok(decision.pending, JSON.stringify(thread.log).slice(-1100));
+    // Plan access only accepts function declarations in namespaces or additional_tools.
+    const firstRequest = usage.requests[0];
+    assert.equal(firstRequest.tools?.length ?? 0, 0);
+    const tools = firstRequest.input.flatMap((item) =>
+      item.type === "additional_tools" ? (item.tools ?? []) : [],
+    );
+    assert.ok(tools.some((tool) => tool.name === "weave_edit" && tool.type === "function"));
+    assert.ok(!tools.some((tool) => tool.name === "weave_shell"));
     const first = await (await bucket()).get("pfs-current-v1");
     assert.ok(first);
     const prior = await first.text();
@@ -100,10 +108,12 @@ test(
   "paired devices share files without a Thread and preserve racing edits and exact receipts",
   options,
   async (t) => {
-    const { p, usage } = await withTree(t);
+    const { p, usage } = await withTree(t, { signIn: false });
     await verifyPairedFiles(p);
     assert.equal(usage.requests.length, 0);
     assert.equal(usage.refresh, 0);
+    assert.equal(usage.signIn, 0);
+    assert.equal(usage.checks, 0);
     assert.deepEqual(usage.rejected, []);
   },
 );

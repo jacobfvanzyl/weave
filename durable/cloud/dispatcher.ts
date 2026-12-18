@@ -13,7 +13,7 @@ import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
 import type { CloudThread } from "./authority.ts";
-import type { ModelGrant } from "./model.ts";
+import { blocked, planHost, type ModelGrant } from "./model.ts";
 import { treeAction } from "./tree-action.ts";
 import { schedules } from "./schedules.ts";
 
@@ -80,7 +80,7 @@ export default {
     try {
       const params = await request.json();
       if (env.MODEL && operator[1].startsWith("model/"))
-        return await env.MODEL.getByName("subscription").operator(operator[1], params);
+        return await env.MODEL.getByName(planHost).operator(operator[1], params);
       return await dispatcher(env).operator(operator[1], params);
     } catch {
       return new Response(null, { status: 400 });
@@ -113,6 +113,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
       this.atomic,
       (id) => env.THREADS.idFromName(id).toString(),
       (definition) => this.accepts(definition),
+      (definition) => (this.acceptsPersonal ?? this.accepts)(definition),
     );
     const ws = env.PUBLIC_URL.replace(/^http/, "ws");
     this.transport = new Transport(
@@ -132,6 +133,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
 
   protected abstract accepts: Allow;
+  protected acceptsPersonal?: Allow;
   protected features(): string[] {
     return ["nativeTriggersV1"];
   }
@@ -176,7 +178,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     const reply = this.catalog.handle(request, this.hasProcesses());
     if (reply.kind === "features") {
       if (this.hasTree()) reply.features.push("workingTreeV1");
-      if (this.env.MODEL && this.env.CHATGPT_INFERENCE !== "enabled") reply.features.push("inferenceBlocked");
+      if (this.env.MODEL && (await blocked(this.env))) reply.features.push("inferenceBlocked");
     }
     return reply;
   }
@@ -244,8 +246,8 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   create(key: string, parent?: Parent, template?: string) {
     return this.catalog.create(key, parent, template);
   }
-  template(id: string) {
-    return this.catalog.resolve(id);
+  template(id: string, personal = false) {
+    return personal ? this.catalog.resolvePersonal(id) : this.catalog.resolve(id);
   }
   deliver(id: string, batch: Delivery) {
     this.transport.deliver(id, batch);

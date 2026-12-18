@@ -86,7 +86,7 @@ test(
         assert.deepEqual(await p.operator("model/status"), {
           configured: false,
           signingIn: false,
-          inference: "enabled",
+          inference: "blocked",
         });
       },
     });

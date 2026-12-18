@@ -59,7 +59,7 @@ export abstract class CloudThread extends DurableObject<Env> {
       report: (head, summary) => dispatcher(env).report(row.id, head, summary),
       resources: deployment.resources,
       initialTemplate: row.template,
-      resolveTemplate: (id) => dispatcher(env).template(id),
+      resolveTemplate: (id) => dispatcher(env).template(id, !row.parent),
       related: async (generation) => ({
         parent: row.parent || null,
         children: await dispatcher(env).list({ threadId: row.id, generation }),

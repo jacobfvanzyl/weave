@@ -28,7 +28,9 @@ export function configure(
     apiKey.trim();
   const subscribed =
     (brokered ? placement === "worker" : placement === "local") &&
-    model.provider === "openai-codex" &&
+    (brokered
+      ? model.provider === "openai" && provider.baseUrl === "https://api.openai.com/v1"
+      : model.provider === "openai-codex") &&
     provider.id === model.provider &&
     provider.auth.oauth?.isSubscription === true &&
     billing === "subscription" &&
@@ -89,13 +91,26 @@ export function configure(
                 : m,
             ),
           };
+          const limit = brokered
+            ? subscriptionLimits(Math.min(maxTokens, Math.floor(tokens / requests)))
+            : undefined;
+          const signals = [options?.signal, scope?.signal, limit?.signal].filter(
+            (s): s is AbortSignal => !!s,
+          );
           events = stream(m, visible, {
             ...options,
             apiKey,
-            ...(brokered ? { transport: "sse" as const } : {}),
-            ...(scope
-              ? { signal: options?.signal ? AbortSignal.any([scope.signal, options.signal]) : scope.signal }
+            ...(limit
+              ? {
+                  transport: "sse",
+                  fetch: limit.fetch,
+                  async onProviderStreamEvent(event, model) {
+                    limit.observe(event);
+                    await options?.onProviderStreamEvent?.(event, model);
+                  },
+                }
               : {}),
+            ...(signals.length ? { signal: AbortSignal.any(signals) } : {}),
             maxTokens,
             maxRetries: 0,
             async onPayload(body, model) {
@@ -112,6 +127,53 @@ export function configure(
         return deferred;
       };
       return models;
+    },
+  };
+}
+
+// ChatGPT plan access rejects max_output_tokens. Limit the delivered stream
+// as well as checking reported token usage before Pi accepts any tool call.
+// The provider can count more tokens before cancellation reaches it.
+function subscriptionLimits(max: number) {
+  const abort = new AbortController();
+  const stop = (): never => {
+    abort.abort();
+    throw Error("Model output limit reached.");
+  };
+  let requested = false;
+  let bytes = 0;
+  return {
+    signal: AbortSignal.any([abort.signal, AbortSignal.timeout(240_000)]),
+    fetch: (async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url !== "https://api.openai.com/v1/responses" || init?.method?.toUpperCase() !== "POST")
+        throw Error("Unexpected subscription endpoint");
+      const auth = new Headers(init.headers).get("authorization");
+      if (!auth?.startsWith("Bearer ") || auth.startsWith("Bearer sk-")) throw Error("Subscription required");
+      // One HTTP attempt for one reservation, including during verification.
+      if (requested) throw Error("Subscription attempt already spent");
+      requested = true;
+      const response = await fetch(input, { ...init, redirect: "manual" });
+      if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
+        throw Error("Unexpected subscription redirect");
+      }
+      return response;
+    }) as typeof fetch,
+    observe(value: unknown) {
+      const e = value as {
+        type?: string;
+        delta?: unknown;
+        response?: { usage?: { output_tokens?: number } };
+      };
+      if (typeof e.delta === "string") {
+        bytes += new TextEncoder().encode(e.delta).byteLength;
+        if (bytes > max * 4) stop();
+      }
+      if (e.type === "response.completed" || e.type === "response.incomplete") {
+        const output = e.response?.usage?.output_tokens;
+        if (typeof output !== "number" || !Number.isSafeInteger(output) || output < 0 || output > max) stop();
+      }
     },
   };
 }

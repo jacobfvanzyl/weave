@@ -63,6 +63,7 @@ const scopedFiles = (
     ],
   ] as const
 ).map(([name, description, inputSchema]) => ({ name: "weave_" + name, description, inputSchema }));
+export const scopedFileNames = scopedFiles.map((tool) => tool.name);
 const fileTools = (services: Services) => (services.files.pin ? scopedFiles : basicFiles);
 const shell = {
   name: "weave_shell",

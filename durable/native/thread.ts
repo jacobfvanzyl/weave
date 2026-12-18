@@ -31,7 +31,7 @@ export class Thread {
   #report?: ReturnType<typeof reporter>;
   #retryReport = false;
   private scope?: Runtime["scope"];
-  private blocked = false;
+  private blocked: Runtime["grant"]["blocked"];
   #revoke = () => {
     if (!this.#stopping) this.background(this.closeThread());
   };
@@ -51,7 +51,7 @@ export class Thread {
     thread.related = options.related;
     const { storage, grant, placement, services, sql, alarm, background, broadcast, threadId } = options;
     if (options.resumeAfter) thread.#last = { head: options.resumeAfter };
-    thread.blocked = !!grant.blocked;
+    thread.blocked = grant.blocked;
     const model = configure(grant, placement);
     if (options.instructions) model.agent.instructions += "\n\n" + options.instructions;
     const tools = { ...(await services(sql, options.atomic, threadId)) };
@@ -375,18 +375,16 @@ export class Thread {
         view.owner && b.kind === "manage" && b.change.kind === "useTemplate"
           ? await this.resolveTemplate?.(b.change.template)
           : undefined;
+      // Check before entering the Pi transaction. Retries still resolve the
+      // original receipt, and a blocked grant never prevents cancellation.
+      const submitting =
+        b.kind === "command" && validCommand(b) && (b.action.kind === "submit" || b.action.kind === "steer");
+      const blocked =
+        submitting &&
+        (typeof this.blocked === "function" ? await this.blocked().catch(() => true) : this.blocked);
       const receipt = await this.#edit((s, pi) => {
         if (this.scope && !this.scope.active()) close(s, pi);
-        return admit(
-          s,
-          pi,
-          b,
-          hash,
-          view.owner ? this.services : undefined,
-          version,
-          transfers,
-          this.blocked,
-        );
+        return admit(s, pi, b, hash, view.owner ? this.services : undefined, version, transfers, blocked);
       });
       if (
         receipt.kind === "accepted" &&

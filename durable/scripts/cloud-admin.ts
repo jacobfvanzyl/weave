@@ -4,8 +4,7 @@ import { randomBytes } from "node:crypto";
 import { constants, fstatSync, mkdirSync, openSync, readFileSync, closeSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
-import { Readable } from "node:stream";
+import { signIn } from "./chatgpt-login.ts";
 import { z } from "zod";
 import { computer } from "./computer-admin.ts";
 import { backup, treeStatus } from "./tree-backup.ts";
@@ -26,17 +25,19 @@ const url = z.string().refine((raw) => {
 const key = z.string().regex(/^[a-zA-Z0-9_-]{43}$/);
 const token = z.object({ OWNER_KEY: key, PUBLIC_URL: url });
 const device = z.string().regex(/^d-[\w-]{12}$/);
-const login = z.union([
+const result = z.discriminatedUnion("state", [
+  z.strictObject({ state: z.literal("passed"), input: z.int().nonnegative(), output: z.int().nonnegative() }),
   z.strictObject({
-    url: z.literal("https://auth.openai.com/codex/device"),
-    code: z.string().regex(/^[\w-]{4,32}$/),
+    state: z.enum(["pending", "failed"]),
+    phase: z.string().regex(/^[a-z-]{1,32}$/),
+    status: z.int().optional(),
   }),
-  z.strictObject({ configured: z.boolean() }),
 ]);
 const status = z.strictObject({
   configured: z.boolean(),
   signingIn: z.boolean(),
   inference: z.enum(["blocked", "enabled"]),
+  check: result.optional(),
 });
 const devices = z.strictObject({
   devices: z.array(
@@ -53,7 +54,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, tree-initialize initialize-empty, pair [name], login, revoke-device ID, revoke-grant or init https://worker.example";
+  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, computer-status, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -106,6 +107,7 @@ async function run([command, arg, ...rest]: string[]) {
       "status",
       "pair",
       "login",
+      "check-subscription",
       "revoke-device",
       "revoke-grant",
       "tree-status",
@@ -131,8 +133,8 @@ async function run([command, arg, ...rest]: string[]) {
       headers: { authorization: "Bearer " + OWNER_KEY, "content-type": "application/json" },
       body: JSON.stringify(data),
       signal: AbortSignal.timeout(
-        method === "model/login"
-          ? 960000
+        method === "model/check" || method === "model/complete"
+          ? 100000
           : method === "tree/verify"
             ? 300000
             : method === "compute/authorize"
@@ -185,28 +187,32 @@ async function run([command, arg, ...rest]: string[]) {
     console.log("weave://pair-dispatcher?" + new URLSearchParams({ url: offer.url, code: offer.code }));
     return;
   }
+  if (command === "check-subscription") {
+    const r = await post("model/check", { confirm: "one-subscription-request" });
+    const check = result.parse(await r.json());
+    console.log(JSON.stringify(check));
+    if (check.state !== "passed") process.exitCode = 1;
+    return;
+  }
   if (command === "login") {
-    const r = await post("model/login", { confirm: "device-code" });
-    if (!r.body || !r.headers.get("content-type")?.includes("application/x-ndjson"))
-      return fail("No login stream.");
-    for await (const line of createInterface({ input: Readable.from(r.body) })) {
-      const message = login.parse(JSON.parse(line));
-      if ("code" in message)
-        console.log("Open " + message.url + " (auth.openai.com) and enter " + message.code + " privately.");
-      else if (message.configured) {
-        console.log("Signed in. Check status separately for inference availability.");
-        return;
-      } else return fail("Sign-in did not finish.");
-    }
-    return fail("Lost sign-in response. Check status.");
+    const ok = await signIn(post, (local) =>
+      console.log("Open on this Mac (127.0.0.1, then auth.openai.com) within ten minutes.\n" + local),
+    );
+    if (!ok) return fail("Sign-in expired or declined. Check status before retrying.");
+    console.log("ChatGPT sign-in saved. The owner must verify the subscription before live turns.");
+    return;
   }
   if (command === "revoke-device") {
     await post("devices/revoke", { deviceId: device.parse(arg) });
     console.log("Device removed.");
     return;
   }
-  await post("model/revoke");
-  console.log("Removed this installation’s grant.");
+  const seat = z.object({ revoked: z.boolean().nullable() }).parse(await (await post("model/revoke")).json());
+  console.log(
+    seat.revoked === false
+      ? "Local grant removed. Upstream revocation was not confirmed."
+      : "This installation has no active grant.",
+  );
 }
 // Do not print validation details or an upstream body that could contain credentials.
 run(process.argv.slice(2)).catch(() =>

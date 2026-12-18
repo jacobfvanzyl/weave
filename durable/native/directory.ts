@@ -24,7 +24,13 @@ export function botOptions(row: Reservation, standing: NonNullable<Options["stan
 
 // One durable reservation ledger for Node and Durable Objects. Immutable
 // creation choices live here. Subsequent policy changes live only in Pi.
-export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) => string, allow: Allow) {
+export function openDirectory(
+  sql: Sql,
+  atomic: Atomic,
+  objectId: (id: string) => string,
+  allow: Allow,
+  personal: Allow = allow,
+) {
   const versions = templates(sql);
   sql(`CREATE TABLE IF NOT EXISTS threads (
     id TEXT PRIMARY KEY, object_id TEXT UNIQUE NOT NULL, parent TEXT NOT NULL,
@@ -78,6 +84,12 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     const tools = definition.tools.filter((t) => !clientTools.includes(t));
     return allow({ ...definition, tools }) ? version : undefined;
   }
+  // Personal placements may offer tools that are unavailable to children
+  // and dedicated Applications. Check before reserving an immutable ID.
+  function resolvePersonal(id: string) {
+    const v = versions.get(id);
+    return v && personal(v.definition) ? v : undefined;
+  }
   function reserve(key: string, parent: string, scope: string, template?: string | null, clients?: string[]) {
     if (!commandKey.safeParse(key).success) throw new DirectoryError("Invalid creation key");
     const args = [parent, scope, key];
@@ -90,8 +102,11 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
       if (prior.template !== (template ?? null)) throw new DirectoryError("Creation key conflict");
       return String(prior.id);
     }
-    if (template != null && !resolve(template, clients))
-      throw new DirectoryError("Template requirements unavailable");
+    if (template != null) {
+      const owner = !parent && (scope === "" || scope === "bot");
+      if (!(owner ? resolvePersonal(template) : resolve(template, clients)))
+        throw new DirectoryError("Template requirements unavailable");
+    }
     if (Number(sql("SELECT COUNT(*) AS n FROM threads")[0].n) >= 4096)
       throw new DirectoryError("Directory full");
     const suffix = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(15))))
@@ -306,6 +321,7 @@ export function openDirectory(sql: Sql, atomic: Atomic, objectId: (id: string) =
     create,
     handle,
     resolve,
+    resolvePersonal,
     eligible,
     versions,
     owns: (threadId: string) => !!sql("SELECT 1 FROM threads WHERE id=?", threadId).length,

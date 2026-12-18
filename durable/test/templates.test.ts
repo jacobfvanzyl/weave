@@ -29,6 +29,26 @@ const config = {
   resolveTemplate: (id: string) => (id === second.id ? second : undefined),
 };
 
+test("personal file tools do not qualify a delegated or Application Template", (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const dir = openDirectory(
+    (q, ...args) => db.prepare(q).all(...args),
+    (fn) => fn(),
+    (id) => id,
+    () => false,
+    () => true,
+  );
+  const saved = dir.handle({ kind: "publishTemplate", key: "save", name: "review", base: 0, definition: d });
+  assert.equal(saved.kind, "template");
+  const threadId = dir.create("top", undefined, first.id);
+  assert.deepEqual(dir.resolvePersonal(first.id), first);
+  assert.equal(dir.resolve(first.id), undefined);
+  assert.throws(() => dir.create("child", { threadId, generation: "v1" }, first.id), /unavailable/);
+  assert.throws(() => dir.reserveApplication("dedicated", "personal", first.id), /unavailable/);
+  assert.deepEqual(dir.list(), [threadId]);
+});
+
 test("selection is atomic, capability checked and content addressed by immutable name and revision", (t) => {
   const db = new DatabaseSync(":memory:");
   t.after(() => db.close());

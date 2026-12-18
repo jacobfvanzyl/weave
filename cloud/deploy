@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Never pass the installation secrets to cf with an inferred account.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+export XDG_CONFIG_HOME="$HOME/.config"
+export PATH="$PWD/node_modules/.bin:$PATH"
+unset CLOUDFLARE_API_TOKEN CLOUDFLARE_API_KEY CLOUDFLARE_EMAIL CF_API_TOKEN CF_API_KEY CF_ACCOUNT_ID CF_EMAIL
+if [[ $# != 1 || ( $1 != --dry-run && $1 != --publish ) ]]; then
+  echo 'Usage: ./deploy --dry-run | --publish' >&2
+  exit 2
+fi
+if [[ ! ${CLOUDFLARE_ACCOUNT_ID:-} =~ ^[0-9a-f]{32}$ ]]; then
+  echo 'Set CLOUDFLARE_ACCOUNT_ID to the verified Personal dashboard account ID.' >&2
+  exit 2
+fi
+cf auth whoami --profile personal | jq -e '
+  .profile.name == "personal" and
+  any(.accounts[]; .name == "Personal" and .id == env.CLOUDFLARE_ACCOUNT_ID)
+' >/dev/null || { echo 'The personal profile does not match the selected Personal account.' >&2; exit 1; }
+cf accounts get --profile personal | jq -e '
+  select(.name == "Personal" and .id == env.CLOUDFLARE_ACCOUNT_ID) |
+  {account: .name, suffix: .id[-4:]}
+'
+secrets="$XDG_CONFIG_HOME/cloudflare/weave/production.json"
+[[ -f "$secrets" && ! -L "$secrets" ]] || { echo 'Missing private Weave settings.' >&2; exit 1; }
+args=(deploy --profile personal --secrets-file "$secrets")
+if [[ $1 == --dry-run ]]; then args+=(--dry-run); fi
+exec cf "${args[@]}"

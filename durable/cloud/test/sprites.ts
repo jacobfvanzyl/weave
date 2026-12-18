@@ -151,7 +151,7 @@ export async function sprites(t: TestContext, pool = "30", perRun = "10") {
     else server.send(JSON.stringify({ type: "session_info", session_id: "abc123", tty: false }));
     return new Response(null, { status: 101, webSocket: client });
   }
-  const options = await withTree(t, undefined, (c, dev) => {
+  const options = await withTree(t, {}, (c, dev) => {
     c.env!.SPRITES_TEST_LIMIT_TOKEN = { type: "text", value: provisioner };
     c.env!.SPRITES_TEST_POOL_CENTS = allowance;
     c.env!.SPRITES_TEST_LIMIT_CENTS = { type: "text", value: perRun };

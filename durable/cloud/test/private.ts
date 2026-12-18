@@ -14,7 +14,7 @@ export function privateTree(t: TestContext, configure?: Parameters<typeof stage>
       cfg.env![key] = { type: "durable-object", worker: cfg.name, exportName };
       cfg.exports![exportName] = { type: "durable-object", storage: "sqlite" };
     }
-    cfg.env!.CHATGPT_INFERENCE = { type: "text", value: "blocked" };
+    cfg.env!.CHATGPT_INFERENCE = { type: "text", value: "verified" };
     cfg.env!.MODEL_SEAL = { type: "text", value: randomBytes(32).toString("base64url") };
     cfg.env!.BUCKET = { type: "r2", name: "empty-private-bucket" };
     configure?.(cfg, dev);

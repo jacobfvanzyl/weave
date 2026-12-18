@@ -29,7 +29,8 @@ export default defineConfig({
       BUCKET: bindings.r2({ name: "weave-personal-tree" }),
       PUBLIC_URL: bindings.secret(),
       OWNER_KEY: bindings.secret(),
-      CHATGPT_INFERENCE: bindings.text("blocked"),
+      // Still blocked until the owner checks a dedicated grant from this Worker.
+      CHATGPT_INFERENCE: bindings.text("verified"),
       MODEL_SEAL: bindings.secret(),
     },
   },

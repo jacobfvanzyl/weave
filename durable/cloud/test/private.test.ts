@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { backup } from "../../scripts/tree-backup.ts";
 import type { TreeAction, TreeResult } from "../../../protocol/thread/v2.ts";
+import { simulatedAccount } from "./subscription.ts";
 import { pair } from "./client.ts";
 import { verifyPairedFiles } from "./paired-files.ts";
 import { privateTree, bootstrap } from "./private.ts";
@@ -14,6 +15,70 @@ const options = { skip: process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 85000 }
 const list = { kind: "tree", action: { kind: "list" } } as const;
 const unavailable = { kind: "tree", result: { kind: "refused", reason: "unavailable" } };
 type Base = { tree: string; revision: number; revisionId: string };
+
+test(
+  "a personal file Template limits Pi across a restart and a second device approval",
+  options,
+  async (t) => {
+    const { configure, login, usage } = simulatedAccount();
+    const p = await privateTree(t, configure);
+    await p.operator("tree/initialize", bootstrap);
+    await login(p);
+    const mac = await pair(p),
+      pad = await pair(p);
+    const definition = {
+      instructions: "Only edit the named file.",
+      provider: "openai",
+      modelId: "gpt-6.3-astra",
+      tools: ["weave_edit"],
+      environment: null,
+      compute: null,
+      requests: 1,
+      tokens: 2048,
+    };
+    const published = await mac.catalog({
+      kind: "publishTemplate",
+      key: "add",
+      name: "edit",
+      base: 0,
+      definition,
+    });
+    assert.equal(published.kind, "template");
+    const created = await mac.catalog({ kind: "create", key: "new", template: published.version.id });
+    assert.equal(created.kind, "created");
+    const first = await mac.thread(created.threadId);
+    usage.reply = () => ({
+      call_id: "only",
+      name: "weave_edit",
+      arguments: JSON.stringify({ path: "hello.txt", text: "Hi" }),
+    });
+    await first.submit("one", "Make one change");
+    const wait = await first.until("state", (s) => !!s.pending);
+    first.close();
+    assert.equal((await p.operator<Base>("tree/status")).revision, 1);
+    await p.restart();
+    const other = await pad.thread(created.threadId);
+    assert.equal(other.initial.pending, wait.pending);
+    other.send({
+      kind: "command",
+      generation: other.generation,
+      key: "approval",
+      turnId: "one",
+      action: { kind: "answer", requestId: wait.pending!, answer: { kind: "decision", allow: true } },
+    });
+    await other.until("entry", (e) => e.item.kind === "turnEnded");
+    other.close();
+    assert.equal((await p.operator<Base>("tree/verify")).revision, 2);
+    assert.equal(usage.requests.length, 1);
+    const sent = usage.requests[0];
+    assert.deepEqual(
+      sent.input.flatMap((i) => i.tools?.map((tool) => tool.name) ?? []),
+      ["weave_edit"],
+    );
+    assert.equal(sent.tools?.length ?? 0, 0);
+    assert.deepEqual(usage.rejected, []);
+  },
+);
 
 test(
   "only the owner can initialize an empty tree, and file calls cannot turn on inference",

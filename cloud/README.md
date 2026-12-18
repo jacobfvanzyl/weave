@@ -22,11 +22,15 @@ cd cloud
 npm test
 export XDG_CONFIG_HOME="$HOME/.config"
 export PATH="$PWD/node_modules/.bin:$PATH"
-cf auth whoami --profile default
+cf auth whoami --profile personal
 ```
 
-Select the verified personal account in `CLOUDFLARE_ACCOUNT_ID`. Check the
-target account, Worker name, bindings and subdomain before every deploy.
+Use the dedicated `personal` profile. In the dashboard select **Personal**
+and export the full account ID from its URL as `CLOUDFLARE_ACCOUNT_ID`.
+The deployment script checks the profile, exact ID and live account name
+before passing any installation secrets to `cf`. The default profile also
+lists an individually named account. It is a separate account. Check the
+Worker name, bindings and subdomain before every deploy.
 The account must have R2 enabled. Create `weave-personal-tree` as a new
 private Standard bucket on that same account. Check public development
 access and custom domains are off. Leave lifecycle expiry, CORS, public
@@ -40,11 +44,10 @@ administration. Losing the sealing key makes an existing grant unreadable.
 Never paste either into an app, logs or command-line arguments.
 
 ```sh
-secrets="$XDG_CONFIG_HOME/cloudflare/weave/production.json"
-cf workers list --profile default
-cf deploy --profile default --dry-run --secrets-file "$secrets"
-# Review the resolved deployment, including all existing SQLite classes.
-cf deploy --profile default --secrets-file "$secrets"
+cf workers list --profile personal
+./deploy --dry-run
+# Check all five SQLite classes, R2, hidden secrets and active work.
+./deploy --publish
 npm run owner -- status
 ```
 
@@ -55,7 +58,7 @@ inference policy without opening a Thread or refreshing OAuth.
 ## Working Tree files
 
 Create the empty history once, after checking the deployed binding and
-confirming an unused bucket. Keep `CHATGPT_INFERENCE` blocked.
+confirming an unused bucket. File access works independently of model sign-in.
 
 ```sh
 npm run owner -- tree-initialize initialize-empty
@@ -254,29 +257,58 @@ disconnect one device and invalidate its identity use
 
 ## Subscription
 
-The dedicated sign-in command is `npm run owner -- login`. Use an interactive
-terminal and complete the code on the provider's site yourself. Check status
-after any interruption. `npm run owner -- revoke-grant` forgets the local
-grant and fences old responses. Revoking the upstream authorization is a
-separate account action. Never import the credentials of a CLI or a Host.
+This installation uses Pi’s [Sign in with ChatGPT](https://docs.pi.dev/latest/subscriptions)
+through the public [Responses API](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
+It is a personal, self-hosted service. Access depends on the signed-in account
+and the models available to it. The installation cannot accept API keys,
+switch to metered API billing or borrow credentials from a Host.
 
-**Live inference is blocked.** Both Thread admission and the credential
-broker deny model work unless the deployment explicitly enables it.
-A fresh submission cannot be queued for future transmission. A configured
-grant only indicates a completed sign-in. Keep `CHATGPT_INFERENCE` blocked
-until the operator authorizes live use and the subscription route is verified.
-There is no fallback API key or model provider.
+From `cloud/`, check `npm run owner -- status` first. For a new grant, run
+`npm run owner -- login` in an interactive terminal. Open the local URL
+on this Mac within ten minutes. Review Weave on `auth.openai.com` and sign
+in with the intended ChatGPT account. The browser returns a single-use
+code to a random loopback port. Leave the terminal open until the
+installation confirms the sign-in. Never share the link or paste the
+callback into a chat. No token or verifier goes to a paired device.
 
-On 18 December 2026 the dedicated login completed, but the subscription
-endpoint refused the Cloudflare Worker before model output. Streaming HTTP
-and a WebSocket upgrade both encountered HTTP 403 responses. The HTTP
-response contained HTML. This evidence cannot identify a particular access
-rule. Pi used the Codex subscription route. OpenAI separately documents
-[ChatGPT plan access for hosted apps](https://developers.openai.com/siwc/token-sharing-open-source)
-and [inference for that integration](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference).
-Do not assume that grant or endpoint is interchangeable with Pi's. Confirm
-hosted eligibility with the provider before any new live inference check.
-Do not relay the token through a Computer.
+`configured` confirms the grant is stored. `inference` stays `blocked` until
+the operator explicitly verifies plan access. After authorizing one short
+use of the subscription, run the following commands.
+
+```sh
+npm run owner -- check-subscription
+npm run owner -- status
+```
+
+The check lists available models, requires `gpt-6.3-astra`, then asks for
+the literal reply `WEAVE_OK` once with no files, history or tools. Only
+the exact completed response enables turns. A durably recorded attempt
+prevents an automatic retry after a disconnect. A `pending` result means
+the upstream outcome may be unknown. A `failed` result includes a phase
+and, where available, an HTTP status. Do not repeatedly sign in to work
+around a refusal. Inspect the failure first.
+
+The checked-in `CHATGPT_INFERENCE=verified` requires both a verified grant
+and permission to send. To block all inference at deployment, omit this
+binding. Paired users can still replay, cancel and work with files. A
+blocked submission never enters Pi’s queue. To remove the active grant,
+run `npm run owner -- revoke-grant`. That immediately fences access on
+Weave, forgets the stored tokens and attempts upstream revocation. If
+revocation is uncertain, remove the authorization in ChatGPT as well.
+Previously sent requests can finish. The installation retains its host
+identifier and verified registration for the same account.
+
+One turn admits up to 24 provider requests. Each has a 240-second timeout
+and no automatic model retry. The [plan route](https://developers.openai.com/siwc/token-sharing-open-source/preview-limitations)
+rejects `max_output_tokens`. Weave monitors streamed output and rejects
+responses exceeding 4,096 reported output tokens or 16 KiB of deltas.
+These checks limit what Pi accepts. The provider can count tokens generated
+before cancellation. Templates may impose smaller allowances.
+
+The dedicated Personal installation passed its single live subscription
+check on 18 December 2026 (15 input tokens and 7 output tokens). The
+earlier installation was disabled. Its new authorization was revoked and
+both pairings removed. The legacy Codex grant stays sealed there.
 
 See [the local harness](../durable/cloud/README.md) for synthetic model,
 authorization, replay, schedule and restart tests.
