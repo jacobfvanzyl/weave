@@ -1,0 +1,32 @@
+import { capabilities } from "../native/templates.ts";
+import { CloudDispatcher } from "./dispatcher.ts";
+import { CloudThread } from "./authority.ts";
+import { brokered } from "./model.ts";
+
+export { ModelGrant } from "./model.ts";
+export { default } from "./dispatcher.ts";
+
+export class Dispatcher extends CloudDispatcher {
+  protected accepts = capabilities(
+    brokered(this.env).settings,
+    ["weave_api", "weave_ask", "weave_wait_until"],
+    {},
+  );
+}
+
+export class Authority extends CloudThread {
+  protected async placement() {
+    return {
+      grant: brokered(this.env),
+      services: () => ({
+        session: () => null,
+        files: {
+          resolve: () => null,
+          authorized: () => false,
+          describe: () => "No Working Tree",
+          start: () => null,
+        },
+      }),
+    };
+  }
+}

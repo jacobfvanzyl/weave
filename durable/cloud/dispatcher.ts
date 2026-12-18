@@ -7,10 +7,14 @@ import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
 import type { CloudThread } from "./authority.ts";
+import type { ModelGrant } from "./model.ts";
+import { schedules } from "./schedules.ts";
 
 export type Env = {
   DISPATCHERS: DurableObjectNamespace<CloudDispatcher>;
   THREADS: DurableObjectNamespace<CloudThread>;
+  MODEL?: DurableObjectNamespace<ModelGrant>;
+  MODEL_SEAL?: string;
   OWNER_KEY: string;
   PUBLIC_URL: string;
 };
@@ -66,8 +70,10 @@ export default {
     const n = Number(request.headers.get("Content-Length"));
     if (!n || n > 16_384 || request.headers.get("Content-Type") !== "application/json") return refuse();
     try {
-      const reply = await dispatcher(env).operator(operator[1], await request.json());
-      return reply;
+      const params = await request.json();
+      if (env.MODEL && operator[1].startsWith("model/"))
+        return await env.MODEL.getByName("subscription").operator(operator[1], params);
+      return await dispatcher(env).operator(operator[1], params);
     } catch {
       return new Response(null, { status: 400 });
     }
@@ -79,6 +85,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   protected atomic: Atomic;
   protected catalog: ReturnType<typeof openDirectory>;
   private transport: Transport;
+  private triggers: ReturnType<typeof schedules>;
   private alarmWork: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -86,6 +93,12 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     if (!ctx.id.equals(env.DISPATCHERS.idFromName("personal"))) throw Error("Unknown Dispatcher");
     this.sql = (q, ...args) => ctx.storage.sql.exec(q, ...args).toArray();
     this.atomic = (fn) => ctx.storage.transactionSync(fn);
+    this.triggers = schedules(
+      this.sql,
+      this.atomic,
+      (id) => env.THREADS.getByName(id).position(),
+      (job) => env.THREADS.getByName(job.thread).trigger(job),
+    );
     const devices = new Devices(this.sql, this.atomic);
     this.catalog = openDirectory(
       this.sql,
@@ -116,10 +129,13 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
 
   protected abstract accepts: Allow;
   protected features(): string[] {
-    return [];
+    return ["nativeTriggersV1"];
   }
-  protected async owner(_method: string, _params: unknown): Promise<unknown> {
-    throw unsupported();
+  protected async owner(method: string, params: unknown): Promise<unknown> {
+    if (method !== "triggers/deliver") throw unsupported();
+    const receipt = this.triggers.trigger(params);
+    await this.arm();
+    return receipt;
   }
   protected async process(_action: ProcessAction): Promise<unknown> {
     throw unsupported();
@@ -140,6 +156,11 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
 
   protected request(method: string, params: unknown): unknown {
+    if (method.startsWith("schedules/") || method === "occurrences/list") {
+      const result = this.triggers.request(method, params);
+      if (method.endsWith("/list")) return result;
+      return this.arm().then(() => result);
+    }
     switch (method) {
       case "hosts/list":
         return { hosts: [] };
@@ -198,6 +219,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
   deliver(id: string, batch: Delivery) {
     this.transport.deliver(id, batch);
+    if (!batch.target) this.triggers.observe(id, batch.frames);
   }
   disconnect(id: string) {
     this.transport.disconnect(id);
@@ -216,9 +238,11 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   }
 
   protected nextWake() {
-    return Infinity;
+    return this.triggers.deadline();
   }
-  protected async wake() {}
+  protected async wake() {
+    await this.triggers.wake();
+  }
   protected arm() {
     const set = async () => {
       const at = Math.min(this.transport.deadline(), this.nextWake());

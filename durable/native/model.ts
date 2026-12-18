@@ -5,7 +5,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 
 // Install one pre-authorized provider. No ambient key lookup or fallback.
 // Only the non-secret configuration is bound to the private checkpoint.
-export function configure({ provider, apiKey, settings, subscription }: Grant, placement: Placement) {
+export function configure({ provider, apiKey, settings, subscription, brokered }: Grant, placement: Placement) {
   const { thinkingLevel, requests, tokens, billing, data } = settings;
   const model = { provider: settings.model.provider, modelId: settings.model.modelId };
   if (
@@ -24,7 +24,7 @@ export function configure({ provider, apiKey, settings, subscription }: Grant, p
     typeof apiKey === "string" &&
     apiKey.trim();
   const subscribed =
-    placement === "local" &&
+    (brokered ? placement === "worker" : placement === "local") &&
     model.provider === "openai-codex" &&
     provider.id === model.provider &&
     provider.auth.oauth?.isSubscription === true &&
@@ -33,7 +33,7 @@ export function configure({ provider, apiKey, settings, subscription }: Grant, p
     !apiKey &&
     !!subscription &&
     !provider.auth.apiKey;
-  if (subscription ? !subscribed : !fixture && !paid) throw Error("Unsupported placement or model grant");
+  if (subscription || brokered ? !subscribed : !fixture && !paid) throw Error("Unsupported placement or model grant");
   const models = createModels({
     credentials: subscription,
     authContext: { env: async () => undefined, fileExists: async () => false },
@@ -87,6 +87,7 @@ export function configure({ provider, apiKey, settings, subscription }: Grant, p
           events = stream(m, visible, {
             ...options,
             apiKey,
+            ...(brokered ? { transport: "sse" as const } : {}),
             ...(scope
               ? { signal: options?.signal ? AbortSignal.any([scope.signal, options.signal]) : scope.signal }
               : {}),

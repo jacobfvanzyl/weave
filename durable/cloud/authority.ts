@@ -8,6 +8,8 @@ import type { Options } from "../native/types.ts";
 import type { Frame } from "../../protocol/thread/v2.ts";
 import { dispatcher, type Env } from "./dispatcher.ts";
 import type { Connection, Delivery } from "./transport.ts";
+import { submit } from "./trigger.ts";
+import type { Job } from "./schedules.ts";
 
 type Context = { thread: Thread; row: Reservation };
 type Placement = Pick<Options, "services" | "grant" | "resources">;
@@ -126,6 +128,15 @@ export abstract class CloudThread extends DurableObject<Env> {
 
   async alarm() {
     await (await this.ready()).thread.wake();
+  }
+
+  async position() {
+    return (await this.ready()).thread.position();
+  }
+  async trigger(job: Required<Job>) {
+    const { row, thread } = await this.ready();
+    if (row.id !== job.thread) throw Error("Wrong Thread");
+    return submit(thread, job);
   }
 
   async controlChild(parent: Parent, call: ChildOperation) {

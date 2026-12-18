@@ -40,6 +40,8 @@ export type Grant = {
   settings: Settings;
   apiKey?: string;
   subscription?: import("@earendil-works/pi-ai").CredentialStore;
+  // Only the Worker can obtain an access-only credential from its private binding.
+  brokered?: true;
   provider: Parameters<ReturnType<typeof createModels>["setProvider"]>[0];
 };
 export type Selection = {

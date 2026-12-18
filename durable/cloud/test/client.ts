@@ -105,7 +105,18 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     }
     send({ kind: "attach", after });
     const initial = await until("state");
-    return { ...s, send, initial, until, log, generation: initial.head.generation };
+    const generation = initial.head.generation;
+    const submit = async (key: string, text: string) => {
+      send({
+        kind: "command",
+        generation,
+        key,
+        turnId: key,
+        action: { kind: "submit", prompt: [{ kind: "text", text }] },
+      });
+      return until("accepted", (receipt) => receipt.key === key);
+    };
+    return { ...s, send, initial, until, log, generation, submit };
   }
   return { ...paired, proof, connect, open, catalog, create, thread };
 }

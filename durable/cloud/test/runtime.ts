@@ -12,7 +12,7 @@ export async function compile(entry: string) {
   const bundle = await build({
     entryPoints: [join(import.meta.dirname, entry)],
     format: "esm",
-    external: ["cloudflare:*"],
+    external: ["cloudflare:*", "node:*"],
     bundle: true,
     platform: "neutral",
     conditions: ["workerd", "worker", "browser"],
@@ -35,7 +35,7 @@ async function localPort() {
 export async function pilot(
   dir: string,
   entry = "fixture.ts",
-  configure: (c: MiniflareWorkerConfig) => void = () => {},
+  configure: (c: MiniflareWorkerConfig, dev: import("miniflare").DevConfig) => void = () => {},
 ) {
   const port = await localPort();
   const origin = `http://127.0.0.1:${port}`;
@@ -70,7 +70,7 @@ export async function pilot(
       },
     },
   };
-  configure(config);
+  configure(config, dev);
   const start = () =>
     new Miniflare({
       port,

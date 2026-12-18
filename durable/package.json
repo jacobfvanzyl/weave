@@ -19,6 +19,7 @@
     "@earendil-works/pi-ai": "1.10.0",
     "@earendil-works/pi-durable": "1.10.0",
     "@earendil-works/pi-schema": "1.10.0",
+    "croner": "11.2.0",
     "diff": "8.0.4",
     "rxjs": "7.8.1",
     "ws": "8.23.2",

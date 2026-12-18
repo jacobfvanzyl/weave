@@ -223,6 +223,12 @@ export class Thread {
     });
   }
 
+  // A trusted Dispatcher can save this point before a trigger submission
+  // and recover its receipt without replaying unrelated earlier history.
+  position() {
+    return this.#serial(async () => (await this.#publish()).head);
+  }
+
   #frame(body: Body): Frame {
     return { protocol, threadId: this.threadId, body };
   }
