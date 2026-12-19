@@ -745,6 +745,10 @@ export class HostStore {
         api(); // Check this view still belongs to the active pairing.
         const { dispatcherId, deviceId } = dispatcher.record;
         return this.#routes.saveTreeFile!({ dispatcherId, deviceId }, file, progress, signal);
+      }), this.#routes.projectFolder && ((project, action) => {
+        api();
+        const { dispatcherId, deviceId } = dispatcher.record;
+        return this.#routes.projectFolder!({ dispatcherId, deviceId }, project, action);
       }));
     } else dispatcher.native.reconnected();
     dispatcher.connected = true;

@@ -1752,6 +1752,7 @@ Usage: weave projects [COMMAND]
 
 Commands:
   create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
+  import  Preview a local folder, then repeat with --approve to import its reviewed contents
   list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
   clone   Clone a git Project onto a Host that doesn't have a location for it yet, and register it
@@ -1777,6 +1778,28 @@ Arguments:
 Options:
       --key <KEY>
           Reuse this key with the same name after an interrupted request
+
+  -h, --help
+          Print help
+
+$ weave projects import --help
+Preview a local folder, then repeat with --approve to import its reviewed contents
+
+Usage: weave projects import [OPTIONS] <PROJECT> <FOLDER>
+
+Arguments:
+  <PROJECT>
+          Destination cloud Project ID from weave projects
+
+  <FOLDER>
+          A folder or the root of a working copy. Git selects tracked working files by default
+
+Options:
+      --include-untracked
+          Also select untracked files allowed by Git. Private files and generated directories stay local
+
+      --approve <APPROVE>
+          Approval from the JSON preview. Reuse after a lost response to recover the import
 
   -h, --help
           Print help

@@ -1,11 +1,12 @@
-// Owner-only requests. No caller-selected bucket, grant, tree, URL or
+// Validated import pages. No caller-selected bucket, grant, tree, URL or
 // arbitrary copy-by-hash operation. Stage never changes the visible tree.
 import { Buffer } from "node:buffer";
 import { z } from "zod";
 import { blockSize } from "../../compute/sprites/stream.ts";
 import { hash, path, entry, publish, type Store } from "./store.ts";
 
-const base = z.strictObject({ revision: z.int().positive(), revisionId: hash });
+export const importBase = z.strictObject({ revision: z.int().positive(), revisionId: hash });
+const base = importBase;
 const operation = z.string().regex(/^import-[0-9a-f]{64}$/);
 const data = z.string().max(Math.ceil(blockSize / 3) * 4);
 const token = z.string().min(1).max(8192);
@@ -14,7 +15,7 @@ const change = z.discriminatedUnion("kind", [
   entry.extend({ kind: z.literal("parts"), parts: z.array(token).min(2).max(64) }),
   z.strictObject({ kind: z.literal("chmod"), path, executable: z.boolean() }),
 ]);
-const request = z.discriminatedUnion("kind", [
+export const importRequest = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("manifest"), base, cursor: z.string().max(8192).nullable() }),
   z.strictObject({ kind: z.literal("part"), base, operation, path, index: z.int().min(0).max(63), data }),
   z.strictObject({
@@ -34,7 +35,18 @@ function decode(data: string) {
 }
 
 export function importPage(store: Store, raw: unknown) {
-  const message = request.parse(raw);
+  return applyPage(store, importRequest.parse(raw));
+}
+
+type ImportRequest = z.infer<typeof importRequest>;
+type Stage = Extract<ImportRequest, { kind: "stage" }>;
+type Deletion = { kind: "delete"; path: string };
+export function applyPage(
+  store: Store,
+  message:
+    | Exclude<ImportRequest, Stage>
+    | (Omit<Stage, "changes"> & { changes: (Stage["changes"][number] | Deletion)[] }),
+) {
   switch (message.kind) {
     case "manifest":
       return store.manifest({ base: message.base, cursor: message.cursor, limit: 512 });

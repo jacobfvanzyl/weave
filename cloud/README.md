@@ -179,7 +179,36 @@ file retains its history. There is no PandoFS client-side encryption in this
 profile. Exclusions such as `.git`, `.env`, private key names and build caches
 are a path policy. They cannot detect a secret in a normal source file.
 
-### Import a project
+### Import a Mac folder
+
+In a named Project, choose **Import folder → Choose folder**. Pick a
+normal folder or the root of a Git checkout. The preview reads local files
+and compares them with the Project's current revision. Check additions,
+replacements, exclusions and everything that stays in place. **Import files**
+publishes one revision. Use **Files** to review it on either device.
+
+```sh
+folder=/absolute/path/to/project
+weave projects import "$project" "$folder"
+# Read the preview, then paste its approval in place of REVIEW.
+weave projects import "$project" "$folder" --approve REVIEW
+```
+
+Git selections use tracked bytes as they are on disk, including edits.
+Select **Include untracked** or pass `--include-untracked` on both calls
+to include untracked files allowed by Git. Ordinary folders include all
+supported files outside the local-only path policy. The filter cannot
+identify a secret stored under an ordinary name. Review the paths before
+approving. Symbolic links and hard links in the selection are unsupported.
+
+Preview and the transfer receipts are private to the paired Mac. No
+local contents are sent before approval. The source remains untouched.
+Missing local files never delete Project files. An interrupted upload
+can use the same approval, even after a restart. An edit to the source
+or destination before publication requires a new preview. Importing
+a folder is a one-time copy and does not transfer Git metadata.
+
+### Owner import into the original Working Tree
 
 Run the owner tool from `cloud/` on the Mac. Point it at the **root** of
 an existing Git working copy or an ordinary folder. The Mac is needed for

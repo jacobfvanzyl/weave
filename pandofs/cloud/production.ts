@@ -109,7 +109,10 @@ export class Compute extends DurableObject<Live> {
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   protected override features() {
-    return [...super.features(), "cloudProjectsV1"];
+    return [...super.features(), "cloudProjectsV1", "projectFilesV1"];
+  }
+  protected override projectStore(id: string): Store {
+    return binding(this.env, this.project(id).id);
   }
   protected override project(id: string) {
     return this.registry.get(id);
@@ -170,7 +173,7 @@ export class Dispatcher extends Basic {
       };
     }
     const reply = await super.directory(input);
-    if (reply.kind === "features" && this.hasTree()) reply.features.push("cloudProjectsV1");
+    if (reply.kind === "features" && this.hasTree()) reply.features.push("cloudProjectsV1", "projectFilesV1");
     return reply;
   }
   protected override hasProcesses() {

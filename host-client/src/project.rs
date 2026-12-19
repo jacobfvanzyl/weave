@@ -1,0 +1,164 @@
+//! Authenticated file transfer for a named Project. Every page is independently
+//! bound to the paired service, device, Project and exact request bytes.
+use std::time::Duration;
+
+use anyhow::Context as _;
+use anyhow::Result;
+use anyhow::bail;
+use anyhow::ensure;
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::Client;
+use reqwest::Url;
+use reqwest::header::HeaderValue;
+use reqwest::redirect::Policy;
+use serde_json::Value;
+use serde_json::json;
+use sha2::Digest as _;
+use sha2::Sha256;
+
+use crate::carry::Via;
+use crate::download::endpoint;
+use crate::download::valid_project;
+use crate::paired::now_ms;
+
+#[cfg(all(unix, not(target_os = "ios")))]
+pub mod folder;
+pub mod ledger;
+
+pub fn hash(data: impl AsRef<[u8]>) -> String {
+    format!("{:x}", Sha256::digest(data.as_ref()))
+}
+
+pub struct Project {
+    via: Via,
+    client: Client,
+    url: Url,
+    id: String,
+    binding: String,
+}
+
+impl Project {
+    pub fn paired(id: &str) -> Result<Self> {
+        let paired = crate::paired::load()?.context("Pair with the cloud Dispatcher first.")?;
+        let via = Via::Paired {
+            url: paired.url,
+            dispatcher_id: paired.dispatcher_id,
+            device_id: paired.device_id,
+            key: crate::paired::key()?,
+        };
+        Self::new(&via, id)
+    }
+    pub fn new(via: &Via, id: &str) -> Result<Self> {
+        ensure!(
+            valid_project(id),
+            "Choose a Project ID from weave projects."
+        );
+        let Via::Paired {
+            url,
+            dispatcher_id,
+            device_id,
+            ..
+        } = via
+        else {
+            bail!("Choose a paired cloud Project.")
+        };
+        let mut url = endpoint(url)?;
+        url.set_path("/project/files");
+        let binding = hash(
+            json!([
+                "weave-project-v1",
+                url.as_str(),
+                dispatcher_id,
+                device_id.as_str(),
+                id
+            ])
+            .to_string(),
+        );
+        let client = Client::builder()
+            .redirect(Policy::none())
+            .connect_timeout(Duration::from_secs(15))
+            .timeout(Duration::from_secs(90))
+            .http2_adaptive_window(true)
+            .build()?;
+        Ok(Self {
+            client,
+            via: via.clone(),
+            url,
+            id: id.to_owned(),
+            binding,
+        })
+    }
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn binding(&self) -> &str {
+        &self.binding
+    }
+
+    pub async fn call(&self, request: Value) -> Result<Value> {
+        let Via::Paired {
+            dispatcher_id,
+            device_id,
+            key,
+            ..
+        } = &self.via
+        else {
+            bail!("No paired Dispatcher.")
+        };
+        let body = serde_json::to_vec(&json!({"project":self.id,"request":request}))?;
+        ensure!(
+            body.len() <= 6 << 20,
+            "This transfer page exceeds the limit."
+        );
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Unable to sign request."))?;
+        let nonce = URL_SAFE_NO_PAD.encode(bytes);
+        let time = now_ms();
+        let device = device_id.as_str();
+        let digest = hash(&body);
+        let message = format!(
+            "weave-project/1 {dispatcher_id} {device} {time} {nonce} POST {} {digest}",
+            self.url
+        );
+        let signature = key
+            .sign(&message)
+            .map_err(|_| anyhow::anyhow!("Could not sign the request with this device."))?;
+        let mut auth =
+            HeaderValue::from_str(&format!("WeaveProject {device}.{time}.{nonce}.{signature}"))?;
+        auth.set_sensitive(true);
+        let mut response = self
+            .client
+            .post(self.url.clone())
+            .header("authorization", auth)
+            .header("content-type", "application/json")
+            .header("x-weave-content", digest)
+            .header("accept-encoding", "identity")
+            .body(body)
+            .send()
+            .await
+            .context("The paired Dispatcher is unavailable.")?;
+        match response.status().as_u16() {
+            200 => (),
+            403 => bail!("File transfer denied. Check the device pairing and clock."),
+            400 => bail!("Project page rejected. Check for unsupported files or paths."),
+            404 => bail!("This Dispatcher does not support Project transfers."),
+            _ => bail!(
+                "Could not confirm the transfer. Keep the source and retry the same operation."
+            ),
+        }
+        let mut data = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            ensure!(
+                data.len() + chunk.len() <= 6 << 20,
+                "Unexpected transfer size."
+            );
+            data.extend_from_slice(&chunk);
+        }
+        let mut value = serde_json::from_slice::<Value>(&data)?;
+        value
+            .get_mut("value")
+            .map(Value::take)
+            .context("Invalid Project reply.")
+    }
+}

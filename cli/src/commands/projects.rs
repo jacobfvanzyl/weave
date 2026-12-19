@@ -68,6 +68,20 @@ enum ProjectsCommand {
         #[arg(long,default_value_t=format!("create-{}",weave_remote::pairing::random_id(16)),hide_default_value=true)]
         key: String,
     },
+    /// Preview a local folder, then repeat with --approve to import its reviewed contents.
+    #[cfg(unix)]
+    Import {
+        /// Destination cloud Project ID from weave projects.
+        project: String,
+        /// A folder or the root of a working copy. Git selects tracked working files by default.
+        folder: PathBuf,
+        /// Also select untracked files allowed by Git. Private files and generated directories stay local.
+        #[arg(long)]
+        include_untracked: bool,
+        /// Approval from the JSON preview. Reuse after a lost response to recover the import.
+        #[arg(long)]
+        approve: Option<String>,
+    },
     /// The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't
     /// answer, the ones it listed last, saying how long ago.
     List(JsonArgs),
@@ -218,6 +232,25 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
     {
         ProjectsCommand::Create { name, key } => {
             return super::api::create_project(key, name).await;
+        }
+        #[cfg(unix)]
+        ProjectsCommand::Import {
+            project,
+            folder,
+            include_untracked,
+            approve,
+        } => {
+            use weave_host_client::project::Project;
+            use weave_host_client::project::folder as import;
+            let client = Project::paired(&project)?;
+            let report = match approve {
+                Some(token) => {
+                    import::approve(&client, &token, Some((&folder, include_untracked))).await?
+                }
+                None => import::preview(&client, &folder, include_untracked).await?,
+            };
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(ExitCode::SUCCESS);
         }
         ProjectsCommand::List(JsonArgs { json }) => list(json).await,
         ProjectsCommand::Add(args) => add(args).await,
@@ -777,7 +810,8 @@ fn hosts_of(project: &Project, listed: &Listed) -> String {
 /// Each Project, its kind and where it is on each Host.
 fn describe(listed: &Listed) -> String {
     if listed.cloud && listed.projects.is_empty() {
-        return "No cloud Projects yet. Use `weave projects create NAME` to start one.\n".to_owned();
+        return "No cloud Projects yet. Use `weave projects create NAME` to start one.\n"
+            .to_owned();
     }
     if listed.projects.is_empty() {
         return "You have no Projects; `weave projects add` in a directory makes one of it.\n"

@@ -190,6 +190,13 @@ export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers
   };
   return {
     dispatcher: ({ client, onClosed, onNotification, signal }) => api((channel) => core.invoke('open_dispatcher', { channel }), { client, onClosed, onNotification, signal }),
+    projectFolder: onMac() ? async (device, project, action) => {
+      try {
+        return await core.invoke('project_folder', { input: { ...device, project, action } });
+      } catch (e) {
+        throw new Error(typeof e === 'string' ? e : 'The folder could not be opened.');
+      }
+    } : undefined,
     async saveTreeFile(device, file, progress, signal) {
       signal.throwIfAborted();
       const id = crypto.randomUUID();

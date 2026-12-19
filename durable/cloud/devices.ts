@@ -179,15 +179,22 @@ export class Devices {
     return { id, name: String(row.name) };
   }
 
-  // A direct GET has no WebSocket challenge. Bind the device proof to this
+  // Direct HTTP has no WebSocket challenge. Bind the device proof to this
   // exact request and atomically consume its nonce, including across restarts.
-  async claimDownload(header: string, target: string) {
-    const match = /^WeaveFile (d-[\w-]{12})\.(\d{13})\.([\w-]{22})\.([\w-]{8,96})$/.exec(header);
+  claimDownload(header: string, target: string) {
+    return this.claim(header,target,"WeaveFile","weave-file/1");
+  }
+  claimProject(header:string,target:string){
+    return this.claim(header,target,"WeaveProject","weave-project/1");
+  }
+  private async claim(header:string,target:string,kind:string,version:string){
+    if(!header.startsWith(kind+" "))throw Error("Unexpected proof");
+    const match = /^(d-[\w-]{12})\.(\d{13})\.([\w-]{22})\.([\w-]{8,96})$/.exec(header.slice(kind.length+1));
     if (!match) throw Error("Missing proof");
     const [, id, time, nonce, signed] = match;
     if (Number(time) > Date.now() + 60000) throw Error("Invalid proof time");
     const expires = Number(time) + 60000;
-    const msg = ["weave-file/1", this.id, id, time, nonce, target].join(" ");
+    const msg = [version, this.id, id, time, nonce, target].join(" ");
     await this.verifyDevice(id, msg, signed, expires);
     this.atomic(() => {
       const now = Date.now();

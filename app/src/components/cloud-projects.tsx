@@ -10,6 +10,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { CloudProject } from '@/host/cloud-projects';
 import type { NativeThreads } from '@/host/native-threads';
+import { FolderImport } from './project-import';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
@@ -64,6 +65,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
   const projects = useProjects(client);
   const [id, select] = useState(initial);
   const project = id ? projects?.byId.get(id) : undefined;
+  const [panel, open] = useState<'folder'>();
   const [adding, add] = useState(false);
   const [name, rename] = useState('');
   const [busy, wait] = useState(false);
@@ -91,6 +93,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
   const linked = project ? [...(projects?.threads ?? [])].filter(([, p]) => p.id === project.id) : [];
   const pick = (next?: string) => {
     report('');
+    open(undefined);
     select(next);
     add(false);
   };
@@ -133,9 +136,9 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
               <Button
                 variant='ghost'
                 size='icon'
-                aria-label='All Projects'
+                aria-label={panel ? 'Back to Project' : 'All Projects'}
                 disabled={busy}
-                onClick={() => pick()}
+                onClick={() => (panel ? open(undefined) : pick())}
               >
                 <HugeiconsIcon icon={ArrowLeft01Icon} />
               </Button>
@@ -144,7 +147,9 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
           </DialogTitle>
           <DialogDescription>
             {project
-              ? 'Threads and Processes in this Project share its Working Tree.'
+              ? panel === 'folder'
+                ? 'Import a copy from this Mac. The original folder stays on this Mac.'
+                : 'Threads and Processes in this Project share its Working Tree.'
               : adding
                 ? 'Start with an empty Working Tree. You can import files after creating it.'
                 : 'Choose a Project to work on across your devices.'}
@@ -179,6 +184,16 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
               Create Project
             </Button>
           </form>
+        ) : project && panel === 'folder' && client.projectFolder ? (
+          <FolderImport
+            key={project.id}
+            project={project}
+            send={client.projectFolder}
+            busy={busy}
+            wait={wait}
+            onFiles={() => onFiles(project)}
+            onDone={() => open(undefined)}
+          />
         ) : project ? (
           <>
             <div className='flex flex-wrap gap-2'>
@@ -204,6 +219,13 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
                 >
                   <HugeiconsIcon icon={ComputerTerminal01Icon} />
                   New Process
+                </Button>
+              )}
+            </div>
+            <div className='flex flex-wrap gap-2 empty:hidden'>
+              {client.service().folder && (
+                <Button variant='outline' disabled={busy} onClick={() => open('folder')}>
+                  Import folder
                 </Button>
               )}
             </div>

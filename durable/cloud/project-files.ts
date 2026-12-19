@@ -1,0 +1,124 @@
+// Only the native pairing can submit exact, signed transfer pages.
+// Each request selects an admitted Project, never a namespace or bucket.
+import { z } from "zod";
+import { Buffer } from "node:buffer";
+import type { Devices } from "./devices.ts";
+import { projectId } from "./projects.ts";
+import { sha, hash, path, type Store } from "./replica/store.ts";
+import { importRequest, applyPage, importBase } from "./replica/import.ts";
+import { blockSize } from "../compute/sprites/stream.ts";
+export const projectRoute = "/project/files";
+const limit = 6 * 1024 * 1024;
+
+const paired = z.strictObject({ project: projectId, request: z.unknown() });
+const invalid = (status: number) =>
+  new Response(null, { status, headers: { "Cache-Control": "private, no-store" } });
+export function isProjectPost(request: Request) {
+  const h = request.headers;
+  const n = Number(h.get("Content-Length"));
+  return (
+    request.method === "POST" &&
+    !h.has("Origin") &&
+    !h.has("Upgrade") &&
+    !h.has("Content-Encoding") &&
+    h.get("Content-Type") === "application/json" &&
+    h.get("Authorization")?.startsWith("WeaveProject ") &&
+    Number.isSafeInteger(n) &&
+    n > 0 &&
+    n <= limit
+  );
+}
+
+export async function projectRequest(request: Request, devices: Devices, resolve: (id: string) => Store) {
+  const digest = hash.safeParse(request.headers.get("X-Weave-Content"));
+  if (!isProjectPost(request) || !digest.success) return invalid(404);
+  let active: () => boolean;
+  try {
+    active = await devices.claimProject(
+      request.headers.get("Authorization")!,
+      ["POST", request.url, digest.data].join(" "),
+    );
+  } catch {
+    return invalid(403);
+  }
+  try {
+    const body = new Uint8Array(await request.arrayBuffer());
+    if (body.byteLength !== Number(request.headers.get("Content-Length")) || sha(body) !== digest.data)
+      return invalid(400);
+    const input = paired.parse(
+      JSON.parse(new TextDecoder("utf8", { fatal: true, ignoreBOM: true }).decode(body)),
+    );
+    if (!active()) return invalid(403);
+    const store = resolve(input.project);
+    const value = await filePage(store, input.request);
+    if (!active()) return invalid(403);
+    // DO RPC values can be disposable proxies. Only return public JSON.
+    return Response.json({ value }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    return invalid(error instanceof z.ZodError ? 400 : 503);
+  }
+}
+
+const selection = z.strictObject({ kind: z.literal("head") });
+const base = importBase;
+const proof = z.strictObject({
+  kind: z.literal("proof"),
+  base,
+  operation: z.string().regex(/^(?:sync|import)-[a-f0-9]{64}$/),
+  token: z.string().min(1).max(8192),
+});
+const reads = z.strictObject({
+  kind: z.literal("readFiles"),
+  base,
+  requests: z
+    .array(
+      z.strictObject({
+        path,
+        id: hash,
+        offset: z
+          .int()
+          .min(0)
+          .max(256 << 20),
+        length: z.int().min(0).max(blockSize),
+      }),
+    )
+    .min(1)
+    .max(64)
+    .refine((items) => items.reduce((sum, r) => sum + r.length, 0) <= blockSize),
+});
+const sync = z.string().regex(/^sync-[0-9a-f]{64}$/);
+const [, part, stage, commit] = importRequest.options;
+const syncRequest = z.discriminatedUnion("kind", [
+  part.extend({ operation: sync }),
+  stage.extend({
+    operation: sync,
+    changes: z
+      .array(z.union([stage.shape.changes.element, z.strictObject({ kind: z.literal("delete"), path })]))
+      .min(1)
+      .max(128),
+  }),
+  commit.extend({ operation: sync }),
+]);
+
+async function filePage(store: Store, raw: unknown) {
+  const kind = (raw as { kind?: unknown })?.kind;
+  if (kind === "head") {
+    selection.parse(raw);
+    return store.current();
+  }
+  if (kind === "proof") {
+    const { base, operation, token } = proof.parse(raw);
+    return store.proof({ base, operation, token });
+  }
+  if (kind === "readFiles") {
+    const { base, requests } = reads.parse(raw);
+    const blocks = await store.readFiles({ base, requests });
+    return blocks.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
+  }
+  const request =
+    typeof (raw as { operation?: unknown })?.operation === "string" &&
+    (raw as { operation: string }).operation.startsWith("sync-")
+      ? syncRequest.parse(raw)
+      : importRequest.parse(raw);
+  return applyPage(store, request);
+}

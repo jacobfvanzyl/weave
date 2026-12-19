@@ -38,7 +38,7 @@ pub enum Error {
     Write(#[from] io::Error),
 }
 
-fn endpoint(paired: &str) -> Result<Url, Error> {
+pub(crate) fn endpoint(paired: &str) -> Result<Url, Error> {
     let mut url = Url::parse(paired).map_err(|_| Error::Pairing)?;
     let scheme = match url.scheme() {
         "wss" => "https",

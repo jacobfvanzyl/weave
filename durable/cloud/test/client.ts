@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once, on } from "node:events";
-import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { WebSocket } from "ws";
 import { api, carry, directory, route } from "../transport.ts";
 import type { Pilot } from "./runtime.ts";
@@ -59,6 +59,13 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     const data = ["weave-dispatcher-auth/1", c.dispatcherId, deviceId, c.nonce].join(" ");
     const signature = sign("sha256", Buffer.from(data), keys.privateKey).toString("base64url");
     return hello({ method: "device", deviceId, signature });
+  }
+  function projectHeaders(body:string){
+    const device=paired.device.id,time=Date.now(),nonce=randomBytes(16).toString("base64url");
+    const digest=createHash("sha256").update(body).digest("hex");
+    const text=["weave-project/1",paired.id,device,time,nonce,"POST",p.origin+"/project/files",digest].join(" ");
+    const signature=sign("sha256",Buffer.from(text),keys.privateKey).toString("base64url");
+    return new Headers({"Content-Type":"application/json","X-Weave-Content":digest,"Authorization":"WeaveProject "+[device,time,nonce,signature].join(".")});
   }
   function downloadHeaders(
     path: string,
@@ -153,5 +160,5 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     };
     return { ...s, send, initial, until, log, generation, submit };
   }
-  return { ...paired, proof, downloadHeaders, connect, open, catalog, create, thread };
+  return { ...paired, proof, projectHeaders, downloadHeaders, connect, open, catalog, create, thread };
 }

@@ -14,6 +14,8 @@ import type {
 import type { Atomic, OverviewUpdate, Sql } from "../native/types.ts";
 import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
+import {projectRoute, projectRequest,isProjectPost} from "./project-files.ts";
+import type {Store} from "./replica/store.ts";
 import { download, downloadRoute } from "./download.ts";
 import type { OpenFile } from "./file-stream.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
@@ -56,6 +58,7 @@ export default {
     )
       return refuse();
     const origin = request.headers.get("origin");
+    if(url.pathname===projectRoute) return isProjectPost(request)?dispatcher(env).fetch(request):refuse();
     if (url.pathname === downloadRoute) {
       if (
         request.method !== "GET" ||
@@ -125,6 +128,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   private transport: Transport;
   private devices: Devices;
   protected openFile?: OpenFile;
+  protected projectStore?(id:string):Store;
   private triggers: ReturnType<typeof schedules>;
   private alarmWork: Promise<void> = Promise.resolve();
 
@@ -308,6 +312,8 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     return this.transport.owner(method, params);
   }
   fetch(request: Request) {
+    if(new URL(request.url).pathname===projectRoute)
+      return this.projectStore ? projectRequest(request,this.devices,id=>this.projectStore!(id)) : new Response(null,{status:404});
     if (new URL(request.url).pathname === downloadRoute)
       return this.openFile
         ? download(request, this.devices, this.openFile)

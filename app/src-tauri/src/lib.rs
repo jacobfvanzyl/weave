@@ -14,6 +14,8 @@ mod layers;
 #[cfg(desktop)]
 mod menu;
 mod notes;
+#[cfg(target_os = "macos")]
+mod projects;
 #[cfg(target_os = "ios")]
 mod push;
 #[cfg(target_os = "macos")]
@@ -392,6 +394,8 @@ pub fn run() {
             download::save_tree_file,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             download::cancel_tree_download,
+            #[cfg(target_os = "macos")]
+            projects::project_folder,
             terminal_check_poll,
             terminal_check_report,
             set_menu,
