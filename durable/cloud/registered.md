@@ -90,8 +90,10 @@ Process in conflict. The operator's `computer-rescue` and
 even without a Fly assignment. Check the pending digest before choosing
 either. Keep both preserves the other version under `Recovered-…/files/`.
 
-Leave the directory and state in place on doubt. An unexplained idle
-change, an incomplete transfer without a checkpoint or a missing exit
+Leave the directory and state in place on doubt. After an interrupted checkout,
+a new approval can reuse fully installed files if the fresh scan matches
+the exact approved manifest, including executable flags. An unexplained
+idle change, a partial transfer without a checkpoint or a missing exit
 proof can require manual reconciliation. Do not restart the connector
 process to repair a network outage. A fresh connector cannot prove that
 a previously running program or its descendants stopped from a missing

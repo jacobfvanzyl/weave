@@ -236,14 +236,12 @@ export function replica(
       const prior = cache();
       const installed = await session(async (talk) => {
         const start = await open(talk, "install");
-        if (
-          permanent
-            ? prior.digest
-              ? prior.digest !== start.digest
-              : start.files > 0
-            : !prior.applying && prior.digest && start.files && prior.digest !== start.digest
-        )
-          throw Error("Unexpected local changes on the idle Computer");
+        const unexpected = permanent
+          ? prior.digest
+            ? prior.digest !== start.digest
+            : start.files > 0
+          : !prior.applying && prior.digest && start.files && prior.digest !== start.digest;
+        if (unexpected && !prior.applying) throw Error("Unexpected local changes on the idle Computer");
         let approved = start.digest;
         if (prior.applying || prior.revision !== base.revisionId || prior.digest !== approved) {
           // A partial checkout can reuse the target manifest, never a
@@ -259,6 +257,9 @@ export function replica(
             (cached === start.digest || (await control(talk, { kind: "load", digest: cached })) === true);
           approved = loaded ? cached : (await sendIndex(store, base, talk)).digest;
           if (approved !== start.digest) {
+            // After a lost seal, accept only a complete checkout identical
+            // to the approved manifest. Never resume over unverified edits.
+            if (unexpected) throw Error("Unexpected local changes on the idle Computer");
             // No command has been dispatched. Partial installs are safe to
             // resume from a fresh scan even when the request is interrupted.
             db.prepare("UPDATE replicas SET applying=1 WHERE machine=?").run(machine);

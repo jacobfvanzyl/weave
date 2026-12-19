@@ -176,8 +176,15 @@ def scan(root, rules):
                 wait([task for _, _, task in pending])
         require(before == os.fstat(folder).st_mtime_ns)
 
+    # A second scandir on the same open description can miss entries
+    # added since the first pass (observed on Btrfs). Open relative to
+    # the pinned inode, never the original path. dup shares the cursor.
     with ThreadPoolExecutor(max_workers=8) as readers:
-        visit(root, "")
+        fresh = os.open(".", DIR, dir_fd=root)
+        try:
+            visit(fresh, "")
+        finally:
+            os.close(fresh)
     return found, folders, omitted
 
 

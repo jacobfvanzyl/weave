@@ -23,7 +23,7 @@ import { compare, sha, type Store, type Entry, type Change } from "../replica/st
 import { initializeTransfers, blockedCapture } from "../transfer.ts";
 import { TransferPending } from "../../compute/receipts.ts";
 
-async function fixture(t: TestContext, requests?: number) {
+async function fixture(t: TestContext, requests?: number, permanent = false) {
   const cwd = await mkdtemp(join(tmpdir(), "weave-replica-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const session = privateSession(cwd);
@@ -119,13 +119,39 @@ async function fixture(t: TestContext, requests?: number) {
       return stats.unconfirmed ? null : pin();
     },
   };
-  const stage = () => replica(db, store, "machine", source, requests);
+  const stage = () => replica(db, store, "machine", source, requests, permanent);
   const dir = join(cwd, basename(stage().directory));
   const install = (key: string) => stage().install(key, stats.revision, session);
   const put = (path: string, bytes: Buffer, executable = false) => data.set(path, { bytes, executable });
   const capture = (key: string, at: number) => stage().capture(key, at, "test-" + key, session);
   return { db, data, stats, cwd, dir, put, install, capture, stage, session };
 }
+
+test("after a lost permanent checkout seal only the exact approved bytes can recover", async (t) => {
+  const { session, install, dir, put, stats, stage } = await fixture(t, undefined, true);
+  const file = join(dir, "proof.c");
+  put("proof.c", Buffer.from("approved"));
+  await assert.rejects(
+    stage().install("first", 1, async (use) => {
+      await session(use);
+      throw Error("lost seal");
+    }),
+    /lost seal/,
+  );
+  const pulled = stats.pulled;
+  assert.equal(await readFile(file, "utf8"), "approved");
+  await writeFile(file, "unsaved");
+  await assert.rejects(install("second"), /Unexpected local changes/);
+  assert.equal(await readFile(file, "utf8"), "unsaved");
+  await writeFile(file, "approved");
+  await chmod(file, 0o700);
+  await assert.rejects(install("third"), /Unexpected local changes/);
+  await chmod(file, 0o600);
+  const { ino } = await stat(file);
+  await install("verified");
+  assert.equal((await stat(file)).ino, ino);
+  assert.equal(stats.pulled, pulled);
+});
 
 test("bounded checkout and capture resume from clean exits without spending failure attempts", async (t) => {
   const { db, data, stats, put, dir, install, capture } = await fixture(t, 1);
