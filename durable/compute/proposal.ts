@@ -96,6 +96,13 @@ export function propose(
   for (const offer of offers) {
     if (!permitted(caller, offer.provider)) continue;
     const i = offer.provider.inventory();
+    if (needs.client) {
+      if (
+        (i.sharedMachine && !needs.client.trustShared) ||
+        (offer.price.metered && !needs.client.allowMetered)
+      )
+        continue;
+    }
     if (
       (launch.mode !== "command" && offer.provider.permission) ||
       (launch.mode === "terminal" && !i.terminals)
@@ -146,18 +153,31 @@ export function propose(
   const managed = installation.computer.lifetime === "managed";
   const hour = 3_600_000;
   const { hourMicros } = offer.price;
-  const summary = {
+  const client = needs.client;
+  const shared = processes && inventory.sharing && (!client || client.trustShared);
+  const summary: Summary = {
+    ...(client
+      ? {
+          client: {
+            version: client.version,
+            billing: offer.price.metered ? "metered" : offer.price.simulated ? "simulated" : "fixed",
+            shared: inventory.sharedMachine || shared,
+            ...(offer.price.monthlyLimitMicros ? { monthlyLimitMicros: offer.price.monthlyLimitMicros } : {}),
+          },
+        }
+      : {}),
     availability,
     override: eligible.override !== undefined,
     costMicros,
     warmMs,
     queueMs,
-    ...(processes && inventory.sharing ? { shared: true } : {}),
-    ...(processes && managed
+    ...(shared ? { shared: true } : {}),
+    ...(processes && (managed || client)
       ? {
-          limitMs: Math.min(hour, inventory.runtime || hour),
+          limitMs: Math.min(hour, inventory.runtime || hour, client ? client.maxSeconds * 1000 : hour),
           maxCostMicros: needs.maxCostMicros ?? 0,
-          ...(hourMicros !== undefined &&
+          ...(!client &&
+          hourMicros !== undefined &&
           amount(hourMicros) &&
           (!inventory.runtime || inventory.runtime > hour)
             ? { hourMicros }
@@ -176,6 +196,8 @@ export function approved({ pool, caller, policy, maxWarmMs, queueMs }: Scope, of
     const { decision, ...target } = op.target;
     if (
       !decision ||
+      (decision.client &&
+        decision.client.shared !== (offer.provider.inventory().sharedMachine || !!decision.shared)) ||
       op.service !== "compute" ||
       !program(op) ||
       quote(offer.price, decision.warmMs) !== decision.costMicros ||

@@ -3,6 +3,8 @@
 import type {
   Cursor,
   CloudProject,
+  ComputePolicy,
+  ComputeResult,
   GitResult,
   ProjectThread,
   Body,
@@ -50,8 +52,58 @@ const definition = {
   additionalProperties: false,
 } as const;
 const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
-type Field = typeof string | typeof data | typeof boolean | typeof after | typeof integer | typeof definition;
+const computePolicy = {
+  type: "object",
+  properties: {
+    computers: { type: "array", items: string, minItems: 1, maxItems: 32, uniqueItems: true },
+    permissions: {
+      type: "array",
+      items: { type: "string", enum: ["inspect", "logs", "run", "background", "stop"] },
+      uniqueItems: true,
+    },
+    treeAccess: { type: "string", enum: ["none", "read", "write"] },
+    expiresAt: {
+      ...integer,
+      minimum: 1,
+      maximum: 8640000000000000,
+      description: "Absolute expiry in Unix milliseconds.",
+    },
+    maxConcurrent: { ...integer, minimum: 1, maximum: 64 },
+    maxSeconds: { ...integer, minimum: 1, maximum: 3600 },
+    maxRuns: { ...integer, minimum: 1 },
+    budgetMicros: integer,
+    automatic: boolean,
+    allowMetered: boolean,
+    trustShared: boolean,
+  },
+  required: [
+    "computers",
+    "permissions",
+    "treeAccess",
+    "expiresAt",
+    "maxConcurrent",
+    "maxSeconds",
+    "maxRuns",
+    "budgetMicros",
+    "automatic",
+    "allowMetered",
+    "trustShared",
+  ],
+  additionalProperties: false,
+} as const;
+type Field =
+  | typeof computePolicy
+  | typeof string
+  | typeof data
+  | typeof boolean
+  | typeof after
+  | typeof integer
+  | typeof definition;
 type Outputs = {
+  computeGrant: Extract<ComputeResult, { kind: "grant" }>;
+  computeGrants: Extract<ComputeResult, { kind: "grants" }>;
+  computeReviews: Extract<ComputeResult, { kind: "approvals" }>;
+  computeDecision: Extract<ComputeResult, { kind: "decision" }>;
   projects: { projects: CloudProject[]; links: ProjectThread[] };
   project: { key: string; project: CloudProject };
   tree: TreeResult;
@@ -274,6 +326,47 @@ export const operations = {
     { project, path: string, expected: string, key },
     ["project"],
   ),
+  "compute.issue": operation(
+    "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",
+    "owner",
+    "computeGrant",
+    { name: string, project: string, fingerprint: string, policy: computePolicy },
+  ),
+  "compute.grants": operation(
+    "List external Compute grants and shared usage.",
+    "owner",
+    "computeGrants",
+    { before: integer },
+    ["before"],
+  ),
+  "compute.grant": operation(
+    "Inspect an external Compute grant without credentials.",
+    "owner",
+    "computeGrant",
+    { id: string },
+  ),
+  "compute.narrow": operation(
+    "Restrict this exact grant version. No expansion or reset.",
+    "owner",
+    "computeGrant",
+    { id: string, version: integer, policy: computePolicy },
+  ),
+  "compute.revoke": operation("Permanently revoke an external connection.", "owner", "computeGrant", {
+    id: string,
+  }),
+  "compute.approvals": operation(
+    "Review commands awaiting the paired owner.",
+    "owner",
+    "computeReviews",
+    { before: integer },
+    ["before"],
+  ),
+  "compute.decide": operation(
+    "Answer the reviewed command and target by ID and exact approval reference.",
+    "owner",
+    "computeDecision",
+    { id: string, approval: string, allow: boolean },
+  ),
   "process.resources": operation(
     "List authorized launch choices without provisioning a Computer.",
     "owner",
@@ -467,15 +560,17 @@ export const operations = {
 export type Method = keyof typeof operations;
 /** A stream yields one result per event. */
 export type Output<M extends Method> = Outputs[(typeof operations)[M]["output"]];
-type ValueOf<F> = F extends typeof definition
-  ? TemplateDefinition
-  : F extends typeof after
-    ? Cursor
-    : F extends typeof boolean
-      ? boolean
-      : F extends typeof integer
-        ? number
-        : string;
+type ValueOf<F> = F extends typeof computePolicy
+  ? ComputePolicy
+  : F extends typeof definition
+    ? TemplateDefinition
+    : F extends typeof after
+      ? Cursor
+      : F extends typeof boolean
+        ? boolean
+        : F extends typeof integer
+          ? number
+          : string;
 type Input<M extends Method> = (typeof operations)[M]["input"];
 type Fields<M extends Method> = { [K in keyof Input<M>["properties"]]: ValueOf<Input<M>["properties"][K]> };
 export type Args<M extends Method> = Partial<Fields<M>> &

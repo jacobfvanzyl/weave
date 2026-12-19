@@ -230,3 +230,17 @@ input takes control. Handing input to Pi is an explicit owner action.
 See the [public operations](../../protocol/api/README.md#processes) and
 [controller contract](../../durable/processes/README.md) for approval,
 input epochs, time limits and publication.
+
+## External Compute approval (WVE-357)
+
+A paired directory advertising `computeGrantsV1` accepts owner-only
+`compute` actions for [grants and reviews](../../durable/processes/grants/README.md).
+The paired app polls pending reviews while Processes is open. The owner
+answers the displayed Process ID and exact reference. A stale decision
+cannot be applied to a different request. A Process may carry an
+`external` label alongside a null originating Thread. The label names the
+requesting connection and grants no authority.
+
+These decisions live with Compute. They do not create a Thread, add a Pi
+journal or let the requester submit a Thread approval. The connection
+credential never appears in a v2 frame.

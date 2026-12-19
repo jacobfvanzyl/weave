@@ -1,0 +1,490 @@
+//! Only a paired person can issue grants and authorize guest plans.
+//! A connection secret is never a command argument or a directory payload.
+use std::fs::OpenOptions;
+use std::io::Write as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::SystemTime;
+use std::time::UNIX_EPOCH;
+
+use anyhow::Context as _;
+use anyhow::bail;
+use anyhow::ensure;
+use clap::Subcommand;
+use sha2::Digest as _;
+use sha2::Sha256;
+use weave_remote::pairing::random_id;
+use weave_thread_protocol::v2::ComputeAction as Action;
+use weave_thread_protocol::v2::ComputeBilling;
+use weave_thread_protocol::v2::ComputeGrant;
+use weave_thread_protocol::v2::ComputePermission as Permission;
+use weave_thread_protocol::v2::ComputePolicy as Policy;
+use weave_thread_protocol::v2::ComputeResult as Reply;
+use weave_thread_protocol::v2::TreeAccess;
+use zeroize::Zeroizing;
+
+use super::api::compute as send;
+
+pub const LOG: &str = "warn";
+
+#[derive(clap::Args)]
+pub struct Args {
+    #[command(subcommand)]
+    command: Command,
+    /// Print the typed receipt. No connection credential is returned.
+    #[arg(long, global = true)]
+    json: bool,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Manage one grant per authenticated connection. Sessions sharing it share all limits.
+    #[command(subcommand)]
+    Grants(Grants),
+    /// List proposed commands, immutable targets, prices and approval references.
+    Approvals {
+        /// Continue before the cursor in the previous page.
+        #[arg(long)]
+        before: Option<u64>,
+    },
+    /// Approve the exact proposal and submit it for execution once.
+    Approve(Decision),
+    /// Permanently reject this proposal.
+    Deny(Decision),
+}
+
+#[derive(clap::Args)]
+struct Decision {
+    /// Process ID shown by weave compute approvals.
+    id: String,
+    /// Exact reference from the same review.
+    #[arg(long)]
+    approval: String,
+}
+
+#[derive(Subcommand)]
+enum Grants {
+    /// List active and historical grants with reserved usage.
+    List {
+        /// Continue before the cursor in the previous page.
+        #[arg(long)]
+        before: Option<u64>,
+    },
+    /// Show the current scope, version and shared usage.
+    Show { id: String },
+    /// Create a new connection. Defaults to inspection only for one hour.
+    Issue {
+        /// A label for the owner, for example T3.
+        name: String,
+        /// Cloud Project ID, or working for the original Working Tree.
+        #[arg(long)]
+        project: String,
+        /// Computer IDs to allow. Separate multiple values with commas.
+        #[arg(long, value_delimiter = ',', required = true)]
+        computer: Vec<String>,
+        /// Create a new private credential file here. Keep it outside all Working Trees.
+        #[arg(long)]
+        credential_out: PathBuf,
+        #[command(flatten)]
+        scope: Scope,
+        /// Permit launches without independent owner review.
+        #[arg(long)]
+        automatic: bool,
+        /// Permit metered charges. Grant reservations cannot cap the provider's invoice.
+        #[arg(long)]
+        allow_metered: bool,
+        /// Trust commands on a shared machine, including its other Project directories.
+        #[arg(long)]
+        trust_shared: bool,
+    },
+    /// Reduce limits or replace lists with subsets. Retain usage and withdraw old proposals.
+    Narrow {
+        id: String,
+        /// Refuse a change if the grant was edited since this version.
+        #[arg(long)]
+        if_version: Option<u64>,
+        /// Keep only these Computer IDs. Separate multiple values with commas.
+        #[arg(long, value_delimiter = ',')]
+        computer: Vec<String>,
+        #[command(flatten)]
+        scope: Scope,
+        /// Require an independent owner decision on every future command.
+        #[arg(long)]
+        require_approval: bool,
+        /// Disallow metered Computers.
+        #[arg(long)]
+        no_metered: bool,
+        /// Disallow shared machines.
+        #[arg(long)]
+        no_shared: bool,
+    },
+    /// End access permanently. Already running work can finish and publish.
+    Revoke { id: String },
+}
+
+#[derive(clap::Args)]
+struct Scope {
+    /// Comma list of inspect, logs, run, background and stop. Issue defaults to inspect.
+    #[arg(long, value_delimiter=',', value_parser=["inspect","logs","run","background","stop"])]
+    permission: Vec<String>,
+    /// Working Tree authority. Shell commands require write. Issue defaults to none.
+    #[arg(long, value_parser=["none","read","write"])]
+    tree_access: Option<String>,
+    /// Seconds from now until access expires. Issue defaults to 3600.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
+    expires_in: Option<u64>,
+    /// Concurrent admissions including queued and unpublished work. Issue defaults to 1.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..=64))]
+    max_concurrent: Option<u64>,
+    /// Maximum run time per command in seconds. Issue defaults to 300.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..=3600))]
+    max_seconds: Option<u64>,
+    /// Total lifetime admissions across this connection. Issue defaults to 1.
+    #[arg(long, value_parser=clap::value_parser!(u64).range(1..))]
+    max_runs: Option<u64>,
+    /// Total reservations in millionths of account currency. Issue defaults to zero.
+    #[arg(long)]
+    budget_micros: Option<u64>,
+}
+
+fn expiry(seconds: u64) -> anyhow::Result<u64> {
+    let now = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+    seconds
+        .checked_mul(1000)
+        .and_then(|ms| now.checked_add(ms))
+        .filter(|n| *n <= 8_640_000_000_000_000)
+        .context("invalid expiry")
+}
+
+impl Scope {
+    fn apply(self, mut p: Policy) -> anyhow::Result<Policy> {
+        if !self.permission.is_empty() {
+            p.permissions = serde_json::from_value(serde_json::to_value(self.permission)?)?;
+        }
+        if let Some(access) = self.tree_access {
+            p.tree_access = serde_json::from_value(access.into())?;
+        }
+        if let Some(seconds) = self.expires_in {
+            p.expires_at = expiry(seconds)?;
+        }
+        if let Some(n) = self.max_concurrent {
+            p.max_concurrent = n;
+        }
+        if let Some(n) = self.max_seconds {
+            p.max_seconds = n;
+        }
+        if let Some(n) = self.max_runs {
+            p.max_runs = n;
+        }
+        if let Some(n) = self.budget_micros {
+            p.budget_micros = n;
+        }
+        let shell = p.permissions.contains(&Permission::Run);
+        ensure!(!p.computers.is_empty(), "specify at least one --computer");
+        ensure!(
+            !shell || p.tree_access == TreeAccess::Write,
+            "run requires --tree-access write"
+        );
+        ensure!(
+            shell || !p.permissions.contains(&Permission::Background),
+            "background requires run"
+        );
+        ensure!(shell || !p.automatic, "automatic requires run");
+        ensure!(
+            p.max_runs <= 9_007_199_254_740_991 && p.budget_micros <= 9_007_199_254_740_991,
+            "limit out of range"
+        );
+        Ok(p)
+    }
+}
+
+// Write and flush before requesting authority. After a lost response the
+// file still corresponds to the accepted connection. Never overwrite it.
+fn create_credential(path: &Path) -> anyhow::Result<String> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .context("choose a new private --credential-out file")?;
+    let mut secret = Zeroizing::new(String::from("weave_compute_"));
+    secret.push_str(&Zeroizing::new(random_id(32)));
+    file.write_all(secret.as_bytes())?;
+    file.write_all(b"\n")?;
+    file.sync_all()?;
+    Ok(format!("{:x}", Sha256::digest(secret.as_bytes())))
+}
+
+async fn manage(cmd: Grants) -> anyhow::Result<Reply> {
+    let action = match cmd {
+        Grants::List { before } => Action::Grants { before },
+        Grants::Show { id } => Action::Grant { id },
+        Grants::Revoke { id } => Action::Revoke { id },
+        Grants::Issue {
+            name,
+            project,
+            computer,
+            scope,
+            credential_out,
+            automatic,
+            allow_metered,
+            trust_shared,
+        } => {
+            let policy = scope.apply(Policy {
+                computers: computer,
+                permissions: vec![Permission::Inspect],
+                tree_access: TreeAccess::None,
+                expires_at: expiry(3600)?,
+                max_concurrent: 1,
+                max_seconds: 300,
+                max_runs: 1,
+                budget_micros: 0,
+                automatic,
+                allow_metered,
+                trust_shared,
+            })?;
+            ensure!(
+                !name.trim().is_empty()
+                    && name.trim() == name
+                    && name.len() <= 80
+                    && !name.contains(char::is_control),
+                "use a short connection name"
+            );
+            let fingerprint = create_credential(&credential_out)?;
+            return send(Action::Issue {
+                name,
+                project,
+                fingerprint,
+                policy,
+            })
+            .await
+            .context(
+                "credential file retained. Check weave compute grants list before issuing another grant",
+            );
+        }
+        Grants::Narrow {
+            id,
+            scope,
+            if_version,
+            computer,
+            require_approval,
+            no_metered,
+            no_shared,
+        } => {
+            let Reply::Grant { grant } = send(Action::Grant { id: id.clone() }).await? else {
+                bail!("expected a grant")
+            };
+            let version = grant.version;
+            ensure!(
+                if_version.is_none_or(|v| v == version),
+                "grant changed since review"
+            );
+            let mut policy = grant.policy;
+            if !computer.is_empty() {
+                policy.computers = computer;
+            }
+            policy.automatic &= !require_approval
+                && (scope.permission.is_empty() || scope.permission.iter().any(|p| p == "run"));
+            policy.allow_metered &= !no_metered;
+            policy.trust_shared &= !no_shared;
+            Action::Narrow {
+                id,
+                version,
+                policy: scope.apply(policy)?,
+            }
+        }
+    };
+    send(action).await
+}
+
+fn time(ms: u64) -> String {
+    i64::try_from(ms)
+        .ok()
+        .and_then(|v| jiff::Timestamp::from_millisecond(v).ok())
+        .map_or_else(|| ms.to_string(), |t| t.to_string())
+}
+
+fn display_grant(g: &ComputeGrant) {
+    let p = &g.policy;
+    println!(
+        "{}  {:?}  {:?} v{}  expires {}",
+        g.id,
+        g.name,
+        g.state,
+        g.version,
+        time(p.expires_at)
+    );
+    println!(
+        "  Project {:?} ({})  Tree {} {:?}  Computers {:?}",
+        g.project_name, g.project, g.tree, p.tree_access, p.computers
+    );
+    println!(
+        "  {:?}  {}  {}s per command",
+        p.permissions,
+        if p.automatic {
+            "automatic"
+        } else {
+            "paired approval"
+        },
+        p.max_seconds
+    );
+    println!(
+        "  Runs {}/{}  Active {}/{}  Reserved {}/{} micros",
+        g.admitted, p.max_runs, g.active, p.max_concurrent, g.reserved_micros, p.budget_micros
+    );
+    if p.allow_metered {
+        println!(
+            "  Metered charges allowed. The reservation limit does not cap the provider invoice."
+        );
+    }
+    if p.trust_shared {
+        println!("  Shared machine trusted. Shells may reach other Project directories.");
+    }
+}
+fn next(before: &Option<u64>) {
+    if let Some(n) = before {
+        println!("Continue with --before {n}");
+    }
+}
+fn display(reply: &Reply) {
+    match reply {
+        Reply::Grant { grant } => display_grant(grant),
+        Reply::Grants { grants, before } => {
+            if grants.is_empty() {
+                println!("No Compute grants.");
+            }
+            for g in grants {
+                display_grant(g);
+            }
+            next(before);
+        }
+        Reply::Approvals { approvals, before } => {
+            if approvals.is_empty() {
+                println!("No commands awaiting approval.");
+            }
+            for r in approvals {
+                println!(
+                    "{}  {:?} ({}, v{})  expires {}",
+                    r.id,
+                    r.name,
+                    r.grant,
+                    r.version,
+                    time(r.expires_at)
+                );
+                println!(
+                    "  Project {:?} ({})  Tree {} r{}  directory {:?}",
+                    r.project_name,
+                    r.project,
+                    r.tree,
+                    r.revision,
+                    if r.directory.is_empty() {
+                        "."
+                    } else {
+                        &r.directory
+                    }
+                );
+                println!(
+                    "  {:?}  {:?}  profile {:?}  {}  {}s",
+                    r.computer,
+                    r.environment,
+                    r.profile,
+                    if r.background {
+                        "background"
+                    } else {
+                        "command"
+                    },
+                    r.limit_ms / 1000
+                );
+                if r.shared {
+                    println!("  Shared machine. This command may reach other Project directories.");
+                }
+                match r.billing {
+                    ComputeBilling::Simulated => {
+                        println!("  Simulated reservation {} micros", r.cost_micros)
+                    }
+                    ComputeBilling::Fixed => {
+                        println!("  Fixed reservation {} micros", r.cost_micros)
+                    }
+                    ComputeBilling::Metered => {
+                        if let Some(n) = r.monthly_limit_micros {
+                            println!(
+                                "  Metered. Shared monthly limit USD {}.{:02}. No fixed command price.",
+                                n / 1_000_000,
+                                n % 1_000_000 / 10_000
+                            );
+                        } else {
+                            println!("  Metered. Reservation {} USD micros.", r.cost_micros);
+                        }
+                        println!("  Billing can lag. Cold storage is extra.");
+                    }
+                }
+                // Debug escaping keeps embedded control characters visible.
+                println!("  Command {:?}", r.command);
+                println!("  --approval {}", r.approval);
+            }
+            next(before);
+        }
+        Reply::Decision { id, allow } => {
+            println!("{} {}", if *allow { "Approved" } else { "Denied" }, id)
+        }
+    }
+}
+
+pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
+    let result = match args.command {
+        Command::Grants(cmd) => manage(cmd).await?,
+        Command::Approvals { before } => send(Action::Approvals { before }).await?,
+        Command::Approve(Decision { id, approval }) => {
+            send(Action::Decide {
+                id,
+                approval,
+                allow: true,
+            })
+            .await?
+        }
+        Command::Deny(Decision { id, approval }) => {
+            send(Action::Decide {
+                id,
+                approval,
+                allow: false,
+            })
+            .await?
+        }
+    };
+    if args.json {
+        println!("{}", serde_json::to_string(&result)?);
+    } else {
+        display(&result);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    #[test]
+    fn credential_is_private_and_never_replaced() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("access");
+        let hash = create_credential(&path)?;
+        assert_eq!(path.metadata()?.permissions().mode() & 0o777, 0o600);
+        let value = std::fs::read_to_string(&path)?;
+        assert!(value.starts_with("weave_compute_"));
+        assert_eq!(value.trim().len(), 57);
+        assert_eq!(
+            format!("{:x}", Sha256::digest(value.trim().as_bytes())),
+            hash
+        );
+        assert!(create_credential(&path).is_err());
+        assert_eq!(std::fs::read_to_string(&path)?, value);
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&path, &link)?;
+        assert!(create_credential(&link).is_err());
+        Ok(())
+    }
+}

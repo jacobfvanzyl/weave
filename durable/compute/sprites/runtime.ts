@@ -96,7 +96,9 @@ export class SpriteRuntime extends LeasedProvider {
     // One interactive shell may own the entire checkout. Additional
     // viewers use the existing session. There is still only one writer.
     const current = super.inventory();
-    return this.#assigned ? { ...current, terminals: true } : current;
+    return this.#assigned
+      ? { ...current, terminals: true, sharedMachine: !!this.#assigned.reusable }
+      : current;
   }
 
   #track(entry: Reservation) {

@@ -1,13 +1,9 @@
-// The deployed bundle, with every upstream request intercepted. No vendor
-// login, real command, external storage or model service in this suite.
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
-import { test, type TestContext } from "node:test";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { test } from "node:test";
 import { mkdtemp, rm, readFile } from "node:fs/promises";
-import { join, basename } from "node:path";
+import { join } from "node:path";
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
-import { bootstrapReplica } from "../../compute/sprites/stream.ts";
-import { python } from "./replica.ts";
 import { importTree } from "../../scripts/tree-import.ts";
 import { backup, verifyArchive } from "../../scripts/tree-backup.ts";
 import { tmpdir } from "node:os";
@@ -17,22 +13,11 @@ import { Api } from "../../compute/sprites/api.ts";
 import { linux } from "../linux.ts";
 import { childId } from "../../scripts/fly-admin.ts";
 import { kept } from "../stopped.ts";
-import { Response, WebSocketPair } from "miniflare";
-import { simulatedAccount } from "./subscription.ts";
-import {
-  actions,
-  configuration,
-  endpoint,
-  version,
-  allowance,
-  grantId,
-  reusableActions,
-  monthlyCents,
-  type Assignment,
-} from "../../compute/sprites/assigned.ts";
-import { privateTree, bootstrap } from "./private.ts";
+import { endpoint, allowance, grantId, monthlyCents } from "../../compute/sprites/assigned.ts";
 import { control } from "./process.ts";
-import { pair } from "./client.ts";
+import { client } from "./paired-cli.ts";
+import { command, connection, edit, encoded, fixture, read } from "./fly-fixture.ts";
+import type { ComputeAction } from "../../../protocol/thread/v2.ts";
 
 const options = { skip: process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 60000 };
 test("local receipts accept only a child ID for revocation", () => {
@@ -76,286 +61,6 @@ test("interactive Bash has a short prompt without exposing provider or lease ide
   assert.ok(!cmds[1].some((arg) => arg.startsWith("PS1=")));
   assert.deepEqual(cmds[1].slice(-3), ["/bin/bash", "-c", "ls"]);
 });
-
-const command = "echo result > project && exit 7";
-const encoded = (text: string) => Buffer.from(text).toString("base64");
-const edit = (revisionId: string, text: string) => ({
-  kind: "tree" as const,
-  action: {
-    kind: "write" as const,
-    expected: revisionId,
-    data: encoded(text),
-    path: "project",
-    key: randomUUID(),
-  },
-});
-const read = { kind: "tree" as const, action: { kind: "read" as const, path: "project" } };
-async function fixture(t: TestContext, reusable = false) {
-  const disk = await mkdtemp(join(tmpdir(), "weave-fly-"));
-  t.after(() => rm(disk, { recursive: true, force: true }));
-  const account = simulatedAccount();
-  const entry = (): Assignment => ({
-    organization: "test-org",
-    machine: {
-      name: "weave-" + randomUUID(),
-      id: randomUUID(),
-      label: "owner-" + randomUUID(),
-      spendCents: reusable ? monthlyCents : allowance,
-      ...(reusable ? { reusable: true } : {}),
-    },
-    token: randomBytes(32).toString("base64url"),
-  });
-  const f = {
-    grant: entry(),
-    phase: "cold",
-    extra: false,
-    cents: reusable ? monthlyCents : allowance,
-    spent: 0,
-    source: "original",
-    disk,
-    work: "",
-    run: (_work: string) => {},
-    beforeTransfer: async () => {},
-    cleaned: [] as string[],
-    loseClean: false,
-    failClean: false,
-    last: null as null | number,
-    launches: 0,
-    events: [] as string[],
-    bad: [] as string[],
-    delay: false,
-    release: () => {},
-    loseDelete: false,
-    failCapture: false,
-    missingLimit: false,
-    unsampled: false,
-  };
-  const p = await privateTree(t, (c, dev) => {
-    c.env!.COMPUTE = { type: "durable-object", worker: c.name, exportName: "Compute" };
-    c.exports!.Compute = { type: "durable-object", storage: "sqlite" };
-    account.configure(c, dev);
-    const prior = dev.outboundService;
-    if (prior?.type !== "fetcher") throw Error("Missing simulated model");
-    dev.outboundService = {
-      type: "fetcher",
-      async handler(req, ctx) {
-        const { organization, machine, token } = f.grant;
-        const { name, label, id } = machine;
-        const url = new URL(req.url);
-        if (url.origin !== endpoint) {
-          assert.ok(!req.headers.get("authorization")?.includes(token));
-          return prior.handler(req, ctx);
-        }
-        try {
-          if (
-            url.origin !== endpoint ||
-            req.headers.get("authorization") !== "Bearer " + token ||
-            req.headers.get("sprites-api-version") !== version ||
-            req.url.includes(token)
-          )
-            throw Error("wrong scope");
-          const path = "/v1/sprites/" + name;
-          if (req.method === "GET" && url.pathname === "/v1/tokens/self") {
-            f.events.push("scope");
-            return Response.json({
-              format: "macaroon",
-              max_child_ttl: 0,
-              expires_at: new Date(Date.now() + (reusable ? 31536000_000 : 5400000)).toISOString(),
-              caveats: [
-                {
-                  type: "Sprites",
-                  body: {
-                    sprites: {
-                      [id]: f.extra ? [...actions, "update"] : reusable ? reusableActions : actions,
-                    },
-                  },
-                },
-              ],
-            });
-          }
-          if (req.method === "GET" && url.pathname === path) {
-            if (f.phase === "gone") return new Response(null, { status: 404 });
-            return Response.json({
-              id,
-              name,
-              organization,
-              labels: [label],
-              backend: "sprites_2",
-              status: f.phase,
-              secret_env_names: [],
-              last_running_at: f.last,
-              url_settings: { auth: "sprite" },
-              config: { ...configuration, init: "auto" },
-              spend_limit: {
-                amount_cents: f.cents,
-                month_spend_cents: f.missingLimit || f.unsampled ? null : f.spent,
-                ...(f.unsampled ? { spend_estimated_at: null, reached_at: null } : {}),
-                reached: false,
-              },
-            });
-          }
-          if (req.method === "POST" && url.pathname === path + "/start") {
-            assert.equal(f.phase, "cold");
-            f.events.push("start");
-            f.phase = "running";
-            f.last = Date.now();
-            return new Response("running");
-          }
-          if (req.method === "POST" && url.pathname === path + "/stop") {
-            assert.deepEqual(await req.json(), { cold: true });
-            f.events.push("stop");
-            f.phase = "cold";
-            return new Response("stopped");
-          }
-          if (req.method === "DELETE" && url.pathname === path) {
-            assert.equal(f.phase, "cold");
-            f.events.push("delete");
-            f.phase = "gone";
-            return new Response(null, { status: f.loseDelete ? 502 : 204 });
-          }
-          if (url.pathname === path + "/exec" && req.headers.get("upgrade") === "websocket") {
-            assert.equal(f.phase, "running");
-            const argv = url.searchParams.getAll("cmd");
-            for (const opt of [
-              "--no-new-privs",
-              "--clear-groups",
-              "--mount-proc",
-              "--kill-child",
-              "--pid",
-              "--reuid=23456",
-              "--foreground",
-            ])
-              assert.ok(argv.includes(opt));
-            assert.equal(url.searchParams.get("dir"), "/var/tmp");
-            assert.equal(url.searchParams.get("path"), "/usr/bin/sudo");
-            const [client, server] = Object.values(new WebSocketPair());
-            server.accept();
-            if (argv.at(-1) === bootstrapReplica) {
-              assert.ok(reusable);
-              await f.beforeTransfer();
-              let opening = true;
-              const peer = python(
-                disk,
-                (bytes) => {
-                  if (server.readyState === 1) server.send(new Uint8Array(bytes));
-                },
-                (frame) => {
-                  if (!opening || frame[0] !== 0 || frame[1] !== 0) return;
-                  const value = JSON.parse(frame.subarray(9).toString());
-                  assert.equal(value.kind, "open");
-                  assert.ok(["capture", "install"].includes(value.mode));
-                  f.events.push(value.mode);
-                  opening = false;
-                },
-              );
-              server.addEventListener("message", (e) => peer.send(Buffer.from(e.data as ArrayBuffer)));
-              server.addEventListener("close", () => peer.end());
-              server.send(JSON.stringify({ type: "session_info", session_id: "replica-1", tty: false }));
-              return new Response(null, { status: 101, webSocket: client });
-            }
-            const chunks: Buffer[] = [];
-            const send = (s: string) => server.send(Buffer.concat([Buffer.from([1]), Buffer.from(s)]));
-            server.addEventListener("message", (e) => {
-              try {
-                const data = Buffer.from(e.data as ArrayBuffer);
-                if (data[0] === 0) {
-                  chunks.push(data.subarray(1));
-                  return;
-                }
-                assert.deepEqual(data, Buffer.from([4]));
-                if (argv.at(-1) === "-s") {
-                  const script = Buffer.concat(chunks).toString("utf8");
-                  assert.ok(!script.includes(token));
-                  if (script.includes("WEAVE_COPY")) {
-                    const match = /transfer\(\*json\.loads\(decode\('([A-Za-z0-9+/=]+)'\)\)\)/.exec(script);
-                    assert.ok(match);
-                    const [dir, , files] = JSON.parse(Buffer.from(match[1], "base64").toString());
-                    assert.match(dir, /^\/var\/tmp\/weave-work-/);
-                    if (files === null) {
-                      f.events.push("capture");
-                      if (f.failCapture) {
-                        server.send(Buffer.from([3, 1]));
-                        return;
-                      }
-                      send(JSON.stringify([["project", encoded("result\n"), false]]) + "\n");
-                    } else {
-                      assert.deepEqual(files, [["project", encoded(f.source), false]]);
-                      f.events.push("install");
-                      send("weave-installed\n");
-                    }
-                  } else if (script.includes("WEAVE_REMOVE")) {
-                    const removal = script.match(/^\/bin\/rm -rf -- (\/var\/tmp\/weave-env-[a-f0-9-]{36})$/m);
-                    assert.ok(removal);
-                    f.events.push("clean");
-                    f.cleaned.push(removal[0]);
-                    if (f.loseClean || f.failClean) {
-                      f.loseClean = false;
-                      server.close(1011);
-                      return;
-                    }
-                    send("weave-clean\n");
-                  } else {
-                    assert.match(script, /weave-ready/);
-                    f.events.push("setup");
-                    send("weave-ready\n");
-                  }
-                  server.send(Buffer.from([3, 0]));
-                } else {
-                  assert.equal(argv.at(-1), command);
-                  if (reusable) {
-                    const folder = argv[argv.indexOf("-C") + 1];
-                    assert.match(folder, /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
-                    const work = join(disk, basename(folder));
-                    if (f.work) assert.equal(f.work, work);
-                    f.work = work;
-                    assert.equal(readFileSync(join(work, "project"), "utf8"), f.source);
-                    writeFileSync(join(work, "project"), "result\n");
-                    f.run(work);
-                  }
-                  f.events.push("launch");
-                  f.launches++;
-                  send("done");
-                  f.release = () => server.send(Buffer.from([3, 7]));
-                  if (!f.delay) f.release();
-                }
-              } catch (error) {
-                if (process.env.WEAVE_TEST_HELPER_TRACE === "1") console.error(error);
-                f.bad.push("frame");
-                server.close(1011);
-              }
-            });
-            server.send(JSON.stringify({ type: "session_info", session_id: "exec-1", tty: false }));
-            return new Response(null, { status: 101, webSocket: client });
-          }
-          throw Error("unexpected operation");
-        } catch {
-          f.bad.push(req.method + " refused");
-          return new Response(null, { status: 403 });
-        }
-      },
-    };
-  });
-  t.after(() => assert.deepEqual(f.bad, []));
-  const base = await p.operator<{ revisionId: string }>("tree/initialize", bootstrap);
-  const mac = await pair(p);
-  const ipad = await pair(p);
-  const response = await mac.catalog(edit(base.revisionId, "original"));
-  assert.ok(response.kind === "tree" && response.result.kind === "saved");
-  const confirmed = response.result.revision;
-  const status = () =>
-    p.operator<{
-      state: string;
-      id?: string;
-      reservedCents: number;
-      limitCents?: number;
-      grantId?: string;
-      reusable?: boolean;
-      captureTicket?: string;
-      cleanupTicket?: string;
-      pending?: { operation: string; digest: string };
-    }>("compute/status");
-  return { f, p, mac, ipad, confirmed, status, entry, account };
-}
 
 test(
   "both devices can inspect and follow a Process during slow checkout and publication",
@@ -1081,3 +786,251 @@ if (process.env.WEAVE_TEST_PROJECT)
       }
     },
   );
+
+test(
+  "external Compute grants bind the paired CLI, two isolated connections and another device to the same approvals",
+  { ...options, skip: options.skip || !process.env.WEAVE_TEST_TREE_CLI, timeout: 90000 },
+  async (t) => {
+    const { f, p, mac, ipad } = await fixture(t, true, true);
+    const { cli, json, dir } = await client(t, p);
+    const manage = (...args: string[]) => json("compute", "--json", "grants", ...args);
+    const issued = async (name: string, flags: string[]) => {
+      const path = join(dir, name);
+      const reply = await manage(
+        "issue",
+        name,
+        "--project",
+        "working",
+        "--computer",
+        "fly-sprite",
+        "--credential-out",
+        path,
+        ...flags,
+      );
+      assert.equal(reply.kind, "grant");
+      assert.equal(statSync(path).mode & 0o777, 0o600);
+      const key = (await readFile(path, "utf8")).trim();
+      assert.equal(JSON.stringify(reply).includes(key), false);
+      assert.equal(JSON.stringify(reply).includes("fingerprint"), false);
+      return { grant: reply.grant, key };
+    };
+    const macFeatures = await mac.catalog({ kind: "features" });
+    assert.ok(macFeatures.kind === "features" && macFeatures.features.includes("computeGrantsV1"));
+    const flags = [
+      "--permission",
+      "inspect,run,logs,stop",
+      "--tree-access",
+      "write",
+      "--max-runs",
+      "2",
+      "--allow-metered",
+      "--trust-shared",
+    ];
+    const a = await issued("Workbench", flags);
+    const b = await issued("Other", []);
+    assert.equal(b.grant.policy.automatic, false);
+    assert.deepEqual(b.grant.policy.permissions, ["inspect"]);
+    assert.equal(a.grant.policy.maxConcurrent, 1);
+    assert.equal(a.grant.tree, "working");
+    assert.equal(a.grant.project, "working");
+    const { id: grant } = a.grant;
+    assert.notEqual(grant, b.grant.id);
+    assert.deepEqual(
+      (await json("api", "call", "compute.grant", "--args", JSON.stringify({ id: grant }))).grant,
+      a.grant,
+    );
+    assert.equal((await manage("list")).grants.length, 2);
+    await cli(
+      [
+        "compute",
+        "grants",
+        "issue",
+        "Existing",
+        "--project",
+        "working",
+        "--computer",
+        "fly-sprite",
+        "--credential-out",
+        join(dir, "Workbench"),
+      ],
+      /new private/,
+    );
+    assert.equal((await readFile(join(dir, "Workbench"), "utf8")).trim() === a.key, true);
+    const send = connection(p.origin, [a.key, b.key, f.grant.token]);
+    await p.operator("compute/authorize", f.grant);
+    const events = f.events.length;
+    const propose = { kind: "plan", key: "same", command };
+    const menu = await send(a.key, { kind: "resources" });
+    assert.deepEqual(
+      menu.choices.options.map((o: { computer: string }) => o.computer),
+      ["fly-sprite"],
+    );
+    for (const key of [grant, "bad", f.grant.token]) await send(key, propose, true);
+    await send(b.key, propose, true);
+    for (const arg of [
+      { caller: grant },
+      { project: "working" },
+      { tree: "working" },
+      { id: grant },
+      { paired: true },
+    ])
+      await send(a.key, { ...propose, ...arg }, true);
+    const { id, approval } = await send(a.key, propose);
+    const begin = { kind: "start", id, approval };
+    const decision = { kind: "decide", id, approval, allow: true } as const;
+    await send(a.key, decision, true);
+    await send(a.key, { ...begin, allow: true }, true);
+    await send(b.key, begin, true);
+    assert.deepEqual(await send(a.key, begin), { kind: "waiting", id });
+    const text = (await cli(["compute", "approvals"])).toString();
+    assert.ok(text.includes(approval) && text.includes(command) && text.includes("USD 5.00"));
+    assert.equal(f.events.length, events);
+    assert.equal(f.launches, 0);
+    await p.restart();
+    assert.equal((await send(a.key, begin)).kind, "waiting");
+    const check = await ipad.catalog({ kind: "compute", action: { kind: "approvals" } });
+    assert.ok(check.kind === "compute" && check.result.kind === "approvals");
+    assert.equal(check.result.approvals[0].grant, grant);
+    assert.equal(check.result.approvals[0].command, command);
+    assert.equal(check.result.approvals[0].revision, 2);
+    assert.equal(check.result.approvals[0].shared, true);
+    assert.equal(check.result.approvals[0].limitMs, 300000);
+    assert.equal(check.result.approvals[0].monthlyLimitMicros, 5000000);
+    const wrong = await mac.catalog({ kind: "compute", action: { ...decision, approval: "0".repeat(64) } });
+    assert.equal(wrong.kind, "error");
+    assert.equal(f.launches, 0);
+    const answered = await ipad.catalog({ kind: "compute", action: decision });
+    assert.deepEqual(answered, { kind: "compute", result: { kind: "decision", id, allow: true } });
+    // The CLI retries the accepted owner decision after another device
+    // submitted it. It cannot provision or bill a second time.
+    const again = await json("compute", "approve", id, "--approval", approval, "--json");
+    assert.deepEqual(again, { kind: "decision", id, allow: true });
+    const completed = await control(mac).until(id, (job) => job.published !== null);
+    assert.equal(completed.published, 3);
+    assert.equal(completed.exitCode, 7);
+    assert.equal(completed.external, "Workbench");
+    assert.equal(f.launches, 1);
+    for (const action of [
+      { kind: "inspect", id },
+      { kind: "logs", id },
+      { kind: "stop", id, key: "bad" },
+    ])
+      await send(b.key, action, true);
+    assert.equal((await send(a.key, { kind: "logs", id })).kind, "logs");
+    assert.equal((await send(a.key, begin)).kind, "status");
+    const next = await send(a.key, { ...propose, key: "second" });
+    await send(a.key, { kind: "start", id: next.id, approval: next.approval });
+    await cli(["compute", "deny", next.id, "--approval", next.approval]);
+    assert.equal((await send(a.key, { kind: "start", id: next.id, approval: next.approval })).kind, "denied");
+    const narrow = await manage(
+      "narrow",
+      grant,
+      "--if-version",
+      "1",
+      "--permission",
+      "inspect",
+      "--tree-access",
+      "none",
+    );
+    assert.equal(narrow.grant.version, 2);
+    assert.equal(narrow.grant.admitted, 1);
+    assert.equal((await send(a.key, { kind: "inspect", id })).process.external, "Workbench");
+    await send(a.key, { kind: "logs", id }, true);
+    await send(a.key, { ...propose, key: "third" }, true);
+    await cli(["compute", "grants", "narrow", grant, "--allow-metered"], /unexpected argument/);
+    assert.equal((await manage("revoke", grant)).grant.state, "revoked");
+    await p.restart();
+    await send(a.key, { kind: "inspect", id }, true);
+    assert.equal((await manage("show", grant)).grant.state, "revoked");
+    assert.equal((await send(b.key, { kind: "resources" })).kind, "resources");
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
+  "external Compute grants cannot redirect a Project or abandon a running publication on revocation",
+  options,
+  async (t) => {
+    const { f, p, mac, ipad } = await fixture(t, true, true);
+    const create = await ipad.catalog({ kind: "createProject", name: "Red", key: "red" });
+    assert.equal(create.kind, "project");
+    const { id: project } = create.project;
+    const list = await ipad.catalog({ kind: "projectTree", project, action: { kind: "list" } });
+    assert.ok(list.kind === "tree" && list.result.kind === "list");
+    const write = await mac.catalog({
+      kind: "projectTree",
+      project,
+      action: edit(list.result.revision, "red").action,
+    });
+    assert.ok(write.kind === "tree" && write.result.kind === "saved");
+    const key = "weave_compute_" + randomBytes(32).toString("base64url");
+    const fingerprint = createHash("sha256").update(key).digest("hex");
+    const send = connection(p.origin, [key, fingerprint, f.grant.token]);
+    const issue: Extract<ComputeAction, { kind: "issue" }> = {
+      kind: "issue",
+      name: "Build",
+      fingerprint,
+      project,
+      policy: {
+        permissions: ["run", "inspect", "logs"],
+        treeAccess: "write",
+        computers: ["fly-sprite"],
+        automatic: true,
+        allowMetered: true,
+        trustShared: true,
+        expiresAt: Date.now() + 60000,
+        maxConcurrent: 1,
+        maxRuns: 1,
+        maxSeconds: 40,
+        budgetMicros: 0,
+      },
+    };
+    const first = await mac.catalog({ kind: "compute", action: issue });
+    assert.ok(first.kind === "compute" && first.result.kind === "grant");
+    const { id: grant } = first.result.grant;
+    const wrong = await mac.catalog({
+      kind: "compute",
+      action: { ...issue, project: "working", policy: first.result.grant.policy },
+    });
+    assert.equal(wrong.kind, "error");
+    await p.operator("compute/authorize", f.grant);
+    const menu = await send(key, { kind: "resources" });
+    const pin = menu.choices.options[0];
+    assert.equal(pin.tree, project);
+    assert.equal(pin.label, "Red");
+    const request = { kind: "plan", command, key: "once", choice: pin.id, expected: menu.choices.revision };
+    await send(key, { ...request, project: "working" }, true);
+    const { id, approval } = await send(key, request);
+    await control(mac).action({ kind: "resources" });
+    await p.restart();
+    f.delay = true;
+    f.source = "red";
+    const started = Promise.withResolvers<void>();
+    f.run = () => started.resolve();
+    const admitted = await send(key, { kind: "start", id, approval });
+    assert.equal(admitted.kind, "status");
+    assert.equal(admitted.process.tree, project);
+    await started.promise;
+    try {
+      const revoked = await ipad.catalog({ kind: "compute", action: { kind: "revoke", id: grant } });
+      assert.ok(revoked.kind === "compute" && revoked.result.kind === "grant");
+      assert.equal(revoked.result.grant.state, "revoked");
+      assert.equal(revoked.result.grant.active, 1);
+      await send(key, { kind: "logs", id }, true);
+      await send(key, { kind: "start", id, approval }, true);
+    } finally {
+      f.release();
+    }
+    const done = await control(mac).until(id, (job) => job.published != null);
+    assert.equal(done.tree, project);
+    assert.equal(done.exitCode, 7);
+    assert.equal(done.published, 3);
+    const red = await ipad.catalog({ kind: "projectTree", project, action: read.action });
+    assert.ok(red.kind === "tree" && red.result.kind === "read");
+    assert.equal(atob(red.result.data), "result\n");
+    const original = await mac.catalog(read);
+    assert.ok(original.kind === "tree" && original.result.kind === "read");
+    assert.equal(atob(original.result.data), "original");
+    assert.equal(f.launches, 1);
+  },
+);

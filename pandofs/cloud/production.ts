@@ -13,7 +13,10 @@ import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/f
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
-import { Fly } from "../../durable/cloud/fly.ts";
+import { Fly, personal } from "../../durable/cloud/fly.ts";
+import { verifier } from "../../durable/processes/grants/index.ts";
+import { ownerAction } from "../../durable/processes/grants/ledger.ts";
+import type { ComputeAction } from "../../protocol/thread/v2.ts";
 import { linux } from "../../durable/cloud/linux.ts";
 import { ProjectCompute } from "../../durable/cloud/project-compute.ts";
 import { projects, original, projectId } from "../../durable/cloud/projects.ts";
@@ -74,7 +77,7 @@ export class Compute extends DurableObject<Live> {
       throw Error("Unavailable");
     this.fly = new ProjectCompute(
       ctx.storage,
-      (scope) =>
+      (scope, grants) =>
         new Fly(
           ctx.storage,
           {
@@ -92,8 +95,15 @@ export class Compute extends DurableObject<Live> {
           },
           env.MODEL_SEAL!,
           scope,
+          grants,
         ),
     );
+  }
+  manage(action: ComputeAction, project?: { id: string; name: string }) {
+    return this.fly.manage(action, project);
+  }
+  external(fingerprint: string, action: unknown) {
+    return this.fly.external(fingerprint, action);
   }
   owner(method: string, data: unknown) {
     return this.fly.owner(method, data);
@@ -111,8 +121,26 @@ export class Compute extends DurableObject<Live> {
 
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
+  // Private service entry only. No public HTTP, paired directory or
+  // model action maps to this method. The hosted transport comes later.
+  async externalCompute(authorization: string, action: unknown) {
+    try {
+      const port = compute(this.env);
+      if (port) return await port.external(verifier(authorization), action);
+    } catch {
+      // Neither secrets, validation inputs nor provider errors leave the port.
+    }
+    throw Error("Compute access unavailable");
+  }
   protected override features() {
-    return [...super.features(), "cloudProjectsV1", "projectFilesV1", "projectGitV1", "projectSyncV1"];
+    return [
+      ...super.features(),
+      ...(this.hasProcesses() ? ["computeGrantsV1"] : []),
+      "cloudProjectsV1",
+      "projectFilesV1",
+      "projectGitV1",
+      "projectSyncV1",
+    ];
   }
   protected override projectStore(id: string): ProjectStore {
     return binding(this.env, this.project(id).id);
@@ -166,6 +194,18 @@ export class Dispatcher extends Basic {
           const tree = binding(this.env, this.project(r.project).id);
           return { kind: "tree", result: await tree.paired(action) };
         }
+        case "compute": {
+          const port = compute(this.env);
+          if (!port || count !== 2) throw Error();
+          const action = ownerAction.parse(r.action);
+          const scope =
+            action.kind !== "issue"
+              ? undefined
+              : action.project === original
+                ? personal
+                : this.project(action.project);
+          return { kind: "compute", result: await port.manage(action, scope) };
+        }
         case "projectProcess": {
           const port = compute(this.env);
           if (count !== 3 || !port || !["resources", "plan", "start"].includes(r.action.kind)) throw Error();
@@ -178,12 +218,15 @@ export class Dispatcher extends Basic {
         message:
           error instanceof DirectoryError
             ? error.message
-            : "Project request unavailable. Check the Project and retry the same request.",
+            : r.kind === "compute"
+              ? "Compute request unavailable. Check the grant, limits and current plan."
+              : "Project request unavailable. Check the Project and retry the same request.",
       };
     }
     const reply = await super.directory(input);
     if (reply.kind === "features" && this.hasTree())
       reply.features.push("cloudProjectsV1", "projectFilesV1", "projectGitV1", "projectSyncV1");
+    if (reply.kind === "features" && this.hasProcesses()) reply.features.push("computeGrantsV1");
     return reply;
   }
   protected override hasProcesses() {

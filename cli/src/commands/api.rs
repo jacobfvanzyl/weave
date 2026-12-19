@@ -19,10 +19,22 @@ use weave_remote::pairing::random_id;
 
 use crate::args::prompt_text;
 use call::Call;
+use weave_thread_protocol::v2::ComputeAction;
+use weave_thread_protocol::v2::ComputeResult;
 use weave_thread_protocol::v2::DirectoryReply;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::ProcessResult;
+
+pub(super) async fn compute(action: ComputeAction) -> anyhow::Result<ComputeResult> {
+    let request = DirectoryRequest::Compute {
+        action: Box::new(action),
+    };
+    let DirectoryReply::Compute { result } = native::request(request).await? else {
+        anyhow::bail!("expected a Compute receipt")
+    };
+    Ok(*result)
+}
 
 pub(super) async fn process(action: ProcessAction) -> anyhow::Result<ProcessResult> {
     project_process(None, action).await

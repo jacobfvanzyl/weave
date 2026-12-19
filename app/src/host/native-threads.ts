@@ -4,6 +4,9 @@ import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/p
 import type { LocalFolder } from './project-folder';
 import type { LocalSync } from './project-sync';
 import { ProjectDirectory, type CloudProject } from './cloud-projects';
+import { reviews } from './compute-reviews';
+import type { ComputeReview } from '../../../protocol/thread/v2';
+export type { ComputeReview } from '../../../protocol/thread/v2';
 import { WorkingTreeFiles, type TreeDownload } from './working-tree';
 import { agUIEnabled } from './interaction';
 import { compile } from '@earendil-works/pi-schema';
@@ -278,6 +281,21 @@ export class NativeThreads {
     const ids = await this.#list();
     if (revision === this.#revision) this.#inventory([...ids].reverse());
     return ids;
+  }
+
+  async computeReviews(before?: number) {
+    if (!await this.#supports('computeGrantsV1')) return null;
+    const reply = await this.#request({ kind: 'compute', action: { kind: 'approvals', before } });
+    if (reply.kind !== 'compute') throw Error('Compute reviews unavailable.');
+    return reviews(reply.result, before);
+  }
+
+  async decideCompute({ id, approval }: ComputeReview, allow: boolean) {
+    if (!await this.#supports('computeGrantsV1')) throw Error('Compute reviews unavailable.');
+    const reply = await this.#request({ kind: 'compute', action: { kind: 'decide', id, approval, allow } });
+    if (reply.kind !== 'compute' || reply.result.kind !== 'decision' ||
+        reply.result.id !== id || reply.result.allow !== allow)
+      throw Error('Compute decision unconfirmed.');
   }
 
   async process(action: ProcessAction, project?:string): Promise<ProcessResult> {

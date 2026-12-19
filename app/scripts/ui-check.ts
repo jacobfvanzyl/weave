@@ -216,7 +216,14 @@ const flows: Record<string, Flow> = {
       if (!mac && !phone) await button(/^Show Sessions/).click();
       await button('Processes').click();
       await button(/^Preview server/).waitFor();
+      await button(/T3 · Weave.*Review/).waitFor();
       await capture('list');
+      await button(/T3 · Weave.*Review/).click();
+      await page.getByText(/Shared monthly limit USD 5/).waitFor();
+      await button('Approve once').waitFor();
+      await capture('external-command');
+      await button('Deny').click();
+      await page.getByText('Command denied.').waitFor();
       await button('New Process').click();
       if (await button('Command').getAttribute('aria-pressed') !== 'true')
         throw new Error('A new Process should default to a fresh command');

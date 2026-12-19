@@ -161,6 +161,21 @@ input and resizing, supply the current control `epoch` and a unique key.
 Inspect output after an uncertain delivery. Never replay it with a new key.
 See `weave api describe process.input` and `weave api list --json`.
 
+## External Compute access
+
+Use `weave compute grants` from a paired CLI to issue a credential, inspect
+shared usage, narrow the scope or revoke it. Open **Processes** on a paired
+device or use `weave compute approvals` to review an exact proposal. A
+decision requires its Process ID and matching reference. Review the
+[setup, permission and billing guide](../../durable/processes/grants/README.md)
+before issuing access. Every session on a connection shares the same grant.
+The hosted external transport is separate work.
+
+`compute.issue`, `compute.grants`, `compute.grant`, `compute.narrow`,
+`compute.revoke`, `compute.approvals` and `compute.decide` require the paired
+owner. The first accepts only a verifier. Keep raw credentials off the
+command line. No external client or Pi tool can invoke these methods.
+
 ## Create, move and close
 
 On a Dispatcher with a native directory, create a Thread without a home

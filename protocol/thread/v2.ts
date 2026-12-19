@@ -281,7 +281,79 @@ export type GitResult =
   | { kind: "abandoned"; approval: string }
   | { kind: "refused"; reason: string; retryable: boolean };
 
+/** Authority of one external connection. Every session using it shares its allowance. */
+export type ComputePermission = "inspect" | "logs" | "run" | "background" | "stop";
+export type ComputePolicy = {
+  computers: string[];
+  permissions: ComputePermission[];
+  treeAccess: TreeAccess;
+  expiresAt: number;
+  maxConcurrent: number;
+  maxSeconds: number;
+  maxRuns: number;
+  budgetMicros: number;
+  automatic: boolean;
+  allowMetered: boolean;
+  trustShared: boolean;
+};
+export type TreeAccess = "none" | "read" | "write";
+export type ComputeGrantState = "active" | "revoked" | "expired";
+export type ComputeGrant = {
+  id: string;
+  name: string;
+  project: string;
+  projectName: string;
+  tree: string;
+  version: number;
+  createdAt: number;
+  state: ComputeGrantState;
+  policy: ComputePolicy;
+  admitted: number;
+  reservedMicros: number;
+  active: number;
+};
+export type ComputeBilling = "fixed" | "simulated" | "metered";
+/** Immutable details for one owner decision. No device, client or provider credentials. */
+export type ComputeReview = {
+  id: string;
+  approval: string;
+  grant: string;
+  version: number;
+  name: string;
+  project: string;
+  projectName: string;
+  tree: string;
+  directory: string;
+  revision: number;
+  computer: string;
+  environment: string;
+  profile: string;
+  command: string;
+  background: boolean;
+  limitMs: number;
+  costMicros: number;
+  billing: ComputeBilling;
+  monthlyLimitMicros: number | null;
+  shared: boolean;
+  createdAt: number;
+  expiresAt: number;
+};
+export type ComputeAction =
+  | { kind: "issue"; name: string; project: string; fingerprint: string; policy: ComputePolicy }
+  | { kind: "grants"; before?: number | null }
+  | { kind: "grant"; id: string }
+  | { kind: "narrow"; id: string; version: number; policy: ComputePolicy }
+  | { kind: "revoke"; id: string }
+  | { kind: "approvals"; before?: number | null }
+  | { kind: "decide"; id: string; approval: string; allow: boolean };
+export type ComputeResult =
+  | { kind: "grants"; grants: ComputeGrant[]; before: number | null }
+  | { kind: "grant"; grant: ComputeGrant }
+  | { kind: "approvals"; approvals: ComputeReview[]; before: number | null }
+  | { kind: "decision"; id: string; allow: boolean };
+
 export type DirectoryRequest =
+  | { kind: "compute"; action: ComputeAction }
   | { kind: "projectGit"; project: string; action: GitAction }
   | { kind: "projects" }
   | { kind: "createProject"; key: string; name: string }
@@ -302,6 +374,7 @@ export type DirectoryRequest =
   | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "compute"; result: ComputeResult }
   | { kind: "projectGit"; project: string; result: GitResult }
   | { kind: "projects"; projects: CloudProject[]; links: ProjectThread[] }
   | { kind: "project"; key: string; project: CloudProject }
@@ -374,6 +447,7 @@ export type ProcessInfo = {
   id: string;
   name: string;
   threadId: string | null;
+  external?: string | null;
   mode: ProcessMode;
   state: ProcessState;
   computer: string;

@@ -62,6 +62,8 @@ enum Command {
         #[command(subcommand)]
         action: commands::api::tree::Tree,
     },
+    /// Manage external Compute access and review proposed commands.
+    Compute(commands::compute::Args),
     /// List and control shared Processes and persistent Terminals.
     Process(commands::process::Args),
     /// Show your Dispatcher and authenticated device.
@@ -162,6 +164,9 @@ async fn command(
         Command::Template(args) => logged("warn", commands::api::templates::command(args)).await,
         Command::Tree { project, action } => {
             logged("warn", commands::api::tree::command(project, action)).await
+        }
+        Command::Compute(args) => {
+            logged(commands::compute::LOG, commands::compute::command(args)).await
         }
         Command::Process(args) => {
             logged(commands::process::LOG, commands::process::command(args)).await
@@ -284,6 +289,39 @@ mod tests {
             "weave", "bots", "add", "odin", "--agent", "fake"
         ]));
     }
+    #[test]
+    fn issuing_requires_an_explicit_computer_but_narrowing_can_leave_it_unchanged() {
+        let mut issue = vec![
+            "weave",
+            "compute",
+            "grants",
+            "issue",
+            "T3",
+            "--project",
+            "working",
+            "--credential-out",
+            "guest.key",
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(&issue),
+            Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument
+        ));
+        issue.extend(["--computer", "one,two"]);
+        assert!(Cli::try_parse_from(issue).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "weave",
+                "compute",
+                "grants",
+                "narrow",
+                "grant",
+                "--max-runs",
+                "1",
+            ])
+            .is_ok()
+        );
+    }
+
     #[test]
     fn every_command_says_what_it_does() {
         use clap::CommandFactory;

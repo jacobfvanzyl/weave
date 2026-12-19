@@ -79,7 +79,7 @@ checks under `clients`.
 * `resources(subject)` offers complete selections. The caller can use its
   own default or pin a choice and the menu revision. The existing
   `select` and `policy` still check the exact tree, grant and placement.
-* `approved(subject, plan)` confirms an independent decision on the
+* `approved(subject, plan, paired)` confirms an independent decision on the
   original plan before first admission. Returning the plan ID and approval
   reference alone gives no authority to launch.
 
@@ -87,14 +87,27 @@ The port supports discovery, command plans, start, list, inspect, logs and
 stop. It sees only that subject's work. Private service exceptions stay
 inside the controller. The paired owner retains oversight.
 Commands can run in the background. Input, interactive Terminals, handoff,
-promotion and spending extensions stay outside this port. Installed
-services omit `clients`, which disables binding. The Worker envelope
-still accepts only the paired directory and native Thread adapter.
-External authentication and scoped grants belong to WVE-357.
+promotion and spending extensions stay outside this port. Embeddings
+without `clients` disable binding. The private Process envelope still
+accepts only the paired directory and native Thread adapter.
+
+### Connection grants (WVE-357)
+
+The cloud Compute object installs [scoped connection grants](grants/README.md)
+on this same controller. The Dispatcher derives a verifier from a private
+connection credential. SQLite resolves the subject. The embedded policy
+intersects the grant with the installation's choices. Independent owner
+decisions arrive through the paired directory. Admission updates usage,
+the review and the Process in one transaction. Recovery of an accepted
+Process uses the same service even after revocation.
+
+The external entry point is a private binding. Only the isolated test
+transport connects to it in this build.
 
 ### Upgrades
 
-There is no database migration. The Process and pool keep the existing
+The cloud authority adds grant and review tables alongside the Process
+database. Existing records require no rewrite. The Process and pool keep the existing
 `person` and Thread caller keys, operation names, fingerprints and receipts.
 New subjects use `client:<subject>` with null Thread attribution. Preserve
 the subject across reconnects and never reuse it for another principal.
@@ -179,7 +192,7 @@ For an isolated client and dependency check, run the following with Node
 22.19+ and the development dependencies installed.
 
 ```sh
-node --test durable/test/process-client.test.ts durable/test/compute-boundary.test.ts
+node --test durable/test/process-client.test.ts durable/test/compute-grants.test.ts durable/test/compute-boundary.test.ts
 ```
 
 For the wider checks also install Python 3 for the PTY test and the

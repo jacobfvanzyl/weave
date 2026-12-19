@@ -13,19 +13,21 @@ import { ProcessStore, expired, planLifetime, type Job } from "./store.ts";
 import { monitor, requestStop, type Context } from "./runner.ts";
 import { control, list, person, type Access } from "./controls.ts";
 
-type Inventory = { options: readonly ResourceOption[]; defaults?: Selection };
+export type Inventory = { options: readonly ResourceOption[]; defaults?: Selection };
 type Origin = { caller: string; threadId: string | null; inputNotice?: string };
 type Identity = Pick<Operation, "key" | "name" | "args">;
-const clientPrefix = "client:";
+export const clientPrefix = "client:";
 const owner: Origin = { caller: person, threadId: null };
 
-// These trusted hooks are optional and disabled on installed services.
-// Authentication takes place before binding a port. Only the trusted
-// embedding can confirm a particular plan, independently of its requester.
-type Clients = {
+// The embedding authenticates the subject. The approval hook runs
+// synchronously in the same transaction as the first launch intent.
+export type Clients = {
   active(id: string): boolean;
   resources(id: string): Inventory;
-  approved(id: string, plan: Readonly<Plan>): boolean;
+  label?(id: string): string;
+  permits?(id: string, action: ClientAction): boolean;
+  restrict?(id: string, policy: Policy, observing: boolean): Policy;
+  approved(id: string, plan: Readonly<Plan>, paired: boolean): boolean;
 };
 
 type Options = {
@@ -84,12 +86,14 @@ export class Processes implements Context, Access {
     this.#schedule(0);
   }
 
-  service(caller: string, atRevision?: number): Service {
+  service(caller: string, atRevision?: number, observing = false): Service {
     // The originating Thread may no longer exist. Fail closed for admission
     // and spending, while retaining a route to reconcile and publish.
     let policy: Policy;
     try {
-      const original = this.#options.policy(caller, atRevision);
+      let original = this.#options.policy(caller, atRevision);
+      if (caller.startsWith(clientPrefix) && this.#options.clients?.restrict)
+        original = this.#options.clients.restrict(caller.slice(clientPrefix.length), original, observing);
       policy = caller.startsWith(clientPrefix)
         ? {
             resolve: (request) => (this.#active(caller) ? original.resolve(request) : null),
@@ -127,7 +131,9 @@ export class Processes implements Context, Access {
   allowed(caller: string, job: Job) {
     if (caller === person) return true;
     if (caller.startsWith(clientPrefix))
-      return caller === job.caller && this.service(caller).authorized(job.op) === true;
+      return (
+        caller === job.caller && this.service(caller, undefined, job.approved).authorized(job.op) === true
+      );
     return (caller === job.caller || caller === job.info.controller) && this.accept(caller, job);
   }
 
@@ -256,6 +262,9 @@ export class Processes implements Context, Access {
           id,
           name,
           threadId,
+          ...(caller.startsWith(clientPrefix) && this.#options.clients?.label
+            ? { external: this.#options.clients.label(caller.slice(clientPrefix.length)) }
+            : {}),
           mode,
           state: "queued",
           createdAt: this.now(),
@@ -289,7 +298,12 @@ export class Processes implements Context, Access {
     caller: string,
     id: string,
     approval: string,
-    { first, cancellation, operation: op }: { first: boolean; cancellation?: string; operation?: Identity },
+    {
+      first,
+      cancellation,
+      operation: op,
+      paired = false,
+    }: { first: boolean; cancellation?: string; operation?: Identity; paired?: boolean },
   ) {
     if (cancellation) {
       const prior = this.store.read(id, true);
@@ -298,12 +312,25 @@ export class Processes implements Context, Access {
     return this.#serial(id, async () => {
       const job = this.store.read(id, true);
       if (!ownsPlan(job, caller, approval, op)) throw Error(inaccessible);
-      if (caller.startsWith(clientPrefix)) {
-        if (!this.allowed(caller, job)) throw Error(inaccessible);
-        if (
-          !job.approved &&
-          this.#options.clients?.approved(caller.slice(clientPrefix.length), { ...job.plan }) !== true
-        )
+      const external = caller.startsWith(clientPrefix);
+      if (external && !this.allowed(caller, job)) throw Error(inaccessible);
+      if (external && !job.approved && this.#options.clients?.restrict) {
+        // Read the current revision before spending an approval. The pool
+        // independently verifies it again at dispatch and attachment.
+        const { tree, directory, environment, compute, placement, revision } = job.op.target;
+        const selected = await this.#options.select(caller, {
+          home: null,
+          key: job.op.key,
+          name: job.op.name,
+          args: job.op.args,
+          tree,
+          directory,
+          environment,
+          compute,
+          computer: placement?.computer,
+          environmentVersion: placement?.environment.version,
+        });
+        if (!selected || selected.tree !== tree || selected.atRevision !== revision)
           throw Error(inaccessible);
       }
       if (!job.approved) {
@@ -314,8 +341,18 @@ export class Processes implements Context, Access {
           this.service(caller).authorized(job.op) !== true
         )
           throw Error(inaccessible);
-        job.approved = true;
-        this.store.save(job);
+        const commit = () => {
+          if (
+            external &&
+            this.#options.clients?.approved(caller.slice(clientPrefix.length), { ...job.plan }, paired) !==
+              true
+          )
+            throw Error(inaccessible);
+          job.approved = true;
+          this.store.save(job);
+        };
+        if (external) this.store.atomic(commit);
+        else commit();
         this.#schedule(0);
       }
       if (cancellation && job.info.mode === "command" && !job.receipt) {
@@ -346,16 +383,37 @@ export class Processes implements Context, Access {
     // Control keys belong to the caller across all Processes. Serialize
     // retries before interrupting even a launch on a different Computer.
     return this.#serial("control-" + digest([caller, action.key]), async () => {
+      // A control can wait behind another control or the monitor. Check
+      // again under each lock before an interrupt or a durable stop intent.
+      const check = () => {
+        if (
+          caller.startsWith(clientPrefix) &&
+          action.kind === "stop" &&
+          this.#options.clients?.permits &&
+          !this.#options.clients.permits(caller.slice(clientPrefix.length), action)
+        )
+          throw Error(inaccessible);
+      };
       if (action.kind === "stop") {
+        check();
         const job = this.store.read(action.id);
         if ((caller !== person && caller !== job.caller) || !this.allowed(caller, job))
           throw Error(inaccessible);
         if (!this.store.duplicate(caller, action.key, digest(action))) this.#jobs.get(action.id)?.abort();
       }
-      const result = await this.#serial(action.id, () => control(this, caller, action));
+      const result = await this.#serial(action.id, () => {
+        check();
+        return control(this, caller, action);
+      });
       if (action.kind === "stop" || action.kind === "extend") this.#schedule(0);
       return result;
     });
+  }
+
+  // Only the paired owner handler may resolve a queued external review.
+  // The guest's bound request port has no access to this method.
+  async approveClient(subject: string, id: string, approval: string) {
+    await this.start(clientPrefix + subject, id, approval, { first: true, paired: true });
   }
 
   // Called by the authenticated directory only.
@@ -372,10 +430,14 @@ export class Processes implements Context, Access {
     if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
     return {
       request: async (raw: ClientAction) => {
-        if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
+        const permitted = () =>
+          !this.#closed &&
+          this.#active(caller) &&
+          (!this.#options.clients?.permits || this.#options.clients.permits(id, raw) === true);
         try {
+          if (!permitted()) throw Error(inaccessible);
           const result = await this.#request({ caller, threadId: null }, raw);
-          if (!this.#closed && this.#active(caller)) return result;
+          if (permitted()) return result;
         } catch (error) {
           if (error instanceof ProcessRequestError && !this.#closed && this.#active(caller))
             throw Error(error.message);

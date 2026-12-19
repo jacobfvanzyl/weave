@@ -2,27 +2,32 @@ import { Fly, personal, type Scope } from "./fly.ts";
 import { projectId } from "./projects.ts";
 import { checked } from "../processes/contract.ts";
 import type { AgentRequest } from "../native/processes.ts";
-import type { ProcessAction } from "../../protocol/thread/v2.ts";
+import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
+import { ComputeGrants } from "../processes/grants/index.ts";
+import { ownerAction } from "../processes/grants/ledger.ts";
+import { database } from "./database.ts";
 
 // A single Fly grant and scheduler cover all Projects. Each tree keeps a
 // separate disk root. Release an idle manager before changing stores.
 export class ProjectCompute {
   private fly: Fly;
   private storage: DurableObjectStorage;
+  private grants: ComputeGrants;
   private open: (scope: Scope) => Fly;
   private calls = 0;
   private changing = false;
 
-  constructor(storage: DurableObjectStorage, open: (scope: Scope) => Fly) {
+  constructor(storage: DurableObjectStorage, open: (scope: Scope, grants: ComputeGrants) => Fly) {
     this.storage = storage;
-    this.open = open;
+    this.grants = new ComputeGrants(database(storage));
+    this.open = (scope) => open(scope, this.grants);
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_scopes (id TEXT PRIMARY KEY, name TEXT NOT NULL, selected INTEGER NOT NULL)",
     );
     const [record] = storage.sql
       .exec<{ id: string; name: string }>("SELECT id,name FROM fly_scopes WHERE selected=1")
       .toArray();
-    this.fly = open(record ?? personal);
+    this.fly = this.open(record ?? personal);
   }
 
   private stored(id: string) {
@@ -64,6 +69,27 @@ export class ProjectCompute {
     } finally {
       this.calls--;
     }
+  }
+
+  // The grant ledger remains available even while a Computer is offline,
+  // handing over a Project, or waiting for a publication to finish.
+  async manage(raw: ComputeAction, scope?: Scope): Promise<ComputeResult> {
+    const action = ownerAction.parse(raw);
+    if (action.kind === "approvals") return this.grants.approvals(action);
+    if (action.kind !== "decide") return this.grants.manage(action, scope && { ...scope, tree: scope.id });
+    const g = this.grants.decide(action);
+    if (g) await this.run({ id: g.project, name: g.projectName }, (fly) => fly.approve(g.id, action));
+    return { kind: "decision", id: action.id, allow: action.allow };
+  }
+
+  async external(verifier: string, raw: unknown) {
+    const g = this.grants.authenticate(verifier);
+    const { action } = this.grants.validate(g.id, raw);
+    const result = await this.run({ id: g.project, name: g.projectName }, (fly) =>
+      fly.external(g.id, action),
+    );
+    if (this.grants.active(g.id).version !== g.version) throw Error("Permission changed");
+    return result;
   }
 
   owner(method: string, data: unknown) {

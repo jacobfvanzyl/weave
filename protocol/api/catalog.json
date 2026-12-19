@@ -905,6 +905,336 @@
     }
   },
   {
+    "name": "compute.issue",
+    "description": "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",
+    "access": "owner",
+    "output": "computeGrant",
+    "input": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fingerprint": {
+          "type": "string",
+          "minLength": 1
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "computers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "inspect",
+                  "logs",
+                  "run",
+                  "background",
+                  "stop"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "treeAccess": {
+              "type": "string",
+              "enum": [
+                "none",
+                "read",
+                "write"
+              ]
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8640000000000000,
+              "description": "Absolute expiry in Unix milliseconds."
+            },
+            "maxConcurrent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "maxSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "maxRuns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "budgetMicros": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "allowMetered": {
+              "type": "boolean"
+            },
+            "trustShared": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "computers",
+            "permissions",
+            "treeAccess",
+            "expiresAt",
+            "maxConcurrent",
+            "maxSeconds",
+            "maxRuns",
+            "budgetMicros",
+            "automatic",
+            "allowMetered",
+            "trustShared"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "name",
+        "project",
+        "fingerprint",
+        "policy"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.grants",
+    "description": "List external Compute grants and shared usage.",
+    "access": "owner",
+    "output": "computeGrants",
+    "input": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.grant",
+    "description": "Inspect an external Compute grant without credentials.",
+    "access": "owner",
+    "output": "computeGrant",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.narrow",
+    "description": "Restrict this exact grant version. No expansion or reset.",
+    "access": "owner",
+    "output": "computeGrant",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "policy": {
+          "type": "object",
+          "properties": {
+            "computers": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 1,
+              "maxItems": 32,
+              "uniqueItems": true
+            },
+            "permissions": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "inspect",
+                  "logs",
+                  "run",
+                  "background",
+                  "stop"
+                ]
+              },
+              "uniqueItems": true
+            },
+            "treeAccess": {
+              "type": "string",
+              "enum": [
+                "none",
+                "read",
+                "write"
+              ]
+            },
+            "expiresAt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 8640000000000000,
+              "description": "Absolute expiry in Unix milliseconds."
+            },
+            "maxConcurrent": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "maxSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600
+            },
+            "maxRuns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "budgetMicros": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "automatic": {
+              "type": "boolean"
+            },
+            "allowMetered": {
+              "type": "boolean"
+            },
+            "trustShared": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "computers",
+            "permissions",
+            "treeAccess",
+            "expiresAt",
+            "maxConcurrent",
+            "maxSeconds",
+            "maxRuns",
+            "budgetMicros",
+            "automatic",
+            "allowMetered",
+            "trustShared"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "policy"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.revoke",
+    "description": "Permanently revoke an external connection.",
+    "access": "owner",
+    "output": "computeGrant",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.approvals",
+    "description": "Review commands awaiting the paired owner.",
+    "access": "owner",
+    "output": "computeReviews",
+    "input": {
+      "type": "object",
+      "properties": {
+        "before": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.decide",
+    "description": "Answer the reviewed command and target by ID and exact approval reference.",
+    "access": "owner",
+    "output": "computeDecision",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1
+        },
+        "allow": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "approval",
+        "allow"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "process.resources",
     "description": "List authorized launch choices without provisioning a Computer.",
     "access": "owner",

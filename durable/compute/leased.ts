@@ -146,6 +146,8 @@ export abstract class LeasedProvider implements ComputeProvider {
     const host = permanent ? this.store.host() : undefined;
     const sharing = this.shareable();
     return {
+      // Retained machine state can be visible even with an exclusive writer.
+      sharedMachine: permanent,
       sharing,
       runtime: this.runtime,
       terminals: sharing,

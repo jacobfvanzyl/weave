@@ -25,7 +25,8 @@ import { connect } from "./socket.ts";
 import { decode } from "./devices.ts";
 import { blockedCapture, transfer } from "./transfer.ts";
 import { allowCapture, detail, initialize, keepBoth, snapshot, staged, rescueReplica } from "./stopped.ts";
-import { checked } from "../processes/contract.ts";
+import { checked, type ClientAction } from "../processes/contract.ts";
+import type { ComputeGrants, Decision } from "../processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 import { replica } from "./replica/transfer.ts";
 import type { Store } from "./replica/store.ts";
@@ -50,6 +51,7 @@ function open(
   slot: Grant,
   retired: boolean,
   scope: Scope,
+  grants: ComputeGrants,
 ) {
   const tree = scope.id;
   const { placement, processes, plan } = linux(tree, scope.name, "fly-sprite");
@@ -99,6 +101,7 @@ function open(
     "fly-" + slot.machine.id,
     slot.machine.spendCents * 10_000,
     valid,
+    grants,
   );
   const state = { slot, db, jobs, pool, provider, retired, valid };
   return state;
@@ -117,6 +120,7 @@ function available(current: Machine) {
 
 export class Fly {
   private storage: DurableObjectStorage;
+  private grants: ComputeGrants;
   private copies: Copies & Store;
   private seal: string;
   readonly scope: Scope;
@@ -126,7 +130,14 @@ export class Fly {
   private failures = 0;
   private pending = 0;
   released = false;
-  constructor(storage: DurableObjectStorage, copies: Copies & Store, seal: string, scope: Scope = personal) {
+  constructor(
+    storage: DurableObjectStorage,
+    copies: Copies & Store,
+    seal: string,
+    scope: Scope,
+    grants: ComputeGrants,
+  ) {
+    this.grants = grants;
     this.scope = scope;
     this.storage = storage;
     this.copies = copies;
@@ -156,7 +167,7 @@ export class Fly {
     const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: value.iv }, await this.key(), value.data);
     const slot = grant.parse(JSON.parse(new TextDecoder().decode(data)));
     if (slot.machine.id !== value.id) throw Error("Invalid Computer assignment");
-    return open(this.storage, this.copies, slot, !!value.retired, this.scope);
+    return open(this.storage, this.copies, slot, !!value.retired, this.scope, this.grants);
   }
   private manager() {
     return (this.opening ??= this.load().catch((error) => {
@@ -419,6 +430,23 @@ export class Fly {
     }
     return result;
   }
+  async external(id: string, action: ClientAction) {
+    if (this.changing) throw Error("Computer changing");
+    const current = await this.manager();
+    if (!current || current.retired || this.grants.active(id).tree !== this.scope.id)
+      throw Error("Computer unavailable");
+    const run = () => this.grants.request(current.jobs, id, action);
+    return action.kind === "start" || action.kind === "stop" ? this.admit(run) : run();
+  }
+
+  async approve(id: string, action: Decision) {
+    if (this.changing) throw Error("Computer changing");
+    const current = await this.manager();
+    if (!current || current.retired || this.grants.active(id).tree !== this.scope.id)
+      throw Error("Computer unavailable");
+    await this.admit(() => current.jobs.approveClient(id, action.id, action.approval));
+  }
+
   async agent(id: string, request: AgentRequest) {
     if (!id || id === "person" || this.changing) throw Error("Invalid caller");
     const current = await this.manager();

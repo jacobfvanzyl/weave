@@ -1,5 +1,5 @@
 // Public receipts only. No machine or command execution in a browser fixture.
-import type { ProcessAction, ProcessInfo, ProcessResult, ResourceChoices, ResourceOption } from '../native-threads';
+import type { ComputeReview, ProcessAction, ProcessInfo, ProcessResult, ResourceChoices, ResourceOption } from '../native-threads';
 
 export function fixtureChoices(process: boolean, pin?: string, home?: string | null): ResourceChoices {
   const options: ResourceOption[] = [];
@@ -30,6 +30,18 @@ export function fixtureChoices(process: boolean, pin?: string, home?: string | n
 }
 
 export const sampleProcess = 'wp-TvBk8sLDbwaQh_8GAs2cMw';
+
+export function sampleReview(): ComputeReview {
+  const createdAt = Date.now();
+  return {
+    id: 'wp-' + 'x'.repeat(22), approval: 'a'.repeat(64), grant: 'cg-' + 's'.repeat(22),
+    version: 3, name: 'T3', projectName: 'Weave', project: 'p-12345678901234567890',
+    tree: 'p-12345678901234567890', directory: 'app', revision: 42, computer: 'fly-sprite',
+    profile: 'small', environment: 'linux@1', command: 'bun run check', background: false,
+    billing: 'metered', costMicros: 0, monthlyLimitMicros: 5_000_000, shared: true, limitMs: 300_000,
+    createdAt, expiresAt: createdAt + 600_000,
+  };
+}
 
 export function processFixture(threadId: string) {
   const now = Date.now();

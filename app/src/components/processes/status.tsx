@@ -51,7 +51,7 @@ export function Properties({ info: p }: { info: ProcessInfo }) {
     ['Directory', p.directory || '/'],
     ['Approved revision', p.revision],
     ['Published revision', p.published ?? 'Unconfirmed'],
-    ['Started by', p.threadId ?? 'You'],
+    ['Started by', p.external ? 'External · ' + p.external : p.threadId ?? 'You'],
     ['Deadline', p.deadline ? time(p.deadline) : p.hourMicros == null ? 'No timeout' : 'One hour after start'],
     ...(p.deadline != null ? [['Reserved cost', cost(p.costMicros)]] : []),
     ...(p.maxCostMicros != null ? [['Total limit', cost(p.maxCostMicros)]] : []),

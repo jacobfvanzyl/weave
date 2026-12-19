@@ -1,12 +1,15 @@
 // Manual integration check against workerd. Use isolated page storage, fixed
 // synthetic replies and the app's browser keys. No saved pairing or live Host.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
 import { githubFixture } from '../../durable/cloud/test/git-fixture.ts';
+import { fixture, command, connection } from '../../durable/cloud/test/fly-fixture.ts';
+import { client } from '../../durable/cloud/test/paired-cli.ts';
+import { control } from '../../durable/cloud/test/process.ts';
 import { pair as pairedDevice } from '../../durable/cloud/test/client.ts';
 import { bootstrap, privateTree } from '../../durable/cloud/test/private.ts';
 import { importTree } from '../../durable/scripts/tree-import.ts';
@@ -380,6 +383,63 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     assert.deepEqual([...mac.failures,...pad.failures],[]);
     if (usage) assert.equal(usage.requests.length,0);
     else assert.deepEqual(p.outbound, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+test('a paired iPad reviews CLI-granted external commands with no Weave Thread', {
+  skip: process.env.WEAVE_TEST_PRIVATE !== '1' || !process.env.WEAVE_TEST_TREE_CLI, timeout: 90_000,
+}, async t => {
+  const { f, p, mac } = await fixture(t, true, true);
+  const { dir, json } = await client(t, p);
+  const path = join(dir, 'guest.key');
+  const { grant } = await json('compute', '--json', 'grants', 'issue', 'Build client', '--computer', 'fly-sprite',
+    '--project', 'working', '--credential-out', path, '--permission', 'inspect,run,logs', '--tree-access', 'write',
+    '--allow-metered', '--trust-shared');
+  await p.operator('compute/authorize', f.grant);
+  const key = readFileSync(path, 'utf8').trim();
+  const send = connection(p.origin, [key, f.grant.token]);
+  async function submit(name: string) {
+    const { id, approval } = await send(key, { kind: 'plan', key: name, command });
+    const action = { kind: 'start', id, approval };
+    assert.deepEqual(await send(key, action), { kind: 'waiting', id });
+    return action;
+  }
+  const first = await submit('reject');
+  const browser = await webkit.launch();
+  try {
+    const pad = await pair(browser, p, 'iPad');
+    await pad.button('Open Process').click();
+    const review = pad.button(/Build client .*Working Tree.*Review/);
+    await review.click();
+    const dialog = pad.page.getByRole('dialog', { name: 'Review external command' });
+    assert.equal(await dialog.locator('pre').innerText(), command);
+    await dialog.getByText(/Shared monthly limit USD 5/).waitFor();
+    await dialog.getByText(/revision 2/).waitFor();
+    assert.equal(f.launches, 0);
+    await pad.button('Deny').click();
+    await pad.page.getByText('Command denied.').waitFor();
+    assert.deepEqual(await send(key, first), { kind: 'denied', id: first.id });
+    const second = await submit('approve');
+    await review.click({ timeout: 15_000 });
+    await dialog.getByText(new RegExp(grant.id)).waitFor();
+    assert.equal(f.launches, 0);
+    await pad.capture('external-review');
+    await pad.button('Approve once').click();
+    await pad.page.getByText('Command approved.').waitFor();
+    const final = await control(mac).until(second.id, info => info.published === 3);
+    const inspected = await json('process', 'inspect', second.id, '--json');
+    assert.equal(final.exitCode, 7);
+    assert.equal(final.threadId, null);
+    assert.equal(final.external, 'Build client');
+    assert.equal(inspected.id, second.id);
+    assert.equal(inspected.published, 3);
+    assert.equal(inspected.exitCode, 7);
+    assert.equal(f.launches, 1);
+    assert.deepEqual(pad.failures, []);
+    assert.deepEqual((await json('compute', 'approvals', '--json')).approvals, []);
+    assert.equal((await json('compute', 'grants', 'show', grant.id, '--json')).grant.admitted, 1);
   } finally {
     await browser.close();
   }

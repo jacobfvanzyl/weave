@@ -4,6 +4,7 @@ import type { ComputerPool } from "../compute/pool.ts";
 import { resolveEnvironment } from "../compute/environment.ts";
 import { NativeProcesses } from "../native/process-controller.ts";
 import { execution, filesOnly, selection } from "../compute/resources.ts";
+import type { ComputeGrants } from "../processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 
 export function linux(tree: string, label: string, computer: string) {
@@ -38,11 +39,14 @@ export function linux(tree: string, label: string, computer: string) {
     grant: string,
     runMicros: number,
     valid: () => boolean = () => true,
+    grants?: ComputeGrants,
   ) {
+    const resources = () => (valid() ? offer : { options: [], defaults: offer.defaults });
     return new NativeProcesses({
       pool,
       pollMs: 0,
-      resources: () => (valid() ? offer : { options: [], defaults: offer.defaults }),
+      resources,
+      clients: grants?.hooks(resources),
       async select(_caller, r) {
         if (
           !valid() ||

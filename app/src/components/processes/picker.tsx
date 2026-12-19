@@ -15,6 +15,7 @@ import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Spinner } from '../ui/spinner';
 import { StateMark } from './status';
+import { ComputeReviews } from './reviews';
 import type { CloudProject } from '@/host/cloud-projects';
 import { ProjectField } from '../cloud-projects';
 import { ResourceFields } from '../resource-choices';
@@ -129,6 +130,7 @@ function Inventory({ client, visible, onPick, create }: Omit<Props, 'onClose'> &
           <HugeiconsIcon icon={Add01Icon} /> New Process
         </Button>
       </div>
+      <ComputeReviews client={client} onDecision={() => void list()} />
       {error && (
         <p role='alert' className='text-destructive'>
           {error}

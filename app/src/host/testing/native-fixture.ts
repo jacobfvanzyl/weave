@@ -2,7 +2,7 @@
 import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
 import { NativeThreads, type State } from '../native-threads';
 import { comparePrompt, richReply, richResource } from './rich-fixture';
-import { fixtureChoices, processFixture } from './process-fixture';
+import { fixtureChoices, processFixture, sampleReview } from './process-fixture';
 import { syncFixture } from './sync-fixture';
 
 const title = 'Fix the reconnect test';
@@ -14,6 +14,7 @@ const initial = (): State => ({
 
 export function nativeFixture(home = false, sync = false) {
   const process = processFixture(first);
+  const proposals = [sampleReview()];
   const pins = new Map<string, string>();
   const items: (Item | undefined)[] = [
     { kind: 'input', turnId: 'test', text: title },
@@ -52,8 +53,18 @@ export function nativeFixture(home = false, sync = false) {
         const request: DirectoryRequest = JSON.parse(text);
         if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: [
           ...(sync ? ['cloudProjectsV1', 'projectSyncV1'] : []),
-          'resourceChoicesV1', 'overviewV1', 'processListV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1'] : []),
+          'resourceChoicesV1', 'overviewV1', 'processListV1', 'computeGrantsV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1'] : []),
         ] }));
+        if (request.kind === 'compute') {
+          const action = request.action;
+          if (action.kind === 'approvals')
+            return events.message(JSON.stringify({ kind: 'compute', result: { kind: 'approvals', approvals: proposals, before: null } }));
+          if (action.kind === 'decide' && proposals[0]?.id === action.id && proposals[0]?.approval === action.approval) {
+            proposals.pop();
+            return events.message(JSON.stringify({ kind: 'compute', result: { kind: 'decision', id: action.id, allow: action.allow } }));
+          }
+          return events.message(JSON.stringify({ kind: 'error', message: 'Proposal changed' }));
+        }
         if (sync && request.kind === 'projects') {
           return events.message(JSON.stringify({
             kind: 'projects', projects: [{ name: 'Fieldwork', id: 'p-12345678901234567890', createdAt: updatedAt }], links: [],

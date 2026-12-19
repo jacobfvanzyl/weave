@@ -23,6 +23,15 @@ Together with the original arguments they identify previously approved
 work. The [import check](../../durable/test/compute-boundary.test.ts)
 covers both type references and the executable dependency graph.
 
+## External connections (WVE-357)
+
+The [grant authority](../../durable/processes/grants/README.md) intersects
+the connection policy with the original offer. Providers must declare
+shared machine access even when only one writer can attach at a time.
+A provider price and disk isolation are independent concerns. The owner
+reviews the selected installation, execution limit and quote before
+work can start unless automatic admission was explicitly granted.
+
 ## One operation
 
 1. Resolve a logical Computer, versioned Environment, Compute Profile,

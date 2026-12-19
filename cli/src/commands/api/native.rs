@@ -567,6 +567,12 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         ),
         other => {
             match other.directory().context("unimplemented operation")? {
+                DirectoryRequest::Compute { action } => {
+                    println!(
+                        "{}",
+                        serde_json::to_string(&super::compute(*action).await?)?
+                    )
+                }
                 DirectoryRequest::Process { action } => {
                     println!("{}", serde_json::to_string(&super::process(action).await?)?)
                 }

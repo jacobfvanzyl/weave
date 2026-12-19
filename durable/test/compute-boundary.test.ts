@@ -6,7 +6,12 @@ import { build } from "esbuild";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
-const entries = ["processes/index.ts", "compute/pool.ts", "test/process-client.test.ts"];
+const entries = [
+  "processes/index.ts",
+  "processes/grants/index.ts",
+  "compute/pool.ts",
+  "test/process-client.test.ts",
+];
 const runtime = /(?:^|\/)(?:native\/|@earendil-works\/|pi-durable(?:\/|$))/;
 
 test("the execution service and standalone client cannot import Pi, including through types", async () => {

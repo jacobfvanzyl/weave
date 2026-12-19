@@ -924,6 +924,210 @@ pub enum GitResult {
     },
 }
 
+/// Authority of one external connection. Every session using it shares its allowance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ComputePermission {
+    Inspect,
+    Logs,
+    Run,
+    Background,
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ComputePolicy {
+    pub computers: Vec<String>,
+    pub permissions: Vec<ComputePermission>,
+    pub tree_access: TreeAccess,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub expires_at: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub max_concurrent: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub max_seconds: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub max_runs: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub budget_micros: u64,
+    pub automatic: bool,
+    pub allow_metered: bool,
+    pub trust_shared: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum TreeAccess {
+    None,
+    Read,
+    Write,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ComputeGrantState {
+    Active,
+    Revoked,
+    Expired,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ComputeGrant {
+    pub id: String,
+    pub name: String,
+    pub project: String,
+    pub project_name: String,
+    pub tree: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub version: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    pub state: ComputeGrantState,
+    pub policy: ComputePolicy,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub admitted: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub reserved_micros: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub active: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum ComputeBilling {
+    Fixed,
+    Simulated,
+    Metered,
+}
+
+/// Immutable details for one owner decision. No device, client or provider credentials.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ComputeReview {
+    pub id: String,
+    pub approval: String,
+    pub grant: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub version: u64,
+    pub name: String,
+    pub project: String,
+    pub project_name: String,
+    pub tree: String,
+    pub directory: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub revision: u64,
+    pub computer: String,
+    pub environment: String,
+    pub profile: String,
+    pub command: String,
+    pub background: bool,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub limit_ms: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub cost_micros: u64,
+    pub billing: ComputeBilling,
+    pub monthly_limit_micros: Option<u64>,
+    pub shared: bool,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub expires_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ComputeAction {
+    Issue {
+        name: String,
+        project: String,
+        fingerprint: String,
+        policy: ComputePolicy,
+    },
+    Grants {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+    },
+    Grant {
+        id: String,
+    },
+    Narrow {
+        id: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        version: u64,
+        policy: ComputePolicy,
+    },
+    Revoke {
+        id: String,
+    },
+    Approvals {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+    },
+    Decide {
+        id: String,
+        approval: String,
+        allow: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ComputeResult {
+    Grants {
+        grants: Vec<ComputeGrant>,
+        before: Option<u64>,
+    },
+    Grant {
+        grant: Box<ComputeGrant>,
+    },
+    Approvals {
+        approvals: Vec<ComputeReview>,
+        before: Option<u64>,
+    },
+    Decision {
+        id: String,
+        allow: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -933,6 +1137,9 @@ pub enum GitResult {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    Compute {
+        action: Box<ComputeAction>,
+    },
     ProjectGit {
         project: String,
         action: GitAction,
@@ -1012,6 +1219,9 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Compute {
+        result: Box<ComputeResult>,
+    },
     ProjectGit {
         project: String,
         result: Box<GitResult>,
@@ -1305,6 +1515,8 @@ pub struct ProcessInfo {
     pub id: String,
     pub name: String,
     pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external: Option<String>,
     pub mode: ProcessMode,
     pub state: ProcessState,
     pub computer: String,

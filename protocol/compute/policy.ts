@@ -12,6 +12,9 @@ export type Requirements = Readonly<{
   override?: string;
   warmMs?: number;
   maxCostMicros?: number;
+  // Resolved only on an authenticated external port. The version also
+  // participates in the approval fingerprint, including after reconnect.
+  client?: { version: number; maxSeconds: number; allowMetered: boolean; trustShared: boolean };
 }>;
 
 // The full admission charge in millionths of the owner's currency. Fixed
@@ -34,6 +37,12 @@ export type Availability = "ready" | "busy" | "cold" | "offline";
 // approval. The provider store and caller are bound by an opaque reference.
 export type Decision = Readonly<{
   reference: string;
+  client?: {
+    version: number;
+    billing: "fixed" | "simulated" | "metered";
+    shared: boolean;
+    monthlyLimitMicros?: number;
+  };
   availability: Availability;
   override: boolean;
   warmMs: number;

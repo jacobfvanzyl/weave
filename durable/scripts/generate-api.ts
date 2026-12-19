@@ -19,12 +19,18 @@ const variants = methods.map(({ name, input }) => {
     const type = {
       string: "String",
       boolean: "bool",
-      object: field === "definition" ? "TemplateDefinition" : "Cursor",
+      object: field === "definition" ? "TemplateDefinition" : field === "policy" ? "ComputePolicy" : "Cursor",
       integer: "u64",
     }[schema.type];
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
+  if (name.startsWith("compute.")) {
+    const args = fields.map((s) => s.split(":")[0]).join(", ");
+    actions.push(
+      `Self::${variant}{${args}} => {let action=ComputeAction::${variant.slice(7)}{${args}};Some(DirectoryRequest::Compute{action:Box::new(action)})}`,
+    );
+  }
   if (name.startsWith("process.") || name.startsWith("tree.") || name.startsWith("git.")) {
     const keys = fields.map((s) => s.split(":")[0]);
     const args = keys.join(", ");
@@ -46,6 +52,8 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
   encoding: "utf8",
   input: `// Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
+use weave_thread_protocol::v2::ComputeAction;
+use weave_thread_protocol::v2::ComputePolicy;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::GitAction;

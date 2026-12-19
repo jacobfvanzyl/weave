@@ -483,6 +483,14 @@ Either device can start another Process when the current one is finished.
 The Mac and homelab can both be offline. There is one writable checkout
 at a time.
 
+### External client access
+
+The paired cloud directory supports [Compute grants and command review](../durable/processes/grants/README.md).
+The Worker's private Dispatcher binding accepts an authenticated connection.
+There is no public MCP or external command route in this build. The local
+test harness injects its own transport. Grant review and revocation need
+no running Computer.
+
 ### Owner setup and renewal
 
 Run these commands from `cloud/` with the personal `flyctl` sign-in.

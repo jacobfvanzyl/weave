@@ -1,5 +1,7 @@
 // Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
+use weave_thread_protocol::v2::ComputeAction;
+use weave_thread_protocol::v2::ComputePolicy;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::GitAction;
@@ -151,6 +153,33 @@ pub enum Call {
         path: String,
         expected: String,
         key: String,
+    },
+    #[serde(rename = "compute.issue")]
+    ComputeIssue {
+        name: String,
+        project: String,
+        fingerprint: String,
+        policy: ComputePolicy,
+    },
+    #[serde(rename = "compute.grants")]
+    ComputeGrants { before: Option<u64> },
+    #[serde(rename = "compute.grant")]
+    ComputeGrant { id: String },
+    #[serde(rename = "compute.narrow")]
+    ComputeNarrow {
+        id: String,
+        version: u64,
+        policy: ComputePolicy,
+    },
+    #[serde(rename = "compute.revoke")]
+    ComputeRevoke { id: String },
+    #[serde(rename = "compute.approvals")]
+    ComputeApprovals { before: Option<u64> },
+    #[serde(rename = "compute.decide")]
+    ComputeDecide {
+        id: String,
+        approval: String,
+        allow: bool,
     },
     #[serde(rename = "process.resources")]
     ProcessResources { project: Option<String> },
@@ -500,6 +529,74 @@ impl Call {
                 Some(match project {
                     Some(project) => DirectoryRequest::ProjectTree { project, action },
                     None => DirectoryRequest::Tree { action },
+                })
+            }
+            Self::ComputeIssue {
+                name,
+                project,
+                fingerprint,
+                policy,
+            } => {
+                let action = ComputeAction::Issue {
+                    name,
+                    project,
+                    fingerprint,
+                    policy,
+                };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeGrants { before } => {
+                let action = ComputeAction::Grants { before };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeGrant { id } => {
+                let action = ComputeAction::Grant { id };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeNarrow {
+                id,
+                version,
+                policy,
+            } => {
+                let action = ComputeAction::Narrow {
+                    id,
+                    version,
+                    policy,
+                };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeRevoke { id } => {
+                let action = ComputeAction::Revoke { id };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeApprovals { before } => {
+                let action = ComputeAction::Approvals { before };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeDecide {
+                id,
+                approval,
+                allow,
+            } => {
+                let action = ComputeAction::Decide {
+                    id,
+                    approval,
+                    allow,
+                };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
                 })
             }
             Self::ProcessResources { project } => {
