@@ -79,6 +79,8 @@ pub struct Options {
     pub size: Size,
     /// The person's login shell.
     pub shell: String,
+    /// Compute needs an observer in place even when the program exits immediately.
+    pub wait_for_attach: bool,
     /// A command to run under the shell instead of an interactive shell.
     pub command: Option<Vec<String>>,
     /// The environment the program starts in: the agents' (WVE-141).
@@ -176,6 +178,7 @@ impl Client {
 
 struct Inner {
     terminal: Terminal,
+    start: Option<io::PipeWriter>,
     clients: Vec<Arc<Client>>,
     label: Option<String>,
     foreground: Option<Process>,
@@ -289,7 +292,7 @@ fn start(options: Options) -> io::Result<(Arc<Holder>, UnixListener)> {
     }
     // The program and every thread after it inherit this mask; signal_thread takes them.
     block_stop_signals();
-    let pty = Pty::spawn(&launch, &options.cwd, options.size)?;
+    let (pty, start) = Pty::spawn(&launch, &options.cwd, options.size, options.wait_for_attach)?;
 
     let record = Record {
         id: options.id,
@@ -311,6 +314,7 @@ fn start(options: Options) -> io::Result<(Arc<Holder>, UnixListener)> {
     let holder = Arc::new(Holder {
         inner: Mutex::new(Inner {
             terminal,
+            start,
             clients: Vec::new(),
             label: options.label,
             foreground: None,
@@ -799,6 +803,11 @@ fn handle(holder: &Arc<Holder>, client: &Client, request: Request) {
                         });
                         answer(client, id, Ok(result));
                         send_restore(client, &restore);
+                        // The first observer is subscribed and its initial screen is
+                        // queued. No output or exit can overtake that screen.
+                        if let Some(mut start) = inner.start.take() {
+                            let _ = start.write_all(&[1]);
+                        }
                         return;
                     }
                     Err(failure) => Err(failure),

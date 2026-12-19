@@ -274,6 +274,7 @@ impl Computer {
     fn open(&mut self, folder: &str) -> Result<()> {
         let name = folder
             .strip_prefix("weave-work-")
+            .or_else(|| folder.strip_prefix("weave-local-"))
             .context("unknown replica")?;
         ensure!(
             name.len() == 36 && name.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'),
@@ -325,8 +326,10 @@ impl Computer {
         self.open(&folder)?;
         let service = self.service.as_mut().context("no Computer")?;
         let writers = service.writers()?;
+        let local = folder.starts_with("weave-local-");
         match request["action"].as_str() {
             Some("replica") => {
+                ensure!(!local, "machine storage cannot be synchronized");
                 let packet = &request["packet"];
                 if packet["kind"] == "open" {
                     ensure!(packet["name"] == folder, "wrong checkout");
@@ -369,34 +372,36 @@ impl Computer {
         match &mut req.action {
             Action::GitClient { .. } | Action::GitForward { .. } => anyhow::bail!("no broker"),
             Action::Bootstrap { grant, .. } => {
-                ensure!(grant.is_none() && writers.is_none(), "checkout busy")
+                ensure!(
+                    grant.is_none() && (local || writers.is_none()),
+                    "checkout busy"
+                )
             }
             Action::Spawn { start } => {
                 ensure!(
                     start.git.is_none()
                         && start.root.is_none()
-                        && start.shared.is_none()
+                        && (local || start.shared.is_none())
                         && self.helper.is_none(),
                     "invalid launch"
                 );
-                let Some(expected) = self.sealed.take() else {
-                    return Ok(json!({"refused":true}));
-                };
-                if writers.is_some() {
-                    return Ok(json!({"refused":true}));
-                }
                 let meta = service.root.symlink_metadata()?;
-                let actual = replica::digest(&self.dir.join("work"), &folder).await?;
-                if actual != expected {
-                    return Ok(json!({"refused":true}));
+                if !local {
+                    let Some(expected) = self.sealed.take() else {
+                        return Ok(json!({"refused":true}));
+                    };
+                    if writers.is_some()
+                        || replica::digest(&self.dir.join("work"), &folder).await? != expected
+                    {
+                        return Ok(json!({"refused":true}));
+                    }
+                    // An attached tree admits only the single verified writer.
+                    start.shared = Some(req.id.clone());
                 }
                 start.root = Some(super::Root {
                     device: meta.dev().to_string(),
                     inode: meta.ino().to_string(),
                 });
-                // Fence the physical root and retain a rolling terminal log. A
-                // private member ID prevents a second writer from joining.
-                start.shared = Some(req.id.clone());
             }
             _ => {}
         }

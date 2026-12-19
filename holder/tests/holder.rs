@@ -99,6 +99,15 @@ fn serve_command(
     env: impl FnOnce(&Path) -> BTreeMap<String, String>,
     command: &[&str],
 ) -> Holder {
+    serve_with_options(shell, env, command, &[])
+}
+
+fn serve_with_options(
+    shell: &str,
+    env: impl FnOnce(&Path) -> BTreeMap<String, String>,
+    command: &[&str],
+    options: &[&str],
+) -> Holder {
     let dir = tempfile::tempdir().unwrap();
     let env = env(dir.path());
     let command: Vec<&str> = if command.is_empty() {
@@ -109,6 +118,7 @@ fn serve_command(
     let mut process = std::process::Command::new(HOLDER)
         .arg("serve")
         .args(args(dir.path(), "t1", shell, &env))
+        .args(options)
         .args(command)
         .stdout(Stdio::piped())
         .spawn()
@@ -435,6 +445,30 @@ fn the_holder_ends_with_its_program() {
     let terminals = holder.dir.path().join("terminals");
     assert!(!terminals.join("t1.sock").exists());
     assert!(!terminals.join("t1.json").exists());
+}
+
+#[test]
+fn a_compute_command_waits_for_its_observer_even_if_it_exits_immediately() {
+    let mut holder = serve_with_options(
+        "/bin/sh",
+        env,
+        &["sh", "-c", "echo started > proof; printf complete; exit 7"],
+        &["--wait-for-attach"],
+    );
+    let mut client = holder.connect();
+    let proof = holder.dir.path().join("proof");
+    assert!(client.request("process", json!({}))["result"]["child"]["pid"].is_number());
+    assert!(client.request("attach", json!({"restore":"invalid"}))["error"].is_object());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(!proof.exists());
+    client.attach();
+    client.until("the exit", |client| client.event("child_exited").is_some());
+    assert_eq!(
+        client.event("child_exited").unwrap()["payload"]["exit_code"],
+        7
+    );
+    assert_eq!(std::fs::read_to_string(proof).unwrap(), "started\n");
+    assert!(holder.wait().success());
 }
 
 #[test]

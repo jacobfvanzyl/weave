@@ -73,6 +73,7 @@ pub struct Holders {
     launch: Launch,
     /// A shell to start instead of the person's login shell, as tests start `/bin/sh`.
     shell: Option<PathBuf>,
+    wait_for_attach: bool,
 }
 
 /// What the Host reads of a holder's record (`<id>.json`).
@@ -88,12 +89,18 @@ impl Holders {
             binary,
             launch,
             shell: None,
+            wait_for_attach: false,
         }
     }
 
     /// Holders whose shell is `shell` rather than the person's login shell.
     pub fn with_shell(mut self, shell: PathBuf) -> Self {
         self.shell = Some(shell);
+        self
+    }
+
+    pub(crate) fn wait_for_attach(mut self) -> Self {
+        self.wait_for_attach = true;
         self
     }
 
@@ -167,6 +174,9 @@ impl Holders {
         }
         if let Some(thread) = &start.opened_from {
             args.extend(["--opened-from".to_owned(), thread.to_string()]);
+        }
+        if self.wait_for_attach {
+            args.push("--wait-for-attach".to_owned());
         }
         if let Some(command) = &start.command {
             args.push("--".to_owned());

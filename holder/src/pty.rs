@@ -21,8 +21,16 @@ pub struct Pty {
 
 impl Pty {
     /// Starts `launch` on a new PTY of `size`, in `cwd`.
-    pub fn spawn(launch: &Launch, cwd: &Path, size: Size) -> io::Result<Self> {
-        // Everything the child needs is made before fork, which leaves it only exec to do.
+    pub fn spawn(
+        launch: &Launch,
+        cwd: &Path,
+        size: Size,
+        wait_for_attach: bool,
+    ) -> io::Result<(Self, Option<io::PipeWriter>)> {
+        // Everything the child needs is made before fork. The optional gate is
+        // separate from the PTY so it cannot echo, consume input or run shell code.
+        let gate = wait_for_attach.then(io::pipe).transpose()?;
+        let descriptors = gate.as_ref().map(|(r, w)| (r.as_raw_fd(), w.as_raw_fd()));
         let program = cstring(
             launch
                 .argv
@@ -76,7 +84,27 @@ impl Pty {
                 let mut none: libc::sigset_t = std::mem::zeroed();
                 libc::sigemptyset(&mut none);
                 libc::sigprocmask(libc::SIG_SETMASK, &none, std::ptr::null_mut());
-                libc::chdir(cwd.as_ptr());
+                if let Some((reader, writer)) = descriptors {
+                    libc::close(writer);
+                    let mut ready = libc::pollfd {
+                        fd: reader,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    let mut byte = 0_u8;
+                    // No observer or a dead holder must not leave a waiting child
+                    // indefinitely or start the requested program without a witness.
+                    if libc::poll(&raw mut ready, 1, 30_000) != 1
+                        || libc::read(reader, (&raw mut byte).cast(), 1) != 1
+                        || byte != 1
+                    {
+                        libc::_exit(125);
+                    }
+                    libc::close(reader);
+                }
+                if libc::chdir(cwd.as_ptr()) != 0 {
+                    libc::_exit(126);
+                }
                 libc::execve(program.as_ptr(), argv_ptrs.as_ptr(), envp_ptrs.as_ptr());
                 libc::_exit(127);
             }
@@ -84,7 +112,7 @@ impl Pty {
         // SAFETY: forkpty gave the master to this process alone.
         let master = unsafe { OwnedFd::from_raw_fd(master) };
         set_cloexec(master.as_raw_fd())?;
-        Ok(Self { master, child: pid })
+        Ok((Self { master, child: pid }, gate.map(|(_, writer)| writer)))
     }
 
     /// The program's process id, which leads its session and process group.

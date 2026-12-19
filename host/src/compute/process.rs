@@ -347,13 +347,22 @@ pub(super) async fn start(
                 }
             })
         }
-        Program::Terminal { shell, size } => {
+        Program::Terminal {
+            shell,
+            size,
+            command,
+        } => {
             let binary = std::env::current_exe()?.with_file_name("weave-holder");
             let owner = Holders::new(state.join("pty"), binary, Launch::Spawn).with_shell(
                 executable
                     .map(PathBuf::from)
-                    .unwrap_or_else(|| shell.into()),
+                    .unwrap_or_else(|| shell.clone().into()),
             );
+            let owner = if command.is_some() {
+                owner.wait_for_attach()
+            } else {
+                owner
+            };
             let name = owner
                 .start(Start {
                     id: crate::terminals::new_id(),
@@ -361,7 +370,7 @@ pub(super) async fn start(
                     directory: cwd,
                     label: None,
                     opened_from: None,
-                    command: None,
+                    command: command.map(|text| vec![shell, "-c".into(), text]),
                     env,
                     size: TerminalSize {
                         cols: size.columns,

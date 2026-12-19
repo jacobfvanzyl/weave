@@ -44,9 +44,18 @@ use process::Running;
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 enum Program {
-    Command { command: String },
-    Background { command: String },
-    Terminal { shell: String, size: Size },
+    Command {
+        command: String,
+    },
+    Background {
+        command: String,
+    },
+    Terminal {
+        shell: String,
+        size: Size,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+    },
 }
 
 #[derive(Deserialize, Serialize)]
@@ -377,9 +386,16 @@ impl Service {
                 return Ok(json!({"refused":true}));
             };
             // Even a crash between reservation and exec must not permit a second launch.
-            if let Program::Terminal { shell, size } = &start.program
+            if let Program::Terminal {
+                shell,
+                size,
+                command,
+            } = &start.program
                 && (!matches!(shell.as_str(), "/bin/bash" | "/bin/sh" | "/bin/zsh")
                     || !Path::new(shell).is_file()
+                    || command
+                        .as_ref()
+                        .is_some_and(|c| c.is_empty() || c.contains('\0'))
                     || size.columns == 0
                     || size.rows == 0)
             {

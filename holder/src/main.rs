@@ -72,6 +72,9 @@ struct Hold {
     /// it, the holder's own.
     #[arg(long)]
     env_file: Option<PathBuf>,
+    /// Wait for an observer before starting the program (used by Compute).
+    #[arg(long)]
+    wait_for_attach: bool,
     /// A command to run under the shell instead of an interactive shell.
     #[arg(last = true)]
     command: Vec<String>,
@@ -124,6 +127,7 @@ fn options(hold: Hold) -> Result<Options, String> {
             rows: hold.rows.max(2),
         },
         shell: hold.shell.unwrap_or_else(launch::login_shell),
+        wait_for_attach: hold.wait_for_attach,
         command: (!hold.command.is_empty()).then_some(hold.command),
         env,
     })
