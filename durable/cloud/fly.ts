@@ -195,7 +195,7 @@ export class Fly {
   private opening?: Promise<Machine | undefined>;
   private machines?: Computers;
   private local?: ReturnType<typeof unassigned>;
-  private changing = false;
+  private changing: "assignment" | { computer: string } | false = false;
   private preserving = false;
   private failures = 0;
   private pending = 0;
@@ -326,7 +326,7 @@ export class Fly {
           prior.slot.organization !== organization))
     )
       throw Error("Existing grant or unresolved work");
-    this.changing = true;
+    this.changing = "assignment";
     try {
       if (this.scope.id !== local.id) await this.copies.current();
       const expires = await verifyScope(assignmentData);
@@ -536,7 +536,7 @@ export class Fly {
       staged(state.db)
     )
       throw Error("Computer busy");
-    this.changing = true;
+    this.changing = { computer };
     try {
       const base = await this.storeFor(checkout).current();
       if (expected != null && expected !== base.revision) throw Error("Working Tree changed");
@@ -578,14 +578,29 @@ export class Fly {
     return computers;
   }
 
+  attaching(computer: string) {
+    return typeof this.changing === "object" && this.changing.computer === computer;
+  }
+
+  // Assignment changes replace the manager. A preload only reserves the
+  // idle Computer it targets. Fence admission against the stored plan, not
+  // caller input. Reads, replay and controls keep using the original job.
+  private checkChange(admitting?: string) {
+    if (!this.changing) return;
+    if (this.changing === "assignment") throw Error("Computer changing");
+    if (!admitting) return;
+    const job = this.grants.jobs.read(admitting, true);
+    if (!job.approved && this.attaching(job.info.computer)) throw Error("Computer attaching a Working Tree");
+  }
+
   async person(
     raw: ProcessAction,
     constraints?: Constraints,
     checkout = this.scope.id,
   ): Promise<ProcessResult> {
     const action = checked(raw);
-    if (this.changing) throw Error("Computer changing");
     const current = await this.service();
+    this.checkChange(action.kind === "start" ? action.id : undefined);
     if (
       action.kind === "resources" &&
       (!current ||
@@ -612,8 +627,8 @@ export class Fly {
     return result;
   }
   async external(id: string, action: ExternalAction, checkout = this.scope.id) {
-    if (this.changing) throw Error("Computer changing");
     const current = await this.service();
+    this.checkChange(action.kind === "start" ? action.id : undefined);
     const grant = this.grants.active(id);
     if (!current || (!grant.personal && grant.tree !== checkout)) throw Error("Computer unavailable");
     const run = () => this.grants.request(current.jobs, id, action, checkout);
@@ -621,16 +636,21 @@ export class Fly {
   }
 
   async approve(id: string, action: Decision, checkout = this.scope.id) {
-    if (this.changing) throw Error("Computer changing");
     const current = await this.service();
+    this.checkChange(action.id);
     const grant = this.grants.active(id);
     if (!current || (!grant.personal && grant.tree !== checkout)) throw Error("Computer unavailable");
     await this.admit(() => current.jobs.approveClient(id, action.id, action.approval));
   }
 
   async agent(id: string, request: AgentRequest) {
-    if (!id || id === "person" || this.changing) throw Error("Invalid caller");
+    if (!id || id === "person") throw Error("Invalid caller");
     const current = await this.service();
+    this.checkChange(
+      request.kind === "execute" && request.operation.name !== "weave_api"
+        ? request.operation.target.process?.id
+        : undefined,
+    );
     if (!current) throw Error("Computer not authorized");
     if (request.kind === "preview") return current.jobs.agent(id, request);
     return this.admit(() => current.jobs.agent(id, request));
@@ -668,7 +688,9 @@ export class Fly {
 
   async alarm() {
     const current = await this.service();
-    if (!current || this.changing) return;
+    // Preload can span a scheduled tick. An unrelated Computer still needs
+    // its deadline, cancellation and publication checks, and the next alarm.
+    if (!current || this.changing === "assignment") return;
     const sprite =
       "slot" in current && !current.retired && Date.now() < current.slot.expires ? current : undefined;
     if (!sprite && !this.machines?.list().length) return;

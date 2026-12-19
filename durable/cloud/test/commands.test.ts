@@ -361,6 +361,80 @@ test(
   },
 );
 
+test(
+  "a slow explicit attachment leaves history, replay and other command controls available",
+  options,
+  async (t) => {
+    const project = await fixture(t, true);
+    const { f, p } = project;
+    await p.operator("compute/authorize", f.grant);
+    const { mac, tablet } = await setup(t, project);
+    const sprite = "fly-sprite";
+    const prior = execution(
+      await mac({ kind: "exec", computer: sprite, command: "uname -sm", key: "first-sprite", waitMs: 8500 }),
+    );
+    assert.equal(prior.info.state, "succeeded");
+    const { id } = execution(
+      await mac({ kind: "exec", computer, command: "printf ready; exec sleep 60", key: "other" }),
+    ).info;
+    const jobs = control(project.mac);
+    await jobs.until(id, (j) => j.state === "running");
+    const opened = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    f.beforeTransfer = async () => {
+      opened.resolve();
+      await release.promise;
+    };
+    const mount = mac({ kind: "attach", computer: sprite, tree, key: "slow" });
+    const timer = setTimeout(() => release.resolve(), 15000);
+    try {
+      await Promise.race([opened.promise, mount.then(() => assert.fail("Transfer never opened"))]);
+      const [inventory, copies, activity, home] = await Promise.all([
+        tablet({ kind: "inventory" }),
+        tablet({ kind: "attachments" }),
+        tablet({ kind: "commands" }),
+        project.ipad.catalog({ kind: "process", action: { kind: "list" } }),
+      ]);
+      assert.equal(inventory.kind, "inventory");
+      assert.equal(copies.kind, "attachments");
+      assert.ok(activity.kind === "commands" && activity.commands.some((c) => c.id === id));
+      assert.ok(home.kind === "process" && home.result.kind === "list");
+      for (const kind of ["output", "wait"] as const) {
+        const replay = await tablet({ kind, id: prior.info.id });
+        assert.match(output(replay), /Linux/);
+      }
+      assert.equal(execution(await tablet({ kind: "status", id })).info.state, "running");
+      await tablet({ kind: "stop", id, key: "cancel-other" });
+      await jobs.until(id, (j) => j.state === "cancelled");
+      const independent = execution(
+        await tablet({
+          kind: "exec",
+          computer,
+          key: "independent",
+          command: "printf independent",
+          waitMs: 5000,
+        }),
+      );
+      assert.equal(output(independent), "independent");
+      const blocked = await tablet({
+        kind: "exec",
+        computer: sprite,
+        tree,
+        key: "too-early",
+        command: "uname -sm",
+      });
+      assert.ok(blocked.kind === "refused" && /attach/i.test(blocked.message));
+      assert.equal(f.launches, 1);
+      assert.equal(f.phase, "running");
+    } finally {
+      clearTimeout(timer);
+      release.resolve();
+    }
+    assert.equal((await mount).kind, "attached");
+    assert.equal(f.phase, "cold");
+  },
+);
+
 test("a Sprite setup disconnect never repeats setup or dispatches without proof", options, async (t) => {
   const { f, mac, p } = await fixture(t, true);
   await p.operator("compute/authorize", f.grant);

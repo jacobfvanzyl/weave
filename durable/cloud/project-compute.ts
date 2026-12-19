@@ -167,8 +167,9 @@ export class ProjectCompute {
         if (prior && prior.info.tree !== scope.id) throw Error("Conflicting Project");
       }
     }
-    const result = await this.run(scope, (fly) =>
-      fly.external(g.id, constraints ? { ...action, requirements: constraints } : action),
+    const result = await this.run(
+      action.kind === "plan" || action.kind === "start" || action.kind === "resources" ? scope : undefined,
+      (fly) => fly.external(g.id, constraints ? { ...action, requirements: constraints } : action, scope.id),
     );
     if (this.grants.active(g.id).version !== g.version) throw Error("Permission changed");
     return result;
@@ -243,11 +244,15 @@ export class ProjectCompute {
         if (selected?.id !== (action.tree ?? undefined)) throw Error();
         scope = selected ?? local;
         computer = action.computer;
-        const prior = action.key && this.grants.jobs.prior(g ? clientPrefix + g.id : "person", action.key);
+        const prior = action.key
+          ? this.grants.jobs.prior(g ? clientPrefix + g.id : "person", action.key)
+          : undefined;
         if (prior && prior.info.tree !== scope.id)
           return refused("This key already belongs to a different Working Tree.");
         if (prior && g?.personal && action.tree && action.revision == null)
           action.revision = prior.info.revision;
+        if (!prior?.approved && this.fly.attaching(action.computer))
+          return refused("The selected Computer is attaching a Working Tree. Wait for it to finish.");
         if (!prior && !(await this.fly.inventory()).some((c) => c.id === action.computer && c.available))
           return refused("The named Computer is offline or unavailable. No other Computer was selected.");
       } else if ("id" in action) {
@@ -262,7 +267,9 @@ export class ProjectCompute {
       if (!current()) throw Error();
       const checkout = scope?.id ?? (restricted ? g.tree : undefined);
       const result = await this.run(
-        action.kind === "status" || action.kind === "commands" ? undefined : scope,
+        // Existing commands have an immutable provider receipt. Reading a
+        // previous log must never switch the currently attached Sprite.
+        action.kind === "exec" ? scope : undefined,
         (fly) =>
           command(fly, action, g, checkout, () => {
             submitted = true;
@@ -415,6 +422,6 @@ export class ProjectCompute {
         scope = this.fly.scope;
       }
     }
-    return this.run(scope, (fly) => fly.agent(id, request), target);
+    return this.run(name === "weave_api" ? undefined : scope, (fly) => fly.agent(id, request), target);
   }
 }
