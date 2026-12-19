@@ -235,7 +235,12 @@ impl Directory {
         &mut self,
         input: DirectoryRequest,
     ) -> anyhow::Result<DirectoryReply> {
-        timeout(WAIT, async {
+        let timeout_duration = if matches!(input, DirectoryRequest::ProjectGit { .. }) {
+            Duration::from_secs(180)
+        } else {
+            WAIT
+        };
+        timeout(timeout_duration, async {
             // One 256 KiB write needs room for its base64 and JSON envelope.
             let limit = match &input {
                 DirectoryRequest::Tree {
@@ -568,6 +573,10 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 DirectoryRequest::ProjectProcess { project, action } => println!(
                     "{}",
                     serde_json::to_string(&super::project_process(Some(project), action).await?)?
+                ),
+                DirectoryRequest::ProjectGit { project, action } => println!(
+                    "{}",
+                    serde_json::to_string(&super::git::send(&project, action).await?)?
                 ),
                 DirectoryRequest::ProjectTree { project, action } => println!(
                     "{}",

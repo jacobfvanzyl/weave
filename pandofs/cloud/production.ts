@@ -16,6 +16,7 @@ import { Fly } from "../../durable/cloud/fly.ts";
 import { linux } from "../../durable/cloud/linux.ts";
 import { ProjectCompute } from "../../durable/cloud/project-compute.ts";
 import { projects, original, projectId } from "../../durable/cloud/projects.ts";
+import { Git } from "../../durable/cloud/git/controller.ts";
 import { treeAction } from "../../durable/cloud/tree-action.ts";
 import { DirectoryError } from "../../durable/native/templates.ts";
 import { projectBucket, projectPrefix } from "./project-bucket.ts";
@@ -27,6 +28,7 @@ import type {
   DirectoryRequest,
   DirectoryReply,
   CloudProject,
+  GitAction,
 } from "../../protocol/thread/v2.ts";
 import { Buffer } from "node:buffer";
 import { validateCopy } from "../../durable/cloud/transfer.ts";
@@ -109,7 +111,7 @@ export class Compute extends DurableObject<Live> {
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   protected override features() {
-    return [...super.features(), "cloudProjectsV1", "projectFilesV1"];
+    return [...super.features(), "cloudProjectsV1", "projectFilesV1", "projectGitV1"];
   }
   protected override projectStore(id: string): Store {
     return binding(this.env, this.project(id).id);
@@ -151,6 +153,12 @@ export class Dispatcher extends Basic {
             threadId: this.catalog.createInProject(r.key, p.id, r.template),
           };
         }
+        case "projectGit": {
+          if (count !== 3) throw Error();
+          const project = this.project(r.project).id;
+          const result = await binding(this.env, project).projectGit(r.action);
+          return { kind: "projectGit", project, result };
+        }
         case "projectTree": {
           const action = count === 3 ? treeAction(r.action) : null;
           if (!action) return { kind: "tree", result: { kind: "refused", reason: "invalid" } };
@@ -173,7 +181,8 @@ export class Dispatcher extends Basic {
       };
     }
     const reply = await super.directory(input);
-    if (reply.kind === "features" && this.hasTree()) reply.features.push("cloudProjectsV1", "projectFilesV1");
+    if (reply.kind === "features" && this.hasTree())
+      reply.features.push("cloudProjectsV1", "projectFilesV1", "projectGitV1");
     return reply;
   }
   protected override hasProcesses() {
@@ -190,7 +199,7 @@ export class Dispatcher extends Basic {
       if (!port) throw Error("Computer unavailable");
       return port.owner(method, params);
     }
-    if (!method.startsWith("tree/")) return super.owner(method, params);
+    if (!method.startsWith("tree/") && !method.startsWith("github/")) return super.owner(method, params);
     if (!params || typeof params !== "object" || Array.isArray(params)) throw Error("Invalid input");
     if (
       method === "tree/initialize" &&
@@ -203,6 +212,7 @@ export class Dispatcher extends Basic {
       const { project, ...rest } = params;
       if (typeof project !== "string") throw Error("Unknown Project");
       const id = this.project(project).id;
+      if (method.startsWith("github/")) return binding(this.env, id).ownerGit(method, rest);
       if (method === "tree/archive") return archive(this.env.BUCKET, rest, projectPrefix(id));
       if (method === "tree/status" && !Object.keys(rest).length)
         return binding(this.env, id).inspect("status");
@@ -237,6 +247,17 @@ export class Dispatcher extends Basic {
 // changes from devices, Pi tools and publication from a Computer.
 // An in-flight operation can be interrupted and must be retried unchanged.
 export class Tree extends DurableObject<Live> implements Copies, Store {
+  private control?: Git;
+  private gitControl() {
+    const project = projectId.parse(this.tree);
+    return (this.control ??= new Git(this.ctx.storage, this, project, this.env.MODEL_SEAL));
+  }
+  projectGit(action: GitAction) {
+    return this.gitControl().person(action);
+  }
+  ownerGit(method: string, data: unknown) {
+    return this.gitControl().owner(method, data);
+  }
   private tail: Promise<void> = Promise.resolve();
   private pages: Promise<void> = Promise.resolve();
   private earliest = 0;

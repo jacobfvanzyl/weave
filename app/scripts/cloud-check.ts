@@ -6,6 +6,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
+import { githubFixture } from '../../durable/cloud/test/git-fixture.ts';
+import { pair as pairedDevice } from '../../durable/cloud/test/client.ts';
 import { bootstrap, privateTree } from '../../durable/cloud/test/private.ts';
 import { importTree } from '../../durable/scripts/tree-import.ts';
 import { withTree } from '../../durable/cloud/test/tree.ts';
@@ -236,6 +238,70 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
   } finally {
     await browser.close();
   }
+});
+
+test('a GitHub Project imports in WebKit, changes on the tablet and pushes only after review', {skip:process.env.WEAVE_TEST_PRIVATE!=='1',timeout:120000},async t=>{
+  const f=githubFixture(t);
+  const original=f.save({'hello.txt':'Original content\n','bin/run':'echo test\n','.env':'private'},'main',['bin/run']);
+  const p=await privateTree(t,f.setup);
+  await p.operator('tree/initialize',bootstrap);
+  const browser=await webkit.launch();
+  try{
+    const mac=await pair(browser,p,'MacBook');
+    mac.page.setDefaultTimeout(10000);
+    await mac.button('Projects & files').click();
+    await mac.button('New Project').click();
+    await mac.page.getByLabel('Project name').fill('Git project');
+    await mac.page.getByRole('radio',{name:'GitHub repository'}).check();
+    await mac.button('Create Project').click();
+    await mac.page.getByPlaceholder('owner/repository').fill(f.repo);
+    await mac.button('Preview GitHub').click();
+    await mac.page.getByText(original,{exact:true}).waitFor();
+    await mac.capture('git-import');
+    assert.equal(f.state.blobReads,0);
+    await mac.button('Import from GitHub').click();
+    await mac.page.getByText('GitHub repository linked',{exact:true}).waitFor();
+    const pad=await pair(browser,p,'iPad');
+    pad.page.setDefaultTimeout(10000);
+    await pad.button('Projects & files').click();
+    await pad.button('Git project').click();
+    const panel=pad.page.getByRole('dialog',{name:'Git project'});
+    await panel.getByRole('button',{name:'Files',exact:true}).click();
+    await pad.page.getByText('hello.txt',{exact:true}).click();
+    await pad.page.getByLabel('File contents').fill('From the tablet\n');
+    await pad.button('Save').click();
+    await pad.page.getByText('Saved',{exact:true}).waitFor();
+    await mac.button('Git status').click();
+    await mac.button(/Replace.*hello.txt/).click();
+    await mac.page.getByText('+From the tablet',{exact:false}).waitFor();
+    await mac.capture('git-diff');
+    await mac.button('Git status').click();
+    await mac.button('Commit').click();
+    await mac.page.getByLabel('Commit message').fill('Tablet edit');
+    await mac.page.getByLabel('Author name').fill('Synthetic');
+    await mac.page.getByLabel('Author email').fill('owner@example.invalid');
+    await mac.button('Review commit').click();
+    await mac.button('Commit locally').click();
+    await mac.page.getByText('Committed locally',{exact:true}).waitFor();
+    assert.equal(f.tip(),original);
+    const observer=await pairedDevice(p);
+    const directory=await observer.catalog({kind:'projects'});
+    assert.equal(directory.kind,'projects');
+    await p.operator('github/authorize',{project:directory.projects[0].id,repository:f.repo,access:'write',token:f.token});
+    await pad.page.keyboard.press('Escape');
+    await pad.button('Projects & files').click();
+    await pad.button('Git project').click();
+    await panel.getByRole('button',{name:'Git',exact:true}).click();
+    await pad.button('Review push').click();
+    await pad.button('Push to GitHub').waitFor();
+    await pad.capture('git-push');
+    assert.equal(f.tip(),original);
+    assert.equal(f.state.uploads,0);
+    await pad.button('Push to GitHub').click();
+    await pad.page.getByText('Published to GitHub',{exact:true}).waitFor();
+    assert.equal(f.text('show','main:hello.txt'),'From the tablet');
+    assert.deepEqual([...mac.failures,...pad.failures,...p.outbound],[]);
+  }finally{await browser.close();}
 });
 
 test('cloud Projects open the same files and bound Thread on both layouts', {skip: process.env.WEAVE_TEST_PRIVATE!=='1',timeout:60_000},async t=>{

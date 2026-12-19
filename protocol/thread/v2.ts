@@ -214,7 +214,75 @@ export type DecisionKind = "question" | "approval";
 /** A personal cloud Project has a dedicated tree. The original Working Tree remains the default. */
 export type CloudProject = { id: string; name: string; createdAt: number };
 export type ProjectThread = { project: string; threadId: string };
+/** Repository controls belong to the paired person. No bearer, local path or arbitrary URL. */
+export type GitAction =
+  | { kind: "status"; offset?: number | null; revision?: string | null }
+  | { kind: "diff"; path: string; revision: string; head: string | null }
+  | { kind: "github"; repository: string; branch?: string | null; keepLocal?: boolean | null }
+  | { kind: "commit"; message: string; author: string; email: string; revision: string }
+  | { kind: "branch"; name: string; revision: string }
+  | { kind: "switch"; name: string; revision: string }
+  | { kind: "pull"; revision: string }
+  | { kind: "push"; revision: string }
+  | { kind: "review"; approval: string; offset: number }
+  | { kind: "apply"; approval: string }
+  | { kind: "abandon"; approval: string };
+export type GitIntent = "github" | "commit" | "branch" | "switch" | "pull" | "push";
+export type GitChange = "add" | "replace" | "delete" | "mode" | "keep" | "exclude";
+export type GitAccess = "public" | "read" | "write" | "revoked" | "local";
+export type GitLine = {
+  path: string;
+  commit?: string | null;
+  action: GitChange;
+  size: number;
+  executable: boolean;
+};
+export type GitRef = { name: string; head: string | null; upstream: string | null };
+export type GitRevision = { revision: number; revisionId: string };
+export type GitReview = {
+  approval: string;
+  intent: GitIntent;
+  repository: string | null;
+  branch: string;
+  current: string | null;
+  target: string | null;
+  base: GitRevision;
+  message: string;
+  author: string | null;
+  email: string | null;
+  additions: number;
+  replacements: number;
+  deletions: number;
+  excluded: number;
+  keepLocal: boolean;
+  kept: number;
+  bytes: number;
+  commits: number;
+};
+export type GitSummary = {
+  branch: GitRef;
+  branches: GitRef[];
+  repository: string | null;
+  access: GitAccess;
+  linked: boolean;
+  ahead: number;
+  base: GitRevision;
+  changes: number;
+  pending: string | null;
+  author: string | null;
+  email: string | null;
+};
+export type GitResult =
+  | { kind: "status"; summary: GitSummary; entries: GitLine[]; next: number | null }
+  | { kind: "diff"; path: string; revision: string; patch: string; binary: boolean; limited: boolean }
+  | { kind: "review"; review: GitReview; entries: GitLine[]; next: number | null }
+  | { kind: "progress"; approval: string; phase: string; completed: number; total: number }
+  | { kind: "done"; intent: GitIntent; approval: string; branch: string; head: string | null; base: GitRevision }
+  | { kind: "abandoned"; approval: string }
+  | { kind: "refused"; reason: string; retryable: boolean };
+
 export type DirectoryRequest =
+  | { kind: "projectGit"; project: string; action: GitAction }
   | { kind: "projects" }
   | { kind: "createProject"; key: string; name: string }
   | { kind: "projectThread"; project: string; key: string; template?: string | null }
@@ -234,6 +302,7 @@ export type DirectoryRequest =
   | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "projectGit"; project: string; result: GitResult }
   | { kind: "projects"; projects: CloudProject[]; links: ProjectThread[] }
   | { kind: "project"; key: string; project: CloudProject }
   | { kind: "features"; features: string[] }

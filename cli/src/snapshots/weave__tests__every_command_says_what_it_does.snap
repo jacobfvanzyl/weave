@@ -1752,6 +1752,8 @@ Usage: weave projects [COMMAND]
 
 Commands:
   create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
+  github  Preview a GitHub repository and branch. The resulting review is applied with projects git
+  git     Inspect history and diffs, then review and approve local or remote Git changes
   import  Preview a local folder, then repeat with --approve to import its reviewed contents
   list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
@@ -1779,6 +1781,186 @@ Options:
       --key <KEY>
           Reuse this key with the same name after an interrupted request
 
+  -h, --help
+          Print help
+
+$ weave projects github --help
+Preview a GitHub repository and branch. The resulting review is applied with projects git
+
+Usage: weave projects github [OPTIONS] <PROJECT> <REPOSITORY>
+
+Arguments:
+  <PROJECT>
+          A cloud Project ID from weave projects
+
+  <REPOSITORY>
+          OWNER/NAME on github.com, using the Project's read access
+
+Options:
+      --branch <BRANCH>
+          Defaults to the repository's default branch
+
+      --keep-local
+          Link this commit as the baseline and preserve all current files. Absent files become local deletions
+
+  -h, --help
+          Print help
+
+$ weave projects git --help
+Inspect history and diffs, then review and approve local or remote Git changes
+
+Usage: weave projects git <PROJECT> [COMMAND]
+
+Commands:
+  status   Show local branches, pending work and changes in this Working Tree
+  diff     Print a file's current diff against the local commit as JSON
+  commit   Review all changes for a local commit. Set your author and email on the first commit
+  branch   Review creating a local branch and keeping the current edits
+  switch   Review switching this Project and all its clients to a local branch
+  pull     Review a fast-forward from the linked GitHub branch
+  push     Review the exact GitHub branch and commits. Nothing is pushed until apply
+  review   Inspect a Git review, including its later pages of affected paths
+  apply    Approve this exact review or resume it after interruption. A push review publishes to GitHub
+  abandon  Discard unpublished preparation. A completed operation returns its saved receipt
+  help     Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <PROJECT>
+          A cloud Project ID from weave projects
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git status --help
+Show local branches, pending work and changes in this Working Tree
+
+Usage: weave projects git <PROJECT> status [OPTIONS]
+
+Options:
+      --offset <OFFSET>
+          Read another page using the next offset and revision in the previous reply
+
+      --revision <REVISION>
+
+
+  -h, --help
+          Print help
+
+$ weave projects git diff --help
+Print a file's current diff against the local commit as JSON
+
+Usage: weave projects git <PROJECT> diff <PATH>
+
+Arguments:
+  <PATH>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git commit --help
+Review all changes for a local commit. Set your author and email on the first commit
+
+Usage: weave projects git <PROJECT> commit [OPTIONS] --message <MESSAGE>
+
+Options:
+  -m, --message <MESSAGE>
+
+
+      --author <AUTHOR>
+
+
+      --email <EMAIL>
+
+
+  -h, --help
+          Print help
+
+$ weave projects git branch --help
+Review creating a local branch and keeping the current edits
+
+Usage: weave projects git <PROJECT> branch <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git switch --help
+Review switching this Project and all its clients to a local branch
+
+Usage: weave projects git <PROJECT> switch <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git pull --help
+Review a fast-forward from the linked GitHub branch
+
+Usage: weave projects git <PROJECT> pull
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git push --help
+Review the exact GitHub branch and commits. Nothing is pushed until apply
+
+Usage: weave projects git <PROJECT> push
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git review --help
+Inspect a Git review, including its later pages of affected paths
+
+Usage: weave projects git <PROJECT> review [OPTIONS] <APPROVAL>
+
+Arguments:
+  <APPROVAL>
+
+
+Options:
+      --offset <OFFSET>
+          [default: 0]
+
+  -h, --help
+          Print help
+
+$ weave projects git apply --help
+Approve this exact review or resume it after interruption. A push review publishes to GitHub
+
+Usage: weave projects git <PROJECT> apply <APPROVAL>
+
+Arguments:
+  <APPROVAL>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects git abandon --help
+Discard unpublished preparation. A completed operation returns its saved receipt
+
+Usage: weave projects git <PROJECT> abandon <APPROVAL>
+
+Arguments:
+  <APPROVAL>
+
+
+Options:
   -h, --help
           Print help
 

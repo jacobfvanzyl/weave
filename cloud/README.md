@@ -208,6 +208,92 @@ can use the same approval, even after a restart. An edit to the source
 or destination before publication requires a new preview. Importing
 a folder is a one-time copy and does not transfer Git metadata.
 
+### GitHub import and Git
+
+Choose **New Project → GitHub repository** or **Import GitHub** in a
+Project. Use `owner/name` and an optional branch. The preview reads
+repository and tree metadata. Review the branch, exact commit, exclusions
+and changes before confirming. The service verifies the selected Git
+blobs and publishes the files together. A branch that moves during
+import needs a fresh review. You can close either client and reopen
+**Git → Inspect pending review** to continue a staged operation.
+
+If the Project contains your Mac checkout, select **Keep the current
+files**. This links the remote commit as a baseline without overwriting
+your edits. Absent files appear as local deletions. Review these
+carefully, especially after a partial checkout. If an existing local
+branch has the remote's name, the preview gives the name under which
+Weave will retain its old tip. A linked Project can check out a different
+remote branch from the same repository into a clean Working Tree.
+
+**Git** shows changes, file diffs, local branches and unpublished commits.
+Set your name and email on the first local commit. A commit records all
+changes at the reviewed Working Tree revision. A file save or a commit
+does not update GitHub. Local branches and commit metadata live in
+the Project's Durable Object. File bytes come from retained PandoFS
+selections. An R2 file backup alone cannot restore unpublished Git refs.
+
+**New branch** carries edits to the new branch. Switch branches with a
+clean tree. **Pull** fast-forwards a clean branch without unpublished
+commits. **Review push** lists the repository, reference, commits and
+changed paths, including intermediate edits. **Push to GitHub** authorizes
+uploading those objects and a non-forced reference update. A failed
+update can leave unreferenced objects on GitHub. Resume after a lost
+reply to check the remote tip. On divergence, both sides keep their
+versions. Use a new branch or reconcile with a separate Git client.
+A branch update affects GitHub workflows just like an ordinary push.
+
+The CLI uses the same review. Inspect each response and replace the
+uppercase placeholders with the corresponding approval or offset.
+
+```sh
+weave projects github "$project" owner/repository --branch main
+weave projects git "$project" review APPROVAL --offset NEXT
+weave projects git "$project" apply APPROVAL
+weave projects git "$project" status
+weave projects git "$project" diff src/main.ts
+weave projects git "$project" commit -m 'Update the entry point' --author 'Your Name' --email 'your-address@example.org'
+weave projects git "$project" apply COMMIT_APPROVAL
+weave projects git "$project" push
+weave projects git "$project" apply PUSH_APPROVAL
+```
+
+Use `--keep-local` on the GitHub command to link a baseline. Use
+`branch NAME`, `switch NAME` or `pull` for another review. An interrupted
+`apply` takes the same approval. `abandon APPROVAL` clears unfinished
+preparation after checking for a completed publication.
+
+Public imports can use anonymous GitHub access. Private repositories
+and pushes use a separate repository grant. In the owner terminal,
+obtain a dedicated fine-grained token for one repository with Contents
+read, or read and write for a Project that can push. Use the least
+access required. Do not use a machine login, place a token in a command
+argument or paste it into a Thread. From `cloud/`, using a protected
+single-token file outside all shared directories, run
+
+```sh
+npm run owner -- --project "$project" github-authorize owner/repository read < "$token_file"
+npm run owner -- --project "$project" github-status
+npm run owner -- --project "$project" github-revoke owner/repository
+```
+
+Use `write` instead of `read` only for push access. The broker restricts
+calls to the named repository and checks its numeric identity. Sealing
+binds the grant to the Project and permission generation. Revocation
+removes its use in Weave. Revoke the token on GitHub separately to
+invalidate it everywhere. No token goes to a paired page, agent, Sprite
+or Working Tree. Push approvals govern the built-in Git operations.
+They do not sandbox code that uses its own credentials.
+
+GitHub can throttle access, truncate [recursive trees](https://docs.github.com/en/rest/git/trees#get-a-tree)
+or reject [large Git blobs](https://docs.github.com/en/rest/git/blobs#get-a-blob).
+Use a Mac folder import for an incomplete listing. Large selections use
+a verified [archive](https://docs.github.com/en/rest/repos/contents#download-a-repository-archive-tar)
+where practical. Excluded regular files, symbolic links and submodule
+entries stay in Git by their existing object IDs. Weave does not run
+Git hooks, fetch submodules or replace Git LFS pointer files with external
+objects. Text diffs are bounded. Review binary and large files separately.
+
 ### Owner import into the original Working Tree
 
 Run the owner tool from `cloud/` on the Mac. Point it at the **root** of

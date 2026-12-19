@@ -127,7 +127,7 @@ export class NativeThreads {
     if(!await this.#supports('cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
     return this.#request(request);
   },()=>this.#listeners.forEach(notify=>notify()));
-  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean} = { tree: false, download: false, compute: false, blocked: false };
+  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean} = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -157,9 +157,10 @@ export class NativeThreads {
         const blocked = reply.features.includes('inferenceBlocked');
         const projects=tree && reply.features.includes('cloudProjectsV1');
         const before = this.#service;
+        const git = projects && reply.features.includes('projectGitV1');
         const folder = projects && !!this.projectFolder && reply.features.includes('projectFilesV1');
-        if (folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }) };
+        if (git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
+          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }) };
           this.#serviceListeners.forEach(notify => notify());
         }
       }
@@ -246,7 +247,7 @@ export class NativeThreads {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await new Promise<DirectoryReply>((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('Thread directory timed out.')), timeout);
+        timer = setTimeout(() => reject(new Error('Thread directory timed out.')), request.kind === 'projectGit' ? 180_000 : timeout);
         this.route(nativeDirectory)({
           closed: () => reject(new Error('Thread directory disconnected.')),
           message: (text) => {

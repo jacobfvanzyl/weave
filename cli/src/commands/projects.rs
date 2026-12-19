@@ -68,6 +68,10 @@ enum ProjectsCommand {
         #[arg(long,default_value_t=format!("create-{}",weave_remote::pairing::random_id(16)),hide_default_value=true)]
         key: String,
     },
+    /// Preview a GitHub repository and branch. The resulting review is applied with projects git.
+    Github(super::api::git::Github),
+    /// Inspect history and diffs, then review and approve local or remote Git changes.
+    Git(super::api::git::Args),
     /// Preview a local folder, then repeat with --approve to import its reviewed contents.
     #[cfg(unix)]
     Import {
@@ -230,6 +234,8 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
         .command
         .unwrap_or_else(|| ProjectsCommand::List(JsonArgs::default()))
     {
+        ProjectsCommand::Github(args)=>return super::api::git::github(args).await,
+        ProjectsCommand::Git(args)=>return super::api::git::command(args).await,
         ProjectsCommand::Create { name, key } => {
             return super::api::create_project(key, name).await;
         }

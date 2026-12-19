@@ -10,6 +10,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { CloudProject } from '@/host/cloud-projects';
 import type { NativeThreads } from '@/host/native-threads';
+import { ProjectGit } from './project-git';
 import { FolderImport } from './project-import';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
@@ -65,7 +66,8 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
   const projects = useProjects(client);
   const [id, select] = useState(initial);
   const project = id ? projects?.byId.get(id) : undefined;
-  const [panel, open] = useState<'folder'>();
+  const [panel, open] = useState<'folder' | 'github' | 'git'>();
+  const [start, source] = useState<'empty' | 'folder' | 'github'>('empty');
   const [adding, add] = useState(false);
   const [name, rename] = useState('');
   const [busy, wait] = useState(false);
@@ -112,6 +114,8 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
         const result = await client.projects.create(key, input);
         if (alive.current) {
           pick(result.id);
+          if (start !== 'empty') open(start);
+          source('empty');
           rename('');
         }
       }
@@ -129,7 +133,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
         if (!open && !busy) onClose();
       }}
     >
-      <DialogContent className='flex max-h-[85dvh] min-w-0 flex-col overflow-y-auto sm:max-w-lg'>
+      <DialogContent className='flex max-h-[85dvh] min-w-0 flex-col overflow-y-auto sm:max-w-lg pointer-coarse:[&_button]:min-h-11 pointer-coarse:[&_button]:min-w-11'>
         <DialogHeader>
           <DialogTitle className='flex min-w-0 items-center gap-2 pr-7'>
             {(id || adding) && (
@@ -149,9 +153,11 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
             {project
               ? panel === 'folder'
                 ? 'Import a copy from this Mac. The original folder stays on this Mac.'
-                : 'Threads and Processes in this Project share its Working Tree.'
+                : panel === 'git' || panel === 'github'
+                  ? 'Review changes shared by this Project. Only an approved push changes GitHub.'
+                  : 'Threads and Processes in this Project share its Working Tree.'
               : adding
-                ? 'Start with an empty Working Tree. You can import files after creating it.'
+                ? 'Each Project gets its own Working Tree. Review files before importing them.'
                 : 'Choose a Project to work on across your devices.'}
           </DialogDescription>
         </DialogHeader>
@@ -180,10 +186,46 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
                 placeholder='My project'
               />
             </label>
+            {(client.service().folder || client.service().git) && (
+              <fieldset className='grid gap-2 text-sm'>
+                <legend className='mb-2'>Start with</legend>
+                {(['empty', 'folder', 'github'] as const).map(
+                  (item) =>
+                    (item === 'empty' ||
+                      (item === 'folder' ? client.service().folder : client.service().git)) && (
+                      <label key={item} className='flex items-center gap-2 py-1'>
+                        <input
+                          type='radio'
+                          name='source'
+                          checked={item === start}
+                          disabled={busy}
+                          onChange={() => source(item)}
+                        />
+                        {
+                          { empty: 'Empty Working Tree', folder: 'Mac folder', github: 'GitHub repository' }[
+                            item
+                          ]
+                        }
+                      </label>
+                    ),
+                )}
+              </fieldset>
+            )}
             <Button busy={busy} disabled={!name.trim()} type='submit'>
               Create Project
             </Button>
           </form>
+        ) : project && (panel === 'github' || panel === 'git') ? (
+          <ProjectGit
+            key={project.id}
+            project={project}
+            repository={client.projects}
+            importing={panel === 'github'}
+            busy={busy}
+            wait={wait}
+            onDone={() => open(undefined)}
+            onFiles={() => onFiles(project)}
+          />
         ) : project && panel === 'folder' && client.projectFolder ? (
           <FolderImport
             key={project.id}
@@ -223,6 +265,16 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
               )}
             </div>
             <div className='flex flex-wrap gap-2 empty:hidden'>
+              {client.service().git && (
+                <Button variant='outline' disabled={busy} onClick={() => open('git')}>
+                  Git
+                </Button>
+              )}
+              {client.service().git && (
+                <Button variant='outline' disabled={busy} onClick={() => open('github')}>
+                  Import GitHub
+                </Button>
+              )}
               {client.service().folder && (
                 <Button variant='outline' disabled={busy} onClick={() => open('folder')}>
                   Import folder

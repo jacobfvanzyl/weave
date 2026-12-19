@@ -1,4 +1,10 @@
-import type { CloudProject, DirectoryReply, DirectoryRequest } from '../../../protocol/thread/v2';
+import type {
+  CloudProject,
+  DirectoryReply,
+  DirectoryRequest,
+  GitAction,
+  GitResult,
+} from '../../../protocol/thread/v2';
 import { WorkingTreeFiles } from './working-tree';
 
 export type { CloudProject };
@@ -63,6 +69,24 @@ export class ProjectDirectory {
     }
     this.#value = { items: reply.projects, byId, threads };
     this.notify();
+  }
+  async git(project: string, action: GitAction): Promise<GitResult> {
+    if (!this.#value?.byId.has(project)) throw Error('Reopen the original Project.');
+    const reply = await this.request({ kind: 'projectGit', project, action });
+    if (reply.kind !== 'projectGit' || reply.project !== project)
+      throw Error('Git returned a different Project.');
+    const result = reply.result;
+    if (result.kind === 'refused') throw Error(result.reason);
+    if (
+      'approval' in action &&
+      ('approval' in result
+        ? result.approval
+        : result.kind === 'review'
+          ? result.review.approval
+          : undefined) !== action.approval
+    )
+      throw Error('Git approval could not be verified. Open the original review.');
+    return result;
   }
   async create(key: string, name: string) {
     const reply = await this.request({ kind: 'createProject', key, name });

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { signIn } from "./chatgpt-login.ts";
 import { z } from "zod";
+import { repository } from "../cloud/git/model.ts";
 import { projectId } from "../cloud/projects.ts";
 import { computer } from "./computer-admin.ts";
 import { backup, treeStatus, verifyArchive } from "./tree-backup.ts";
@@ -56,7 +57,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "For Project status, verification or backup, prefix the command with --project ID. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -77,11 +78,16 @@ function credentials() {
 async function run(input: string[]) {
   const project = input[0] === "--project" ? projectId.parse(input[1]) : undefined;
   const [command, arg, ...rest] = project ? input.slice(2) : input;
-  if (project && !["tree-status", "tree-verify", "tree-backup"].includes(command)) return fail(usage);
+  const github = ["github-status", "github-authorize", "github-revoke"].includes(command);
+  if (github && !project) return fail(usage);
+  if (project && !github && !["tree-status", "tree-verify", "tree-backup"].includes(command))
+    return fail(usage);
   if (
-    (rest.length && !(command === "tree-import" && rest.length === 1)) ||
+    (rest.length && !(["tree-import", "github-authorize"].includes(command) && rest.length === 1)) ||
     (arg !== undefined &&
       ![
+        "github-authorize",
+        "github-revoke",
         "init",
         "pair",
         "revoke-device",
@@ -120,6 +126,9 @@ async function run(input: string[]) {
       "check-subscription",
       "revoke-device",
       "revoke-grant",
+      "github-status",
+      "github-authorize",
+      "github-revoke",
       "tree-status",
       "tree-backup",
       "tree-preview",
@@ -168,6 +177,39 @@ async function run(input: string[]) {
     }
     return r;
   };
+  if (github) {
+    const summary = z.strictObject({
+      project: projectId,
+      repository: repository.nullable(),
+      access: z.enum(["read", "write", "revoked"]).nullable(),
+      epoch: z.int().nonnegative(),
+    });
+    let target: string | undefined, expect: string | undefined;
+    if (command !== "github-status") {
+      target = repository.parse(arg);
+      if (command === "github-authorize") {
+        expect = z.enum(["read", "write"]).parse(rest[0]);
+        if (process.stdin.isTTY)
+          return fail("Provide a dedicated single-repository token on standard input.");
+        let input = "";
+        for await (const chunk of process.stdin) {
+          input += chunk.toString();
+          if (input.length > 1024) return fail("Unexpected credential length.");
+        }
+        const secret = input.trim();
+        if (!/^[a-zA-Z0-9_.-]{16,512}$/.test(secret)) return fail("Expected one single-repository token.");
+        await post("github/authorize", { repository: target, access: expect, token: secret });
+      } else {
+        expect = "revoked";
+        await post("github/revoke", { repository: target });
+      }
+    }
+    const state = summary.parse(await (await post("github/status")).json());
+    if (state.project !== project || (target && (target !== state.repository || expect !== state.access)))
+      return fail("Grant change is unconfirmed. Check github-status.");
+    console.log(JSON.stringify(state));
+    return;
+  }
   if (command === "tree-preview" || command === "tree-import") {
     if (!arg || (command === "tree-import" && !rest[0])) return fail(usage);
     const output = await importTree(

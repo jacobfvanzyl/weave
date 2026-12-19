@@ -2,6 +2,7 @@
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
+use weave_thread_protocol::v2::GitAction;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
 use weave_thread_protocol::v2::TreeAction;
@@ -14,6 +15,60 @@ use weave_thread_protocol::v2::TreeAction;
     deny_unknown_fields
 )]
 pub enum Call {
+    #[serde(rename = "git.status")]
+    GitStatus {
+        project: String,
+        revision: Option<String>,
+        offset: Option<u64>,
+    },
+    #[serde(rename = "git.diff")]
+    GitDiff {
+        project: String,
+        revision: String,
+        head: Option<String>,
+        path: String,
+    },
+    #[serde(rename = "git.github")]
+    GitGithub {
+        project: String,
+        repository: String,
+        branch: Option<String>,
+        keep_local: Option<bool>,
+    },
+    #[serde(rename = "git.commit")]
+    GitCommit {
+        project: String,
+        revision: String,
+        message: String,
+        author: String,
+        email: String,
+    },
+    #[serde(rename = "git.branch")]
+    GitBranch {
+        project: String,
+        revision: String,
+        name: String,
+    },
+    #[serde(rename = "git.switch")]
+    GitSwitch {
+        project: String,
+        revision: String,
+        name: String,
+    },
+    #[serde(rename = "git.pull")]
+    GitPull { project: String, revision: String },
+    #[serde(rename = "git.push")]
+    GitPush { project: String, revision: String },
+    #[serde(rename = "git.review")]
+    GitReview {
+        project: String,
+        approval: String,
+        offset: u64,
+    },
+    #[serde(rename = "git.apply")]
+    GitApply { project: String, approval: String },
+    #[serde(rename = "git.abandon")]
+    GitAbandon { project: String, approval: String },
     #[serde(rename = "project.list")]
     ProjectList {},
     #[serde(rename = "project.create")]
@@ -272,6 +327,95 @@ pub enum Call {
 impl Call {
     pub(super) fn directory(self) -> Option<DirectoryRequest> {
         match self {
+            Self::GitStatus {
+                project,
+                revision,
+                offset,
+            } => {
+                let action = GitAction::Status { revision, offset };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitDiff {
+                project,
+                revision,
+                head,
+                path,
+            } => {
+                let action = GitAction::Diff {
+                    revision,
+                    head,
+                    path,
+                };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitGithub {
+                project,
+                repository,
+                branch,
+                keep_local,
+            } => {
+                let action = GitAction::Github {
+                    repository,
+                    branch,
+                    keep_local,
+                };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitCommit {
+                project,
+                revision,
+                message,
+                author,
+                email,
+            } => {
+                let action = GitAction::Commit {
+                    revision,
+                    message,
+                    author,
+                    email,
+                };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitBranch {
+                project,
+                revision,
+                name,
+            } => {
+                let action = GitAction::Branch { revision, name };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitSwitch {
+                project,
+                revision,
+                name,
+            } => {
+                let action = GitAction::Switch { revision, name };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitPull { project, revision } => {
+                let action = GitAction::Pull { revision };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitPush { project, revision } => {
+                let action = GitAction::Push { revision };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitReview {
+                project,
+                approval,
+                offset,
+            } => {
+                let action = GitAction::Review { approval, offset };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitApply { project, approval } => {
+                let action = GitAction::Apply { approval };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
+            Self::GitAbandon { project, approval } => {
+                let action = GitAction::Abandon { approval };
+                Some(DirectoryRequest::ProjectGit { project, action })
+            }
             Self::TreeList {
                 project,
                 path,

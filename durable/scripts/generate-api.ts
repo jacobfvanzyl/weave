@@ -25,16 +25,19 @@ const variants = methods.map(({ name, input }) => {
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
-  if (name.startsWith("process.") || name.startsWith("tree.")) {
+  if (name.startsWith("process.") || name.startsWith("tree.") || name.startsWith("git.")) {
     const keys = fields.map((s) => s.split(":")[0]);
     const args = keys.join(", ");
     const tree = name.startsWith("tree.");
-    const type = tree ? "Tree" : "Process";
+    const type = tree ? "Tree" : name.startsWith("git.") ? "Git" : "Process";
     const inner = keys.filter((field) => field !== "project").join(", ");
     const action = `${type}Action::${variant.slice(type.length)}{${inner}}`;
-    const route = keys.includes("project")
-      ? `match project { Some(project) => DirectoryRequest::Project${type}{project,action}, None => DirectoryRequest::${type}{action} }`
-      : `DirectoryRequest::${type}{action}`;
+    const route =
+      type === "Git"
+        ? "DirectoryRequest::ProjectGit { project, action }"
+        : keys.includes("project")
+          ? `match project { Some(project) => DirectoryRequest::Project${type}{project,action}, None => DirectoryRequest::${type}{action} }`
+          : `DirectoryRequest::${type}{action}`;
     actions.push(`Self::${variant}{${args}} => {let action=${action};Some(${route})}`);
   }
   return '#[serde(rename = "' + name + '")] ' + variant + " { " + fields.join(", ") + " }";
@@ -45,6 +48,7 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
 use serde::Deserialize;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
+use weave_thread_protocol::v2::GitAction;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::TemplateDefinition;
 use weave_thread_protocol::v2::TreeAction;

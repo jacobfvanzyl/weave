@@ -1,5 +1,331 @@
 [
   {
+    "name": "git.status",
+    "description": "Inspect local Git branches, pending work and changes in this Project.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.diff",
+    "description": "Inspect a file at a Working Tree revision against the current commit.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "head": {
+          "type": "string",
+          "minLength": 1
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "path"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.github",
+    "description": "Preview a GitHub import or link from an owner/repository and branch.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "branch": {
+          "type": "string",
+          "minLength": 1
+        },
+        "keepLocal": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project",
+        "repository"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.commit",
+    "description": "Review a local commit of the complete Working Tree revision.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1
+        },
+        "email": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "message",
+        "author",
+        "email"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.branch",
+    "description": "Review creating and selecting a local branch.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.switch",
+    "description": "Review switching the shared Working Tree to a local branch.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.pull",
+    "description": "Review a fast-forward from the linked GitHub branch.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.push",
+    "description": "Review the exact remote, ref and commits before pushing.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "revision": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "revision"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.review",
+    "description": "Read another page of this Git review.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "project",
+        "approval",
+        "offset"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.apply",
+    "description": "Approve this exact Git review. Repeat while progress is returned.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "approval"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "git.abandon",
+    "description": "Discard unpublished preparation after checking the exact receipt.",
+    "access": "owner",
+    "output": "git",
+    "input": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A named cloud Project ID from project.list."
+        },
+        "approval": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "project",
+        "approval"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "project.list",
     "description": "List cloud Projects and the Threads bound to them.",
     "access": "owner",

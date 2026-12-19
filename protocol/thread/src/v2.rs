@@ -683,6 +683,247 @@ pub struct ProjectThread {
     pub thread_id: String,
 }
 
+/// Repository controls belong to the paired person. No bearer, local path or arbitrary URL.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum GitAction {
+    Status {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offset: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<String>,
+    },
+    Diff {
+        path: String,
+        revision: String,
+        head: Option<String>,
+    },
+    Github {
+        repository: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        branch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep_local: Option<bool>,
+    },
+    Commit {
+        message: String,
+        author: String,
+        email: String,
+        revision: String,
+    },
+    Branch {
+        name: String,
+        revision: String,
+    },
+    Switch {
+        name: String,
+        revision: String,
+    },
+    Pull {
+        revision: String,
+    },
+    Push {
+        revision: String,
+    },
+    Review {
+        approval: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        offset: u64,
+    },
+    Apply {
+        approval: String,
+    },
+    Abandon {
+        approval: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum GitIntent {
+    Github,
+    Commit,
+    Branch,
+    Switch,
+    Pull,
+    Push,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum GitChange {
+    Add,
+    Replace,
+    Delete,
+    Mode,
+    Keep,
+    Exclude,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "camelCase")]
+pub enum GitAccess {
+    Public,
+    Read,
+    Write,
+    Revoked,
+    Local,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GitLine {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    pub action: GitChange,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub size: u64,
+    pub executable: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GitRef {
+    pub name: String,
+    pub head: Option<String>,
+    pub upstream: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GitRevision {
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub revision: u64,
+    pub revision_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GitReview {
+    pub approval: String,
+    pub intent: GitIntent,
+    pub repository: Option<String>,
+    pub branch: String,
+    pub current: Option<String>,
+    pub target: Option<String>,
+    pub base: GitRevision,
+    pub message: String,
+    pub author: Option<String>,
+    pub email: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub additions: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub replacements: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub deletions: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub excluded: u64,
+    pub keep_local: bool,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub kept: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub bytes: u64,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub commits: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct GitSummary {
+    pub branch: GitRef,
+    pub branches: Vec<GitRef>,
+    pub repository: Option<String>,
+    pub access: GitAccess,
+    pub linked: bool,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub ahead: u64,
+    pub base: GitRevision,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub changes: u64,
+    pub pending: Option<String>,
+    pub author: Option<String>,
+    pub email: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum GitResult {
+    Status {
+        summary: Box<GitSummary>,
+        entries: Vec<GitLine>,
+        next: Option<u64>,
+    },
+    Diff {
+        path: String,
+        revision: String,
+        patch: String,
+        binary: bool,
+        limited: bool,
+    },
+    Review {
+        review: Box<GitReview>,
+        entries: Vec<GitLine>,
+        next: Option<u64>,
+    },
+    Progress {
+        approval: String,
+        phase: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        completed: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        total: u64,
+    },
+    Done {
+        intent: GitIntent,
+        approval: String,
+        branch: String,
+        head: Option<String>,
+        base: GitRevision,
+    },
+    Abandoned {
+        approval: String,
+    },
+    Refused {
+        reason: String,
+        retryable: bool,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -692,6 +933,10 @@ pub struct ProjectThread {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    ProjectGit {
+        project: String,
+        action: GitAction,
+    },
     Projects {},
     CreateProject {
         key: String,
@@ -767,6 +1012,10 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    ProjectGit {
+        project: String,
+        result: Box<GitResult>,
+    },
     Projects {
         projects: Vec<CloudProject>,
         links: Vec<ProjectThread>,

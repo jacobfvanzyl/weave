@@ -3,6 +3,7 @@
 import type {
   Cursor,
   CloudProject,
+  GitResult,
   ProjectThread,
   Body,
   Item,
@@ -54,6 +55,7 @@ type Outputs = {
   projects: { projects: CloudProject[]; links: ProjectThread[] };
   project: { key: string; project: CloudProject };
   tree: TreeResult;
+  git: GitResult;
   resources: ResourceChoices;
   processResources: Extract<ProcessResult, { kind: "resources" }>;
   templates: { refs: string[] };
@@ -120,7 +122,72 @@ const project = {
   ...string,
   description: "A cloud Project ID from project.list. Omit for the original Working Tree.",
 };
+const cloudId = { ...string, description: "A named cloud Project ID from project.list." };
 export const operations = {
+  "git.status": operation(
+    "Inspect local Git branches, pending work and changes in this Project.",
+    "owner",
+    "git",
+    { project: cloudId, revision: string, offset: integer },
+    ["revision", "offset"],
+  ),
+  "git.diff": operation(
+    "Inspect a file at a Working Tree revision against the current commit.",
+    "owner",
+    "git",
+    { project: cloudId, revision: string, head: string, path: string },
+    ["head"],
+  ),
+  "git.github": operation(
+    "Preview a GitHub import or link from an owner/repository and branch.",
+    "owner",
+    "git",
+    { project: cloudId, repository: string, branch: string, keepLocal: boolean },
+    ["branch", "keepLocal"],
+  ),
+  "git.commit": operation("Review a local commit of the complete Working Tree revision.", "owner", "git", {
+    project: cloudId,
+    revision: string,
+    message: string,
+    author: string,
+    email: string,
+  }),
+  "git.branch": operation("Review creating and selecting a local branch.", "owner", "git", {
+    project: cloudId,
+    revision: string,
+    name: string,
+  }),
+  "git.switch": operation("Review switching the shared Working Tree to a local branch.", "owner", "git", {
+    project: cloudId,
+    revision: string,
+    name: string,
+  }),
+  "git.pull": operation("Review a fast-forward from the linked GitHub branch.", "owner", "git", {
+    project: cloudId,
+    revision: string,
+  }),
+  "git.push": operation("Review the exact remote, ref and commits before pushing.", "owner", "git", {
+    project: cloudId,
+    revision: string,
+  }),
+  "git.review": operation("Read another page of this Git review.", "owner", "git", {
+    project: cloudId,
+    approval: string,
+    offset: integer,
+  }),
+  "git.apply": operation(
+    "Approve this exact Git review. Repeat while progress is returned.",
+    "owner",
+    "git",
+    { project: cloudId, approval: string },
+  ),
+  "git.abandon": operation(
+    "Discard unpublished preparation after checking the exact receipt.",
+    "owner",
+    "git",
+    { project: cloudId, approval: string },
+  ),
+
   "project.list": operation("List cloud Projects and the Threads bound to them.", "owner", "projects", {}),
   "project.create": operation("Create a Project with its own private Working Tree.", "owner", "project", {
     key,

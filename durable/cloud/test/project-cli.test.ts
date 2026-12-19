@@ -7,6 +7,7 @@ import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
+import { githubFixture } from "./git-fixture.ts";
 
 const binary = process.env.WEAVE_TEST_TREE_CLI;
 const options = { skip: !binary || process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 180000 };
@@ -187,5 +188,71 @@ test(
     await json(...local, "--approve", folder.approval);
     assert.equal((await read("hello")).toString(), "hi");
     assert.equal((await list()).items.length, 5);
+  },
+);
+
+test(
+  "paired CLI and machine catalog review GitHub, diff, commit and push through the real Worker",
+  options,
+  async (t) => {
+    const fixture = githubFixture(t);
+    fixture.state.private = true;
+    const head = fixture.save({ "example.rs": "initial\n" });
+    const p = await privateTree(t, fixture.setup);
+    await p.operator("tree/initialize", bootstrap);
+    const { json, cli } = await client(t, p);
+    const {
+      project: { id },
+    } = await json("projects", "create", "Code");
+    const command = ["projects", "git", id];
+    const apply = (approval: string) => json(...command, "apply", approval);
+    const view = (args: string[]) => json(...command, ...args);
+    const args = ["projects", "github", id, fixture.repo];
+    await cli(args, /denied/);
+    const target = { project: id, repository: fixture.repo };
+    await p.operator("github/authorize", { ...target, token: fixture.token, access: "write" });
+    const source = await json(...args);
+    assert.equal(source.review.target, head);
+    assert.equal((await view(["review", source.review.approval])).review.intent, "github");
+    await apply(source.review.approval);
+    const status = await json("api", "call", "git.status", "--args", JSON.stringify({ project: id }));
+    assert.equal(status.summary.changes, 0);
+    const tablet = await pair(p);
+    const edited = await tablet.catalog({
+      kind: "projectTree",
+      project: id,
+      action: {
+        kind: "write",
+        path: "example.rs",
+        key: "edit",
+        expected: status.summary.base.revisionId,
+        data: btoa("from tablet\n"),
+      },
+    });
+    assert.ok(edited.kind === "tree" && edited.result.kind === "saved");
+    assert.match((await view(["diff", "example.rs"])).patch, /\+from tablet/);
+    const review = await view([
+      "commit",
+      "-m",
+      "Local change",
+      "--author",
+      "Fixture",
+      "--email",
+      "author@example.invalid",
+    ]);
+    const receipt = await apply(review.review.approval);
+    const push = await view(["push"]);
+    assert.equal(push.review.target, receipt.head);
+    assert.equal(fixture.tip(), head);
+    assert.equal(fixture.state.uploads, 0);
+    await apply(push.review.approval);
+    assert.equal(fixture.tip(), receipt.head);
+    assert.equal(fixture.text("show", "main:example.rs"), "from tablet");
+    const next = await view(["branch", "from-cli"]);
+    await apply(next.review.approval);
+    assert.equal((await view([])).summary.branch.name, "from-cli");
+    const back = await view(["switch", "main"]);
+    await apply(back.review.approval);
+    assert.equal((await view([])).summary.branch.name, "main");
   },
 );

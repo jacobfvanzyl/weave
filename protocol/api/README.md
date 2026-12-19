@@ -64,6 +64,19 @@ an optional Template. File operations and `process.resources` and
 Working Tree. Process approval identifies a saved proposal and cannot
 change its Project. Pi can only work with the tree assigned to its Thread.
 
+### Project Git operations
+
+`git.status` takes a Project ID. Pin the returned Working Tree revision
+and current commit for `git.diff`. Request a review with `git.github`,
+`git.branch`, `git.switch`, `git.commit`, `git.pull` or `git.push`.
+Read remaining paths with `git.review` and its next offset. Only the
+paired person can `git.apply` an exact approval. A push approval can send
+file contents to GitHub. While the result is `progress`, repeat the same
+request. The terminal receipt is replayable. An unfinished operation
+remains visible in `git.status`. Use `git.abandon` to discard unpublished
+preparation. These operations are absent from child and agent discovery.
+For credentials and examples see the [owner guide](../../cloud/README.md#github-import-and-git).
+
 ## Resource selection
 
 On a paired directory with `resourceChoicesV1`, the app's **Thread resources**
