@@ -3,6 +3,7 @@ import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/t
 import { NativeThreads, type State } from '../native-threads';
 import { comparePrompt, richReply, richResource } from './rich-fixture';
 import { fixtureChoices, processFixture } from './process-fixture';
+import { syncFixture } from './sync-fixture';
 
 const title = 'Fix the reconnect test';
 const first = 'wt-d_01234567890123456789';
@@ -11,7 +12,7 @@ const initial = (): State => ({
   queued: [], partial: '', head: { generation: 'fixture', entryId: 0 },
 });
 
-export function nativeFixture(home = false) {
+export function nativeFixture(home = false, sync = false) {
   const process = processFixture(first);
   const pins = new Map<string, string>();
   const items: (Item | undefined)[] = [
@@ -50,8 +51,14 @@ export function nativeFixture(home = false) {
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
         if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: [
+          ...(sync ? ['cloudProjectsV1', 'projectSyncV1'] : []),
           'resourceChoicesV1', 'overviewV1', 'processListV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1'] : []),
         ] }));
+        if (sync && request.kind === 'projects') {
+          return events.message(JSON.stringify({
+            kind: 'projects', projects: [{ name: 'Fieldwork', id: 'p-12345678901234567890', createdAt: updatedAt }], links: [],
+          }));
+        }
         if (request.kind === 'tree' && home) {
           const revision = 'f'.repeat(64);
           const readme = 'A synthetic Working Tree for the offline layout check.';
@@ -153,6 +160,6 @@ export function nativeFixture(home = false) {
     // Pause for the browser check. Never fetch or export mock bytes.
     progress(Math.min(4 << 20, file.size));
     if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
-  });
+  }, undefined, sync ? syncFixture() : undefined);
   return client;
 }

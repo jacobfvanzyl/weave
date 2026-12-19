@@ -161,9 +161,14 @@ inherited environment and sets `PATH=/usr/bin:/bin` and `PWD`.
 
 ## Use the personal cloud installation
 
-See [Cloudflare setup and recovery](cloud/README.md) for pairing, the
-shared Working Tree, [project import](cloud/README.md#import-a-project), a reusable Fly Sprite and the separate
-inference gate. The private PandoFS service uses one R2 bucket. It can
+Already paired? Open **Home → Projects & files → New Project**. Choose a
+[Mac folder](cloud/README.md#import-a-mac-folder) or a [GitHub repository](cloud/README.md#github-import-and-git),
+review the files, then choose **New Thread** in that Project. A folder import
+is a one-time copy. Turn on [Folder sync](cloud/README.md#sync-a-mac-folder)
+to keep working in the same directory on your Mac.
+
+See [Cloudflare setup and recovery](cloud/README.md) for pairing, private
+Working Trees, a reusable Fly Sprite and the separate inference gate. The private PandoFS service uses one R2 bucket. It can
 serve files while all Computers are offline. See the
 [incremental Working Tree measurements](docs/research/2026-12-18-incremental-working-trees.md)
 for project sizes, transfer times, recovery and costs, and the

@@ -29,7 +29,7 @@ test(
       const body = encode(request, project);
       const r = await send(body, device.projectHeaders(body));
       assert.equal(r.status, 200);
-      return ((await r.json()) as {value:any}).value;
+      return ((await r.json()) as { value: any }).value;
     };
     const head = { kind: "head" };
     const bytes = encode(head);
@@ -55,6 +55,20 @@ test(
     assert.deepEqual(await rpc(publish, red, b), outcome);
     assert.deepEqual(await rpc({ ...publish, kind: "proof" }), outcome.head);
     assert.equal((await rpc(head, blue)).revision, 1);
+    const browse = { kind: "browsePage", path: "", cursor: null, base: outcome.head };
+    const directory = await rpc(browse);
+    assert.equal(directory.next, null);
+    assert.equal(directory.items[0].path, path);
+    assert.equal(directory.items[0].id, sha(text));
+    for (const bad of [
+      { path: "../../outside" },
+      { path: ".git" },
+      { path: "dist/private" },
+      { limit: 1000 },
+      { staged: { operation, token } },
+    ]) {
+      assert.equal((await send(encode({ ...browse, ...bad }))).status, 400);
+    }
     const read = {
       kind: "readFiles",
       base: outcome.head,

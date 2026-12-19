@@ -39,7 +39,7 @@ const OPEN: OFlags = OFlags::RDONLY
     .union(OFlags::NOFOLLOW)
     .union(OFlags::NONBLOCK);
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
 pub struct Rules {
     names: Vec<String>,
     prefixes: Vec<String>,
@@ -181,8 +181,9 @@ struct Index {
     commit: Option<String>,
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<std::process::Output> {
-    Command::new("/usr/bin/git")
+pub(in crate::project) fn git_command(root: &Path) -> Command {
+    let mut command = Command::new("/usr/bin/git");
+    command
         .current_dir(root)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
@@ -199,7 +200,11 @@ fn git(root: &Path, args: &[&str]) -> Result<std::process::Output> {
             "core.hooksPath=/dev/null",
             "-c",
             "core.untrackedCache=false",
-        ])
+        ]);
+    command
+}
+fn git(root: &Path, args: &[&str]) -> Result<std::process::Output> {
+    git_command(root)
         .args(args)
         .output()
         .context("Local Git is needed to inspect this checkout.")

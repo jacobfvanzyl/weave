@@ -110,7 +110,8 @@ export function FolderImport({
   send,
   onDone,
   onFiles,
-}: PanelProps & { send: LocalFolder }) {
+  onSync,
+}: PanelProps & { send: LocalFolder; onSync?(approval: string, include: boolean): void }) {
   const [review, show] = useState<FolderReview>();
   const [receipt, finish] = useState<FolderReceipt>();
   const [pending, start] = useState<FolderAction['kind']>();
@@ -146,8 +147,13 @@ export function FolderImport({
           {receipt.changes.toLocaleString()} files imported into {project.name} at revision{' '}
           {receipt.published.revision}.
         </p>
-        <div className='flex gap-2'>
+        <div className='flex flex-wrap gap-2'>
           <Button onClick={onFiles}>Open files</Button>
+          {onSync && review && (
+            <Button variant='outline' onClick={() => onSync(review.approval, review.includeUntracked)}>
+              Set up sync
+            </Button>
+          )}
           <Button variant='outline' onClick={onDone}>
             Back to Project
           </Button>

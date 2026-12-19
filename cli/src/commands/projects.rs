@@ -48,6 +48,9 @@ use crate::host::Target;
 use crate::projects;
 use crate::projects::Listed;
 
+#[cfg(unix)]
+mod sync;
+
 pub const LOG: &str = "warn";
 
 /// What this command says hello to Hosts as.
@@ -72,6 +75,9 @@ enum ProjectsCommand {
     Github(super::api::git::Github),
     /// Inspect history and diffs, then review and approve local or remote Git changes.
     Git(super::api::git::Args),
+    /// Attach a local folder to a cloud Project and manage bidirectional sync.
+    #[cfg(unix)]
+    Sync(sync::Args),
     /// Preview a local folder, then repeat with --approve to import its reviewed contents.
     #[cfg(unix)]
     Import {
@@ -234,8 +240,10 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
         .command
         .unwrap_or_else(|| ProjectsCommand::List(JsonArgs::default()))
     {
-        ProjectsCommand::Github(args)=>return super::api::git::github(args).await,
-        ProjectsCommand::Git(args)=>return super::api::git::command(args).await,
+        #[cfg(unix)]
+        ProjectsCommand::Sync(args) => return sync::command(args).await,
+        ProjectsCommand::Github(args) => return super::api::git::github(args).await,
+        ProjectsCommand::Git(args) => return super::api::git::command(args).await,
         ProjectsCommand::Create { name, key } => {
             return super::api::create_project(key, name).await;
         }

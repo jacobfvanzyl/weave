@@ -12,6 +12,7 @@ import type { CloudProject } from '@/host/cloud-projects';
 import type { NativeThreads } from '@/host/native-threads';
 import { ProjectGit } from './project-git';
 import { FolderImport } from './project-import';
+import { ProjectSync } from './project-sync';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
@@ -66,7 +67,8 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
   const projects = useProjects(client);
   const [id, select] = useState(initial);
   const project = id ? projects?.byId.get(id) : undefined;
-  const [panel, open] = useState<'folder' | 'github' | 'git'>();
+  const [panel, open] = useState<'folder' | 'github' | 'git' | 'sync'>();
+  const [imported, setImported] = useState<{ approval: string; include: boolean }>();
   const [start, source] = useState<'empty' | 'folder' | 'github'>('empty');
   const [adding, add] = useState(false);
   const [name, rename] = useState('');
@@ -96,6 +98,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
   const pick = (next?: string) => {
     report('');
     open(undefined);
+    setImported(undefined);
     select(next);
     add(false);
   };
@@ -151,11 +154,13 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
           </DialogTitle>
           <DialogDescription>
             {project
-              ? panel === 'folder'
-                ? 'Import a copy from this Mac. The original folder stays on this Mac.'
-                : panel === 'git' || panel === 'github'
-                  ? 'Review changes shared by this Project. Only an approved push changes GitHub.'
-                  : 'Threads and Processes in this Project share its Working Tree.'
+              ? panel === 'sync'
+                ? 'Two-way sync between this Mac and the Project’s Working Tree.'
+                : panel === 'folder'
+                  ? 'Import a copy from this Mac. The original folder stays on this Mac.'
+                  : panel === 'git' || panel === 'github'
+                    ? 'Review changes shared by this Project. Only an approved push changes GitHub.'
+                    : 'Threads and Processes in this Project share its Working Tree.'
               : adding
                 ? 'Each Project gets its own Working Tree. Review files before importing them.'
                 : 'Choose a Project to work on across your devices.'}
@@ -226,11 +231,27 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
             onDone={() => open(undefined)}
             onFiles={() => onFiles(project)}
           />
+        ) : project && panel === 'sync' && client.projectSync ? (
+          <ProjectSync
+            key={project.id}
+            send={client.projectSync}
+            project={project.id}
+            imported={imported}
+            onFiles={() => onFiles(project)}
+          />
         ) : project && panel === 'folder' && client.projectFolder ? (
           <FolderImport
             key={project.id}
             project={project}
             send={client.projectFolder}
+            onSync={
+              client.service().sync
+                ? (approval, include) => {
+                    setImported({ approval, include });
+                    open('sync');
+                  }
+                : undefined
+            }
             busy={busy}
             wait={wait}
             onFiles={() => onFiles(project)}
@@ -278,6 +299,18 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
               {client.service().folder && (
                 <Button variant='outline' disabled={busy} onClick={() => open('folder')}>
                   Import folder
+                </Button>
+              )}
+              {client.service().sync && (
+                <Button
+                  variant='outline'
+                  disabled={busy}
+                  onClick={() => {
+                    setImported(undefined);
+                    open('sync');
+                  }}
+                >
+                  Folder sync
                 </Button>
               )}
             </div>

@@ -13,6 +13,14 @@ weave-cli)` first, or its relay test skips. Its build goes beside the workspace'
 its own `src-tauri/target/` and `Cargo.lock`, the toolchain and `clippy.toml` from the repository
 root.
 
+For [Mac folder sync](../../cloud/README.md#sync-a-mac-folder), run
+`bun run mac:install --with-projects --open` in `app/`. This needs the
+team's Apple Development identity and read access to the pinned private
+PandoFS repository. It installs the signed app, `~/.local/bin/weave` and
+`~/.local/bin/weave-sync-engine`. It leaves running Host processes alone.
+Only an explicit **Start two-way sync** registers a per-folder login item.
+An ordinary app installation leaves those command-line tools as they were.
+
 `bun run mac:install` signs with the Apple Development identity of the iOS app's team, or ad hoc
 (`WEAVE_SIGNING_IDENTITY` names another), and isn't notarized; the app doesn't update itself, so
 install again after pulling. Keep `bundle.macOS.minimumSystemVersion` at 11.0: `tauri build` sets

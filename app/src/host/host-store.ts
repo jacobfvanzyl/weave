@@ -749,6 +749,11 @@ export class HostStore {
         api();
         const { dispatcherId, deviceId } = dispatcher.record;
         return this.#routes.projectFolder!({ dispatcherId, deviceId }, project, action);
+      }), this.#routes.projectSync && ((project, action) => {
+        // Local inspection and pause still work offline. The native command
+        // checks both identifiers against the actual pairing on every call.
+        const { dispatcherId, deviceId } = dispatcher.record;
+        return this.#routes.projectSync!({ dispatcherId, deviceId }, project, action);
       }));
     } else dispatcher.native.reconnected();
     dispatcher.connected = true;

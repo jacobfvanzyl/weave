@@ -68,6 +68,33 @@ async function terminalDrawn(page: Page) {
   });
 }
 const flows: Record<string, Flow> = {
+  folderSync: {
+    mock: 'sync',
+    async run({ page, button, capture }) {
+      await button('Projects & files').click();
+      await button(/Fieldwork/).click();
+      await button('Folder sync').click();
+      await button('Choose folder').click();
+      await button('Start two-way sync').waitFor();
+      await capture('review');
+      await button('Start two-way sync').click();
+      await button('Pause').click();
+      await button('Resume sync').click();
+      await button('Sync now').click();
+      await button('Compare').click();
+      await button(/Project.*34 B/).click();
+      await page.getByLabel('Changes from Mac to Project').waitFor();
+      await capture('compare');
+      await button('Keep Project version').click();
+      await page.getByText('Up to date', { exact: true }).waitFor();
+      await capture('attached');
+      await button('Detach').click();
+      await button('Confirm detach').click();
+      await button('Reattach').click();
+      await button('Resume two-way sync').click();
+      await button('Pause').waitFor();
+    },
+  },
   download: {
     mock: 'home',
     async run({ page, phone, role, button, capture }) {
@@ -1124,6 +1151,7 @@ try {
     if (values.flow) assert(Object.hasOwn(flows, values.flow), 'Unknown flow ' + values.flow);
     for (const [flow, { mock, run }] of Object.entries(flows)) {
       if (values.flow && values.flow !== flow) continue;
+      if (flow === 'folderSync' && name !== 'mac') continue;
       const id = [browser, name, flow].join('-');
       const page = await engine.newPage({
         viewport: { width, height }, isMobile: !!idiom, hasTouch: !!idiom, reducedMotion: 'reduce',

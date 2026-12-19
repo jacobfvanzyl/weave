@@ -132,10 +132,55 @@ struct Progress {
     published: Option<Base>,
 }
 
-fn digest(scan: &Scan) -> Result<String> {
+pub(super) fn digest(scan: &Scan) -> Result<String> {
     let mut h = Sha256::new();
     serde_json::to_writer(&mut h, scan)?;
     Ok(format!("{:x}", h.finalize()))
+}
+
+/// A remote edit after import need not prevent attaching. Only consider
+/// receipts for these exact selected bytes, root, pairing and Project.
+pub(super) fn last_import(
+    project: &Project,
+    root: &Path,
+    include: bool,
+    source: &str,
+) -> Result<Option<Base>> {
+    let dir = ledger::directory("imports")?;
+    let mut found = None;
+    for entry in std::fs::read_dir(&dir)? {
+        let path = entry?.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("receipt") {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .filter(|id| ledger::valid(id))
+        else {
+            continue;
+        };
+        let Ok(review) = ledger::read::<Review>(&path.with_extension("review")) else {
+            continue;
+        };
+        if review.root != root
+            || review.include != include
+            || review.source != source
+            || review.matches(project, id).is_err()
+        {
+            continue;
+        }
+        let receipt: Progress = ledger::read(&path)?;
+        if receipt.approval == id
+            && let Some(base) = receipt.published
+            && found
+                .as_ref()
+                .is_none_or(|b: &Base| b.revision < base.revision)
+        {
+            found = Some(base);
+        }
+    }
+    Ok(found)
 }
 
 pub async fn capture(root: &Path, include: bool) -> Result<Scan> {

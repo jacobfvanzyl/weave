@@ -2,6 +2,7 @@
 // The pairing and the proof stay in Routes, including on the Apple shells.
 import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/paired';
 import type { LocalFolder } from './project-folder';
+import type { LocalSync } from './project-sync';
 import { ProjectDirectory, type CloudProject } from './cloud-projects';
 import { WorkingTreeFiles, type TreeDownload } from './working-tree';
 import { agUIEnabled } from './interaction';
@@ -56,6 +57,7 @@ export class NativeThreads {
     readonly triggers = false,
     readonly download?: TreeDownload,
     readonly projectFolder?: LocalFolder,
+    readonly projectSync?: LocalSync,
   ) {}
 
   // Labels come from the paired directory or a conversation already read
@@ -127,7 +129,7 @@ export class NativeThreads {
     if(!await this.#supports('cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
     return this.#request(request);
   },()=>this.#listeners.forEach(notify=>notify()));
-  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean} = { tree: false, download: false, compute: false, blocked: false };
+  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean;sync?:boolean} = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -159,8 +161,9 @@ export class NativeThreads {
         const before = this.#service;
         const git = projects && reply.features.includes('projectGitV1');
         const folder = projects && !!this.projectFolder && reply.features.includes('projectFilesV1');
-        if (git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }) };
+        const sync = projects && !!this.projectSync && reply.features.includes('projectSyncV1');
+        if (sync !== !!before.sync || git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
+          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }), ...(sync && { sync }) };
           this.#serviceListeners.forEach(notify => notify());
         }
       }

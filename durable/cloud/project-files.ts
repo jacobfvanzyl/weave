@@ -10,6 +10,16 @@ import { blockSize } from "../compute/sprites/stream.ts";
 export const projectRoute = "/project/files";
 const limit = 6 * 1024 * 1024;
 
+// Browsing is scoped to this paired adapter. Compute can only read its
+// approved manifest and file ranges.
+export type ProjectStore = Store & {
+  browsePage(input: {
+    base: z.infer<typeof importBase>;
+    path: string;
+    cursor: string | null;
+  }): Promise<unknown>;
+};
+
 const paired = z.strictObject({ project: projectId, request: z.unknown() });
 const invalid = (status: number) =>
   new Response(null, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -29,7 +39,11 @@ export function isProjectPost(request: Request) {
   );
 }
 
-export async function projectRequest(request: Request, devices: Devices, resolve: (id: string) => Store) {
+export async function projectRequest(
+  request: Request,
+  devices: Devices,
+  resolve: (id: string) => ProjectStore,
+) {
   const digest = hash.safeParse(request.headers.get("X-Weave-Content"));
   if (!isProjectPost(request) || !digest.success) return invalid(404);
   let active: () => boolean;
@@ -61,6 +75,12 @@ export async function projectRequest(request: Request, devices: Devices, resolve
 
 const selection = z.strictObject({ kind: z.literal("head") });
 const base = importBase;
+const browse = z.strictObject({
+  kind: z.literal("browsePage"),
+  base,
+  path: z.union([z.literal(""), path]),
+  cursor: z.string().min(1).max(8192).nullable(),
+});
 const proof = z.strictObject({
   kind: z.literal("proof"),
   base,
@@ -100,11 +120,15 @@ const syncRequest = z.discriminatedUnion("kind", [
   commit.extend({ operation: sync }),
 ]);
 
-async function filePage(store: Store, raw: unknown) {
+async function filePage(store: ProjectStore, raw: unknown) {
   const kind = (raw as { kind?: unknown })?.kind;
   if (kind === "head") {
     selection.parse(raw);
     return store.current();
+  }
+  if (kind === "browsePage") {
+    const { base, path, cursor } = browse.parse(raw);
+    return store.browsePage({ base, path, cursor });
   }
   if (kind === "proof") {
     const { base, operation, token } = proof.parse(raw);

@@ -14,8 +14,7 @@ import type {
 import type { Atomic, OverviewUpdate, Sql } from "../native/types.ts";
 import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
-import {projectRoute, projectRequest,isProjectPost} from "./project-files.ts";
-import type {Store} from "./replica/store.ts";
+import { isProjectPost, projectRequest, projectRoute, type ProjectStore } from "./project-files.ts";
 import { download, downloadRoute } from "./download.ts";
 import type { OpenFile } from "./file-stream.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
@@ -128,7 +127,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   private transport: Transport;
   private devices: Devices;
   protected openFile?: OpenFile;
-  protected projectStore?(id:string):Store;
+  protected projectStore?(id: string): ProjectStore;
   private triggers: ReturnType<typeof schedules>;
   private alarmWork: Promise<void> = Promise.resolve();
 

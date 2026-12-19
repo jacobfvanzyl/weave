@@ -33,6 +33,14 @@ pub fn directory(name: &str) -> Result<PathBuf> {
 }
 
 pub fn lock(root: &Path, id: &str) -> Result<File> {
+    acquire(root, id, FlockOperation::NonBlockingLockExclusive)
+}
+
+pub(super) fn wait_for_pause(root: &Path, id: &str) -> Result<File> {
+    acquire(root, id, FlockOperation::LockExclusive)
+}
+
+fn acquire(root: &Path, id: &str, mode: FlockOperation) -> Result<File> {
     let file = File::options()
         .read(true)
         .write(true)
@@ -41,8 +49,7 @@ pub fn lock(root: &Path, id: &str) -> Result<File> {
         .mode(0o600)
         .custom_flags(OFlags::NOFOLLOW.bits() as i32)
         .open(root.join(format!("{id}.lock")))?;
-    flock(&file, FlockOperation::NonBlockingLockExclusive)
-        .context("This transfer is already running.")?;
+    flock(&file, mode).context("This transfer is already running.")?;
     Ok(file)
 }
 

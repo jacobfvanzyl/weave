@@ -21,7 +21,7 @@ function MockApp() {
   const scenario = mockScenarioFromLocation();
   const [notes] = useState(noteFixture);
   const [enabled, setEnabled] = useState(false);
-  return <AppShell controller={useMockController(scenario)} notes={scenario === 'native' || scenario === 'home' ? notes : undefined} push={scenario === 'inbox' ? {
+  return <AppShell controller={useMockController(scenario)} notes={scenario === 'native' || scenario === 'home' || scenario === 'sync' ? notes : undefined} push={scenario === 'inbox' ? {
     status: enabled ? 'registered' : 'available',
     enable: () => setEnabled(true),
   } : undefined} />;

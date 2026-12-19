@@ -1,13 +1,20 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/aeb612dcac32b53859641df004f4c205435d6da2).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/82566312dacdecbb443db1ed2b649a6b28b50f94).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a dedicated R2 binding. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
 
+[Mac folder sync](../cloud/README.md#sync-a-mac-folder) also uses this pin.
+The separate [sync engine](src/bin/weave-sync-engine.rs) owns reconciliation
+and its private sibling journal. The [paired client](../host-client/src/project/sync.rs)
+owns consent, device proofs, Git exclusions, scheduling and remote calls.
+The engine receives paths and file data through pipes, without device
+credentials or bucket access. Update the two Mac tools together.
+
 The reusable Computer uses [incremental transfer](../durable/cloud/replica/transfer.ts)
-and the [owner importer](../cloud/README.md#import-a-project). Only the
+and the [owner importer](../cloud/README.md#owner-import-into-the-original-working-tree). Only the
 private Tree object can resolve metadata, range reads and staged writes.
 A stage is scoped to the personal installation and exact approved base.
 Keep `personal-working-v1` stable while any import, publication or recovery
@@ -466,7 +473,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -553,7 +560,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

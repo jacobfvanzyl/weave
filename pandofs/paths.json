@@ -21,7 +21,7 @@
     "id_rsa",
     "xcuserdata"
   ],
-  "prefixes": [".env."],
+  "prefixes": [".env.", ".weave-sync-", ".weave-rescue-"],
   "suffixes": [".key", ".p12", ".pem", ".pfx"],
   "directories": [
     ".cache",

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { GitAction, GitLine, GitResult, GitReview } from '../../../protocol/thread/v2';
 import type { ProjectDirectory } from '@/host/cloud-projects';
 import { Button } from './ui/button';
+import { ProjectDiff } from './project-diff';
 import { Input } from './ui/input';
 import { FileRows, fileSize, type PanelProps } from './project-import';
 
@@ -339,16 +340,7 @@ export function ProjectGit({ project, repository, importing, busy, wait, onFiles
             {patch.binary ? 'Binary file.' : 'Too large for an inline diff.'} Review this file from Files.
           </p>
         ) : (
-          <pre className='max-h-80 overflow-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs'>
-            {patch.patch.split('\n').map((s, i) => (
-              <span
-                key={i}
-                className={s.startsWith('+') ? 'bg-emerald-500/15' : s.startsWith('-') ? 'bg-red-500/15' : ''}
-              >
-                {s + '\n'}
-              </span>
-            ))}
-          </pre>
+          <ProjectDiff label='Git changes' patch={patch.patch} />
         )}
         {back}
       </div>

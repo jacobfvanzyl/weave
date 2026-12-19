@@ -45,7 +45,7 @@ import { ThreadReadState } from './thread-read-state';
  * and floating, and a Block of a type the app doesn't have; `screens`, a Session of windows'
  * Blocks (WVE-236), one in each way one can't be shown, on a Host that shows its windows.
  */
-export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps', 'native', 'home'] as const;
+export const MOCK_SCENARIOS = ['list', 'thread', 'running', 'unreachable', 'offline', 'banner', 'empty', 'unpaired', 'markdown', 'terminals', 'session', 'review', 'desk', 'inbox', 'screens', 'desktop', 'apps', 'native', 'home', 'sync'] as const;
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
 /** A message the mock fails to send, so a thread's Block has an error to show (WVE-219). */
@@ -867,9 +867,10 @@ let nextId = 0;
 const localId = (prefix: string) => `${prefix}-${++nextId}`;
 
 /** A controller over fixtures: turns end on their own after a moment, as a fake agent's would. */
-export function useMockController(scenario: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
+export function useMockController(selected: MockScenario, options: { turnMs?: number; bannerMs?: number } = {}): AppController {
   const { turnMs = 1500, bannerMs = 2500 } = options;
-  const native = useMemo(() => scenario === 'native' || scenario === 'home' ? nativeFixture(scenario === 'home') : undefined, [scenario]);
+  const scenario = selected === 'sync' ? 'home' : selected;
+  const native = useMemo(() => scenario === 'native' || scenario === 'home' ? nativeFixture(scenario === 'home', selected === 'sync') : undefined, [scenario,selected]);
   const launched = useRef<ScreenWindow[]>([]);
   const state = useRef<MockState>(undefined as unknown as MockState);
   state.current ??= initialState(scenario, Date.now());

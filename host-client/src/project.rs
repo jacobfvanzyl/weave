@@ -25,6 +25,7 @@ use crate::paired::now_ms;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod folder;
 pub mod ledger;
+pub mod sync;
 
 pub fn hash(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
@@ -89,6 +90,17 @@ impl Project {
             binding,
         })
     }
+    /// A long transfer must not outlive the pairing which approved it.
+    fn still_paired(&self) -> Result<()> {
+        let current = crate::paired::load()?.context("This Mac is no longer paired.")?;
+        ensure!(
+            matches!(&self.via,Via::Paired{url,dispatcher_id,device_id,..}
+            if url==&current.url && dispatcher_id==&current.dispatcher_id && device_id==&current.device_id),
+            "The device pairing changed. Reopen the original Project."
+        );
+        Ok(())
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }

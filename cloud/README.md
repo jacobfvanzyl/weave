@@ -6,11 +6,21 @@ dedicated ChatGPT grant. The Mac CLI, Mac app and iPad app use their usual
 signed connections. They do not need a Host to keep a Thread alive. Pairing a
 device replaces its current Dispatcher and does not migrate previous work.
 
-**Already paired?** You can skip setup. From the Mac, [preview and import
-one project](#import-a-project) into the shared root. On either device,
-open **Working Tree files** from Home or [start a Process](#using-the-computer).
-Exit the Process and wait for its published revision before editing the
-same files elsewhere. You can close a view and reconnect while it runs.
+**Already paired?** Open **Home → Projects & files → New Project**.
+Enter a name, select a source and choose **Create Project**.
+
+* On the Mac, select **Mac folder** and [review the local files](#import-a-mac-folder).
+  Choose [**Set up sync**](#sync-a-mac-folder) after import if you also want
+  edits to flow back to that directory.
+* On either device, select **GitHub repository** to [review a branch](#github-import-and-git).
+  Public repositories work without a login. Private access and pushes
+  require an owner grant for that repository.
+* **Empty Working Tree** starts a blank Project. You can import later.
+
+Open **Files** to check the result and **New Thread** to start work in that
+Project. The original Working Tree and its Threads remain available.
+A [Process](#using-the-computer) publishes when it finishes. Wait for that
+revision before changing the same files elsewhere.
 
 ## Build and configure
 
@@ -40,7 +50,7 @@ Worker name, bindings and subdomain before every deploy.
 The account must have R2 enabled. Create `weave-personal-tree` as a new
 private Standard bucket on that same account. Check public development
 access and custom domains are off. Leave lifecycle expiry, CORS, public
-caching and other writers off. Keep the bucket dedicated to this tree.
+caching and other writers off. Keep the bucket dedicated to this installation.
 Give the service only the Worker binding. No S3 keys are needed.
 Only on first installation run `npm run owner -- init https://weave.YOUR-SUBDOMAIN.workers.dev`
 with the actual origin. This exclusively creates a mode-0600 file under
@@ -131,7 +141,8 @@ checks continuity against its last confirmed revision after a restart.
 A brand new object with no independent anchor can still accept a
 consistent older copy.
 
-Open **Working Tree files** from Home or search for it with ⌘K. The Mac and
+Open **Projects & files** from Home or search for it with ⌘K. Choose a
+Project and **Files**, or open the original Working Tree. The Mac and
 iPad can edit UTF-8 text up to 256 KiB per file. A failed save retains the
 draft in the open window. Retry the identical operation if the reply was
 lost. A conflict offers a separate copy or explicit reload.
@@ -149,7 +160,7 @@ picker. Keep enough space for the temporary file and the saved copy.
 stream before exiting successfully. A failed command may have emitted a
 prefix, so check its exit status before using the download.
 `weave tree write` accepts up to 256 KiB. Use
-[project import](#import-a-project) or a Process to publish larger files.
+[folder import](#import-a-mac-folder) or a Process to publish larger files.
 
 ```sh
 weave tree ls
@@ -162,8 +173,8 @@ weave tree read assets/archive.bin --revision "$revision" > archive.bin.part &&
   mv archive.bin.part archive.bin
 ```
 
-The signed directory advertises `workingTreeDownloadV1` for the single
-`working` tree. A download uses one binary GET at `/tree/file` on the
+The signed directory advertises `workingTreeDownloadV1` for both the
+original `working` tree and named Projects. A download uses one binary GET at `/tree/file` on the
 paired origin. Each request signs the path, revision, range and ETag with
 the paired device key. A proof works once and needs a device clock within
 one minute of the Worker. After an interruption the native clients can
@@ -201,12 +212,70 @@ supported files outside the local-only path policy. The filter cannot
 identify a secret stored under an ordinary name. Review the paths before
 approving. Symbolic links and hard links in the selection are unsupported.
 
-Preview and the transfer receipts are private to the paired Mac. No
-local contents are sent before approval. The source remains untouched.
+The preview and transfer receipts are private to the paired Mac. No
+local contents are sent before approval. Import never writes to the
+source folder. An active sync attachment will apply Project changes
+to its own folder, including changes from imports.
 Missing local files never delete Project files. An interrupted upload
 can use the same approval, even after a restart. An edit to the source
 or destination before publication requires a new preview. Importing
 a folder is a one-time copy and does not transfer Git metadata.
+
+### Sync a Mac folder
+
+Open **Set up sync → Preview imported folder** after importing. You can
+also open **Folder sync → Choose folder** in a named Project. Choose the
+matching checkout or a new empty directory. An empty folder downloads the
+Project. If the Project has moved since the import, an exact match with the
+receipt lets Weave reconcile the newer edits. Otherwise match the original
+untracked setting, import first or choose a fresh directory.
+
+Review both the path and revision. **Start two-way sync** allows other
+devices and Threads to change and delete files on this Mac. Only attach
+a trusted folder. File contents, executable bits, new files and deletions
+flow both ways. A per-user login job checks about every 15 seconds while
+the Mac is awake, even with the app closed. It backs off on failure. Keep
+the folder and its private `.weave-sync-…` sibling together. Mac privacy
+settings may require permission for the command-line tool to reach the
+folder. You can [install both tools with the app](../app/docs/mac.md).
+
+Current omissions stay local. A new regular file is eligible even if you
+excluded untracked files from the original preview. At a Git root, new
+ignored files stay local. A plain folder does not interpret `.gitignore`.
+The [path policy](../pandofs/paths.json) also keeps known private and
+generated names out. It cannot identify secrets in source files. A new
+exclusion that overlaps a shared or pending file blocks sync for review.
+Git metadata stays on the Mac. A Weave branch change can update the
+attached files without switching the checkout's Git branch.
+
+Open **Folder sync** for the last verified pass, pending work and conflicts.
+Pause before large local changes. A request already in flight can finish.
+Retry a lost reply to check the original publication. To resolve a conflict,
+compare the exact versions, save a separate copy if you want both and choose
+the Mac or Project version. Choosing an absent version deletes the file.
+Stop the editor before preserving a displaced save. Detach retains local
+files and recovery state. Reattach by its original ID to reconcile offline
+edits. Do not delete the state folder to clear a conflict.
+
+```sh
+weave projects sync "$project" preview "$folder"
+# Review the folder and exclusions before substituting the new approval.
+weave projects sync "$project" attach APPROVAL
+weave projects sync "$project" status
+weave projects sync "$project" pause
+weave projects sync "$project" resume
+weave projects sync "$project" retry
+weave projects sync "$project" compare CONFLICT
+# Choose local or remote only after reviewing both sides.
+weave projects sync "$project" resolve CONFLICT local
+weave projects sync "$project" detach
+weave projects sync "$project" reattach ATTACHMENT
+```
+
+Pass `--include-untracked` to preview if it was used at import. To sync
+on demand only, preview with `--manual` and use `retry` for each pass.
+Linux uses this manual mode. A new device pairing cannot take over an
+attachment made with the previous key.
 
 ### GitHub import and Git
 
@@ -293,6 +362,8 @@ where practical. Excluded regular files, symbolic links and submodule
 entries stay in Git by their existing object IDs. Weave does not run
 Git hooks, fetch submodules or replace Git LFS pointer files with external
 objects. Text diffs are bounded. Review binary and large files separately.
+
+<a id="import-a-project"></a>
 
 ### Owner import into the original Working Tree
 
@@ -497,11 +568,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

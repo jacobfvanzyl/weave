@@ -190,6 +190,13 @@ export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers
   };
   return {
     dispatcher: ({ client, onClosed, onNotification, signal }) => api((channel) => core.invoke('open_dispatcher', { channel }), { client, onClosed, onNotification, signal }),
+    projectSync: onMac() ? async (device, project, action) => {
+      try {
+        return await core.invoke('project_folder', { input: { ...device, project, action } });
+      } catch (e) {
+        throw new Error(typeof e === 'string' ? e : 'Unable to inspect folder sync.');
+      }
+    } : undefined,
     projectFolder: onMac() ? async (device, project, action) => {
       try {
         return await core.invoke('project_folder', { input: { ...device, project, action } });

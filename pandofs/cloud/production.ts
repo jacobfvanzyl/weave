@@ -7,6 +7,7 @@ import { nativeFiles } from "../files.ts";
 import { WorkingTree } from "../working-tree.ts";
 import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
+import type { ProjectStore } from "../../durable/cloud/project-files.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/file-stream.ts";
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
@@ -111,9 +112,9 @@ export class Compute extends DurableObject<Live> {
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   protected override features() {
-    return [...super.features(), "cloudProjectsV1", "projectFilesV1", "projectGitV1"];
+    return [...super.features(), "cloudProjectsV1", "projectFilesV1", "projectGitV1", "projectSyncV1"];
   }
-  protected override projectStore(id: string): Store {
+  protected override projectStore(id: string): ProjectStore {
     return binding(this.env, this.project(id).id);
   }
   protected override project(id: string) {
@@ -182,7 +183,7 @@ export class Dispatcher extends Basic {
     }
     const reply = await super.directory(input);
     if (reply.kind === "features" && this.hasTree())
-      reply.features.push("cloudProjectsV1", "projectFilesV1", "projectGitV1");
+      reply.features.push("cloudProjectsV1", "projectFilesV1", "projectGitV1", "projectSyncV1");
     return reply;
   }
   protected override hasProcesses() {
@@ -413,6 +414,9 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   }
   // Only internal bindings and the authenticated owner may access the
   // transfer surface. The Thread and device APIs never accept staged data.
+  browsePage(input: Parameters<ProjectStore["browsePage"]>[0]) {
+    return this.page((repo) => repo.browsePage({ ...input, base: input.base as PrivateBase, limit: 512 }));
+  }
   manifest(input: Parameters<Store["manifest"]>[0]) {
     return this.page((repo) => repo.manifest({ ...input, base: input.base as PrivateBase }));
   }

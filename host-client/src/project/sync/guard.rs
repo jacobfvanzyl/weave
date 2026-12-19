@@ -1,0 +1,273 @@
+//! A fixed import policy and a fresh view of the Git index. Never send
+//! ignored bytes, including staging or an exact retry of a pending commit.
+use std::collections::BTreeSet;
+use std::fs::File;
+use std::io::BufRead as _;
+use std::io::BufReader;
+use std::io::Write as _;
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+use std::path::PathBuf;
+use std::process::Stdio;
+
+use anyhow::Context as _;
+use anyhow::Result;
+use anyhow::bail;
+use anyhow::ensure;
+use rustix::fs::OFlags;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+
+use super::super::Project;
+use super::super::folder::scan;
+use super::super::ledger;
+use super::registry;
+use super::selection::Review;
+
+fn checkout(review: &Review) -> Result<bool> {
+    let meta = scan::root_file(&review.root)?.metadata()?;
+    ensure!(
+        (meta.dev(), meta.ino()) == review.identity,
+        "The approved folder was moved or replaced."
+    );
+    let git = review.root.join(".git");
+    ensure!(!git.is_symlink(), "Git metadata cannot be a symlink.");
+    let present = git.try_exists()?;
+    ensure!(
+        !review.git || present,
+        "Restore the checkout's .git directory before syncing."
+    );
+    Ok(present)
+}
+
+/// Git selects paths, never contents. Weave also checks the same Git rules
+/// before each transfer since a scan is not an atomic filesystem snapshot.
+pub(super) fn local_paths(review: &Review) -> Result<BTreeSet<String>> {
+    if !checkout(review)? {
+        return Ok(BTreeSet::new());
+    }
+    let output = scan::git_command(&review.root)
+        .args([
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+        ])
+        .output()?;
+    ensure!(
+        output.status.success() && output.stdout.len() <= 24 << 20,
+        "Unable to check local Git exclusions. Verify the checkout before syncing."
+    );
+    Ok(std::str::from_utf8(&output.stdout)?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(|s| s.trim_end_matches('/').to_owned())
+        .collect())
+}
+
+pub(super) fn check_git<'a>(root: &Path, paths: impl Iterator<Item = &'a str>) -> Result<()> {
+    let mut paths = paths.peekable();
+    if paths.peek().is_none() {
+        return Ok(());
+    }
+    let mut child = scan::git_command(root)
+        .args(["check-ignore", "-z", "--stdin"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let result = (|| -> Result<()> {
+        let mut input =
+            std::io::BufWriter::new(child.stdin.take().context("Git input unavailable.")?);
+        for path in paths {
+            scan::validate_path(path)?;
+            input.write_all(b"./")?;
+            input.write_all(path.as_bytes())?;
+            input.write_all(&[0])?;
+        }
+        input.flush()?;
+        Ok(())
+    })();
+    let code = child.wait()?.code();
+    ensure!(
+        code == Some(1),
+        "Git excludes a path in this transfer, or its rules are unavailable. Review the checkout and retry."
+    );
+    result
+}
+
+fn field<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key].as_str().context("Invalid sync page.")
+}
+fn token<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    let t = field(v, key)?;
+    ensure!(ledger::valid(t), "Invalid staging token.");
+    Ok(t)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Staged {
+    operation: String,
+    previous: Option<String>,
+    token: String,
+    paths: Vec<String>,
+}
+
+pub(super) struct Gate<'a> {
+    project: &'a Project,
+    review: &'a Review,
+    log: PathBuf,
+    id: &'a str,
+}
+impl<'a> Gate<'a> {
+    pub fn new(project: &'a Project, review: &'a Review, id: &'a str) -> Result<Self> {
+        Ok(Self {
+            project,
+            review,
+            id,
+            log: registry::dir()?.join(format!("{id}.staged")),
+        })
+    }
+    fn check<'s>(&self, paths: impl Iterator<Item = &'s str>) -> Result<()> {
+        let git = checkout(self.review)?;
+        let mut parents = BTreeSet::new();
+        let paths = paths.collect::<Vec<_>>();
+        for path in &paths {
+            scan::validate_path(path)?;
+            for parent in Path::new(*path).ancestors().skip(1) {
+                if parent.as_os_str().is_empty() || !parents.insert(parent) {
+                    break;
+                }
+                let full = self.review.root.join(parent);
+                if full.try_exists()? {
+                    ensure!(
+                        !full.is_symlink() && !full.join(".git").try_exists()?,
+                        "Nested Git checkouts and links need separate review."
+                    );
+                }
+            }
+        }
+        if git {
+            check_git(&self.review.root, paths.into_iter())?;
+        }
+        Ok(())
+    }
+    // The engine can recover a lost commit response in a different process.
+    // Persist the path list before handing its stage token to the engine.
+    fn remember(&self, call: &Value, paths: Vec<String>, response: &Value) -> Result<()> {
+        let page = Staged {
+            operation: field(call, "operation")?.to_owned(),
+            previous: serde_json::from_value(call["previous"].clone())?,
+            token: token(response, "token")?.to_owned(),
+            paths,
+        };
+        let mut file = File::options()
+            .create(true)
+            .mode(0o600)
+            .write(true)
+            .append(page.previous.is_some())
+            .truncate(page.previous.is_none())
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(&self.log)?;
+        serde_json::to_writer(&mut file, &page)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        if page.previous.is_none() {
+            File::open(registry::dir()?)?.sync_all()?;
+        }
+        Ok(())
+    }
+    fn publish(&self, call: &Value) -> Result<()> {
+        let file = File::options()
+            .read(true)
+            .custom_flags(OFlags::NOFOLLOW.bits() as i32)
+            .open(&self.log)
+            .context(
+                "Keep both folders. The pending publication's local path receipt is missing.",
+            )?;
+        let mut previous = None;
+        let mut paths = Vec::new();
+        for line in BufReader::new(file).lines() {
+            let page: Staged = serde_json::from_str(&line?)?;
+            ensure!(
+                Some(page.operation.as_str()) == call["operation"].as_str()
+                    && page.previous == previous,
+                "Staging selection changed."
+            );
+            previous = Some(page.token);
+            paths.extend(page.paths);
+        }
+        ensure!(
+            previous.as_deref() == Some(token(call, "token")?) && !paths.is_empty(),
+            "Missing pages in the local publication receipt."
+        );
+        self.check(paths.iter().map(String::as_str))
+    }
+
+    pub async fn call(&self, request: Value) -> Result<Value> {
+        self.project.still_paired()?;
+        ensure!(
+            !registry::stopping(self.id)?,
+            "Sync paused. The current operation is retained."
+        );
+        let kind = field(&request, "kind")?.to_owned();
+        let mut staged = vec![];
+        match kind.as_str() {
+            "head" | "proof" | "manifest" | "browsePage" => {}
+            "readFiles" | "stage" => {
+                let key = if kind == "stage" {
+                    "changes"
+                } else {
+                    "requests"
+                };
+                let paths = request[key]
+                    .as_array()
+                    .context("Missing transfer paths.")?
+                    .iter()
+                    .map(|item| field(item, "path"))
+                    .collect::<Result<Vec<_>>>()?;
+                self.check(paths.iter().copied())?;
+                if kind == "stage" {
+                    staged = paths.into_iter().map(str::to_owned).collect();
+                }
+            }
+            "part" => self.check(std::iter::once(field(&request, "path")?))?,
+            "publish" => self.publish(&request)?,
+            _ => bail!("Unsupported sync operation."),
+        };
+        let pin = if kind == "stage" {
+            Some(
+                serde_json::json!({"operation":request["operation"],"previous":request["previous"]}),
+            )
+        } else {
+            None
+        };
+        ensure!(
+            !registry::stopping(self.id)?,
+            "Sync paused. The current operation is retained."
+        );
+        let result = self.project.call(request).await?;
+        self.project.still_paired()?;
+        if let Some(pin) = pin {
+            self.remember(&pin, staged, &result)?;
+        }
+        if matches!(kind.as_str(), "manifest" | "browsePage") {
+            let key = if kind == "manifest" { "files" } else { "items" };
+            let entries = result[key]
+                .as_array()
+                .context("Missing remote file listing.")?;
+            self.check(
+                entries
+                    .iter()
+                    .map(|item| field(item, "path"))
+                    .collect::<Result<Vec<_>>>()?
+                    .into_iter(),
+            )?;
+        }
+        Ok(result)
+    }
+}

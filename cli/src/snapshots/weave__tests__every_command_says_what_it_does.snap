@@ -1754,6 +1754,7 @@ Commands:
   create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
   github  Preview a GitHub repository and branch. The resulting review is applied with projects git
   git     Inspect history and diffs, then review and approve local or remote Git changes
+  sync    Attach a local folder to a cloud Project and manage bidirectional sync
   import  Preview a local folder, then repeat with --approve to import its reviewed contents
   list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
@@ -1958,6 +1959,168 @@ Usage: weave projects git <PROJECT> abandon <APPROVAL>
 
 Arguments:
   <APPROVAL>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync --help
+Attach a local folder to a cloud Project and manage bidirectional sync
+
+Usage: weave projects sync <PROJECT> <COMMAND>
+
+Commands:
+  preview   Review a matching checkout or an empty folder, including local exclusions. Never uploads
+  attach    Approve this preview, including both directions of edits and deletions. Keep the private sibling
+  status    Inspect local files, pending changes, conflicts and detached folders without network access
+  pause     Stop scheduled transfers. Local edits remain on disk
+  resume    Resume the original sync policy and reconcile now
+  retry     Reconcile once or recover an interrupted transfer, including on a manual attachment
+  compare   Compare both exact versions. Includes UTF-8 text up to 256 KiB per file
+  resolve   Choose one exact version for a conflict. A missing side means delete
+  preserve  After stopping the editor, copy and verify a displaced save from the blocked list
+  detach    Stop syncing, retaining local files and history. Pending publications must be resolved first
+  reattach  Resume a retained folder by its attachment ID, including offline edits
+  help      Print this message or the help of the given subcommand(s)
+
+Arguments:
+  <PROJECT>
+          A cloud Project ID from weave projects
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync preview --help
+Review a matching checkout or an empty folder, including local exclusions. Never uploads
+
+Usage: weave projects sync <PROJECT> preview [OPTIONS] <FOLDER>
+
+Arguments:
+  <FOLDER>
+
+
+Options:
+      --include-untracked
+          Match a folder imported with --include-untracked. Future unexcluded files sync either way
+
+      --manual
+          Reconcile on retry only. By default macOS installs a per-user login job after approval
+
+  -h, --help
+          Print help
+
+$ weave projects sync attach --help
+Approve this preview, including both directions of edits and deletions. Keep the private sibling
+
+Usage: weave projects sync <PROJECT> attach <APPROVAL>
+
+Arguments:
+  <APPROVAL>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync status --help
+Inspect local files, pending changes, conflicts and detached folders without network access
+
+Usage: weave projects sync <PROJECT> status [OPTIONS]
+
+Options:
+      --cached
+          Skip the local filesystem scan and show the last observed state
+
+  -h, --help
+          Print help
+
+$ weave projects sync pause --help
+Stop scheduled transfers. Local edits remain on disk
+
+Usage: weave projects sync <PROJECT> pause
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync resume --help
+Resume the original sync policy and reconcile now
+
+Usage: weave projects sync <PROJECT> resume
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync retry --help
+Reconcile once or recover an interrupted transfer, including on a manual attachment
+
+Usage: weave projects sync <PROJECT> retry
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync compare --help
+Compare both exact versions. Includes UTF-8 text up to 256 KiB per file
+
+Usage: weave projects sync <PROJECT> compare <CONFLICT>
+
+Arguments:
+  <CONFLICT>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync resolve --help
+Choose one exact version for a conflict. A missing side means delete
+
+Usage: weave projects sync <PROJECT> resolve <CONFLICT> <CHOICE>
+
+Arguments:
+  <CONFLICT>
+
+
+  <CHOICE>
+          [possible values: local, remote]
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync preserve --help
+After stopping the editor, copy and verify a displaced save from the blocked list
+
+Usage: weave projects sync <PROJECT> preserve <VERSION>
+
+Arguments:
+  <VERSION>
+
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync detach --help
+Stop syncing, retaining local files and history. Pending publications must be resolved first
+
+Usage: weave projects sync <PROJECT> detach
+
+Options:
+  -h, --help
+          Print help
+
+$ weave projects sync reattach --help
+Resume a retained folder by its attachment ID, including offline edits
+
+Usage: weave projects sync <PROJECT> reattach <ATTACHMENT>
+
+Arguments:
+  <ATTACHMENT>
 
 
 Options:

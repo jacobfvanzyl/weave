@@ -11,6 +11,7 @@ use serde_json::Value;
 use weave_host_client::carry::Via;
 use weave_host_client::project::Project;
 use weave_host_client::project::folder;
+use weave_host_client::project::sync;
 
 const CHANGED: &str = "The pairing changed. Open the Project again.";
 const PANEL: &str = "Unable to open the folder picker.";
@@ -30,6 +31,9 @@ enum Action {
     Choose,
     Review { approval: String, include: bool },
     Import { approval: String },
+    ChooseSync { include: bool },
+    SyncImport { approval: String, include: bool },
+    Sync { command: sync::Action },
 }
 
 fn panel(prompt: &str) -> Result<Option<PathBuf>, &'static str> {
@@ -88,6 +92,17 @@ pub(crate) async fn project_folder(
             folder::preview(&client, &path, include).await
         }
         Action::Import { approval } => folder::approve(&client, &approval, None).await,
+        Action::ChooseSync { include } => {
+            let Some(path) = pick(app, "Preview Folder Sync").await? else {
+                return Ok(Value::Null);
+            };
+            sync::preview(&project()?, &path, include, true).await
+        }
+        Action::SyncImport { approval, include } => {
+            let path = folder::reviewed_folder(&client, &approval).map_err(|e| e.to_string())?;
+            sync::preview(&client, &path, include, true).await
+        }
+        Action::Sync { command } => sync::run(client, command).await,
     }
     .map_err(|e| e.to_string())?;
     project()?;
