@@ -58,7 +58,7 @@ const computePolicy = {
     computers: { type: "array", items: string, minItems: 1, maxItems: 32, uniqueItems: true },
     permissions: {
       type: "array",
-      items: { type: "string", enum: ["inspect", "logs", "run", "background", "stop"] },
+      items: { type: "string", enum: ["inspect", "logs", "run", "background", "stop", "terminal", "control"] },
       uniqueItems: true,
     },
     treeAccess: { type: "string", enum: ["none", "read", "write"] },
@@ -332,6 +332,12 @@ export const operations = {
     "computeGrant",
     { name: string, project: string, fingerprint: string, policy: computePolicy },
   ),
+  "compute.connect": operation(
+    "Approve one pending MCP connection from the Weave consent page using a fresh scoped grant.",
+    "owner",
+    "computeGrant",
+    { name: string, project: string, request: string, policy: computePolicy },
+  ),
   "compute.grants": operation(
     "List external Compute grants and shared usage.",
     "owner",
@@ -362,10 +368,11 @@ export const operations = {
     ["before"],
   ),
   "compute.decide": operation(
-    "Answer the reviewed command and target by ID and exact approval reference.",
+    "Answer the reviewed command and target by ID and exact approval reference. Interactive control requires allowControl.",
     "owner",
     "computeDecision",
-    { id: string, approval: string, allow: boolean },
+    { id: string, approval: string, allow: boolean, allowControl: boolean },
+    ["allowControl"],
   ),
   "process.resources": operation(
     "List authorized launch choices without provisioning a Computer.",

@@ -282,7 +282,7 @@ export type GitResult =
   | { kind: "refused"; reason: string; retryable: boolean };
 
 /** Authority of one external connection. Every session using it shares its allowance. */
-export type ComputePermission = "inspect" | "logs" | "run" | "background" | "stop";
+export type ComputePermission = "inspect" | "logs" | "run" | "background" | "stop" | "terminal" | "control";
 export type ComputePolicy = {
   computers: string[];
   permissions: ComputePermission[];
@@ -330,6 +330,8 @@ export type ComputeReview = {
   profile: string;
   command: string;
   background: boolean;
+  /** Present for a Terminal. True grants the connection input until owner takeover. */
+  terminalControl?: boolean | null;
   limitMs: number;
   costMicros: number;
   billing: ComputeBilling;
@@ -340,12 +342,13 @@ export type ComputeReview = {
 };
 export type ComputeAction =
   | { kind: "issue"; name: string; project: string; fingerprint: string; policy: ComputePolicy }
+  | { kind: "connect"; name: string; project: string; request: string; policy: ComputePolicy }
   | { kind: "grants"; before?: number | null }
   | { kind: "grant"; id: string }
   | { kind: "narrow"; id: string; version: number; policy: ComputePolicy }
   | { kind: "revoke"; id: string }
   | { kind: "approvals"; before?: number | null }
-  | { kind: "decide"; id: string; approval: string; allow: boolean };
+  | { kind: "decide"; id: string; approval: string; allow: boolean; allowControl?: boolean | null };
 export type ComputeResult =
   | { kind: "grants"; grants: ComputeGrant[]; before: number | null }
   | { kind: "grant"; grant: ComputeGrant }

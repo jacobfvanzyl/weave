@@ -31,6 +31,10 @@ shared machine access even when only one writer can attach at a time.
 A provider price and disk isolation are independent concerns. The owner
 reviews the selected installation, execution limit and quote before
 work can start unless automatic admission was explicitly granted.
+A persistent Terminal always needs review. Delegating keyboard input
+requires a separate control permission and an explicit owner decision.
+The [hosted MCP adapter](../../durable/mcp/README.md) supplies the connection
+identity outside tool arguments and calls this same service.
 
 ## One operation
 

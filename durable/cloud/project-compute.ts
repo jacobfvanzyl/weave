@@ -75,6 +75,8 @@ export class ProjectCompute {
   // handing over a Project, or waiting for a publication to finish.
   async manage(raw: ComputeAction, scope?: Scope): Promise<ComputeResult> {
     const action = ownerAction.parse(raw);
+    // A browser request may only be bound by the paired Dispatcher.
+    if (action.kind === "connect") throw Error("Unknown pending connection");
     if (action.kind === "approvals") return this.grants.approvals(action);
     if (action.kind !== "decide") return this.grants.manage(action, scope && { ...scope, tree: scope.id });
     const g = this.grants.decide(action);
@@ -82,11 +84,15 @@ export class ProjectCompute {
     return { kind: "decision", id: action.id, allow: action.allow };
   }
 
+  access(verifier: string) {
+    return this.grants.authenticate(verifier);
+  }
+
   async external(verifier: string, raw: unknown) {
     const g = this.grants.authenticate(verifier);
-    const { action } = this.grants.validate(g.id, raw);
+    const { action, constraints } = this.grants.validate(g.id, raw);
     const result = await this.run({ id: g.project, name: g.projectName }, (fly) =>
-      fly.external(g.id, action),
+      fly.external(g.id, constraints ? { ...action, requirements: constraints } : action),
     );
     if (this.grants.active(g.id).version !== g.version) throw Error("Permission changed");
     return result;

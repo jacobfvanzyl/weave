@@ -8,13 +8,14 @@ import type { ComputerPool, Policy } from "../compute/pool.ts";
 import { program } from "../compute/commands.ts";
 import { digest } from "../compute/proposal.ts";
 import { checked, inaccessible, ProcessRequestError, validateLaunch } from "./contract.ts";
-import type { ClientAction, Plan, ProcessClient } from "./contract.ts";
+import { supports } from "../compute/placement.ts";
+import type { ClientAction, Plan, ProcessClient, Constraints } from "./contract.ts";
 import { ProcessStore, expired, planLifetime, type Job } from "./store.ts";
 import { monitor, requestStop, type Context } from "./runner.ts";
 import { control, list, person, type Access } from "./controls.ts";
 
 export type Inventory = { options: readonly ResourceOption[]; defaults?: Selection };
-type Origin = { caller: string; threadId: string | null; inputNotice?: string };
+type Origin = { caller: string; threadId: string | null; inputNotice?: string; constraints?: Constraints };
 type Identity = Pick<Operation, "key" | "name" | "args">;
 export const clientPrefix = "client:";
 const owner: Origin = { caller: person, threadId: null };
@@ -25,6 +26,7 @@ export type Clients = {
   active(id: string): boolean;
   resources(id: string): Inventory;
   label?(id: string): string;
+  terminalControl?(id: string): boolean;
   permits?(id: string, action: ClientAction): boolean;
   restrict?(id: string, policy: Policy, observing: boolean): Policy;
   approved(id: string, plan: Readonly<Plan>, paired: boolean): boolean;
@@ -115,7 +117,7 @@ export class Processes implements Context, Access {
   }
 
   // Preserve the storage keys of existing Threads and the paired owner.
-  // The client namespace can never be used as a Thread or input recipient.
+  // An external controller cannot impersonate a Thread or receive Thread handoffs.
   protected thread(threadId: string) {
     if (typeof threadId !== "string" || !threadId || threadId === person || threadId.startsWith(clientPrefix))
       throw Error(inaccessible);
@@ -190,12 +192,14 @@ export class Processes implements Context, Access {
   }
 
   protected async plan(
-    { caller, threadId, inputNotice }: Origin,
+    { caller, threadId, inputNotice, constraints }: Origin,
     request: Resolve,
     pick?: Pick<Launch, "choice" | "expected">,
   ): Promise<Job> {
     const action = launch(request);
-    const hash = digest(pick ? [request, pick] : request);
+    const hash = digest(
+      constraints ? [request, pick ?? null, constraints] : pick ? [request, pick] : request,
+    );
     return this.#serial("plan-" + digest([caller, request.key]), async () => {
       const existing = this.store.prior(caller, action.key);
       if (existing) {
@@ -210,8 +214,24 @@ export class Processes implements Context, Access {
       // default, never the paired owner's default or an arbitrary tree.
       if (pick || caller.startsWith(clientPrefix)) {
         const menu = await this.#resources(caller);
-        const selected = pick ? pick.choice : menu.selected;
-        const option = menu.options.find((o) => o.id === selected);
+        const compatible = !constraints
+          ? menu.options
+          : menu.options.filter((o) => {
+              const caps = o.computer && this.pool.capabilities(o.computer);
+              return (
+                caps &&
+                supports(caps, constraints) &&
+                (!constraints.computer || o.computer === constraints.computer) &&
+                (!constraints.environment || o.environment === constraints.environment) &&
+                (!constraints.profile || o.profile === constraints.profile)
+              );
+            });
+        const selected = pick
+          ? pick.choice
+          : constraints && compatible.length === 1
+            ? compatible[0].id
+            : menu.selected;
+        const option = compatible.find((o) => o.id === selected);
         if (request.tree != null || !option || (pick && pick.expected !== menu.revision))
           throw new ProcessRequestError(
             "Resource choice changed or unavailable. Review the current options.",
@@ -228,7 +248,13 @@ export class Processes implements Context, Access {
         if (request[k] != null && binding[k] !== request[k]) throw Error(inaccessible);
       const service = this.service(caller, atRevision);
       const target = service.resolve(binding);
-      if (!target?.decision || !target.placement || !target.tree || target.revision == null)
+      if (
+        !target?.decision ||
+        !target.placement ||
+        !target.tree ||
+        target.revision == null ||
+        (constraints?.revision !== undefined && target.revision !== constraints.revision)
+      )
         throw Error(inaccessible);
       const op: Operation = {
         service: "compute",
@@ -284,7 +310,14 @@ export class Processes implements Context, Access {
           costMicros: 0,
           hourMicros: target.decision.hourMicros ?? null,
           maxCostMicros: target.decision.maxCostMicros ?? null,
-          controller: mode === "command" ? null : threadId,
+          controller:
+            mode === "command"
+              ? null
+              : mode === "terminal" &&
+                  caller.startsWith(clientPrefix) &&
+                  this.#options.clients?.terminalControl?.(caller.slice(clientPrefix.length))
+                ? caller
+                : threadId,
           epoch: 0,
           detail: "",
         },
@@ -388,7 +421,7 @@ export class Processes implements Context, Access {
       const check = () => {
         if (
           caller.startsWith(clientPrefix) &&
-          action.kind === "stop" &&
+          (action.kind === "stop" || action.kind === "input" || action.kind === "resize") &&
           this.#options.clients?.permits &&
           !this.#options.clients.permits(caller.slice(clientPrefix.length), action)
         )
@@ -429,14 +462,14 @@ export class Processes implements Context, Access {
     const caller = clientPrefix + id;
     if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
     return {
-      request: async (raw: ClientAction) => {
+      request: async (raw: ClientAction, constraints?: Constraints) => {
         const permitted = () =>
           !this.#closed &&
           this.#active(caller) &&
           (!this.#options.clients?.permits || this.#options.clients.permits(id, raw) === true);
         try {
           if (!permitted()) throw Error(inaccessible);
-          const result = await this.#request({ caller, threadId: null }, raw);
+          const result = await this.#request({ caller, threadId: null, constraints }, raw);
           if (permitted()) return result;
         } catch (error) {
           if (error instanceof ProcessRequestError && !this.#closed && this.#active(caller))
@@ -451,11 +484,18 @@ export class Processes implements Context, Access {
     const { caller } = origin;
     const action = checked(raw);
     if (caller !== person) {
-      // The internal client port only has command, observation and stop.
-      // No handoff, input, terminal, promotion or spending extension.
+      // Standalone embeddings without the grant checks keep their command-only port.
+      // Only a reviewed Terminal can have an external input controller.
+      const interactive =
+        action.kind === "input" ||
+        action.kind === "resize" ||
+        (action.kind === "plan" && action.command == null);
       if (
-        !["resources", "plan", "start", "list", "inspect", "logs", "stop"].includes(action.kind) ||
-        (action.kind === "plan" && (action.command == null || action.tree != null)) ||
+        !["resources", "plan", "start", "list", "inspect", "logs", "stop", "input", "resize"].includes(
+          action.kind,
+        ) ||
+        (interactive && (!this.#options.clients?.permits || !this.#options.clients.restrict)) ||
+        (action.kind === "plan" && (action.tree != null || (action.command == null && !action.shell))) ||
         "project" in action
       )
         throw Error(inaccessible);

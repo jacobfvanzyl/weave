@@ -15,10 +15,11 @@ service without creating a Weave Thread or generating a model turn.
 ## Owner workflow
 
 The cloud Dispatcher advertises `computeGrantsV1` on its paired directory.
-The external entry point is **private**. The local integration tests supply
-a loopback transport. Hosted MCP, OAuth setup and live T3 connections are
-separate work under WVE-358. Issuing a grant does not register a T3 server,
-wake a Computer or allocate a Sprite.
+For T3 or another [hosted MCP client](../../mcp/README.md), use
+`--connect` with the request ID on the browser consent page. A paired
+owner links one grant to the pending exchange. Never send a connection
+file to the public endpoint. The following credential-file example is for
+a private service embedding. Grant issue leaves Computers asleep.
 
 Use a paired CLI with a supporting Dispatcher. Find a Project ID with
 `weave projects` or use `working` for the original Working Tree. Find
@@ -98,7 +99,9 @@ The internal monitor retains responsibility for cleanup and recovery.
 | `inspect` | Discover choices, list this connection's work and inspect its status. This is the only default permission. |
 | `logs`, `stop` | Independently permit cursor-based output or a stop request for a Process belonging to the connection. |
 | `run` | Propose and submit a shell command. Requires `--tree-access write` because a shell can change files. |
-| `background` | Additionally allow a background run. Terminals, input, handoff, promotion and extensions are unavailable on this port. |
+| `background` | Additionally allow a background run. |
+| `terminal` | Propose a persistent Terminal. Requires write access and explicit owner approval even with automatic commands. |
+| `control` | Request input and resize on a Terminal. Requires `terminal` and an explicit **Allow interactive control** decision or `--allow-control`. Owner input withdraws control. |
 | `--tree-access` | Defaults to `none`. A read-only tree cannot run a shell. The scoped direct file interface is separate work under WVE-360. |
 | `--automatic` | Allow commands inside the same constraints to run without an owner decision. Omit for independent approval on each command. |
 | `--expires-in` | Defaults to one hour from issue. The service checks expiry on requests and before dispatch. |
@@ -117,11 +120,13 @@ external invoice. Metering can lag and cold storage is extra.
 
 ## Service contract and verification
 
-1. The Dispatcher validates the bearer format and computes a verifier.
+1. The Dispatcher resolves an OAuth connection or verifies the credential
+   of a private service client.
    Inside the private Compute binding, a unique lookup derives the grant
    ID. Keep the credential out of Compute and the subject out of arguments.
 2. The bound client can request `resources`, `plan`, `start`, `list`,
-   `inspect`, `logs` and `stop`. Send a fresh launch key for new work.
+   `inspect`, `logs`, `stop` and approved Terminal `input` and `resize`.
+   Send a fresh launch key for new work.
    The plan reference binds the original caller, arguments, provider,
    version, target, runtime and quote. It carries no approval authority.
 3. On `start`, return `waiting` for independent review, `denied` for a

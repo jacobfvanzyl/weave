@@ -556,7 +556,8 @@ test("owner-only methods and closed policy schemas never let Pi issue grants", a
   const a = f.issue();
   const { catalog } = await import("../../protocol/api/operations.ts");
   const owner = catalog("person").filter((x) => x.name.startsWith("compute."));
-  assert.equal(owner.length, 7);
+  assert.equal(owner.length, 8);
+  assert.ok(owner.some((x) => x.name === "compute.connect"));
   assert.ok(owner.every((x) => x.access === "owner"));
   for (const role of ["agent", "parent"] as const)
     assert.equal(
@@ -566,6 +567,8 @@ test("owner-only methods and closed policy schemas never let Pi issue grants", a
   for (const bad of [
     { treeAccess: "read" },
     { permissions: ["background"] },
+    { permissions: ["control"] },
+    { permissions: ["terminal"], treeAccess: "read" },
     { permissions: ["inspect"], automatic: true },
     { permissions: ["inspect", "inspect"] },
     { permissions: ["admin"] },
@@ -617,4 +620,100 @@ test("grant and review pages remain bounded and stable as new work arrives", asy
     [first],
   );
   assert.equal(oldest.before, null);
+});
+
+test("a permitted target and requirements are part of the durable request identity", async (t) => {
+  const f = await fixture(t);
+  const a = f.issue();
+  const resources = await a.call({ kind: "resources" });
+  assert.equal(resources.kind, "resources");
+  const pin = { choice: resources.choices.options[0].id, expected: resources.choices.revision };
+  const requirements = { computer, tools: ["bash"], os: "linux", revision: 3 };
+  const wanted = { ...command, ...pin, requirements };
+  for (const bad of [
+    { computer: "hidden" },
+    { os: "darwin" },
+    { revision: 4 },
+    { tools: ["missing"] },
+    { tree: "private" },
+    { profile: "other" },
+  ])
+    await assert.rejects(a.call({ ...wanted, requirements: { ...requirements, ...bad } }), denied);
+  const first = await proposal(a.call(wanted));
+  assert.equal(f.state.creates, 0);
+  assert.equal(f.approvals().length, 0);
+  assert.equal(first.placement.project, "project");
+  assert.equal(first.placement.tree, tree);
+  assert.equal(first.placement.computer, computer);
+  assert.equal(first.placement.requiresApproval, true);
+  await f.restart();
+  assert.deepEqual(await a.call(wanted), first);
+  await assert.rejects(a.call({ ...wanted, requirements: { computer } }), denied);
+  await assert.rejects(a.call({ ...start(first), requirements }), denied);
+});
+
+test("Terminal control needs separate approval even for an automatic grant and ends on the owner's first input", async (t) => {
+  const f = await fixture(t);
+  const a = f.issue({ automatic: true, permissions: [...defaults.permissions, "terminal", "control"] });
+  const other = f.issue({ permissions: ["terminal", "control", "inspect"] });
+  const action = { kind: "plan", key: "shell", shell: "bash" };
+  const p = await proposal(a.call(action));
+  const { id } = p;
+  assert.deepEqual(await a.call(start(p)), { kind: "waiting", id });
+  assert.equal(f.state.creates, 0);
+  assert.equal(f.approvals()[0].terminalControl, true);
+  assert.equal(f.approvals()[0].command, "/bin/bash");
+  await assert.rejects(f.jobs.client(a.id).request(start(p)), denied);
+  await assert.rejects(f.answer(decide(p)), denied);
+  assert.equal(f.state.creates, 0);
+  await f.answer({ ...decide(p), allowControl: true });
+  await f.settle(id, "running");
+  assert.equal(f.jobs.store.read(id).info.controller, "client:" + a.id);
+  const input = { kind: "input", id, key: "typed-once", epoch: 0, text: "hello\n" } as const;
+  await assert.rejects(other.call(input), denied);
+  await assert.rejects(a.call({ ...input, epoch: 1 }), denied);
+  await a.call(input);
+  await a.call(input);
+  await until(() => f.state.input.length === 1);
+  const resize = { kind: "resize", id, key: "size", epoch: 0, columns: 66, rows: 19 };
+  await a.call(resize);
+  await until(() => f.state.input.length === 2);
+  assert.equal(f.jobs.store.read(id).info.columns, 66);
+  await f.jobs.person({ ...input, key: "owner", text: "taking over\n" });
+  await until(() => f.state.input.length === 3);
+  const current = f.jobs.store.read(id).info;
+  assert.equal(current.controller, null);
+  assert.equal(current.epoch, 1);
+  for (const epoch of [0, 1]) {
+    await assert.rejects(a.call({ ...input, key: "later", epoch }), denied);
+    await assert.rejects(a.call({ ...resize, key: "another", epoch }), denied);
+  }
+  assert.equal(f.state.input.length, 3);
+  f.state.socket!.send(JSON.stringify({ type: "exit", exit_code: 0 }));
+  await f.settle(id, "succeeded");
+  assert.equal(f.state.publications, 1);
+});
+
+test("a Terminal without control cannot write and narrowing withdraws input before delivery", async (t) => {
+  for (const control of [false, true]) {
+    const f = await fixture(t);
+    const a = f.issue({
+      permissions: control ? ["terminal", "control", "inspect", "logs"] : ["terminal", "inspect", "logs"],
+    });
+    const p = await proposal(a.call({ kind: "plan", key: "term", shell: "sh" }));
+    await a.call(start(p));
+    assert.equal(f.approvals()[0].terminalControl, control);
+    await f.answer({ ...decide(p), allowControl: control });
+    await f.settle(p.id, "running");
+    if (control) a.narrow({ permissions: ["terminal", "inspect", "logs"] });
+    await assert.rejects(a.call({ kind: "input", key: "send", epoch: 0, id: p.id, text: "blocked" }), denied);
+    await assert.rejects(
+      a.call({ kind: "resize", key: "size", epoch: 0, id: p.id, columns: 35, rows: 23 }),
+      denied,
+    );
+    assert.equal(f.state.input.length, 0);
+    assert.equal((await a.call({ kind: "logs", id: p.id })).kind, "logs");
+    f.state.socket!.send(JSON.stringify({ type: "exit", exit_code: 0 }));
+    await f.settle(p.id, "succeeded");
+  }
 });

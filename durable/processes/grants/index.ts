@@ -6,16 +6,42 @@ import type {
   ComputeReview,
   ProcessAction,
   ProcessResult,
+  ProcessMode,
+  ResourceChoices,
+  ResourceOption,
 } from "../../../protocol/thread/v2.ts";
+import type { Availability } from "../../../protocol/compute/policy.ts";
+import type { ComputerPool } from "../../compute/pool.ts";
 import type { Operation } from "../../../protocol/compute/service.ts";
-import { checked, inaccessible, type ClientAction, type Plan } from "../contract.ts";
+import { checked, inaccessible, requirements, type ClientAction, type Plan } from "../contract.ts";
 import { clientPrefix, type Clients, type Inventory, type Processes } from "../index.ts";
 import { planLifetime, type Job } from "../store.ts";
 import { Ledger, deny, ownerAction } from "./ledger.ts";
 import { selection } from "../../compute/resources.ts";
 
 export type Decision = Extract<ComputeAction, { kind: "decide" }>;
-export type ExternalResult = ProcessResult | { kind: "waiting" | "denied"; id: string };
+type Placement = Pick<
+  ComputeReview,
+  | "project"
+  | "tree"
+  | "directory"
+  | "revision"
+  | "computer"
+  | "profile"
+  | "environment"
+  | "limitMs"
+  | "costMicros"
+  | "billing"
+  | "monthlyLimitMicros"
+  | "shared"
+> & { mode: ProcessMode; availability: Availability; requiresApproval: boolean };
+type Choice = ResourceOption & { capabilities: ReturnType<ComputerPool["capabilities"]> };
+export type ExternalResult =
+  | Exclude<ProcessResult, { kind: "plan" | "resources" }>
+  | (Plan & { placement: Placement })
+  | { kind: "resources"; choices: Omit<ResourceChoices, "options"> & { options: Choice[] } }
+  | { kind: "waiting" | "denied"; id: string };
+export type ExternalAction = ClientAction & { requirements?: unknown };
 
 // Only the Dispatcher sees the connection secret. No model parameter,
 // session label or paired device credential can select a caller.
@@ -25,11 +51,11 @@ export function verifier(authorization: unknown) {
   return createHash("sha256").update(authorization.slice(7), "ascii").digest("hex");
 }
 
-function mayExecute(g: ComputeGrant, background: boolean) {
+function mayExecute(g: ComputeGrant, background: boolean, terminal = false) {
   const { treeAccess, permissions } = g.policy;
   return (
     treeAccess === "write" &&
-    permissions.includes("run") &&
+    permissions.includes(terminal ? "terminal" : "run") &&
     (!background || permissions.includes("background"))
   );
 }
@@ -45,10 +71,13 @@ function permits(g: ComputeGrant, action: ClientAction) {
       return permissions.includes("logs") && !action.screen;
     case "stop":
       return permissions.includes("stop");
+    case "input":
+    case "resize":
+      return permissions.includes("control") && mayExecute(g, false, true);
     case "plan":
-      return mayExecute(g, !!action.background);
+      return mayExecute(g, !!action.background, action.shell != null);
     case "start":
-      return mayExecute(g, false);
+      return mayExecute(g, false) || mayExecute(g, false, true);
     default:
       return false;
   }
@@ -61,9 +90,9 @@ function matches(g: ComputeGrant, op: Operation, observing = false) {
   if (!client || tree !== g.tree || !placement || !computers.includes(placement.computer)) return false;
   if (observing) return true;
   return (
-    op.name === "weave_shell" &&
+    (op.name === "weave_shell" || op.name === "weave_terminal") &&
     client.version === g.version &&
-    mayExecute(g, op.args.background === true) &&
+    mayExecute(g, op.args.background === true, op.name === "weave_terminal") &&
     (!client.shared || trustShared) &&
     (client.billing !== "metered" || allowMetered) &&
     !!decision.limitMs &&
@@ -79,6 +108,7 @@ export class ComputeGrants extends Ledger {
     return {
       active: (id) => this.read(id).state === "active",
       label: (id) => this.active(id).name,
+      terminalControl: (id) => this.active(id).policy.permissions.includes("control"),
       permits: (id, action) => permits(this.active(id), action),
       resources: (id) => {
         const g = this.active(id);
@@ -94,9 +124,9 @@ export class ComputeGrants extends Ledger {
           const g = this.active(id);
           const p = g.policy;
           if (
-            !mayExecute(g, r.args.background === true) ||
+            !mayExecute(g, r.args.background === true, r.name === "weave_terminal") ||
             r.tree !== g.tree ||
-            r.name !== "weave_shell" ||
+            (r.name !== "weave_shell" && r.name !== "weave_terminal") ||
             !r.computer ||
             !p.computers.includes(r.computer) ||
             g.admitted >= p.maxRuns
@@ -125,14 +155,21 @@ export class ComputeGrants extends Ledger {
 
   // Validate scope and action before considering a Project handover.
   validate(id: string, raw: unknown) {
-    const action = checked(raw as ProcessAction) as ClientAction;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return deny();
+    const { requirements: limits, ...rest } = raw as ExternalAction;
+    const action = checked(rest as ProcessAction) as ClientAction;
+    if (limits !== undefined && action.kind !== "plan") return deny();
+    const constraints = limits === undefined ? undefined : requirements.parse(limits);
     const grant = this.active(id);
     if (
       !permits(grant, action) ||
       "project" in action ||
       "tree" in action ||
-      "shell" in action ||
-      (action.kind === "plan" && (typeof action.command !== "string" || !action.command.isWellFormed()))
+      (action.kind === "plan" &&
+        (action.shell != null
+          ? action.command != null || action.background != null || !/^(bash|sh|zsh)$/.test(action.shell)
+          : typeof action.command !== "string" || !action.command.isWellFormed())) ||
+      (action.kind === "input" && (!action.text.isWellFormed() || !action.text.length))
     )
       return deny();
     if ("id" in action) {
@@ -140,17 +177,23 @@ export class ComputeGrants extends Ledger {
       if (
         job.caller !== clientPrefix + id ||
         !matches(grant, job.op, job.approved) ||
+        ((action.kind === "input" || action.kind === "resize") && job.op.name !== "weave_terminal") ||
+        (action.kind === "start" &&
+          !mayExecute(grant, job.op.args.background === true, job.op.name === "weave_terminal")) ||
         (action.kind === "start" && action.approval !== job.plan.approval)
       )
         return deny();
     }
-    return { grant, action };
+    return { grant, action, constraints };
   }
 
   async request(jobs: Processes, id: string, raw: unknown): Promise<ExternalResult> {
     try {
-      const { grant: g, action } = this.validate(id, raw);
-      if (action.kind === "start" && !g.policy.automatic) {
+      const { grant: g, action, constraints } = this.validate(id, raw);
+      if (
+        action.kind === "start" &&
+        (!g.policy.automatic || this.jobs.read(action.id, true).op.name === "weave_terminal")
+      ) {
         const answer = this.jobs.atomic(() => {
           const job = this.jobs.read(action.id, true);
           if (job.approved) return;
@@ -172,8 +215,38 @@ export class ComputeGrants extends Ledger {
         });
         if (answer) return { kind: answer, id: action.id };
       }
-      const result = await jobs.client(id).request(action);
+      const result = await jobs.client(id).request(action, constraints);
       if (this.active(id).version !== g.version) return deny();
+      if (result.kind === "resources") {
+        const options = result.choices.options.map((o) => ({
+          ...o,
+          capabilities: o.computer ? jobs.pool.capabilities(o.computer) : null,
+        }));
+        return { ...result, choices: { ...result.choices, options } };
+      }
+      if (result.kind === "plan") {
+        const { info: m, op } = this.jobs.read(result.id, true);
+        const { decision, placement: target } = op.target;
+        if (!decision?.client || !decision.limitMs || !target) return deny();
+        const placement: Placement = {
+          project: g.project,
+          tree: m.tree,
+          directory: m.directory,
+          revision: m.revision,
+          computer: m.computer,
+          profile: target.profile.id,
+          environment: m.environment,
+          mode: m.mode,
+          limitMs: decision.limitMs,
+          costMicros: decision.costMicros,
+          billing: decision.client.billing,
+          monthlyLimitMicros: decision.client.monthlyLimitMicros ?? null,
+          shared: decision.client.shared,
+          availability: decision.availability,
+          requiresApproval: !g.policy.automatic || m.mode === "terminal",
+        };
+        return { ...result, placement };
+      }
       return result;
     } catch {
       throw Error(inaccessible);
@@ -196,7 +269,7 @@ export class ComputeGrants extends Ledger {
       !placement ||
       decision.reference !== approval ||
       this.now() >= expiresAt ||
-      typeof op.args.command !== "string"
+      (op.name === "weave_terminal" ? typeof op.args.shell !== "string" : typeof op.args.command !== "string")
     )
       return deny();
     const { billing, monthlyLimitMicros, shared } = decision.client;
@@ -214,7 +287,8 @@ export class ComputeGrants extends Ledger {
       computer: placement.computer,
       environment: info.environment,
       profile: placement.profile.id,
-      command: op.args.command,
+      command: op.name === "weave_terminal" ? "/bin/" + op.args.shell : String(op.args.command),
+      ...(op.name === "weave_terminal" ? { terminalControl: info.controller === job.caller } : {}),
       background: op.args.background === true,
       limitMs: decision.limitMs!,
       costMicros: decision.costMicros,
@@ -253,7 +327,10 @@ export class ComputeGrants extends Ledger {
       if (row.decision === (action.allow ? "approved" : "denied")) return null;
       if (row.decision !== "pending") return deny();
       const g = this.active(String(row.subject));
-      this.review(g, this.jobs.read(action.id, true), action.approval);
+      const review = this.review(g, this.jobs.read(action.id, true), action.approval);
+      // An older client can deny any proposal. A generic "approve once"
+      // cannot delegate keyboard control over a persistent shell.
+      if ((action.allowControl === true) !== (action.allow && review.terminalControl === true)) return deny();
       if (action.allow) return g;
       this.db.prepare("UPDATE compute_reviews SET decision='denied' WHERE id=?").run(action.id);
       return null;
@@ -280,7 +357,8 @@ export class ComputeGrants extends Ledger {
     const job = this.jobs.read(plan.id, true);
     this.review(g, job, plan.approval);
     const cost = this.checkQuota(g, job);
-    if (g.policy.automatic) {
+    // One Terminal can execute many commands. Never infer consent from automatic runs.
+    if (g.policy.automatic && job.op.name !== "weave_terminal") {
       if (paired || this.pending(plan.id)) return deny();
     } else if (
       !paired ||

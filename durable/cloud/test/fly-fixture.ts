@@ -25,6 +25,7 @@ import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
 
 export const command = "echo result > project && exit 7";
+export const backgroundCommand = "echo ready && echo warning >&2 && sleep 30";
 export const encoded = (text: string) => Buffer.from(text).toString("base64");
 export const edit = (revisionId: string, text: string) => ({
   kind: "tree" as const,
@@ -55,7 +56,7 @@ export function connection(origin: string, secrets: string[]) {
   };
 }
 
-export async function fixture(t: TestContext, reusable = false, external = false) {
+export async function fixture(t: TestContext, reusable = false, external = false, mcp = false) {
   const disk = await mkdtemp(join(tmpdir(), "weave-fly-"));
   t.after(() => rm(disk, { recursive: true, force: true }));
   const account = simulatedAccount();
@@ -86,6 +87,7 @@ export async function fixture(t: TestContext, reusable = false, external = false
     failClean: false,
     last: null as null | number,
     launches: 0,
+    terminal: [] as string[],
     events: [] as string[],
     bad: [] as string[],
     delay: false,
@@ -98,8 +100,9 @@ export async function fixture(t: TestContext, reusable = false, external = false
   const p = await privateTree(t, (c, dev) => {
     c.env!.COMPUTE = { type: "durable-object", worker: c.name, exportName: "Compute" };
     c.exports!.Compute = { type: "durable-object", storage: "sqlite" };
+    if (mcp) c.env!.COMPUTE_MCP = { type: "text", value: "enabled" };
     if (external) {
-      // The shipped Worker has no external HTTP endpoint. Only this
+      // The shipped Worker rejects raw Compute credentials. Only this
       // loopback harness binds a transport to the private Dispatcher RPC.
       const modules = c.manifest!.modules;
       modules["production.mjs"] = modules["pilot.mjs"];
@@ -188,6 +191,12 @@ export async function fixture(t: TestContext, reusable = false, external = false
             f.last = Date.now();
             return new Response("running");
           }
+          if (req.method === "POST" && url.pathname === path + "/exec/job-1/kill") {
+            assert.deepEqual(await req.json(), { signal: "TERM" });
+            f.events.push("signal");
+            f.release();
+            return new Response("signaled");
+          }
           if (req.method === "POST" && url.pathname === path + "/stop") {
             assert.deepEqual(await req.json(), { cold: true });
             f.events.push("stop");
@@ -238,6 +247,35 @@ export async function fixture(t: TestContext, reusable = false, external = false
               server.addEventListener("message", (e) => peer.send(Buffer.from(e.data as ArrayBuffer)));
               server.addEventListener("close", () => peer.end());
               server.send(JSON.stringify({ type: "session_info", session_id: "replica-1", tty: false }));
+              return new Response(null, { status: 101, webSocket: client });
+            }
+            if (argv.at(-1) === backgroundCommand) {
+              f.events.push("launch");
+              f.launches++;
+              f.release = () => server.send(Buffer.from([3, 143]));
+              server.send(JSON.stringify({ type: "session_info", session_id: "job-1", tty: false }));
+              server.send(Buffer.from("\x01ready\n"));
+              server.send(Buffer.from("\x02warning\n"));
+              return new Response(null, { status: 101, webSocket: client });
+            }
+            if (url.searchParams.get("tty") === "true") {
+              assert.deepEqual(argv.slice(-4), ["/bin/bash", "--noprofile", "--norc", "-i"]);
+              f.events.push("launch");
+              f.launches++;
+              f.release = () => server.send(JSON.stringify({ type: "exit", exit_code: 0 }));
+              server.addEventListener("message", ({ data }) => {
+                if (typeof data === "string") {
+                  const { type, cols, rows } = JSON.parse(data);
+                  if (type !== "resize") f.bad.push("unexpected control");
+                  f.terminal.push("resize " + cols + "x" + rows);
+                } else {
+                  const line = Buffer.from(data);
+                  f.terminal.push(line.toString());
+                  server.send(line);
+                }
+              });
+              server.send(JSON.stringify({ type: "session_info", session_id: "tty-1", tty: true }));
+              server.send(Buffer.from("weave $ "));
               return new Response(null, { status: 101, webSocket: client });
             }
             const chunks: Buffer[] = [];

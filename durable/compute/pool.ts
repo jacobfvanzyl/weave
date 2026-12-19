@@ -87,6 +87,15 @@ export class ComputerPool {
     this.#schedule();
   }
 
+  // Only query IDs already present in the caller's scoped inventory.
+  // Inventory is a synchronous snapshot. It cannot provision a machine.
+  capabilities(id: string) {
+    const inventory = this.#computers.get(id)?.provider.inventory();
+    if (!inventory) return null;
+    const { os, arch, tools, hardware } = inventory.placement.computer.capabilities;
+    return { os, arch, tools, ...(hardware ? { hardware } : {}), terminals: inventory.terminals };
+  }
+
   get spentMicros() {
     return this.#queue.spent;
   }

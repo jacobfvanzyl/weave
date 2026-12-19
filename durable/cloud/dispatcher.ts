@@ -29,6 +29,7 @@ export type Env = {
   MODEL?: DurableObjectNamespace<ModelGrant>;
   MODEL_SEAL?: string;
   CHATGPT_INFERENCE?: string;
+  COMPUTE_MCP?: string;
   OWNER_KEY: string;
   PUBLIC_URL: string;
 };

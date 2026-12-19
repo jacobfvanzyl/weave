@@ -9,6 +9,7 @@ import { webkit, type Browser } from 'playwright-core';
 import { githubFixture } from '../../durable/cloud/test/git-fixture.ts';
 import { fixture, command, connection } from '../../durable/cloud/test/fly-fixture.ts';
 import { client } from '../../durable/cloud/test/paired-cli.ts';
+import { authorization, callback } from '../../durable/cloud/test/oauth.ts';
 import { control } from '../../durable/cloud/test/process.ts';
 import { pair as pairedDevice } from '../../durable/cloud/test/client.ts';
 import { bootstrap, privateTree } from '../../durable/cloud/test/private.ts';
@@ -395,7 +396,8 @@ test('a paired iPad reviews CLI-granted external commands with no Weave Thread',
   const { dir, json } = await client(t, p);
   const path = join(dir, 'guest.key');
   const { grant } = await json('compute', '--json', 'grants', 'issue', 'Build client', '--computer', 'fly-sprite',
-    '--project', 'working', '--credential-out', path, '--permission', 'inspect,run,logs', '--tree-access', 'write',
+    '--project', 'working', '--credential-out', path, '--permission', 'inspect,run,logs,terminal,control', '--tree-access', 'write',
+    '--max-runs', '2',
     '--allow-metered', '--trust-shared');
   await p.operator('compute/authorize', f.grant);
   const key = readFileSync(path, 'utf8').trim();
@@ -440,7 +442,88 @@ test('a paired iPad reviews CLI-granted external commands with no Weave Thread',
     assert.deepEqual(pad.failures, []);
     assert.deepEqual((await json('compute', 'approvals', '--json')).approvals, []);
     assert.equal((await json('compute', 'grants', 'show', grant.id, '--json')).grant.admitted, 1);
+    const shell = await send(key, { kind: 'plan', key: 'terminal', shell: 'bash' });
+    const action = { kind: 'start', id: shell.id, approval: shell.approval };
+    assert.deepEqual(await send(key, action), { kind: 'waiting', id: shell.id });
+    await review.click({ timeout: 15_000 });
+    const terminal = pad.page.getByRole('dialog', { name: 'Open persistent Terminal' });
+    await terminal.getByText(/without further review/).waitFor();
+    await terminal.getByText(/revision 3/).waitFor();
+    assert.equal(await terminal.locator('pre').innerText(), '/bin/bash');
+    assert.equal(f.launches, 1);
+    await pad.capture('external-terminal');
+    await pad.button('Allow interactive control').click();
+    await pad.page.getByText('Command approved.').waitFor();
+    const running = await control(mac).until(shell.id, info => info.state === 'running');
+    assert.equal(running.controller, 'client:' + grant.id);
+    assert.equal(f.launches, 2);
+    f.release();
+    await control(mac).until(shell.id, info => info.state === 'succeeded');
+    assert.deepEqual(pad.failures, []);
   } finally {
     await browser.close();
   }
+});
+
+test('a browser returns OAuth consent only after a paired Mac links the displayed request', {
+  skip: process.env.WEAVE_TEST_PRIVATE !== '1' || !process.env.WEAVE_TEST_TREE_CLI, timeout: 45_000,
+}, async t => {
+  const { p, f } = await fixture(t, true, false, true);
+  const { json } = await client(t, p);
+  const auth = await authorization(p.origin);
+  const browser = await webkit.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 800, height: 850 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(6_000);
+  // Give WebKit a secure browser origin for the __Host- cookie, with
+  // only the synthetic consent endpoint routed to the loopback Worker.
+  const secure = 'https://consent.weave.test';
+  let code: string | null = null;
+  let status = 0;
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.origin !== secure || url.pathname !== '/authorize') return route.abort();
+    const headers = new Headers();
+    if (req.method() === 'POST') {
+      const received = await req.allHeaders();
+      assert.equal(received.origin, secure);
+      assert.ok(!received.referer || received.referer === secure + '/');
+      // WebKit may intercept this navigation before attaching cookies.
+      const [cookie] = await page.context().cookies(secure);
+      assert.ok(cookie?.secure && cookie.httpOnly && cookie.name.startsWith('__Host-'));
+      assert.equal(cookie.sameSite, 'Lax');
+      headers.set('Origin', p.origin);
+      headers.set('Cookie', received.cookie ?? cookie.name + '=' + cookie.value);
+      headers.set('Content-Type', received['content-type']);
+    }
+    const res = await fetch(p.origin + url.pathname + url.search, {
+      method: req.method(), headers, body: req.postDataBuffer(), redirect: 'manual',
+    });
+    if (req.method() === 'GET')
+      return route.fulfill({ status: res.status, body: await res.text(), headers: Object.fromEntries(res.headers) });
+    status = res.status;
+    if (status === 303) {
+      const location = new URL(res.headers.get('location')!);
+      assert.equal(location.origin + location.pathname, callback);
+      assert.ok(location.searchParams.get('state') === auth.state);
+      code = location.searchParams.get('code');
+    }
+    return route.fulfill({ body: 'Return to Weave' });
+  });
+  await page.goto(auth.url.replace(p.origin, secure));
+  const request = await page.locator('.request').innerText();
+  assert.match(request, /^mc-[\w-]{22}$/);
+  assert.equal(await page.locator('client').count(), 0);
+  assert.ok((await page.locator('main').innerText()).includes(callback));
+  const out = process.env.WEAVE_TEST_CLOUD_SCREENS;
+  if (out) await page.screenshot({ path: join(out, 'consent.png'), animations: 'disabled' });
+  await json('compute', '--json', 'grants', 'issue', 'Test browser', '--computer', 'fly-sprite',
+    '--project', 'working', '--connect', request);
+  await page.getByRole('button', { name: 'Connect' }).click();
+  await page.waitForLoadState('domcontentloaded');
+  assert.equal(status, 303);
+  assert.ok(code);
+  assert.equal((await auth.token(code)).status, 200);
+  assert.equal(f.launches, 0);
 });

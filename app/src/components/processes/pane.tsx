@@ -203,7 +203,9 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                     <span className='min-w-0 flex-1 basis-32 text-muted-foreground wrap-anywhere'>
                       {p.controller ? (
                         <>
-                          Pi has input · {name(p.controller)}
+                          {p.external && p.controller.startsWith('client:')
+                            ? 'External input · ' + p.external
+                            : 'Pi has input · ' + name(p.controller)}
                           <br />
                           {p.mode === 'terminal' ? 'Type' : 'Send a line'} to take over.
                         </>

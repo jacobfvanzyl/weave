@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "../pandofs/build --production && node ../durable/scripts/build-cloud.ts",
-    "test": "npm run check && WEAVE_TEST_PRIVATE=1 node --test ../durable/cloud/test/private.test.ts ../durable/cloud/test/projects.test.ts ../durable/cloud/test/project-files.test.ts ../durable/cloud/test/project-cli.test.ts ../durable/cloud/test/git.test.ts ../durable/cloud/test/download.test.ts ../durable/cloud/test/fly.test.ts ../durable/cloud/test/tree-cli.test.ts",
+    "test": "npm run check && WEAVE_TEST_PRIVATE=1 node --test ../durable/cloud/test/private.test.ts ../durable/cloud/test/projects.test.ts ../durable/cloud/test/project-files.test.ts ../durable/cloud/test/project-cli.test.ts ../durable/cloud/test/git.test.ts ../durable/cloud/test/download.test.ts ../durable/cloud/test/fly.test.ts ../durable/cloud/test/mcp.test.ts ../durable/cloud/test/tree-cli.test.ts",
     "check": "npm run build && tsc --noEmit",
     "cf": "cf",
     "owner": "node ../durable/scripts/cloud-admin.ts"

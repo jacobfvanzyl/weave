@@ -20,7 +20,9 @@ const before = z.int().positive().nullish();
 const policy = z
   .strictObject({
     computers: z.array(identifier).min(1).max(32),
-    permissions: z.array(z.enum(["inspect", "logs", "run", "background", "stop"])).max(5),
+    permissions: z
+      .array(z.enum(["inspect", "logs", "run", "background", "stop", "terminal", "control"]))
+      .max(7),
     treeAccess: z.enum(["none", "read", "write"]),
     expiresAt: z.int().positive().max(8640000000000000),
     maxSeconds: z.int().min(1).max(3600),
@@ -37,16 +39,26 @@ const policy = z
       new Set(p.permissions).size === p.permissions.length &&
       (!p.permissions.includes("run") || p.treeAccess === "write") &&
       (!p.permissions.includes("background") || p.permissions.includes("run")) &&
+      (!p.permissions.includes("terminal") || p.treeAccess === "write") &&
+      (!p.permissions.includes("control") || p.permissions.includes("terminal")) &&
       (!p.automatic || p.permissions.includes("run")),
   );
+const name = z
+  .string()
+  .min(1)
+  .max(80)
+  .refine((s) => s === s.trim() && s.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(s));
 export const ownerAction = z.discriminatedUnion("kind", [
   z.strictObject({
+    kind: z.literal("connect"),
+    name,
+    project: identifier,
+    request: z.string().regex(/^mc-[A-Za-z0-9_-]{22}$/),
+    policy,
+  }),
+  z.strictObject({
     kind: z.literal("issue"),
-    name: z
-      .string()
-      .min(1)
-      .max(80)
-      .refine((s) => s === s.trim() && s.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(s)),
+    name,
     project: identifier,
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
     policy,
@@ -61,10 +73,11 @@ export const ownerAction = z.discriminatedUnion("kind", [
     id: z.string().regex(/^wp-[\w-]{22}$/),
     approval: z.string().regex(/^[a-f0-9]{64}$/),
     allow: z.boolean(),
+    allowControl: z.boolean().nullish(),
   }),
 ]) satisfies z.ZodType<ComputeAction>;
 
-type Manage = Exclude<ComputeAction, { kind: "approvals" | "decide" }>;
+type Manage = Exclude<ComputeAction, { kind: "approvals" | "decide" | "connect" }>;
 export type GrantScope = { id: string; name: string; tree: string };
 
 function subset(n: ComputePolicy, p: ComputePolicy) {

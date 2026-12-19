@@ -6,11 +6,26 @@ import type { ProcessAction, ProcessResult } from "../../protocol/thread/v2.ts";
 export type Plan = Extract<ProcessResult, { kind: "plan" }>;
 // This port can only be bound by a trusted embedding. It is deliberately
 // absent from the private Worker envelope.
+const requirement = z.string().min(1).max(128);
+export const requirements = z.strictObject({
+  computer: requirement.optional(),
+  profile: requirement.optional(),
+  environment: requirement.optional(),
+  revision: z.int().nonnegative().optional(),
+  os: requirement.optional(),
+  arch: requirement.optional(),
+  tools: z.array(requirement).max(16).optional(),
+  hardware: z.array(requirement).max(16).optional(),
+});
+export type Constraints = z.infer<typeof requirements>;
 export type ClientAction =
-  | Extract<ProcessAction, { kind: "resources" | "start" | "list" | "inspect" | "logs" | "stop" }>
-  | (Omit<Extract<ProcessAction, { kind: "plan" }>, "shell" | "tree"> & { command: string });
+  | Extract<
+      ProcessAction,
+      { kind: "resources" | "start" | "list" | "inspect" | "logs" | "stop" | "input" | "resize" }
+    >
+  | (Omit<Extract<ProcessAction, { kind: "plan" }>, "tree"> & ({ command: string } | { shell: string }));
 export interface ProcessClient {
-  request(action: ClientAction): Promise<ProcessResult>;
+  request(action: ClientAction, constraints?: Constraints): Promise<ProcessResult>;
 }
 
 // Only fixed, actionable messages from request handling may cross the

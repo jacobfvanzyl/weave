@@ -719,7 +719,7 @@ Options:
 $ weave compute grants issue --help
 Create a new connection. Defaults to inspection only for one hour
 
-Usage: weave compute grants issue [OPTIONS] --project <PROJECT> --computer <COMPUTER> --credential-out <CREDENTIAL_OUT> <NAME>
+Usage: weave compute grants issue [OPTIONS] --project <PROJECT> --computer <COMPUTER> <NAME>
 
 Arguments:
   <NAME>
@@ -735,13 +735,16 @@ Options:
       --credential-out <CREDENTIAL_OUT>
           Create a new private credential file here. Keep it outside all Working Trees
 
-      --permission <PERMISSION>
-          Comma list of inspect, logs, run, background and stop. Issue defaults to inspect
-
-          [possible values: inspect, logs, run, background, stop]
+      --connect <CONNECT>
+          Link a request ID from your Weave MCP consent page. Use only a sign-in you started
 
       --json
           Print the typed receipt. No connection credential is returned
+
+      --permission <PERMISSION>
+          Comma-separated permissions. Issue defaults to inspect. Terminal input requires control
+
+          [possible values: inspect, logs, run, background, stop, terminal, control]
 
       --tree-access <TREE_ACCESS>
           Working Tree authority. Shell commands require write. Issue defaults to none
@@ -764,7 +767,7 @@ Options:
           Total reservations in millionths of account currency. Issue defaults to zero
 
       --automatic
-          Permit launches without independent owner review
+          Permit commands without further review. Terminals always require approval
 
       --allow-metered
           Permit metered charges. Grant reservations cannot cap the provider's invoice
@@ -792,9 +795,9 @@ Options:
           Keep only these Computer IDs. Separate multiple values with commas
 
       --permission <PERMISSION>
-          Comma list of inspect, logs, run, background and stop. Issue defaults to inspect
+          Comma-separated permissions. Issue defaults to inspect. Terminal input requires control
 
-          [possible values: inspect, logs, run, background, stop]
+          [possible values: inspect, logs, run, background, stop, terminal, control]
 
       --tree-access <TREE_ACCESS>
           Working Tree authority. Shell commands require write. Issue defaults to none
@@ -874,6 +877,9 @@ Arguments:
 Options:
       --approval <APPROVAL>
           Exact reference from the same review
+
+      --allow-control
+          Explicitly authorize interactive input for a Terminal that requests control
 
       --json
           Print the typed receipt. No connection credential is returned

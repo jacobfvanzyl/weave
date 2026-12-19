@@ -290,9 +290,12 @@ export class NativeThreads {
     return reviews(reply.result, before);
   }
 
-  async decideCompute({ id, approval }: ComputeReview, allow: boolean) {
+  async decideCompute({ id, approval, terminalControl }: ComputeReview, allow: boolean) {
     if (!await this.#supports('computeGrantsV1')) throw Error('Compute reviews unavailable.');
-    const reply = await this.#request({ kind: 'compute', action: { kind: 'decide', id, approval, allow } });
+    const reply = await this.#request({
+      kind: 'compute',
+      action: { kind: 'decide', id, approval, allow, ...(allow && terminalControl && { allowControl: true }) },
+    });
     if (reply.kind !== 'compute' || reply.result.kind !== 'decision' ||
         reply.result.id !== id || reply.result.allow !== allow)
       throw Error('Compute decision unconfirmed.');

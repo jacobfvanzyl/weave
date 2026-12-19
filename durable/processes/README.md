@@ -86,9 +86,10 @@ checks under `clients`.
 The port supports discovery, command plans, start, list, inspect, logs and
 stop. It sees only that subject's work. Private service exceptions stay
 inside the controller. The paired owner retains oversight.
-Commands can run in the background. Input, interactive Terminals, handoff,
-promotion and spending extensions stay outside this port. Embeddings
-without `clients` disable binding. The private Process envelope still
+Commands can run in the background. The grant authority can also enable
+reviewed Terminals and separate input control. The standalone fixture
+keeps its command-only scope. Handoff, promotion and spending extensions
+remain owner actions. Embeddings without `clients` disable binding. The private Process envelope still
 accepts only the paired directory and native Thread adapter.
 
 ### Connection grants (WVE-357)
@@ -101,8 +102,9 @@ decisions arrive through the paired directory. Admission updates usage,
 the review and the Process in one transaction. Recovery of an accepted
 Process uses the same service even after revocation.
 
-The external entry point is a private binding. Only the isolated test
-transport connects to it in this build.
+The optional [hosted MCP adapter](../mcp/README.md) authenticates each
+request before calling the private binding. The Dispatcher owns OAuth
+consent. Compute still owns placement, approval and Process lifetime.
 
 ### Upgrades
 

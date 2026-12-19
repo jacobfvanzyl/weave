@@ -128,8 +128,16 @@ export function ComputeReviews({ client, onDecision }: Props) {
         >
           <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-lg">
             <DialogHeader>
-              <DialogTitle>Review external command</DialogTitle>
-              <DialogDescription>Approve this command once for {inspect.name}.</DialogDescription>
+              <DialogTitle>
+                {inspect.terminalControl == null ? 'Review external command' : 'Open persistent Terminal'}
+              </DialogTitle>
+              <DialogDescription>
+                {inspect.terminalControl == null
+                  ? 'Approve this command once for ' + inspect.name + '.'
+                  : inspect.terminalControl
+                    ? inspect.name + ' can type commands without further review until your first input or takeover.'
+                    : 'Only you can type into this Terminal.'}
+              </DialogDescription>
             </DialogHeader>
             <Details review={inspect} />
             {(!current || error) && (
@@ -154,7 +162,11 @@ export function ComputeReviews({ client, onDecision }: Props) {
                 disabled={!current || !!error || busy.current}
                 onClick={() => void decide(true)}
               >
-                Approve once
+                {inspect.terminalControl == null
+                  ? 'Approve once'
+                  : inspect.terminalControl
+                    ? 'Allow interactive control'
+                    : 'Open Terminal'}
               </Button>
             </div>
           </DialogContent>
@@ -188,7 +200,13 @@ function Details({ review: r }: { review: ComputeReview }) {
     ['Directory', r.directory || 'Project root'],
     ['Computer', r.computer + ' · ' + r.profile],
     ['Environment', r.environment],
-    ['Run', (r.background ? 'Background' : 'Command') + ' · up to ' + r.limitMs / 1000 + 's'],
+    [
+      'Run',
+      (r.terminalControl != null ? 'Terminal' : r.background ? 'Background' : 'Command') +
+        ' · up to ' +
+        r.limitMs / 1000 +
+        's',
+    ],
     ['Cost', price],
     ['Decide by', time(r.expiresAt)],
   ];

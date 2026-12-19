@@ -67,8 +67,8 @@ cf workers list --profile personal
 npm run owner -- status
 ```
 
-Keep preview URLs and invocation logging disabled. An unauthenticated GET
-returns 404. Status checks the authenticated service, connected devices and
+Keep preview URLs and invocation logging disabled. The root URL returns 404. When enabled, MCP serves public OAuth discovery
+and challenges unauthenticated tool requests. Status checks the authenticated service, connected devices and
 inference policy without opening a Thread or refreshing OAuth.
 
 ## Cloud Projects
@@ -485,11 +485,13 @@ at a time.
 
 ### External client access
 
-The paired cloud directory supports [Compute grants and command review](../durable/processes/grants/README.md).
-The Worker's private Dispatcher binding accepts an authenticated connection.
-There is no public MCP or external command route in this build. The local
-test harness injects its own transport. Grant review and revocation need
-no running Computer.
+The optional [hosted MCP endpoint](../durable/mcp/README.md) lets a
+trusted client such as T3 Code use Compute without a Weave installation.
+Add the Worker's HTTPS `/mcp` URL at project scope. Use a paired Mac to
+link the browser request to a single [Compute grant](../durable/processes/grants/README.md).
+Review and revoke access without waking the Computer. The private
+Dispatcher and Process bindings stay internal. Omit `COMPUTE_MCP` to
+disable the HTTP adapter.
 
 ### Owner setup and renewal
 

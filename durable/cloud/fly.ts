@@ -25,8 +25,8 @@ import { connect } from "./socket.ts";
 import { decode } from "./devices.ts";
 import { blockedCapture, transfer } from "./transfer.ts";
 import { allowCapture, detail, initialize, keepBoth, snapshot, staged, rescueReplica } from "./stopped.ts";
-import { checked, type ClientAction } from "../processes/contract.ts";
-import type { ComputeGrants, Decision } from "../processes/grants/index.ts";
+import { checked } from "../processes/contract.ts";
+import type { ComputeGrants, Decision, ExternalAction } from "../processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 import { replica } from "./replica/transfer.ts";
 import type { Store } from "./replica/store.ts";
@@ -430,7 +430,7 @@ export class Fly {
     }
     return result;
   }
-  async external(id: string, action: ClientAction) {
+  async external(id: string, action: ExternalAction) {
     if (this.changing) throw Error("Computer changing");
     const current = await this.manager();
     if (!current || current.retired || this.grants.active(id).tree !== this.scope.id)

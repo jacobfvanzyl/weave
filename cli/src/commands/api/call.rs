@@ -161,6 +161,13 @@ pub enum Call {
         fingerprint: String,
         policy: ComputePolicy,
     },
+    #[serde(rename = "compute.connect")]
+    ComputeConnect {
+        name: String,
+        project: String,
+        request: String,
+        policy: ComputePolicy,
+    },
     #[serde(rename = "compute.grants")]
     ComputeGrants { before: Option<u64> },
     #[serde(rename = "compute.grant")]
@@ -180,6 +187,7 @@ pub enum Call {
         id: String,
         approval: String,
         allow: bool,
+        allow_control: Option<bool>,
     },
     #[serde(rename = "process.resources")]
     ProcessResources { project: Option<String> },
@@ -547,6 +555,22 @@ impl Call {
                     action: Box::new(action),
                 })
             }
+            Self::ComputeConnect {
+                name,
+                project,
+                request,
+                policy,
+            } => {
+                let action = ComputeAction::Connect {
+                    name,
+                    project,
+                    request,
+                    policy,
+                };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
             Self::ComputeGrants { before } => {
                 let action = ComputeAction::Grants { before };
                 Some(DirectoryRequest::Compute {
@@ -589,11 +613,13 @@ impl Call {
                 id,
                 approval,
                 allow,
+                allow_control,
             } => {
                 let action = ComputeAction::Decide {
                     id,
                     approval,
                     allow,
+                    allow_control,
                 };
                 Some(DirectoryRequest::Compute {
                     action: Box::new(action),

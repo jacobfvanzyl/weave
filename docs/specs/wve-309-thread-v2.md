@@ -241,6 +241,12 @@ cannot be applied to a different request. A Process may carry an
 `external` label alongside a null originating Thread. The label names the
 requesting connection and grants no authority.
 
+The `connect` action binds a pending [MCP authorization](../../durable/mcp/README.md)
+to a new connection grant. A Terminal review carries `terminalControl`.
+When true, approving it requires an explicit `allowControl` decision.
+The connection may then send input while it owns the current epoch.
+First owner input takes over. A connection cannot hand input back to itself.
+
 These decisions live with Compute. They do not create a Thread, add a Pi
 journal or let the requester submit a Thread approval. The connection
 credential never appears in a v2 frame.

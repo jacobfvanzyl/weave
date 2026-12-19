@@ -42,7 +42,7 @@ pub struct Args {
 enum Command {
     /// Manage one grant per authenticated connection. Sessions sharing it share all limits.
     #[command(subcommand)]
-    Grants(Grants),
+    Grants(Box<Grants>),
     /// List proposed commands, immutable targets, prices and approval references.
     Approvals {
         /// Continue before the cursor in the previous page.
@@ -50,7 +50,13 @@ enum Command {
         before: Option<u64>,
     },
     /// Approve the exact proposal and submit it for execution once.
-    Approve(Decision),
+    Approve {
+        #[command(flatten)]
+        decision: Decision,
+        /// Explicitly authorize interactive input for a Terminal that requests control.
+        #[arg(long)]
+        allow_control: bool,
+    },
     /// Permanently reject this proposal.
     Deny(Decision),
 }
@@ -85,11 +91,14 @@ enum Grants {
         #[arg(long, value_delimiter = ',', required = true)]
         computer: Vec<String>,
         /// Create a new private credential file here. Keep it outside all Working Trees.
-        #[arg(long)]
-        credential_out: PathBuf,
+        #[arg(long, required_unless_present = "connect", conflicts_with = "connect")]
+        credential_out: Option<PathBuf>,
+        /// Link a request ID from your Weave MCP consent page. Use only a sign-in you started.
+        #[arg(long, required_unless_present = "credential_out")]
+        connect: Option<String>,
         #[command(flatten)]
         scope: Scope,
-        /// Permit launches without independent owner review.
+        /// Permit commands without further review. Terminals always require approval.
         #[arg(long)]
         automatic: bool,
         /// Permit metered charges. Grant reservations cannot cap the provider's invoice.
@@ -126,8 +135,8 @@ enum Grants {
 
 #[derive(clap::Args)]
 struct Scope {
-    /// Comma list of inspect, logs, run, background and stop. Issue defaults to inspect.
-    #[arg(long, value_delimiter=',', value_parser=["inspect","logs","run","background","stop"])]
+    /// Comma-separated permissions. Issue defaults to inspect. Terminal input requires control.
+    #[arg(long, value_delimiter=',', value_parser=["inspect","logs","run","background","stop","terminal","control"])]
     permission: Vec<String>,
     /// Working Tree authority. Shell commands require write. Issue defaults to none.
     #[arg(long, value_parser=["none","read","write"])]
@@ -183,9 +192,14 @@ impl Scope {
         }
         let shell = p.permissions.contains(&Permission::Run);
         ensure!(!p.computers.is_empty(), "specify at least one --computer");
+        let terminal = p.permissions.contains(&Permission::Terminal);
         ensure!(
-            !shell || p.tree_access == TreeAccess::Write,
-            "run requires --tree-access write"
+            !(shell || terminal) || p.tree_access == TreeAccess::Write,
+            "run and terminal require --tree-access write"
+        );
+        ensure!(
+            terminal || !p.permissions.contains(&Permission::Control),
+            "control requires terminal"
         );
         ensure!(
             shell || !p.permissions.contains(&Permission::Background),
@@ -228,6 +242,7 @@ async fn manage(cmd: Grants) -> anyhow::Result<Reply> {
             computer,
             scope,
             credential_out,
+            connect,
             automatic,
             allow_metered,
             trust_shared,
@@ -252,7 +267,18 @@ async fn manage(cmd: Grants) -> anyhow::Result<Reply> {
                     && !name.contains(char::is_control),
                 "use a short connection name"
             );
-            let fingerprint = create_credential(&credential_out)?;
+            if let Some(request) = connect {
+                return send(Action::Connect {
+                    name,
+                    project,
+                    request,
+                    policy,
+                })
+                .await
+                .context("check the MCP request and grant list before retrying");
+            }
+            let path = credential_out.context("choose --credential-out or --connect")?;
+            let fingerprint = create_credential(&path)?;
             return send(Action::Issue {
                 name,
                 project,
@@ -334,6 +360,12 @@ fn display_grant(g: &ComputeGrant) {
         "  Runs {}/{}  Active {}/{}  Reserved {}/{} micros",
         g.admitted, p.max_runs, g.active, p.max_concurrent, g.reserved_micros, p.budget_micros
     );
+    if p.permissions.contains(&Permission::Terminal) {
+        println!("  Terminals require separate approval.");
+        if p.permissions.contains(&Permission::Control) {
+            println!("  Approval allows interactive commands until owner takeover.");
+        }
+    }
     if p.allow_metered {
         println!(
             "  Metered charges allowed. The reservation limit does not cap the provider invoice."
@@ -421,7 +453,18 @@ fn display(reply: &Reply) {
                     }
                 }
                 // Debug escaping keeps embedded control characters visible.
-                println!("  Command {:?}", r.command);
+                if let Some(control) = r.terminal_control {
+                    println!("  Open persistent Terminal {:?}", r.command);
+                    if control {
+                        println!(
+                            "  This connection can send commands without further approval until you take over. To approve, include --allow-control."
+                        );
+                    } else {
+                        println!("  Only the owner has input.");
+                    }
+                } else {
+                    println!("  Command {:?}", r.command);
+                }
                 println!("  --approval {}", r.approval);
             }
             next(before);
@@ -434,13 +477,17 @@ fn display(reply: &Reply) {
 
 pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
     let result = match args.command {
-        Command::Grants(cmd) => manage(cmd).await?,
+        Command::Grants(cmd) => manage(*cmd).await?,
         Command::Approvals { before } => send(Action::Approvals { before }).await?,
-        Command::Approve(Decision { id, approval }) => {
+        Command::Approve {
+            decision: Decision { id, approval },
+            allow_control,
+        } => {
             send(Action::Decide {
                 id,
                 approval,
                 allow: true,
+                allow_control: allow_control.then_some(true),
             })
             .await?
         }
@@ -449,6 +496,7 @@ pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
                 id,
                 approval,
                 allow: false,
+                allow_control: None,
             })
             .await?
         }

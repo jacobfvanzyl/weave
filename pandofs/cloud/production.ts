@@ -5,7 +5,10 @@ import { privateRepository, type PrivateBase, type PrivateRepository } from "@pa
 import { TreeClient, TreeError, type TreeRequest } from "@pandofs/contracts/sdk";
 import { nativeFiles } from "../files.ts";
 import { WorkingTree } from "../working-tree.ts";
-import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
+import worker, { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
+import { dispatcher } from "../../durable/cloud/dispatcher.ts";
+import { McpGate, mcpPath } from "../../durable/mcp/gate.ts";
+import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
 import type { ProjectStore } from "../../durable/cloud/project-files.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
@@ -41,7 +44,20 @@ import { importPage } from "../../durable/cloud/replica/import.ts";
 import { pairedFiles } from "./paired.ts";
 import { allowed } from "./path.ts";
 
-export { default, ModelGrant } from "../../durable/cloud/entry.ts";
+export { ModelGrant } from "../../durable/cloud/entry.ts";
+
+// No additional public paths unless explicitly enabled. Never forward an
+// arbitrary URL, object name or private Compute method to the Dispatcher.
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (!mcpPath(url.pathname)) return worker.fetch(request, env);
+    if (env.COMPUTE_MCP !== "enabled" || !compute(env) || url.origin !== env.PUBLIC_URL || url.hash ||
+        (url.protocol !== "https:" && url.hostname !== "127.0.0.1"))
+      return new Response(null, { status: 404 });
+    return dispatcher(env).fetch(request);
+  },
+} satisfies ExportedHandler<Env>;
 
 const genesis = "weave-empty-v1";
 type Live = Env & {
@@ -102,6 +118,9 @@ export class Compute extends DurableObject<Live> {
   manage(action: ComputeAction, project?: { id: string; name: string }) {
     return this.fly.manage(action, project);
   }
+  access(fingerprint: string) {
+    return this.fly.access(fingerprint);
+  }
   external(fingerprint: string, action: unknown) {
     return this.fly.external(fingerprint, action);
   }
@@ -121,8 +140,20 @@ export class Compute extends DurableObject<Live> {
 
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
-  // Private service entry only. No public HTTP, paired directory or
-  // model action maps to this method. The hosted transport comes later.
+  private gate?: McpGate;
+  private mcp() {
+    if (this.env.COMPUTE_MCP !== "enabled" || !compute(this.env)) throw Error("MCP unavailable");
+    return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
+      access: (fingerprint) => compute(this.env)!.access(fingerprint),
+      execute: (fingerprint, action) => compute(this.env)!.external(fingerprint, action),
+    }));
+  }
+  override fetch(request: Request) {
+    if (mcpPath(new URL(request.url).pathname)) return this.mcp().handle(request, this.ctx);
+    return super.fetch(request);
+  }
+  // Private service only. All HTTP requests require the separate OAuth
+  // exchange. A raw connection key is never accepted on the public route.
   async externalCompute(authorization: string, action: unknown) {
     try {
       const port = compute(this.env);
@@ -199,12 +230,15 @@ export class Dispatcher extends Basic {
           if (!port || count !== 2) throw Error();
           const action = ownerAction.parse(r.action);
           const scope =
-            action.kind !== "issue"
+            action.kind !== "issue" && action.kind !== "connect"
               ? undefined
               : action.project === original
                 ? personal
                 : this.project(action.project);
-          return { kind: "compute", result: await port.manage(action, scope) };
+          const result = action.kind === "connect"
+            ? await this.mcp().store.link(action, issue => port.manage(issue, scope))
+            : await port.manage(action, scope);
+          return { kind: "compute", result };
         }
         case "projectProcess": {
           const port = compute(this.env);

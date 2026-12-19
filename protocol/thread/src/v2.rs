@@ -934,6 +934,8 @@ pub enum ComputePermission {
     Run,
     Background,
     Stop,
+    Terminal,
+    Control,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1042,6 +1044,8 @@ pub struct ComputeReview {
     pub profile: String,
     pub command: String,
     pub background: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal_control: Option<bool>,
     #[serde(deserialize_with = "safe_integer")]
     #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
     pub limit_ms: u64,
@@ -1074,6 +1078,12 @@ pub enum ComputeAction {
         fingerprint: String,
         policy: ComputePolicy,
     },
+    Connect {
+        name: String,
+        project: String,
+        request: String,
+        policy: ComputePolicy,
+    },
     Grants {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         before: Option<u64>,
@@ -1099,6 +1109,8 @@ pub enum ComputeAction {
         id: String,
         approval: String,
         allow: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        allow_control: Option<bool>,
     },
 }
 

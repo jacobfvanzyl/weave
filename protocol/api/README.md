@@ -169,11 +169,13 @@ device or use `weave compute approvals` to review an exact proposal. A
 decision requires its Process ID and matching reference. Review the
 [setup, permission and billing guide](../../durable/processes/grants/README.md)
 before issuing access. Every session on a connection shares the same grant.
-The hosted external transport is separate work.
+Use [hosted MCP](../../durable/mcp/README.md) to connect an external client.
+Only a decision with `allowControl: true` delegates Terminal input.
 
-`compute.issue`, `compute.grants`, `compute.grant`, `compute.narrow`,
+`compute.issue`, `compute.connect`, `compute.grants`, `compute.grant`, `compute.narrow`,
 `compute.revoke`, `compute.approvals` and `compute.decide` require the paired
-owner. The first accepts only a verifier. Keep raw credentials off the
+owner. The first accepts only a verifier. The second links a pending OAuth
+request ID to a fresh grant. Keep raw credentials off the
 command line. No external client or Pi tool can invoke these methods.
 
 ## Create, move and close

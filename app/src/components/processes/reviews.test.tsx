@@ -73,6 +73,25 @@ it('reviews inert shell text and submits only the exact ID, reference and decisi
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+it('explicitly authorizes input for the reviewed Terminal and warns about later commands', async () => {
+  const { client, state, requests } = fixture();
+  const plan = state.proposals[0];
+  plan.command = '/bin/bash';
+  plan.terminalControl = true;
+  render(<ComputeReviews client={client} onDecision={vi.fn()} />);
+  fireEvent.click(await screen.findByRole('button', { name: /T3 · Weave/ }));
+  const dialog = await screen.findByRole('dialog', { name: 'Open persistent Terminal' });
+  expect(dialog).toHaveTextContent('without further review');
+  expect(dialog).toHaveTextContent('first input');
+  expect(screen.queryByRole('button', { name: 'Approve once' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Allow interactive control' }));
+  await screen.findByText('Command approved.');
+  expect(requests).toContainEqual({
+    kind: 'compute',
+    action: { kind: 'decide', id: plan.id, approval: plan.approval, allow: true, allowControl: true },
+  });
+});
+
 it('keeps the original request visible but disables a stale decision on refresh', async () => {
   const { client, state, requests } = fixture();
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

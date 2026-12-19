@@ -20,6 +20,7 @@ const review = z.strictObject({
   environment: text,
   command: text,
   background: z.boolean(),
+  terminalControl: z.boolean().nullish(),
   limitMs: z.int().positive(),
   costMicros: count,
   billing: z.enum(['fixed', 'metered', 'simulated']),

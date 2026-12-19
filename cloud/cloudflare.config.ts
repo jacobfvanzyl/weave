@@ -31,6 +31,7 @@ export default defineConfig({
       OWNER_KEY: bindings.secret(),
       // Still blocked until the owner checks a dedicated grant from this Worker.
       CHATGPT_INFERENCE: bindings.text("verified"),
+      COMPUTE_MCP: bindings.text("enabled"),
       MODEL_SEAL: bindings.secret(),
     },
   },
