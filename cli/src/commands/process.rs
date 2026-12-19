@@ -35,6 +35,9 @@ pub struct Args {
 
 #[derive(clap::Args)]
 struct Launch {
+    /// Run in this cloud Project ID from weave projects.
+    #[arg(long, conflicts_with = "tree")]
+    project: Option<String>,
     /// A short label for this Process.
     #[arg(long)]
     name: Option<String>,
@@ -61,7 +64,11 @@ struct Launch {
 #[derive(Subcommand)]
 enum Command {
     /// Show authorized Working Tree, Environment and Computer choices without starting work.
-    Resources,
+    Resources {
+        /// Show launch options for a cloud Project ID from weave projects.
+        #[arg(long)]
+        project: Option<String>,
+    },
     /// List Processes across all Sessions and Threads.
     #[command(alias = "list")]
     Ls,
@@ -174,6 +181,7 @@ async fn launch(
     json: bool,
 ) -> anyhow::Result<ExitCode> {
     let Launch {
+        project,
         name,
         tree,
         choice,
@@ -182,16 +190,19 @@ async fn launch(
         plan,
         approve,
     } = options;
-    let proposal = send(Action::Plan {
-        command,
-        background,
-        shell,
-        name,
-        tree,
-        choice,
-        expected,
-        key: key.clone(),
-    })
+    let proposal = super::api::project_process(
+        project,
+        Action::Plan {
+            command,
+            background,
+            shell,
+            name,
+            tree,
+            choice,
+            expected,
+            key: key.clone(),
+        },
+    )
     .await?;
     let Reply::Plan {
         id,
@@ -244,8 +255,10 @@ async fn launch(
 pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
     let json = args.json;
     let action = match args.command.unwrap_or(Command::Ls) {
-        Command::Resources => {
-            let Reply::Resources { choices } = send(Action::Resources {}).await? else {
+        Command::Resources { project } => {
+            let Reply::Resources { choices } =
+                super::api::project_process(project, Action::Resources {}).await?
+            else {
                 bail!("expected Computer options")
             };
             if json {

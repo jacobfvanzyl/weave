@@ -211,7 +211,15 @@ export type ThreadOverview = {
 export type ThreadActivity = "idle" | "running" | "closed" | "waiting";
 export type DecisionRef = { generation: string; requestId: string; kind: DecisionKind };
 export type DecisionKind = "question" | "approval";
+/** A personal cloud Project has a dedicated tree. The original Working Tree remains the default. */
+export type CloudProject = { id: string; name: string; createdAt: number };
+export type ProjectThread = { project: string; threadId: string };
 export type DirectoryRequest =
+  | { kind: "projects" }
+  | { kind: "createProject"; key: string; name: string }
+  | { kind: "projectThread"; project: string; key: string; template?: string | null }
+  | { kind: "projectTree"; project: string; action: TreeAction }
+  | { kind: "projectProcess"; project: string; action: ProcessAction }
   | { kind: "features" }
   | { kind: "overview"; before: number | null }
   | { kind: "process"; action: ProcessAction }
@@ -226,6 +234,8 @@ export type DirectoryRequest =
   | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "projects"; projects: CloudProject[]; links: ProjectThread[] }
+  | { kind: "project"; key: string; project: CloudProject }
   | { kind: "features"; features: string[] }
   | { kind: "overview"; threads: ThreadOverview[]; before: number | null }
   | { kind: "templates"; refs: string[] }

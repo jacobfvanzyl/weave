@@ -98,7 +98,8 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
         </Button>}
       </nav>
       {(service?.tree || service?.compute) && <div className='flex min-w-0 flex-wrap gap-2'>
-        {service.tree && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
+        {service.projects ? <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
+          onClick={()=>runCommand('projects.open')}><HugeiconsIcon icon={Folder01Icon}/>Projects &amp; files</Button> : service.tree && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
           onClick={() => runCommand('tree.open')}><HugeiconsIcon icon={Folder01Icon} />Working Tree files</Button>}
         {service.compute && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
           onClick={() => runCommand('process.open')}><HugeiconsIcon icon={ComputerTerminal01Icon} />Open Process</Button>}

@@ -65,11 +65,13 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     revision?: string,
     resume?: { offset: number; id: string },
     time = Date.now(),
+    project?: string,
   ) {
     const nonce = randomBytes(16).toString("base64url");
     const encoded = Buffer.from(path).toString("base64url");
     const headers = new Headers({ "X-Weave-Path": encoded });
     if (revision) headers.set("X-Weave-Revision", revision);
+    if (project) headers.set("X-Weave-Project", project);
     if (resume) {
       headers.set("Range", "bytes=" + resume.offset + "-");
       headers.set("If-Match", '"' + resume.id + '"');
@@ -87,6 +89,7 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
       revision ?? "-",
       headers.get("Range") ?? "-",
       headers.get("If-Match") ?? "-",
+      ...(project ? [project] : []),
     ].join(" ");
     const signature = sign("sha256", Buffer.from(text), keys.privateKey).toString("base64url");
     headers.set("Authorization", "WeaveFile " + [device, time, nonce, signature].join("."));

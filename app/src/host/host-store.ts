@@ -762,6 +762,11 @@ export class HostStore {
   /** The person's Projects, from a Dispatcher that keeps them (WVE-189): they group the Sessions. */
   async #listProjects(dispatcher: DispatcherEntry) {
     const connection = dispatcher.connection;
+    if (connection?.hello.features?.includes('cloudProjectsV1')) {
+      this.#projects=[];
+      this.#changed();
+      return;
+    }
     if (!connection || connection.closed || !connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.projects)) return;
     try {
       const { projects } = await connection.request('projects/list', {});
@@ -784,7 +789,7 @@ export class HostStore {
   /** Whether the Dispatcher keeps Projects and can be asked to change them now. */
   #canManageProjects() {
     const connection = this.#dispatcher?.connection;
-    return Boolean(connection && !connection.closed && connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.projects));
+    return Boolean(connection && !connection.closed && !connection.hello.features?.includes('cloudProjectsV1') && connection.hello.features?.includes(HOST_PROTOCOL.dispatcher.features.projects));
   }
 
   /** Whether the Dispatcher supports cloning git Projects onto Hosts (`projects_clone`). */

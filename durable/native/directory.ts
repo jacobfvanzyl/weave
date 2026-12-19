@@ -10,6 +10,7 @@ export type Reservation = {
   generation: string;
   instructions: string | null;
   template?: TemplateVersion;
+  projectId?: string;
 };
 
 type Promotion = Extract<DirectoryRequest, { kind: "turnIntoBot" }>;
@@ -43,11 +44,14 @@ export function openDirectory(
     active TEXT)`);
   sql(`CREATE TABLE IF NOT EXISTS creation_templates (
     id TEXT PRIMARY KEY REFERENCES threads(id), template TEXT NOT NULL)`);
+  sql(`CREATE TABLE IF NOT EXISTS creation_projects (
+    id TEXT PRIMARY KEY REFERENCES threads(id), project TEXT NOT NULL)`);
   const index = overview(sql);
 
   function lookup(object: string): Reservation | null {
     const [row] = sql(
-      `SELECT t.id,parent,generation,instructions,template FROM threads t
+      `SELECT t.id,parent,generation,instructions,template,project FROM threads t
+      LEFT JOIN creation_projects p ON p.id=t.id
       LEFT JOIN named_threads ON thread_id=t.id LEFT JOIN creation_templates c ON c.id=t.id
       WHERE object_id=?`,
       object,
@@ -61,6 +65,7 @@ export function openDirectory(
       generation: String(row.generation),
       instructions: row.instructions === null ? null : String(row.instructions),
       template,
+      ...(row.project ? { projectId: String(row.project) } : {}),
     };
   }
   function list(parent?: Parent) {
@@ -90,16 +95,25 @@ export function openDirectory(
     const v = versions.get(id);
     return v && personal(v.definition) ? v : undefined;
   }
-  function reserve(key: string, parent: string, scope: string, template?: string | null, clients?: string[]) {
+  function reserve(
+    key: string,
+    parent: string,
+    scope: string,
+    template?: string | null,
+    clients?: string[],
+    project?: string,
+  ) {
     if (!commandKey.safeParse(key).success) throw new DirectoryError("Invalid creation key");
     const args = [parent, scope, key];
     const [prior] = sql(
-      `SELECT t.id,template FROM threads t LEFT JOIN creation_templates c ON t.id=c.id
+      `SELECT t.id,template,project FROM threads t LEFT JOIN creation_templates c ON t.id=c.id
+      LEFT JOIN creation_projects p ON p.id=t.id
       WHERE parent=? AND generation=? AND request=?`,
       ...args,
     );
     if (prior) {
-      if (prior.template !== (template ?? null)) throw new DirectoryError("Creation key conflict");
+      if (prior.template !== (template ?? null) || prior.project !== (project ?? null))
+        throw new DirectoryError("Creation key conflict");
       return String(prior.id);
     }
     if (template != null) {
@@ -115,6 +129,7 @@ export function openDirectory(
     const id = "wt-d_" + suffix;
     sql("INSERT INTO threads VALUES(?,?,?,?,?)", id, objectId(id), ...args);
     index.reserve(id);
+    if (project) sql("INSERT INTO creation_projects VALUES(?,?)", id, project);
     if (template) sql("INSERT INTO creation_templates VALUES(?,?)", id, template);
     return id;
   }
@@ -313,6 +328,14 @@ export function openDirectory(
     reserveApplication(key: string, scope: string, template: string, parent?: Parent, clients?: string[]) {
       return reserve(key, parent?.threadId ?? "", parent?.generation ?? "app/" + scope, template, clients);
     },
+    createInProject(key: string, project: string, template?: string | null) {
+      return atomic(() => reserve(key, "", "", template, undefined, project));
+    },
+    projectLinks: () =>
+      sql("SELECT id,project FROM creation_projects ORDER BY rowid").map((r) => ({
+        threadId: String(r.id),
+        project: String(r.project),
+      })),
     lookup,
     list,
     report: index.report,

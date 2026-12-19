@@ -4,7 +4,7 @@ import { z } from "zod";
 import { chunk, indexPage, marker } from "../cloud/archive.ts";
 
 export const treeStatus = z.strictObject({
-  tree: z.literal("working"),
+  tree: z.string().regex(/^(?:working|p-[0-9a-f]{20})$/),
   revision: z.int().positive(),
   revisionId: z.string().regex(/^[0-9a-f]{64}$/),
 });
@@ -84,7 +84,12 @@ export async function backup(directory: string, call: ArchiveCall) {
     }
   }
   const after = treeStatus.parse(await call("tree/status"));
-  if (!ref || after.revisionId !== before.revisionId || after.revision !== before.revision)
+  if (
+    !ref ||
+    after.tree !== before.tree ||
+    after.revisionId !== before.revisionId ||
+    after.revision !== before.revision
+  )
     throw Error("Changed during backup");
   await save(ref);
   return { ...before, objects };

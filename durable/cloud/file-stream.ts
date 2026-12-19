@@ -1,6 +1,6 @@
 // Internal RPC from the Tree to the Dispatcher or Compute. Only the
 // production adapter imports the private PandoFS service.
-export type FileRequest = { path: string; revision?: string; offset: number };
+export type FileRequest = { project?: string; path: string; revision?: string; offset: number };
 export type FileStream = {
   base: { revision: number; revisionId: string };
   path: string;

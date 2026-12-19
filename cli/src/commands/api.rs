@@ -24,9 +24,22 @@ use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::ProcessResult;
 
 pub(super) async fn process(action: ProcessAction) -> anyhow::Result<ProcessResult> {
-    let DirectoryReply::Process { result } =
-        native::request(DirectoryRequest::Process { action }).await?
-    else {
+    project_process(None, action).await
+}
+
+pub(super) async fn create_project(key: String, name: String) -> anyhow::Result<ExitCode> {
+    native::execute(Call::ProjectCreate { key, name }).await
+}
+
+pub(super) async fn project_process(
+    project: Option<String>,
+    action: ProcessAction,
+) -> anyhow::Result<ProcessResult> {
+    let request = match project {
+        Some(project) => DirectoryRequest::ProjectProcess { project, action },
+        None => DirectoryRequest::Process { action },
+    };
+    let DirectoryReply::Process { result } = native::request(request).await? else {
         anyhow::bail!("expected a Process receipt")
     };
     Ok(*result)
@@ -83,6 +96,9 @@ pub enum Thread {
     },
     /// Create an independent Thread without a home or compute.
     Create {
+        /// Bind the Thread to a cloud Project ID from weave projects.
+        #[arg(long)]
+        project: Option<String>,
         /// Pin this exact Template revision (name@version).
         #[arg(long)]
         template: Option<String>,
@@ -181,7 +197,18 @@ pub async fn thread(command: Thread) -> anyhow::Result<ExitCode> {
             choice,
             expected,
         },
-        Thread::Create { key, template } => Call::ThreadCreate { key, template },
+        Thread::Create {
+            key,
+            template,
+            project,
+        } => match project {
+            Some(project) => Call::ProjectThread {
+                project,
+                key,
+                template,
+            },
+            None => Call::ThreadCreate { key, template },
+        },
         Thread::UseTemplate {
             target:
                 Mutation {

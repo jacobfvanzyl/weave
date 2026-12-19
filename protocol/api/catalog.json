@@ -1,5 +1,73 @@
 [
   {
+    "name": "project.list",
+    "description": "List cloud Projects and the Threads bound to them.",
+    "access": "owner",
+    "output": "projects",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.create",
+    "description": "Create a Project with its own private Working Tree.",
+    "access": "owner",
+    "output": "project",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "key",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "project.thread",
+    "description": "Create a Thread permanently bound to a Project.",
+    "access": "owner",
+    "output": "created",
+    "input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1,
+          "description": "An exact Template revision, e.g. reviewer@2."
+        }
+      },
+      "required": [
+        "key",
+        "project"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "template.list",
     "description": "List immutable Template revisions.",
     "access": "owner",
@@ -335,6 +403,11 @@
     "input": {
       "type": "object",
       "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -361,6 +434,11 @@
     "input": {
       "type": "object",
       "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -389,6 +467,11 @@
     "input": {
       "type": "object",
       "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -428,6 +511,11 @@
     "input": {
       "type": "object",
       "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -463,6 +551,11 @@
     "input": {
       "type": "object",
       "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        },
         "path": {
           "type": "string",
           "minLength": 1
@@ -492,7 +585,13 @@
     "output": "processResources",
     "input": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
+        }
+      },
       "required": [],
       "additionalProperties": false
     }
@@ -527,6 +626,11 @@
           "type": "string",
           "minLength": 1,
           "description": "Unique command key. Reuse with identical arguments on retry."
+        },
+        "project": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A cloud Project ID from project.list. Omit for the original Working Tree."
         },
         "command": {
           "type": "string",

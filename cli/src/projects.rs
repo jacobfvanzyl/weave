@@ -37,6 +37,8 @@ pub(crate) struct HostName {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Listed {
+    #[serde(default)]
+    pub(crate) cloud: bool,
     pub(crate) projects: Vec<Project>,
     pub(crate) hosts: Vec<HostName>,
     /// When the Dispatcher gave them.
@@ -141,6 +143,7 @@ pub(crate) async fn from(dispatcher: &DispatcherConnection) -> anyhow::Result<Li
         })
         .collect();
     Ok(Listed {
+        cloud: dispatcher.hello().offers("cloudProjectsV1"),
         projects,
         hosts,
         listed_at: now_ms(),

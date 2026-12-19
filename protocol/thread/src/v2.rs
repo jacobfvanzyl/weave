@@ -663,6 +663,26 @@ pub enum DecisionKind {
     Approval,
 }
 
+/// A personal cloud Project has a dedicated tree. The original Working Tree remains the default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CloudProject {
+    pub id: String,
+    pub name: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ProjectThread {
+    pub project: String,
+    pub thread_id: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -672,6 +692,25 @@ pub enum DecisionKind {
     deny_unknown_fields
 )]
 pub enum DirectoryRequest {
+    Projects {},
+    CreateProject {
+        key: String,
+        name: String,
+    },
+    ProjectThread {
+        project: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        template: Option<String>,
+    },
+    ProjectTree {
+        project: String,
+        action: TreeAction,
+    },
+    ProjectProcess {
+        project: String,
+        action: ProcessAction,
+    },
     Features {},
     Overview {
         before: Option<u64>,
@@ -728,6 +767,14 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Projects {
+        projects: Vec<CloudProject>,
+        links: Vec<ProjectThread>,
+    },
+    Project {
+        key: String,
+        project: CloudProject,
+    },
     Features {
         features: Vec<String>,
     },

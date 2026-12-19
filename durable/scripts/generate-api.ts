@@ -26,12 +26,16 @@ const variants = methods.map(({ name, input }) => {
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
   if (name.startsWith("process.") || name.startsWith("tree.")) {
-    const args = fields.map((s) => s.split(":")[0]).join(", ");
+    const keys = fields.map((s) => s.split(":")[0]);
+    const args = keys.join(", ");
     const tree = name.startsWith("tree.");
     const type = tree ? "Tree" : "Process";
-    actions.push(
-      `Self::${variant}{${args}} => Some(DirectoryRequest::${type}{action:${type}Action::${variant.slice(type.length)}{${args}}})`,
-    );
+    const inner = keys.filter((field) => field !== "project").join(", ");
+    const action = `${type}Action::${variant.slice(type.length)}{${inner}}`;
+    const route = keys.includes("project")
+      ? `match project { Some(project) => DirectoryRequest::Project${type}{project,action}, None => DirectoryRequest::${type}{action} }`
+      : `DirectoryRequest::${type}{action}`;
+    actions.push(`Self::${variant}{${args}} => {let action=${action};Some(${route})}`);
   }
   return '#[serde(rename = "' + name + '")] ' + variant + " { " + fields.join(", ") + " }";
 });

@@ -15,9 +15,11 @@ import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Spinner } from '../ui/spinner';
 import { StateMark } from './status';
+import type { CloudProject } from '@/host/cloud-projects';
+import { ProjectField } from '../cloud-projects';
 import { ResourceFields } from '../resource-choices';
 
-type Props = { client: NativeThreads; onPick(id: string): void; onClose(): void; visible?: Set<string> };
+type Props = { client: NativeThreads; project?:CloudProject; onPick(id: string): void; onClose(): void; visible?: Set<string> };
 
 export function ProcessLauncher({
   client,
@@ -52,8 +54,8 @@ export function ProcessLauncher({
   );
 }
 
-export function ProcessPicker({ client, visible, onPick, onClose }: Props) {
-  const [creating, create] = useState(false);
+export function ProcessPicker({ client, visible, onPick, onClose, project }: Props) {
+  const [creating, create] = useState(!!project);
   return (
     <Dialog
       open
@@ -71,7 +73,7 @@ export function ProcessPicker({ client, visible, onPick, onClose }: Props) {
           </DialogDescription>
         </DialogHeader>
         {creating ? (
-          <Launch client={client} onPick={onPick} back={() => create(false)} />
+          <Launch client={client} initial={project} onPick={onPick} back={() => create(false)} />
         ) : (
           <Inventory client={client} visible={visible} onPick={onPick} create={() => create(true)} />
         )}
@@ -166,7 +168,9 @@ function Inventory({ client, visible, onPick, create }: Omit<Props, 'onClose'> &
   );
 }
 
-function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { back(): void }) {
+function Launch({ client, onPick, back,initial }: Pick<Props, 'client' | 'onPick'> & { initial?: CloudProject; back(): void }) {
+  const [project,setProject] = useState(initial);
+  const send = (action:Parameters<NativeThreads['process']>[0])=>project?client.process(action,project.id):client.process(action);
   const [mode, change] = useState<ProcessInfo['mode']>('command');
   const [program, edit] = useState('');
   const [menu, setMenu] = useState<ResourceChoices>();
@@ -176,8 +180,7 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
   useEffect(() => {
     let live = true;
     deny(false);
-    void client
-      .process({ kind: 'resources' })
+    void send({ kind: 'resources' })
       .then((result) => {
         if (live && result.kind === 'resources') {
           setMenu(result.choices);
@@ -190,7 +193,7 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
     return () => {
       live = false;
     };
-  }, [client, attempt]);
+  }, [client, attempt,project]);
   const [name, title] = useState('');
   const [plan, preview] = useState<Extract<ProcessResult, { kind: 'plan' }>>();
   const [busy, wait] = useState(false);
@@ -208,10 +211,10 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
     wait(true);
     try {
       if (plan) {
-        const reply = await client.process({ kind: 'start', id: plan.id, approval: plan.approval });
+        const reply = await send({ kind: 'start', id: plan.id, approval: plan.approval });
         if (mounted.current && reply.kind === 'status') onPick(reply.process.id);
       } else {
-        const reply = await client.process({
+        const reply = await send({
           kind: 'plan',
           key: crypto.randomUUID(),
           name: name.trim() || undefined,
@@ -238,7 +241,7 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
       }}
     >
       {plan ? (
-        <div className='rounded-lg bg-muted p-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere'>{plan.summary}</div>
+        <div className='rounded-lg bg-muted p-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere'>{project&&<p className='mb-2 font-medium'>{project.name}</p>}{plan.summary}</div>
       ) : (
         <>
           <div className='flex flex-wrap gap-1' role='group' aria-label='Process type'>
@@ -292,6 +295,9 @@ function Launch({ client, onPick, back }: Pick<Props, 'client' | 'onPick'> & { b
               disabled={busy}
             />
           </label>
+          <ProjectField client={client} project={project} disabled={busy} choose={p=>{
+            select(undefined);setMenu(undefined);fail(undefined);setProject(p);
+          }}/>
           {menu ? (
             <ResourceFields menu={menu} choice={choice} select={select} disabled={busy} />
           ) : unavailable ? (

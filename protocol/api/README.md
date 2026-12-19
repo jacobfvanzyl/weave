@@ -54,6 +54,16 @@ the cursor or head after processing it. Resume with `weave thread events "$id"
 --after "$cursor" --follow` where `cursor` is that JSON object. A stale cursor
 requires a full replay. Stopping the CLI disconnects a view and leaves work running.
 
+## Cloud Projects
+
+The owner's `project.list` returns stable IDs, display names and Thread
+bindings. Use `project.create` with a unique retry key to get a dedicated
+Working Tree. `project.thread` takes that ID in `project`, a retry key and
+an optional Template. File operations and `process.resources` and
+`process.plan` accept the same optional ID. Omission selects the original
+Working Tree. Process approval identifies a saved proposal and cannot
+change its Project. Pi can only work with the tree assigned to its Thread.
+
 ## Resource selection
 
 On a paired directory with `resourceChoicesV1`, the app's **Thread resources**

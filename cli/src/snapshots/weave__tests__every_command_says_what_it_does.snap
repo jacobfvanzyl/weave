@@ -11,7 +11,7 @@ Commands:
   api          Discover and call Weave operations
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
-  tree         Browse and edit the shared Working Tree without starting a Computer
+  tree         Browse and edit a Working Tree without starting a Computer
   process      List and control shared Processes and persistent Terminals
   whoami       Show your Dispatcher and authenticated device
   run          Run one prompt on a native Thread
@@ -180,6 +180,9 @@ Create an independent Thread without a home or compute
 Usage: weave thread create [OPTIONS]
 
 Options:
+      --project <PROJECT>
+          Bind the Thread to a cloud Project ID from weave projects
+
       --template <TEMPLATE>
           Pin this exact Template revision (name@version)
 
@@ -508,9 +511,9 @@ Options:
           Print help
 
 $ weave tree --help
-Browse and edit the shared Working Tree without starting a Computer
+Browse and edit a Working Tree without starting a Computer
 
-Usage: weave tree <COMMAND>
+Usage: weave tree [OPTIONS] <COMMAND>
 
 Commands:
   ls      List one directory page and its revision. Omit path for the root
@@ -521,6 +524,9 @@ Commands:
   help    Print this message or the help of the given subcommand(s)
 
 Options:
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
+
   -h, --help
           Print help
 
@@ -534,6 +540,9 @@ Arguments:
 
 
 Options:
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
+
       --revision <REVISION>
 
 
@@ -555,6 +564,9 @@ Arguments:
 
 
 Options:
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
+
       --revision <REVISION>
           Read this revision even if another device has edited the file
 
@@ -573,6 +585,9 @@ Arguments:
 Options:
       --expected <EXPECTED>
           Exact revision from tree ls. A newer save causes a conflict
+
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
 
       --key <KEY>
           Retry only with the identical path, revision and contents
@@ -599,6 +614,9 @@ Options:
       --expected <EXPECTED>
           Exact revision from tree ls. A newer save causes a conflict
 
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
+
       --key <KEY>
           Retry only with the identical path, revision and contents
 
@@ -617,6 +635,9 @@ Arguments:
 Options:
       --expected <EXPECTED>
           Exact revision from tree ls. A newer save causes a conflict
+
+      --project <PROJECT>
+          Select a cloud Project ID from weave projects
 
       --key <KEY>
           Retry only with the identical path, revision and contents
@@ -657,6 +678,9 @@ Show authorized Working Tree, Environment and Computer choices without starting 
 Usage: weave process resources [OPTIONS]
 
 Options:
+      --project <PROJECT>
+          Show launch options for a cloud Project ID from weave projects
+
       --json
           Print structured receipts or output pages
 
@@ -687,6 +711,9 @@ Arguments:
 Options:
       --background
           Keep stdin open and return immediately
+
+      --project <PROJECT>
+          Run in this cloud Project ID from weave projects
 
       --name <NAME>
           A short label for this Process
@@ -723,6 +750,9 @@ Usage: weave process terminal [OPTIONS]
 Options:
       --shell <SHELL>
           Shell name (bash, sh or zsh)
+
+      --project <PROJECT>
+          Run in this cloud Project ID from weave projects
 
       --name <NAME>
           A short label for this Process
@@ -1721,6 +1751,7 @@ Your Projects, which the Dispatcher keeps, each with a location on one or more o
 Usage: weave projects [COMMAND]
 
 Commands:
+  create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
   list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
   clone   Clone a git Project onto a Host that doesn't have a location for it yet, and register it
@@ -1731,6 +1762,22 @@ Commands:
   help    Print this message or the help of the given subcommand(s)
 
 Options:
+  -h, --help
+          Print help
+
+$ weave projects create --help
+Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
+
+Usage: weave projects create [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+
+
+Options:
+      --key <KEY>
+          Reuse this key with the same name after an interrupted request
+
   -h, --help
           Print help
 

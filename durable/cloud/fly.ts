@@ -31,9 +31,9 @@ import { replica } from "./replica/transfer.ts";
 import type { Store } from "./replica/store.ts";
 import source from "./replica/replica.py";
 
-const tree = "working";
-const { placement, processes, plan, offer } = linux(tree, "Working Tree", "fly-sprite");
-export { offer as flyOffer };
+export type Scope = { id: string; name: string };
+export const personal: Scope = { id: "working", name: "Working Tree" };
+const { placement } = linux(personal.id, personal.name, "fly-sprite");
 const charge = allowance * 10000;
 const grant = assignment.extend({ expires: z.int().positive(), budget: z.int().positive() });
 type Grant = z.infer<typeof grant>;
@@ -44,7 +44,16 @@ const api = (slot: Assignment) => new Api(access(slot), placement.profile, conne
 const deadline = (slot: Grant) => slot.expires - lifetime - margin;
 const empty = z.strictObject({});
 
-function open(storage: DurableObjectStorage, copies: Copies & Store, slot: Grant, retired: boolean) {
+function open(
+  storage: DurableObjectStorage,
+  copies: Copies & Store,
+  slot: Grant,
+  retired: boolean,
+  scope: Scope,
+) {
+  const tree = scope.id;
+  const { placement, processes, plan } = linux(tree, scope.name, "fly-sprite");
+  const replicaId = tree === personal.id ? slot.machine.id : slot.machine.id + "/" + tree;
   const db = database(storage);
   initialize(db);
   const provider = new SpriteRuntime({
@@ -60,7 +69,7 @@ function open(storage: DurableObjectStorage, copies: Copies & Store, slot: Grant
       db.prepare("UPDATE fly_slots SET removed=1 WHERE id=?").run(slot.machine.id);
     },
     transfer: transfer(db, copies, tree),
-    persistent: slot.machine.reusable ? replica(db, copies, slot.machine.id, source) : undefined,
+    persistent: slot.machine.reusable ? replica(db, copies, replicaId, source) : undefined,
   });
   const pool: ComputerPool = new ComputerPool({
     db,
@@ -110,12 +119,15 @@ export class Fly {
   private storage: DurableObjectStorage;
   private copies: Copies & Store;
   private seal: string;
+  readonly scope: Scope;
   private opening?: Promise<Machine | undefined>;
   private changing = false;
   private preserving = false;
   private failures = 0;
   private pending = 0;
-  constructor(storage: DurableObjectStorage, copies: Copies & Store, seal: string) {
+  released = false;
+  constructor(storage: DurableObjectStorage, copies: Copies & Store, seal: string, scope: Scope = personal) {
+    this.scope = scope;
     this.storage = storage;
     this.copies = copies;
     this.seal = seal;
@@ -144,7 +156,7 @@ export class Fly {
     const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: value.iv }, await this.key(), value.data);
     const slot = grant.parse(JSON.parse(new TextDecoder().decode(data)));
     if (slot.machine.id !== value.id) throw Error("Invalid Computer assignment");
-    return open(this.storage, this.copies, slot, !!value.retired);
+    return open(this.storage, this.copies, slot, !!value.retired, this.scope);
   }
   private manager() {
     return (this.opening ??= this.load().catch((error) => {
@@ -152,6 +164,44 @@ export class Fly {
       throw error;
     }));
   }
+  async plannedTree(id: string) {
+    return (await this.manager())?.jobs.store.read(id, true).info.tree;
+  }
+
+  // The owning Compute object fences concurrent dispatch and persists the
+  // new route only after the original Computer can safely let go.
+  async releaseScope(next: Scope) {
+    const current = await this.manager();
+    if (!current) return;
+    if (
+      this.pending ||
+      this.changing ||
+      this.preserving ||
+      !current.slot.machine.reusable ||
+      busy(current) ||
+      staged(current.db) ||
+      blockedCapture(current.db) ||
+      current.db
+        .prepare(
+          "SELECT 1 FROM compute_queue WHERE state IN ('queued','running','shared','retained','releasing') LIMIT 1",
+        )
+        .get() ||
+      current.db.prepare("SELECT 1 FROM preparation LIMIT 1").get() ||
+      current.provider.cleanupAttempts?.blocked()
+    )
+      throw Error("This Computer still owns work.");
+    this.released = true;
+    await current.jobs.close();
+    await current.pool.close();
+    await current.provider.close();
+    // Opening a manager verified the whole previous placement and account.
+    // Commit this idle handover atomically with fly_scopes. Historical
+    // receipts keep the exact tree, Environment and source they approved.
+    const { placement } = linux(next.id, next.name, "fly-sprite");
+    const binding = JSON.stringify({ placement, organization: current.slot.organization });
+    return () => current.db.prepare("UPDATE computer SET binding=? WHERE id=1").run(binding);
+  }
+
   private async arm(ms = 100) {
     const time = Date.now() + ms;
     if (((await this.storage.getAlarm()) ?? Infinity) > time) await this.storage.setAlarm(time);
@@ -353,6 +403,10 @@ export class Fly {
     if (!current) {
       if (action.kind === "list") return { kind: "list", processes: [], before: null };
       throw Error("Computer not authorized");
+    }
+    if (action.kind === "plan") {
+      const prior = current.jobs.store.prior("person", action.key);
+      if (prior && prior.info.tree !== this.scope.id) throw Error("Conflicting Project");
     }
     const result =
       action.kind === "start" || action.kind === "stop"

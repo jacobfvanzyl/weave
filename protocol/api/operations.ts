@@ -2,6 +2,8 @@
 // Each consumer supplies its own trusted caller. Arguments never select a role.
 import type {
   Cursor,
+  CloudProject,
+  ProjectThread,
   Body,
   Item,
   NamedThread,
@@ -49,6 +51,8 @@ const definition = {
 const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
 type Field = typeof string | typeof data | typeof boolean | typeof after | typeof integer | typeof definition;
 type Outputs = {
+  projects: { projects: CloudProject[]; links: ProjectThread[] };
+  project: { key: string; project: CloudProject };
   tree: TreeResult;
   resources: ResourceChoices;
   processResources: Extract<ProcessResult, { kind: "resources" }>;
@@ -112,7 +116,23 @@ const wait = {
   detach: { ...boolean, description: "Return immediately after admission." },
   timeout: { ...string, description: "Maximum wait after admission, e.g. 30s. Does not cancel work." },
 };
+const project = {
+  ...string,
+  description: "A cloud Project ID from project.list. Omit for the original Working Tree.",
+};
 export const operations = {
+  "project.list": operation("List cloud Projects and the Threads bound to them.", "owner", "projects", {}),
+  "project.create": operation("Create a Project with its own private Working Tree.", "owner", "project", {
+    key,
+    name: string,
+  }),
+  "project.thread": operation(
+    "Create a Thread permanently bound to a Project.",
+    "owner",
+    "created",
+    { key, project, template },
+    ["template"],
+  ),
   "template.list": operation("List immutable Template revisions.", "owner", "templates", {}),
   "template.show": operation("Inspect an exact Template revision.", "owner", "template", { template }),
   "template.create": operation("Publish the first revision.", "owner", "template", {
@@ -150,40 +170,49 @@ export const operations = {
     "Browse the shared Working Tree. Pin revision when paging by offset. Omit path for the root.",
     "owner",
     "tree",
-    { path: string, revision: string, offset: integer },
-    ["path", "revision", "offset"],
+    { project, path: string, revision: string, offset: integer },
+    ["project", "path", "revision", "offset"],
   ),
   "tree.read": operation(
     "Read a file as base64. Pin revision to read subsequent chunks at next.",
     "owner",
     "tree",
-    { path: string, revision: string, offset: integer },
-    ["revision", "offset"],
+    { project, path: string, revision: string, offset: integer },
+    ["project", "revision", "offset"],
   ),
   "tree.write": operation(
     "Create or replace one file at the exact expected Working Tree revision.",
     "owner",
     "tree",
-    { path: string, expected: string, key, data, createOnly: boolean },
-    ["createOnly"],
+    { project, path: string, expected: string, key, data, createOnly: boolean },
+    ["project", "createOnly"],
   ),
-  "tree.rename": operation("Move one file to an unused path at the expected revision.", "owner", "tree", {
-    path: string,
-    expected: string,
-    key,
-    to: string,
-  }),
+  "tree.rename": operation(
+    "Move one file to an unused path at the expected revision.",
+    "owner",
+    "tree",
+    {
+      project,
+      path: string,
+      expected: string,
+      key,
+      to: string,
+    },
+    ["project"],
+  ),
   "tree.remove": operation(
     "Remove one file from the next revision. Retained history is unchanged.",
     "owner",
     "tree",
-    { path: string, expected: string, key },
+    { project, path: string, expected: string, key },
+    ["project"],
   ),
   "process.resources": operation(
     "List authorized launch choices without provisioning a Computer.",
     "owner",
     "processResources",
-    {},
+    { project },
+    ["project"],
   ),
   "process.list": operation(
     "List accessible Processes, newest first. Use before for the next page.",
@@ -198,6 +227,7 @@ export const operations = {
     "plan",
     {
       key,
+      project,
       command: string,
       background: boolean,
       shell: string,
@@ -206,7 +236,7 @@ export const operations = {
       choice: string,
       expected: string,
     },
-    ["command", "background", "shell", "name", "tree", "choice", "expected"],
+    ["project", "command", "background", "shell", "name", "tree", "choice", "expected"],
   ),
   "process.start": operation(
     "Accept one unchanged launch plan by ID and approval reference.",

@@ -29,7 +29,7 @@ export type FileContents = {
   size: number;
 };
 export type TreeDownload = (
-  file: { path: string; revision: string; size: number },
+  file: { path: string; revision: string; size: number; project?:string },
   progress: (received: number) => void,
   signal: AbortSignal,
 ) => Promise<void>;

@@ -13,6 +13,7 @@ export type Navigate = {
   block(session: string, id: string): void;
   start(target: NewSessionTarget): void;
   links(projectId: string): void;
+  cloudProject?(id:string):void;
   manageBot(key: string): void;
   connections(): void;
 };
@@ -27,7 +28,7 @@ export function primaryAction(item: Destination) {
   if (item.request) return 'Review request';
   switch (item.kind) {
     case 'Host': return 'Show connections';
-    case 'Project': return item.state === 'away' ? 'Open Connections' : 'New Session…';
+    case 'Project': return item.cloud?'Open Project':item.state === 'away' ? 'Open Connections' : 'New Session…';
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
     case 'Note': return 'Open note';
@@ -93,6 +94,7 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
       break;
     }
     case 'Project': {
+      if(item.cloud) {copy('project','Copy Project ID',item.key);break;}
       const project = model.projects?.find(({ id }) => id === item.key);
       if (project?.kind === 'git' && project.locations.some(({ hostId }) => host(hostId)?.canWorktree)) {
         visit('worktree', 'New worktree…', () => navigate.start({ projectId: project.id, newWorktree: true }));

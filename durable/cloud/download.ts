@@ -13,12 +13,14 @@ export async function download(request: Request, devices: Devices, open: OpenFil
   const h = request.headers;
   const encoded = h.get("X-Weave-Path") ?? "";
   const revision = h.get("X-Weave-Revision");
+  const project = h.get("X-Weave-Project");
   const range = h.get("Range");
   const match = h.get("If-Match");
   // Only a full download or a pinned, open-ended continuation is supported.
   // A resume can never silently start again or follow a newer head.
   if (
     !/^[\w-]{1,683}$/.test(encoded) ||
+    (project !== null && !/^p-[0-9a-f]{20}$/.test(project)) ||
     (revision !== null && !digest.test(revision)) ||
     (range === null
       ? match !== null
@@ -32,14 +34,27 @@ export async function download(request: Request, devices: Devices, open: OpenFil
   let path: string, active: () => boolean;
   try {
     path = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(decode(encoded));
-    const target = ["GET", request.url, encoded, revision ?? "-", range ?? "-", match ?? "-"].join(" ");
+    const target = [
+      "GET",
+      request.url,
+      encoded,
+      revision ?? "-",
+      range ?? "-",
+      match ?? "-",
+      ...(project ? [project] : []),
+    ].join(" ");
     active = await devices.claimDownload(h.get("Authorization") ?? "", target);
   } catch {
     return fail(403);
   }
   if (!allowed(path)) return fail(403);
   const offset = range ? Number(range.slice(6, -1)) : 0;
-  const file = await open({ path, revision: revision ?? undefined, offset }).catch(() => 503);
+  const file = await open({
+    path,
+    ...(project ? { project } : {}),
+    revision: revision ?? undefined,
+    offset,
+  }).catch(() => 503);
   if (typeof file === "number") return fail(file);
   const discard = async (status: number) => {
     await file.body.cancel().catch(() => {});

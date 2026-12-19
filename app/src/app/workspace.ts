@@ -97,7 +97,8 @@ export function useWorkspaceNavigation(model: AppModel, sessions: readonly Sessi
         break;
       case 'Session': navigate.select(item.key); break;
       case 'Project':
-        if (item.state === 'away') navigate.connections();
+        if(item.cloud) navigate.cloudProject?.(item.key);
+        else if (item.state === 'away') navigate.connections();
         else navigate.start({ projectId: item.key });
         break;
       case 'Link': void openExternal(item.link.href); break;

@@ -195,7 +195,8 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
     const mac = await pair(browser, p, 'MacBook');
     const pad = await pair(browser, p, 'iPad');
     for (const client of [mac, pad]) {
-      await client.button('Working Tree files').click();
+      await client.button('Projects & files').click();
+      await client.button('Original Working Tree').click();
       const large = client.button(/archive.bin.*9.0 MiB.*Too large to edit/);
       await large.waitFor();
       assert.equal(await large.isDisabled(), true);
@@ -237,6 +238,43 @@ test('Mac and iPad browse past 4096 entries alongside a large binary', {
   }
 });
 
+test('cloud Projects open the same files and bound Thread on both layouts', {skip: process.env.WEAVE_TEST_PRIVATE!=='1',timeout:60_000},async t=>{
+  const p=await privateTree(t);
+  await p.operator('tree/initialize',bootstrap);
+  const browser=await webkit.launch();
+  try {
+    const mac=await pair(browser,p,'MacBook');
+    await mac.button('Projects & files').click();
+    await mac.button('New Project').click();
+    await mac.page.getByLabel('Project name').fill('Fieldwork');
+    await mac.button('Create Project').click();
+    const panel=mac.page.getByRole('dialog',{name:'Fieldwork'});
+    await panel.waitFor();
+    await mac.capture('project');
+    await panel.getByRole('button',{name:'New Thread'}).click();
+    const id=await mac.button('Copy Thread ID').getAttribute('title');
+    assert.match(id??'', /^Copy wt-d_/);
+    const pad=await pair(browser,p,'iPad');
+    await pad.button('Projects & files').click();
+    await pad.button('Fieldwork').click();
+    const detail=pad.page.getByRole('dialog',{name:'Fieldwork'});
+    await detail.getByRole('button',{name:/Thread [\w-]+/}).waitFor();
+    await pad.capture('project');
+    await detail.getByRole('button',{name:'Files',exact:true}).click();
+    await pad.button('New file').click();
+    await pad.page.getByLabel('File path').fill('home.txt');
+    await pad.page.getByLabel('File contents').fill('Stored in a Project.');
+    await pad.button('Save').click();
+    await pad.page.getByText('Saved',{exact:true}).waitFor();
+    await mac.search('Fieldwork');
+    await mac.page.getByText('Fieldwork',{exact:true}).last().click();
+    await panel.getByRole('button',{name:'Files',exact:true}).click();
+    await mac.page.getByText('home.txt',{exact:true}).click();
+    assert.equal(await mac.page.getByLabel('File contents').inputValue(),'Stored in a Project.');
+    assert.deepEqual([...mac.failures,...pad.failures,...p.outbound],[]);
+  } finally {await browser.close();}
+});
+
 test('two paired clients edit the same tree with no model, Thread or Computer', {timeout: 60_000}, async t => {
   const liveBundle = process.env.WEAVE_TEST_PRIVATE === '1';
   const {p, usage} = liveBundle ? {p:await privateTree(t), usage:undefined} : await withTree(t);
@@ -246,7 +284,7 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     const mac = await pair(browser, p, 'MacBook');
     const pad = await pair(browser, p, 'iPad');
     if (liveBundle) await pad.page.getByText('ChatGPT is paused. New prompts are blocked.', {exact:true}).first().waitFor();
-    await mac.button('Working Tree files').click();
+    if(liveBundle){await mac.button('Projects & files').click();await mac.button('Original Working Tree').click();} else await mac.button('Working Tree files').click();
     await mac.button('New file').click();
     const file = (d: typeof pad) => d.page.getByRole('textbox', {name:'File contents'});
     await mac.page.getByRole('textbox', {name:'File path'}).fill('example.md');
@@ -254,7 +292,7 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
     await mac.button('Save').click();
     await mac.page.getByText('Saved', {exact:true}).waitFor();
     await pad.capture('files-home');
-    await pad.button('Working Tree files').click();
+    if(liveBundle){await pad.button('Projects & files').click();await pad.button('Original Working Tree').click();} else await pad.button('Working Tree files').click();
     await pad.page.getByText('example.md',{exact:true}).click();
     assert.match(await file(pad).inputValue(), /MacBook/);
     await file(pad).fill('# Field notes\n\nSaved on the MacBook.\nEdited on the iPad.\n');

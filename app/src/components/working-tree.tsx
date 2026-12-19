@@ -59,10 +59,12 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not o
 // edit to a newer revision, even when a connection drops during a save.
 export function WorkingTreeDialog({
   files,
+  project,
   download,
   onClose,
 }: {
   files: WorkingTreeFiles;
+  project?: import('@/host/cloud-projects').CloudProject;
   download?: TreeDownload;
   onClose(): void;
 }) {
@@ -135,7 +137,7 @@ export function WorkingTreeDialog({
       };
       progress(0);
       try {
-        await download({ path, revision, size }, progress, controller.signal);
+        await download({ path, revision, size, ...(project&&{project:project.id}) }, progress, controller.signal);
       } catch (error) {
         if (!controller.signal.aborted) throw error;
       } finally {
@@ -256,7 +258,7 @@ export function WorkingTreeDialog({
     >
       <DialogContent className='flex h-[min(42rem,calc(var(--app-height)-3rem))] min-h-0 flex-col gap-3 overflow-hidden p-0 sm:max-w-2xl'>
         <DialogHeader className='border-b px-4 pt-4 pb-3 pr-12'>
-          <DialogTitle>Working Tree files</DialogTitle>
+          <DialogTitle className='truncate'>{project?project.name+' · Files':'Working Tree files'}</DialogTitle>
           <DialogDescription className='truncate'>
             Shared across your devices
             {revision && (

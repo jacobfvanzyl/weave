@@ -1,5 +1,7 @@
 import { NativeThread } from './native-thread';
 import { ProcessPane } from './processes/pane';
+import { CloudProjectsDialog, useProjects } from './cloud-projects';
+import type { CloudProject } from '@/host/cloud-projects';
 import { WorkingTreeDialog } from './working-tree';
 import { ProcessPicker } from './processes/picker';
 import { processSelection, selectedProcess } from '@/host/native-threads';
@@ -497,19 +499,29 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
   useCommand('session.end', () => setEnding(current), !unpaired && endable);
   // With a Session on screen, a new thread starts in it: the Session's own command.
   const [pickNative, showPicker] = useState(false);
-  const [filesFor, showFiles] = useState<string>();
-  const [processFor, showProcesses] = useState<string>();
+  type Target = { pairing?:string; project?:CloudProject };
+  const [filesFor, showFiles] = useState<Target>();
+  const [processFor, showProcesses] = useState<Target>();
+  const [projectsFor, showProjects] = useState<{pairing?:string; id?:string}>();
+  const cloud=useProjects(model.native);
+  const context=cloud?.threads.get(selectedNative(selected)??'');
   const service = useSyncExternalStore(model.native?.subscribeService ?? noThreads, model.native?.service ?? noInventory);
-  useCommand('tree.open', () => showFiles(pairedWith), !!pairedWith && !!service?.tree);
-  useCommand('process.open', () => showProcesses(pairedWith), !!pairedWith && !showing && !!service?.compute);
+  useCommand('projects.open',()=>showProjects({pairing:pairedWith,id:context?.id}),!!pairedWith&&!!service?.projects);
+  useCommand('tree.open', () => {
+    if(service?.projects && !context) showProjects({pairing:pairedWith});
+    else showFiles({pairing:pairedWith,project:context});
+  }, !!pairedWith && !!service?.tree);
+  useCommand('process.open', () => showProcesses({pairing:pairedWith,project:context}), !!pairedWith && !showing && !!service?.compute);
   useEffect(() => {
-    if (filesFor !== pairedWith) showFiles(undefined);
-    if (processFor !== pairedWith) showProcesses(undefined);
-  }, [pairedWith, filesFor, processFor]);
+    if (filesFor?.pairing !== pairedWith) showFiles(undefined);
+    if (processFor?.pairing !== pairedWith) showProcesses(undefined);
+    if (projectsFor?.pairing !== pairedWith) showProjects(undefined);
+  }, [pairedWith, filesFor, processFor,projectsFor]);
   useCommand('thread.new', () => model.native ? showPicker(true) : setNewSession({}),
     !unpaired && (model.native ? !showing : canStart && model.session?.key !== showing));
   const workspace = useWorkspaceNavigation(model, sessions, selected, {
     block: (key, id) => { select(key); setReveal(blockReveal(id)); },
+    cloudProject:id=>showProjects({pairing:pairedWith,id}),
     select, reveal: openThread, start: setNewSession, links: setLinksFor, connections: openHosts,
     search: (query) => setPalette({ dispatcher: pairedWith, query }),
     manageBot: (key) => { select(key); setBotPage(true); },
@@ -568,10 +580,14 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     <InboxContext.Provider value={inbox.context}>
     <WorkspaceContext.Provider value={workspace}>
     <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
-      {filesFor && filesFor === pairedWith && model.native && <WorkingTreeDialog key={filesFor} files={model.native.files}
+      {pairedWith && projectsFor?.pairing===pairedWith && model.native && <CloudProjectsDialog key={pairedWith} client={model.native} initial={projectsFor.id}
+        onThread={id=>{showProjects(undefined);select(selection(id));}} onClose={()=>showProjects(undefined)}
+        onFiles={project=>{showProjects(undefined);showFiles({pairing:pairedWith,project});}}
+        onProcess={project=>{showProjects(undefined);showProcesses({pairing:pairedWith,project});}} />}
+      {pairedWith && filesFor?.pairing === pairedWith && model.native && <WorkingTreeDialog key={pairedWith+'/'+(filesFor.project?.id??'')} project={filesFor.project} files={filesFor.project ? model.native.projects.files(filesFor.project.id) : model.native.files}
         download={service?.download ? model.native.download : undefined}
         onClose={() => showFiles(undefined)} />}
-      {processFor && processFor === pairedWith && model.native && <ProcessPicker key={processFor} client={model.native}
+      {pairedWith && processFor?.pairing === pairedWith && model.native && <ProcessPicker key={pairedWith} project={processFor.project} client={model.native}
         onClose={() => showProcesses(undefined)} onPick={id => { showProcesses(undefined); select(processSelection(id)); }} />}
       {pickNative && model.native && <NativePicker client={model.native} onClose={() => showPicker(false)}
         onPick={(id) => { showPicker(false); select(selection(id)); }} />}

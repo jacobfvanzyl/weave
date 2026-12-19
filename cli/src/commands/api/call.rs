@@ -14,6 +14,16 @@ use weave_thread_protocol::v2::TreeAction;
     deny_unknown_fields
 )]
 pub enum Call {
+    #[serde(rename = "project.list")]
+    ProjectList {},
+    #[serde(rename = "project.create")]
+    ProjectCreate { key: String, name: String },
+    #[serde(rename = "project.thread")]
+    ProjectThread {
+        key: String,
+        project: String,
+        template: Option<String>,
+    },
     #[serde(rename = "template.list")]
     TemplateList {},
     #[serde(rename = "template.show")]
@@ -51,18 +61,21 @@ pub enum Call {
     },
     #[serde(rename = "tree.list")]
     TreeList {
+        project: Option<String>,
         path: Option<String>,
         revision: Option<String>,
         offset: Option<u64>,
     },
     #[serde(rename = "tree.read")]
     TreeRead {
+        project: Option<String>,
         path: String,
         revision: Option<String>,
         offset: Option<u64>,
     },
     #[serde(rename = "tree.write")]
     TreeWrite {
+        project: Option<String>,
         path: String,
         expected: String,
         key: String,
@@ -71,6 +84,7 @@ pub enum Call {
     },
     #[serde(rename = "tree.rename")]
     TreeRename {
+        project: Option<String>,
         path: String,
         expected: String,
         key: String,
@@ -78,17 +92,19 @@ pub enum Call {
     },
     #[serde(rename = "tree.remove")]
     TreeRemove {
+        project: Option<String>,
         path: String,
         expected: String,
         key: String,
     },
     #[serde(rename = "process.resources")]
-    ProcessResources {},
+    ProcessResources { project: Option<String> },
     #[serde(rename = "process.list")]
     ProcessList { before: Option<u64> },
     #[serde(rename = "process.plan")]
     ProcessPlan {
         key: String,
+        project: Option<String>,
         command: Option<String>,
         background: Option<bool>,
         shell: Option<String>,
@@ -257,74 +273,105 @@ impl Call {
     pub(super) fn directory(self) -> Option<DirectoryRequest> {
         match self {
             Self::TreeList {
+                project,
                 path,
                 revision,
                 offset,
-            } => Some(DirectoryRequest::Tree {
-                action: TreeAction::List {
+            } => {
+                let action = TreeAction::List {
                     path,
                     revision,
                     offset,
-                },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectTree { project, action },
+                    None => DirectoryRequest::Tree { action },
+                })
+            }
             Self::TreeRead {
+                project,
                 path,
                 revision,
                 offset,
-            } => Some(DirectoryRequest::Tree {
-                action: TreeAction::Read {
+            } => {
+                let action = TreeAction::Read {
                     path,
                     revision,
                     offset,
-                },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectTree { project, action },
+                    None => DirectoryRequest::Tree { action },
+                })
+            }
             Self::TreeWrite {
+                project,
                 path,
                 expected,
                 key,
                 data,
                 create_only,
-            } => Some(DirectoryRequest::Tree {
-                action: TreeAction::Write {
+            } => {
+                let action = TreeAction::Write {
                     path,
                     expected,
                     key,
                     data,
                     create_only,
-                },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectTree { project, action },
+                    None => DirectoryRequest::Tree { action },
+                })
+            }
             Self::TreeRename {
+                project,
                 path,
                 expected,
                 key,
                 to,
-            } => Some(DirectoryRequest::Tree {
-                action: TreeAction::Rename {
+            } => {
+                let action = TreeAction::Rename {
                     path,
                     expected,
                     key,
                     to,
-                },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectTree { project, action },
+                    None => DirectoryRequest::Tree { action },
+                })
+            }
             Self::TreeRemove {
+                project,
                 path,
                 expected,
                 key,
-            } => Some(DirectoryRequest::Tree {
-                action: TreeAction::Remove {
+            } => {
+                let action = TreeAction::Remove {
                     path,
                     expected,
                     key,
-                },
-            }),
-            Self::ProcessResources {} => Some(DirectoryRequest::Process {
-                action: ProcessAction::Resources {},
-            }),
-            Self::ProcessList { before } => Some(DirectoryRequest::Process {
-                action: ProcessAction::List { before },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectTree { project, action },
+                    None => DirectoryRequest::Tree { action },
+                })
+            }
+            Self::ProcessResources { project } => {
+                let action = ProcessAction::Resources {};
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectProcess { project, action },
+                    None => DirectoryRequest::Process { action },
+                })
+            }
+            Self::ProcessList { before } => {
+                let action = ProcessAction::List { before };
+                Some(DirectoryRequest::Process { action })
+            }
             Self::ProcessPlan {
                 key,
+                project,
                 command,
                 background,
                 shell,
@@ -332,8 +379,8 @@ impl Call {
                 tree,
                 choice,
                 expected,
-            } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Plan {
+            } => {
+                let action = ProcessAction::Plan {
                     key,
                     command,
                     background,
@@ -342,77 +389,90 @@ impl Call {
                     tree,
                     choice,
                     expected,
-                },
-            }),
-            Self::ProcessStart { id, approval } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Start { id, approval },
-            }),
-            Self::ProcessInspect { id } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Inspect { id },
-            }),
-            Self::ProcessLogs { id, cursor, screen } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Logs { id, cursor, screen },
-            }),
+                };
+                Some(match project {
+                    Some(project) => DirectoryRequest::ProjectProcess { project, action },
+                    None => DirectoryRequest::Process { action },
+                })
+            }
+            Self::ProcessStart { id, approval } => {
+                let action = ProcessAction::Start { id, approval };
+                Some(DirectoryRequest::Process { action })
+            }
+            Self::ProcessInspect { id } => {
+                let action = ProcessAction::Inspect { id };
+                Some(DirectoryRequest::Process { action })
+            }
+            Self::ProcessLogs { id, cursor, screen } => {
+                let action = ProcessAction::Logs { id, cursor, screen };
+                Some(DirectoryRequest::Process { action })
+            }
             Self::ProcessInput {
                 id,
                 key,
                 epoch,
                 text,
-            } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Input {
+            } => {
+                let action = ProcessAction::Input {
                     id,
                     key,
                     epoch,
                     text,
-                },
-            }),
+                };
+                Some(DirectoryRequest::Process { action })
+            }
             Self::ProcessResize {
                 id,
                 key,
                 epoch,
                 columns,
                 rows,
-            } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Resize {
+            } => {
+                let action = ProcessAction::Resize {
                     id,
                     key,
                     epoch,
                     columns,
                     rows,
-                },
-            }),
+                };
+                Some(DirectoryRequest::Process { action })
+            }
             Self::ProcessHandoff {
                 id,
                 key,
                 epoch,
                 thread_id,
-            } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Handoff {
+            } => {
+                let action = ProcessAction::Handoff {
                     id,
                     key,
                     epoch,
                     thread_id,
-                },
-            }),
-            Self::ProcessStop { id, key } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Stop { id, key },
-            }),
-            Self::ProcessBackground { id, key } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Background { id, key },
-            }),
+                };
+                Some(DirectoryRequest::Process { action })
+            }
+            Self::ProcessStop { id, key } => {
+                let action = ProcessAction::Stop { id, key };
+                Some(DirectoryRequest::Process { action })
+            }
+            Self::ProcessBackground { id, key } => {
+                let action = ProcessAction::Background { id, key };
+                Some(DirectoryRequest::Process { action })
+            }
             Self::ProcessExtend {
                 id,
                 key,
                 hours,
                 keep_alive,
-            } => Some(DirectoryRequest::Process {
-                action: ProcessAction::Extend {
+            } => {
+                let action = ProcessAction::Extend {
                     id,
                     key,
                     hours,
                     keep_alive,
-                },
-            }),
+                };
+                Some(DirectoryRequest::Process { action })
+            }
             _ => None,
         }
     }

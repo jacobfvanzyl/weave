@@ -642,6 +642,88 @@ test("a larger tree blocks disposable snapshots but still accepts direct edits",
   assert.equal(f.phase, "cold");
 });
 
+test("two Project plans share one Sprite and publish only to the original Project", options, async (t) => {
+  const { f, p, mac, ipad, status } = await fixture(t, true);
+  await p.operator("compute/authorize", f.grant);
+  const plan = async (name: string) => {
+    const created = await mac.catalog({ kind: "createProject", key: name, name });
+    assert.equal(created.kind, "project");
+    const project = created.project.id;
+    const list = await ipad.catalog({ kind: "projectTree", project, action: { kind: "list" } });
+    assert.ok(list.kind === "tree" && list.result.kind === "list");
+    const saved = await mac.catalog({
+      kind: "projectTree",
+      project,
+      action: edit(list.result.revision, name).action,
+    });
+    assert.ok(saved.kind === "tree" && saved.result.kind === "saved");
+    const planned = await ipad.catalog({
+      kind: "projectProcess",
+      project,
+      action: { kind: "plan", key: name, command },
+    });
+    assert.ok(planned.kind === "process" && planned.result.kind === "plan", JSON.stringify(planned));
+    const { id, approval } = planned.result;
+    return { project, action: { kind: "start" as const, id, approval }, name };
+  };
+  const a = await plan("red"),
+    b = await plan("blue");
+  assert.equal(
+    (await ipad.catalog({ kind: "projectProcess", project: b.project, action: a.action })).kind,
+    "error",
+  );
+  assert.equal(
+    (
+      await mac.catalog({
+        kind: "projectProcess",
+        project: b.project,
+        action: { kind: "plan", key: "red", command },
+      })
+    ).kind,
+    "error",
+  );
+  const dirs = new Set<string>();
+  for (const run of [a, b]) {
+    f.work = "";
+    f.source = run.name;
+    f.delay = true;
+    const started = Promise.withResolvers<void>();
+    f.run = () => started.resolve();
+    await p.restart();
+    await control(mac).action(run.action);
+    await started.promise;
+    try {
+      const attempt = await ipad.catalog({
+        kind: "projectProcess",
+        project: run === a ? b.project : a.project,
+        action: { kind: "resources" },
+      });
+      assert.equal(attempt.kind, "error");
+    } finally {
+      f.release();
+    }
+    const info = await control(ipad).until(run.action.id, (j) => !!j.published);
+    assert.equal(info.tree, run.project);
+    assert.equal(info.exitCode, 7);
+    assert.equal(info.published, 3);
+    dirs.add(f.work);
+    const saved = await ipad.catalog({ kind: "projectTree", project: run.project, action: read.action });
+    assert.ok(saved.kind === "tree" && saved.result.kind === "read");
+    assert.equal(atob(saved.result.data), "result\n");
+    assert.equal((await status()).limitCents, 500);
+  }
+  assert.equal(dirs.size, 2);
+  assert.equal(f.launches, 2);
+  const untouched = await mac.catalog(read);
+  assert.ok(
+    untouched.kind === "tree" &&
+      untouched.result.kind === "read" &&
+      atob(untouched.result.data) === "original",
+  );
+  await control(mac).action(a.action);
+  assert.equal(f.launches, 2);
+});
+
 test(
   "one private Sprite serves both devices, retaining verified files after restart and scoped rotation",
   options,

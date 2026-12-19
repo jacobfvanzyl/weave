@@ -48,12 +48,16 @@ export async function verify(call: ArchiveCall) {
     bucket,
     tree: before.tree,
     allowPath: allowed,
-    stagingScope: "personal-working-v1",
+    stagingScope: before.tree === "working" ? "personal-working-v1" : "project-v1-" + before.tree,
   });
   const verified = await repo.verify();
   const after = treeStatus.parse(await call("tree/status"));
   for (const state of [before, after]) {
-    if (state.revision !== verified.revision || state.revisionId !== verified.revisionId)
+    if (
+      state.tree !== before.tree ||
+      state.revision !== verified.revision ||
+      state.revisionId !== verified.revisionId
+    )
       throw Error("Changed during verification");
   }
   return after;

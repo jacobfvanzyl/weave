@@ -1,4 +1,4 @@
-// One personal Working Tree. Only the service owns the dedicated R2 binding.
+// One private repository per Project. Only the service owns the dedicated R2 binding.
 // No empty-store fallback on read, including after a Durable Object restart.
 import { DurableObject } from "cloudflare:workers";
 import { privateRepository, type PrivateBase, type PrivateRepository } from "@pandofs/contracts/private";
@@ -12,10 +12,22 @@ import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/f
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
-import { Fly, flyOffer } from "../../durable/cloud/fly.ts";
+import { Fly } from "../../durable/cloud/fly.ts";
+import { linux } from "../../durable/cloud/linux.ts";
+import { ProjectCompute } from "../../durable/cloud/project-compute.ts";
+import { projects, original, projectId } from "../../durable/cloud/projects.ts";
+import { treeAction } from "../../durable/cloud/tree-action.ts";
+import { DirectoryError } from "../../durable/native/templates.ts";
+import { projectBucket, projectPrefix } from "./project-bucket.ts";
 import { processTools } from "../../durable/native/processes.ts";
 import type { AgentRequest } from "../../durable/processes/contract.ts";
-import type { ProcessAction, TreeAction } from "../../protocol/thread/v2.ts";
+import type {
+  ProcessAction,
+  TreeAction,
+  DirectoryRequest,
+  DirectoryReply,
+  CloudProject,
+} from "../../protocol/thread/v2.ts";
 import { Buffer } from "node:buffer";
 import { validateCopy } from "../../durable/cloud/transfer.ts";
 import { archive } from "../../durable/cloud/archive.ts";
@@ -25,7 +37,6 @@ import { allowed } from "./path.ts";
 
 export { default, ModelGrant } from "../../durable/cloud/entry.ts";
 
-const tree = "working";
 const genesis = "weave-empty-v1";
 type Live = Env & {
   COMPUTE?: DurableObjectNamespace<Compute>;
@@ -36,12 +47,16 @@ function configured(env: Partial<Live>): env is Live {
   return !!env.TREES && !!env.BUCKET;
 }
 
-function binding(env: Env) {
+function binding(env: Env, tree: string = original) {
   if (!configured(env)) throw Error("Working Tree unavailable");
   return env.TREES.getByName(tree);
 }
 
-const status = (base: Base) => ({ tree, revision: base.revision, revisionId: base.revisionId });
+const status = (base: Base, tree: string = original) => ({
+  tree,
+  revision: base.revision,
+  revisionId: base.revisionId,
+});
 type Inspection = "initialize" | "status" | "verify";
 
 function compute(env: Env) {
@@ -49,37 +64,42 @@ function compute(env: Env) {
 }
 
 export class Compute extends DurableObject<Live> {
-  private fly: Fly;
+  private fly: ProjectCompute;
   constructor(ctx: DurableObjectState, env: Live) {
     super(ctx, env);
     if (!env.COMPUTE || !env.MODEL_SEAL || !ctx.id.equals(env.COMPUTE.idFromName("personal")))
       throw Error("Unavailable");
-    this.fly = new Fly(
+    this.fly = new ProjectCompute(
       ctx.storage,
-      {
-        current: () => binding(env).current(),
-        forLaunch: () => binding(env).forLaunch(),
-        checkout: (base) => binding(env).checkout(base),
-        publish: (data) => binding(env).publish(data),
-        manifest: (input) => binding(env).manifest(input),
-        readFiles: (input) => binding(env).readFiles(input),
-        openFile: (input) => binding(env).stream(input),
-        stage: (input) => binding(env).stage(input),
-        stagePart: (input) => binding(env).stagePart(input),
-        commit: (input) => binding(env).commit(input),
-        proof: (input) => binding(env).proof(input),
-      },
-      env.MODEL_SEAL,
+      (scope) =>
+        new Fly(
+          ctx.storage,
+          {
+            current: () => binding(env, scope.id).current(),
+            forLaunch: () => binding(env, scope.id).forLaunch(),
+            checkout: (base) => binding(env, scope.id).checkout(base),
+            publish: (data) => binding(env, scope.id).publish(data),
+            manifest: (input) => binding(env, scope.id).manifest(input),
+            readFiles: (input) => binding(env, scope.id).readFiles(input),
+            openFile: (input) => binding(env, scope.id).stream(input),
+            stage: (input) => binding(env, scope.id).stage(input),
+            stagePart: (input) => binding(env, scope.id).stagePart(input),
+            commit: (input) => binding(env, scope.id).commit(input),
+            proof: (input) => binding(env, scope.id).proof(input),
+          },
+          env.MODEL_SEAL!,
+          scope,
+        ),
     );
   }
   owner(method: string, data: unknown) {
     return this.fly.owner(method, data);
   }
-  person(action: ProcessAction) {
-    return this.fly.person(action);
+  person(action: ProcessAction, project?: CloudProject) {
+    return this.fly.person(action, project);
   }
-  agent(id: string, request: AgentRequest) {
-    return this.fly.agent(id, request);
+  agent(id: string, request: AgentRequest, project?: CloudProject) {
+    return this.fly.agent(id, request, project);
   }
   alarm() {
     return this.fly.alarm();
@@ -87,6 +107,72 @@ export class Compute extends DurableObject<Live> {
 }
 
 export class Dispatcher extends Basic {
+  private registry = projects(this.sql, this.atomic);
+  protected override features() {
+    return [...super.features(), "cloudProjectsV1"];
+  }
+  protected override project(id: string) {
+    return this.registry.get(id);
+  }
+  protected override projects() {
+    return this.registry
+      .list()
+      .map((p) => ({ ...p, updatedAt: p.createdAt, kind: "directory", locations: [] as never[] }));
+  }
+  protected override async directory(input: unknown): Promise<DirectoryReply> {
+    const r = input as DirectoryRequest;
+    const count = Object.keys(r).length;
+    try {
+      switch (r.kind) {
+        case "projects":
+          if (count !== 1) throw Error();
+          return { kind: "projects", projects: this.registry.list(), links: this.catalog.projectLinks() };
+        case "createProject": {
+          if (!this.registry.list().length) await binding(this.env).inspect("status");
+          const project = await this.registry.add(r, async (p) => {
+            await binding(this.env, p.id).inspect("initialize");
+          });
+          return { kind: "project", key: r.key, project };
+        }
+        case "projectThread": {
+          if (
+            count !== ("template" in r ? 4 : 3) ||
+            typeof r.key !== "string" ||
+            (r.template != null && typeof r.template !== "string")
+          )
+            throw Error();
+          const p = this.project(r.project);
+          return {
+            kind: "created",
+            key: r.key,
+            threadId: this.catalog.createInProject(r.key, p.id, r.template),
+          };
+        }
+        case "projectTree": {
+          const action = count === 3 ? treeAction(r.action) : null;
+          if (!action) return { kind: "tree", result: { kind: "refused", reason: "invalid" } };
+          const tree = binding(this.env, this.project(r.project).id);
+          return { kind: "tree", result: await tree.paired(action) };
+        }
+        case "projectProcess": {
+          const port = compute(this.env);
+          if (count !== 3 || !port || !["resources", "plan", "start"].includes(r.action.kind)) throw Error();
+          return { kind: "process", result: await port.person(r.action, this.project(r.project)) };
+        }
+      }
+    } catch (error) {
+      return {
+        kind: "error",
+        message:
+          error instanceof DirectoryError
+            ? error.message
+            : "Project request unavailable. Check the Project and retry the same request.",
+      };
+    }
+    const reply = await super.directory(input);
+    if (reply.kind === "features" && this.hasTree()) reply.features.push("cloudProjectsV1");
+    return reply;
+  }
   protected override hasProcesses() {
     return !!compute(this.env);
   }
@@ -110,6 +196,18 @@ export class Dispatcher extends Basic {
       params.confirm === "initialize-empty"
     )
       return binding(this.env).inspect("initialize");
+    if ("project" in params && configured(this.env)) {
+      const { project, ...rest } = params;
+      if (typeof project !== "string") throw Error("Unknown Project");
+      const id = this.project(project).id;
+      if (method === "tree/archive") return archive(this.env.BUCKET, rest, projectPrefix(id));
+      if (method === "tree/status" && !Object.keys(rest).length)
+        return binding(this.env, id).inspect("status");
+      if (method === "tree/verify" && !Object.keys(rest).length)
+        return binding(this.env, id).inspect("verify");
+      if (method === "tree/import") return importPage(binding(this.env, id), rest);
+      throw Error("Unknown Project request");
+    }
     if (method === "tree/archive" && configured(this.env)) return archive(this.env.BUCKET, params);
     if (method === "tree/import" && configured(this.env)) return importPage(binding(this.env), params);
     if (Object.keys(params).length === 0) {
@@ -125,7 +223,8 @@ export class Dispatcher extends Basic {
   protected override hasTree() {
     return configured(this.env);
   }
-  protected override openFile = (request: FileRequest) => binding(this.env).stream(request);
+  protected override openFile = async ({ project, ...request }: FileRequest) =>
+    binding(this.env, project === undefined ? original : this.project(project).id).stream(request);
   protected override async tree(action: TreeAction) {
     return binding(this.env).paired(action);
   }
@@ -140,13 +239,18 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   private earliest = 0;
   private opened?: PrivateRepository;
   private streams = 0;
+  private get tree() {
+    if (this.ctx.id.equals(this.env.TREES.idFromName(original))) return original;
+    return projectId.parse(this.ctx.id.name);
+  }
   private async open() {
+    const tree = this.tree;
     if (this.opened) return this.opened;
     const repo = privateRepository({
-      bucket: this.env.BUCKET,
+      bucket: projectBucket(this.env.BUCKET, tree),
       tree,
       allowPath: allowed,
-      stagingScope: "personal-working-v1",
+      stagingScope: tree === original ? "personal-working-v1" : "project-v1-" + tree,
     });
     // Only continuity evidence lives here. A fresh installation can still
     // reconstruct all files, history and receipts from the bucket alone.
@@ -174,7 +278,7 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   }
   private order<T>(write: boolean, fn: (repo: PrivateRepository) => Promise<T>) {
     const task = this.tail.then(async () => {
-      if (!configured(this.env) || !this.ctx.id.equals(this.env.TREES.idFromName(tree)))
+      if (!configured(this.env) || !this.ctx.id.equals(this.env.TREES.idFromName(this.tree)))
         throw Error("Unknown Working Tree");
       const repo = await this.open();
       if (!write) return fn(repo);
@@ -214,12 +318,12 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
           }
         }
       }
-      return status(action === "verify" ? await repo.verify() : await repo.head());
+      return status(action === "verify" ? await repo.verify() : await repo.head(), this.tree);
     });
   }
   paired(action: TreeAction) {
     return this.order(action.kind !== "list" && action.kind !== "read", (repo) =>
-      pairedFiles(new TreeClient(tree, repo.request), action, (input) => repo.browseAt(input)),
+      pairedFiles(new TreeClient(this.tree, repo.request), action, (input) => repo.browseAt(input)),
     );
   }
   async scoped(input: TreeRequest) {
@@ -370,12 +474,15 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   }
 }
 
-const direct = filesOnly("files", tree, "Working Tree");
 export class Authority extends Plain {
-  protected override async placement(id: string, child: boolean): Promise<Placement> {
+  protected override async placement(id: string, child: boolean, project?: CloudProject): Promise<Placement> {
     const plain = await super.placement(id, child);
     const env = this.env;
     if (child || !configured(env)) return plain;
+    const tree = project?.id ?? original;
+    const label = project?.name ?? "Working Tree";
+    const direct = filesOnly("files", tree, label);
+    const { offer: flyOffer } = linux(tree, label, "fly-sprite");
     const managed = !!compute(env);
     // The lazy Linux placement does not touch a Sprite for chat or file
     // tools. An explicit Files only selection still denies shell launches.
@@ -385,7 +492,7 @@ export class Authority extends Plain {
       resources: defaults,
       services(sql) {
         const client = new TreeClient(tree, async (input) => {
-          const response = await binding(env).scoped(input);
+          const response = await binding(env, tree).scoped(input);
           if ("error" in response) throw new TreeError(response.error!);
           return response.value;
         });
@@ -404,7 +511,7 @@ export class Authority extends Plain {
                       throw Error("Owner required");
                     },
                     agent: async (thread, request) => {
-                      const reply = await compute(env)!.agent(thread, request);
+                      const reply = await compute(env)!.agent(thread, request, project);
                       try {
                         return structuredClone(reply);
                       } finally {
@@ -418,7 +525,9 @@ export class Authority extends Plain {
             : {}),
           session: () => null,
           files: nativeFiles((t) =>
-            t === tree && configured(env) ? { id: "personal-files-v1", files, writable: true } : undefined,
+            t === tree && configured(env)
+              ? { id: project ? "project-files:" + tree : "personal-files-v1", files, writable: true }
+              : undefined,
           ),
         };
       },

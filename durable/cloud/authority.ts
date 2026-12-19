@@ -5,7 +5,7 @@ import { control, unavailable, type ChildOperation } from "../native/children.ts
 import { delegation } from "../native/delegation.ts";
 import { botOptions, type Parent, type Reservation } from "../native/directory.ts";
 import type { Options } from "../native/types.ts";
-import type { Frame } from "../../protocol/thread/v2.ts";
+import type { CloudProject, Frame } from "../../protocol/thread/v2.ts";
 import { dispatcher, type Env } from "./dispatcher.ts";
 import type { Connection, Delivery } from "./transport.ts";
 import { submit } from "./trigger.ts";
@@ -23,7 +23,7 @@ export abstract class CloudThread extends DurableObject<Env> {
   private queued: Delivery[] = [];
   private sending?: Promise<void>;
   private bytes = 0;
-  protected abstract placement(id: string, child: boolean): Promise<Placement>;
+  protected abstract placement(id: string, child: boolean, project?: CloudProject): Promise<Placement>;
 
   private ready() {
     return (this.starting ??= this.open().catch((error) => {
@@ -34,12 +34,12 @@ export abstract class CloudThread extends DurableObject<Env> {
 
   private async open() {
     const { ctx, env } = this;
-    const { row, after } = await dispatcher(env).lookup(ctx.id.toString());
+    const { row, after, project } = await dispatcher(env).lookup(ctx.id.toString());
     if (!ctx.id.equals(env.THREADS.idFromName(row.id))) throw Error("Unknown Thread");
     const store = ctx.storage;
     const prior = await store.getAlarm();
     await store.setAlarm(Math.min(prior ?? Infinity, Date.now() + 60_000));
-    const deployment = await this.placement(row.id, !!row.parent);
+    const deployment = await this.placement(row.id, !!row.parent, project);
     const children = row.parent
       ? undefined
       : delegation(row.id, {

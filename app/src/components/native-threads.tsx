@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { Add01Icon, BotIcon, BubbleChatIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 import { type NativeThreads, selection } from '@/host/native-threads';
+import { ProjectField, useProjects } from './cloud-projects';
+import type { CloudProject } from '@/host/cloud-projects';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
@@ -19,6 +21,8 @@ type Props = {
 
 export function NativeList({ client, selected, query, onPick, visible, onNewBot }: Props) {
   const ids = useSyncExternalStore(client.subscribe, client.ids);
+  const projects=useProjects(client);
+  const [project,selectProject]=useState<CloudProject>();
   const [error, fail] = useState<string>();
   const [busy, saving] = useState(false);
   const [revision, reload] = useState(0);
@@ -41,7 +45,8 @@ export function NativeList({ client, selected, query, onPick, visible, onNewBot 
     saving(true);
     fail(undefined);
     try {
-      const id = await client.create(key.current ??= crypto.randomUUID());
+      const request=key.current ??= crypto.randomUUID();
+      const id = project?await client.create(request,project):await client.create(request);
       if (!mounted.current) return;
       key.current = null;
       onPick(id);
@@ -64,6 +69,7 @@ export function NativeList({ client, selected, query, onPick, visible, onNewBot 
           <HugeiconsIcon icon={Add01Icon} /> New
         </Button>}
       </div>
+      <ProjectField client={client} project={project} disabled={busy} choose={p=>{key.current=null; selectProject(p);}}/>
       {error && <p role='alert' className='p-2 text-xs text-destructive'>{error}</p>}
       {!ids && !error && <Spinner className='m-2' />}
       <div className='max-h-72 overflow-y-auto'>
@@ -73,6 +79,7 @@ export function NativeList({ client, selected, query, onPick, visible, onNewBot 
             className='flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm hover:bg-accent disabled:opacity-50 aria-[current=page]:bg-sidebar-accent'>
             <HugeiconsIcon icon={bots.has(id) ? BotIcon : BubbleChatIcon} className='size-4 shrink-0 text-muted-foreground' />
             <span className='min-w-0 flex-1 truncate'>{bots.get(id) ?? names.get(id) ?? 'Thread ' + id.slice(-7)}</span>
+            {projects?.threads.has(id)&&<span className='max-w-28 truncate text-xs text-muted-foreground'>{projects.threads.get(id)?.name}</span>}
             {visible?.has(id) && <span className='text-xs text-muted-foreground'>In Session</span>}
           </button>
         ))}

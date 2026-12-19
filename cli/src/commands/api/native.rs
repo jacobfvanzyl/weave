@@ -240,6 +240,10 @@ impl Directory {
             let limit = match &input {
                 DirectoryRequest::Tree {
                     action: TreeAction::Write { .. },
+                }
+                | DirectoryRequest::ProjectTree {
+                    action: TreeAction::Write { .. },
+                    ..
                 } => 384 * 1024,
                 _ => REQUEST_LIMIT,
             };
@@ -350,13 +354,60 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         | Call::BotCreate { .. }
         | Call::BotPromote { .. }
         | Call::BotSend { .. } => return super::jobs::execute(call, true).await,
-        Call::ThreadCreate { key, template } => {
-            let reply = request(DirectoryRequest::Create {
+        Call::ProjectList {} => {
+            let DirectoryReply::Projects { projects, links } =
+                request(DirectoryRequest::Projects {}).await?
+            else {
+                bail!("expected a list of Projects")
+            };
+            println!("{}", json!({"projects":projects,"links":links}));
+            return Ok(ExitCode::SUCCESS);
+        }
+        Call::ProjectCreate { key, name } => {
+            let reply = request(DirectoryRequest::CreateProject {
                 key: key.clone(),
-                template,
+                name: name.clone(),
             })
             .await
-            .with_context(|| format!("retry creation with --key {key:?}"))?;
+            .with_context(|| format!("retry Project creation with --key {key:?}"))?;
+            let DirectoryReply::Project {
+                project,
+                key: returned,
+            } = reply
+            else {
+                bail!("expected a Project")
+            };
+            ensure!(
+                key == returned
+                    && project.name == name
+                    && weave_host_client::download::valid_project(&project.id),
+                "invalid Project receipt"
+            );
+            println!("{}", json!({"project":project,"key":key}));
+            return Ok(ExitCode::SUCCESS);
+        }
+        Call::ThreadCreate { .. } | Call::ProjectThread { .. } => {
+            let (key, creation) = match call {
+                Call::ThreadCreate { key, template } => {
+                    (key.clone(), DirectoryRequest::Create { key, template })
+                }
+                Call::ProjectThread {
+                    project,
+                    key,
+                    template,
+                } => (
+                    key.clone(),
+                    DirectoryRequest::ProjectThread {
+                        project,
+                        key,
+                        template,
+                    },
+                ),
+                _ => unreachable!(),
+            };
+            let reply = request(creation)
+                .await
+                .with_context(|| format!("retry creation with --key {key:?}"))?;
             let DirectoryReply::Created {
                 key: returned,
                 thread_id,
@@ -514,9 +565,17 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
                 DirectoryRequest::Process { action } => {
                     println!("{}", serde_json::to_string(&super::process(action).await?)?)
                 }
+                DirectoryRequest::ProjectProcess { project, action } => println!(
+                    "{}",
+                    serde_json::to_string(&super::project_process(Some(project), action).await?)?
+                ),
+                DirectoryRequest::ProjectTree { project, action } => println!(
+                    "{}",
+                    serde_json::to_string(&super::tree::send(Some(project), action).await?)?
+                ),
                 DirectoryRequest::Tree { action } => println!(
                     "{}",
-                    serde_json::to_string(&super::tree::send(action).await?)?
+                    serde_json::to_string(&super::tree::send(None, action).await?)?
                 ),
                 _ => bail!("unimplemented directory action"),
             }

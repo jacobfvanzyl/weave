@@ -21,6 +21,8 @@ pub(crate) struct Selection {
     id: String,
     dispatcher_id: String,
     device_id: String,
+    #[serde(default)]
+    project: Option<String>,
     path: String,
     revision: String,
     size: u64,
@@ -99,7 +101,7 @@ pub(crate) async fn save_tree_file(
     tokio::select! {
         biased;
         _ = transfer.cancelled.changed() => return Ok(()),
-        done = download(&via, &input.path, Some(&input.revision), Some(input.size), |data, received, size| {
+        done = download(&via, input.project.as_deref(), &input.path, Some(&input.revision), Some(input.size), |data, received, size| {
             file.write_all(data)?;
             if received == size || received - last >= (size / 100).max(256 * 1024) {
                 last = received;
@@ -221,6 +223,7 @@ mod tests {
     #[test]
     fn download_is_bound_to_both_pairing_ids() {
         let mut selection = Selection {
+            project: None,
             dispatcher_id: "personal".into(),
             device_id: "tablet".into(),
             id: "download".into(),

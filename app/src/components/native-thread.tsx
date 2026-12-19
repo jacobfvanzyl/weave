@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
 import { BotIcon, ComputerIcon } from '@hugeicons/core-free-icons';
+import { useProjects } from './cloud-projects';
 import { NewNamedThread } from './native-threads';
 import { Calendar03Icon, Delete02Icon, FileEditIcon, LeftToRightListNumberIcon, Link01Icon, MoreHorizontalIcon, Search01Icon } from '@hugeicons/core-free-icons';
 import { BotSchedules } from './bots/bot-schedules';
@@ -40,6 +41,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
   const { blocked } = useSyncExternalStore(client.subscribeService, client.service);
   const view = useMemo(() => client.view(id), [client, id]);
   const { state, entries, interrupt, online, error, sending, uncertain } = useSyncExternalStore(view.subscribe, view.snapshot);
+  const project = useProjects(client)?.threads.get(id);
   const [answer, reply] = useState('');
   const [dialog, show] = useState<'close' | 'home'>();
   const [schedules, showSchedules] = useState(false);
@@ -220,6 +222,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
         {bot && <HugeiconsIcon icon={BotIcon} className='size-4 shrink-0 text-muted-foreground' aria-label='Bot' />}
         <button className='min-w-0 flex-1 truncate px-1 text-left font-medium' title={'Copy ' + id} aria-label='Copy Thread ID'
           onClick={copyId}>
+          {project && !copy && <span className='text-muted-foreground'>{project.name} / </span>}
           {copy ?? (name || 'Thread ' + id.slice(-7))}
         </button>
         {privateView && !locked && (menu || failed) &&

@@ -29,19 +29,24 @@ const request = z.union([
   object.extend({ offset: z.int().nonnegative() }),
 ]);
 
-export async function archive(bucket: R2Bucket, input: unknown) {
+export async function archive(bucket: R2Bucket, input: unknown, prefix = "") {
   const req = request.parse(input);
   if ("cursor" in req) {
-    const r = await bucket.list({ limit: 128, cursor: req.cursor ?? undefined });
+    const r = await bucket.list({ limit: 128, prefix, delimiter: "/", cursor: req.cursor ?? undefined });
+    if (
+      r.delimitedPrefixes.some((k) => !!prefix || k !== "weave-projects/") ||
+      r.objects.some((o) => !o.key.startsWith(prefix))
+    )
+      throw Error("Unexpected archive entry");
     return indexPage.parse({
-      entries: r.objects.map(({ key, size, etag }) => ({ key, size, etag })),
+      entries: r.objects.map(({ key, size, etag }) => ({ key: key.slice(prefix.length), size, etag })),
       cursor: r.truncated ? r.cursor : null,
     });
   }
   const { key, size, offset, etag } = req;
   if (offset > size || (size && offset === size)) throw Error("Invalid copy offset");
   const length = Math.min(part, size - offset);
-  const value = await bucket.get(key, {
+  const value = await bucket.get(prefix + key, {
     onlyIf: { etagMatches: etag },
     ...(length && { range: { offset, length } }),
   });

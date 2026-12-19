@@ -61,6 +61,13 @@ pub struct ProjectsArgs {
 
 #[derive(Subcommand)]
 enum ProjectsCommand {
+    /// Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON.
+    Create {
+        name: String,
+        /// Reuse this key with the same name after an interrupted request.
+        #[arg(long,default_value_t=format!("create-{}",weave_remote::pairing::random_id(16)),hide_default_value=true)]
+        key: String,
+    },
     /// The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't
     /// answer, the ones it listed last, saying how long ago.
     List(JsonArgs),
@@ -209,6 +216,9 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
         .command
         .unwrap_or_else(|| ProjectsCommand::List(JsonArgs::default()))
     {
+        ProjectsCommand::Create { name, key } => {
+            return super::api::create_project(key, name).await;
+        }
         ProjectsCommand::List(JsonArgs { json }) => list(json).await,
         ProjectsCommand::Add(args) => add(args).await,
         ProjectsCommand::Clone(args) => clone(args).await,
@@ -766,6 +776,9 @@ fn hosts_of(project: &Project, listed: &Listed) -> String {
 
 /// Each Project, its kind and where it is on each Host.
 fn describe(listed: &Listed) -> String {
+    if listed.cloud && listed.projects.is_empty() {
+        return "No cloud Projects yet. Use `weave projects create NAME` to start one.\n".to_owned();
+    }
     if listed.projects.is_empty() {
         return "You have no Projects; `weave projects add` in a directory makes one of it.\n"
             .to_owned();
@@ -780,6 +793,9 @@ fn describe(listed: &Listed) -> String {
 /// "odin  git, github.com/j/odin, git credential personal-git" and a line for each location:
 /// "  homelab  /home/jaco/odin".
 fn describe_one(project: &Project, listed: &Listed) -> String {
+    if listed.cloud {
+        return format!("{}  {}  Working Tree\n", project.name, project.id);
+    }
     let remote = project
         .remote
         .as_deref()
@@ -830,6 +846,7 @@ mod tests {
             path: path.into(),
         };
         let listed = Listed {
+            cloud: false,
             projects: vec![
                 Project {
                     id: "p-1".to_owned(),

@@ -79,7 +79,29 @@ test(
     }
     await p.operator("tree/initialize", bootstrap);
     await cli(["dispatcher", "connect", url, code, "--name", "Development console", "--no-host"]);
+    {
+      const project = JSON.parse(
+        (await cli(["projects", "create", "Blue", "--key", "blue"])).toString(),
+      ).project;
+      assert.match(project.id, /^p-[0-9a-f]{20}$/);
+      const all = JSON.parse((await cli(["projects", "list", "--json"])).toString());
+      assert.equal(all[0].id, project.id);
+      const target = ["--project", project.id];
+      const thread = JSON.parse((await cli(["thread", "create", ...target])).toString());
+      const inventory = JSON.parse((await cli(["api", "call", "project.list", "--args", "{}"])).toString());
+      assert.equal(inventory.links[0].threadId, thread.threadId);
+      const empty = JSON.parse((await cli(["tree", ...target, "ls"])).toString());
+      const blue = randomBytes(256 << 10);
+      const changed = JSON.parse(
+        (
+          await cli(["tree", "write", "bin/example.dat", ...target, "--expected", empty.revision], blue)
+        ).toString(),
+      );
+      assert.equal(changed.kind, "saved");
+      assert.deepEqual(await cli(["tree", "read", "bin/example.dat", ...target]), blue);
+    }
     const list = JSON.parse((await cli(["tree", "ls"])).toString());
+    assert.equal(list.items.length, 0);
     assert.equal(list.kind, "list");
     const path = "bin/example.dat";
     const write = ["tree", "write", path, "--expected", list.revision, "--key", "fixture", "--create-only"];

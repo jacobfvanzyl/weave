@@ -58,6 +58,15 @@ fn endpoint(paired: &str) -> Result<Url, Error> {
     Ok(url)
 }
 
+pub fn valid_project(value: &str) -> bool {
+    value.strip_prefix("p-").is_some_and(|id| {
+        id.len() == 20
+            && id
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    })
+}
+
 fn digest(value: &str) -> bool {
     value.len() == 64
         && value
@@ -71,6 +80,7 @@ struct Source<'a> {
     device: &'a str,
     key: &'a DeviceKey,
     path: String,
+    project: Option<&'a str>,
 }
 
 impl Source<'_> {
@@ -103,13 +113,18 @@ impl Source<'_> {
             ("-".into(), "-".into())
         };
         let device = self.device;
-        let message = format!(
+        let mut message = format!(
             "weave-file/1 {} {device} {time} {nonce} GET {} {} {} {range} {etag}",
             self.dispatcher,
             self.url,
             self.path,
             revision.unwrap_or("-")
         );
+        if let Some(project) = self.project {
+            request = request.header("x-weave-project", project);
+            message.push(' ');
+            message.push_str(project);
+        }
         let signature = self.key.sign(&message).map_err(|_| Error::Pairing)?;
         let mut auth =
             HeaderValue::from_str(&format!("WeaveFile {device}.{time}.{nonce}.{signature}"))
@@ -190,6 +205,7 @@ fn check(
 /// after this returns success and the final digest has been checked.
 pub async fn download(
     via: &Via,
+    project: Option<&str>,
     path: &str,
     revision: Option<&str>,
     expected_size: Option<u64>,
@@ -204,11 +220,16 @@ pub async fn download(
     else {
         return Err(Error::Pairing);
     };
-    if path.is_empty() || path.len() > 512 || revision.is_some_and(|r| !digest(r)) {
+    if project.is_some_and(|id| !valid_project(id))
+        || path.is_empty()
+        || path.len() > 512
+        || revision.is_some_and(|r| !digest(r))
+    {
         return Err(Error::Invalid);
     }
     let source = Source {
         url: endpoint(url)?,
+        project,
         dispatcher: dispatcher_id,
         device: device_id.as_str(),
         key,
@@ -368,11 +389,18 @@ mod tests {
             }
         };
         let mut out = Vec::new();
-        let transfer = download(&via, "a file", None, Some(8), |bytes, position, total| {
-            out.extend_from_slice(bytes);
-            assert_eq!((position, total), (out.len() as u64, 8));
-            Ok(())
-        });
+        let transfer = download(
+            &via,
+            None,
+            "a file",
+            None,
+            Some(8),
+            |bytes, position, total| {
+                out.extend_from_slice(bytes);
+                assert_eq!((position, total), (out.len() as u64, 8));
+                Ok(())
+            },
+        );
         let ((), result) = timeout(Duration::from_secs(8), async {
             tokio::join!(serve, transfer)
         })

@@ -6,6 +6,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { signIn } from "./chatgpt-login.ts";
 import { z } from "zod";
+import { projectId } from "../cloud/projects.ts";
 import { computer } from "./computer-admin.ts";
 import { backup, treeStatus, verifyArchive } from "./tree-backup.ts";
 import { importTree, ImportError } from "./tree-import.ts";
@@ -55,7 +56,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "For Project status, verification or backup, prefix the command with --project ID. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -73,7 +74,10 @@ function credentials() {
   }
 }
 
-async function run([command, arg, ...rest]: string[]) {
+async function run(input: string[]) {
+  const project = input[0] === "--project" ? projectId.parse(input[1]) : undefined;
+  const [command, arg, ...rest] = project ? input.slice(2) : input;
+  if (project && !["tree-status", "tree-verify", "tree-backup"].includes(command)) return fail(usage);
   if (
     (rest.length && !(command === "tree-import" && rest.length === 1)) ||
     (arg !== undefined &&
@@ -142,7 +146,7 @@ async function run([command, arg, ...rest]: string[]) {
       method: "POST",
       redirect: "error",
       headers: { authorization: "Bearer " + OWNER_KEY, "content-type": "application/json" },
-      body: JSON.stringify(data),
+      body: JSON.stringify(project ? { ...data, project } : data),
       signal: AbortSignal.timeout(
         method === "model/check" || method === "model/complete"
           ? 100000
@@ -184,9 +188,15 @@ async function run([command, arg, ...rest]: string[]) {
     console.log(JSON.stringify(output));
     return;
   }
+  const archiveCall = async (method: string, data?: object) => {
+    const body = await (await post(method, data)).json();
+    if (method === "tree/status" && treeStatus.parse(body).tree !== (project ?? "working"))
+      throw Error("Wrong Working Tree");
+    return body;
+  };
   if (command === "tree-verify") {
     try {
-      const head = await verifyArchive(async (method, data) => (await post(method, data)).json());
+      const head = await verifyArchive(archiveCall);
       console.log(JSON.stringify(head));
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ERR_MODULE_NOT_FOUND")
@@ -201,7 +211,7 @@ async function run([command, arg, ...rest]: string[]) {
   }
   if (command === "tree-backup") {
     if (!arg) return fail(usage);
-    const head = await backup(arg, async (method, data) => (await post(method, data)).json());
+    const head = await backup(arg, archiveCall);
     console.log(JSON.stringify(head));
     return;
   }
@@ -209,6 +219,7 @@ async function run([command, arg, ...rest]: string[]) {
     if (command === "tree-initialize" && arg !== "initialize-empty") return fail(usage);
     const response = await post(command.replace("-", "/"), arg ? { confirm: arg } : {});
     const value = treeStatus.parse(await response.json());
+    if (value.tree !== (project ?? "working")) return fail("Unexpected Working Tree.");
     console.log(JSON.stringify(value));
     return;
   }

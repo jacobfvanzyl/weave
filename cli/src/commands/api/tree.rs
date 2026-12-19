@@ -82,11 +82,18 @@ pub enum Tree {
     Remove(Change),
 }
 
-pub(super) async fn send(action: TreeAction) -> anyhow::Result<TreeResult> {
-    send_on(&mut Directory::connect().await?, action).await
+pub(super) async fn send(
+    project: Option<String>,
+    action: TreeAction,
+) -> anyhow::Result<TreeResult> {
+    send_on(&mut Directory::connect().await?, project, action).await
 }
 
-async fn send_on(directory: &mut Directory, action: TreeAction) -> anyhow::Result<TreeResult> {
+async fn send_on(
+    directory: &mut Directory,
+    project: Option<String>,
+    action: TreeAction,
+) -> anyhow::Result<TreeResult> {
     let mutation = match &action {
         TreeAction::Write { path, key, .. } | TreeAction::Remove { path, key, .. } => {
             Some((key.clone(), path.clone()))
@@ -95,7 +102,10 @@ async fn send_on(directory: &mut Directory, action: TreeAction) -> anyhow::Resul
         _ => None,
     };
     let reply = directory
-        .request(DirectoryRequest::Tree { action })
+        .request(match project {
+            Some(project) => DirectoryRequest::ProjectTree { project, action },
+            None => DirectoryRequest::Tree { action },
+        })
         .await
         .with_context(|| match &mutation {
             Some((key, _)) => {
@@ -248,13 +258,14 @@ fn emit(
     output.flush()
 }
 
-pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
+pub async fn command(project: Option<String>, action: Tree) -> anyhow::Result<ExitCode> {
     let call = match action {
         Tree::Ls {
             path,
             revision,
             offset,
         } => Call::TreeList {
+            project,
             path,
             revision,
             offset,
@@ -267,6 +278,7 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
                     let mut buffer = Vec::new();
                     download(
                         &via,
+                        project.as_deref(),
                         &path,
                         revision.as_deref(),
                         None,
@@ -280,7 +292,7 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
                     read_into(
                         path,
                         revision,
-                        async |action| send_on(&mut directory, action).await,
+                        async |action| send_on(&mut directory, project.clone(), action).await,
                         output,
                         terminal,
                     )
@@ -298,6 +310,7 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
                     key,
                 },
         } => Call::TreeWrite {
+            project,
             create_only: Some(create_only),
             path,
             expected,
@@ -313,6 +326,7 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
                 },
             to,
         } => Call::TreeRename {
+            project,
             path,
             expected,
             key,
@@ -323,6 +337,7 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
             expected,
             key,
         }) => Call::TreeRemove {
+            project,
             path,
             expected,
             key,

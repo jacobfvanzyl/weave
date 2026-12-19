@@ -61,6 +61,46 @@ Keep preview URLs and invocation logging disabled. An unauthenticated GET
 returns 404. Status checks the authenticated service, connected devices and
 inference policy without opening a Thread or refreshing OAuth.
 
+## Cloud Projects
+
+Open **Home → Projects & files → New Project**. Choose **New Thread** in
+the Project or select it in the Thread picker. Opening that Thread from a
+second device keeps its original Project, including pending approvals.
+Use **Files** to edit directly in private storage. Use **New Process** to
+review a command on the shared Computer.
+
+```sh
+project=$(weave projects create Fieldwork --key fieldwork-1 | jq -er .project.id)
+weave projects
+weave tree --project "$project" ls
+weave thread create --project "$project"
+weave process start --project "$project" --plan 'ls'
+```
+
+Omitting the ID keeps the original Working Tree. The original repository
+still uses the flat bucket keys. Each new repository uses a separate prefix
+under `weave-projects/`, with its own history and upload receipts.
+The Dispatcher holds names and Thread bindings. Include the Project ID
+when checking or exporting a named tree. A backup of the original tree
+does **not** include named Projects.
+
+```sh
+# In cloud/
+npm run owner -- --project "$project" tree-verify
+npm run owner -- --project "$project" tree-backup "$new_directory"
+```
+
+Use `--tree "$project"` with the independent reader for that copy. Retain
+the IDs from `weave api call project.list --args '{}'` with your recovery
+records. That inventory contains private names.
+
+The reusable Sprite has a separate checkout directory for each Project.
+One grant and one monthly spend limit cover them all. A running lease,
+unpublished changes or uncertain cleanup prevent switching. Review the
+original Process before trying again. Commands on the same machine share
+a trust boundary and can access other directories on that machine. Run
+only code you trust on this personal Computer.
+
 ## Working Tree files
 
 Create the empty history once, after checking the deployed binding and

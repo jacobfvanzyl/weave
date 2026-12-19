@@ -3,6 +3,9 @@ import { z } from "zod";
 import { openDirectory, type Parent } from "../native/directory.ts";
 import type {
   Cursor,
+  CloudProject,
+  DirectoryReply,
+  ProcessResult,
   DirectoryRequest,
   ProcessAction,
   TreeAction,
@@ -180,7 +183,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     await this.arm();
     return receipt;
   }
-  protected async process(_action: ProcessAction): Promise<unknown> {
+  protected async process(_action: ProcessAction): Promise<ProcessResult> {
     throw unsupported();
   }
   protected hasProcesses() {
@@ -192,7 +195,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   protected async tree(_action: TreeAction): Promise<TreeResult> {
     throw unsupported();
   }
-  protected async directory(input: unknown) {
+  protected async directory(input: unknown): Promise<DirectoryReply> {
     const request = input as DirectoryRequest;
     if (request.kind === "tree" && this.hasTree()) {
       const action = Object.keys(request).length === 2 ? treeAction(request.action) : undefined;
@@ -266,11 +269,18 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
 
   // Private RPC, reachable via the Worker's bindings only. No operation
   // below accepts a device's claim that it is a trusted Thread authority.
+  protected project(_id: string): CloudProject {
+    throw unsupported();
+  }
   lookup(object: string) {
     const row = this.catalog.lookup(object);
     if (!row || row.generation.startsWith("app/")) throw Error("Unknown Thread");
     const heads = this.transport.subscribers(row.id).flatMap((s) => (s.head ? [s.head] : []));
-    return { row, after: heads.sort((a, b) => a.entryId - b.entryId)[0] };
+    return {
+      row,
+      project: row.projectId ? this.project(row.projectId) : undefined,
+      after: heads.sort((a, b) => a.entryId - b.entryId)[0],
+    };
   }
   report(id: string, head: Cursor, summary: OverviewUpdate) {
     this.catalog.report(id, head, summary);

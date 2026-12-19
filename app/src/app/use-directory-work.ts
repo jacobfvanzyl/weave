@@ -15,6 +15,7 @@ export function useDirectoryWork(client: NativeThreads | undefined, online: bool
   const summaries = useSyncExternalStore(client?.subscribe ?? idle, client?.summaries ?? none);
   const titles = useSyncExternalStore(client?.subscribe ?? idle, client?.titles ?? none);
   const bots = useSyncExternalStore(client?.subscribe ?? idle, client?.bots ?? none);
+  const projects = useSyncExternalStore(client?.subscribe ?? idle, client?.projects?.get ?? none);
   const [result, set] = useState<Listings>();
   const [revision, next] = useState(0);
   const refresh = useCallback(() => next(n => n + 1), []);
@@ -55,8 +56,8 @@ export function useDirectoryWork(client: NativeThreads | undefined, online: bool
   const threadsOK = online && !current?.failed;
   const processesOK = online && !current?.processFailure;
   const processes = current?.processes ?? empty;
-  const items = useMemo(() => directoryWork(ids, summaries, titles, bots, processes, threadsOK, processesOK),
-    [ids, summaries, titles, bots, processes, threadsOK, processesOK]);
+  const items = useMemo(() => directoryWork(ids, summaries, titles, bots, processes, threadsOK, processesOK, projects),
+    [ids, summaries, titles, bots, processes, threadsOK, processesOK, projects]);
   const failures = [
     current?.failed && 'Threads', current?.processFailure && 'Processes',
   ].filter(Boolean).join(' and ');

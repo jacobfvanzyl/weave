@@ -1,6 +1,7 @@
 // A carried channel switches to Thread v2 immediately after hosts/open.
 // The pairing and the proof stay in Routes, including on the Apple shells.
 import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/paired';
+import { ProjectDirectory, type CloudProject } from './cloud-projects';
 import { WorkingTreeFiles, type TreeDownload } from './working-tree';
 import { agUIEnabled } from './interaction';
 import { compile } from '@earendil-works/pi-schema';
@@ -120,7 +121,11 @@ export class NativeThreads {
     if (!await this.#supports('workingTreeV1')) throw Error('The Working Tree is unavailable.');
     return this.#request(input);
   });
-  #service = { tree: false, download: false, compute: false, blocked: false };
+  readonly projects = new ProjectDirectory(async request=>{
+    if(!await this.#supports('cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
+    return this.#request(request);
+  },()=>this.#listeners.forEach(notify=>notify()));
+  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean} = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -133,6 +138,7 @@ export class NativeThreads {
   reconnected() {
     ++this.#revision;
     this.#features = undefined;
+    this.projects.reset();
     this.#refreshing = undefined;
     this.#listingProcesses = undefined;
   }
@@ -147,9 +153,10 @@ export class NativeThreads {
         const download = tree && !!this.download && reply.features.includes('workingTreeDownloadV1');
         const compute = reply.features.includes('processListV1');
         const blocked = reply.features.includes('inferenceBlocked');
+        const projects=tree && reply.features.includes('cloudProjectsV1');
         const before = this.#service;
-        if (tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, download, compute, blocked };
+        if (projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
+          this.#service = { tree, download, compute, blocked, ...(projects && { projects }) };
           this.#serviceListeners.forEach(notify => notify());
         }
       }
@@ -174,6 +181,7 @@ export class NativeThreads {
   async #readThreads() {
     const revision = ++this.#revision;
     const supported = await this.#supports('overviewV1');
+    if(this.#service.projects) await this.projects.refresh().catch(()=>{});
     if (revision !== this.#revision) return;
     if (!supported) {
       // Static placements and older v2 authorities keep their ID-only list.
@@ -265,9 +273,9 @@ export class NativeThreads {
     return ids;
   }
 
-  async process(action: ProcessAction): Promise<ProcessResult> {
+  async process(action: ProcessAction, project?:string): Promise<ProcessResult> {
     if (!this.managed) throw new Error('Processes require a connected directory.');
-    const reply = await this.#request({ kind: 'process', action });
+    const reply = await this.#request(project === undefined ? { kind: 'process', action } : {kind:'projectProcess',action,project});
     if (reply.kind === 'process') {
       const r = reply.result;
       if (action.kind === 'resources' && r.kind === 'resources' && resourceChoices.check(r.choices) &&
@@ -294,13 +302,15 @@ export class NativeThreads {
     return reply.threadIds;
   }
 
-  async create(key: string) {
+  async create(key: string, project?:CloudProject) {
     if (!this.managed) throw new Error('Creation needs a Thread directory.');
-    const reply = await this.#request({ kind: 'create', key });
+    if(project && this.projects.get()?.byId.get(project.id)?.name!==project.name) throw Error('Project changed. Refresh and choose again.');
+    const reply = await this.#request(project ? {kind:'projectThread',project:project.id,key}:{ kind: 'create', key });
     if (reply.kind !== 'created' || reply.key !== key || !threadId(reply.threadId)) throw new Error('Invalid creation receipt.');
     // A picker and the sidebar may be open together. A late directory
     // response must not hide a Thread created while the list was in flight.
     ++this.#revision;
+    if(project) this.projects.link(reply.threadId,project);
     this.#inventory([reply.threadId, ...(this.#ids ?? []).filter((value) => value !== reply.threadId)]);
     return reply.threadId;
   }

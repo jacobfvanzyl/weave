@@ -29,7 +29,7 @@ export type Destination = {
   | { kind: 'Note'; key: string }
   | { kind: 'Screen' | 'Terminal'; key: string; session: string }
   | { kind: 'App'; key: string; session: string; owner: string; hostId: string; binding: string; window: number; pid: number }
-  | { kind: 'Project'; key: string }
+  | { kind: 'Project'; key: string; cloud?:boolean }
   | { kind: 'Host'; key: string }
   | { kind: 'Link'; key: string; link: ProjectLink }
 );
@@ -42,8 +42,13 @@ export function directoryWork(
   ids: readonly string[] | undefined, summaries: ReadonlyMap<string, ThreadOverview> | undefined,
   titles: ReadonlyMap<string, string> | undefined, bots: ReadonlyMap<string, string> | undefined,
   processes: readonly ProcessSummary[], threadsOK: boolean, processesOK: boolean,
+  projects?:import('@/host/cloud-projects').Projects,
 ): Destination[] {
   const result: Destination[] = [];
+  for(const project of projects?.items??[]) result.push({
+    kind:'Project',cloud:true,key:project.id,id:'project:'+project.id,title:project.name,
+    detail:'Cloud Project · Working Tree',keywords:project.id, state: threadsOK?undefined:'away',
+  });
   for (const id of ids ?? []) {
     const row = summaries?.get(id);
     const name = bots?.get(id);
@@ -54,7 +59,7 @@ export function directoryWork(
     result.push({
       kind: 'Thread', key, id: key, native: id, named: !!name, closed, decision, state, at: row?.updatedAt || undefined,
       title: name ?? titles?.get(id) ?? row?.title ?? 'Thread ' + id.slice(-7),
-      detail: join(name ? 'Bot' : 'Thread', !threadsOK ? 'Disconnected' : closed ? 'Closed' :
+      detail: join(name ? 'Bot' : 'Thread', projects?.threads.get(id)?.name, !threadsOK ? 'Disconnected' : closed ? 'Closed' :
         state === 'working' ? 'Running' : undefined, id.slice(-7)),
       keywords: id, request: decision && (decision.kind === 'approval' ? 'Approval required' : 'Question'),
     });
@@ -68,7 +73,7 @@ export function directoryWork(
     result.push({
       kind: 'Process', key, id: key, process: p.id, terminal, title: p.name || (terminal ? 'Terminal' : 'Process'),
       at: p.createdAt, state: !processesOK ? 'away' : running ? 'working' : 'idle',
-      detail: join(terminal ? 'Terminal' : 'Process', processesOK ? status : 'Disconnected', p.computer, p.tree),
+      detail: join(terminal ? 'Terminal' : 'Process', processesOK ? status : 'Disconnected', p.computer, projects?.byId.get(p.tree)?.name??p.tree),
       keywords: join(p.id, p.mode, p.state, p.environment, p.directory),
     });
   }
