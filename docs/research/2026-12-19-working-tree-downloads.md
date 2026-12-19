@@ -27,6 +27,20 @@ days. Neither the network conditions nor the service cache were controlled.
 The reads used the existing device pairing. No upload, live Sprite launch
 or model request was needed.
 
+### Live interruption
+
+One additional invocation used a temporary loopback tunnel scoped to the
+CLI process and the paired Worker origin. The tunnel forwarded encrypted
+bytes and closed the first connection after 3,162,112 verified output
+bytes had reached the local test sink. The CLI opened one new connection
+and finished in **5.84 seconds** with exit 0. The second connection carried
+6,293,959 bytes toward the client including TLS and HTTP framing, less
+than a complete download. We compared each output block with the original
+file as it arrived and checked the final length and SHA-256. This run is
+excluded from the uninterrupted median.
+
+### Deployment
+
 Worker version `b89eba26-cb23-4245-b02b-cb5aef438632` ran the service
 from `f063a3d9`. The signed Mac CLI includes `db90dc40` and the native
 app includes `017905c7`. After relaunch, the Mac reconnected. Both device
