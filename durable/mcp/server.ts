@@ -7,7 +7,12 @@ import type { ExternalAction, ExternalResult } from "../processes/grants/index.t
 import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { requirements } from "../processes/contract.ts";
 
-export type Execute = (action: ExternalAction) => Promise<ExternalResult>;
+export type Execute = (action: ExternalAction, project?: string) => Promise<ExternalResult>;
+export type Projects = () => { id: string; name: string }[];
+const project = z
+  .string()
+  .regex(/^(working|p-[0-9a-f]{20})$/)
+  .describe("Project ID from weave_projects. Use the same ID for every step of this task.");
 const key = z
   .string()
   .min(1)
@@ -48,7 +53,16 @@ const failure =
   "Unavailable or not permitted. Check the grant and original target. Recover a launch by its original key. For uncertain input inspect output before issuing more input.";
 
 function result(value: Record<string, unknown>): CallToolResult {
-  const structuredContent = { ...value, untrusted: true };
+  const structuredContent = {
+    ...value,
+    ...(value.kind === "waiting"
+      ? {
+          review:
+            "In Weave on your paired Mac or iPad, open Home → Awaiting your approval. You can also run weave compute approvals on the paired Mac. Retry weave_run with the same ID and approval reference.",
+        }
+      : {}),
+    untrusted: true,
+  };
   return { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent };
 }
 
@@ -64,13 +78,16 @@ function logs(reply: ProcessResult & { kind: "logs" }) {
   };
 }
 
-export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
+export function server(grant: ComputeGrant, execute: Execute, files?: Files, projects?: Projects) {
   const s = new McpServer(
     { name: "weave-compute", version: "1.0.0" },
     {
       instructions:
         untrusted +
-        " Keep the Process ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch.",
+        " Keep the Process ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
+        (grant.personal
+          ? " Start with weave_projects. Use one explicit project ID for files, placement and plans. Commands run as the OS user without review. Do not push to GitHub without explicit owner approval."
+          : ""),
       maxToolInputElements: 96,
       logger: {},
     },
@@ -106,86 +123,124 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
     );
   }
 
+  // Keep scoped schemas unchanged and strict. A link has no mutable current
+  // Project. Strip the selector before dispatching the original strict action.
+  function projectTool<S extends z.ZodObject>(
+    name: string,
+    description: string,
+    schema: S,
+    handle: (input: z.output<S>, project?: string) => Promise<Record<string, unknown>>,
+    readOnly = false,
+  ) {
+    if (!grant.personal) return tool(name, description, schema, handle, readOnly);
+    tool(
+      name,
+      description,
+      schema.extend({ project }),
+      (args) => {
+        const { project: id, ...fields } = args;
+        return handle(schema.parse(fields), project.parse(id));
+      },
+      readOnly,
+    );
+  }
+  if (grant.personal && projects) {
+    tool(
+      "weave_projects",
+      "List your current Projects without opening a Computer. Use the ID, never a display name. " + untrusted,
+      z.strictObject({ offset: z.int().nonnegative().optional() }),
+      async ({ offset = 0 }) => {
+        const all = projects();
+        const page = all.slice(offset, offset + 100);
+        return {
+          kind: "projects",
+          projects: page,
+          next: offset + page.length < all.length ? offset + page.length : null,
+        };
+      },
+      true,
+    );
+  }
   const { read: canRead, edit: canEdit } = fileAccess(grant);
   if (files && (canRead || canEdit)) {
-    tool(
+    projectTool(
       "weave_tree",
       "Read the granted Project and current published head without starting Compute. Supply a write key to recover progress. Supply a Process revision number for its exact base, repeating if indexing. Use the reviewed base.revision for command requirements.",
       fileInputs.tree,
-      (args) => files({ kind: "tree", ...args }),
+      (args, project) => files({ kind: "tree", ...args }, project),
       true,
     );
     if (canRead) {
-      tool(
+      projectTool(
         "weave_list",
         "List one directory at base. Omit path for root. Continue with next as cursor and the same base. " +
           untrusted,
         fileInputs.list,
-        (args) => files({ kind: "list", ...args }),
+        (args, project) => files({ kind: "list", ...args }, project),
         true,
       );
-      tool(
+      projectTool(
         "weave_read",
         "Read a file at base as text or base64. Offsets and next are in bytes. Resume with the same base and next as offset. " +
           untrusted,
         fileInputs.read,
-        (args) => files({ kind: "read", ...args }),
+        (args, project) => files({ kind: "read", ...args }, project),
         true,
       );
-      tool(
+      projectTool(
         "weave_search",
         "Search literal UTF-8 text at base. First byte offset per matching file. Keep paging with next as cursor until null, even after empty pages. " +
           untrusted,
         fileInputs.search,
-        (args) => files({ kind: "search", ...args }),
+        (args, project) => files({ kind: "search", ...args }, project),
         true,
       );
     }
     if (canEdit) {
-      tool(
+      projectTool(
         "weave_write",
         "Create or replace one file at base. Publishes only after the final chunk. Use weave_tree with the same key after interruption. On conflict inspect the new head before editing again.",
         fileInputs.write,
-        (args) => files({ kind: "write", ...args }),
+        (args, project) => files({ kind: "write", ...args }, project),
       );
       if (canRead)
-        tool(
+        projectTool(
           "weave_edit",
           "Replace exactly one unique occurrence of oldText in a UTF-8 file up to 4 MiB at base. Preserve executable mode. A stale base or ambiguous match is refused.",
           fileInputs.edit,
-          (args) => files({ kind: "edit", ...args }),
+          (args, project) => files({ kind: "edit", ...args }, project),
         );
-      tool(
+      projectTool(
         "weave_rename",
         "Move one regular file at base to an unused path. Earlier revisions remain available.",
         fileInputs.rename,
-        (args) => files({ kind: "rename", ...args }),
+        (args, project) => files({ kind: "rename", ...args }, project),
       );
-      tool(
+      projectTool(
         "weave_remove",
         "Delete one regular file at base. Earlier revisions remain available.",
         fileInputs.remove,
-        (args) => files({ kind: "remove", ...args }),
+        (args, project) => files({ kind: "remove", ...args }, project),
       );
     }
   }
   if (has("inspect")) {
-    tool(
+    projectTool(
       "weave_computers",
       "Discover allowed placements without starting a Computer. A choice includes one Working Tree, directory, Environment, profile and Computer.",
       z.strictObject({}),
-      async () => {
-        const response = await execute({ kind: "resources" });
+      async (_, project) => {
+        const response = await execute({ kind: "resources" }, project);
         return {
           ...response,
-          project: grant.project,
-          expiresAt: grant.policy.expiresAt,
+          project: project ?? grant.project,
+          expiresAt: grant.personal ? null : grant.policy.expiresAt,
           permissions: grant.policy.permissions,
           treeAccess: grant.policy.treeAccess,
           maxSeconds: grant.policy.maxSeconds,
           maxConcurrent: grant.policy.maxConcurrent,
           automaticCommands: grant.policy.automatic,
-          remainingRuns: Math.max(0, grant.policy.maxRuns - grant.admitted),
+          remainingRuns: grant.personal ? null : Math.max(0, grant.policy.maxRuns - grant.admitted),
           remainingMicros: Math.max(0, grant.policy.budgetMicros - grant.reservedMicros),
           allowMetered: grant.policy.allowMetered,
           trustShared: grant.policy.trustShared,
@@ -193,11 +248,11 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
       },
       true,
     );
-    tool(
+    projectTool(
       "weave_processes",
       "List admitted Processes for this connection, newest first. Use before for older entries.",
       page,
-      (args) => execute({ ...args, kind: "list" }),
+      (args, project) => execute({ ...args, kind: "list" }, project),
       true,
     );
     tool(
@@ -209,7 +264,7 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
     );
   }
   if (has("run")) {
-    tool(
+    projectTool(
       "weave_plan",
       "Plan one fresh command without starting it. Inspect the actual placement, pinned revision and charges before weave_run. Use a new key only for new work." +
         (canRead || canEdit ? " Pass the reviewed weave_tree head.revision as requirements.revision." : ""),
@@ -218,7 +273,7 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
         command: z.string().min(1).max(11000),
         background: z.boolean().optional().describe("Only when the connection grants background work."),
       }),
-      (args) => execute({ ...args, kind: "plan" }),
+      (args, project) => execute({ ...args, kind: "plan" }, project),
     );
   }
   if (has("run") || has("terminal")) {
@@ -270,13 +325,13 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
       (args) => execute({ ...args, kind: "stop" }),
     );
   if (has("terminal"))
-    tool(
+    projectTool(
       "weave_terminal_open",
       "Request a persistent Terminal. Always requires explicit approval. Repeat with the identical key and arguments to recover its status." +
         (canRead || canEdit ? " Pass the reviewed weave_tree head.revision as requirements.revision." : ""),
       z.strictObject({ ...target, shell: z.enum(["bash", "sh", "zsh"]) }),
-      async (args) => {
-        const plan = await execute({ ...args, kind: "plan" });
+      async (args, project) => {
+        const plan = await execute({ ...args, kind: "plan" }, project);
         if (plan.kind !== "plan") throw Error();
         const status = await execute({ kind: "start", id: plan.id, approval: plan.approval });
         return { ...status, id: plan.id, plan };
@@ -301,8 +356,14 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
 
 // The official Web Standard entry supports per-request metadata and the
 // 2025 initialize handshake. No protocol session owns a Process.
-export async function serve(request: Request, grant: ComputeGrant, execute: Execute, files?: Files) {
-  const handler = createMcpHandler(() => server(grant, execute, files), {
+export async function serve(
+  request: Request,
+  grant: ComputeGrant,
+  execute: Execute,
+  files?: Files,
+  projects?: Projects,
+) {
+  const handler = createMcpHandler(() => server(grant, execute, files, projects), {
     responseMode: "json",
     legacy: "stateless",
     maxRequestBodySize: 32768,

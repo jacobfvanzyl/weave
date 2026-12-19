@@ -4,6 +4,7 @@ import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { fixture, command, backgroundCommand, edit as pairedEdit, read, encoded } from "./fly-fixture.ts";
+import { outbound } from "./outbound.ts";
 import { control } from "./process.ts";
 import { client } from "./paired-cli.ts";
 
@@ -20,8 +21,9 @@ async function begin(origin: string) {
   assert.ok(body.includes(callback));
   const handle = body.match(/name="handle" value="([^"]+)"/)?.[1];
   const request = body.match(/mc-[\w-]{22}/)?.[0];
+  const link = body.match(/>([0-9A-F]{5}-[0-9A-F]{5})<\//)?.[1];
   const cookie = page.headers.get("set-cookie")?.split(";")[0];
-  assert.ok(handle && cookie && request);
+  assert.ok(handle && cookie && request && link);
   const decide = (decision = "approve", session = cookie, source = origin) =>
     fetch(origin + "/authorize", {
       method: "POST",
@@ -37,7 +39,7 @@ async function begin(origin: string) {
     assert.ok(address.searchParams.get("state") === state);
     return address.searchParams;
   };
-  return { url, request, decide, receive, token, refresh };
+  return { url, request, link, decide, receive, token, refresh };
 }
 type Tokens = { access_token: string; refresh_token: string; expires_in: number };
 async function tokens(result: Response) {
@@ -69,6 +71,8 @@ async function session(t: TestContext, origin: string, access: string) {
 
 test("without the MCP binding existing devices still work and no OAuth routes exist", options, async (t) => {
   const { p, mac, f } = await fixture(t, true);
+  const reply = await mac.catalog({ kind: "features" });
+  assert.ok(reply.kind === "features" && !reply.features.includes("personalLinksV1"));
   for (const path of [
     "/mcp",
     "/authorize",
@@ -86,7 +90,10 @@ test("MCP discovery, registration, consent binding and denial never start Comput
   const {
     p: { origin },
     f,
+    ipad,
   } = await fixture(t, true, false, true);
+  const reply = await ipad.catalog({ kind: "features" });
+  assert.ok(reply.kind === "features" && reply.features.includes("personalLinksV1"));
   const entry = origin + "/mcp";
   const challenge = await fetch(entry, { method: "POST" });
   assert.equal(challenge.status, 401);
@@ -223,7 +230,9 @@ test(
     };
     assert.equal(placement.revision, 2);
     assert.equal(placement.computer, "fly-sprite");
-    assert.equal((await first.call("weave_run", { id, approval }))?.kind, "waiting");
+    const pending = await first.call("weave_run", { id, approval });
+    assert.equal(pending?.kind, "waiting");
+    assert.match(String(pending.review), /Home → Awaiting your approval/);
     assert.equal(f.events.length, calls);
     await first.sdk.close();
     await p.restart();
@@ -761,6 +770,224 @@ test(
     const head = (await call("weave_tree"))?.head;
     assert.equal((await call("weave_read", { base: head, path: "project" }))?.data, winner);
     assert.equal((await call("weave_read", { base, path: "project" }))?.data, "original");
+    assert.equal(f.launches, 0);
+  },
+);
+
+async function personalSession(t: TestContext, p: Awaited<ReturnType<typeof fixture>>["p"]) {
+  const owner = await client(t, p);
+  const auth = await begin(p.origin);
+  const preview = await owner.json("compute", "link", auth.link.toLowerCase().replace("-", ""), "--json");
+  assert.equal(preview.kind, "linkRequest");
+  assert.equal(preview.name, "Synthetic <client>");
+  assert.equal(preview.request, auth.request);
+  assert.equal(preview.callback, new URL(callback).origin);
+  assert.equal((await auth.decide()).status, 409);
+  const { grant } = await owner.json(
+    "compute",
+    "link",
+    auth.link,
+    "--name",
+    "My client",
+    "--trust-all",
+    "--json",
+  );
+  assert.equal(grant.personal, true);
+  assert.ok(grant.signInUntil > Date.now());
+  assert.equal(grant.name, "My client");
+  assert.equal(grant.state, "active");
+  assert.equal(grant.policy.automatic, true);
+  assert.equal(grant.policy.budgetMicros, 0);
+  const code = (await auth.receive("approve")).get("code")!;
+  const creds = await tokens(await auth.token(code));
+  return { ...owner, auth, grant, creds, ...(await session(t, p.origin, creds.access_token)) };
+}
+
+test("personal link lasts through idle months, rotation and restart until unlinked", withCli, async (t) => {
+  const { p, f } = await fixture(t, true, false, true);
+  const { json, cli, auth, grant, creds, sdk } = await personalSession(t, p);
+  const list = await json("compute", "links", "--json");
+  const { signInUntil, ...completed } = grant;
+  assert.ok(signInUntil);
+  assert.deepEqual(list.grants, [completed]);
+  assert.equal(list.before, null);
+  await cli(["compute", "link", auth.link, "--trust-all"], /code|unavailable/);
+  await sdk.close();
+  const scoped = await begin(p.origin);
+  await json(
+    "compute",
+    "grants",
+    "issue",
+    "Scoped",
+    "--project",
+    "working",
+    "--permission",
+    "readFiles",
+    "--tree-access",
+    "read",
+    "--connect",
+    scoped.request,
+    "--json",
+  );
+  const limited = await tokens(await scoped.token((await scoped.receive("approve")).get("code")!));
+  const abandoned = await begin(p.origin);
+  await p.restart(101 * 86400 * 1000);
+  assert.equal((await fetch(p.origin + "/mcp", { headers: bearer(creds.access_token) })).status, 401);
+  assert.ok((await scoped.refresh(limited.refresh_token)).status >= 400);
+  assert.equal((await abandoned.decide()).status, 400);
+  let current = await tokens(await auth.refresh(creds.refresh_token));
+  assert.notEqual(current.refresh_token, creds.refresh_token);
+  await p.restart(100 * 86400 * 1000);
+  current = await tokens(await auth.refresh(current.refresh_token));
+  const renewed = await session(t, p.origin, current.access_token);
+  assert.ok((await renewed.sdk.listTools()).tools.some((it) => it.name === "weave_projects"));
+  const unlinked = await json("compute", "unlink", grant.id, "--json");
+  assert.equal(unlinked.grant.state, "revoked");
+  await assert.rejects(renewed.sdk.listTools());
+  assert.equal((await auth.refresh(current.refresh_token)).status, 400);
+  assert.deepEqual(f.events, []);
+});
+
+test(
+  "personal link pins each Project and launch across sessions without another decision",
+  withCli,
+  async (t) => {
+    const { p, f, mac, ipad } = await fixture(t, true, false, true);
+    const { call, creds, sdk, grant } = await personalSession(t, p);
+    const other = await session(t, p.origin, creds.access_token);
+    const tools = (await sdk.listTools()).tools;
+    assert.ok(tools.some((v) => v.name === "weave_projects"));
+    assert.ok(!tools.some((v) => /grant|admin|pair|push|link/.test(v.name)));
+    assert.deepEqual((await call("weave_projects"))?.projects, [{ id: "working", name: "Working Tree" }]);
+    const created = await ipad.catalog({ kind: "createProject", name: "Second", key: "second" });
+    assert.equal(created.kind, "project");
+    const project = created.project.id;
+    const second = { project };
+    const first = { project: "working" };
+    assert.deepEqual((await other.call("weave_projects", { offset: 1 }))?.projects, [
+      { id: project, name: "Second" },
+    ]);
+    await call("weave_tree", {}, true);
+    await call("weave_tree", { project: "p-00000000000000000000" }, true);
+    await call("weave_tree", { project: "Second" }, true);
+    await other.call("weave_computers", {}, true);
+    const [base, empty] = await Promise.all([call("weave_tree", first), other.call("weave_tree", second)]);
+    assert.equal(base?.name, "Working Tree");
+    assert.equal(empty?.name, "Second");
+    const write = { ...second, path: "project", key: "create", data: "second", createOnly: true };
+    await other.call("weave_write", { ...write, base: base?.head }, true);
+    const saved = await other.call("weave_write", { ...write, base: empty?.head });
+    assert.ok(saved?.head);
+    const edit = {
+      ...second,
+      path: "project",
+      oldText: "second",
+      newText: "new edit",
+      key: "edit",
+      base: saved.head,
+    };
+    const changed = await call("weave_edit", edit);
+    assert.ok(changed?.head);
+    await other.call("weave_edit", { ...edit, key: "stale" }, true);
+    assert.equal(
+      (await call("weave_read", { ...first, base: base?.head, path: "project" }))?.data,
+      "original",
+    );
+    assert.equal(
+      (await other.call("weave_read", { ...second, base: changed.head, path: "project" }))?.data,
+      "new edit",
+    );
+    assert.deepEqual(f.events, []);
+    await p.operator("compute/authorize", f.grant);
+    const menu = await call("weave_computers", first);
+    assert.equal(menu?.project, "working");
+    assert.equal(menu?.automaticCommands, true);
+    const request = {
+      ...first,
+      key: "unique",
+      command,
+      requirements: { revision: 2, computer: "fly-sprite" },
+    };
+    const plan = (await call("weave_plan", request)) as {
+      id: string;
+      approval: string;
+      placement: { requiresApproval: boolean; project: string };
+    };
+    assert.equal(plan.placement.project, "working");
+    assert.equal(plan.placement.requiresApproval, false);
+    await other.call("weave_plan", { ...request, ...second }, true);
+    await other.call("weave_computers", second);
+    const launch = { id: plan.id, approval: plan.approval };
+    await other.call("weave_run", { ...launch, ...second }, true);
+    assert.equal((await other.call("weave_run", launch))?.kind, "status");
+    const end = await control(mac).until(plan.id, (r) => !!r.published);
+    assert.equal(end.exitCode, 7);
+    assert.equal(end.tree, "working");
+    assert.equal((await call("weave_run", launch))?.kind, "status");
+    assert.equal(f.launches, 1);
+    const queue = await ipad.catalog({ kind: "compute", action: { kind: "approvals" } });
+    assert.ok(queue.kind === "compute" && queue.result.kind === "approvals");
+    assert.deepEqual(queue.result.approvals, []);
+    const link = await mac.catalog({ kind: "compute", action: { kind: "grant", id: grant.id } });
+    assert.ok(link.kind === "compute" && link.result.kind === "grant");
+    assert.equal(link.result.grant.admitted, 1);
+    assert.equal(link.result.grant.tree, "");
+    const after = await call("weave_tree", second);
+    assert.deepEqual(after?.head, changed.head);
+  },
+);
+
+test(
+  "personal link sees a new Computer, runs ordinary commands, and waits for terminal handoff",
+  withCli,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p, f, ipad, mac } = installation;
+    const { call, json, cli, grant } = await personalSession(t, p);
+    const { registration, manage, start, ready } = await outbound(t, installation);
+    await p.operator("compute/authorize", f.grant);
+    await manage({ kind: "register", registration });
+    start();
+    await ready();
+    const project = "working";
+    const inventory = await call("weave_computers", { project });
+    const { options } = inventory!.choices as { options: { computer: string; online: boolean }[] };
+    assert.deepEqual(options.map((item) => item.computer).sort(), ["desk", "fly-sprite"]);
+    const requirements = { revision: 2, computer: "desk" };
+    const plan = await call("weave_plan", {
+      project,
+      requirements,
+      key: "new-machine",
+      command: "printf 'saved' > project",
+    });
+    const id = String(plan?.id);
+    assert.equal((await call("weave_run", { id, approval: plan?.approval }))?.kind, "status");
+    const done = await control(ipad).until(id, (r) => !!r.published);
+    assert.equal(done.computer, "desk");
+    assert.equal(done.exitCode, 0);
+    const data = await call("weave_tree", { project });
+    assert.equal((await call("weave_read", { project, base: data?.head, path: "project" }))?.data, "saved");
+    const term = await call("weave_terminal_open", {
+      key: "handoff",
+      project,
+      shell: "bash",
+      requirements: { ...requirements, revision: done.published },
+    });
+    assert.equal(term?.kind, "waiting");
+    const approvals = await json("compute", "approvals", "--json");
+    const review = approvals.approvals[0];
+    assert.equal(review.id, term.id);
+    assert.equal(review.terminalControl, true);
+    assert.equal(review.project, project);
+    assert.equal(review.computer, "desk");
+    await cli(["compute", "approve", review.id, "--approval", review.approval], /unavailable/);
+    const unlinked = await mac.catalog({ kind: "compute", action: { kind: "revoke", id: grant.id } });
+    assert.equal(unlinked.kind, "compute");
+    assert.deepEqual((await json("compute", "approvals", "--json")).approvals, []);
+    await cli(
+      ["compute", "approve", review.id, "--approval", review.approval, "--allow-control"],
+      /unavailable/,
+    );
     assert.equal(f.launches, 0);
   },
 );

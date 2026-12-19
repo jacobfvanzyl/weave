@@ -53,10 +53,12 @@ export function nativeFixture(home = false, sync = false) {
         const request: DirectoryRequest = JSON.parse(text);
         if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: [
           ...(sync ? ['cloudProjectsV1', 'projectSyncV1'] : []),
-          'resourceChoicesV1', 'overviewV1', 'processListV1', 'computeGrantsV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1'] : []),
+          'resourceChoicesV1', 'overviewV1', 'processListV1', 'computeGrantsV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1', 'personalLinksV1'] : []),
         ] }));
         if (request.kind === 'compute') {
           const action = request.action;
+          if (home && action.kind === 'grants')
+            return events.message(JSON.stringify({ kind: 'compute', result: {kind:'grants',grants:[],before:null} }));
           if (action.kind === 'approvals')
             return events.message(JSON.stringify({ kind: 'compute', result: { kind: 'approvals', approvals: proposals, before: null } }));
           if (action.kind === 'decide' && proposals[0]?.id === action.id && proposals[0]?.approval === action.approval) {

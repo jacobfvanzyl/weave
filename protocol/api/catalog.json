@@ -1028,6 +1028,49 @@
     }
   },
   {
+    "name": "compute.lookup",
+    "description": "Review a browser link code on a paired device. This does not grant access.",
+    "access": "owner",
+    "output": "computeLink",
+    "input": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "code"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.link",
+    "description": "Trust this exact sign-in until revoked. Every session can edit all Projects and run commands as the OS user on all Computers without review.",
+    "access": "owner",
+    "output": "computeGrant",
+    "input": {
+      "type": "object",
+      "properties": {
+        "request": {
+          "type": "string",
+          "minLength": 1
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "request",
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "compute.issue",
     "description": "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",
     "access": "owner",

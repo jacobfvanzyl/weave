@@ -487,11 +487,15 @@ at a time.
 
 The optional [hosted MCP endpoint](../durable/mcp/README.md) lets a
 trusted client such as T3 Code use Compute without a Weave installation.
-Add the Worker's HTTPS `/mcp` URL at project scope. Use a paired Mac to
-link the browser request to a single [Compute grant](../durable/processes/grants/README.md).
-Grant [Working Tree access](../durable/mcp/files.md) separately for
-file search, revision-pinned reads and direct edits. Review and revoke
-access without waking the Computer. The private
+On a paired Mac or iPad use **Home → Linked clients** to review the
+browser code. A personal link gives every session on that connection
+access to all current and future Projects and Computers until unlinked.
+File changes publish immediately and ordinary commands run without review.
+Personal shells run with the OS account's permissions outside the Project too.
+Use a [scoped grant](../durable/mcp/README.md#scoped-access) for a single
+Project, limited [file access](../durable/mcp/files.md) or command review.
+Existing connections retain their grants. Find pending requests on Home.
+Review or unlink a client without waking a Computer. The private
 Dispatcher and Process bindings stay internal. Omit `COMPUTE_MCP` to
 disable the HTTP adapter.
 

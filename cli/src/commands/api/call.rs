@@ -163,6 +163,10 @@ pub enum Call {
     ComputeUnregister { id: String, public_key: String },
     #[serde(rename = "compute.reconnect")]
     ComputeReconnect { id: String },
+    #[serde(rename = "compute.lookup")]
+    ComputeLookup { code: String },
+    #[serde(rename = "compute.link")]
+    ComputeLink { request: String, name: String },
     #[serde(rename = "compute.issue")]
     ComputeIssue {
         name: String,
@@ -568,6 +572,18 @@ impl Call {
             }
             Self::ComputeReconnect { id } => {
                 let action = ComputeAction::Reconnect { id };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeLookup { code } => {
+                let action = ComputeAction::Lookup { code };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeLink { request, name } => {
+                let action = ComputeAction::Link { request, name };
                 Some(DirectoryRequest::Compute {
                     action: Box::new(action),
                 })

@@ -571,6 +571,8 @@ test("owner-only methods and closed policy schemas never let Pi issue grants", a
       "grant",
       "grants",
       "issue",
+      "link",
+      "lookup",
       "narrow",
       "reconnect",
       "register",
@@ -595,6 +597,7 @@ test("owner-only methods and closed policy schemas never let Pi issue grants", a
     { permissions: ["inspect"], automatic: true },
     { permissions: ["inspect", "inspect"] },
     { permissions: ["admin"] },
+    { personal: true },
     { computers: [] },
     { maxSeconds: 0 },
     { maxSeconds: 3601 },
@@ -739,4 +742,43 @@ test("a Terminal without control cannot write and narrowing withdraws input befo
     f.state.socket!.send(JSON.stringify({ type: "exit", exit_code: 0 }));
     await f.settle(p.id, "succeeded");
   }
+});
+
+test("a pending personal link cannot authenticate before redemption, widen another grant or recover after expiry", async (t) => {
+  const f = await fixture(t);
+  const pending = { kind: "link", request: "mc-" + "a".repeat(22), name: "Personal" } as const;
+  const fingerprint = verifier(token());
+  const personal = grant(f.grants.link(pending, fingerprint));
+  const scoped = f.issue();
+  assert.equal(personal.signInUntil, f.flags.time + 600000);
+  assert.throws(() => f.grants.authenticate(fingerprint), denied);
+  assert.throws(() => f.grants.authenticate(fingerprint, scoped.id), denied);
+  assert.throws(() => f.grants.link(pending, scoped.action.fingerprint), denied);
+  assert.throws(
+    () => f.grants.manage({ kind: "narrow", id: personal.id, version: 1, policy: defaults }),
+    denied,
+  );
+  assert.throws(() => f.grants.link({ ...pending, name: "Changed" }, fingerprint), denied);
+  await f.restart();
+  f.flags.time += 600000;
+  assert.equal(f.grants.read(personal.id).state, "expired");
+  assert.throws(() => f.grants.authenticate(fingerprint, personal.id), denied);
+  assert.equal(grant(f.grants.link(pending, fingerprint)).state, "expired");
+  assert.equal(scoped.read().state, "active");
+  assert.equal(scoped.read().personal, undefined);
+});
+
+test("a trusted connection cannot authorize additional per-run spending", async (t) => {
+  const f = await fixture(t);
+  const fingerprint = verifier(token());
+  const pending = grant(
+    f.grants.link({ kind: "link", request: "mc-" + "b".repeat(22), name: "Personal" }, fingerprint),
+  );
+  const live = f.grants.authenticate(fingerprint, pending.id);
+  assert.equal(live.signInUntil, undefined);
+  assert.equal(live.policy.budgetMicros, 0);
+  const input = { ...command, requirements: { computer, revision: f.state.revision } };
+  await assert.rejects(f.grants.request(f.jobs, live.id, input), denied);
+  assert.equal(f.grants.active(live.id).admitted, 0);
+  assert.equal(f.grants.active(live.id).reservedMicros, 0);
 });

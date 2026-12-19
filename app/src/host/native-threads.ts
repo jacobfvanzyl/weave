@@ -5,6 +5,7 @@ import type { LocalFolder } from './project-folder';
 import type { LocalSync } from './project-sync';
 import { ProjectDirectory, type CloudProject } from './cloud-projects';
 import { reviews } from './compute-reviews';
+import { LinkedClients } from './linked-clients';
 import type { ComputeReview } from '../../../protocol/thread/v2';
 export type { ComputeReview } from '../../../protocol/thread/v2';
 import { WorkingTreeFiles, type TreeDownload } from './working-tree';
@@ -132,7 +133,11 @@ export class NativeThreads {
     if(!await this.#supports('cloudProjectsV1')) throw Error('Cloud Projects are unavailable.');
     return this.#request(request);
   },()=>this.#listeners.forEach(notify=>notify()));
-  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean;sync?:boolean} = { tree: false, download: false, compute: false, blocked: false };
+  readonly links = new LinkedClients(async action => {
+    if (!await this.#supports('personalLinksV1')) throw Error('This Dispatcher does not support linked clients.');
+    return this.#request({ kind: 'compute', action });
+  });
+  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean;sync?:boolean;links?:boolean} = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -165,8 +170,9 @@ export class NativeThreads {
         const git = projects && reply.features.includes('projectGitV1');
         const folder = projects && !!this.projectFolder && reply.features.includes('projectFilesV1');
         const sync = projects && !!this.projectSync && reply.features.includes('projectSyncV1');
-        if (sync !== !!before.sync || git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }), ...(sync && { sync }) };
+        const links = compute && reply.features.includes('personalLinksV1');
+        if (links !== !!before.links || sync !== !!before.sync || git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
+          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }), ...(sync && { sync }), ...(links && { links }) };
           this.#serviceListeners.forEach(notify => notify());
         }
       }

@@ -1,5 +1,5 @@
 import type { OAuthHelpers, ConsentDescription } from "@cloudflare/workers-oauth-provider";
-import { OAuthStore, requestId } from "./storage.ts";
+import { OAuthStore, linkCode, requestId } from "./storage.ts";
 
 export const scope = "weave:compute";
 
@@ -69,10 +69,14 @@ Sessions sharing this connection will share the permissions and limits you choos
 <p>Continue only if you started this sign-in. The client supplied its name.
 The browser will return to <strong>${escape(detail.redirectHost)}</strong> on this computer.</p>
 <small><code>${escape(detail.redirectUri)}</code></small>
-<h2>Approve on your paired Mac</h2>
-<p>Use this request ID with <code>weave compute grants issue</code> and the <code>--connect</code> option. Choose the Project and permissions there. File tools can read or change published files without starting a Computer. Enable only the permissions you intend to share.</p>
-<code class="request">${requestId(handle)}</code>
-<p>After reviewing the grant in Weave, choose Connect. This request expires in ten minutes.</p>${form(handle)}`;
+<h2>Link on your Mac or iPad</h2>
+<p>Open Weave, go to Home → Linked clients and enter this code.</p>
+<code class="request" style="font-size:1.5rem;letter-spacing:.08em">${linkCode(handle)}</code>
+<p>A personal link lets every session of this client edit all current and future Projects and run commands on all Computers until you unlink it. Personal Computers run commands as your OS account, even outside a Project.</p>
+<details><summary>Limit access to one Project instead</summary>
+<p>On your paired Mac, use <code>weave compute grants issue</code> with <code>--connect</code> and the request ID below. Choose the Project and permissions there.</p>
+<code class="request">${requestId(handle)}</code></details>
+<p>After confirming in Weave, choose Connect. This request expires in ten minutes.</p>${form(handle)}`;
 }
 
 export async function consent(request: Request, oauth: OAuthHelpers, store: OAuthStore) {
@@ -93,7 +97,7 @@ export async function consent(request: Request, oauth: OAuthHelpers, store: OAut
         throw Error();
       const detail = await oauth.describeConsent(auth);
       const { handle, headers } = await oauth.beginConsent(auth);
-      store.pending(handle);
+      store.pending(handle, detail.clientName.trim() || "Unnamed client", new URL(detail.redirectUri).origin);
       return page(headers, prompt(detail, handle));
     }
     if (
@@ -123,8 +127,10 @@ export async function consent(request: Request, oauth: OAuthHelpers, store: OAut
     if (!match.grant)
       return page(
         new Headers(),
-        `<h1>Waiting for your paired Mac</h1>
-<p>Issue a grant with this request ID before connecting.</p><code class="request">${requestId(handle)}</code>${form(handle)}`,
+        `<h1>Waiting for Weave</h1>
+<p>Confirm the link in Home → Linked clients on your paired Mac or iPad. Then choose Connect.</p>
+<code class="request">${linkCode(handle)}</code>
+<details><summary>Scoped request ID</summary><code class="request">${requestId(handle)}</code></details>${form(handle)}`,
         409,
       );
     const approved = await oauth.approveConsent(request, handle);

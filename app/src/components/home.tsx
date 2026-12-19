@@ -7,6 +7,8 @@ import { pinnedQueries } from '@/app/search-link';
 import { useWorkspace } from '@/app/workspace';
 import { QuickNote, useNoteIndex } from '@/components/quick-note';
 import { WorkStatus } from './work-status';
+import { ClientLinks } from './linked-clients';
+import { ComputeReviews } from './processes/reviews';
 import { SetupCommand } from '@/components/setup-command';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
@@ -65,7 +67,7 @@ const noService = () => undefined;
 const noSubscription = () => () => {};
 
 function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
-  const { work, openSearch } = useWorkspace();
+  const { work, openSearch, refresh } = useWorkspace();
   const notes = useNoteIndex();
   const service = useSyncExternalStore(model.native?.subscribeService ?? noSubscription, model.native?.service ?? noService);
   const kinds = (['Thread', 'Process', 'Project', 'Session', 'Note'] as const).filter(kind => {
@@ -103,7 +105,9 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
           onClick={() => runCommand('tree.open')}><HugeiconsIcon icon={Folder01Icon} />Working Tree files</Button>}
         {service.compute && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
           onClick={() => runCommand('process.open')}><HugeiconsIcon icon={ComputerTerminal01Icon} />Open Process</Button>}
+        {service.links && model.native && <ClientLinks client={model.native.links} />}
       </div>}
+      {service?.links && model.native && <ComputeReviews client={model.native} onDecision={() => refresh?.()} />}
       {service?.blocked && <p role='status' className='text-xs text-muted-foreground'>ChatGPT is paused. New prompts are blocked.</p>}
       <WorkStatus />
     </div>

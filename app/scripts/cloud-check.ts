@@ -465,7 +465,9 @@ test('a paired iPad reviews CLI-granted external commands with no Weave Thread',
   }
 });
 
-test('a browser returns OAuth consent only after a paired Mac links the displayed request', {
+for (const personal of [false, true]) test(personal
+  ? 'iPad confirms one personal link and Mac unlinks it after browser sign-in'
+  : 'a browser returns OAuth consent only after a paired Mac links the displayed request', {
   skip: process.env.WEAVE_TEST_PRIVATE !== '1' || !process.env.WEAVE_TEST_TREE_CLI, timeout: 45_000,
 }, async t => {
   const { p, f } = await fixture(t, true, false, true);
@@ -512,18 +514,55 @@ test('a browser returns OAuth consent only after a paired Mac links the displaye
     return route.fulfill({ body: 'Return to Weave' });
   });
   await page.goto(auth.url.replace(p.origin, secure));
-  const request = await page.locator('.request').innerText();
-  assert.match(request, /^mc-[\w-]{22}$/);
+  const linkCode = await page.locator('main > code.request').innerText();
+  assert.match(linkCode, /^[0-9A-F]{5}-[0-9A-F]{5}$/);
   assert.equal(await page.locator('client').count(), 0);
   assert.ok((await page.locator('main').innerText()).includes(callback));
   const out = process.env.WEAVE_TEST_CLOUD_SCREENS;
-  if (out) await page.screenshot({ path: join(out, 'consent.png'), animations: 'disabled' });
-  await json('compute', '--json', 'grants', 'issue', 'Test browser', '--computer', 'fly-sprite',
-    '--project', 'working', '--connect', request);
+  if (out) await page.screenshot({ path: join(out, 'consent.png'), animations: 'disabled',
+    mask: [page.locator('main > code.request')] });
+  const pad = personal ? await pair(browser, p, 'iPad') : undefined;
+  if (pad) {
+    await pad.button('Linked clients').click();
+    await pad.page.getByLabel('Sign-in code').fill(linkCode);
+    await pad.button('Review link').click();
+    await pad.page.getByText('Trust this client?').waitFor();
+    assert.deepEqual((await json('compute', 'links', '--json')).grants, []);
+    await pad.page.getByLabel('Name in Weave').fill('My T3');
+    if (out) await pad.page.screenshot({ path: join(out, 'iPad-trust.png'), animations: 'disabled',
+      mask: [pad.page.locator('code.uppercase')] });
+    await pad.button('Trust and link').click();
+    await pad.page.getByText(/Return to your browser/).waitFor();
+    await pad.page.getByText(/Waiting for sign-in/).waitFor();
+    assert.deepEqual(pad.failures, []);
+  } else {
+    await page.locator('summary').click();
+    const request = await page.locator('details .request').innerText();
+    assert.match(request, /^mc-[\w-]{22}$/);
+    await json('compute', '--json', 'grants', 'issue', 'Test browser', '--computer', 'fly-sprite',
+      '--project', 'working', '--connect', request);
+  }
   await page.getByRole('button', { name: 'Connect' }).click();
   await page.waitForLoadState('domcontentloaded');
   assert.equal(status, 303);
   assert.ok(code);
-  assert.equal((await auth.token(code)).status, 200);
+  const response = await auth.token(code);
+  assert.equal(response.status, 200);
+  if (pad) {
+    await pad.page.getByText('Linked My T3.', { exact: true }).waitFor();
+    assert.equal(await pad.page.getByText(/Waiting for sign-in/).count(), 0);
+    assert.deepEqual(pad.failures, []);
+    const {refresh_token} = await response.json() as {refresh_token: string};
+    const mac = await pair(browser, p, 'MacBook');
+    await mac.button('Linked clients').click();
+    await mac.page.getByText(/All Projects and Computers/).waitFor();
+    await mac.capture('linked-clients');
+    await mac.button('Unlink').click();
+    assert.equal((await json('compute', 'links', '--json')).grants[0].state, 'active');
+    await mac.button('Confirm unlink').click();
+    await mac.page.getByText('Unlinked My T3.').waitFor();
+    assert.equal((await auth.refresh(refresh_token)).status, 400);
+    assert.deepEqual(mac.failures, []);
+  }
   assert.equal(f.launches, 0);
 });

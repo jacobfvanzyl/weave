@@ -16,6 +16,8 @@ import { clientPrefix } from "../index.ts";
 
 const identifier = z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/);
 const grantId = z.string().regex(/^cg-[\w-]{22}$/);
+const request = z.string().regex(/^mc-[A-Za-z0-9_-]{22}$/);
+const verifier = z.string().regex(/^[a-f0-9]{64}$/);
 const before = z.int().positive().nullish();
 const policy = z
   .strictObject({
@@ -80,6 +82,8 @@ export const registration = z.strictObject({
   hardware: z.array(feature).max(32),
 });
 export const ownerAction = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("lookup"), code: z.string().regex(/^[a-f0-9]{5}[- ]?[a-f0-9]{5}$/i) }),
+  z.strictObject({ kind: z.literal("link"), request, name }),
   z.strictObject({ kind: z.literal("register"), registration }),
   z.strictObject({ kind: z.literal("computers") }),
   z.strictObject({ kind: z.literal("unregister"), id: machine, publicKey }),
@@ -88,14 +92,14 @@ export const ownerAction = z.discriminatedUnion("kind", [
     kind: z.literal("connect"),
     name,
     project: identifier,
-    request: z.string().regex(/^mc-[A-Za-z0-9_-]{22}$/),
+    request,
     policy,
   }),
   z.strictObject({
     kind: z.literal("issue"),
     name,
     project: identifier,
-    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+    fingerprint: verifier,
     policy,
   }),
   z.strictObject({ kind: z.literal("grants"), before }),
@@ -114,9 +118,49 @@ export const ownerAction = z.discriminatedUnion("kind", [
 
 type Manage = Exclude<
   ComputeAction,
-  { kind: "approvals" | "decide" | "connect" | "register" | "computers" | "unregister" | "reconnect" }
+  {
+    kind:
+      | "approvals"
+      | "decide"
+      | "connect"
+      | "register"
+      | "computers"
+      | "unregister"
+      | "reconnect"
+      | "lookup"
+      | "link";
+  }
 >;
 export type GrantScope = { id: string; name: string; tree: string };
+
+// A personal link delegates use of the owner's existing installations.
+// No per-link purchase authority. Only fixed resources and the existing
+// monthly-capped provider can run without an additional reservation.
+function personalPolicy(): ComputePolicy {
+  return {
+    computers: [],
+    permissions: [
+      "inspect",
+      "logs",
+      "run",
+      "background",
+      "stop",
+      "terminal",
+      "control",
+      "readFiles",
+      "editFiles",
+    ],
+    treeAccess: "write",
+    expiresAt: 8640000000000000,
+    maxSeconds: 3600,
+    maxConcurrent: 64,
+    maxRuns: Number.MAX_SAFE_INTEGER,
+    budgetMicros: 0,
+    automatic: true,
+    allowMetered: true,
+    trustShared: true,
+  };
+}
 
 function subset(n: ComputePolicy, p: ComputePolicy) {
   const rank = { none: 0, read: 1, write: 2 };
@@ -142,7 +186,13 @@ export class Ledger {
   readonly db: Database;
   readonly jobs: ProcessStore;
   readonly now: () => number;
-  constructor(db: Database, now: () => number = Date.now) {
+  readonly projectName: (tree: string) => string;
+  constructor(
+    db: Database,
+    now: () => number = Date.now,
+    projectName: (tree: string) => string = (tree) => tree,
+  ) {
+    this.projectName = projectName;
     this.db = db;
     this.jobs = new ProcessStore(db);
     this.now = now;
@@ -153,15 +203,25 @@ export class Ledger {
     );
   }
 
-  authenticate(verifier: string) {
+  authenticate(verifier: string, redeemFor?: string) {
     const row = this.db.prepare("SELECT id FROM compute_grants WHERE verifier=?").get(verifier);
-    return row ? this.active(String(row.id)) : deny();
+    if (!row) return deny();
+    const grant = this.active(String(row.id));
+    if (redeemFor !== undefined && grant.id !== redeemFor) return deny();
+    // Only a validated authorization-code exchange completes the link.
+    // Abandoning a browser or denying consent leaves no lasting authority.
+    if (grant.signInUntil != null) {
+      if (redeemFor !== grant.id || !grant.personal) return deny();
+      delete grant.signInUntil;
+      this.save(grant);
+    }
+    return grant;
   }
   read(id: string): ComputeGrant {
     const row = this.db.prepare("SELECT record FROM compute_grants WHERE id=?").get(id);
     if (!row) return deny();
     const g: ComputeGrant = JSON.parse(String(row.record));
-    if (g.state === "active" && this.now() >= g.policy.expiresAt) g.state = "expired";
+    if (g.state === "active" && this.now() >= (g.signInUntil ?? g.policy.expiresAt)) g.state = "expired";
     return g;
   }
   active(id: string) {
@@ -185,6 +245,57 @@ export class Ledger {
   save(g: ComputeGrant) {
     this.db.prepare("UPDATE compute_grants SET record=? WHERE id=?").run(JSON.stringify(g), g.id);
   }
+  // Only the Dispatcher can supply the pending browser's verifier. Neither a
+  // wildcard Project nor a caller-supplied policy can mint a personal link.
+  link(action: Extract<ComputeAction, { kind: "link" }>, fingerprint: string) {
+    ownerAction.parse(action);
+    verifier.parse(fingerprint);
+    return this.jobs.atomic(() =>
+      this.create(
+        action.name,
+        fingerprint,
+        personalPolicy(),
+        { id: "", name: "All Projects", tree: "" },
+        true,
+      ),
+    );
+  }
+  private create(
+    name: string,
+    fingerprint: string,
+    policy: ComputePolicy,
+    scope: GrantScope,
+    personal = false,
+  ): ComputeResult {
+    const { id: project, tree } = scope;
+    const hash = digest({ project, tree, name, policy, ...(personal ? { personal } : {}) });
+    const prior = this.db.prepare("SELECT id,request FROM compute_grants WHERE verifier=?").get(fingerprint);
+    if (prior) {
+      if (prior.request !== hash) return deny();
+      return { kind: "grant", grant: this.visible(this.read(String(prior.id))) };
+    }
+    const createdAt = this.now();
+    if (policy.expiresAt <= createdAt) return deny();
+    const grant: ComputeGrant = {
+      id: "cg-" + randomBytes(16).toString("base64url"),
+      name,
+      ...(personal ? { personal, signInUntil: createdAt + 600_000 } : {}),
+      project,
+      projectName: scope.name,
+      tree,
+      version: 1,
+      createdAt,
+      state: "active",
+      policy,
+      admitted: 0,
+      reservedMicros: 0,
+      active: 0,
+    };
+    this.db
+      .prepare("INSERT INTO compute_grants(id,verifier,request,record) VALUES(?,?,?,?)")
+      .run(grant.id, fingerprint, hash, JSON.stringify(grant));
+    return { kind: "grant", grant };
+  }
   manage(action: Manage, scope?: GrantScope): ComputeResult {
     ownerAction.parse(action);
     return this.jobs.atomic<ComputeResult>(() => {
@@ -200,38 +311,11 @@ export class Ledger {
       }
       if (action.kind === "issue") {
         if (!scope || scope.id !== action.project || !scope.tree) return deny();
-        const { name, project, policy, fingerprint } = action;
-        const hash = digest({ project, tree: scope.tree, name, policy });
-        const prior = this.db
-          .prepare("SELECT id,request FROM compute_grants WHERE verifier=?")
-          .get(fingerprint);
-        if (prior) {
-          if (prior.request !== hash) return deny();
-          return { kind: "grant", grant: this.visible(this.read(String(prior.id))) };
-        }
-        const createdAt = this.now();
-        if (policy.expiresAt <= createdAt) return deny();
-        const grant: ComputeGrant = {
-          id: "cg-" + randomBytes(16).toString("base64url"),
-          name,
-          project,
-          projectName: scope.name,
-          tree: scope.tree,
-          version: 1,
-          createdAt,
-          state: "active",
-          policy,
-          admitted: 0,
-          reservedMicros: 0,
-          active: 0,
-        };
-        this.db
-          .prepare("INSERT INTO compute_grants(id,verifier,request,record) VALUES(?,?,?,?)")
-          .run(grant.id, fingerprint, hash, JSON.stringify(grant));
-        return { kind: "grant", grant };
+        return this.create(action.name, action.fingerprint, action.policy, scope);
       }
       const g = this.read(action.id);
       if (action.kind === "narrow") {
+        if (g.personal) return deny(); // Unlink and create a scoped grant instead.
         if (g.version === action.version + 1 && digest(g.policy) === digest(action.policy))
           return { kind: "grant", grant: this.visible(g) };
         if (g.state !== "active" || g.version !== action.version || !subset(action.policy, g.policy))

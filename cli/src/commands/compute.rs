@@ -76,6 +76,25 @@ enum Command {
     /// Manage one grant per authenticated connection. Sessions sharing it share all limits.
     #[command(subcommand)]
     Grants(Box<Grants>),
+    /// Review a sign-in code from your browser. Only --trust-all grants access.
+    Link {
+        /// The short code shown when signing in to Weave.
+        code: String,
+        /// Trust every session to edit all Projects and run commands as your OS user on all Computers until unlinked.
+        #[arg(long)]
+        trust_all: bool,
+        /// A name you will recognize when unlinking, such as T3 Cloud.
+        #[arg(long, requires = "trust_all")]
+        name: Option<String>,
+    },
+    /// List linked clients and scoped grants.
+    Links {
+        /// Continue before the cursor in the previous page.
+        #[arg(long)]
+        before: Option<u64>,
+    },
+    /// Revoke a connection immediately. Processes already started can finish.
+    Unlink { id: String },
     /// List proposed commands, immutable targets, prices and approval references.
     Approvals {
         /// Continue before the cursor in the previous page.
@@ -350,6 +369,10 @@ async fn manage(cmd: Grants) -> anyhow::Result<Reply> {
             let Reply::Grant { grant } = send(Action::Grant { id: id.clone() }).await? else {
                 bail!("expected a grant")
             };
+            ensure!(
+                grant.personal != Some(true),
+                "unlink this client and issue a scoped grant instead"
+            );
             let version = grant.version;
             ensure!(
                 if_version.is_none_or(|v| v == version),
@@ -382,6 +405,32 @@ fn time(ms: u64) -> String {
 
 fn display_grant(g: &ComputeGrant) {
     let p = &g.policy;
+    if g.personal == Some(true) {
+        if let Some(until) = g.sign_in_until
+            && g.state == weave_thread_protocol::v2::ComputeGrantState::Active
+        {
+            println!(
+                "{}  {:?}  Waiting for sign-in until {}",
+                g.id,
+                g.name,
+                time(until)
+            );
+        } else {
+            println!("{}  {:?}  {:?}  Personal link", g.id, g.name, g.state);
+        }
+        println!(
+            "  All Projects and Computers, including new ones. File edits and commands run without review."
+        );
+        println!("  Personal Computers use your OS account. Terminal control requires approval.");
+        println!(
+            "  {} runs, {} active. Provider spending limits apply.",
+            g.admitted, g.active
+        );
+        if g.state == weave_thread_protocol::v2::ComputeGrantState::Active {
+            println!("  To withdraw access, run weave compute unlink {}", g.id);
+        }
+        return;
+    }
     println!(
         "{}  {:?}  {:?} v{}  expires {}",
         g.id,
@@ -436,6 +485,27 @@ fn next(before: &Option<u64>) {
 }
 fn display(reply: &Reply) {
     match reply {
+        Reply::LinkRequest {
+            name,
+            callback,
+            expires_at,
+            ..
+        } => {
+            println!("Client {name:?} supplied its own name. Browser callback {callback}.");
+            println!(
+                "Only continue if you started this sign-in. The code expires {}.",
+                time(*expires_at)
+            );
+            println!(
+                "Every session can read and edit all current and future Projects and run commands on all Computers until unlinked."
+            );
+            println!(
+                "Commands run as your OS user and may reach files outside the Project. Provider charges apply."
+            );
+            println!(
+                "To confirm, repeat this command with --trust-all. To limit access, use weave compute grants issue."
+            );
+        }
         Reply::Computers { computers } => {
             if computers.is_empty() {
                 println!("No registered Computers.")
@@ -601,6 +671,45 @@ pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
             send(Action::Unregister { id, public_key }).await?
         }
         Command::Reconnect { id } => send(Action::Reconnect { id }).await?,
+        Command::Links { before } => send(Action::Grants { before }).await?,
+        Command::Unlink { id } => send(Action::Revoke { id }).await?,
+        Command::Link {
+            code,
+            trust_all,
+            name,
+        } => {
+            let preview = send(Action::Lookup { code })
+                .await
+                .context("check the code, its expiry and weave compute links")?;
+            if trust_all {
+                let Reply::LinkRequest {
+                    request,
+                    name: suggested,
+                    ..
+                } = preview
+                else {
+                    bail!("expected a pending sign-in");
+                };
+                let name = name.unwrap_or(suggested).trim().to_owned();
+                ensure!(
+                    (1..=80).contains(&name.encode_utf16().count()),
+                    "choose a short label with --name"
+                );
+                let result = send(Action::Link { request, name })
+                    .await
+                    .context("check weave compute links before retrying")?;
+                ensure!(
+                    matches!(&result, Reply::Grant { grant } if grant.personal == Some(true)),
+                    "personal link unconfirmed"
+                );
+                if !args.json {
+                    println!("Return to your browser and choose Connect.");
+                }
+                result
+            } else {
+                preview
+            }
+        }
         Command::Grants(cmd) => manage(*cmd).await?,
         Command::Approvals { before } => send(Action::Approvals { before }).await?,
         Command::Approve {

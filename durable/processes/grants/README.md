@@ -12,6 +12,17 @@ The paired app and CLI are the owner. Pi and external clients cannot manage
 grants or decide requests. External commands use the existing Process
 service without creating a Weave Thread or generating a model turn.
 
+## Personal links
+
+With `personalLinksV1`, a paired owner can [link a client](../../mcp/README.md)
+across all current and future Projects and Computers until unlinked. This
+is a separate choice on a fresh sign-in. The MCP client cannot set this
+mode in a policy, change targets by mutating a session default or manage
+other connections. A personal link shares the existing provider limits
+and grants no extra budget for per-run charges. Explicit terminal
+control always needs review. Unlink before replacing a personal link with
+a scoped grant. The following instructions describe scoped grants.
+
 ## Owner workflow
 
 The cloud Dispatcher advertises `computeGrantsV1` on its paired directory.

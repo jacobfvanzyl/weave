@@ -4,6 +4,7 @@ import { checked } from "../processes/contract.ts";
 import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
 import { ComputeGrants } from "../processes/grants/index.ts";
+import { clientPrefix } from "../processes/index.ts";
 import { ownerAction } from "../processes/grants/ledger.ts";
 import type { FileIdentity } from "../mcp/files.ts";
 import type { Computers } from "./machines.ts";
@@ -27,7 +28,7 @@ export class ProjectCompute {
   ) {
     this.machines = machines;
     this.storage = storage;
-    this.grants = new ComputeGrants(database(storage));
+    this.grants = new ComputeGrants(database(storage), Date.now, (tree) => this.stored(tree).name);
     this.open = (scope) => open(scope, this.grants);
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_scopes (id TEXT PRIMARY KEY, name TEXT NOT NULL, selected INTEGER NOT NULL)",
@@ -81,7 +82,7 @@ export class ProjectCompute {
 
   // The grant ledger remains available even while a Computer is offline,
   // handing over a Project, or waiting for a publication to finish.
-  async manage(raw: ComputeAction, scope?: Scope): Promise<ComputeResult> {
+  async manage(raw: ComputeAction, scope?: Scope, verifier?: string): Promise<ComputeResult> {
     const action = ownerAction.parse(raw);
     if (
       action.kind === "computers" ||
@@ -96,7 +97,11 @@ export class ProjectCompute {
       return { kind: "computers", computers: this.machines.list() };
     }
     // A browser request may only be bound by the paired Dispatcher.
-    if (action.kind === "connect") throw Error("Unknown pending connection");
+    if (action.kind === "connect" || action.kind === "lookup") throw Error("Unknown pending connection");
+    if (action.kind === "link") {
+      if (!verifier || scope) throw Error("Unknown pending connection");
+      return this.grants.link(action, verifier);
+    }
     if (action.kind === "approvals") return this.grants.approvals(action);
     if (action.kind !== "decide") return this.grants.manage(action, scope && { ...scope, tree: scope.id });
     const g = this.grants.decide(action);
@@ -104,23 +109,46 @@ export class ProjectCompute {
     return { kind: "decision", id: action.id, allow: action.allow };
   }
 
-  access(verifier: string) {
-    return this.grants.authenticate(verifier);
+  access(verifier: string, redeemFor?: string) {
+    return this.grants.authenticate(verifier, redeemFor);
   }
 
   // Deliberately outside run(). File access cannot switch the active
   // Project, take a lease or trigger the Computer's recovery path.
   fileScope(who: FileIdentity, status: boolean) {
-    const g = this.grants.active(who.id);
-    if (g.version !== who.version || g.tree !== who.tree || g.project !== who.tree)
+    const grant = this.grants.active(who.id);
+    if (
+      grant.version !== who.version ||
+      (grant.personal ? !who.projectName : grant.tree !== who.tree || grant.project !== who.tree)
+    )
       throw Error("Permission changed");
+    const g = grant.personal
+      ? { ...grant, tree: who.tree, project: who.tree, projectName: who.projectName! }
+      : grant;
     return { grant: g, publications: status ? this.grants.publications(g) : undefined };
   }
 
-  async external(verifier: string, raw: unknown) {
+  async external(verifier: string, raw: unknown, selected?: Scope) {
     const g = this.grants.authenticate(verifier);
     const { action, constraints } = this.grants.validate(g.id, raw);
-    const result = await this.run({ id: g.project, name: g.projectName }, (fly) =>
+    let scope: Scope;
+    if (!g.personal) {
+      if (selected) throw Error("Fixed Project");
+      scope = { id: g.project, name: g.projectName };
+    } else if ("id" in action) {
+      // The validated Process owns its target. No mutable connection default,
+      // including when another session has switched the active checkout.
+      if (selected) throw Error("Fixed Process");
+      scope = this.stored(this.grants.jobs.read(action.id, action.kind === "start").info.tree);
+    } else {
+      if (!selected) throw Error("Choose a Project");
+      scope = selected;
+      if (action.kind === "plan") {
+        const prior = this.grants.jobs.prior(clientPrefix + g.id, action.key);
+        if (prior && prior.info.tree !== scope.id) throw Error("Conflicting Project");
+      }
+    }
+    const result = await this.run(scope, (fly) =>
       fly.external(g.id, constraints ? { ...action, requirements: constraints } : action),
     );
     if (this.grants.active(g.id).version !== g.version) throw Error("Permission changed");

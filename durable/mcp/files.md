@@ -1,12 +1,20 @@
 # Work on a Project from T3 Code
 
-Use the [connection instructions](README.md#connect-t3-code) for the
-intended T3 project. Choose one of the grants below at the linking step.
-Set `$project` to the ID from `weave projects` and `$request` to the
-public request ID on the consent page. All sessions using that connection
-share the grant, its request keys and its budget.
+[Link your client](README.md#connect-t3-code) once. On a personal link,
+call `weave_projects({})`, choose a Project ID, then call
+`weave_tree({project})`. Include the same `project` on every file call and
+when discovering Computers or planning work. For example, call
+`weave_read({project, base: head, path: "README.md"})` with the head you
+just read. A second session's selection never changes yours. Conflicts
+require a fresh read. File operations do not allocate a Computer.
 
 ## Grant only the access you need
+
+For a scoped connection, choose one of the following grants **instead**
+of a personal link. Set `$project` to the ID from `weave projects` and
+`$request` to the request ID in the browser's limited-access section.
+Omit `project` from subsequent tool calls. All sessions using the
+connection share its grant, request keys and budget.
 
 For read-only access, including earlier published versions, use a paired Mac.
 
@@ -92,8 +100,8 @@ import for bulk transfers. MCP does not sync unpublished local edits.
    A client with file permissions must specify the exact number even when
    supplying a menu choice or opening a Terminal. Check the resolved target
    and revision before submitting the plan through `weave_run`.
-3. In the paired app or CLI, [review the request](README.md#run-and-recover).
-   After approval, keep the Process ID. Retrieve `weave_inspect` and
+3. If the result is `waiting`, [review the request](README.md#run-and-recover)
+   on a paired device. Keep the Process ID. Retrieve `weave_inspect` and
    `weave_logs` by ID. Record the Computer, input revision, raw output,
    exit code and `published` separately. A failed test can still publish a
    useful report. With `inspect`, `weave_tree` includes pending publications

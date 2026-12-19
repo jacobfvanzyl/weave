@@ -526,7 +526,8 @@ export class Fly {
   async external(id: string, action: ExternalAction) {
     if (this.changing) throw Error("Computer changing");
     const current = await this.service();
-    if (!current || this.grants.active(id).tree !== this.scope.id) throw Error("Computer unavailable");
+    const grant = this.grants.active(id);
+    if (!current || (!grant.personal && grant.tree !== this.scope.id)) throw Error("Computer unavailable");
     const run = () => this.grants.request(current.jobs, id, action);
     return action.kind === "start" || action.kind === "stop" ? this.admit(run) : run();
   }
@@ -534,7 +535,8 @@ export class Fly {
   async approve(id: string, action: Decision) {
     if (this.changing) throw Error("Computer changing");
     const current = await this.service();
-    if (!current || this.grants.active(id).tree !== this.scope.id) throw Error("Computer unavailable");
+    const grant = this.grants.active(id);
+    if (!current || (!grant.personal && grant.tree !== this.scope.id)) throw Error("Computer unavailable");
     await this.admit(() => current.jobs.approveClient(id, action.id, action.approval));
   }
 

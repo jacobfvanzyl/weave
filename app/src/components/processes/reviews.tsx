@@ -25,12 +25,16 @@ export function ComputeReviews({ client, onDecision }: Props) {
     announce('');
   }, [client]);
 
-  // Only poll while browsing Processes. A second device can answer the
+  // Only poll on a visible Home or Processes view. Another device can answer the
   // command, but a new arrival can never replace it under the approval button.
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
+    let fetching = false;
     async function read() {
+      clearTimeout(timer);
+      if (document.hidden || fetching || pending !== undefined || !active) return;
+      fetching = true;
       try {
         const result = await client.computeReviews(before);
         if (!active || !result) return;
@@ -38,13 +42,17 @@ export function ComputeReviews({ client, onDecision }: Props) {
         fail('');
       } catch {
         if (active) fail('Couldn’t refresh external commands.');
+      } finally {
+        fetching = false;
       }
-      if (active) timer = setTimeout(() => void read(), 5000);
+      if (active && !document.hidden) timer = setTimeout(() => void read(), 5000);
     }
+    document.addEventListener('visibilitychange', read);
     if (pending === undefined) void read();
     return () => {
       active = false;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', read);
     };
   }, [client, before, refresh, pending]);
 

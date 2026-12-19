@@ -6,15 +6,16 @@ import {
 } from "@cloudflare/workers-oauth-provider";
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 import { callback, consent, scope } from "./consent.ts";
-import { OAuthStore } from "./storage.ts";
+import { OAuthStore, week } from "./storage.ts";
 import type { FileIdentity, Files } from "./files.ts";
-import { serve, type Execute } from "./server.ts";
+import { serve, type Execute, type Projects } from "./server.ts";
 
 type Bindings = { OAUTH_KV: OAuthStore; OAUTH_PROVIDER?: OAuthHelpers };
 type Authority = {
-  access(verifier: string): Promise<ComputeGrant>;
+  access(verifier: string, redeemFor?: string): Promise<ComputeGrant>;
+  projects?: Projects;
   files?(identity: FileIdentity, input: Parameters<Files>[0]): ReturnType<Files>;
-  execute(verifier: string, action: Parameters<Execute>[0]): ReturnType<Execute>;
+  execute(verifier: string, action: Parameters<Execute>[0], project?: string): ReturnType<Execute>;
 };
 const resource = "/mcp";
 const metadata = "/.well-known/oauth-protected-resource";
@@ -65,11 +66,12 @@ export class McpGate {
     this.origin = origin;
     this.store = store;
     const url = origin + resource;
-    async function authenticate(props: unknown, subject: string | undefined) {
+    async function authenticate(props: unknown, subject: string | undefined, redeem = false) {
       const fingerprint = (props as { verifier?: unknown } | null)?.verifier;
       if (typeof fingerprint !== "string" || !/^[a-f0-9]{64}$/.test(fingerprint)) throw Error();
-      const grant = await port.access(fingerprint);
-      if (!subject || grant.id !== subject || grant.state !== "active") throw Error();
+      if (!subject) throw Error();
+      const grant = await port.access(fingerprint, redeem ? subject : undefined);
+      if (grant.id !== subject || grant.state !== "active") throw Error();
       return { grant, fingerprint };
     }
     this.oauth = new OAuthProvider<Bindings>({
@@ -100,8 +102,14 @@ export class McpGate {
           return serve(
             new Request(request, { headers: sanitized }),
             grant,
-            (action) => port.execute(fingerprint, action),
-            port.files ? (input) => port.files!({ id, version, tree }, input) : undefined,
+            (action, project) => port.execute(fingerprint, action, project),
+            port.files
+              ? (input, project) => {
+                  if (!!grant.personal !== !!project) throw Error();
+                  return port.files!({ id, version, tree: project ?? tree }, input);
+                }
+              : undefined,
+            port.projects,
           );
         },
       },
@@ -117,9 +125,11 @@ export class McpGate {
       allowTokenExchangeGrant: false,
       clientIdMetadataDocumentEnabled: false,
       allowPrivateUseRedirectUris: false,
-      clientRegistrationTTL: 7 * 86400,
+      clientRegistrationTTL: week,
       accessTokenTTL: 900,
-      refreshTokenTTL: 7 * 86400,
+      // The provider requires explicit undefined for rotating refresh
+      // credentials with no fixed end. Scoped clients keep the original TTL.
+      refreshTokenTTL: undefined,
       scopesSupported: [scope, "offline_access"],
       requiredScopes: [scope],
       resourceMetadata: { resource: url, authorization_servers: [origin] },
@@ -139,12 +149,16 @@ export class McpGate {
         )
           return { code: "invalid_client_metadata", description: "Invalid client name." };
       },
-      tokenExchangeCallback: async ({ userId, props }) => {
+      tokenExchangeCallback: async ({ userId, props, clientId, grantType }) => {
         try {
-          const { grant } = await authenticate(props, userId);
+          const { grant } = await authenticate(props, userId, grantType === "authorization_code");
           const left = Math.floor((grant.policy.expiresAt - Date.now()) / 1000);
           if (left < 1) throw Error();
-          return { accessTokenTTL: Math.min(900, left) };
+          if (grant.personal && grantType === "authorization_code") store.retain(grant.id, clientId);
+          return {
+            accessTokenTTL: Math.min(900, left),
+            ...(!grant.personal ? { refreshTokenTTL: week } : {}),
+          };
         } catch {
           throw new OAuthError("invalid_grant", { description: "Connection unavailable." });
         }

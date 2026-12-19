@@ -68,8 +68,8 @@ weave process start --project "$project" --choice "$choice" --expected "$revisio
 Repeat the same request without `--plan` to review and accept interactively.
 The native API also exposes `process.start` with the exact plan ID and
 approval reference. External clients use [connection grants](../mcp/README.md)
-and independent owner review. Granting a permanent Computer requires the
-shared-machine trust option. The local account has no CPU or memory quota
+and can use a permanent Computer automatically with a personal link.
+Scoped grants need the shared-machine trust option and default to owner review. The local account has no CPU or memory quota
 enforced by Weave. Its own jobs have no default deadline. External grants
 still impose their command time limit. The Computer must match the exact
 placement and revision at launch. Offline or busy jobs can queue for five

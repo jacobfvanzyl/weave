@@ -661,6 +661,9 @@ Commands:
   disable     Remove the local outbound service. Keep the key, permanent directories and Host join
   serve       Serve this Computer in the foreground until interrupted
   grants      Manage one grant per authenticated connection. Sessions sharing it share all limits
+  link        Review a sign-in code from your browser. Only --trust-all grants access
+  links       List linked clients and scoped grants
+  unlink      Revoke a connection immediately. Processes already started can finish
   approvals   List proposed commands, immutable targets, prices and approval references
   approve     Approve the exact proposal and submit it for execution once
   deny        Permanently reject this proposal
@@ -894,11 +897,11 @@ Options:
       --allow-metered
           Permit metered charges. Grant reservations cannot cap the provider's invoice
 
-      --json
-          Print the typed receipt. No connection credential is returned
-
       --trust-shared
           Trust commands on a shared machine, including its other Project directories
+
+      --json
+          Print the typed receipt. No connection credential is returned
 
   -h, --help
           Print help
@@ -963,6 +966,59 @@ $ weave compute grants revoke --help
 End access permanently. Already running work can finish and publish
 
 Usage: weave compute grants revoke [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute link --help
+Review a sign-in code from your browser. Only --trust-all grants access
+
+Usage: weave compute link [OPTIONS] <CODE>
+
+Arguments:
+  <CODE>
+          The short code shown when signing in to Weave
+
+Options:
+      --trust-all
+          Trust every session to edit all Projects and run commands as your OS user on all Computers until unlinked
+
+      --name <NAME>
+          A name you will recognize when unlinking, such as T3 Cloud
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute links --help
+List linked clients and scoped grants
+
+Usage: weave compute links [OPTIONS]
+
+Options:
+      --before <BEFORE>
+          Continue before the cursor in the previous page
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute unlink --help
+Revoke a connection immediately. Processes already started can finish
+
+Usage: weave compute unlink [OPTIONS] <ID>
 
 Arguments:
   <ID>

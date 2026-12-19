@@ -25,7 +25,7 @@ import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/f
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
-import { Fly, personal } from "../../durable/cloud/fly.ts";
+import { Fly, personal, type Scope } from "../../durable/cloud/fly.ts";
 import { verifier } from "../../durable/processes/grants/index.ts";
 import { ownerAction } from "../../durable/processes/grants/ledger.ts";
 import type { ComputeAction } from "../../protocol/thread/v2.ts";
@@ -166,17 +166,17 @@ export class Compute extends DurableObject<Live> {
       this.machines,
     );
   }
-  manage(action: ComputeAction, project?: { id: string; name: string }) {
-    return this.fly.manage(action, project);
+  manage(action: ComputeAction, project?: Scope, verifier?: string) {
+    return this.fly.manage(action, project, verifier);
   }
-  access(fingerprint: string) {
-    return this.fly.access(fingerprint);
+  access(fingerprint: string, redeemFor?: string) {
+    return this.fly.access(fingerprint, redeemFor);
   }
   fileScope(who: FileIdentity, status: boolean) {
     return this.fly.fileScope(who, status);
   }
-  external(fingerprint: string, action: unknown) {
-    return this.fly.external(fingerprint, action);
+  external(fingerprint: string, action: unknown, project?: Scope) {
+    return this.fly.external(fingerprint, action, project);
   }
   owner(method: string, data: unknown) {
     return this.fly.owner(method, data);
@@ -195,12 +195,24 @@ export class Compute extends DurableObject<Live> {
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   private gate?: McpGate;
+  private computeProject(id: string): Scope {
+    return id === original ? personal : this.project(id);
+  }
   private mcp() {
     if (this.env.COMPUTE_MCP !== "enabled" || !compute(this.env)) throw Error("MCP unavailable");
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
-      access: (fingerprint) => compute(this.env)!.access(fingerprint),
-      execute: (fingerprint, action) => compute(this.env)!.external(fingerprint, action),
-      files: (who, action) => binding(this.env, who.tree).mcp(who, action),
+      access: (fingerprint, redeemFor) => compute(this.env)!.access(fingerprint, redeemFor),
+      projects: () => [personal, ...this.registry.list().map(({ id, name }) => ({ id, name }))],
+      execute: (fingerprint, action, project) =>
+        compute(this.env)!.external(
+          fingerprint,
+          action,
+          project === undefined ? undefined : this.computeProject(project),
+        ),
+      files: (who, action) => {
+        const project = this.computeProject(who.tree);
+        return binding(this.env, project.id).mcp({ ...who, projectName: project.name }, action);
+      },
     }));
   }
   override fetch(request: Request) {
@@ -218,10 +230,14 @@ export class Dispatcher extends Basic {
     }
     throw Error("Compute access unavailable");
   }
+  private clientFeatures() {
+    if (!this.hasProcesses()) return [];
+    return this.env.COMPUTE_MCP === "enabled" ? ["computeGrantsV1", "personalLinksV1"] : ["computeGrantsV1"];
+  }
   protected override features() {
     return [
       ...super.features(),
-      ...(this.hasProcesses() ? ["computeGrantsV1"] : []),
+      ...this.clientFeatures(),
       "cloudProjectsV1",
       "projectFilesV1",
       "projectGitV1",
@@ -284,16 +300,18 @@ export class Dispatcher extends Basic {
           const port = compute(this.env);
           if (!port || count !== 2) throw Error();
           const action = ownerAction.parse(r.action);
+          if (action.kind === "lookup")
+            return { kind: "compute", result: this.mcp().store.lookup(action.code) };
           const scope =
-            action.kind !== "issue" && action.kind !== "connect"
-              ? undefined
-              : action.project === original
-                ? personal
-                : this.project(action.project);
+            action.kind === "issue" || action.kind === "connect"
+              ? this.computeProject(action.project)
+              : undefined;
           const result =
-            action.kind === "connect"
-              ? await this.mcp().store.link(action, (issue) => port.manage(issue, scope))
+            action.kind === "connect" || action.kind === "link"
+              ? await this.mcp().store.link(action, (issue, verifier) => port.manage(issue, scope, verifier))
               : await port.manage(action, scope);
+          if (action.kind === "revoke" && this.env.COMPUTE_MCP === "enabled")
+            this.mcp().store.unlink(action.id);
           return { kind: "compute", result };
         }
         case "projectProcess": {
@@ -316,7 +334,7 @@ export class Dispatcher extends Basic {
     const reply = await super.directory(input);
     if (reply.kind === "features" && this.hasTree())
       reply.features.push("cloudProjectsV1", "projectFilesV1", "projectGitV1", "projectSyncV1");
-    if (reply.kind === "features" && this.hasProcesses()) reply.features.push("computeGrantsV1");
+    if (reply.kind === "features") reply.features.push(...this.clientFeatures());
     return reply;
   }
   protected override hasProcesses() {

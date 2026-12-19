@@ -121,6 +121,7 @@ type Field =
 type Outputs = {
   computers: Extract<ComputeResult, { kind: "computers" }>;
   computeGrant: Extract<ComputeResult, { kind: "grant" }>;
+  computeLink: Extract<ComputeResult, { kind: "linkRequest" }>;
   computeGrants: Extract<ComputeResult, { kind: "grants" }>;
   computeReviews: Extract<ComputeResult, { kind: "approvals" }>;
   computeDecision: Extract<ComputeResult, { kind: "decision" }>;
@@ -369,6 +370,18 @@ export const operations = {
     "owner",
     "computers",
     { id: string },
+  ),
+  "compute.lookup": operation(
+    "Review a browser link code on a paired device. This does not grant access.",
+    "owner",
+    "computeLink",
+    { code: string },
+  ),
+  "compute.link": operation(
+    "Trust this exact sign-in until revoked. Every session can edit all Projects and run commands as the OS user on all Computers without review.",
+    "owner",
+    "computeGrant",
+    { request: string, name: string },
   ),
   "compute.issue": operation(
     "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",

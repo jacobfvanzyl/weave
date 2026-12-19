@@ -1,51 +1,75 @@
 # Connect an MCP client to Weave
 
-The optional endpoint runs in the personal Dispatcher. A client can run a
-command or open a Terminal on a Weave Computer without a Thread, a Pi
-request, a paired device credential or a provider key. The owner still
-reviews requests in the paired app or CLI. The Mac can go offline after
-sign-in if another paired device is available for approvals.
+Use one personal link for a client you trust with **all your Projects and
+Computers**, including ones you add later. The client can search, read,
+edit and delete [Working Tree files](files.md) while every Computer is
+offline. It can run ordinary commands without asking again. Weave checks
+the selected Computer, exact revision, spending limits and current access
+each time. A Thread and a Pi request are unnecessary.
 
-[Working Tree tools](files.md) can search and edit a single Project while
-all Computers are offline. Direct file access needs its own permissions.
-A client with file access must pass the reviewed Working Tree revision
-when it proposes a command or a Terminal.
+**Decide which sessions to trust.** Every session sharing the sign-in gets
+the same access, Process history and request keys. An environment-wide
+T3 connection covers other T3 projects on that machine too. A command on
+a [personal Computer](../cloud/registered.md) can reach anything the OS
+user can access, including other files and locally available credentials.
+Use a separate restricted OS account if you need a boundary. Direct edits
+can reach any Mac folder you have attached for sync.
 
-To use local accounts, first [register a permanent Computer](../cloud/registered.md).
-The grant needs the exact Computer ID and `--trust-shared`. A client can
-ask for a particular `computer` or constrain `os`, `arch`, `tools`,
-`hardware`, `trust`, `profile`, `environment` and the numeric `revision`.
-Use the strings from discovery. An ambiguous request needs an explicit
-choice. Plans and approvals do not follow changes to the catalog.
+The connection cannot manage grants, devices or Weave's GitHub credentials.
+Weave requires approval for a GitHub push and a separate decision to
+hand over an interactive Terminal. An ordinary shell can still use
+credentials available to its OS account. The native push check only
+governs Weave's own Git operations.
 
 ## Connect T3 Code
 
-1. In [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md),
-   choose the intended project in **Settings → Tools**. Add a URL server
-   named `weave` with `https://YOUR-WEAVE-ORIGIN/mcp` at project scope.
-   Omit headers and client secrets. Check that the selected project and
-   machine are correct. Under **Needs sign-in**, choose **Sign in to weave**
-   and **Open sign-in page**. Leave that dialog open.
-2. Check the HTTPS hostname, the name supplied by the client and the full
-   loopback callback on the consent page. Only proceed for a sign-in you
-   initiated. Copy the displayed `mc-…` request ID. Never paste the browser
-   URL, code, cookie, provider key or paired key into a prompt.
-3. On the paired Mac, find the intended Project with `weave projects` and
-   a Computer with `weave process resources --json`. Issue a grant using
-   the displayed request ID. Use a fresh grant per connection. All agent
-   sessions sharing the connection share one budget, one set of Process
-   IDs, all granted controls and the request-key namespace.
-4. Inspect the exact grant in the CLI. Choose **Connect** in the original
-   browser within ten minutes. A different browser cannot finish it.
-5. If T3 asks for the address your browser opened, the loopback page may
-   show a connection error. Check that the host, port and path match the
-   callback you reviewed. Paste the complete address only into the original
-   T3 sign-in dialog and choose **Finish sign-in**. The address contains a
-   one-use code. Keep it out of chat, logs and screenshots.
-6. Confirm **Signed in** under the intended project. Start a fresh T3
-   session and ask it to list Computers or inspect the granted Working Tree.
-   Discovery needs no approval and
-   leaves the Computer asleep.
+1. In **Settings → Tools**, select the intended T3 project or environment.
+   For a new server, add `weave` with URL `https://YOUR-WEAVE-ORIGIN/mcp`.
+   Leave headers and client secrets empty. For an existing scoped session,
+   first review outstanding work. Signing in again creates a separate
+   grant. Existing grants stay as they are until revoked or expired.
+2. Choose **Sign in to weave → Open sign-in page**. Leave that dialog
+   open. Check the Weave hostname, the client name and the loopback
+   callback. Only proceed for a sign-in you initiated.
+3. On your paired Mac or iPad open **Home → Linked clients**. Enter the
+   short code from the browser and choose **Review link**. Verify the
+   client, give it a recognizable name and choose **Trust and link**.
+   If you prefer limited access, use [a scoped grant](#scoped-access)
+   instead of confirming personal access.
+4. Choose **Connect** in the original browser within ten minutes.
+   If T3 asks for the address opened after sign-in, check the loopback
+   host, port and path. Even if the page could not load, paste the
+   complete address into the original T3 dialog and choose **Finish
+   sign-in**. Keep the address and codes out of chat and logs.
+5. Start a fresh T3 session. Ask it to list your Projects, read a file
+   and run a test on a named Computer. The link remains active until
+   unlinked. Neither a weekly sign-in nor another grant per Project is
+   required.
+
+The same paired owner flow works from the CLI. The first command only
+reviews the request. The second trusts every session with all Projects
+and Computers. Return to the browser to finish sign-in.
+
+```sh
+weave compute link "$code"
+weave compute link "$code" --name "T3 Cloud" --trust-all
+weave compute links
+```
+
+To replace a scoped connection, finish or decline any old requests,
+choose **Sign out of weave** in T3 and follow the sign-in steps above.
+Unlink the old grant in Weave once the new client works. Signing out of
+T3 alone does not revoke a connection on another device.
+
+## Scoped access
+
+In the browser, expand **Limit access to one Project instead**. Copy its
+request ID. On a paired Mac choose the Project with `weave projects`
+and the Computer with `weave process resources --json`. Issue a grant
+with `--connect`, check the receipt and choose **Connect** in the browser.
+[File permissions](files.md#grant-only-the-access-you-need) are separate
+for scoped clients. A permanent Computer needs its exact ID and
+`--trust-shared`. Choose a separate grant for each independent connection.
 
 For inspection only, substitute your Project ID (or `working`) and request ID.
 
@@ -77,6 +101,14 @@ for expiry, narrowing and spending semantics.
 
 ## Run and recover
 
+For a personal link start with `weave_projects`. Pass the chosen ID as
+`project` to file tools, `weave_computers`, `weave_plan`, `weave_processes`
+and `weave_terminal_open`. Use `working` for the original Working Tree.
+A scoped connection already has its Project and omits this argument.
+Calls by Process ID stay on the original Project and Computer even if
+another session changes the active checkout. An incompatible or busy
+target cannot silently redirect a command.
+
 | Client tool | Behaviour |
 | --- | --- |
 | `weave_computers` | Read permitted choices, capabilities, grant limits and the menu revision. |
@@ -86,7 +118,7 @@ for expiry, narrowing and spending semantics.
 | `weave_logs` | Read a bounded page with `id` and an optional byte `cursor`. Use `next` for the next page. If `gap` is true, some output was lost. The stream label and base64 bytes preserve stdout, stderr and Terminal output across text boundaries. |
 | `weave_stop` | Request stop with the Process ID and a new key. Check for the final state and publication. Closing a client or view does not stop work. |
 
-On the owner side, open **Processes → Review** or run `weave compute approvals`.
+For a pending decision, open **Home → Awaiting your approval** or run `weave compute approvals`.
 Check the literal command, client, Project, revision, Computer, duration and
 quote. Approving commits the launch even if the requesting client has gone
 away. A nonzero exit can still publish changes.
@@ -127,7 +159,7 @@ is uncertain, inspect the Terminal before continuing.
 
 ## Disconnect and troubleshoot
 
-* To withdraw access, run `weave compute grants revoke "$grant"`. This
+* Choose **Home → Linked clients → Unlink** or run `weave compute unlink "$grant"`. This
   blocks new calls and refresh, including existing sessions. A running
   Process can still finish and publish. Use `weave process stop "$id"`
   separately if needed. T3 may still display **Signed in** after the server
@@ -161,14 +193,17 @@ The provider's text and JSON storage is backed by the Dispatcher's SQLite
 store. Authorization writes are serialized. Every token identifies a
 single grant and is checked against current Compute policy. OAuth clients
 never receive the raw private binding credential. Access tokens last up
-to 15 minutes, with refresh bounded by seven days and the grant's expiry.
+to 15 minutes. [Refresh credentials rotate](https://github.com/cloudflare/workers-oauth-provider/blob/main/docs/advanced-configuration.md).
+A confirmed personal link retains its client registration through idle
+periods. Scoped refresh remains limited to seven days and the grant's
+expiry. Unfinished personal sign-ins lapse within ten minutes of approval.
 The endpoint has no model or grant-administration tools.
 
 From the repository root with the [build prerequisites](../../cloud/README.md#build-and-configure),
 run the loopback Worker, CLI and SDK checks. They intercept provider traffic.
 
 ```sh
-cargo build -p weave-cli
+cargo build -p weave-cli -p weave-holder
 npm run check --prefix cloud
 WEAVE_TEST_PRIVATE=1 WEAVE_TEST_TREE_CLI="$PWD/target/debug/weave" \
   node --test durable/cloud/test/mcp.test.ts

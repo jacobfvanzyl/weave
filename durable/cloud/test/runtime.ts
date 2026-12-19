@@ -110,8 +110,17 @@ export async function pilot(
     outbound,
     offer: (name?: string) =>
       operator<{ code: string; url: string; expiresAt: number }>("devices/offer", { name }),
-    async restart() {
+    async restart(advanceMs = 0) {
       await mf.dispose();
+      // Change only this isolated Worker's wall clock. Leave device, test
+      // runner, token contents and the persistent SQLite store untouched.
+      if (advanceMs) {
+        const module = config.manifest!.modules["pilot.mjs"];
+        if (module.type !== "esm" || typeof module.contents !== "string" || !Number.isSafeInteger(advanceMs))
+          throw Error("Expected a test clock and a bundled module");
+        module.contents =
+          `{const wall = Date.now; Date.now = () => wall() + ${advanceMs};}\n` + module.contents;
+      }
       mf = start();
       await mf.ready;
     },

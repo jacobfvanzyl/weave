@@ -87,7 +87,8 @@ function matches(g: ComputeGrant, op: Operation, observing = false) {
   const { tree, placement, decision } = op.target;
   const { computers, trustShared, allowMetered, maxSeconds } = g.policy;
   const client = decision?.client;
-  if (!client || tree !== g.tree || !placement || !computers.includes(placement.computer)) return false;
+  if (!client || !tree || !placement) return false;
+  if (!g.personal && (tree !== g.tree || !computers.includes(placement.computer))) return false;
   if (observing) return true;
   return (
     (op.name === "weave_shell" || op.name === "weave_terminal") &&
@@ -95,6 +96,7 @@ function matches(g: ComputeGrant, op: Operation, observing = false) {
     mayExecute(g, op.args.background === true, op.name === "weave_terminal") &&
     (!client.shared || trustShared) &&
     (client.billing !== "metered" || allowMetered) &&
+    (!g.personal || client.billing !== "metered" || (client.monthlyLimitMicros ?? 0) > 0) &&
     !!decision.limitMs &&
     decision.limitMs <= maxSeconds * 1000 &&
     decision.warmMs === 0
@@ -117,7 +119,7 @@ export class ComputeGrants extends Ledger {
     const pending = [];
     for (const row of jobs.slice(0, 64)) {
       const job = this.jobs.read(String(row.id));
-      if (!matches(grant, job.op, true)) continue;
+      if (job.info.tree !== grant.tree || !matches(grant, job.op, true)) continue;
       const { id, state, computer, revision, exitCode, published } = job.info;
       pending.push({ id, state, computer, revision, exitCode, published });
     }
@@ -135,7 +137,10 @@ export class ComputeGrants extends Ledger {
         // Offer only concrete authorized installations. Never combine the
         // owner's automatic default with a different Project or Computer.
         const options = inventory().options.filter(
-          (o) => o.tree === g.tree && o.computer && g.policy.computers.includes(o.computer),
+          (o) =>
+            o.tree &&
+            o.computer &&
+            (g.personal || (o.tree === g.tree && g.policy.computers.includes(o.computer))),
         );
         return { options, defaults: options.length === 1 ? selection(options[0]) : undefined };
       },
@@ -145,18 +150,21 @@ export class ComputeGrants extends Ledger {
           const p = g.policy;
           if (
             !mayExecute(g, r.args.background === true, r.name === "weave_terminal") ||
-            r.tree !== g.tree ||
+            !r.tree ||
+            (!g.personal && r.tree !== g.tree) ||
             (r.name !== "weave_shell" && r.name !== "weave_terminal") ||
             !r.computer ||
-            !p.computers.includes(r.computer) ||
+            (!g.personal && !p.computers.includes(r.computer)) ||
             g.admitted >= p.maxRuns
           )
             return null;
           const needs = inner.resolve(r);
-          if (!needs || needs.tree !== g.tree) return null;
+          if (!needs || needs.tree !== r.tree) return null;
           return {
             ...needs,
-            computers: p.computers.filter((c) => !needs.computers || needs.computers.includes(c)),
+            computers: (g.personal ? [r.computer] : p.computers).filter(
+              (c) => !needs.computers || needs.computers.includes(c),
+            ),
             maxCostMicros: Math.min(needs.maxCostMicros ?? 0, Math.max(0, p.budgetMicros - g.reservedMicros)),
             warmMs: 0,
             client: {
@@ -255,7 +263,7 @@ export class ComputeGrants extends Ledger {
         const { decision, placement: target } = op.target;
         if (!decision?.client || !decision.limitMs || !target) return deny();
         const placement: Placement = {
-          project: g.project,
+          project: g.personal ? m.tree : g.project,
           tree: m.tree,
           directory: m.directory,
           revision: m.revision,
@@ -305,9 +313,9 @@ export class ComputeGrants extends Ledger {
       grant: g.id,
       version: g.version,
       name: g.name,
-      project: g.project,
-      projectName: g.projectName,
-      tree: g.tree,
+      project: g.personal ? info.tree : g.project,
+      projectName: g.personal ? this.projectName(info.tree) : g.projectName,
+      tree: info.tree,
       directory: info.directory,
       revision: info.revision,
       computer: placement.computer,
@@ -357,7 +365,10 @@ export class ComputeGrants extends Ledger {
       // An older client can deny any proposal. A generic "approve once"
       // cannot delegate keyboard control over a persistent shell.
       if ((action.allowControl === true) !== (action.allow && review.terminalControl === true)) return deny();
-      if (action.allow) return g;
+      if (action.allow)
+        return g.personal
+          ? { ...g, project: review.project, projectName: review.projectName, tree: review.tree }
+          : g;
       this.db.prepare("UPDATE compute_reviews SET decision='denied' WHERE id=?").run(action.id);
       return null;
     });

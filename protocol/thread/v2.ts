@@ -301,6 +301,10 @@ export type ComputeGrantState = "active" | "revoked" | "expired";
 export type ComputeGrant = {
   id: string;
   name: string;
+  /** Owner confirmed all current and future Projects and Computers until revocation. */
+  personal?: boolean | null;
+  /** An unfinished personal sign-in becomes unusable at this time. */
+  signInUntil?: number | null;
   project: string;
   projectName: string;
   tree: string;
@@ -358,6 +362,8 @@ export type RegisteredComputer = {
   revoked: boolean;
 };
 export type ComputeAction =
+  | { kind: "lookup"; code: string }
+  | { kind: "link"; request: string; name: string }
   | { kind: "register"; registration: ComputerRegistration }
   | { kind: "computers" }
   | { kind: "unregister"; id: string; publicKey: string }
@@ -371,6 +377,7 @@ export type ComputeAction =
   | { kind: "approvals"; before?: number | null }
   | { kind: "decide"; id: string; approval: string; allow: boolean; allowControl?: boolean | null };
 export type ComputeResult =
+  | { kind: "linkRequest"; request: string; name: string; callback: string; expiresAt: number }
   | { kind: "computers"; computers: RegisteredComputer[] }
   | { kind: "grants"; grants: ComputeGrant[]; before: number | null }
   | { kind: "grant"; grant: ComputeGrant }

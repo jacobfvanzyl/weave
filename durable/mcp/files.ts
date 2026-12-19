@@ -1,5 +1,5 @@
-// One connection names exactly one Project. No caller, repository, path
-// prefix or device credential is supplied by a tool argument.
+// One file request names exactly one admitted Project. No caller,
+// repository, path prefix or device credential comes from a tool argument.
 import { z } from "zod";
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 
@@ -81,8 +81,8 @@ const action = z.discriminatedUnion("kind", [
   fileInputs.remove.extend({ kind: z.literal("remove") }),
 ]);
 export type FileAction = z.infer<typeof action>;
-export type FileIdentity = Pick<ComputeGrant, "id" | "version" | "tree">;
-export type Files = (action: FileAction) => Promise<Record<string, unknown>>;
+export type FileIdentity = Pick<ComputeGrant, "id" | "version" | "tree"> & { projectName?: string };
+export type Files = (action: FileAction, project?: string) => Promise<Record<string, unknown>>;
 export type FileMutation = Extract<FileAction, { kind: "write" | "edit" | "rename" | "remove" }>;
 export function mutation(a: FileAction): a is FileMutation {
   return a.kind === "edit" || a.kind === "write" || a.kind === "rename" || a.kind === "remove";

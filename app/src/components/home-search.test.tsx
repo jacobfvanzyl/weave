@@ -62,6 +62,18 @@ it('shows a waiting Thread and running terminal with no Hosts and no Sessions on
   expect(await screen.findByText(/Working directory retained/)).toBeVisible();
 });
 
+it('opens linked clients from Home and surfaces pending external commands without deciding', async () => {
+  const client = nativeFixture(true);
+  const decide = vi.spyOn(client, 'decideCompute');
+  render(<Empty client={client} />);
+  const queue = await screen.findByRole('region', {name:'External commands'});
+  expect(queue).toHaveTextContent('Awaiting your approval');
+  fireEvent.click(await screen.findByRole('button', {name:'Linked clients'}));
+  const dialog = await screen.findByRole('dialog', {name:'Linked clients'});
+  expect(await within(dialog).findByText('No linked clients yet.')).toBeVisible();
+  expect(decide).not.toHaveBeenCalled();
+});
+
 it('opens the original native request and never decides on the person’s behalf', async () => {
   const client = nativeFixture();
   render(<Empty client={client} />);

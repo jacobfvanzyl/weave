@@ -991,6 +991,10 @@ pub enum ComputeGrantState {
 pub struct ComputeGrant {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub personal: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_until: Option<u64>,
     pub project: String,
     pub project_name: String,
     pub tree: String,
@@ -1101,6 +1105,13 @@ pub struct RegisteredComputer {
     deny_unknown_fields
 )]
 pub enum ComputeAction {
+    Lookup {
+        code: String,
+    },
+    Link {
+        request: String,
+        name: String,
+    },
     Register {
         registration: ComputerRegistration,
     },
@@ -1163,6 +1174,14 @@ pub enum ComputeAction {
     deny_unknown_fields
 )]
 pub enum ComputeResult {
+    LinkRequest {
+        request: String,
+        name: String,
+        callback: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        expires_at: u64,
+    },
     Computers {
         computers: Vec<RegisteredComputer>,
     },
