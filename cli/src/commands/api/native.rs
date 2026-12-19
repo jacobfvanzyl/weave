@@ -176,15 +176,41 @@ async fn read<T: serde::de::DeserializeOwned>(wire: &mut Carried) -> anyhow::Res
 // time and discard the connection on error, including a timeout.
 pub(super) struct Directory(Carried);
 
+pub(super) enum FileSource {
+    Stream(Via),
+    Paged(Directory),
+}
+
 impl Directory {
     pub(super) async fn connect() -> anyhow::Result<Self> {
+        let (via, _) = Self::target().await?;
+        Self::open(&via).await
+    }
+
+    async fn target() -> anyhow::Result<(Via, bool)> {
         let (api, via) = timeout(WAIT, connect()).await??;
         ensure!(
             api.hello().features.iter().any(|s| s == NATIVE_DIRECTORY),
             "Dispatcher has no native Thread directory. Configure a v2 directory for native runs and Bots."
         );
+        let stream = api
+            .hello()
+            .features
+            .iter()
+            .any(|s| s == weave_host_client::download::FEATURE);
         api.shutdown().await;
-        Self::open(&via).await
+        Ok((via, stream))
+    }
+
+    // Preserve local Dispatcher precedence and verify the remote identity
+    // before disclosing a path. Never fall back after a refused download.
+    pub(super) async fn file_source() -> anyhow::Result<FileSource> {
+        let (via, stream) = Self::target().await?;
+        if stream && matches!(via, Via::Paired { .. }) {
+            Ok(FileSource::Stream(via))
+        } else {
+            Ok(FileSource::Paged(Self::open(&via).await?))
+        }
     }
 
     async fn open(via: &Via) -> anyhow::Result<Self> {

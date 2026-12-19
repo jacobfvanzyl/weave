@@ -12,6 +12,7 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use clap::Args;
 use clap::Subcommand;
+use weave_host_client::download::download;
 use weave_remote::pairing::random_id;
 use weave_thread_protocol::v2::DirectoryReply;
 use weave_thread_protocol::v2::DirectoryRequest;
@@ -21,6 +22,7 @@ use weave_thread_protocol::v2::TreeResult;
 
 use super::call::Call;
 use super::native::Directory;
+use super::native::FileSource;
 
 const CHUNK: usize = 256 * 1024;
 const MAX_FILE: u64 = 256 * 1024 * 1024;
@@ -171,7 +173,8 @@ async fn read_into(
     mut output: impl Write,
     terminal: bool,
 ) -> anyhow::Result<()> {
-    let mut buffer = Vec::with_capacity(CHUNK + 3);
+    let mut buffer = Vec::with_capacity(CHUNK);
+    let mut pending = Vec::new();
     let mut metadata = None;
     let mut offset = 0;
     loop {
@@ -205,9 +208,9 @@ async fn read_into(
             "file identity or size changed"
         );
         ensure!(data.len() <= CHUNK.div_ceil(3) * 4, "invalid file chunk");
-        let carry = buffer.len();
+        buffer.clear();
         STANDARD.decode_vec(data, &mut buffer)?;
-        let count = buffer.len() - carry;
+        let count = buffer.len();
         ensure!(
             count <= CHUNK && (size == 0 || count > 0),
             "invalid file chunk"
@@ -217,14 +220,7 @@ async fn read_into(
             end <= size && next == (end < size).then_some(end),
             "inconsistent file length"
         );
-        let ready = if terminal {
-            terminal_prefix(&buffer, next.is_none())?
-        } else {
-            buffer.len()
-        };
-        output.write_all(&buffer[..ready])?;
-        output.flush()?;
-        buffer.drain(..ready);
+        emit(&mut output, terminal, &mut pending, &buffer, next.is_none())?;
         if next.is_none() {
             return Ok(());
         }
@@ -232,6 +228,24 @@ async fn read_into(
         revision = Some(at);
         metadata = Some((size, executable));
     }
+}
+
+fn emit(
+    output: &mut impl Write,
+    terminal: bool,
+    buffer: &mut Vec<u8>,
+    bytes: &[u8],
+    last: bool,
+) -> std::io::Result<()> {
+    if terminal {
+        buffer.extend_from_slice(bytes);
+        let ready = terminal_prefix(buffer, last).map_err(std::io::Error::other)?;
+        output.write_all(&buffer[..ready])?;
+        buffer.drain(..ready);
+    } else {
+        output.write_all(bytes)?;
+    }
+    output.flush()
 }
 
 pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
@@ -246,17 +260,33 @@ pub async fn command(action: Tree) -> anyhow::Result<ExitCode> {
             offset,
         },
         Tree::Read { path, revision } => {
-            let output = std::io::stdout();
+            let mut output = std::io::stdout();
             let terminal = output.is_terminal();
-            let mut directory = Directory::connect().await?;
-            read_into(
-                path,
-                revision,
-                async |action| send_on(&mut directory, action).await,
-                output,
-                terminal,
-            )
-            .await?;
+            match Directory::file_source().await? {
+                FileSource::Stream(via) => {
+                    let mut buffer = Vec::new();
+                    download(
+                        &via,
+                        &path,
+                        revision.as_deref(),
+                        None,
+                        |bytes, received, size| {
+                            emit(&mut output, terminal, &mut buffer, bytes, received == size)
+                        },
+                    )
+                    .await?;
+                }
+                FileSource::Paged(mut directory) => {
+                    read_into(
+                        path,
+                        revision,
+                        async |action| send_on(&mut directory, action).await,
+                        output,
+                        terminal,
+                    )
+                    .await?
+                }
+            }
             return Ok(ExitCode::SUCCESS);
         }
         Tree::Write {
