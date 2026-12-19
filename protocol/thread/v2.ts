@@ -384,7 +384,67 @@ export type ComputeResult =
   | { kind: "approvals"; approvals: ComputeReview[]; before: number | null }
   | { kind: "decision"; id: string; allow: boolean };
 
+// Compute v1. Omit the tree to use private machine storage.
+export type CommandAction =
+  | { kind: "inventory" }
+  | { kind: "attachments"; computer?: string | null }
+  | { kind: "attach"; computer: string; tree: string; key: string; revision?: number | null }
+  | { kind: "detach"; computer: string; tree: string; key: string }
+  | { kind: "exec"; computer: string; command: string; key?: string | null; pty?: boolean | null; tree?: string | null; revision?: number | null; waitMs?: number | null }
+  | { kind: "commands"; computer?: string | null; before?: number | null }
+  | { kind: "status"; id: string }
+  | { kind: "wait"; id: string; waitMs?: number | null }
+  | { kind: "output"; id: string; cursor?: number | null; screen?: boolean | null }
+  | { kind: "stop"; id: string; key: string }
+  | { kind: "input"; id: string; key: string; epoch: number; text: string }
+  | { kind: "resize"; id: string; key: string; epoch: number; columns: number; rows: number }
+  | { kind: "handoff"; id: string; key: string; epoch: number; threadId?: string | null }
+  | { kind: "extend"; id: string; key: string; hours?: number | null; keepAlive?: boolean | null };
+export type NamedComputer = {
+  id: string;
+  os: string;
+  arch: string;
+  managed: boolean;
+  available: boolean;
+  limitCents: number | null;
+};
+export type TreeAttachment = {
+  computer: string;
+  tree: string;
+  name: string;
+  revision: number;
+  explicit: boolean;
+  busy: boolean;
+};
+export type CommandInfo = {
+  id: string;
+  name: string;
+  computer: string;
+  tree: string | null;
+  revision: number | null;
+  published: number | null;
+  pty: boolean;
+  state: ProcessState;
+  exitCode: number | null;
+  createdAt: number;
+  startedAt: number | null;
+  deadline: number | null;
+  controller: string | null;
+  epoch: number;
+  detail: string;
+};
+export type CommandResult =
+  | { kind: "inventory"; computers: NamedComputer[] }
+  | { kind: "attachments"; attachments: TreeAttachment[] }
+  | { kind: "attached"; attachment: TreeAttachment }
+  | { kind: "detached"; computer: string; tree: string }
+  | { kind: "commands"; commands: CommandInfo[]; before: number | null }
+  | { kind: "execution"; info: CommandInfo; key?: string | null; output: ProcessChunk[]; next: number; gap: boolean; screen: string | null }
+  | { kind: "waiting"; id: string; message: string }
+  | { kind: "refused"; message: string };
+
 export type DirectoryRequest =
+  | { kind: "command"; action: CommandAction }
   | { kind: "compute"; action: ComputeAction }
   | { kind: "projectGit"; project: string; action: GitAction }
   | { kind: "projects" }
@@ -406,6 +466,7 @@ export type DirectoryRequest =
   | { kind: "turnIntoBot"; threadId: string; key: string; name: string; instructions: string }
   | { kind: "bots" };
 export type DirectoryReply =
+  | { kind: "command"; result: CommandResult }
   | { kind: "compute"; result: ComputeResult }
   | { kind: "projectGit"; project: string; result: GitResult }
   | { kind: "projects"; projects: CloudProject[]; links: ProjectThread[] }
@@ -449,6 +510,7 @@ export type ProcessAction =
       command?: string | null;
       background?: boolean | null;
       shell?: string | null;
+      script?: string | null;
       name?: string | null;
       tree?: string | null;
       choice?: string | null;

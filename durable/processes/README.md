@@ -1,21 +1,15 @@
-# Shared Processes (WVE-325)
+# Command execution
 
-A Process belongs to the person. Its originating Thread, an optional home
-Session and any number of viewers can come and go. Use the
-[public operations](../../protocol/api/README.md#processes) or the app to
-find it by its `wp-` ID. The ID grants no access.
+The user-facing resource is a command on a named Computer. Start with
+[Compute](../../protocol/api/README.md#compute). The private Process
+record retains the original `wp-` ID, caller, proposal, approval and
+publication evidence. An ID never grants access.
 
-| Launch | In Pi | After the turn |
-| --- | --- | --- |
-| Fresh command | `weave_shell({ command })` | Pi waits for exit and publication. Cancelling the turn requests a stop. |
-| Background Process | `weave_shell({ command, background: true })` | Returns a Process ID. Stdin stays open. |
-| Persistent Terminal | `weave_terminal({ shell: "sh" })` | Returns a Process ID. The shell keeps its directory, environment and screen. |
-
-The two persistent modes survive closing a view, Session or Thread. A
-command moved to the background keeps its original closed stdin. A
-person's own CLI or app launch has no owning turn. Closing a client
-disconnects its observer. Only an explicit stop, an applicable deadline,
-turn cancellation for a fresh Pi command, or the program exiting ends work.
+The hosted service exposes `weave_exec` for both ordinary commands and
+PTYs. A command may return immediately with output or keep running under
+its ID. A Terminal Block is a viewer with input and resize controls.
+Closing it releases the view. The embedded Process API and fixtures retain
+the previous operations for stored calls and older non-cloud integrations.
 
 ## Embedding
 

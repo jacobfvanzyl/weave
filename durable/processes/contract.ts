@@ -71,15 +71,18 @@ export function checked(action: ProcessAction, limited = false): ProcessAction {
 export function validateLaunch({
   command,
   shell,
+  script,
   background,
   name,
 }: Extract<ProcessAction, { kind: "plan" }>) {
   if (
     command == null
       ? background != null || (shell != null && !/^(bash|sh|zsh)$/.test(shell))
-      : shell != null || !command.trim() || command.includes("\0")
+      : shell != null || script != null || !command.trim() || command.includes("\0")
   )
     throw new ProcessRequestError("Specify a command or an interactive shell");
+  if (script != null && (!shell || !script.trim() || !script.isWellFormed() || script.includes("\0")))
+    throw new ProcessRequestError("Specify a valid PTY command");
   if (name != null && (name.length > 80 || !name.trim() || /[\x00-\x1f\x7f]/.test(name)))
     throw new ProcessRequestError("Use a short Process name");
 }

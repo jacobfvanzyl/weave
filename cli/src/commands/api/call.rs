@@ -1,5 +1,6 @@
 // Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
+use weave_thread_protocol::v2::CommandAction;
 use weave_thread_protocol::v2::ComputeAction;
 use weave_thread_protocol::v2::ComputePolicy;
 use weave_thread_protocol::v2::ComputerRegistration;
@@ -155,6 +156,79 @@ pub enum Call {
         expected: String,
         key: String,
     },
+    #[serde(rename = "compute.inventory")]
+    ComputeInventory {},
+    #[serde(rename = "compute.attachments")]
+    ComputeAttachments { computer: Option<String> },
+    #[serde(rename = "compute.attach")]
+    ComputeAttach {
+        computer: String,
+        tree: String,
+        key: String,
+        revision: Option<u64>,
+    },
+    #[serde(rename = "compute.detach")]
+    ComputeDetach {
+        computer: String,
+        tree: String,
+        key: String,
+    },
+    #[serde(rename = "compute.exec")]
+    ComputeExec {
+        computer: String,
+        command: String,
+        key: Option<String>,
+        pty: Option<bool>,
+        tree: Option<String>,
+        revision: Option<u64>,
+        wait_ms: Option<u64>,
+    },
+    #[serde(rename = "compute.commands")]
+    ComputeCommands {
+        computer: Option<String>,
+        before: Option<u64>,
+    },
+    #[serde(rename = "compute.status")]
+    ComputeStatus { id: String },
+    #[serde(rename = "compute.wait")]
+    ComputeWait { id: String, wait_ms: Option<u64> },
+    #[serde(rename = "compute.output")]
+    ComputeOutput {
+        id: String,
+        cursor: Option<u64>,
+        screen: Option<bool>,
+    },
+    #[serde(rename = "compute.stop")]
+    ComputeStop { id: String, key: String },
+    #[serde(rename = "compute.input")]
+    ComputeInput {
+        id: String,
+        key: String,
+        epoch: u64,
+        text: String,
+    },
+    #[serde(rename = "compute.resize")]
+    ComputeResize {
+        id: String,
+        key: String,
+        epoch: u64,
+        columns: u64,
+        rows: u64,
+    },
+    #[serde(rename = "compute.handoff")]
+    ComputeHandoff {
+        id: String,
+        key: String,
+        epoch: u64,
+        thread_id: Option<String>,
+    },
+    #[serde(rename = "compute.extend")]
+    ComputeExtend {
+        id: String,
+        key: String,
+        hours: Option<u64>,
+        keep_alive: Option<bool>,
+    },
     #[serde(rename = "compute.register")]
     ComputeRegister { registration: ComputerRegistration },
     #[serde(rename = "compute.computers")]
@@ -213,6 +287,7 @@ pub enum Call {
         command: Option<String>,
         background: Option<bool>,
         shell: Option<String>,
+        script: Option<String>,
         name: Option<String>,
         tree: Option<String>,
         choice: Option<String>,
@@ -552,6 +627,124 @@ impl Call {
                     None => DirectoryRequest::Tree { action },
                 })
             }
+            Self::ComputeInventory {} => Some(DirectoryRequest::Command {
+                action: CommandAction::Inventory {},
+            }),
+            Self::ComputeAttachments { computer } => Some(DirectoryRequest::Command {
+                action: CommandAction::Attachments { computer },
+            }),
+            Self::ComputeAttach {
+                computer,
+                tree,
+                key,
+                revision,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Attach {
+                    computer,
+                    tree,
+                    key,
+                    revision,
+                },
+            }),
+            Self::ComputeDetach {
+                computer,
+                tree,
+                key,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Detach {
+                    computer,
+                    tree,
+                    key,
+                },
+            }),
+            Self::ComputeExec {
+                computer,
+                command,
+                key,
+                pty,
+                tree,
+                revision,
+                wait_ms,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Exec {
+                    computer,
+                    command,
+                    key,
+                    pty,
+                    tree,
+                    revision,
+                    wait_ms,
+                },
+            }),
+            Self::ComputeCommands { computer, before } => Some(DirectoryRequest::Command {
+                action: CommandAction::Commands { computer, before },
+            }),
+            Self::ComputeStatus { id } => Some(DirectoryRequest::Command {
+                action: CommandAction::Status { id },
+            }),
+            Self::ComputeWait { id, wait_ms } => Some(DirectoryRequest::Command {
+                action: CommandAction::Wait { id, wait_ms },
+            }),
+            Self::ComputeOutput { id, cursor, screen } => Some(DirectoryRequest::Command {
+                action: CommandAction::Output { id, cursor, screen },
+            }),
+            Self::ComputeStop { id, key } => Some(DirectoryRequest::Command {
+                action: CommandAction::Stop { id, key },
+            }),
+            Self::ComputeInput {
+                id,
+                key,
+                epoch,
+                text,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Input {
+                    id,
+                    key,
+                    epoch,
+                    text,
+                },
+            }),
+            Self::ComputeResize {
+                id,
+                key,
+                epoch,
+                columns,
+                rows,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Resize {
+                    id,
+                    key,
+                    epoch,
+                    columns,
+                    rows,
+                },
+            }),
+            Self::ComputeHandoff {
+                id,
+                key,
+                epoch,
+                thread_id,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Handoff {
+                    id,
+                    key,
+                    epoch,
+                    thread_id,
+                },
+            }),
+            Self::ComputeExtend {
+                id,
+                key,
+                hours,
+                keep_alive,
+            } => Some(DirectoryRequest::Command {
+                action: CommandAction::Extend {
+                    id,
+                    key,
+                    hours,
+                    keep_alive,
+                },
+            }),
             Self::ComputeRegister { registration } => {
                 let action = ComputeAction::Register { registration };
                 Some(DirectoryRequest::Compute {
@@ -691,6 +884,7 @@ impl Call {
                 command,
                 background,
                 shell,
+                script,
                 name,
                 tree,
                 choice,
@@ -701,6 +895,7 @@ impl Call {
                     command,
                     background,
                     shell,
+                    script,
                     name,
                     tree,
                     choice,

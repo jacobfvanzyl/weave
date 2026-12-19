@@ -9,7 +9,7 @@ function inherited(s: PolicyState, services: Services): Selection | null {
   return s.home ? services.session(s.home) : { tree: s.tree, ...services.defaults };
 }
 
-function eligible(s: PolicyState, services: Services) {
+export function eligible(s: PolicyState, services: Services) {
   const d = s.template?.definition;
   return choices(services.resources?.() ?? []).filter(
     (o) =>

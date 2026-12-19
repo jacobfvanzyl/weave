@@ -185,8 +185,8 @@ test(
       first = false;
       return {
         call_id: "shell",
-        name: "weave_shell",
-        arguments: JSON.stringify({ command: "printf via-pi > project" }),
+        name: "weave_exec",
+        arguments: JSON.stringify({ computer: "desk", tree: "working", command: "printf via-pi > project" }),
       };
     };
     await thread.submit("go", "Test");

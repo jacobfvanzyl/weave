@@ -15,7 +15,13 @@ import { monitor, requestStop, type Context } from "./runner.ts";
 import { control, list, person, type Access } from "./controls.ts";
 
 export type Inventory = { options: readonly ResourceOption[]; defaults?: Selection };
-type Origin = { caller: string; threadId: string | null; inputNotice?: string; constraints?: Constraints };
+type Origin = {
+  checkout?: string;
+  caller: string;
+  threadId: string | null;
+  inputNotice?: string;
+  constraints?: Constraints;
+};
 type Identity = Pick<Operation, "key" | "name" | "args">;
 export const clientPrefix = "client:";
 const owner: Origin = { caller: person, threadId: null };
@@ -24,7 +30,7 @@ const owner: Origin = { caller: person, threadId: null };
 // synchronously in the same transaction as the first launch intent.
 export type Clients = {
   active(id: string): boolean;
-  resources(id: string): Inventory;
+  resources(id: string, checkout?: string): Inventory;
   label?(id: string): string;
   terminalControl?(id: string): boolean;
   permits?(id: string, action: ClientAction): boolean;
@@ -35,7 +41,7 @@ export type Clients = {
 type Options = {
   pool: ComputerPool;
   policy(caller: string, atRevision?: number): Policy;
-  resources?(): Inventory;
+  resources?(checkout?: string): Inventory;
   clients?: Clients;
   // Resolve personal defaults or a Thread's binding even without a home.
   select(caller: string, request: Resolve): Selected | null | Promise<Selected | null>;
@@ -48,13 +54,25 @@ type Options = {
 // Keep that observation local to one proposal, even with concurrent plans.
 type Selected = Selection & { atRevision?: number };
 type Launch = Extract<ProcessAction, { kind: "plan" }>;
+
+// The activity list is searchable. Keep arguments, paths, assignments and
+// shell syntax in the private approval instead of copying them into titles.
+function title(action: Launch, mode: string) {
+  if (action.name) return action.name;
+  const first = /^\s*(?:'([A-Za-z][\w.+-]{0,31})'|([A-Za-z][\w.+-]{0,31}))(?=\s|$)/.exec(
+    action.command ?? action.script ?? "",
+  );
+  const tool = first?.[1] ?? first?.[2];
+  if (mode === "terminal") return tool ? "Terminal · " + tool : "Terminal";
+  return tool ?? (mode === "command" ? "Command" : "Background");
+}
 function launch(request: Resolve): Launch {
   const { args, key, name } = request;
   if (
     !key ||
     !["weave_shell", "weave_terminal"].includes(name) ||
     (name === "weave_shell" ? !args.command || "shell" in args : "command" in args || "background" in args) ||
-    Object.keys(args).some((k) => !["command", "name", "shell", "background"].includes(k))
+    Object.keys(args).some((k) => !["command", "name", "shell", "script", "background"].includes(k))
   )
     throw Error(inaccessible);
   const action = checked({ kind: "plan", key, ...args } as Launch) as Launch;
@@ -183,16 +201,16 @@ export class Processes implements Context, Access {
     await Promise.all(this.#locks.values());
   }
 
-  async #resources(caller: string) {
+  async #resources(caller: string, checkout?: string) {
     const inventory = caller.startsWith(clientPrefix)
-      ? this.#options.clients?.resources(caller.slice(clientPrefix.length))
-      : this.#options.resources?.();
+      ? this.#options.clients?.resources(caller.slice(clientPrefix.length), checkout)
+      : this.#options.resources?.(checkout);
     if (!inventory) throw Error(inaccessible);
     return processChoices(inventory.options, inventory.defaults);
   }
 
   protected async plan(
-    { caller, threadId, inputNotice, constraints }: Origin,
+    { caller, threadId, inputNotice, constraints, checkout }: Origin,
     request: Resolve,
     pick?: Pick<Launch, "choice" | "expected">,
   ): Promise<Job> {
@@ -212,8 +230,8 @@ export class Processes implements Context, Access {
       // Exact retries above recover the original plan even after a change.
       // A client without an explicit choice can use only its own offered
       // default, never the paired owner's default or an arbitrary tree.
-      if (pick || caller.startsWith(clientPrefix)) {
-        const menu = await this.#resources(caller);
+      if (pick || constraints || caller.startsWith(clientPrefix)) {
+        const menu = await this.#resources(caller, checkout);
         const compatible = !constraints
           ? menu.options
           : menu.options.filter((o) => {
@@ -266,8 +284,7 @@ export class Processes implements Context, Access {
       };
       const mode = program(op)!.mode;
       const id = "wp-" + randomBytes(16).toString("base64url");
-      const name =
-        action.name ?? (mode === "command" ? "Command" : mode === "background" ? "Background" : "Terminal");
+      const name = title(action, mode);
       const plan: Plan = {
         kind: "plan",
         id,
@@ -451,14 +468,14 @@ export class Processes implements Context, Access {
   }
 
   // Called by the authenticated directory only.
-  person(raw: ProcessAction): Promise<ProcessResult> {
-    return this.#request(owner, raw);
+  person(raw: ProcessAction, constraints?: Constraints, checkout?: string): Promise<ProcessResult> {
+    return this.#request({ ...owner, constraints, checkout }, raw);
   }
 
   // Bind once to the immutable, authenticated subject, never to an ID in
   // tool arguments. No provider, connection, grant or approval method is
   // reachable from the returned object.
-  client(id: string): ProcessClient {
+  client(id: string, checkout?: string): ProcessClient {
     if (typeof id !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw Error(inaccessible);
     const caller = clientPrefix + id;
     if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
@@ -470,7 +487,7 @@ export class Processes implements Context, Access {
           (!this.#options.clients?.permits || this.#options.clients.permits(id, raw) === true);
         try {
           if (!permitted()) throw Error(inaccessible);
-          const result = await this.#request({ caller, threadId: null, constraints }, raw);
+          const result = await this.#request({ caller, threadId: null, constraints, checkout }, raw);
           if (permitted()) return result;
         } catch (error) {
           if (error instanceof ProcessRequestError && !this.#closed && this.#active(caller))

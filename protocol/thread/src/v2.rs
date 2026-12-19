@@ -1210,7 +1210,212 @@ pub enum ComputeResult {
     rename_all_fields = "camelCase",
     deny_unknown_fields
 )]
+pub enum CommandAction {
+    Inventory {},
+    Attachments {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+    },
+    Attach {
+        computer: String,
+        tree: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+    },
+    Detach {
+        computer: String,
+        tree: String,
+        key: String,
+    },
+    Exec {
+        computer: String,
+        command: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pty: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        revision: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u64>,
+    },
+    Commands {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        computer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<u64>,
+    },
+    Status {
+        id: String,
+    },
+    Wait {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        wait_ms: Option<u64>,
+    },
+    Output {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<bool>,
+    },
+    Stop {
+        id: String,
+        key: String,
+    },
+    Input {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        text: String,
+    },
+    Resize {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        columns: u64,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        rows: u64,
+    },
+    Handoff {
+        id: String,
+        key: String,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        epoch: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread_id: Option<String>,
+    },
+    Extend {
+        id: String,
+        key: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hours: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep_alive: Option<bool>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct NamedComputer {
+    pub id: String,
+    pub os: String,
+    pub arch: String,
+    pub managed: bool,
+    pub available: bool,
+    pub limit_cents: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TreeAttachment {
+    pub computer: String,
+    pub tree: String,
+    pub name: String,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub revision: u64,
+    pub explicit: bool,
+    pub busy: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct CommandInfo {
+    pub id: String,
+    pub name: String,
+    pub computer: String,
+    pub tree: Option<String>,
+    pub revision: Option<u64>,
+    pub published: Option<u64>,
+    pub pty: bool,
+    pub state: ProcessState,
+    pub exit_code: Option<u64>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub created_at: u64,
+    pub started_at: Option<u64>,
+    pub deadline: Option<u64>,
+    pub controller: Option<String>,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub epoch: u64,
+    pub detail: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum CommandResult {
+    Inventory {
+        computers: Vec<NamedComputer>,
+    },
+    Attachments {
+        attachments: Vec<TreeAttachment>,
+    },
+    Attached {
+        attachment: TreeAttachment,
+    },
+    Detached {
+        computer: String,
+        tree: String,
+    },
+    Commands {
+        commands: Vec<CommandInfo>,
+        before: Option<u64>,
+    },
+    Execution {
+        info: Box<CommandInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        output: Vec<ProcessChunk>,
+        #[serde(deserialize_with = "safe_integer")]
+        #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+        next: u64,
+        gap: bool,
+        screen: Option<String>,
+    },
+    Waiting {
+        id: String,
+        message: String,
+    },
+    Refused {
+        message: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum DirectoryRequest {
+    Command {
+        action: CommandAction,
+    },
     Compute {
         action: Box<ComputeAction>,
     },
@@ -1293,6 +1498,9 @@ pub enum DirectoryRequest {
     deny_unknown_fields
 )]
 pub enum DirectoryReply {
+    Command {
+        result: Box<CommandResult>,
+    },
     Compute {
         result: Box<ComputeResult>,
     },
@@ -1486,6 +1694,8 @@ pub enum ProcessAction {
         background: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shell: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        script: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

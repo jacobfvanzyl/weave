@@ -18,8 +18,8 @@ export function status(info: ProcessInfo, now: number): ProcessInfo {
       ...info,
       detail:
         info.hourMicros == null
-          ? "Time limit approaching. This Process cannot be extended."
-          : "Time limit approaching. Extend this Process to keep it running.",
+          ? "Time limit approaching. This command cannot be extended."
+          : "Time limit approaching. Extend this command to keep it running.",
     };
   }
   return info;

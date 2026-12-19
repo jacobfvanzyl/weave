@@ -38,6 +38,7 @@ export type Reservation = {
   request: Execution;
   state: "acquired" | "prepared" | "installing" | "attached" | "detached" | "released";
   missing?: number;
+  synchronized?: true;
   run?: Run;
 };
 

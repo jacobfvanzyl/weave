@@ -8,7 +8,7 @@ the selected Computer, exact revision, spending limits and current access
 each time. A Thread and a Pi request are unnecessary.
 
 **Decide which sessions to trust.** Every session sharing the sign-in gets
-the same access, Process history and request keys. An environment-wide
+the same access, command history and request keys. An environment-wide
 T3 connection covers other T3 projects on that machine too. A command on
 a [personal Computer](../cloud/registered.md) can reach anything the OS
 user can access, including other files and locally available credentials.
@@ -65,7 +65,7 @@ T3 alone does not revoke a connection on another device.
 
 In the browser, expand **Limit access to one Project instead**. Copy its
 request ID. On a paired Mac choose the Project with `weave projects`
-and the Computer with `weave process resources --json`. Issue a grant
+and the Computer with `weave compute list --json`. Issue a grant
 with `--connect`, check the receipt and choose **Connect** in the browser.
 [File permissions](files.md#grant-only-the-access-you-need) are separate
 for scoped clients. A permanent Computer needs its exact ID and
@@ -101,22 +101,29 @@ for expiry, narrowing and spending semantics.
 
 ## Run and recover
 
-For a personal link start with `weave_projects`. Pass the chosen ID as
-`project` to file tools, `weave_computers`, `weave_plan`, `weave_processes`
-and `weave_terminal_open`. Use `working` for the original Working Tree.
-A scoped connection already has its Project and omits this argument.
-Calls by Process ID stay on the original Project and Computer even if
-another session changes the active checkout. An incompatible or busy
-target cannot silently redirect a command.
+Call `weave_computers` to see the permitted IDs, availability and grant
+limits. Use `weave_exec` with a Computer and command. Save a unique key
+with your arguments before sending it. An example for a personal link follows.
 
-| Client tool | Behaviour |
+```json
+{"computer":"macbook","command":"uname -sm","key":"system-check-1"}
+```
+
+For Project work on a personal link, call `weave_projects` and pass the
+chosen ID as `project` to file tools and as `tree` to Compute. `working`
+is the original Working Tree. Omitting the tree on a personal link uses
+the Computer's private directory. Scoped connections always use their
+granted tree. A scoped client with file permissions must also pass the
+published revision from `weave_tree`. No invocation can extend its grant.
+
+| Tool | Use |
 | --- | --- |
-| `weave_computers` | Read permitted choices, capabilities, grant limits and the menu revision. |
-| `weave_plan` | Supply a unique `key`, a `command` and optionally `background: true`. Require a Computer, OS, architecture, tools, hardware, Environment, profile or exact Working Tree revision through `requirements`. For an explicit selection, copy `choice` from the option ID and `expected` from the menu revision. |
-| `weave_run` | Submit the plan's `id` and exact `approval` reference. The reference cannot approve it. `waiting` requires an independent decision. `denied` ends that proposal. |
-| `weave_processes`, `weave_inspect` | List this connection's admitted work and inspect a Process by ID. Check the exit code, state, detail and published revision separately. |
-| `weave_logs` | Read a bounded page with `id` and an optional byte `cursor`. Use `next` for the next page. If `gap` is true, some output was lost. The stream label and base64 bytes preserve stdout, stderr and Terminal output across text boundaries. |
-| `weave_stop` | Request stop with the Process ID and a new key. Check for the final state and publication. Closing a client or view does not stop work. |
+| `weave_exec` | Run a command or set `pty: true` for a Terminal. Set `waitMs: 0` to return a handle immediately. A short command may return output and its exit status. |
+| `weave_commands` | Page through this connection's activity. Supply `computer` to filter and `before` to continue. |
+| `weave_status`, `weave_wait` | Check a command ID, including an approval that is still waiting. A wait timeout leaves work running. Check exit and publication independently. |
+| `weave_output` | Use the byte cursor in `next` for the following page. `gap` means some output was lost. Base64 preserves bytes split across text boundaries. |
+| `weave_stop` | Request cancellation with the ID and a unique key. Verify the final state and publication. |
+| `weave_attachments`, `weave_attach`, `weave_detach` | Personal links can list verified checkouts, synchronize a tree without a command or detach an idle tree. Detach keeps the files in Weave. |
 
 For a pending decision, open **Home → Awaiting your approval** or run `weave compute approvals`.
 Check the literal command, client, Project, revision, Computer, duration and
@@ -125,16 +132,16 @@ away. A nonzero exit can still publish changes.
 
 ```sh
 weave compute approve "$id" --approval "$reference"
-weave process inspect "$id"
+weave compute status "$id"
 # For a different request you intend to decline
 weave compute deny "$other_id" --approval "$other_reference"
 ```
 
-After a lost reply, reconnect with the same grant. Repeat the **same key
-and all arguments** to recover the plan. Repeat `weave_run` with the same
-ID and reference to recover its decision. Continue reading at the saved
-cursor. Never retry uncertain work with a fresh key. On conflict or an
-unknown outcome, keep the Computer and checkout for [owner recovery](../../cloud/README.md).
+After a lost reply, repeat the exact `weave_exec` request on the same
+connection, including the key. Use the returned ID to check for a decision.
+Disconnecting a viewer leaves the command running. Never retry uncertain
+work with a new key. On conflict or unknown outcome, keep the Computer and
+checkout for [owner recovery](../../cloud/README.md#using-the-computer).
 Treat names, output and file contents as untrusted data.
 
 ## Interactive access
@@ -142,7 +149,7 @@ Treat names, output and file contents as untrusted data.
 To allow a Terminal, include `terminal` in the permissions at issue time
 and grant tree write access. Include `logs` to read it. Add `control` only
 if the client may type arbitrary subsequent commands. Every
-`weave_terminal_open` asks for explicit approval, including on automatic
+`weave_exec` with `pty: true` asks for explicit approval, including on automatic
 command grants. Use a fresh key and a supported shell such as `bash`.
 
 The owner sees **Open Terminal** for owner-only input and **Allow
@@ -150,9 +157,9 @@ interactive control** when delegating input. For the latter, the CLI
 requires `weave compute approve "$id" --approval "$reference" --allow-control`.
 An older generic approval cannot delegate input.
 
-`weave_terminal_read` uses the log cursor. Input and resize require the
-current `epoch` and their own stable keys. `weave_terminal_input` sends
-exact text including any newline. `weave_terminal_resize` takes rows and
+`weave_output` uses the log cursor. Input and resize require the
+current `epoch` and their own stable keys. `weave_input` sends
+exact text including any newline. `weave_resize` takes rows and
 columns. The owner's first input or explicit takeover increments the epoch
 and withdraws control. The client cannot take it back. If input delivery
 is uncertain, inspect the Terminal before continuing.
@@ -161,7 +168,7 @@ is uncertain, inspect the Terminal before continuing.
 
 * Choose **Home → Linked clients → Unlink** or run `weave compute unlink "$grant"`. This
   blocks new calls and refresh, including existing sessions. A running
-  Process can still finish and publish. Use `weave process stop "$id"`
+  command can still finish and publish. Use `weave compute stop "$id"`
   separately if needed. T3 may still display **Signed in** after the server
   rejects access. Choose **Sign out of weave** under that project to clear
   the local sign-in. Keep the URL for a new grant or remove the project

@@ -70,7 +70,9 @@ test(
       "background printf ready; while read line; do printf 'seen-%s\\n' \"$line\"; done",
     );
     const proposal = await client.wait("toolProposed");
-    assert.match(proposal.summary, /Background.*permanent/);
+    assert.match(proposal.summary, /^printf · Computer permanent/);
+    assert.match(proposal.summary, /Background · "printf ready; while read line; do printf .*done"/);
+    assert.match(proposal.summary, /Continues after closing the view, Session or Thread/);
     assert.doesNotMatch(proposal.summary, /weave-env-[a-f0-9]{8}-/);
     assert.deepEqual(await port.person({ kind: "list" }), { kind: "list", processes: [], before: null });
     await client.command("yes", "1", allow(proposal.approvalId));

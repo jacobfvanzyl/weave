@@ -1,7 +1,14 @@
+import { TransferPending } from "../compute/receipts.ts";
+import { attachments, type Checkpoint, type Mount } from "./attachments.ts";
+import { command, parseCommand, refused } from "./commands.ts";
+import type { CommandAction, CommandResult } from "../../protocol/thread/v2.ts";
+import { local } from "./scope.ts";
 import { Fly, personal, type Scope } from "./fly.ts";
 import { projectId } from "./projects.ts";
 import { checked } from "../processes/contract.ts";
-import type { AgentRequest } from "../native/processes.ts";
+import { digest } from "../compute/proposal.ts";
+import type { Receipt } from "../native/types.ts";
+import type { AgentRequest, Preview } from "../native/processes.ts";
 import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
 import { ComputeGrants } from "../processes/grants/index.ts";
 import { clientPrefix } from "../processes/index.ts";
@@ -41,13 +48,22 @@ export class ProjectCompute {
 
   private stored(id: string) {
     if (id === personal.id) return personal;
+    if (id === local.id) return local;
     return this.storage.sql
       .exec<{ id: string; name: string }>("SELECT id,name FROM fly_scopes WHERE id=?", projectId.parse(id))
       .one();
   }
 
-  private async run<T>(scope: Scope | undefined, work: (fly: Fly) => Promise<T>) {
+  private async run<T>(scope: Scope | undefined, work: (fly: Fly) => Promise<T>, computer?: string) {
     if (this.changing) throw Error("Computer changing");
+    // A permanent Computer has its own durable checkout per tree. Its
+    // directory must never depend on the currently selected Sprite disk.
+    if (scope && computer && computer !== "fly-sprite") {
+      if (!this.machines?.list().some((row) => row.registration.id === computer && !row.revoked))
+        throw Error("Unknown Computer");
+      this.storage.sql.exec("INSERT OR IGNORE INTO fly_scopes VALUES(?,?,0)", scope.id, scope.name);
+      scope = undefined;
+    }
     if (scope && scope.id !== this.fly.scope.id) {
       if (this.calls) throw Error("Computer busy");
       this.changing = true;
@@ -105,7 +121,10 @@ export class ProjectCompute {
     if (action.kind === "approvals") return this.grants.approvals(action);
     if (action.kind !== "decide") return this.grants.manage(action, scope && { ...scope, tree: scope.id });
     const g = this.grants.decide(action);
-    if (g) await this.run({ id: g.project, name: g.projectName }, (fly) => fly.approve(g.id, action));
+    if (g) {
+      const { info } = this.grants.jobs.read(action.id, true);
+      await this.run(this.stored(info.tree), (fly) => fly.approve(g.id, action, info.tree), info.computer);
+    }
     return { kind: "decision", id: action.id, allow: action.allow };
   }
 
@@ -155,6 +174,113 @@ export class ProjectCompute {
     return result;
   }
 
+  private mounting = false;
+  private async attachment(
+    action: Mount,
+    selected: Scope | undefined,
+    caller: string,
+    current: () => boolean,
+  ): Promise<CommandResult | Checkpoint> {
+    const catalog = attachments(database(this.storage));
+    if (action.kind === "attachments")
+      return { kind: "attachments", attachments: catalog.list((id) => this.stored(id), action.computer) };
+    if (!selected || this.mounting || this.calls || this.changing)
+      return refused("Computer busy. Retry the same attachment request.");
+    const { computer, tree } = action;
+    const request = catalog.begin(caller, action);
+    if (request.receipt) return request.receipt;
+    if (catalog.active(computer, tree))
+      return refused("This attachment has active work or unconfirmed edits.");
+    if (action.kind === "detach") return request.finish({ kind: "detached", computer, tree });
+    this.mounting = true;
+    try {
+      const revision = await this.run(
+        selected,
+        (fly) => fly.sync(computer, request.id, request.pin, action.revision ?? undefined, current, tree),
+        computer,
+      );
+      if (!current()) throw Error();
+      return request.finish({
+        kind: "attached",
+        attachment: { computer, tree, name: selected.name, revision, explicit: true, busy: false },
+      });
+    } catch (error) {
+      if (error instanceof TransferPending && current()) return request.checkpoint(error.remaining);
+      throw error;
+    } finally {
+      this.mounting = false;
+    }
+  }
+
+  async command(
+    raw: CommandAction,
+    selected?: Scope,
+    verifier?: string,
+  ): Promise<CommandResult | Checkpoint> {
+    let submitted = false;
+    try {
+      const action = parseCommand(raw);
+      const g = verifier !== undefined ? this.grants.authenticate(verifier) : undefined;
+      const current = () => !g || this.grants.active(g.id).version === g.version;
+      const canSee = (computer: string) => !g || g.personal || g.policy.computers.includes(computer);
+      const restricted = g && !g.personal;
+      if (action.kind === "inventory") {
+        if (g && !g.policy.permissions.includes("inspect")) throw Error();
+        const computers = (await this.fly.inventory()).filter((c) => canSee(c.id));
+        if (!current()) throw Error();
+        return { kind: "inventory", computers };
+      }
+      if ("computer" in action && action.computer && !canSee(action.computer)) throw Error();
+      if (action.kind === "attachments" || action.kind === "attach" || action.kind === "detach") {
+        if (restricted || ("tree" in action && selected?.id !== action.tree)) throw Error();
+        return await this.attachment(action, selected, g?.id ?? "person", current);
+      }
+      let scope: Scope | undefined;
+      let computer: string | undefined;
+      if (action.kind === "exec") {
+        if (restricted && (!action.tree || action.tree !== g.tree))
+          return refused("Choose the Working Tree allowed by this connection.");
+        if (selected?.id !== (action.tree ?? undefined)) throw Error();
+        scope = selected ?? local;
+        computer = action.computer;
+        const prior = action.key && this.grants.jobs.prior(g ? clientPrefix + g.id : "person", action.key);
+        if (prior && prior.info.tree !== scope.id)
+          return refused("This key already belongs to a different Working Tree.");
+        if (prior && g?.personal && action.tree && action.revision == null)
+          action.revision = prior.info.revision;
+        if (!prior && !(await this.fly.inventory()).some((c) => c.id === action.computer && c.available))
+          return refused("The named Computer is offline or unavailable. No other Computer was selected.");
+      } else if ("id" in action) {
+        const job = this.grants.jobs.read(action.id, true);
+        if (g && job.caller !== clientPrefix + g.id) throw Error();
+        if (!job.approved && g && (action.kind === "status" || action.kind === "wait"))
+          return this.grants.reviewStatus(g, job);
+        if (!job.approved || (restricted && g.tree !== job.info.tree)) throw Error();
+        computer = job.info.computer;
+        scope = this.stored(job.info.tree);
+      }
+      if (!current()) throw Error();
+      const checkout = scope?.id ?? (restricted ? g.tree : undefined);
+      const result = await this.run(
+        action.kind === "status" || action.kind === "commands" ? undefined : scope,
+        (fly) =>
+          command(fly, action, g, checkout, () => {
+            submitted = true;
+          }),
+        computer,
+      );
+      if (!current()) throw Error();
+      return result;
+    } catch {
+      // A paired client can discard its retry key on a definitive refusal.
+      // A lost acknowledgement after dispatch must keep that key instead.
+      if (submitted && verifier === undefined) throw Error("Command receipt unavailable");
+      return refused(
+        "Command unavailable. Check the Computer, Working Tree, permissions and original key. Retry an uncertain launch with the same key.",
+      );
+    }
+  }
+
   owner(method: string, data: unknown) {
     return this.run(undefined, (fly) => fly.owner(method, data));
   }
@@ -166,6 +292,8 @@ export class ProjectCompute {
     let scope: Scope | undefined;
     if (action.kind === "resources" || action.kind === "plan") {
       scope = project ?? personal;
+      if (action.kind === "plan" && action.tree != null && action.tree !== scope.id)
+        throw Error("Conflicting Project");
     } else if (action.kind === "start") {
       const id = await this.run(undefined, (fly) => fly.plannedTree(action.id));
       if (!id || (project && project.id !== id)) throw Error("Unknown Process");
@@ -173,7 +301,120 @@ export class ProjectCompute {
     }
     return this.run(scope, (fly) => fly.person(action));
   }
-  agent(id: string, request: AgentRequest, project?: Scope) {
-    return this.run(project ?? personal, (fly) => fly.agent(id, request));
+  // The Dispatcher supplies the Thread and its Project. Discovery cannot
+  // grant a different tree or bypass a saved Files only selection.
+  private async treeTool(
+    id: string,
+    message: AgentRequest,
+    scope: Scope,
+  ): Promise<Preview | Receipt | Checkpoint> {
+    const { name, args, key } = message.kind === "preview" ? message.request : message.operation;
+    const lookup = name === "weave_computers" || name === "weave_attachments";
+    const computer = args.computer;
+    const prior = message.kind === "execute" ? message.operation.target.process : undefined;
+    const offered = message.kind === "preview" ? message.request.offered : prior?.offered;
+    const tree = prior?.tree ?? scope.id;
+    if (!offered || !key || !id || id === "person" || tree !== scope.id) throw Error();
+    const allowed = () => typeof computer === "string" && offered.includes(computer) && args.tree === tree;
+    if (!lookup && !allowed()) throw Error();
+    const list = await this.fly.inventory();
+    const target = list.find((c) => c.id === computer);
+    if (!lookup && (!target || (name === "weave_attach" && !target.available))) throw Error();
+    const revision =
+      prior?.revision ??
+      (name === "weave_attach"
+        ? await this.run(
+            scope,
+            (fly) => fly.currentRevision(tree),
+            typeof computer === "string" ? computer : undefined,
+          )
+        : undefined);
+    if (args.revision != null && args.revision !== revision) throw Error();
+    const approval = digest(["mount", id, key, name, args, tree, offered, revision ?? null]);
+    if (message.kind === "preview") {
+      const summary = lookup
+        ? "List authorized Computers and attachments"
+        : (name === "weave_attach" ? "Attach " : "Detach ") +
+          scope.name +
+          " · " +
+          computer +
+          (revision ? " · revision " + revision : "") +
+          (target?.limitCents && name === "weave_attach"
+            ? " · wakes managed Computer · $" + (target.limitCents / 100).toFixed(2) + " monthly limit"
+            : "");
+      return { confirm: !lookup, summary, offered, tree, approval, ...(revision ? { revision } : {}) };
+    }
+    const { answer, service } = message.operation;
+    if (
+      message.cancel ||
+      service !== "processes" ||
+      prior?.approval !== approval ||
+      (!lookup && (answer?.kind !== "decision" || !answer.allow))
+    )
+      return { state: "failed", text: "Attachment not authorized" };
+    if (lookup) {
+      const result =
+        name === "weave_computers"
+          ? { tree, computers: list.filter((c) => offered.includes(c.id)) }
+          : {
+              attachments: attachments(database(this.storage))
+                .list((k) => this.stored(k))
+                .filter((a) => a.tree === tree && offered.includes(a.computer)),
+            };
+      return { state: "succeeded", text: JSON.stringify(result) };
+    }
+    if (typeof computer !== "string") throw Error();
+    const action: Mount =
+      name === "weave_attach"
+        ? { kind: "attach", computer, tree, key, revision }
+        : { kind: "detach", computer, tree, key };
+    const result = await this.attachment(action, scope, id, allowed);
+    if (result.kind === "attachmentProgress") return result;
+    return { state: result.kind === "refused" ? "failed" : "succeeded", text: JSON.stringify(result) };
+  }
+
+  async agent(id: string, request: AgentRequest, project?: Scope): Promise<Preview | Receipt | Checkpoint> {
+    let scope = project ?? personal;
+    let target: string | undefined;
+    const { name, args } = request.kind === "preview" ? request.request : request.operation;
+    if (["weave_computers", "weave_attachments", "weave_attach", "weave_detach"].includes(name))
+      return this.treeTool(id, request, scope);
+    if (request.kind === "preview" && name === "weave_exec") {
+      const r = request.request;
+      const computer = args.computer;
+      if (
+        typeof computer !== "string" ||
+        r.computer !== computer ||
+        !r.offered?.includes(computer) ||
+        (args.tree != null && (r.tree !== scope.id || args.tree !== scope.id)) ||
+        !(await this.fly.inventory()).some((c) => c.id === computer && c.available)
+      )
+        throw Error("Computer unavailable");
+      target = computer;
+      if (args.tree == null) {
+        if (args.revision != null) throw Error("No Working Tree");
+        scope = local;
+        request = {
+          kind: "preview",
+          request: { home: null, name, args: r.args, key: r.key, tree: local.id, computer },
+        };
+      }
+    } else {
+      const handle =
+        request.kind === "execute"
+          ? request.operation.target.process?.id
+          : name === "weave_api" && args.args && typeof args.args === "object" && !Array.isArray(args.args)
+            ? args.args.id
+            : undefined;
+      if (typeof handle === "string") {
+        const job = this.grants.jobs.read(handle, true);
+        if (job.caller !== id && job.info.controller !== id) throw Error("Command unavailable");
+        scope = this.stored(job.info.tree);
+        target = job.info.computer;
+      } else if (name === "weave_api") {
+        scope = this.fly.scope;
+      }
+    }
+    return this.run(scope, (fly) => fly.agent(id, request), target);
   }
 }

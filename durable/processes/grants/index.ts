@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  CommandResult,
   ComputeAction,
   ComputeGrant,
   ComputeResult,
@@ -126,17 +127,17 @@ export class ComputeGrants extends Ledger {
     return { pending, more: jobs.length > 64 };
   }
 
-  hooks(inventory: () => Inventory): Clients {
+  hooks(inventory: (checkout?: string) => Inventory): Clients {
     return {
       active: (id) => this.read(id).state === "active",
       label: (id) => this.active(id).name,
       terminalControl: (id) => this.active(id).policy.permissions.includes("control"),
       permits: (id, action) => permits(this.active(id), action),
-      resources: (id) => {
+      resources: (id, checkout) => {
         const g = this.active(id);
         // Offer only concrete authorized installations. Never combine the
         // owner's automatic default with a different Project or Computer.
-        const options = inventory().options.filter(
+        const options = inventory(checkout).options.filter(
           (o) =>
             o.tree &&
             o.computer &&
@@ -220,7 +221,7 @@ export class ComputeGrants extends Ledger {
     return { grant, action, constraints };
   }
 
-  async request(jobs: Processes, id: string, raw: unknown): Promise<ExternalResult> {
+  async request(jobs: Processes, id: string, raw: unknown, checkout?: string): Promise<ExternalResult> {
     try {
       const { grant: g, action, constraints } = this.validate(id, raw);
       if (
@@ -248,7 +249,7 @@ export class ComputeGrants extends Ledger {
         });
         if (answer) return { kind: answer, id: action.id };
       }
-      const result = await jobs.client(id).request(action, constraints);
+      const result = await jobs.client(id, checkout).request(action, constraints);
       if (this.active(id).version !== g.version) return deny();
       if (result.kind === "resources") {
         const options = result.choices.options.map((o) => ({
@@ -287,6 +288,22 @@ export class ComputeGrants extends Ledger {
     }
   }
 
+  reviewStatus(g: ComputeGrant, job: Job): CommandResult {
+    const { id } = job.info;
+    const row = this.pending(id);
+    if (
+      !g.policy.permissions.includes("inspect") ||
+      !row ||
+      row.subject !== g.id ||
+      row.version !== g.version ||
+      job.caller !== clientPrefix + g.id
+    )
+      return deny();
+    if (row.decision === "denied") return { kind: "refused", message: "The owner declined this command." };
+    if (row.decision !== "pending" || Number(row.expires) <= this.now()) return deny();
+    return { kind: "waiting", id, message: "Waiting for the owner in Weave Home → Awaiting your approval." };
+  }
+
   private pending(id: string) {
     return this.db.prepare("SELECT * FROM compute_reviews WHERE id=?").get(id);
   }
@@ -321,7 +338,10 @@ export class ComputeGrants extends Ledger {
       computer: placement.computer,
       environment: info.environment,
       profile: placement.profile.id,
-      command: op.name === "weave_terminal" ? "/bin/" + op.args.shell : String(op.args.command),
+      command:
+        op.name === "weave_terminal"
+          ? String(op.args.script ?? "/bin/" + op.args.shell)
+          : String(op.args.command),
       ...(op.name === "weave_terminal" ? { terminalControl: info.controller === job.caller } : {}),
       background: op.args.background === true,
       limitMs: decision.limitMs!,

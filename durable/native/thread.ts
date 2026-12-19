@@ -510,7 +510,7 @@ export class Thread {
           if (c.service === "processes") {
             if (!processes || !preview) {
               saved.reply = result(
-                "Process or permission unavailable. Inspect the Process and input controller.",
+                "Command or permission unavailable. Check the named Computer, tree revision and input controller.",
                 true,
               );
               return;

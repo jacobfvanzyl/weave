@@ -1,6 +1,7 @@
 //! Process views share the typed directory protocol with weave api call.
 //! Leaving a view only closes its connection. Only stop sends cancellation.
 mod attach;
+pub(super) use attach::follow;
 
 use std::io::Read as _;
 use std::io::Write as _;
@@ -145,7 +146,7 @@ async fn status(action: Action) -> anyhow::Result<Info> {
     };
     Ok(process)
 }
-async fn inspect(id: &str) -> anyhow::Result<Info> {
+pub(super) async fn inspect(id: &str) -> anyhow::Result<Info> {
     status(Action::Inspect { id: id.into() }).await
 }
 
@@ -196,6 +197,7 @@ async fn launch(
             command,
             background,
             shell,
+            script: None,
             name,
             tree,
             choice,

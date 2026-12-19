@@ -19,12 +19,23 @@ use weave_remote::pairing::random_id;
 
 use crate::args::prompt_text;
 use call::Call;
+use weave_thread_protocol::v2::CommandAction;
+use weave_thread_protocol::v2::CommandResult;
 use weave_thread_protocol::v2::ComputeAction;
 use weave_thread_protocol::v2::ComputeResult;
 use weave_thread_protocol::v2::DirectoryReply;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::ProcessAction;
 use weave_thread_protocol::v2::ProcessResult;
+
+pub(super) async fn execute(action: CommandAction) -> anyhow::Result<CommandResult> {
+    let DirectoryReply::Command { result } =
+        native::request(DirectoryRequest::Command { action }).await?
+    else {
+        anyhow::bail!("expected a command receipt")
+    };
+    Ok(*result)
+}
 
 pub(super) async fn compute(action: ComputeAction) -> anyhow::Result<ComputeResult> {
     let request = DirectoryRequest::Compute {
@@ -391,8 +402,17 @@ fn decode(method: &str, source: &str) -> anyhow::Result<Call> {
 }
 
 pub async fn command(command: Api) -> anyhow::Result<ExitCode> {
-    let catalog: Vec<Value> =
+    let mut catalog: Vec<Value> =
         serde_json::from_str(include_str!("../../../protocol/api/catalog.json"))?;
+    // Old clients may still invoke or describe a stored Process operation.
+    // New clients discover only the named Computer command surface.
+    if matches!(command, Api::List { .. }) {
+        catalog.retain(|item| {
+            !item["name"]
+                .as_str()
+                .is_some_and(|name| name.starts_with("process."))
+        });
+    }
     match command {
         Api::List { json: true } => println!("{}", serde_json::to_string(&catalog)?),
         Api::List { json: false } => {

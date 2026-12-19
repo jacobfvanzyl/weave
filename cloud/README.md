@@ -19,7 +19,7 @@ Enter a name, select a source and choose **Create Project**.
 
 Open **Files** to check the result and **New Thread** to start work in that
 Project. The original Working Tree and its Threads remain available.
-A [Process](#using-the-computer) publishes when it finishes. Wait for that
+A [command](#using-the-computer) publishes when it finishes. Wait for that
 revision before changing the same files elsewhere.
 
 ## Build and configure
@@ -76,15 +76,15 @@ inference policy without opening a Thread or refreshing OAuth.
 Open **Home → Projects & files → New Project**. Choose **New Thread** in
 the Project or select it in the Thread picker. Opening that Thread from a
 second device keeps its original Project, including pending approvals.
-Use **Files** to edit directly in private storage. Use **New Process** to
-review a command on the shared Computer.
+Use **Files** to edit directly in private storage. Use **Run command** to
+select a Computer with that Project already chosen.
 
 ```sh
 project=$(weave projects create Fieldwork --key fieldwork-1 | jq -er .project.id)
 weave projects
 weave tree --project "$project" ls
 weave thread create --project "$project"
-weave process start --project "$project" --plan 'ls'
+weave compute exec macbook --tree "$project" -- ls
 ```
 
 When this Mac is paired with the cloud and its Host belongs to another
@@ -119,7 +119,7 @@ records. That inventory contains private names.
 The reusable Sprite has a separate checkout directory for each Project.
 One grant and one monthly spend limit cover them all. A running lease,
 unpublished changes or uncertain cleanup prevent switching. Review the
-original Process before trying again. Commands on the same machine share
+original command before trying again. Commands on the same machine share
 a trust boundary and can access other directories on that machine. Run
 only code you trust on this personal Computer.
 
@@ -172,7 +172,7 @@ picker. Keep enough space for the temporary file and the saved copy.
 stream before exiting successfully. A failed command may have emitted a
 prefix, so check its exit status before using the download.
 `weave tree write` accepts up to 256 KiB. Use
-[folder import](#import-a-mac-folder) or a Process to publish larger files.
+[folder import](#import-a-mac-folder) or a command to publish larger files.
 
 ```sh
 weave tree ls
@@ -476,12 +476,11 @@ WEAVE_TEST_PANDOFS="$PWD/../pandofs/target/debug/pandofs" WEAVE_TEST_PRIVATE=1 b
 
 ## Run a command or Terminal
 
-Chat and file tools run without a Computer. The default Linux placement
-wakes **one private [Fly Sprite](https://docs.fly.io/sprites/sprites-2/overview)**
-only for approved work. Select Files only in Thread resources to opt out.
-Either device can start another Process when the current one is finished.
-The Mac and homelab can both be offline. There is one writable checkout
-at a time.
+Chat, file tools and MCP calls can run without a Computer. Choose one by
+name only when you need execution. The private Fly Sprite wakes on
+demand, so it can serve an iPad with the Mac and homelab offline. New work
+cannot silently switch to another Computer. Each permanent Computer has
+its own connection and private checkout. See [register a Computer](../durable/cloud/registered.md).
 
 ### External client access
 
@@ -542,36 +541,36 @@ single-run behavior.
 
 ### Using the Computer
 
-On the Mac or iPad, choose **Home → Open Process → New Process**, choose
-**Command**, **Background** or **Terminal**, then **Review placement**.
-Check the Working Tree revision, Computer and spending before **Approve
-and start**. Reopen the Process from the other device to follow output
-or take control. Closing a view leaves it running. Exit the shell or
-explicitly stop it to publish. The maximum duration is one hour.
-
-Alternatively, use a fresh key from a paired Mac. Reuse the key and exact
-arguments if a reply is lost. A changed proposal requires a fresh review.
+Open **Home → Computers**. Choose the Computer, optionally select a Working
+Tree, and run a command. Select **Interactive Terminal** to keep a shell
+open. Reopen it on the other device under **Recent commands**. Closing a
+view leaves the command running. Use **Stop** or exit the shell to finish.
+Check the deadline on managed commands.
 
 ```sh
-weave process resources
-key="$(uuidgen)"
-weave process terminal --shell bash --key "$key" --plan
-# Repeat without --plan to confirm interactively
-weave process terminal --shell bash --key "$key"
-weave process attach "$process_id"
+weave compute exec fly-sprite -- uname -sm
+weave compute attach fly-sprite "$project"
+weave compute exec fly-sprite --tree "$project" --pty -- bash -i
+weave compute connect "$id"
 # Ctrl-] detaches
-weave process inspect "$process_id"
+weave compute status "$id"
 ```
 
+With no tree selected, commands use a separate private directory on the
+Computer. These files do not sync. For Project work, `--tree` automatically
+attaches and checks the replica before launch. Use `weave compute detach`
+to remove an idle attachment. Local caches may remain. Read the [command
+reference](../protocol/api/README.md#compute) for exact retries and controls.
+
 The personal Sprite has a persistent working directory and a fresh home
-directory for each Process. On first use Weave places the approved files
+directory for each command. On first use Weave places the approved files
 on its disk. On reuse it checks the entire local selection and transfers
 only missing content. Renames can reuse local files and verified R2
 objects. A stale approval cannot silently select a newer revision.
 The cold checkout and later verification both take time on large trees.
 See the [live measurements and local load tests](../docs/research/2026-12-18-incremental-working-trees.md).
 
-Long transfers can span multiple Worker alarms. Leave the same Process open
+Long transfers can span multiple Worker alarms. Leave the same command open
 or reopen it later. During checkout, Weave rechecks the approval and disk
 before it launches the command. During publication, it resumes the stopped
 copy at a verified page boundary. A successful checkpoint keeps the original
@@ -608,7 +607,7 @@ contents. A large project can require the offline reader from the start.
 
 Regular files and their executable bit sync. [Local-only paths](../pandofs/paths.json),
 including `.git`, `.env` and dependency caches, stay on this machine and
-can survive across Processes. Treat all code on this Sprite as belonging
+can survive across commands. Treat all code on this Sprite as belonging
 to one trust domain. The Sprite can reach the network and sees the checked-out
 contents. It receives no R2 credential, provider grant or Weave bearer.
 Keep credentials out of commands, logs and project files.
@@ -623,7 +622,7 @@ in R2. Weave commits only a complete selection and checks its exact proof.
 Unchanged commands reuse the original revision. A private helper removes
 only the per-lease home, then confirms a cold stop. The replica, ID, spending
 limit and sealed grant survive. No wake is scheduled while idle. After
-a lost reply, check `computer-status` and the existing Process before
+a lost reply, check `computer-status` and the existing command before
 doing anything else. Never rerun the original command to recover publication.
 
 - With `pending.digest`, save the stopped copy to a new private directory.
@@ -631,7 +630,7 @@ doing anything else. Never rerun the original command to recover publication.
   import the stopped files under a separate `Recovered-…/files/` folder,
   explicitly confirm the digest. The combined tree must fit the same limits.
   If the current files change again, inspect the latest revision before
-  repeating. Wait for the Process to show a published revision.
+  repeating. Wait for the command to show a published revision.
 - With `captureTicket`, collection failed twice before usable bytes were
   staged. Preserve the machine. Investigate unsupported files, links, size
   and provider failures. Keep a separate copy of any irreplaceable edits.

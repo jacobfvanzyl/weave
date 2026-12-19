@@ -235,7 +235,13 @@ impl Directory {
         &mut self,
         input: DirectoryRequest,
     ) -> anyhow::Result<DirectoryReply> {
-        let timeout_duration = if matches!(input, DirectoryRequest::ProjectGit { .. }) {
+        let timeout_duration = if matches!(
+            input,
+            DirectoryRequest::ProjectGit { .. }
+                | DirectoryRequest::Command {
+                    action: weave_thread_protocol::v2::CommandAction::Attach { .. }
+                }
+        ) {
             Duration::from_secs(180)
         } else {
             WAIT
@@ -567,6 +573,9 @@ pub(super) async fn execute(call: Call) -> anyhow::Result<ExitCode> {
         ),
         other => {
             match other.directory().context("unimplemented operation")? {
+                DirectoryRequest::Command { action } => {
+                    println!("{}", serde_json::to_string(&super::execute(action).await?)?)
+                }
                 DirectoryRequest::Compute { action } => {
                     println!(
                         "{}",

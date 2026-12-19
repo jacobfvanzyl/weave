@@ -43,19 +43,28 @@ export function linux(tree: string, label: string, computer: string) {
     valid: () => boolean = () => true,
     grants?: ComputeGrants,
     hosts: () => RegisteredComputer[] = () => [],
-    permanentHead: Pick<Copies, "forLaunch"> = copies,
+    permanentHead?: (tree: string) => Pick<Copies, "forLaunch">,
   ) {
-    const resources = () => ({
-      options: [...(valid() ? offer.options : []), ...permanentOptions(tree, label, hosts())],
+    const resources = (checkout = tree) => ({
+      options: [
+        ...(checkout === tree && valid() ? offer.options : []),
+        ...permanentOptions(checkout, checkout === tree ? label : checkout, hosts()),
+      ],
       defaults: offer.defaults,
     });
     // An automatic selection may only use the managed grant. A permanent
     // Computer requires its own concrete option and local-account approval.
-    function route(id?: string) {
-      if (!id || id === computer) return valid() ? { placement, grant, cost: runMicros, copies } : null;
+    function route(id?: string, requested?: string | null) {
+      const checkout = requested ?? tree;
+      if (!id || id === computer)
+        return checkout === tree && valid() ? { placement, grant, cost: runMicros, copies } : null;
       const info = hosts().find((h) => !h.revoked && h.registration.id === id);
-      if (!info) return null;
-      return { ...installed(tree, info.registration), cost: 0, copies: permanentHead };
+      if (!info || (!permanentHead && checkout !== tree)) return null;
+      return {
+        ...installed(checkout, info.registration),
+        cost: 0,
+        copies: permanentHead?.(checkout) ?? copies,
+      };
     }
     return new NativeProcesses({
       pool,
@@ -63,11 +72,10 @@ export function linux(tree: string, label: string, computer: string) {
       resources,
       clients: grants?.hooks(resources),
       async select(_caller, r) {
-        const selected = route(r.computer);
+        const selected = route(r.computer, r.tree);
         if (
           !selected ||
           r.home ||
-          (r.tree && r.tree !== tree) ||
           r.directory ||
           (r.environment && r.environment !== selected.placement.environment.id) ||
           (r.environmentVersion && r.environmentVersion !== selected.placement.environment.version) ||
@@ -76,10 +84,10 @@ export function linux(tree: string, label: string, computer: string) {
         )
           return null;
         const base = await selected.copies.forLaunch();
-        if (!base || route(r.computer)?.grant !== selected.grant) return null;
+        if (!base || route(r.computer, r.tree)?.grant !== selected.grant) return null;
         const { environment, profile } = selected.placement;
         return {
-          tree,
+          tree: selected.placement.tree,
           directory: "",
           environment: environment.id,
           environmentVersion: environment.version,
@@ -90,11 +98,11 @@ export function linux(tree: string, label: string, computer: string) {
       },
       policy: (_caller, revision) => ({
         resolve(r) {
-          const selected = route(r.computer);
+          const selected = route(r.computer, r.tree);
           if (!selected || revision === undefined) return null;
           const { profile, environment } = selected.placement;
           return {
-            tree,
+            tree: selected.placement.tree,
             grant: selected.grant,
             revision,
             profile,
@@ -103,8 +111,10 @@ export function linux(tree: string, label: string, computer: string) {
           };
         },
         current(op) {
-          const selected = route(op.target.placement?.computer);
-          return !!selected && op.target.grant === selected.grant && op.target.tree === tree;
+          const selected = route(op.target.placement?.computer, op.target.tree);
+          return (
+            !!selected && op.target.grant === selected.grant && op.target.tree === selected.placement.tree
+          );
         },
       }),
     });

@@ -59,10 +59,10 @@ requires a full replay. Stopping the CLI disconnects a view and leaves work runn
 The owner's `project.list` returns stable IDs, display names and Thread
 bindings. Use `project.create` with a unique retry key to get a dedicated
 Working Tree. `project.thread` takes that ID in `project`, a retry key and
-an optional Template. File operations and `process.resources` and
-`process.plan` accept the same optional ID. Omission selects the original
-Working Tree. Process approval identifies a saved proposal and cannot
-change its Project. Pi can only work with the tree assigned to its Thread.
+an optional Template. File operations use the Project ID. For execution,
+pass it as `tree` to work on its files, or use `working` for the original
+Working Tree. Omitting `tree` in `compute.exec` selects Computer storage.
+A Thread's file tools can access only its own Working Tree.
 
 ### Project Git operations
 
@@ -79,12 +79,12 @@ For credentials and examples see the [owner guide](../../cloud/README.md#github-
 
 ## Resource selection
 
-On a paired directory with `resourceChoicesV1`, the app's **Thread resources**
-and **New Process** use the same owner operations as the CLI. Pi cannot
-enumerate your grants or retarget its own work. Each offer is a complete
-combination, including the relative directory and Environment version.
-Choose a listed ID verbatim. A null profile means files only. A null
-Computer with a profile means automatic placement.
+In the cloud app, open **Thread resources** to pin files only, or a specific
+Computer and Environment. With **Choose per command**, Pi must name a Computer
+for every request. Pi cannot grant itself more access. Choosing a resource
+never runs a command. Review the complete option before applying it. The
+menu revision protects this choice. Command approval separately fixes the
+Computer, the executable input, the file revision if any, and the spending terms.
 
 ```bash
 menu=$(weave thread resources "$id")
@@ -97,76 +97,103 @@ weave thread use-resources "$id" "$choice" --expected "$(jq -er .revision <<<"$m
 menu=$(weave thread resources "$id")
 weave thread use-resources "$id" inherit --expected "$(jq -er .revision <<<"$menu")"
 
-# For an independent Process, copy choice from this separate inventory.
-launch=$(weave process resources --json)
-printf '%s\n' "$launch" | jq .options
-weave process start 'make test' --choice "$choice_from_launch" \
-  --expected "$(jq -er .revision <<<"$launch")" --plan --json
 ```
 
-`thread.resources`, `thread.useResources` and `process.resources` are
-discoverable through `weave api`. The generic Process result wraps the menu
-in `choices`. Use either `tree` or the pair `choice` and `expected` in
-`process.plan`. A menu revision protects the selection and eligible offers.
-The launch approval separately fixes the content revision and the quote.
-Review a stale menu again before submitting a new key. Recover an uncertain
-receipt using the same key and identical input. A pinned Computer can wait
-offline. A missing grant never redirects a pin to the default.
+## Compute
 
-## Processes
-
-With a [Process controller](../../durable/processes/README.md) connected to
-the directory, use the same ID from another device. A home Session is optional.
+On directories advertising `computeV1`, start from a paired device. You
+need only a Computer ID and the command. Use one of the names returned by
+`list`. A missing or offline Computer is reported directly.
 
 ```sh
-weave process                                     # list recent and older work
-weave process start 'make test'                    # review, run and follow
-weave process start 'make watch' --background      # review and return an ID
-weave process terminal --shell sh --name Build     # persistent interactive shell
-weave process inspect "$process_id"
-weave process logs "$process_id" --follow
-weave process attach "$process_id"                 # Ctrl-] detaches
-weave process handoff "$process_id" "$thread_id"
-weave process handoff "$process_id" --take
-printf 'pwd\n' | weave process input "$process_id"
-weave process background "$command_id"             # let a Pi command outlive its turn
-weave process extend "$process_id" --hours 1 --key longer-1
-weave process extend "$process_id" --keep-alive false
-weave process stop "$process_id"
+weave compute list
+weave compute exec macbook -- uname -sm
+weave compute exec homelab -- sh -c 'pwd && date'
+weave projects
+# Use a Project ID for tree, or "working" for the original Working Tree.
+weave compute attach macbook "$tree"
+weave compute attachments macbook
+weave compute exec macbook --tree "$tree" -- make test
+weave compute detach macbook "$tree"
 ```
 
-Fresh commands follow through exit and publication. The first input takes
-control. Reading or closing a view leaves the Process alone. Noninteractive
-attach follows output. Use `--json` to read typed receipts and pages.
-In the app, choose **Processes** in the sidebar or **Open a Process…** in
-a Session's command palette or new Block menu. A Thread's tool entry
-can open the same view.
+Without `--tree`, the command uses a private directory on that Computer.
+Files there can persist and do not sync to Weave. Commands on a registered
+Computer run as the local account. That directory provides a starting
+location, with no sandbox around the rest of the account.
 
-For scripts, preview the exact command and placement, then accept that
-plan only. Keep the request key and ID across a lost reply.
+With `--tree`, the command automatically attaches and checks the current
+revision. Pass `--revision N` to require a specific current head. **Attach**
+or **Sync** on the Computer does the same transfer without a command.
+The replica is reused. Detach removes the idle association while preserving
+the Working Tree and its history. Local caches can remain. Commands publish
+file changes on confirmed exit, including after failure or cancellation.
+A running command sees its initial files and its own edits. Check for a
+conflict if another client edits while the command runs. Keep unconfirmed
+work on the Computer for recovery. See [file recovery](../../cloud/README.md#using-the-computer).
+
+### Follow a command
+
+Arguments after `--` are literal. For pipes or redirection pass `sh -c`
+and one script. The CLI streams a quick result and returns its exit status.
+A longer run prints a command ID. Use `--detach` to get the ID immediately
+or `--wait-ms` to wait up to 10,000 ms. Each launch has a key. Supply one
+for unattended retries and keep the original arguments. The ID is an
+address, never permission to use a command.
 
 ```sh
-weave process start 'make test' --key test-1 --plan --json > plan.json
-jq -r .summary plan.json
-# After approval, accept only this ID and approval reference.
-jq '{id,approval}' plan.json | weave api call process.start --args -
-weave process attach "$(jq -r .id plan.json)"
+key=$(uuidgen)
+run=$(weave compute exec fly-sprite --tree "$tree" --detach --key "$key" --json -- make test)
+id=$(printf '%s' "$run" | jq -er .info.id)
+weave compute commands fly-sprite
+weave compute status "$id"
+weave compute output "$id" --follow
+weave compute wait "$id"
+# To cancel unfinished work
+weave compute stop "$id"
 ```
 
-The equivalent friendly command repeats the identical launch with the
-same `--key` and `--approve`. `process.logs` accepts a byte cursor and
-optional `screen` request. Decode each chunk's base64 `data`, handle a
-`gap`, and resume at `next`. `process.list` pages with `before`. For
-input and resizing, supply the current control `epoch` and a unique key.
-Inspect output after an uncertain delivery. Never replay it with a new key.
-See `weave api describe process.input` and `weave api list --json`.
+View closure, transport loss and a wait timeout leave work running.
+Use the same key and arguments after a lost launch reply. A fresh key
+can start another command. Check exit status and publication separately.
+For an unknown outcome or conflict, preserve the checkout and inspect the
+existing command. Repeating an unknown command can repeat its side effects.
+
+### Terminal Blocks
+
+```sh
+run=$(weave compute exec macbook --pty --json -- bash -i)
+id=$(printf '%s' "$run" | jq -er .info.id)
+weave compute connect "$id"             # Ctrl-] disconnects the viewer
+weave compute status "$id" --json
+weave compute resize "$id" 100 32 --epoch "$epoch"
+printf 'pwd\n' | weave compute input "$id" --epoch "$epoch"
+```
+
+Read the current `info.epoch` before sending input. A person's first input
+takes control. Only an explicit handoff can return it to the original
+agent. Recheck control after reconnecting. If delivery is uncertain,
+inspect the screen before sending any more text.
+
+### Machine calls
+
+Use `weave api list --json` and `weave api describe compute.exec`. The
+API takes a shell command string. `compute.output` accepts a byte cursor
+and returns base64 bytes by stream. Keep the returned `next` cursor and
+surface any `gap` to the reader. Use `compute.commands` with `before`
+to page through activity. The paired CLI and app share the same directory.
+Existing Process IDs and stored operations remain readable.
+
+```sh
+weave api call compute.exec --args '{"computer":"macbook","command":"uname -sm","key":"example-1"}'
+```
 
 ## External Compute access
 
 Use `weave compute grants` from a paired CLI to issue a credential, inspect
-shared usage, narrow the scope or revoke it. Open **Processes** on a paired
+shared usage, narrow the scope or revoke it. Open **Computers** on a paired
 device or use `weave compute approvals` to review an exact proposal. A
-decision requires its Process ID and matching reference. Review the
+decision requires its command ID and matching reference. Review the
 [setup, permission and billing guide](../../durable/processes/grants/README.md)
 before issuing access. Every session on a connection shares the same grant.
 Use [hosted MCP](../../durable/mcp/README.md) to connect an external client.

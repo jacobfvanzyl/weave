@@ -60,7 +60,7 @@ async fn type_bytes(info: &Info, data: &[u8]) -> anyhow::Result<Info> {
     Ok(current)
 }
 
-pub(super) async fn follow(
+pub(in crate::commands) async fn follow(
     id: &str,
     mut cursor: u64,
     follow: bool,
@@ -105,11 +105,11 @@ pub(super) async fn follow(
             screen,
         } = &page
         else {
-            bail!("expected a Process output page")
+            bail!("expected a command output page")
         };
         ensure!(
             process.id == id && *next >= cursor,
-            "invalid Process response"
+            "invalid command response"
         );
         if raw.is_some() && (reconnects > 0 || epoch != Some(process.epoch)) {
             // A handoff, including one on another device, is a boundary.

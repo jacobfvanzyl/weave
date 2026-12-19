@@ -12,6 +12,12 @@ export type Offer = Readonly<{
   price: Price & { monthlyLimitMicros?: number };
   // Cached control-plane observation. Must not probe or wake a Computer.
   online(): boolean;
+  // A permanent registration may own multiple private checkout directories.
+  // Each one has its own receipt database, but shares the same queue and price.
+  checkout?: {
+    tree(tree: string): LeasedProvider;
+    source(source: string): LeasedProvider | undefined;
+  };
 }>;
 
 export type Policy = {
@@ -79,8 +85,7 @@ export function propose(
 ): Target | null {
   const { tree, home, compute, directory = "", minimumRevision = 0 } = request;
   const launch = program(request);
-  if (!request.key || !tree || !compute || !launch || (!processes && launch.mode !== "command"))
-    return null;
+  if (!request.key || !tree || !compute || !launch || (!processes && launch.mode !== "command")) return null;
   const needs = policy.resolve(request);
   if (
     !needs ||
@@ -163,9 +168,7 @@ export function propose(
             version: client.version,
             billing: offer.price.metered ? "metered" : offer.price.simulated ? "simulated" : "fixed",
             shared: inventory.sharedMachine || shared,
-            ...(offer.price.monthlyLimitMicros
-              ? { monthlyLimitMicros: offer.price.monthlyLimitMicros }
-              : {}),
+            ...(offer.price.monthlyLimitMicros ? { monthlyLimitMicros: offer.price.monthlyLimitMicros } : {}),
           },
         }
       : {}),
@@ -266,9 +269,12 @@ export function describe(offer: Offer, op: Operation) {
     [os, arch, ...tools, ...hardware].join(", "),
     "Profile " + profile.id + " (" + profile.trust + ")",
     computer.lifetime === "permanent"
-      ? "Runs as the local OS account with access to its files and services. Changes to the Project publish on exit."
+      ? "Runs as the local OS account with access to its files and services." +
+        (revision === 0 ? "" : " Changes to the Project publish on exit.")
       : undefined,
-    tree + "/" + directory + " at revision " + revision,
+    revision === 0 && tree === "computer-only"
+      ? "Computer only · No files sync to Weave"
+      : tree + "/" + directory + " at revision " + revision,
     environment.id + "@" + environment.version,
     offer.provider.permission?.description,
     "Queue up to " + duration(queueMs),
@@ -291,7 +297,9 @@ export function describe(offer: Offer, op: Operation) {
         " in account currency"
       : undefined,
     op.name === "weave_terminal"
-      ? "Persistent interactive Terminal · " + (op.args.shell ?? "bash")
+      ? op.args.script
+        ? "Terminal · " + JSON.stringify(op.args.script)
+        : "Persistent interactive Terminal · " + (op.args.shell ?? "bash")
       : (op.args.background ? "Background · " : "") + JSON.stringify(op.args.command),
   ]
     .filter(Boolean)

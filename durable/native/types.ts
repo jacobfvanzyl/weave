@@ -57,6 +57,7 @@ export type Target = ComputeTarget & {
   instance?: string;
   approval?: boolean;
   process?: Preview;
+  offered?: string[];
   revisionId?: string;
 };
 export type Receipt = ComputeReceipt & {
@@ -119,7 +120,7 @@ export type Services = {
     pin?(target: Target): Promise<{ revision: number; revisionId: string }>;
   };
   compute?: Service;
-  processes?: Service & { preview(op: Operation): Promise<Preview> };
+  processes?: Service & { named?: boolean; preview(op: Operation): Promise<Preview> };
   children?: Pick<Service, "start" | "authorized" | "reconcile" | "publish">;
   client?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };
   mcp?: Service & { caller: string; tools: ToolSpec[]; available(name: string): boolean };

@@ -336,9 +336,11 @@ export class Api {
         : !program
           ? ["/usr/bin/env", "-i", "/bin/bash", "--noprofile", "--norc", "-s"]
           : program.mode === "terminal"
-            ? this.#assigned && program.shell === "/bin/bash"
-              ? ["/bin/bash", "--noprofile", "--norc", "-i"]
-              : [program.shell]
+            ? program.command !== undefined
+              ? [program.shell, "-c", program.command]
+              : this.#assigned && program.shell === "/bin/bash"
+                ? ["/bin/bash", "--noprofile", "--norc", "-i"]
+                : [program.shell]
             : ["/bin/bash", "-c", program.command];
       if ("environment" in request) {
         const home = "/var/tmp/" + request.environment;

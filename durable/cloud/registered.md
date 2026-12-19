@@ -56,28 +56,31 @@ preserving the service, running processes and terminals.
 
 ## Choose and review work
 
-In a Thread, open **Thread resources** and select the desired Computer.
-In the CLI use `weave process resources --project "$project" --json`.
-Copy the complete choice ID and menu revision. Preview before approving.
+Use **Home → Computers** or `weave compute list`. Choose the exact registered
+ID. Pi can request the Computer by name, or you can pin it in **Thread
+resources**. Opening Computers does not start a shell.
 
 ```sh
-weave process start --project "$project" --choice "$choice" --expected "$revision" \
-  --key check-on-mac --plan 'uname -sm'
+weave compute list
+weave compute exec macbook -- uname -sm
+weave compute exec homelab --tree "$project" -- make test
 ```
 
-Repeat the same request without `--plan` to review and accept interactively.
-The native API also exposes `process.start` with the exact plan ID and
-approval reference. External clients use [connection grants](../mcp/README.md)
-and can use a permanent Computer automatically with a personal link.
-Scoped grants need the shared-machine trust option and default to owner review. The local account has no CPU or memory quota
-enforced by Weave. Its own jobs have no default deadline. External grants
-still impose their command time limit. The Computer must match the exact
-placement and revision at launch. Offline or busy jobs can queue for five
-minutes. An unavailable or incompatible target never moves to a different
-machine without a new plan and approval.
+Install the matching `weave-holder` beside the connector binary on both
+platforms. For a PTY command it waits until the connector has subscribed
+to output and exit events. This also covers commands that exit immediately.
+If the observer never arrives the helper gives up after 30 seconds without
+running the program. Existing interactive sessions keep their original holder.
+
+The local OS account has no CPU or memory quota enforced by Weave. Its own
+commands have no default deadline. [External connections](../mcp/README.md)
+retain their command limits and approval policy. Only a trusted personal
+link grants access across all Projects and Computers. A registered
+Computer must still be available and match the original grant. A busy
+Computer can queue work. Weave never moves it to a different machine.
 
 Each Computer keeps a separate private directory for each Project. One
-Process owns its checkout until exit, including an interactive Terminal.
+command owns its checkout until exit, including an interactive Terminal.
 An approved launch verifies the materialized files against the approved
 revision immediately before executing. Project files use the same
 local-only rules as the Sprite. Build caches and ignored files stay on
@@ -85,7 +88,7 @@ that Computer. The directory survives release. These are execution
 checkouts, separate from the Mac's opt-in continuous folder sync.
 Changes publish on confirmed exit, including nonzero exits. Review both
 the exit status and publication. A concurrent save can leave a stopped
-Process in conflict. The operator's `computer-rescue` and
+command in conflict. The operator's `computer-rescue` and
 `computer-keep-both` actions work from the verified stopped snapshot
 even without a Fly assignment. Check the pending digest before choosing
 either. Keep both preserves the other version under `Recovered-…/files/`.
@@ -101,7 +104,7 @@ connection. Check the OS and preserve local files before recovery.
 
 ## Remove access
 
-Check active work and publication first. Stop processes explicitly and
+Check active work and publication first. Stop commands explicitly and
 wait for their final file outcomes. Revoke affected external grants.
 Use the key printed by `weave compute status` on the paired device.
 

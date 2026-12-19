@@ -9,9 +9,10 @@ export type Preview = {
   tree?: string;
   revision?: number;
   confirm: boolean;
+  offered?: string[];
 };
 export type AgentRequest =
-  | { kind: "preview"; request: Resolve }
+  | { kind: "preview"; request: Resolve & { offered?: string[] } }
   | {
       kind: "execute";
       operation: Pick<Operation, "name" | "key" | "args" | "service" | "answer"> & {

@@ -32,7 +32,7 @@ grant allows whole-file replacements, renames and removal. Reading,
 searching and matching text need `readFiles`.
 
 For a trusted T3 connection that can also request a Linux test and a Mac
-build, check the actual Computer IDs in `weave process resources --json`.
+build, check the actual Computer IDs in `weave compute list --json`.
 Review the [account boundary](../cloud/registered.md) and
 [grant limits](../processes/grants/README.md). A shell runs with the
 Computer account's permissions. It can reach files beyond the checkout
@@ -92,30 +92,21 @@ import for bulk transfers. MCP does not sync unpublished local edits.
 
 ## Edit once, test on Linux and build on the Mac
 
-1. In a synthetic Project, find `return 41;` in `proof.c` using search.
-   Read the file at the same base. Replace that exact text with `return 42;`
-   using `weave_edit`. Confirm the saved head independently in Weave.
-2. Discover Computers with `weave_computers`. Plan a test with a new key,
-   its literal command and `requirements: {computer: "fly-sprite", os: "linux", revision: saved.head.revision}`.
-   A client with file permissions must specify the exact number even when
-   supplying a menu choice or opening a Terminal. Check the resolved target
-   and revision before submitting the plan through `weave_run`.
-3. If the result is `waiting`, [review the request](README.md#run-and-recover)
-   on a paired device. Keep the Process ID. Retrieve `weave_inspect` and
-   `weave_logs` by ID. Record the Computer, input revision, raw output,
-   exit code and `published` separately. A failed test can still publish a
-   useful report. With `inspect`, `weave_tree` includes pending publications
-   for this connection. An uncertain result requires recovery before reuse.
-4. Resolve `weave_tree({revision: published})`. Use its `base` to inspect
-   the Linux report, such as `linux.txt`. If `indexing` is true, repeat the
-   lookup while Weave fills the history index. If `head` has advanced,
-   review the newer changes before planning anything against them.
-5. Submit a new plan with the reviewed Linux output revision, Computer
-   `macbook`, OS `macos` and the required toolchain. For example, build an
-   unsigned object with `xcrun clang -Wall -Werror -c proof.c -o proof.object`.
-   An unavailable Mac blocks that choice. Weave cannot silently redirect
-   the approval. Verify the published artifact at its own revision and
-   compare its SHA-256 with the build log.
+1. Call `weave_computers`. Check that `fly-sprite` and the intended Mac
+   are available on this connection. Use the actual IDs and check the
+   connection's time and spending limits.
+2. Edit on the reviewed base and save the publication receipt. Use the
+   saved revision in `weave_exec` with `computer: "fly-sprite"`, your test
+   command and a unique key. For a personal link also pass the Project ID
+   as `tree`. A scoped connection already fixes the tree.
+3. For `waiting`, review the exact target and command in Weave. Check
+   `weave_status` or `weave_wait` using the original ID. Read `weave_output`
+   and verify the exit code and published revision. Resolve unknown
+   outcomes on the original Computer before continuing.
+4. Use `weave_tree({revision: published})` to read the result. Repeat
+   while `indexing` is true. Check any newer head before building.
+5. Run `weave_exec` with the Mac ID, the reviewed revision, a new key
+   and the build command. Verify the artifact at its published revision.
 
 A Mac sync attachment has its own pause, conflict and recovery state.
 A cloud publication does not prove that an offline Mac folder has applied

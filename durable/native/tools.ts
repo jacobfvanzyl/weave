@@ -4,7 +4,7 @@ import { bool, compile, int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { ChildCall } from "../../protocol/api/operations.ts";
 import { catalog as operations, childMethods } from "../../protocol/api/operations.ts";
 import { fileRead, relativePath } from "./file-policy.ts";
-import { effective } from "./selection.ts";
+import { effective, eligible, selection as choose } from "./selection.ts";
 import { displayTools, pageId } from "./publications.ts";
 import { ask, result, unknown } from "../waits.ts";
 
@@ -70,6 +70,35 @@ const shell = {
   description: "Run a shell command in the selected working tree.",
   inputSchema: obj({ command: str() }),
 };
+const namedTools = [
+  {
+    name: "weave_computers",
+    description: "List available Computer IDs and the Working Tree for this Thread. No Computer is started.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "weave_exec",
+    description:
+      "Run a shell command on the exact named Computer. Omit tree for private machine storage. For project work pass the tree from weave_computers. Use pty for a Terminal. Long commands return an ID for weave_api compute.status, compute.wait, compute.output, compute.input, compute.resize and compute.stop.",
+    inputSchema: obj({ computer: str(), command: str(), tree: opt(str()), revision, pty: opt(bool()) }),
+  },
+  {
+    name: "weave_attachments",
+    description: "List verified Working Tree attachments for this Thread.",
+    inputSchema: obj({}),
+  },
+  {
+    name: "weave_attach",
+    description: "Synchronize this Thread's tree on the named Computer without running a command.",
+    inputSchema: obj({ computer: str(), tree: str(), revision }),
+  },
+  {
+    name: "weave_detach",
+    description: "Detach this Thread's idle Working Tree. Its files stay in Weave.",
+    inputSchema: obj({ computer: str(), tree: str() }),
+  },
+];
+export const computeToolNames = namedTools.map((t) => t.name);
 const launchTools = [
   {
     name: "weave_shell",
@@ -103,6 +132,8 @@ const api = {
         epoch: opt(int()),
         cursor: opt(int()),
         before: opt(int()),
+        waitMs: opt(int()),
+        computer: opt(str()),
         screen: opt(bool()),
         columns: opt(int()),
         rows: opt(int()),
@@ -147,7 +178,18 @@ function apiCall(s: PolicyState, c: Call, services: Services, append: Append) {
     });
     return;
   }
-  const visible = operations(services.children ? "parent" : "agent", !!services.processes);
+  const visible = operations(
+    services.children ? "parent" : "agent",
+    !!services.processes && !services.processes.named,
+  );
+  if (services.processes?.named) {
+    const controls = ["commands", "status", "wait", "output", "input", "resize", "stop", "extend"];
+    visible.push(
+      ...operations("person").filter(
+        (op) => controls.includes(op.name.replace(/^compute\./, "")) && op.name.startsWith("compute."),
+      ),
+    );
+  }
   const noArgs =
     Object.keys(args).length === 1 ||
     (Object.keys(args).length === 2 &&
@@ -169,7 +211,13 @@ export function catalog(services: Services) {
   return [
     ...fileTools(services),
     ...(services.displays ? displayTools(services) : []),
-    ...(services.processes ? launchTools : services.compute ? [shell] : []),
+    ...(services.processes?.named
+      ? namedTools
+      : services.processes
+        ? launchTools
+        : services.compute
+          ? [shell]
+          : []),
     api,
     ...(services.mcp?.tools ?? []),
     ...(services.client?.tools ?? []),
@@ -188,6 +236,32 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   if (requirements && !requirements.tools.includes(name)) return refuse("Tool outside this Template");
   const selection = () => effective(s, services);
   const home = s.selected ? null : s.home;
+  if (services.processes?.named && computeToolNames.includes(name)) {
+    const context = selection();
+    if (!context || ((s.selected || home) && !context.compute))
+      return refuse("Compute is unavailable for this Thread.");
+    const options = eligible(s, services).filter(
+      (o) => o.computer && o.tree === context.tree && (!context.computer || o.computer === context.computer),
+    );
+    const lookup = name === "weave_computers" || name === "weave_attachments";
+    const option = options.find((o) => o.computer === args.computer);
+    if (
+      !lookup &&
+      (!option || (args.tree != null && args.tree !== context.tree) || (args.revision != null && !args.tree))
+    )
+      return refuse("Use a permitted named Computer and the current Working Tree from weave_computers.");
+    const minimum = s.revisions?.find((r) => r.tree === args.tree)?.revision;
+    c.service = "processes";
+    c.key = s.generation + "/" + callId;
+    c.target = {
+      ...(option ? choose(option) : context),
+      home: null,
+      offered: options.map((o) => o.computer!),
+      ...(minimum != null ? { revision: minimum } : {}),
+    };
+    c.pinning = true;
+    return;
+  }
   if (
     requirements &&
     (name === shell.name ||
@@ -203,8 +277,10 @@ export function propose(s: PolicyState, append: Append, c: Call, services: Servi
   }
   if (
     services.processes &&
-    (launchTools.some((t) => t.name === name) ||
-      (name === api.name && typeof args.method === "string" && args.method.startsWith("process.")))
+    ((!services.processes.named && launchTools.some((t) => t.name === name)) ||
+      (name === api.name &&
+        typeof args.method === "string" &&
+        args.method.startsWith(services.processes.named ? "compute." : "process.")))
   ) {
     const context = selection();
     if (!context || ((s.selected || home) && !context.compute && name !== api.name))

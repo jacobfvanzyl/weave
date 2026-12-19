@@ -207,18 +207,18 @@ test(
     const first = await session(t, p.origin, creds.access_token);
     const names = (await first.sdk.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
+      "weave_commands",
       "weave_computers",
-      "weave_inspect",
-      "weave_logs",
-      "weave_plan",
-      "weave_processes",
-      "weave_run",
+      "weave_exec",
+      "weave_output",
+      "weave_status",
       "weave_stop",
+      "weave_wait",
     ]);
     await p.operator("compute/authorize", f.grant);
     const calls = f.events.length;
     const menu = await first.call("weave_computers");
-    assert.ok(menu?.choices);
+    assert.equal(menu?.kind, "inventory");
     const input = { key: "once", command };
     await first.call("weave_plan", { ...input, kind: "decide", allow: true }, true);
     await first.call("weave_plan", { ...input, requirements: { computer: "other" } }, true);
@@ -296,7 +296,9 @@ test(
     const { sdk, call } = await session(t, p.origin, creds.access_token);
     await p.operator("compute/authorize", f.grant);
     const list = await sdk.listTools();
-    assert.equal(list.tools.filter((t) => t.name.startsWith("weave_terminal_")).length, 4);
+    assert.ok(list.tools.some((t) => t.name === "weave_exec"));
+    assert.ok(list.tools.some((t) => t.name === "weave_input"));
+    assert.ok(list.tools.some((t) => t.name === "weave_resize"));
     const open = { shell: "bash", key: "persistent" };
     const first = await call("weave_terminal_open", open);
     assert.equal(first?.kind, "waiting");
@@ -364,14 +366,12 @@ test(
     await p.operator("compute/authorize", f.grant);
     const first = await session(t, p.origin, creds.access_token);
     const menu = await first.call("weave_computers");
-    const { options, revision } = menu?.choices as { options: { id: string }[]; revision: string };
+    assert.ok(menu?.computers);
     const args = {
       key: "job",
-      choice: options[0].id,
-      expected: revision,
       background: true,
       command: backgroundCommand,
-      requirements: { revision: 2 },
+      requirements: { revision: 2, computer:"fly-sprite" },
     };
     const declined = await first.call("weave_plan", { ...args, key: "reject" });
     const denied = { id: String(declined?.id), approval: String(declined?.approval) };
@@ -870,7 +870,7 @@ test(
     await call("weave_tree", {}, true);
     await call("weave_tree", { project: "p-00000000000000000000" }, true);
     await call("weave_tree", { project: "Second" }, true);
-    await other.call("weave_computers", {}, true);
+    assert.equal((await other.call("weave_computers"))?.kind, "inventory");
     const [base, empty] = await Promise.all([call("weave_tree", first), other.call("weave_tree", second)]);
     assert.equal(base?.name, "Working Tree");
     assert.equal(empty?.name, "Second");
@@ -988,6 +988,95 @@ test(
       ["compute", "approve", review.id, "--approval", review.approval, "--allow-control"],
       /unavailable/,
     );
+    assert.equal(f.launches, 0);
+  },
+);
+
+test(
+  "Compute v1 uses the OAuth identity for a tree-free command, exact replay, PTY review and revocation",
+  withCli,
+  async (t) => {
+    const project = await fixture(t, true, false, true);
+    const { p, f, mac } = project;
+    const { call, json, creds, sdk } = await personalSession(t, p);
+    const host = await outbound(t, project);
+    await host.manage({ kind: "register", registration: host.registration });
+    host.start();
+    await host.ready();
+    const names = (await sdk.listTools()).tools.map((t) => t.name);
+    assert.ok(
+      names.includes("weave_exec") && names.includes("weave_attach") && !names.includes("weave_plan"),
+    );
+    const computer = "desk";
+    const request = { key: "tree-free", command: "echo personal", computer, waitMs: 9000 };
+    const result = await call("weave_exec", request);
+    assert.equal(result?.kind, "execution");
+    const { id, info, output } = result as {
+      id: string;
+      info: { tree: string | null; state: string };
+      output: { text: string }[];
+    };
+    assert.equal(info.state, "succeeded");
+    assert.equal(info.tree, null);
+    assert.equal(output[0].text, "personal\n");
+    const other = await session(t, p.origin, creds.access_token);
+    assert.equal((await other.call("weave_exec", request))?.id, id);
+    await other.call("weave_exec", { ...request, command: "false" }, true);
+    assert.equal((await other.call("weave_output", { id }))?.id, id);
+    const tree = "working";
+    assert.equal((await call("weave_attach", { computer, tree, key: "one" }))?.kind, "attached");
+    const bound = await call("weave_exec", {
+      ...request,
+      tree,
+      key: "bound",
+      command: "printf edited > project",
+    });
+    assert.equal((bound?.info as { published: number }).published, 3);
+    assert.equal((await other.call("weave_detach", { computer, tree, key: "two" }))?.kind, "detached");
+    const pty = await call("weave_exec", { computer, pty: true, command: "echo hello", key: "interactive" });
+    assert.equal(pty?.kind, "waiting");
+    const review = (await json("compute", "approvals", "--json")).approvals[0];
+    assert.equal(review.command, "echo hello");
+    assert.equal(review.terminalControl, true);
+    assert.equal((await other.call("weave_status", { id: pty?.id }))?.kind, "waiting");
+    await json("compute", "approve", review.id, "--approval", review.approval, "--allow-control", "--json");
+    await control(mac).until(review.id, (r) => r.exitCode === 0);
+    assert.equal((await call("weave_status", { id: review.id }))?.kind, "execution");
+    assert.deepEqual(f.events, []);
+    await json("compute", "unlink", review.grant, "--json");
+    await assert.rejects(() => call("weave_exec", request));
+  },
+);
+
+test(
+  "a scoped OAuth client cannot escape its Working Tree or skip revision and owner approval",
+  withCli,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call, json, sdk } = await fileSession(
+      t,
+      p,
+      "readFiles,editFiles,inspect,run,logs",
+      "working",
+      true,
+    );
+    await p.operator("compute/authorize", f.grant);
+    const args = { command, computer: "fly-sprite", key: "scoped" };
+    const names = (await sdk.listTools()).tools.map((t) => t.name);
+    assert.ok(
+      names.includes("weave_exec") && !names.includes("weave_attach") && !names.includes("weave_input"),
+    );
+    await call("weave_exec", args, true);
+    await call("weave_exec", { ...args, tree: "computer-only", revision: 2 }, true);
+    await call("weave_exec", { ...args, computer: "desk", revision: 2 }, true);
+    await call("weave_exec", { ...args, pty: true, revision: 2 }, true);
+    const pending = await call("weave_exec", { ...args, revision: 2 });
+    assert.equal(pending?.kind, "waiting");
+    const review = (await json("compute", "approvals", "--json")).approvals[0];
+    assert.equal(review.id, pending?.id);
+    assert.equal(review.tree, "working");
+    await json("compute", "deny", review.id, "--approval", review.approval, "--json");
+    await call("weave_status", { id: review.id }, true);
     assert.equal(f.launches, 0);
   },
 );

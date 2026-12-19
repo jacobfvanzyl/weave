@@ -1,5 +1,7 @@
 //! Only a paired person can issue grants and authorize guest plans.
 //! A connection secret is never a command argument or a directory payload.
+mod commands;
+
 use std::fs::OpenOptions;
 use std::io::Read as _;
 use std::io::Write as _;
@@ -42,6 +44,8 @@ pub struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(flatten)]
+    Execution(commands::Command),
     /// Prepare this Computer for one Dispatcher. Print only the public registration.
     Prepare {
         /// Stable lowercase Computer ID. Revoked IDs cannot be reused.
@@ -56,8 +60,8 @@ enum Command {
         #[arg(long, required = true)]
         allow_local_account: bool,
     },
-    /// List registered Computers, capabilities and connectivity from the paired Dispatcher.
-    Status,
+    /// Inspect a command, or show registered Computer connections without an ID.
+    Status { id: Option<String> },
     /// Disconnect this Computer and permanently retire its identity. Running programs can continue locally.
     Unregister {
         id: String,
@@ -93,7 +97,7 @@ enum Command {
         #[arg(long)]
         before: Option<u64>,
     },
-    /// Revoke a connection immediately. Processes already started can finish.
+    /// Revoke a connection immediately. Commands already started can finish.
     Unlink { id: String },
     /// List proposed commands, immutable targets, prices and approval references.
     Approvals {
@@ -115,7 +119,7 @@ enum Command {
 
 #[derive(clap::Args)]
 struct Decision {
-    /// Process ID shown by weave compute approvals.
+    /// Command ID shown by weave compute approvals.
     id: String,
     /// Exact reference from the same review.
     #[arg(long)]
@@ -249,7 +253,7 @@ impl Scope {
                     && p.permissions.iter().all(|permission| {
                         matches!(permission, Permission::ReadFiles | Permission::EditFiles)
                     })),
-            "specify at least one --computer for Process or Computer permissions"
+            "specify at least one --computer for command or Computer permissions"
         );
         ensure!(
             !p.permissions.contains(&Permission::ReadFiles) || p.tree_access != TreeAccess::None,
@@ -553,18 +557,22 @@ fn display(reply: &Reply) {
                     r.version,
                     time(r.expires_at)
                 );
-                println!(
-                    "  Project {:?} ({})  Tree {} r{}  directory {:?}",
-                    r.project_name,
-                    r.project,
-                    r.tree,
-                    r.revision,
-                    if r.directory.is_empty() {
-                        "."
-                    } else {
-                        &r.directory
-                    }
-                );
+                if r.tree == "computer-only" {
+                    println!("  Computer only. No files sync to Weave.");
+                } else {
+                    println!(
+                        "  Project {:?} ({})  Tree {} r{}  directory {:?}",
+                        r.project_name,
+                        r.project,
+                        r.tree,
+                        r.revision,
+                        if r.directory.is_empty() {
+                            "."
+                        } else {
+                            &r.directory
+                        }
+                    );
+                }
                 println!(
                     "  {:?}  {:?}  profile {:?}  {}  {}s",
                     r.computer,
@@ -653,7 +661,9 @@ pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
             outbound::serve(&dir()?).await?;
             return Ok(ExitCode::SUCCESS);
         }
-        Command::Status => send(Action::Computers {}).await?,
+        Command::Status { id: None } => send(Action::Computers {}).await?,
+        Command::Status { id: Some(id) } => return commands::status(id, args.json).await,
+        Command::Execution(cmd) => return commands::run(cmd, args.json).await,
         Command::Register {
             allow_local_account,
         } => {

@@ -211,6 +211,7 @@ export function replica(
   source: string,
   requests = 512,
   permanent = false,
+  applied?: (revision: number) => void,
 ) {
   initializeReplica(db);
   db.prepare("INSERT OR IGNORE INTO replicas(machine,folder) VALUES(?,?)").run(
@@ -229,7 +230,7 @@ export function replica(
   return {
     source,
     directory: "/var/tmp/" + name,
-    async install(key: string, at: number, session: ReplicaSession) {
+    async install(key: string, at: number, session: ReplicaSession, preload = false) {
       const checkpoint = windowFor(requests);
       const base = await store.current();
       if (base.revision !== at) throw new PublicationConflict();
@@ -273,10 +274,7 @@ export function replica(
                   // The next page must start from the same private checkout.
                   // Never interpret a deletion while paused as a cold cache.
                   const checkpoint = stats.parse(await control(talk, { kind: "snapshot" }));
-                  db.prepare("UPDATE replicas SET digest=? WHERE machine=?").run(
-                    checkpoint.digest,
-                    machine,
-                  );
+                  db.prepare("UPDATE replicas SET digest=? WHERE machine=?").run(checkpoint.digest, machine);
                 }
                 return { pending: error, approved };
               }
@@ -313,6 +311,8 @@ export function replica(
         );
         db.prepare("DELETE FROM replica_downloads WHERE machine=?").run(machine);
         db.prepare("DELETE FROM replica_plans WHERE machine=?").run(machine);
+        if (preload) return;
+        applied?.(at);
         if (previous) return;
         db.prepare("INSERT INTO staged(path,position,base) VALUES(?,?,?)").run(key, at, base.revisionId);
         db.prepare("INSERT INTO replica_runs(lease,machine,initial) VALUES(?,?,?)").run(
@@ -339,9 +339,11 @@ export function replica(
       const base = { revision: at, revisionId: String(row.base) };
       if (!state.sealed) {
         const checkpoint = windowFor(requests);
-        db.prepare(
-          "INSERT OR IGNORE INTO collections(path,operation,remaining,ticket) VALUES(?,?,2,?)",
-        ).run(key, operation, crypto.randomUUID());
+        db.prepare("INSERT OR IGNORE INTO collections(path,operation,remaining,ticket) VALUES(?,?,2,?)").run(
+          key,
+          operation,
+          crypto.randomUUID(),
+        );
         const claimed = db
           .prepare(
             "UPDATE collections SET remaining=remaining-1 WHERE path=? AND operation=? AND remaining>0",
@@ -422,6 +424,7 @@ export function replica(
           machine,
         );
         db.prepare("UPDATE staged SET published=? WHERE path=?").run(head.revision, key);
+        applied?.(head.revision);
       });
       return head.revision;
     },

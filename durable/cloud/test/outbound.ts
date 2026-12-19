@@ -11,7 +11,11 @@ import type { fixture } from "./fly-fixture.ts";
 import { control } from "./process.ts";
 
 const cli = process.env.WEAVE_TEST_TREE_CLI;
-export async function outbound(t: TestContext, project: Awaited<ReturnType<typeof fixture>>, id = "desk") {
+export async function outbound(
+  t: TestContext,
+  project: Pick<Awaited<ReturnType<typeof fixture>>, "p" | "mac">,
+  id = "desk",
+) {
   const { p, mac } = project;
   const home = await mkdtemp("/tmp/wc-"); // Keep Holder socket paths short on macOS.
   const env = { HOME: home, XDG_STATE_HOME: home, PATH: "/usr/bin:/bin" };

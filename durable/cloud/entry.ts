@@ -1,4 +1,4 @@
-import { scopedFileNames } from "../native/tools.ts";
+import { scopedFileNames, computeToolNames } from "../native/tools.ts";
 import { capabilities } from "../native/templates.ts";
 import { CloudDispatcher } from "./dispatcher.ts";
 import { CloudThread, type Placement } from "./authority.ts";
@@ -15,7 +15,7 @@ export class Dispatcher extends CloudDispatcher {
     [
       ...common,
       ...(this.hasTree() ? scopedFileNames : []),
-      ...(this.hasProcesses() ? ["weave_shell", "weave_terminal"] : []),
+      ...(this.hasProcesses() ? [...computeToolNames, "weave_shell", "weave_terminal"] : []),
     ],
     {},
   );

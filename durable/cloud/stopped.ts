@@ -76,9 +76,14 @@ const rescuePage = z.discriminatedUnion("kind", [
   }),
 ]);
 
-export async function rescueReplica(db: Database, store: Store, raw: unknown) {
+type StoreFor = (tree: string) => Copies & Store;
+
+// The active Sprite directory may belong to a different Project, or no
+// Project at all. Bind every rescue page to the command that owns the exit.
+export async function rescueReplica(jobs: Processes, storeFor: StoreFor, raw: unknown) {
   const request = rescuePage.parse(raw);
-  const { selection } = stoppedSelection(db, request.digest);
+  const { selection, proof } = stoppedSelection(jobs.store.db, request.digest);
+  const store = storeFor(stoppedProcess(jobs, proof.operation).info.tree);
   if (request.kind === "manifest") return store.manifest({ ...selection, cursor: request.cursor });
   const files = await store.readFiles({ ...selection, requests: request.requests });
   return files.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
@@ -149,7 +154,7 @@ export function allowCapture(jobs: Processes, input: unknown) {
 // Only the exit-proven blocked job may settle this specific selection.
 // Store the exact combined bytes and retry ID before crossing the RPC
 // boundary. A confirmed conflict is the only reason to plan again.
-export async function keepBoth(jobs: Processes, copies: Copies & Store, input: unknown) {
+export async function keepBoth(jobs: Processes, storeFor: StoreFor, input: unknown) {
   const proof = stopped.parse(input);
   const { operation, digest, revisionId } = proof;
   const { db } = jobs.store;
@@ -158,10 +163,11 @@ export async function keepBoth(jobs: Processes, copies: Copies & Store, input: u
   let intent = read();
   if (intent && (intent.origin !== revisionId || intent.digest !== digest)) throw Error("Approval mismatch");
   if (intent?.published) return kept.parse({ ...proof, folder: directory, revision: intent.published });
-  if (staged(db)?.token) return keepReplica(jobs, copies, proof);
+  const process = stoppedProcess(jobs, operation);
+  const copies = storeFor(process.info.tree);
+  if (staged(db)?.token) return keepReplica(jobs, copies, proof, process.info.id);
   const data = snapshot(db, digest);
   if (data.operation !== operation || data.revisionId !== revisionId) throw Error("Stale approval");
-  const process = stoppedProcess(jobs, operation);
   if (!intent) {
     const base = await copies.current();
     const copy = await copies.checkout(base);
@@ -218,13 +224,12 @@ export async function keepBoth(jobs: Processes, copies: Copies & Store, input: u
   return kept.parse({ ...proof, folder: directory, revision });
 }
 
-async function keepReplica(jobs: Processes, store: Store, proof: z.infer<typeof stopped>) {
+async function keepReplica(jobs: Processes, store: Store, proof: z.infer<typeof stopped>, id: string) {
   const { db } = jobs.store;
   const { operation, digest, revisionId } = proof;
   const copy = stoppedSelection(db, digest);
   if (copy.proof.operation !== operation || copy.proof.revisionId !== revisionId)
     throw Error("Approval mismatch");
-  const process = stoppedProcess(jobs, operation);
   const directory = folder(operation);
   const intent = db.prepare("SELECT * FROM kept_copies WHERE original=?").get(operation);
   const base = intent
@@ -271,7 +276,7 @@ async function keepReplica(jobs: Processes, store: Store, proof: z.infer<typeof 
       operation,
       digest,
       revisionId,
-      process.info.id,
+      id,
       base.revision,
       base.revisionId,
       token,

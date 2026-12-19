@@ -8,13 +8,14 @@ import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 import { callback, consent, scope } from "./consent.ts";
 import { OAuthStore, week } from "./storage.ts";
 import type { FileIdentity, Files } from "./files.ts";
-import { serve, type Execute, type Projects } from "./server.ts";
+import { serve, type Commands, type Execute, type Projects } from "./server.ts";
 
 type Bindings = { OAUTH_KV: OAuthStore; OAUTH_PROVIDER?: OAuthHelpers };
 type Authority = {
   access(verifier: string, redeemFor?: string): Promise<ComputeGrant>;
   projects?: Projects;
   files?(identity: FileIdentity, input: Parameters<Files>[0]): ReturnType<Files>;
+  command?(verifier: string, action: Parameters<Commands>[0]): ReturnType<Commands>;
   execute(verifier: string, action: Parameters<Execute>[0], project?: string): ReturnType<Execute>;
 };
 const resource = "/mcp";
@@ -110,6 +111,7 @@ export class McpGate {
                 }
               : undefined,
             port.projects,
+            port.command ? (action) => port.command!(fingerprint, action) : undefined,
           );
         },
       },

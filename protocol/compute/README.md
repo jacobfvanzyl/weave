@@ -1,7 +1,7 @@
 # Compute provider contract (WVE-318)
 
 [TypeScript](index.ts) defines the internal interface a Weave execution
-provider implements. [Public Process operations](../../durable/processes/README.md)
+provider implements. [Compute operations](../api/README.md#compute)
 use the native directory and Thread v2 references. A provider owns
 the mapping to its native process IDs and transport. A caller must verify
 identity and permissions before passing a handle or request to a provider.
@@ -23,6 +23,22 @@ Together with the original arguments they identify previously approved
 work. The [import check](../../durable/test/compute-boundary.test.ts)
 covers both type references and the executable dependency graph.
 
+## Named Computers (WVE-362)
+
+The cloud directory advertises `computeV1`. The caller names the
+Computer and can supply a Working Tree. Pi and MCP expose `weave_exec`.
+The CLI and paired app use `compute.exec` over the same authority.
+They return a command ID and any immediate result. An interactive
+command also carries a PTY. The controller compiles the request into
+the same private operation used for authorization and recovery.
+
+For a Computer-only command the service records an internal
+`computer-only` route, revision zero. This sentinel never names a Project.
+Providers open a private directory on the chosen Computer and skip
+PandoFS transfers. The public receipt has null tree and revision fields.
+For a real tree, preserve the exact selection through execution and
+conflict recovery, independent of every other Computer's checkout.
+
 ## External connections (WVE-357)
 
 The [grant authority](../../durable/processes/grants/README.md) intersects
@@ -39,7 +55,7 @@ identity outside tool arguments and calls this same service.
 ## One operation
 
 1. Resolve a logical Computer, versioned Environment, Compute Profile,
-   Working Tree, exact acknowledged revision, relative directory and program
+   optional Working Tree and its acknowledged revision, relative directory and program
    before approval. Save the binding with the request key. Keep provider
    credentials out of that binding. Resolution and file access acquire nothing.
 2. Revalidate the original grant, acquire a lease for the operation, prepare
@@ -97,7 +113,7 @@ factory use `compute: pool.service(caller, policy)` with the authenticated
 Thread ID. File and MCP calls bypass the pool. The agent supplies only
 the shell command. Use the opt-in [Process service](../../durable/processes/README.md)
 to expose background work, Terminals and shared observation to Pi, the
-[CLI](../api/README.md#processes) and the app.
+[CLI](../api/README.md#compute) and the app.
 
 ### Before approval
 

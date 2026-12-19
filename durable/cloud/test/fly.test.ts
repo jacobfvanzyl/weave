@@ -505,7 +505,11 @@ test(
     account.usage.reply = () => {
       if (!first) return "Done.";
       first = false;
-      return { call_id: "shell", name: "weave_shell", arguments: JSON.stringify({ command }) };
+      return {
+        call_id: "shell",
+        name: "weave_exec",
+        arguments: JSON.stringify({ command, computer: "fly-sprite", tree: "working" }),
+      };
     };
     await a.submit("use", "Run");
     const { pending } = await a.until("state", (s) => !!s.pending);

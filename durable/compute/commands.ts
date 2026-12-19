@@ -72,8 +72,16 @@ type Controls = {
 export function program({ name, args }: Pick<Operation, "name" | "args">): Program | undefined {
   if (name === "weave_terminal") {
     const shell = args.shell ?? "bash";
+    const command = args.script;
+    if (command !== undefined && (typeof command !== "string" || !command.trim() || command.includes("\0")))
+      return;
     if (typeof shell === "string" && /^(?:bash|sh|zsh)$/.test(shell))
-      return { mode: "terminal", shell: "/bin/" + shell, size: { columns: 100, rows: 30 } };
+      return {
+        mode: "terminal",
+        shell: "/bin/" + shell,
+        size: { columns: 100, rows: 30 },
+        ...(command ? { command } : {}),
+      };
   }
   if (
     name === "weave_shell" &&

@@ -6,6 +6,7 @@ import type {
   ComputePolicy,
   ComputerRegistration,
   ComputeResult,
+  CommandResult,
   GitResult,
   ProjectThread,
   Body,
@@ -119,6 +120,7 @@ type Field =
   | typeof integer
   | typeof definition;
 type Outputs = {
+  command: CommandResult;
   computers: Extract<ComputeResult, { kind: "computers" }>;
   computeGrant: Extract<ComputeResult, { kind: "grant" }>;
   computeLink: Extract<ComputeResult, { kind: "linkRequest" }>;
@@ -347,6 +349,100 @@ export const operations = {
     { project, path: string, expected: string, key },
     ["project"],
   ),
+  "compute.inventory": operation(
+    "List named Computers and availability without waking them.",
+    "owner",
+    "command",
+    {},
+  ),
+  "compute.attachments": operation(
+    "List persistent Working Tree attachments.",
+    "owner",
+    "command",
+    { computer: string },
+    ["computer"],
+  ),
+  "compute.attach": operation(
+    "Attach or synchronize a Working Tree at the current or required revision.",
+    "owner",
+    "command",
+    { computer: string, tree: string, key, revision: integer },
+    ["revision"],
+  ),
+  "compute.detach": operation(
+    "Detach a clean, idle Working Tree. Its files remain in Weave.",
+    "owner",
+    "command",
+    { computer: string, tree: string, key },
+  ),
+  "compute.exec": operation(
+    "Run on the named Computer. Omit tree for machine storage. Keep the key for exact retries. A bounded wait never cancels work.",
+    "owner",
+    "command",
+    {
+      computer: string,
+      command: string,
+      key,
+      pty: boolean,
+      tree: string,
+      revision: integer,
+      waitMs: integer,
+    },
+    ["key", "pty", "tree", "revision", "waitMs"],
+  ),
+  "compute.commands": operation(
+    "List command activity, newest first.",
+    "owner",
+    "command",
+    { computer: string, before: integer },
+    ["computer", "before"],
+  ),
+  "compute.status": operation("Inspect a command by its durable ID.", "owner", "command", { id: string }),
+  "compute.wait": operation(
+    "Wait up to 10 seconds for a command. Timeout leaves it running.",
+    "owner",
+    "command",
+    { id: string, waitMs: integer },
+    ["waitMs"],
+  ),
+  "compute.output": operation(
+    "Replay command output from a byte cursor or request a PTY screen.",
+    "owner",
+    "command",
+    { id: string, cursor: integer, screen: boolean },
+    ["cursor", "screen"],
+  ),
+  "compute.stop": operation("Request cancellation and retain the final publication.", "owner", "command", {
+    id: string,
+    key,
+  }),
+  "compute.input": operation(
+    "Send input once to a command at the current ownership epoch.",
+    "owner",
+    "command",
+    { id: string, key, epoch: integer, text: string },
+  ),
+  "compute.resize": operation("Resize a PTY at the current epoch.", "owner", "command", {
+    id: string,
+    key,
+    epoch: integer,
+    columns: integer,
+    rows: integer,
+  }),
+  "compute.handoff": operation(
+    "Hand input back to a permitted controller or reclaim it.",
+    "owner",
+    "command",
+    { id: string, key, epoch: integer, threadId },
+    ["threadId"],
+  ),
+  "compute.extend": operation(
+    "Extend a managed command within its original budget.",
+    "owner",
+    "command",
+    { id: string, key, hours: integer, keepAlive: boolean },
+    ["hours", "keepAlive"],
+  ),
   "compute.register": operation(
     "Register an opted-in Host's public identity and capabilities. A permanent shell runs with the Host account's permissions.",
     "owner",
@@ -455,12 +551,13 @@ export const operations = {
       command: string,
       background: boolean,
       shell: string,
+      script: string,
       name: string,
       tree: string,
       choice: string,
       expected: string,
     },
-    ["project", "command", "background", "shell", "name", "tree", "choice", "expected"],
+    ["project", "command", "background", "shell", "script", "name", "tree", "choice", "expected"],
   ),
   "process.start": operation(
     "Accept one unchanged launch plan by ID and approval reference.",

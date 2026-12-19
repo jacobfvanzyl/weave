@@ -2,6 +2,8 @@
 // IDs, queue debits, leases and publication receipts outlive every grant.
 
 import { z } from "zod";
+import { attachments } from "./attachments.ts";
+import { local, scratch, launchHead } from "./scope.ts";
 import { permanent } from "./permanent.ts";
 import type { Computers } from "./machines.ts";
 import { ComputerPool } from "../compute/pool.ts";
@@ -27,7 +29,7 @@ import { connect } from "./socket.ts";
 import { decode } from "./devices.ts";
 import { blockedCapture, transfer } from "./transfer.ts";
 import { allowCapture, detail, initialize, keepBoth, snapshot, staged, rescueReplica } from "./stopped.ts";
-import { checked } from "../processes/contract.ts";
+import { checked, type Constraints } from "../processes/contract.ts";
 import type { ComputeGrants, Decision, ExternalAction } from "../processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 import { replica } from "./replica/transfer.ts";
@@ -43,14 +45,14 @@ type Grant = z.infer<typeof grant>;
 type Envelope = { id: string; retired: number; iv: ArrayBuffer; data: ArrayBuffer };
 type Machine = ReturnType<typeof open>;
 const access = ({ organization, token }: Assignment) => ({ endpoint, organization, token }) as const;
-const api = (slot: Assignment) =>
-  new Api(access(slot), placement.profile, connect, undefined, slot.machine);
+const api = (slot: Assignment) => new Api(access(slot), placement.profile, connect, undefined, slot.machine);
 const deadline = (slot: Grant) => slot.expires - lifetime - margin;
 const empty = z.strictObject({});
 
+type StoreFor = (tree: string) => Copies & Store;
 function open(
   storage: DurableObjectStorage,
-  copies: Copies & Store,
+  storeFor: StoreFor,
   slot: Grant,
   retired: boolean,
   scope: Scope,
@@ -58,6 +60,7 @@ function open(
   machines?: Computers,
 ) {
   const tree = scope.id;
+  const copies = storeFor(tree);
   const { placement, processes, plan } = linux(tree, scope.name, "fly-sprite");
   const replicaId = tree === personal.id ? slot.machine.id : slot.machine.id + "/" + tree;
   const db = database(storage);
@@ -75,7 +78,13 @@ function open(
       db.prepare("UPDATE fly_slots SET removed=1 WHERE id=?").run(slot.machine.id);
     },
     transfer: transfer(db, copies, tree),
-    persistent: slot.machine.reusable ? replica(db, copies, replicaId, source) : undefined,
+    persistent:
+      slot.machine.reusable && tree !== local.id
+        ? replica(db, copies, replicaId, source, 512, false, (at) =>
+            attachments(db).applied("fly-sprite", tree, at),
+          )
+        : undefined,
+    scratch: slot.machine.reusable && tree === local.id ? scratch(db, replicaId) : undefined,
   });
   const pool: ComputerPool = new ComputerPool({
     db,
@@ -99,16 +108,16 @@ function open(
     ],
   });
   const valid = (): boolean => !state.retired && Date.now() < deadline(slot);
-  const hosts = permanent(db, tree, copies, pool, machines);
+  const hosts = permanent(db, tree, storeFor, pool, machines);
   const jobs = processes(
     pool,
-    slot.machine.reusable ? { forLaunch: () => copies.current() } : copies,
+    slot.machine.reusable ? launchHead(tree, copies) : copies,
     "fly-" + slot.machine.id,
     slot.machine.spendCents * 10_000,
     valid,
     grants,
     hosts.refresh,
-    { forLaunch: () => copies.current() },
+    (id) => launchHead(id, storeFor(id)),
   );
   hosts.refresh();
   const state = { slot, db, jobs, pool, provider, retired, valid, hosts };
@@ -119,23 +128,25 @@ function open(
 function unassigned(
   storage: DurableObjectStorage,
   scope: Scope,
-  copies: Copies & Store,
+  storeFor: StoreFor,
   grants: ComputeGrants,
   machines: Computers,
 ) {
   const db = database(storage);
   initialize(db);
   const pool = new ComputerPool({ db, externalClock: true, computers: [] });
-  const hosts = permanent(db, scope.id, copies, pool, machines);
+  const copies = storeFor(scope.id);
+  const hosts = permanent(db, scope.id, storeFor, pool, machines);
   const { processes } = linux(scope.id, scope.name, "fly-sprite");
   const jobs = processes(
     pool,
-    { forLaunch: () => copies.current() },
+    launchHead(scope.id, copies),
     "",
     0,
     () => false,
     grants,
     hosts.refresh,
+    (id) => launchHead(id, storeFor(id)),
   );
   hosts.refresh();
   return { db, pool, jobs, hosts };
@@ -152,10 +163,22 @@ function occupied(current: Fleet) {
       .get()
   );
 }
-function busy(current: Machine) {
-  return (
-    !!current.db.prepare("SELECT 1 AS n FROM leases WHERE active=1 LIMIT 1").get() || occupied(current)
+// A warm Host may be working in another tree. Only the named Computer
+// owns this binding. Keep installation and grant replacement fences global.
+function occupiedBy(current: Fleet, computer: string) {
+  const queue = current.pool.status(computer);
+  return !!(
+    queue.running ||
+    queue.queued ||
+    queue.releasing ||
+    queue.retained ||
+    current.db
+      .prepare("SELECT 1 FROM processes WHERE active=1 AND json_extract(data,'$.info.computer')=? LIMIT 1")
+      .get(computer)
   );
+}
+function busy(current: Machine) {
+  return !!current.db.prepare("SELECT 1 AS n FROM leases WHERE active=1 LIMIT 1").get() || occupied(current);
 }
 
 function available(current: Machine) {
@@ -166,6 +189,7 @@ export class Fly {
   private storage: DurableObjectStorage;
   private grants: ComputeGrants;
   private copies: Copies & Store;
+  private storeFor: StoreFor;
   private seal: string;
   readonly scope: Scope;
   private opening?: Promise<Machine | undefined>;
@@ -178,7 +202,7 @@ export class Fly {
   released = false;
   constructor(
     storage: DurableObjectStorage,
-    copies: Copies & Store,
+    storeFor: StoreFor,
     seal: string,
     scope: Scope,
     grants: ComputeGrants,
@@ -188,7 +212,8 @@ export class Fly {
     this.grants = grants;
     this.scope = scope;
     this.storage = storage;
-    this.copies = copies;
+    this.storeFor = storeFor;
+    this.copies = storeFor(scope.id);
     this.seal = seal;
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_slots (seq INTEGER PRIMARY KEY, id TEXT UNIQUE NOT NULL, retired INTEGER NOT NULL,removed INTEGER NOT NULL DEFAULT 0,iv BLOB,data BLOB)",
@@ -212,14 +237,10 @@ export class Fly {
       .exec<Envelope>("SELECT id,retired,iv,data FROM fly_slots ORDER BY seq DESC LIMIT 1")
       .toArray()[0];
     if (!value) return;
-    const data = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: value.iv },
-      await this.key(),
-      value.data,
-    );
+    const data = await crypto.subtle.decrypt({ name: "AES-GCM", iv: value.iv }, await this.key(), value.data);
     const slot = grant.parse(JSON.parse(new TextDecoder().decode(data)));
     if (slot.machine.id !== value.id) throw Error("Invalid Computer assignment");
-    return open(this.storage, this.copies, slot, !!value.retired, this.scope, this.grants, this.machines);
+    return open(this.storage, this.storeFor, slot, !!value.retired, this.scope, this.grants, this.machines);
   }
   private manager() {
     return (this.opening ??= this.load().catch((error) => {
@@ -231,7 +252,7 @@ export class Fly {
     const current = await this.manager();
     if (current) return current;
     if (!this.machines?.list().length) return;
-    return (this.local ??= unassigned(this.storage, this.scope, this.copies, this.grants, this.machines));
+    return (this.local ??= unassigned(this.storage, this.scope, this.storeFor, this.grants, this.machines));
   }
   async plannedTree(id: string) {
     return (await this.service())?.jobs.store.read(id, true).info.tree;
@@ -256,14 +277,10 @@ export class Fly {
       this.changing ||
       this.preserving ||
       !current.slot.machine.reusable ||
-      busy(current) ||
+      occupiedBy(current, "fly-sprite") ||
+      current.db.prepare("SELECT 1 FROM leases WHERE active=1 LIMIT 1").get() ||
       staged(current.db) ||
       blockedCapture(current.db) ||
-      current.db
-        .prepare(
-          "SELECT 1 FROM compute_queue WHERE state IN ('queued','running','shared','retained','releasing') LIMIT 1",
-        )
-        .get() ||
       current.db.prepare("SELECT 1 FROM preparation LIMIT 1").get() ||
       current.provider.cleanupAttempts?.blocked()
     )
@@ -311,7 +328,7 @@ export class Fly {
       throw Error("Existing grant or unresolved work");
     this.changing = true;
     try {
-      await this.copies.current();
+      if (this.scope.id !== local.id) await this.copies.current();
       const expires = await verifyScope(assignmentData);
       if (renew) await api(assignmentData).assignedCold(machine);
       else await api(assignmentData).fresh(machine);
@@ -325,9 +342,7 @@ export class Fly {
       const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await this.key(), plain);
       await this.arm();
       this.storage.transactionSync(() => {
-        this.storage.sql.exec(
-          "UPDATE fly_slots SET iv=NULL,data=NULL WHERE retired=1 AND data IS NOT NULL",
-        );
+        this.storage.sql.exec("UPDATE fly_slots SET iv=NULL,data=NULL WHERE retired=1 AND data IS NOT NULL");
         if (renew) {
           const result = this.storage.sql.exec(
             "UPDATE fly_slots SET iv=?,data=? WHERE id=? AND retired=0 AND removed=0",
@@ -449,7 +464,7 @@ export class Fly {
     } else if (method === "compute/rescue-page") {
       const current = await this.service();
       if (!current) throw Error("No stopped Computer");
-      return rescueReplica(current.db, this.copies, data);
+      return rescueReplica(current.jobs, this.storeFor, data);
     } else if (method === "compute/rescue") {
       const { digest } = z.strictObject({ digest: z.string().regex(/^[0-9a-f]{64}$/) }).parse(data);
       const current = await this.service();
@@ -475,7 +490,7 @@ export class Fly {
       if (!current || this.changing || this.preserving) throw Error("Computer unavailable");
       this.preserving = true;
       try {
-        return await this.admit(() => keepBoth(current.jobs, this.copies, data));
+        return await this.admit(() => keepBoth(current.jobs, this.storeFor, data));
       } finally {
         this.preserving = false;
       }
@@ -494,7 +509,80 @@ export class Fly {
       await this.arm();
     }
   }
-  async person(raw: ProcessAction): Promise<ProcessResult> {
+  async sync(
+    computer: string,
+    key: string,
+    pin: (revision: number) => number,
+    expected: number | undefined,
+    current: () => boolean,
+    checkout = this.scope.id,
+  ) {
+    const state = await this.service();
+    if (!state || this.changing || this.pending || this.preserving || checkout === local.id)
+      throw Error("Computer busy");
+    const sprite = computer === "fly-sprite";
+    const permitted = () =>
+      current() &&
+      (sprite
+        ? "slot" in state && state.valid() && state.slot.machine.reusable === true
+        : !!this.machines?.online(computer));
+    state.hosts.refresh();
+    const provider = sprite && "slot" in state ? state.provider : state.hosts.get(computer, checkout);
+    if (
+      !permitted() ||
+      !provider ||
+      ((occupiedBy(state, computer) || (sprite && provider.inventory().busy) || state.hosts.busy(computer)) &&
+        !provider.reservation(key)) ||
+      staged(state.db)
+    )
+      throw Error("Computer busy");
+    this.changing = true;
+    try {
+      const base = await this.storeFor(checkout).current();
+      if (expected != null && expected !== base.revision) throw Error("Working Tree changed");
+      const revision = pin(base.revision);
+      if (revision !== base.revision) throw Error("Working Tree changed");
+      await provider.preload(key, revision, permitted);
+      if (!permitted()) throw Error("Unavailable");
+      return revision;
+    } finally {
+      this.changing = false;
+    }
+  }
+
+  async currentRevision(checkout = this.scope.id) {
+    return (await this.storeFor(checkout).current()).revision;
+  }
+
+  async inventory() {
+    const state = await this.service();
+    const computers = (this.machines?.list() ?? [])
+      .filter((r) => !r.revoked)
+      .map(({ registration: { id, os, arch }, online }) => ({
+        id,
+        os,
+        arch,
+        managed: false,
+        available: online,
+        limitCents: null as number | null,
+      }));
+    if (state && "slot" in state && state.slot.machine.reusable && !state.retired)
+      computers.push({
+        id: "fly-sprite",
+        os: "linux",
+        arch: "amd64",
+        managed: true,
+        available: state.valid() && !state.provider.cleanupAttempts?.blocked(),
+        limitCents: state.slot.machine.spendCents,
+      });
+    return computers;
+  }
+
+  async person(
+    raw: ProcessAction,
+    constraints?: Constraints,
+    checkout = this.scope.id,
+  ): Promise<ProcessResult> {
     const action = checked(raw);
     if (this.changing) throw Error("Computer changing");
     const current = await this.service();
@@ -510,12 +598,12 @@ export class Fly {
     }
     if (action.kind === "plan") {
       const prior = current.jobs.store.prior("person", action.key);
-      if (prior && prior.info.tree !== this.scope.id) throw Error("Conflicting Project");
+      if (prior && prior.info.tree !== checkout) throw Error("Conflicting Project");
     }
     const result =
       action.kind === "start" || action.kind === "stop"
-        ? await this.admit(() => current.jobs.person(action))
-        : await current.jobs.person(action);
+        ? await this.admit(() => current.jobs.person(action, constraints, checkout))
+        : await current.jobs.person(action, constraints, checkout);
     const items =
       result.kind === "list" ? result.processes : result.kind === "status" ? [result.process] : [];
     for (const item of items) {
@@ -523,20 +611,20 @@ export class Fly {
     }
     return result;
   }
-  async external(id: string, action: ExternalAction) {
+  async external(id: string, action: ExternalAction, checkout = this.scope.id) {
     if (this.changing) throw Error("Computer changing");
     const current = await this.service();
     const grant = this.grants.active(id);
-    if (!current || (!grant.personal && grant.tree !== this.scope.id)) throw Error("Computer unavailable");
-    const run = () => this.grants.request(current.jobs, id, action);
+    if (!current || (!grant.personal && grant.tree !== checkout)) throw Error("Computer unavailable");
+    const run = () => this.grants.request(current.jobs, id, action, checkout);
     return action.kind === "start" || action.kind === "stop" ? this.admit(run) : run();
   }
 
-  async approve(id: string, action: Decision) {
+  async approve(id: string, action: Decision, checkout = this.scope.id) {
     if (this.changing) throw Error("Computer changing");
     const current = await this.service();
     const grant = this.grants.active(id);
-    if (!current || (!grant.personal && grant.tree !== this.scope.id)) throw Error("Computer unavailable");
+    if (!current || (!grant.personal && grant.tree !== checkout)) throw Error("Computer unavailable");
     await this.admit(() => current.jobs.approveClient(id, action.id, action.approval));
   }
 
@@ -552,9 +640,7 @@ export class Fly {
   // them together locally, including on the first read after a restart.
   private finishRemoval(current: Machine) {
     if (current.retired || busy(current) || staged(current.db)) return false;
-    if (
-      !current.db.prepare("SELECT id FROM fly_slots WHERE id=? AND removed=1").get(current.slot.machine.id)
-    )
+    if (!current.db.prepare("SELECT id FROM fly_slots WHERE id=? AND removed=1").get(current.slot.machine.id))
       return false;
     this.storage.sql.exec("UPDATE fly_slots SET retired=1 WHERE id=?", current.slot.machine.id);
     current.retired = true;
@@ -610,9 +696,7 @@ export class Fly {
       }
       // A transport outage during publication must not spin the provider,
       // rebill the launch or cause an unbounded stream of R2 operations.
-      const publishing = active.some(
-        (a) => a.state === "publishing" || a.detail.startsWith("Reconnecting"),
-      );
+      const publishing = active.some((a) => a.state === "publishing" || a.detail.startsWith("Reconnecting"));
       this.failures = publishing ? Math.min(this.failures + 1, 7) : 0;
       await this.storage.setAlarm(Date.now() + (publishing ? 500 * 2 ** this.failures : 750));
     } else if (!sprite || sprite.slot.machine.reusable) {

@@ -10,7 +10,7 @@ export type Access = {
   accept(threadId: string, job: Job): boolean;
 };
 export const person = "person";
-const stale = "Input control changed. Inspect this Process again.";
+const stale = "Input control changed. Check the command status again.";
 
 export function list(ctx: Context & Access, caller: string, before?: number | null): ProcessResult {
   const processes = [];
@@ -92,7 +92,7 @@ export async function control(
     store.control(caller, key, hash, true);
     return current();
   }
-  if (job.receipt || (job.stop && action.kind !== "stop")) throw Error("Process already stopped");
+  if (job.receipt || (job.stop && action.kind !== "stop")) throw Error("Command already stopped");
   if (caller !== job.caller && !owner && !["input", "resize"].includes(action.kind))
     throw Error(inaccessible);
   if ("epoch" in action) {
@@ -105,7 +105,7 @@ export async function control(
       !handle ||
       !route.provider.reservation(route.key)?.confirmed
     )
-      throw Error("Process input unavailable");
+      throw Error("Command input unavailable");
     if (!owner && info.controller !== caller) throw Error(stale);
     if (action.kind === "resize") {
       if (

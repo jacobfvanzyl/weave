@@ -6,7 +6,7 @@ import { catalog } from "../../protocol/api/operations.ts";
 
 const methods = catalog("person");
 const actions: string[] = [];
-const variants = methods.map(({ name, input }) => {
+const variants = methods.map(({ name, input, output }) => {
   const variant = name
     .split(".")
     .map((word) => word[0].toUpperCase() + word.slice(1))
@@ -32,7 +32,12 @@ const variants = methods.map(({ name, input }) => {
     if (!type) throw Error("Unknown API field type");
     return required.includes(field) ? key + ": " + type : key + ": Option<" + type + ">";
   });
-  if (name.startsWith("compute.")) {
+  if (output === "command") {
+    const args = fields.map((s) => s.split(":")[0]).join(", ");
+    actions.push(
+      `Self::${variant}{${args}} => Some(DirectoryRequest::Command{action:CommandAction::${variant.slice(7)}{${args}}})`,
+    );
+  } else if (name.startsWith("compute.")) {
     const args = fields.map((s) => s.split(":")[0]).join(", ");
     actions.push(
       `Self::${variant}{${args}} => {let action=ComputeAction::${variant.slice(7)}{${args}};Some(DirectoryRequest::Compute{action:Box::new(action)})}`,
@@ -59,6 +64,7 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
   encoding: "utf8",
   input: `// Generated from protocol/api/operations.ts by npm run generate --prefix durable.
 use serde::Deserialize;
+use weave_thread_protocol::v2::CommandAction;
 use weave_thread_protocol::v2::ComputeAction;
 use weave_thread_protocol::v2::ComputePolicy;
 use weave_thread_protocol::v2::ComputerRegistration;

@@ -259,7 +259,8 @@ export async function fixture(t: TestContext, reusable = false, external = false
               return new Response(null, { status: 101, webSocket: client });
             }
             if (url.searchParams.get("tty") === "true") {
-              assert.deepEqual(argv.slice(-4), ["/bin/bash", "--noprofile", "--norc", "-i"]);
+              if (argv.at(-1) === "bash -i") assert.deepEqual(argv.slice(-3), ["/bin/bash", "-c", "bash -i"]);
+              else assert.deepEqual(argv.slice(-4), ["/bin/bash", "--noprofile", "--norc", "-i"]);
               f.events.push("launch");
               f.launches++;
               f.release = () => server.send(JSON.stringify({ type: "exit", exit_code: 0 }));
@@ -324,6 +325,12 @@ export async function fixture(t: TestContext, reusable = false, external = false
                     f.events.push("setup");
                     send("weave-ready\n");
                   }
+                  server.send(Buffer.from([3, 0]));
+                } else if (argv.at(-1) === "uname -sm") {
+                  assert.match(argv[argv.indexOf("-C") + 1], /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
+                  f.events.push("launch");
+                  f.launches++;
+                  send("Linux x86_64\n");
                   server.send(Buffer.from([3, 0]));
                 } else {
                   assert.equal(argv.at(-1), command);

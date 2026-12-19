@@ -62,9 +62,10 @@ enum Command {
         #[command(subcommand)]
         action: commands::api::tree::Tree,
     },
-    /// Register Computers, manage external Compute access and review proposed commands.
+    /// Run commands, open Terminals, attach Working Trees and manage Computers.
     Compute(commands::compute::Args),
     /// List and control shared Processes and persistent Terminals.
+    #[command(hide = true)]
     Process(commands::process::Args),
     /// Show your Dispatcher and authenticated device.
     Whoami,

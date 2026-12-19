@@ -19,7 +19,7 @@ export type Transfer = {
 export type PersistentReplica = {
   directory: string;
   source: string;
-  install(key: string, at: number, session: ReplicaSession): Promise<void>;
+  install(key: string, at: number, session: ReplicaSession, preload?: boolean): Promise<void>;
   capture(key: string, at: number, id: string, session: ReplicaSession): Promise<number>;
 };
 type Options = Omit<ComputerOptions, "replica"> &
@@ -33,7 +33,13 @@ type Options = Omit<ComputerOptions, "replica"> &
         removed(): void;
         spend?: undefined;
       }
-  ) & { access: Access; maxRuntimeMs: number; connect: Connector; persistent?: PersistentReplica };
+  ) & {
+    access: Access;
+    maxRuntimeMs: number;
+    connect: Connector;
+    persistent?: PersistentReplica;
+    scratch?: string;
+  };
 
 export class SpriteRuntime extends LeasedProvider {
   #api: Api;
@@ -42,6 +48,7 @@ export class SpriteRuntime extends LeasedProvider {
   #transfer?: Transfer;
   #assigned?: AssignedMachine;
   #persistent?: PersistentReplica;
+  #scratch?: string;
   #removed?: () => void;
   readonly cleanupAttempts?: ReturnType<typeof cleanupGuard>;
 
@@ -53,16 +60,20 @@ export class SpriteRuntime extends LeasedProvider {
       throw Error("Expected a managed Linux Computer");
     if (!Number.isSafeInteger(maxRuntimeMs) || maxRuntimeMs < 1 || maxRuntimeMs > 2147483647)
       throw Error("Invalid runtime limit");
-    const { transfer, persistent } = options;
-    if (!!persistent !== !!options.assigned?.reusable) throw Error("Unexpected replica binding");
+    const { transfer, persistent, scratch } = options;
+    if (
+      (scratch !== undefined && (!/^[a-f0-9-]{36}$/.test(scratch) || persistent)) ||
+      !!(persistent || scratch) !== !!options.assigned?.reusable
+    )
+      throw Error("Unexpected replica binding");
     super(
       {
         ...options,
         replica: options.replica ?? {
           exclusive: true,
-          revision: (tree) => transfer!.revision(tree),
+          revision: (tree) => (scratch ? 0 : transfer!.revision(tree)),
           checkpoint: async (_tree, at, id, final) => {
-            if (!final) return at;
+            if (!final || scratch) return at;
             const entry = [...this.store.active.values()].find((r) => r.run?.handle.id === id);
             if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit receipt");
             if (persistent)
@@ -80,6 +91,7 @@ export class SpriteRuntime extends LeasedProvider {
     );
     this.#transfer = transfer;
     this.#persistent = persistent;
+    if (scratch) this.#scratch = "/var/tmp/weave-work-" + scratch;
     this.runtime = maxRuntimeMs;
     this.#assigned = options.assigned;
     if (options.assigned) this.#removed = options.removed;
@@ -158,6 +170,7 @@ export class SpriteRuntime extends LeasedProvider {
     await this.#api.ready(machine);
   }
   #workdir(entry: Reservation) {
+    if (this.#scratch) return this.#scratch;
     if (this.#persistent) return this.#persistent.directory;
     return this.#transfer ? "/var/tmp/weave-work-" + entry.lease.id : "/workspace";
   }
@@ -192,8 +205,28 @@ export class SpriteRuntime extends LeasedProvider {
     }
   };
   protected override async materialize(r: Reservation) {
+    if (this.#scratch) {
+      const path = this.#scratch;
+      // The setup helper and command run under the same isolated UID.
+      await prepare(
+        this.#api,
+        this.store.machine!,
+        `set -eu
+if ! test -e ${path}; then /bin/mkdir -m 700 ${path}; fi
+test -d ${path} && ! test -L ${path} && test -O ${path} || exit 1
+printf 'weave-ready\\n'
+`,
+        this.#lifetime.signal,
+      );
+      return;
+    }
     if (this.#persistent)
-      return this.#persistent.install(r.lease.id, r.request.revision, (use) => this.#replica(false, use));
+      return this.#persistent.install(
+        r.lease.id,
+        r.request.revision,
+        (use) => this.#replica(false, use),
+        r.request.key.startsWith("attach:"),
+      );
     await this.#transfer?.install(this.#workdir(r), r.request.revision, this.#exchange);
   }
   protected async dispatch(r: Reservation) {

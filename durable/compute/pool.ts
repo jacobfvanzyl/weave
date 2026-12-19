@@ -92,6 +92,22 @@ export class ComputerPool {
     this.#computers.set(id, offer);
   }
 
+  // Only an already registered permanent Computer can supply a second
+  // checkout. Never substitute the current checkout for a historical receipt.
+  #offer(id: string, tree?: string | null) {
+    const offer = this.#computers.get(id);
+    if (!tree || !offer?.checkout) return offer;
+    const provider = offer.checkout.tree(tree);
+    const { placement } = provider.inventory();
+    if (
+      placement.computer.id !== id ||
+      placement.computer.lifetime !== "permanent" ||
+      placement.tree !== tree
+    )
+      throw Error("Wrong Computer checkout");
+    return { ...offer, provider };
+  }
+
   // Only query IDs already present in the caller's scoped inventory.
   // Inventory is a synchronous snapshot. It cannot provision a machine.
   capabilities(id: string) {
@@ -156,7 +172,8 @@ export class ComputerPool {
   }
 
   async #release({ id, source, computer, lease }: Ticket) {
-    const provider = this.#computers.get(computer)?.provider;
+    const base = this.#computers.get(computer);
+    const provider = base?.checkout ? base.checkout.source(source) : base?.provider;
     if (!provider || !lease || provider.inventory().source !== source) return;
     const proof = provider.reservation(id);
     if (proof?.lease.id !== lease || (proof.state !== "detached" && proof.state !== "released")) return;
@@ -181,7 +198,7 @@ export class ComputerPool {
     const key = digest([this.#queue.id, caller, op.key]);
     const ticket = this.#queue.find(key);
     if (!ticket || ticket.digest !== digest([op.name, op.args, op.target])) return;
-    const offer = this.#computers.get(ticket.computer);
+    const offer = this.#offer(ticket.computer, op.target.tree);
     if (!offer || offer.provider.inventory().source !== ticket.source) return;
     return { key, ticket, provider: offer.provider };
   }
@@ -215,11 +232,8 @@ export class ComputerPool {
       return !!((!processes && running) || queued || releasing);
     };
     const current = (op: Operation, offer?: Offer) =>
-      !!offer &&
-      !this.#closed &&
-      this.#queue.owns(offer.provider.inventory()) &&
-      approved(scope, offer, op);
-    const selected = (op: Operation) => this.#computers.get(op.target.placement?.computer ?? "");
+      !!offer && !this.#closed && this.#queue.owns(offer.provider.inventory()) && approved(scope, offer, op);
+    const selected = (op: Operation) => this.#offer(op.target.placement?.computer ?? "", op.target.tree);
     const apply =
       (phase: "start" | "reconcile" | "publish") =>
       async (op: Operation, signal?: AbortSignal): Promise<Receipt> => {
@@ -266,8 +280,7 @@ export class ComputerPool {
             phase === "publish",
             signal,
           );
-          if (op.target.decision?.shared && offer.provider.reservation(id)?.confirmed)
-            this.#queue.share(id);
+          if (op.target.decision?.shared && offer.provider.reservation(id)?.confirmed) this.#queue.share(id);
           return receipt;
         } finally {
           this.#working.delete(id);
@@ -282,7 +295,10 @@ export class ComputerPool {
           return propose(
             scope,
             request,
-            [...this.#computers.values()].filter((offer) => this.#queue.owns(offer.provider.inventory())),
+            (request.computer
+              ? [this.#offer(request.computer, request.tree)]
+              : [...this.#computers.values()]
+            ).filter((offer): offer is Offer => !!offer && this.#queue.owns(offer.provider.inventory())),
             busy,
             this.#queue.remaining,
           );

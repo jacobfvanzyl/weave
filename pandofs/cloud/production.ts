@@ -28,10 +28,11 @@ import { filesOnly, selection } from "../../durable/native/selection.ts";
 import { Fly, personal, type Scope } from "../../durable/cloud/fly.ts";
 import { verifier } from "../../durable/processes/grants/index.ts";
 import { ownerAction } from "../../durable/processes/grants/ledger.ts";
-import type { ComputeAction } from "../../protocol/thread/v2.ts";
+import type { CommandAction, CommandResult, ComputeAction } from "../../protocol/thread/v2.ts";
 import { linux } from "../../durable/cloud/linux.ts";
 import { Computers } from "../../durable/cloud/machines.ts";
 import { permanentOptions } from "../../durable/cloud/permanent.ts";
+import {finishAttachment} from "../../durable/cloud/attachments.ts";
 import { ProjectCompute } from "../../durable/cloud/project-compute.ts";
 import { projects, original, projectId } from "../../durable/cloud/projects.ts";
 import { Git } from "../../durable/cloud/git/controller.ts";
@@ -39,7 +40,8 @@ import { treeAction } from "../../durable/cloud/tree-action.ts";
 import { DirectoryError } from "../../durable/native/templates.ts";
 import { projectBucket, projectPrefix } from "./project-bucket.ts";
 import { processTools } from "../../durable/native/processes.ts";
-import type { AgentRequest } from "../../durable/native/processes.ts";
+import type { Receipt } from "../../durable/native/types.ts";
+import type { AgentRequest, Preview } from "../../durable/native/processes.ts";
 import type {
   ProcessAction,
   TreeAction,
@@ -109,8 +111,8 @@ const status = (base: Base, tree: string = original) => ({
 });
 type Inspection = "initialize" | "status" | "verify";
 
-function compute(env: Env) {
-  if (configured(env) && env.MODEL_SEAL) return env.COMPUTE?.getByName("personal");
+function compute(env: Partial<Live>) {
+  if (env.MODEL_SEAL) return env.COMPUTE?.getByName("personal");
 }
 
 export class Compute extends DurableObject<Live> {
@@ -145,19 +147,19 @@ export class Compute extends DurableObject<Live> {
       (scope, grants) =>
         new Fly(
           ctx.storage,
-          {
-            current: () => binding(env, scope.id).current(),
-            forLaunch: () => binding(env, scope.id).forLaunch(),
-            checkout: (base) => binding(env, scope.id).checkout(base),
-            publish: (data) => binding(env, scope.id).publish(data),
-            manifest: (input) => binding(env, scope.id).manifest(input),
-            readFiles: (input) => binding(env, scope.id).readFiles(input),
-            openFile: (input) => binding(env, scope.id).stream(input),
-            stage: (input) => binding(env, scope.id).stage(input),
-            stagePart: (input) => binding(env, scope.id).stagePart(input),
-            commit: (input) => binding(env, scope.id).commit(input),
-            proof: (input) => binding(env, scope.id).proof(input),
-          },
+          (tree: string) => ({
+            current: () => binding(env, tree).current(),
+            forLaunch: () => binding(env, tree).forLaunch(),
+            checkout: (base) => binding(env, tree).checkout(base),
+            publish: (data) => binding(env, tree).publish(data),
+            manifest: (input) => binding(env, tree).manifest(input),
+            readFiles: (input) => binding(env, tree).readFiles(input),
+            openFile: (input) => binding(env, tree).stream(input),
+            stage: (input) => binding(env, tree).stage(input),
+            stagePart: (input) => binding(env, tree).stagePart(input),
+            commit: (input) => binding(env, tree).commit(input),
+            proof: (input) => binding(env, tree).proof(input),
+          }),
           env.MODEL_SEAL!,
           scope,
           grants,
@@ -174,6 +176,9 @@ export class Compute extends DurableObject<Live> {
   }
   fileScope(who: FileIdentity, status: boolean) {
     return this.fly.fileScope(who, status);
+  }
+  command(action:CommandAction,project?:Scope,fingerprint?:string){
+    return this.fly.command(action,project,fingerprint);
   }
   external(fingerprint: string, action: unknown, project?: Scope) {
     return this.fly.external(fingerprint, action, project);
@@ -198,11 +203,18 @@ export class Dispatcher extends Basic {
   private computeProject(id: string): Scope {
     return id === original ? personal : this.project(id);
   }
+  private command(action: CommandAction, fingerprint?: string) {
+    const port = compute(this.env);
+    if (!port) throw Error("Compute unavailable");
+    const selected = "tree" in action && action.tree != null ? this.computeProject(action.tree) : undefined;
+    return finishAttachment<CommandResult>(() => port.command(action, selected, fingerprint));
+  }
   private mcp() {
     if (this.env.COMPUTE_MCP !== "enabled" || !compute(this.env)) throw Error("MCP unavailable");
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
       access: (fingerprint, redeemFor) => compute(this.env)!.access(fingerprint, redeemFor),
       projects: () => [personal, ...this.registry.list().map(({ id, name }) => ({ id, name }))],
+      command: (fingerprint, action) => this.command(action, fingerprint),
       execute: (fingerprint, action, project) =>
         compute(this.env)!.external(
           fingerprint,
@@ -232,7 +244,11 @@ export class Dispatcher extends Basic {
   }
   private clientFeatures() {
     if (!this.hasProcesses()) return [];
-    return this.env.COMPUTE_MCP === "enabled" ? ["computeGrantsV1", "personalLinksV1"] : ["computeGrantsV1"];
+    return [
+      "computeV1",
+      "computeGrantsV1",
+      ...(this.env.COMPUTE_MCP === "enabled" ? ["personalLinksV1"] : []),
+    ];
   }
   protected override features() {
     return [
@@ -296,6 +312,10 @@ export class Dispatcher extends Basic {
           const tree = binding(this.env, this.project(r.project).id);
           return { kind: "tree", result: await tree.paired(action) };
         }
+        case "command": {
+          if (count !== 2) throw Error();
+          return { kind: "command", result: await this.command(r.action) };
+        }
         case "compute": {
           const port = compute(this.env);
           if (!port || count !== 2) throw Error();
@@ -328,7 +348,9 @@ export class Dispatcher extends Basic {
             ? error.message
             : r.kind === "compute"
               ? "Compute request unavailable. Check the grant, limits and current plan."
-              : "Project request unavailable. Check the Project and retry the same request.",
+              : r.kind === "command"
+                ? "Command receipt unavailable. Retry the same request with its original key."
+                : "Project request unavailable. Check the Project and retry the same request.",
       };
     }
     const reply = await super.directory(input);
@@ -703,7 +725,7 @@ export class Authority extends Plain {
     await refreshResources();
     // The lazy Linux placement does not touch a Sprite for chat or file
     // tools. An explicit Files only selection still denies shell launches.
-    const defaults = managed ? flyOffer.defaults : selection(direct);
+    const defaults = selection(direct);
     return {
       grant: plain.grant,
       resources: defaults,
@@ -720,25 +742,26 @@ export class Authority extends Plain {
         return {
           defaults,
           refreshResources,
-          resources: () => (managed ? [direct, ...flyOffer.options, ...hosts] : [direct]),
+          resources: () =>
+            managed ? [direct, ...flyOffer.options.filter((o) => o.computer), ...hosts] : [direct],
           ...(managed
             ? {
-                processes: processTools(
-                  {
-                    person: async () => {
-                      throw Error("Owner required");
+                processes: {
+                  named: true,
+                  ...processTools(
+                    {
+                      person: async () => {
+                        throw Error("Owner required");
+                      },
+                      agent: async (thread, request) => {
+                        return finishAttachment<Preview | Receipt>(() =>
+                          compute(env)!.agent(thread, request, project),
+                        );
+                      },
                     },
-                    agent: async (thread, request) => {
-                      const reply = await compute(env)!.agent(thread, request, project);
-                      try {
-                        return structuredClone(reply);
-                      } finally {
-                        reply[Symbol.dispose]?.();
-                      }
-                    },
-                  },
-                  id,
-                ),
+                    id,
+                  ),
+                },
               }
             : {}),
           session: () => null,

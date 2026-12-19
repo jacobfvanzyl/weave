@@ -28,6 +28,8 @@ function type(n: ts.TypeNode, inline = false): string {
         "ProcessResult",
         "ComputeResult",
         "ComputeAction",
+        "CommandResult",
+        "CommandInfo",
         "ComputeGrant",
         "Review",
         "Visual",

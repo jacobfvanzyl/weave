@@ -268,6 +268,43 @@ export abstract class LeasedProvider implements ComputeProvider {
     await this.#tail;
   }
 
+  // A synchronization lease uses the same setup, revision verification
+  // and parking path as a launch. It can never pass the spawn boundary.
+  async preload(key: string, revision: number, current: () => boolean) {
+    if (!key.startsWith("attach:") || !current()) throw Error("Invalid attachment");
+    const { computer, tree, environment, profile } = this.placement;
+    const previous = this.store.find("request_key", key);
+    if (previous?.state === "detached") await this.release(previous.lease);
+    if (previous?.state === "released" || previous?.state === "detached") {
+      if (revision !== previous.request.revision) throw Error("Changed checkout");
+      if (previous.synchronized) return;
+      // A restart can lose the caller's acknowledgement of a verified
+      // checkpoint. Never repeat the page or treat it as a complete copy.
+      if (previous.missing != null) throw new TransferPending(previous.missing);
+      throw Error("Unconfirmed checkout");
+    }
+    if (this.store.active.size && !previous) throw Error("Computer busy");
+    const lease = await this.acquire({
+      key,
+      computer: computer.id,
+      tree,
+      environment,
+      profile,
+      directory: "",
+      revision,
+      program: { mode: "command", command: ":" },
+    });
+    try {
+      await this.prepare(lease, current);
+      this.authorize(current);
+      await this.attach(lease);
+      this.authorize(current);
+    } finally {
+      await this.detach(lease);
+      await this.release(lease);
+    }
+  }
+
   acquire(execution: Execution) {
     const request = structuredClone(execution);
     return this.serial(async () => {
@@ -358,6 +395,7 @@ export abstract class LeasedProvider implements ComputeProvider {
         throw error;
       }
       delete r.missing;
+      if (r.request.key.startsWith("attach:")) r.synchronized = true;
       r.state = "attached";
       this.store.save(r);
     });
@@ -366,6 +404,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   spawn(lease: Lease, current?: () => boolean) {
     return this.serial(async () => {
       const r = this.#lease(lease);
+      if (r.request.key.startsWith("attach:")) throw new SpawnRefused("Attachment only");
       if (r.state !== "attached") throw Error("No attachment");
       if (r.run) {
         if (!r.run.session || r.run.lost) throw Error("Unconfirmed process");

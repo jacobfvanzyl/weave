@@ -23,7 +23,8 @@ export type Computer = Readonly<{
 
 export type Size = Readonly<{ columns: number; rows: number }>;
 export type Program =
-  { mode: "command" | "background"; command: string } | { mode: "terminal"; shell: string; size: Size };
+  | { mode: "command" | "background"; command: string }
+  | { mode: "terminal"; shell: string; size: Size; command?: string };
 
 // This entire value is pinned before approval. A placement can reserve a logical
 // Computer ID without creating the physical machine until acquire.

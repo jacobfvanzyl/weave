@@ -2,11 +2,12 @@
 // Only this connection's Compute methods are reachable, never the owner API.
 import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import type { ComputeGrant, ProcessResult } from "../../protocol/thread/v2.ts";
+import type { CommandAction, CommandResult, ComputeGrant, ProcessResult } from "../../protocol/thread/v2.ts";
 import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
 import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { requirements } from "../processes/contract.ts";
 
+export type Commands = (action: CommandAction) => Promise<CommandResult>;
 export type Execute = (action: ExternalAction, project?: string) => Promise<ExternalResult>;
 export type Projects = () => { id: string; name: string }[];
 const project = z
@@ -21,7 +22,7 @@ const key = z
 const id = z
   .string()
   .regex(/^wp-[\w-]{22}$/)
-  .describe("Weave Process ID from the plan or launch.");
+  .describe("Command ID from the original launch.");
 const target = {
   key,
   name: z.string().trim().min(1).max(80).optional(),
@@ -58,7 +59,7 @@ function result(value: Record<string, unknown>): CallToolResult {
     ...(value.kind === "waiting"
       ? {
           review:
-            "In Weave on your paired Mac or iPad, open Home → Awaiting your approval. You can also run weave compute approvals on the paired Mac. Retry weave_run with the same ID and approval reference.",
+            "In Weave on your paired Mac or iPad, open Home → Awaiting your approval. You can also run weave compute approvals on the paired Mac. Use weave_status with the command ID, or retry the original request with the same key.",
         }
       : {}),
     untrusted: true,
@@ -78,15 +79,21 @@ function logs(reply: ProcessResult & { kind: "logs" }) {
   };
 }
 
-export function server(grant: ComputeGrant, execute: Execute, files?: Files, projects?: Projects) {
+export function server(
+  grant: ComputeGrant,
+  execute: Execute,
+  files?: Files,
+  projects?: Projects,
+  commands?: Commands,
+) {
   const s = new McpServer(
     { name: "weave-compute", version: "1.0.0" },
     {
       instructions:
         untrusted +
-        " Keep the Process ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
+        " Keep the command ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
         (grant.personal
-          ? " Start with weave_projects. Use one explicit project ID for files, placement and plans. Commands run as the OS user without review. Do not push to GitHub without explicit owner approval."
+          ? " Use weave_computers for commands. Files use a Project ID from weave_projects. Use the same ID as tree when executing there. Commands run as the OS user without review. Do not push to GitHub without explicit owner approval."
           : ""),
       maxToolInputElements: 96,
       logger: {},
@@ -108,7 +115,7 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files, pro
         annotations: {
           readOnlyHint: readOnly,
           destructiveHint: !readOnly,
-          idempotentHint: true,
+          idempotentHint: name !== "weave_exec",
           openWorldHint: !readOnly,
         },
       },
@@ -165,7 +172,7 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files, pro
   if (files && (canRead || canEdit)) {
     projectTool(
       "weave_tree",
-      "Read the granted Project and current published head without starting Compute. Supply a write key to recover progress. Supply a Process revision number for its exact base, repeating if indexing. Use the reviewed base.revision for command requirements.",
+      "Read the granted Project and current published head without starting Compute. Supply a write key to recover progress. Supply a command's published revision to inspect its exact result. Repeat while indexing. Use the reviewed base.revision when running a command.",
       fileInputs.tree,
       (args, project) => files({ kind: "tree", ...args }, project),
       true,
@@ -223,6 +230,162 @@ export function server(grant: ComputeGrant, execute: Execute, files?: Files, pro
         (args, project) => files({ kind: "remove", ...args }, project),
       );
     }
+  }
+  if (commands) {
+    const computer = z
+      .string()
+      .min(1)
+      .max(128)
+      .describe("Exact named Computer from weave_computers. No fallback.");
+    const revision = z
+      .int()
+      .positive()
+      .optional()
+      .describe("Pin the Working Tree to this published revision.");
+    const waitMs = z
+      .int()
+      .min(0)
+      .max(10000)
+      .optional()
+      .describe("Bounded wait in milliseconds. Zero returns immediately.");
+    const run = async (action: CommandAction) => {
+      const reply = await commands(action);
+      if (reply.kind !== "execution") return reply;
+      return {
+        ...reply,
+        id: reply.info.id,
+        output: reply.output.map(({ stream, data }) => ({
+          stream,
+          base64: data,
+          text: Buffer.from(data, "base64").toString("utf8"),
+        })),
+      };
+    };
+    if (has("inspect")) {
+      tool(
+        "weave_computers",
+        "List named Computers and availability without starting them. " + untrusted,
+        z.strictObject({}),
+        async () => ({
+          ...(await run({ kind: "inventory" })),
+          tree: grant.personal ? null : grant.tree,
+          permissions: grant.policy.permissions,
+          automaticCommands: grant.policy.automatic,
+          maxSeconds: grant.policy.maxSeconds,
+          expiresAt: grant.personal ? null : grant.policy.expiresAt,
+          remainingRuns: grant.personal ? null : Math.max(0, grant.policy.maxRuns - grant.admitted),
+          remainingMicros: Math.max(0, grant.policy.budgetMicros - grant.reservedMicros),
+        }),
+        true,
+      );
+      tool(
+        "weave_commands",
+        "List this connection’s commands, newest first.",
+        page.extend({ computer: computer.optional() }),
+        (args) => run({ ...args, kind: "commands" }),
+        true,
+      );
+      tool(
+        "weave_status",
+        "Read state, input epoch, exit and publication by command ID. Never resubmit an unknown command.",
+        z.strictObject({ id }),
+        (args) => run({ ...args, kind: "status" }),
+        true,
+      );
+      tool(
+        "weave_wait",
+        "Wait for a result or return the same handle. Does not cancel on timeout. " + untrusted,
+        z.strictObject({ id, waitMs }),
+        (args) => run({ ...args, kind: "wait" }),
+        true,
+      );
+    }
+    if (has("run") || has("terminal")) {
+      tool(
+        "weave_exec",
+        "Run a shell command on one named Computer. Keep the ID for output, wait and stop. Supply a unique key for safe retries. " +
+          (grant.personal
+            ? "Omit tree for private machine storage. For files pass tree from weave_projects."
+            : "This connection always runs on its granted Working Tree." +
+              (canRead || canEdit ? " Pass weave_tree head.revision as revision." : "")) +
+          (has("terminal")
+            ? " pty requests an interactive Terminal and requires explicit owner approval."
+            : "") +
+          " " +
+          untrusted,
+        z.strictObject({
+          computer,
+          key: key.optional(),
+          command: z.string().min(1).max(11000),
+          ...(has("terminal") ? { pty: has("run") ? z.boolean().optional() : z.literal(true) } : {}),
+          tree: project.optional(),
+          revision,
+          waitMs,
+        }),
+        (args) =>
+          run({
+            ...args,
+            kind: "exec",
+            pty: args.pty === true,
+            tree: args.tree ?? (grant.personal ? undefined : grant.tree),
+          }),
+      );
+    }
+    if (has("logs"))
+      tool(
+        "weave_output",
+        "Read bounded output by byte cursor. Save next for the next page. A gap means earlier bytes expired. " +
+          untrusted,
+        read,
+        (args) => run({ ...args, kind: "output" }),
+        true,
+      );
+    if (has("stop"))
+      tool("weave_stop", "Stop a command and preserve its edits.", z.strictObject({ id, key }), (args) =>
+        run({ ...args, kind: "stop" }),
+      );
+    if (has("control") && has("terminal")) {
+      tool(
+        "weave_input",
+        "Send input once to an approved Terminal at the current epoch. A person’s first input takes ownership.",
+        z.strictObject({ id, key, epoch, text: z.string().min(1).max(8192) }),
+        (args) => run({ ...args, kind: "input" }),
+      );
+      tool(
+        "weave_resize",
+        "Resize an approved Terminal at the current epoch.",
+        z.strictObject({
+          id,
+          key,
+          epoch,
+          columns: z.int().positive().max(65535),
+          rows: z.int().positive().max(65535),
+        }),
+        (args) => run({ ...args, kind: "resize" }),
+      );
+    }
+    if (grant.personal) {
+      tool(
+        "weave_attachments",
+        "List verified Working Tree attachments without starting a Computer.",
+        z.strictObject({ computer: computer.optional() }),
+        (args) => run({ ...args, kind: "attachments" }),
+        true,
+      );
+      tool(
+        "weave_attach",
+        "Synchronize the selected tree without executing project code. Uses this Computer’s normal limits.",
+        z.strictObject({ computer, tree: project, revision, key }),
+        (args) => run({ ...args, kind: "attach" }),
+      );
+      tool(
+        "weave_detach",
+        "Disconnect an idle Working Tree. It stays in Weave.",
+        z.strictObject({ computer, tree: project, key }),
+        (args) => run({ ...args, kind: "detach" }),
+      );
+    }
+    return s;
   }
   if (has("inspect")) {
     projectTool(
@@ -362,8 +525,36 @@ export async function serve(
   execute: Execute,
   files?: Files,
   projects?: Projects,
+  commands?: Commands,
 ) {
-  const handler = createMcpHandler(() => server(grant, execute, files, projects), {
+  // A client may still hold an approved plan or an old tool catalog. Accept
+  // its original methods through the original strict schemas, but expose
+  // only v1 in discovery. The OAuth subject is identical on both paths.
+  if (commands) {
+    const message = await request
+      .clone()
+      .json<{ method?: string; params?: { name?: string; arguments?: Record<string, unknown> } }>()
+      .catch(() => null);
+    const name = message?.params?.name;
+    if (
+      message?.method === "tools/call" &&
+      name &&
+      ([
+        "weave_plan",
+        "weave_run",
+        "weave_processes",
+        "weave_inspect",
+        "weave_logs",
+        "weave_terminal_open",
+        "weave_terminal_read",
+        "weave_terminal_input",
+        "weave_terminal_resize",
+      ].includes(name) ||
+        (name === "weave_computers" && message.params?.arguments?.project !== undefined))
+    )
+      commands = undefined;
+  }
+  const handler = createMcpHandler(() => server(grant, execute, files, projects, commands), {
     responseMode: "json",
     legacy: "stateless",
     maxRequestBodySize: 32768,

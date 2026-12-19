@@ -34,7 +34,7 @@ a private service embedding. Grant issue leaves Computers asleep.
 
 Use a paired CLI with a supporting Dispatcher. Find a Project ID with
 `weave projects` or use `working` for the original Working Tree. Find
-Computer IDs in `weave process resources --json`. Choose a new file in a
+Computer IDs in `weave compute list --json`. Choose a new file in a
 private directory outside any Project, sync root, shell or model context.
 
 ```sh
@@ -65,7 +65,7 @@ If the response is lost, retain the file and inspect the grant list before
 issuing another. An exact `compute.issue` retry with the original verifier
 and policy recovers the same record, including a revoked one.
 
-Open **Processes** on a paired device and choose **Review**. The UI shows
+Open **Computers** on a paired device and choose **Review**. The UI shows
 the requesting connection, literal command, duration, background mode,
 Project, directory, revision, Computer, Environment, profile and billing.
 Use **Approve once** or **Deny**. From another paired CLI you can instead
@@ -76,7 +76,7 @@ weave compute approvals
 weave compute approve "$process" --approval "$reference"
 # To decline a different pending request
 weave compute deny "$other_process" --approval "$other_reference"
-weave process inspect "$process"
+weave compute status "$process"
 ```
 
 Approval commits the start intent immediately, even if the client has
@@ -99,7 +99,7 @@ change invalidates outstanding reviews and prevents queued commands
 under the old version from launching. Revocation is permanent. Expiry
 and revocation cut off reads and controls too. Running commands may still
 finish, incur their already authorized charges and publish. Use the
-paired owner's `weave process stop` separately when a stop is wanted.
+paired owner's `weave compute stop` separately when a stop is wanted.
 The internal monitor retains responsibility for cleanup and recovery.
 
 ## Permissions and limits

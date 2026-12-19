@@ -1,5 +1,7 @@
 // One permanent, private checkout per Computer and Project. No authority
 // over attached user folders, no Sprite dependency and no deletion on release.
+import { attachments } from "./attachments.ts";
+import { local, scratch } from "./scope.ts";
 import { Buffer } from "node:buffer";
 import type { ComputerRegistration, RegisteredComputer } from "../../protocol/thread/v2.ts";
 import { MachineProvider } from "../compute/machine.ts";
@@ -77,31 +79,40 @@ function receipts(db: Database, key: string): Database {
 
 class Permanent extends MachineProvider {
   readonly #connect;
-  readonly #replica: Replica;
+  readonly #replica?: Replica;
   constructor(db: Database, tree: string, store: Store, machines: Computers, info: ComputerRegistration) {
     const { placement, plan, grant } = installed(tree, info);
     const key = grant + "/" + tree;
-    const copy = replica(db, store, key, "", 512, true);
+    const copy =
+      tree === local.id
+        ? undefined
+        : replica(db, store, key, "", 512, true, (at) => attachments(db).applied(info.id, tree, at));
     super(
       {
         placement,
         plan,
         db: receipts(db, key),
-        replica: {
-          exclusive: true,
-          revision: async (id) => (id === tree ? (await store.current()).revision : -1),
-          checkpoint: async (_tree, at, id, final) => {
-            if (!final) return at;
-            const entry = [...this.store.active.values()].find((e) => e.run?.handle.id === id);
-            if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit proof");
-            return copy.capture(entry.lease.id, at, id, this.#session);
-          },
-        },
+        replica: !copy
+          ? {
+              exclusive: false,
+              revision: () => 0,
+              checkpoint: async () => 0,
+            }
+          : {
+              exclusive: true,
+              revision: async (id) => (id === tree ? (await store.current()).revision : -1),
+              checkpoint: async (_tree, at, id, final) => {
+                if (!final) return at;
+                const entry = [...this.store.active.values()].find((e) => e.run?.handle.id === id);
+                if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit proof");
+                return copy.capture(entry.lease.id, at, id, this.#session);
+              },
+            },
       },
       grant,
     );
     this.#replica = copy;
-    const folder = copy.directory.slice("/var/tmp/".length);
+    const folder = copy ? copy.directory.slice("/var/tmp/".length) : "weave-local-" + scratch(db, key);
     this.#connect = () => machines.channel(info.id, folder);
   }
   override inventory() {
@@ -123,39 +134,79 @@ class Permanent extends MachineProvider {
     await link.call("closeReplica");
     return value;
   };
-  protected override materialize(entry: Reservation) {
-    return this.#replica.install(entry.lease.id, entry.request.revision, this.#session);
+  protected override async materialize(entry: Reservation) {
+    await this.#replica?.install(
+      entry.lease.id,
+      entry.request.revision,
+      this.#session,
+      entry.request.key.startsWith("attach:"),
+    );
   }
 }
 
 export function permanent(
   db: Database,
   tree: string,
-  store: Store,
+  storeFor: (id: string) => Store,
   pool: ComputerPool,
   machines?: Computers,
 ) {
-  const providers = new Map<string, Permanent>();
-  if (machines) initializeTransfers(db, true);
+  // Keep the checkout and the execution history bound to the original
+  // registration. Opening a history route is local-only, even when offline.
+  const providers = new Map<string, Map<string, Permanent>>();
+  const openers = new Map<string, (tree: string) => Permanent>();
+  if (machines) {
+    initializeTransfers(db, true);
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS permanent_checkouts(source TEXT PRIMARY KEY,computer TEXT NOT NULL,tree TEXT NOT NULL)",
+    );
+  }
   return {
     refresh() {
       if (!machines) return [];
       const list = machines.list();
       for (const { registration: info, revoked } of list) {
         if (providers.has(info.id) || revoked) continue;
-        const provider = new Permanent(db, tree, store, machines, info);
+        const views = new Map<string, Permanent>();
+        const open = (id: string) => {
+          const existing = views.get(id);
+          if (existing) return existing;
+          const view = new Permanent(db, id, storeFor(id), machines, info);
+          const source = view.inventory().source;
+          db.prepare("INSERT OR IGNORE INTO permanent_checkouts VALUES(?,?,?)").run(source, info.id, id);
+          const saved = db.prepare("SELECT * FROM permanent_checkouts WHERE source=?").get(source);
+          if (saved?.computer !== info.id || saved.tree !== id) throw Error("Computer checkout mismatch");
+          views.set(id, view);
+          return view;
+        };
+        const provider = open(tree);
         pool.add({
           provider,
+          checkout: {
+            tree: open,
+            source(source) {
+              const row = db
+                .prepare("SELECT tree FROM permanent_checkouts WHERE source=? AND computer=?")
+                .get(source, info.id);
+              return row ? open(String(row.tree)) : undefined;
+            },
+          },
           price: { runMicros: 0, warmMinuteMicros: 0 },
           online: () => machines.online(info.id),
         });
-        providers.set(info.id, provider);
+        providers.set(info.id, views);
+        openers.set(info.id, open);
       }
       return list;
     },
-    busy: () => Array.from(providers.values()).some((p) => p.inventory().busy),
+    get: (id: string, checkout = tree) => openers.get(id)?.(checkout),
+    busy: (computer?: string) =>
+      [...providers].some(
+        ([id, views]) =>
+          (!computer || id === computer) && [...views.values()].some((p) => p.inventory().busy),
+      ),
     close: async () => {
-      for (const p of providers.values()) await p.close();
+      for (const views of providers.values()) for (const p of views.values()) await p.close();
     },
   };
 }

@@ -12,8 +12,7 @@ Commands:
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
   tree         Browse and edit a Working Tree without starting a Computer
-  compute      Register Computers, manage external Compute access and review proposed commands
-  process      List and control shared Processes and persistent Terminals
+  compute      Run commands, open Terminals, attach Working Trees and manage Computers
   whoami       Show your Dispatcher and authenticated device
   run          Run one prompt on a native Thread
   status       Show the Dispatcher and connected Hosts
@@ -647,29 +646,347 @@ Options:
           Print help
 
 $ weave compute --help
-Register Computers, manage external Compute access and review proposed commands
+Run commands, open Terminals, attach Working Trees and manage Computers
 
 Usage: weave compute [OPTIONS] <COMMAND>
 
 Commands:
-  prepare     Prepare this Computer for one Dispatcher. Print only the public registration
-  register    Authorize a Computer on the paired Dispatcher from its public JSON on stdin
-  status      List registered Computers, capabilities and connectivity from the paired Dispatcher
-  unregister  Disconnect this Computer and permanently retire its identity. Running programs can continue locally
-  reconnect   Ask a Computer to reconnect without restarting its programs
-  install     Install the outbound Computer service for this user, separate from the Host join
-  disable     Remove the local outbound service. Keep the key, permanent directories and Host join
-  serve       Serve this Computer in the foreground until interrupted
-  grants      Manage one grant per authenticated connection. Sessions sharing it share all limits
-  link        Review a sign-in code from your browser. Only --trust-all grants access
-  links       List linked clients and scoped grants
-  unlink      Revoke a connection immediately. Processes already started can finish
-  approvals   List proposed commands, immutable targets, prices and approval references
-  approve     Approve the exact proposal and submit it for execution once
-  deny        Permanently reject this proposal
-  help        Print this message or the help of the given subcommand(s)
+  list         Show named Computers, including managed ones, without waking them
+  exec         Run once on a named Computer. Example: weave compute exec macbook -- uname -sm
+  attach       Synchronize a Working Tree to this Computer, without executing project code
+  detach       Disconnect an idle Working Tree. Its files stay in Weave
+  attachments  Show synchronized Working Trees and their last verified revisions
+  commands     List commands, optionally on one Computer
+  wait         Wait for a result. A timeout leaves the command running
+  output       Replay output from a byte cursor. Earlier bytes can expire
+  connect      Reconnect to a Terminal. Type to take control, Ctrl-] to disconnect
+  input        Send UTF-8 stdin once at the specified ownership epoch
+  resize       Change Terminal dimensions
+  handoff      Hand Terminal input to the original agent or reclaim it with --take
+  stop         Request cancellation and final publication
+  extend       Extend a managed command within its budget
+  prepare      Prepare this Computer for one Dispatcher. Print only the public registration
+  register     Authorize a Computer on the paired Dispatcher from its public JSON on stdin
+  status       Inspect a command, or show registered Computer connections without an ID
+  unregister   Disconnect this Computer and permanently retire its identity. Running programs can continue locally
+  reconnect    Ask a Computer to reconnect without restarting its programs
+  install      Install the outbound Computer service for this user, separate from the Host join
+  disable      Remove the local outbound service. Keep the key, permanent directories and Host join
+  serve        Serve this Computer in the foreground until interrupted
+  grants       Manage one grant per authenticated connection. Sessions sharing it share all limits
+  link         Review a sign-in code from your browser. Only --trust-all grants access
+  links        List linked clients and scoped grants
+  unlink       Revoke a connection immediately. Commands already started can finish
+  approvals    List proposed commands, immutable targets, prices and approval references
+  approve      Approve the exact proposal and submit it for execution once
+  deny         Permanently reject this proposal
+  help         Print this message or the help of the given subcommand(s)
 
 Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute list --help
+Show named Computers, including managed ones, without waking them
+
+Usage: weave compute list [OPTIONS]
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute exec --help
+Run once on a named Computer. Example: weave compute exec macbook -- uname -sm
+
+Usage: weave compute exec [OPTIONS] <COMPUTER> -- <ARGV>...
+
+Arguments:
+  <COMPUTER>
+
+
+  <ARGV>...
+          Literal program and arguments after --. For shell syntax use -- sh -c '...'
+
+Options:
+      --tree <TREE>
+          Working Tree ID from weave projects. Omit to use private Computer storage
+
+      --revision <REVISION>
+          Require this exact published Working Tree revision
+
+  -t, --pty
+          Allocate a Terminal. Reconnect with weave compute connect ID
+
+      --wait-ms <WAIT_MS>
+          Wait up to this many milliseconds for a quick result. Zero returns a handle immediately
+
+      --detach
+          Return immediately with the command ID
+
+      --key <KEY>
+          Reuse this key and identical arguments to recover a lost reply
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute attach --help
+Synchronize a Working Tree to this Computer, without executing project code
+
+Usage: weave compute attach [OPTIONS] <COMPUTER> <TREE>
+
+Arguments:
+  <COMPUTER>
+
+
+  <TREE>
+
+
+Options:
+      --revision <REVISION>
+
+
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute detach --help
+Disconnect an idle Working Tree. Its files stay in Weave
+
+Usage: weave compute detach [OPTIONS] <COMPUTER> <TREE>
+
+Arguments:
+  <COMPUTER>
+
+
+  <TREE>
+
+
+Options:
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute attachments --help
+Show synchronized Working Trees and their last verified revisions
+
+Usage: weave compute attachments [OPTIONS] [COMPUTER]
+
+Arguments:
+  [COMPUTER]
+
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute commands --help
+List commands, optionally on one Computer
+
+Usage: weave compute commands [OPTIONS] [COMPUTER]
+
+Arguments:
+  [COMPUTER]
+
+
+Options:
+      --before <BEFORE>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute wait --help
+Wait for a result. A timeout leaves the command running
+
+Usage: weave compute wait [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --timeout <TIMEOUT>
+          Stop waiting after this many seconds. Omit for no timeout
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute output --help
+Replay output from a byte cursor. Earlier bytes can expire
+
+Usage: weave compute output [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --cursor <CURSOR>
+          [default: 0]
+
+  -f, --follow
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute connect --help
+Reconnect to a Terminal. Type to take control, Ctrl-] to disconnect
+
+Usage: weave compute connect [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute input --help
+Send UTF-8 stdin once at the specified ownership epoch
+
+Usage: weave compute input [OPTIONS] --epoch <EPOCH> <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --epoch <EPOCH>
+
+
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute resize --help
+Change Terminal dimensions
+
+Usage: weave compute resize [OPTIONS] --epoch <EPOCH> <ID> <COLUMNS> <ROWS>
+
+Arguments:
+  <ID>
+
+
+  <COLUMNS>
+
+
+  <ROWS>
+
+
+Options:
+      --epoch <EPOCH>
+
+
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute handoff --help
+Hand Terminal input to the original agent or reclaim it with --take
+
+Usage: weave compute handoff [OPTIONS] --epoch <EPOCH> <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --epoch <EPOCH>
+
+
+      --take
+
+
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute stop --help
+Request cancellation and final publication
+
+Usage: weave compute stop [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --key <KEY>
+
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute extend --help
+Extend a managed command within its budget
+
+Usage: weave compute extend [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --hours <HOURS>
+          [default: 1]
+
+      --key <KEY>
+
+
       --json
           Print the typed receipt. No connection credential is returned
 
@@ -711,9 +1028,13 @@ Options:
           Print help
 
 $ weave compute status --help
-List registered Computers, capabilities and connectivity from the paired Dispatcher
+Inspect a command, or show registered Computer connections without an ID
 
-Usage: weave compute status [OPTIONS]
+Usage: weave compute status [OPTIONS] [ID]
+
+Arguments:
+  [ID]
+
 
 Options:
       --json
@@ -1016,7 +1337,7 @@ Options:
           Print help
 
 $ weave compute unlink --help
-Revoke a connection immediately. Processes already started can finish
+Revoke a connection immediately. Commands already started can finish
 
 Usage: weave compute unlink [OPTIONS] <ID>
 
@@ -1053,7 +1374,7 @@ Usage: weave compute approve [OPTIONS] --approval <APPROVAL> <ID>
 
 Arguments:
   <ID>
-          Process ID shown by weave compute approvals
+          Command ID shown by weave compute approvals
 
 Options:
       --approval <APPROVAL>
@@ -1075,7 +1396,7 @@ Usage: weave compute deny [OPTIONS] --approval <APPROVAL> <ID>
 
 Arguments:
   <ID>
-          Process ID shown by weave compute approvals
+          Command ID shown by weave compute approvals
 
 Options:
       --approval <APPROVAL>
@@ -1083,302 +1404,6 @@ Options:
 
       --json
           Print the typed receipt. No connection credential is returned
-
-  -h, --help
-          Print help
-
-$ weave process --help
-List and control shared Processes and persistent Terminals
-
-Usage: weave process [OPTIONS] [COMMAND]
-
-Commands:
-  resources   Show authorized Working Tree, Environment and Computer choices without starting work
-  ls          List Processes across all Sessions and Threads
-  start       Start a fresh command. Quote the shell program as one argument
-  terminal    Open a persistent interactive Terminal and print its Process ID
-  inspect     Show control, placement, spending, publication and exit details
-  logs        Read bounded output. Reports any bytes lost before your cursor
-  attach      Follow interactively. First input takes control. Ctrl-] detaches without stopping
-  input       Send text once without adding a newline. Reads stdin when omitted
-  handoff     Hand input to one Thread, or use --take to reclaim it
-  background  Keep an active command running after its turn ends
-  extend      Add time within the approved spending limit. Defaults to one hour
-  stop        Explicitly stop work and publish any edits
-  help        Print this message or the help of the given subcommand(s)
-
-Options:
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process resources --help
-Show authorized Working Tree, Environment and Computer choices without starting work
-
-Usage: weave process resources [OPTIONS]
-
-Options:
-      --project <PROJECT>
-          Show launch options for a cloud Project ID from weave projects
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process ls --help
-List Processes across all Sessions and Threads
-
-Usage: weave process ls [OPTIONS]
-
-Options:
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process start --help
-Start a fresh command. Quote the shell program as one argument
-
-Usage: weave process start [OPTIONS] <COMMAND>
-
-Arguments:
-  <COMMAND>
-
-
-Options:
-      --background
-          Keep stdin open and return immediately
-
-      --project <PROJECT>
-          Run in this cloud Project ID from weave projects
-
-      --name <NAME>
-          A short label for this Process
-
-      --tree <TREE>
-          Use this accessible Working Tree instead of your default
-
-      --choice <CHOICE>
-          A Working Tree, Environment and Computer combination from process resources
-
-      --expected <EXPECTED>
-          Inventory revision from process resources
-
-      --key <KEY>
-          Reuse the key to recover this exact plan or launch
-
-      --plan
-          Show the placement, deadline and price without accepting
-
-      --approve
-          Accept the proposed launch without prompting
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process terminal --help
-Open a persistent interactive Terminal and print its Process ID
-
-Usage: weave process terminal [OPTIONS]
-
-Options:
-      --shell <SHELL>
-          Shell name (bash, sh or zsh)
-
-      --project <PROJECT>
-          Run in this cloud Project ID from weave projects
-
-      --name <NAME>
-          A short label for this Process
-
-      --tree <TREE>
-          Use this accessible Working Tree instead of your default
-
-      --choice <CHOICE>
-          A Working Tree, Environment and Computer combination from process resources
-
-      --expected <EXPECTED>
-          Inventory revision from process resources
-
-      --key <KEY>
-          Reuse the key to recover this exact plan or launch
-
-      --plan
-          Show the placement, deadline and price without accepting
-
-      --approve
-          Accept the proposed launch without prompting
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process inspect --help
-Show control, placement, spending, publication and exit details
-
-Usage: weave process inspect [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process logs --help
-Read bounded output. Reports any bytes lost before your cursor
-
-Usage: weave process logs [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --cursor <CURSOR>
-          [default: 0]
-
-  -f, --follow
-          Keep reading until the Process ends
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process attach --help
-Follow interactively. First input takes control. Ctrl-] detaches without stopping
-
-Usage: weave process attach [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process input --help
-Send text once without adding a newline. Reads stdin when omitted
-
-Usage: weave process input [OPTIONS] <ID> [TEXT]
-
-Arguments:
-  <ID>
-
-
-  [TEXT]
-
-
-Options:
-      --epoch <EPOCH>
-          Require this input epoch. Defaults to the current epoch
-
-      --key <KEY>
-          Reuse only for the same input at the same epoch
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process handoff --help
-Hand input to one Thread, or use --take to reclaim it
-
-Usage: weave process handoff [OPTIONS] <ID> [THREAD_ID]
-
-Arguments:
-  <ID>
-
-
-  [THREAD_ID]
-
-
-Options:
-      --take
-
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process background --help
-Keep an active command running after its turn ends
-
-Usage: weave process background [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process extend --help
-Add time within the approved spending limit. Defaults to one hour
-
-Usage: weave process extend [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --hours <HOURS>
-
-
-      --keep-alive <KEEP_ALIVE>
-          Automatically renew by one hour until the budget or provider limit is reached
-
-          [possible values: true, false]
-
-      --key <KEY>
-          Reuse to recover a lost extension receipt without buying time twice
-
-      --json
-          Print structured receipts or output pages
-
-  -h, --help
-          Print help
-
-$ weave process stop --help
-Explicitly stop work and publish any edits
-
-Usage: weave process stop [OPTIONS] <ID>
-
-Arguments:
-  <ID>
-
-
-Options:
-      --json
-          Print structured receipts or output pages
 
   -h, --help
           Print help
