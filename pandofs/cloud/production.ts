@@ -7,6 +7,15 @@ import { nativeFiles } from "../files.ts";
 import { WorkingTree } from "../working-tree.ts";
 import worker, { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
 import { dispatcher } from "../../durable/cloud/dispatcher.ts";
+import { database } from "../../durable/cloud/database.ts";
+import {
+  parseFile,
+  permitted,
+  mutation,
+  type FileIdentity,
+  type FileAction,
+} from "../../durable/mcp/files.ts";
+import { serveFiles, publishing } from "./mcp.ts";
 import { McpGate, mcpPath } from "../../durable/mcp/gate.ts";
 import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
@@ -163,6 +172,9 @@ export class Compute extends DurableObject<Live> {
   access(fingerprint: string) {
     return this.fly.access(fingerprint);
   }
+  fileScope(who: FileIdentity, status: boolean) {
+    return this.fly.fileScope(who, status);
+  }
   external(fingerprint: string, action: unknown) {
     return this.fly.external(fingerprint, action);
   }
@@ -188,6 +200,7 @@ export class Dispatcher extends Basic {
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
       access: (fingerprint) => compute(this.env)!.access(fingerprint),
       execute: (fingerprint, action) => compute(this.env)!.external(fingerprint, action),
+      files: (who, action) => binding(this.env, who.tree).mcp(who, action),
     }));
   }
   override fetch(request: Request) {
@@ -466,6 +479,32 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
       return status(action === "verify" ? await repo.verify() : await repo.head(), this.tree);
     });
   }
+  async mcp(who: FileIdentity, raw: FileAction): Promise<Record<string, unknown>> {
+    if (this.env.COMPUTE_MCP !== "enabled" || who.tree !== this.tree) throw Error("Unknown route");
+    const input = parseFile(raw);
+    const scope = async (status = false) => {
+      const { grant, publications } = await compute(this.env)!.fileScope(who, status);
+      if (!permitted(grant, input)) throw Error("Forbidden");
+      return { grant, publications };
+    };
+    const result = await this.order(mutation(input) && publishing(input), async (repo) => {
+      const { grant, publications } = await scope(input.kind === "tree");
+      return serveFiles(
+        repo,
+        database(this.ctx.storage),
+        grant,
+        input,
+        async () => {
+          await scope();
+        },
+        publications,
+      );
+    });
+    // A grant can be narrowed/revoked while a read or upload is in flight.
+    await scope();
+    return result;
+  }
+
   paired(action: TreeAction) {
     return this.order(action.kind !== "list" && action.kind !== "read", (repo) =>
       pairedFiles(new TreeClient(this.tree, repo.request), action, (input) => repo.browseAt(input)),

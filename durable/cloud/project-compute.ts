@@ -5,6 +5,7 @@ import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
 import { ComputeGrants } from "../processes/grants/index.ts";
 import { ownerAction } from "../processes/grants/ledger.ts";
+import type { FileIdentity } from "../mcp/files.ts";
 import type { Computers } from "./machines.ts";
 import { database } from "./database.ts";
 
@@ -105,6 +106,15 @@ export class ProjectCompute {
 
   access(verifier: string) {
     return this.grants.authenticate(verifier);
+  }
+
+  // Deliberately outside run(). File access cannot switch the active
+  // Project, take a lease or trigger the Computer's recovery path.
+  fileScope(who: FileIdentity, status: boolean) {
+    const g = this.grants.active(who.id);
+    if (g.version !== who.version || g.tree !== who.tree || g.project !== who.tree)
+      throw Error("Permission changed");
+    return { grant: g, publications: status ? this.grants.publications(g) : undefined };
   }
 
   async external(verifier: string, raw: unknown) {

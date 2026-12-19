@@ -7,11 +7,13 @@ import {
 import type { ComputeGrant } from "../../protocol/thread/v2.ts";
 import { callback, consent, scope } from "./consent.ts";
 import { OAuthStore } from "./storage.ts";
+import type { FileIdentity, Files } from "./files.ts";
 import { serve, type Execute } from "./server.ts";
 
 type Bindings = { OAUTH_KV: OAuthStore; OAUTH_PROVIDER?: OAuthHelpers };
 type Authority = {
   access(verifier: string): Promise<ComputeGrant>;
+  files?(identity: FileIdentity, input: Parameters<Files>[0]): ReturnType<Files>;
   execute(verifier: string, action: Parameters<Execute>[0]): ReturnType<Execute>;
 };
 const resource = "/mcp";
@@ -94,8 +96,12 @@ export class McpGate {
           sanitized.delete("authorization");
           sanitized.delete("cookie");
           const { grant, fingerprint } = caller;
-          return serve(new Request(request, { headers: sanitized }), grant, (action) =>
-            port.execute(fingerprint, action),
+          const { id, version, tree } = grant;
+          return serve(
+            new Request(request, { headers: sanitized }),
+            grant,
+            (action) => port.execute(fingerprint, action),
+            port.files ? (input) => port.files!({ id, version, tree }, input) : undefined,
           );
         },
       },

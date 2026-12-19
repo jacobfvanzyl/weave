@@ -290,7 +290,7 @@ mod tests {
         ]));
     }
     #[test]
-    fn issuing_requires_an_explicit_computer_but_narrowing_can_leave_it_unchanged() {
+    fn issuing_defaults_require_a_computer_and_file_only_grants_can_omit_it() {
         let mut issue = vec![
             "weave",
             "compute",
@@ -306,6 +306,14 @@ mod tests {
             Cli::try_parse_from(&issue),
             Err(e) if e.kind() == clap::error::ErrorKind::MissingRequiredArgument
         ));
+        let mut files = issue.clone();
+        files.extend([
+            "--permission",
+            "readFiles,editFiles",
+            "--tree-access",
+            "write",
+        ]);
+        assert!(Cli::try_parse_from(files).is_ok());
         issue.extend(["--computer", "one,two"]);
         assert!(Cli::try_parse_from(issue).is_ok());
         assert!(

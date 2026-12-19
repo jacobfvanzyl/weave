@@ -19,10 +19,22 @@ const grantId = z.string().regex(/^cg-[\w-]{22}$/);
 const before = z.int().positive().nullish();
 const policy = z
   .strictObject({
-    computers: z.array(identifier).min(1).max(32),
+    computers: z.array(identifier).max(32),
     permissions: z
-      .array(z.enum(["inspect", "logs", "run", "background", "stop", "terminal", "control"]))
-      .max(7),
+      .array(
+        z.enum([
+          "inspect",
+          "logs",
+          "run",
+          "background",
+          "stop",
+          "terminal",
+          "control",
+          "readFiles",
+          "editFiles",
+        ]),
+      )
+      .max(9),
     treeAccess: z.enum(["none", "read", "write"]),
     expiresAt: z.int().positive().max(8640000000000000),
     maxSeconds: z.int().min(1).max(3600),
@@ -37,6 +49,10 @@ const policy = z
     (p) =>
       new Set(p.computers).size === p.computers.length &&
       new Set(p.permissions).size === p.permissions.length &&
+      (p.computers.length > 0 ||
+        (p.permissions.length > 0 && p.permissions.every((p) => p === "readFiles" || p === "editFiles"))) &&
+      (!p.permissions.includes("readFiles") || p.treeAccess !== "none") &&
+      (!p.permissions.includes("editFiles") || p.treeAccess === "write") &&
       (!p.permissions.includes("run") || p.treeAccess === "write") &&
       (!p.permissions.includes("background") || p.permissions.includes("run")) &&
       (!p.permissions.includes("terminal") || p.treeAccess === "write") &&

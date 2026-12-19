@@ -95,14 +95,16 @@ The internal monitor retains responsibility for cleanup and recovery.
 
 | Policy | Effect |
 | --- | --- |
-| Project, tree and Computers | One existing Project and its Working Tree. Choose specific Computer IDs. The client sees only matching installations. |
+| Project, tree and Computers | One existing Project and its Working Tree. Choose specific Computer IDs. A files-only grant can omit Computers. The client sees only matching installations. |
 | `inspect` | Discover choices, list this connection's work and inspect its status. This is the only default permission. |
 | `logs`, `stop` | Independently permit cursor-based output or a stop request for a Process belonging to the connection. |
 | `run` | Propose and submit a shell command. Requires `--tree-access write` because a shell can change files. |
 | `background` | Additionally allow a background run. |
 | `terminal` | Propose a persistent Terminal. Requires write access and explicit owner approval even with automatic commands. |
 | `control` | Request input and resize on a Terminal. Requires `terminal` and an explicit **Allow interactive control** decision or `--allow-control`. Owner input withdraws control. |
-| `--tree-access` | Defaults to `none`. A read-only tree cannot run a shell. The scoped direct file interface is separate work under WVE-360. |
+| `readFiles` | Discover the [MCP file tools](../../mcp/files.md), list, read and search the granted tree and resolve earlier revisions. Requires read or write access. |
+| `editFiles` | Create, overwrite, rename and remove files directly without per-save approval. Requires write access. Exact text edits also need `readFiles`. |
+| `--tree-access` | Defaults to `none`. A read-only tree cannot run a shell. Write access alone grants no direct file tools. |
 | `--automatic` | Allow commands inside the same constraints to run without an owner decision. Omit for independent approval on each command. |
 | `--expires-in` | Defaults to one hour from issue. The service checks expiry on requests and before dispatch. |
 | `--max-concurrent` | Defaults to one. Includes queued work, publication and unknown outcomes retained for recovery. |

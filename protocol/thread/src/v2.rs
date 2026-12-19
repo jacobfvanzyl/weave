@@ -936,6 +936,8 @@ pub enum ComputePermission {
     Stop,
     Terminal,
     Control,
+    ReadFiles,
+    EditFiles,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

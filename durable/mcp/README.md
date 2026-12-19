@@ -1,10 +1,15 @@
-# Connect an MCP client to Weave Compute (WVE-358)
+# Connect an MCP client to Weave
 
 The optional endpoint runs in the personal Dispatcher. A client can run a
 command or open a Terminal on a Weave Computer without a Thread, a Pi
 request, a paired device credential or a provider key. The owner still
 reviews requests in the paired app or CLI. The Mac can go offline after
 sign-in if another paired device is available for approvals.
+
+[Working Tree tools](files.md) can search and edit a single Project while
+all Computers are offline. Direct file access needs its own permissions.
+A client with file access must pass the reviewed Working Tree revision
+when it proposes a command or a Terminal.
 
 To use local accounts, first [register a permanent Computer](../cloud/registered.md).
 The grant needs the exact Computer ID and `--trust-shared`. A client can
@@ -38,7 +43,8 @@ choice. Plans and approvals do not follow changes to the catalog.
    T3 sign-in dialog and choose **Finish sign-in**. The address contains a
    one-use code. Keep it out of chat, logs and screenshots.
 6. Confirm **Signed in** under the intended project. Start a fresh T3
-   session and ask it to list Computers. Discovery needs no approval and
+   session and ask it to list Computers or inspect the granted Working Tree.
+   Discovery needs no approval and
    leaves the Computer asleep.
 
 For inspection only, substitute your Project ID (or `working`) and request ID.

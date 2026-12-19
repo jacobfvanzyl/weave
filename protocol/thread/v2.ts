@@ -282,7 +282,7 @@ export type GitResult =
   | { kind: "refused"; reason: string; retryable: boolean };
 
 /** Authority of one external connection. Every session using it shares its allowance. */
-export type ComputePermission = "inspect" | "logs" | "run" | "background" | "stop" | "terminal" | "control";
+export type ComputePermission = "inspect" | "logs" | "run" | "background" | "stop" | "terminal" | "control" | "readFiles" | "editFiles";
 export type ComputePolicy = {
   computers: string[];
   permissions: ComputePermission[];

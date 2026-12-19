@@ -176,6 +176,10 @@ for project sizes, transfer times, recovery and costs, and the
 [installation checks](docs/research/2026-12-18-personal-compute.md)
 for the model grant and device pairings.
 
+To work from T3 Code, [connect Weave over MCP](durable/mcp/README.md).
+A [Project grant](durable/mcp/files.md) can allow file access alone, or
+let the same client propose commands on a Sprite and a registered Mac.
+
 ## Rehearse the cloud pilot locally
 
 The [two-device rehearsal](durable/cloud/README.md#rehearse-the-handoff-wve-344)

@@ -489,7 +489,9 @@ The optional [hosted MCP endpoint](../durable/mcp/README.md) lets a
 trusted client such as T3 Code use Compute without a Weave installation.
 Add the Worker's HTTPS `/mcp` URL at project scope. Use a paired Mac to
 link the browser request to a single [Compute grant](../durable/processes/grants/README.md).
-Review and revoke access without waking the Computer. The private
+Grant [Working Tree access](../durable/mcp/files.md) separately for
+file search, revision-pinned reads and direct edits. Review and revoke
+access without waking the Computer. The private
 Dispatcher and Process bindings stay internal. Omit `COMPUTE_MCP` to
 disable the HTTP adapter.
 

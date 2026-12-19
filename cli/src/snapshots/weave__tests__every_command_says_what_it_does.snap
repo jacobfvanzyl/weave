@@ -844,7 +844,7 @@ Options:
 $ weave compute grants issue --help
 Create a new connection. Defaults to inspection only for one hour
 
-Usage: weave compute grants issue [OPTIONS] --project <PROJECT> --computer <COMPUTER> <NAME>
+Usage: weave compute grants issue [OPTIONS] --project <PROJECT> <NAME>
 
 Arguments:
   <NAME>
@@ -855,7 +855,7 @@ Options:
           Cloud Project ID, or working for the original Working Tree
 
       --computer <COMPUTER>
-          Computer IDs to allow. Separate multiple values with commas
+          Computer IDs to allow, separated by commas. Omit for file-only permissions
 
       --credential-out <CREDENTIAL_OUT>
           Create a new private credential file here. Keep it outside all Working Trees
@@ -864,12 +864,12 @@ Options:
           Link a request ID from your Weave MCP consent page. Use only a sign-in you started
 
       --permission <PERMISSION>
-          Comma-separated permissions. Issue defaults to inspect. Terminal input requires control
+          Comma-separated permissions. Direct file tools require readFiles or editFiles
 
-          [possible values: inspect, logs, run, background, stop, terminal, control]
+          [possible values: inspect, logs, run, background, stop, terminal, control, readFiles, editFiles]
 
       --tree-access <TREE_ACCESS>
-          Working Tree authority. Shell commands require write. Issue defaults to none
+          Working Tree authority. Shells and editFiles require write. readFiles needs at least read
 
           [possible values: none, read, write]
 
@@ -920,12 +920,12 @@ Options:
           Keep only these Computer IDs. Separate multiple values with commas
 
       --permission <PERMISSION>
-          Comma-separated permissions. Issue defaults to inspect. Terminal input requires control
+          Comma-separated permissions. Direct file tools require readFiles or editFiles
 
-          [possible values: inspect, logs, run, background, stop, terminal, control]
+          [possible values: inspect, logs, run, background, stop, terminal, control, readFiles, editFiles]
 
       --tree-access <TREE_ACCESS>
-          Working Tree authority. Shell commands require write. Issue defaults to none
+          Working Tree authority. Shells and editFiles require write. readFiles needs at least read
 
           [possible values: none, read, write]
 

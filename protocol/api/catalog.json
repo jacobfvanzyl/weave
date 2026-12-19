@@ -1056,7 +1056,6 @@
                 "type": "string",
                 "minLength": 1
               },
-              "minItems": 1,
               "maxItems": 32,
               "uniqueItems": true
             },
@@ -1071,7 +1070,9 @@
                   "background",
                   "stop",
                   "terminal",
-                  "control"
+                  "control",
+                  "readFiles",
+                  "editFiles"
                 ]
               },
               "uniqueItems": true
@@ -1174,7 +1175,6 @@
                 "type": "string",
                 "minLength": 1
               },
-              "minItems": 1,
               "maxItems": 32,
               "uniqueItems": true
             },
@@ -1189,7 +1189,9 @@
                   "background",
                   "stop",
                   "terminal",
-                  "control"
+                  "control",
+                  "readFiles",
+                  "editFiles"
                 ]
               },
               "uniqueItems": true
@@ -1326,7 +1328,6 @@
                 "type": "string",
                 "minLength": 1
               },
-              "minItems": 1,
               "maxItems": 32,
               "uniqueItems": true
             },
@@ -1341,7 +1342,9 @@
                   "background",
                   "stop",
                   "terminal",
-                  "control"
+                  "control",
+                  "readFiles",
+                  "editFiles"
                 ]
               },
               "uniqueItems": true

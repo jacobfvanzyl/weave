@@ -70,12 +70,12 @@ const registration = {
 const computePolicy = {
   type: "object",
   properties: {
-    computers: { type: "array", items: string, minItems: 1, maxItems: 32, uniqueItems: true },
+    computers: { type: "array", items: string, maxItems: 32, uniqueItems: true },
     permissions: {
       type: "array",
       items: {
         type: "string",
-        enum: ["inspect", "logs", "run", "background", "stop", "terminal", "control"],
+        enum: ["inspect", "logs", "run", "background", "stop", "terminal", "control", "readFiles", "editFiles"],
       },
       uniqueItems: true,
     },

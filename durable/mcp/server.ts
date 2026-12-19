@@ -4,6 +4,7 @@ import { createMcpHandler, McpServer, type CallToolResult } from "@modelcontextp
 import { z } from "zod";
 import type { ComputeGrant, ProcessResult } from "../../protocol/thread/v2.ts";
 import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
+import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { requirements } from "../processes/contract.ts";
 
 export type Execute = (action: ExternalAction) => Promise<ExternalResult>;
@@ -63,7 +64,7 @@ function logs(reply: ProcessResult & { kind: "logs" }) {
   };
 }
 
-export function server(grant: ComputeGrant, execute: Execute) {
+export function server(grant: ComputeGrant, execute: Execute, files?: Files) {
   const s = new McpServer(
     { name: "weave-compute", version: "1.0.0" },
     {
@@ -96,7 +97,8 @@ export function server(grant: ComputeGrant, execute: Execute) {
       },
       async (raw: unknown): Promise<CallToolResult> => {
         try {
-          return result(await handle(inputSchema.parse(raw)));
+          const value = await handle(inputSchema.parse(raw));
+          return { ...result(value), ...(value.kind === "refused" ? { isError: true } : {}) };
         } catch {
           return { isError: true, content: [{ type: "text", text: failure }] };
         }
@@ -104,6 +106,69 @@ export function server(grant: ComputeGrant, execute: Execute) {
     );
   }
 
+  const { read: canRead, edit: canEdit } = fileAccess(grant);
+  if (files && (canRead || canEdit)) {
+    tool(
+      "weave_tree",
+      "Read the granted Project and current published head without starting Compute. Supply a write key to recover progress. Supply a Process revision number for its exact base, repeating if indexing. Use the reviewed base.revision for command requirements.",
+      fileInputs.tree,
+      (args) => files({ kind: "tree", ...args }),
+      true,
+    );
+    if (canRead) {
+      tool(
+        "weave_list",
+        "List one directory at base. Omit path for root. Continue with next as cursor and the same base. " +
+          untrusted,
+        fileInputs.list,
+        (args) => files({ kind: "list", ...args }),
+        true,
+      );
+      tool(
+        "weave_read",
+        "Read a file at base as text or base64. Offsets and next are in bytes. Resume with the same base and next as offset. " +
+          untrusted,
+        fileInputs.read,
+        (args) => files({ kind: "read", ...args }),
+        true,
+      );
+      tool(
+        "weave_search",
+        "Search literal UTF-8 text at base. First byte offset per matching file. Keep paging with next as cursor until null, even after empty pages. " +
+          untrusted,
+        fileInputs.search,
+        (args) => files({ kind: "search", ...args }),
+        true,
+      );
+    }
+    if (canEdit) {
+      tool(
+        "weave_write",
+        "Create or replace one file at base. Publishes only after the final chunk. Use weave_tree with the same key after interruption. On conflict inspect the new head before editing again.",
+        fileInputs.write,
+        (args) => files({ kind: "write", ...args }),
+      );
+      if (canRead)
+        tool(
+          "weave_edit",
+          "Replace exactly one unique occurrence of oldText in a UTF-8 file up to 4 MiB at base. Preserve executable mode. A stale base or ambiguous match is refused.",
+          fileInputs.edit,
+          (args) => files({ kind: "edit", ...args }),
+        );
+      tool(
+        "weave_rename",
+        "Move one regular file at base to an unused path. Earlier revisions remain available.",
+        fileInputs.rename,
+        (args) => files({ kind: "rename", ...args }),
+      );
+      tool(
+        "weave_remove",
+        "Delete one regular file at base. Earlier revisions remain available.",
+        fileInputs.remove,
+        (args) => files({ kind: "remove", ...args }),
+      );
+    }
+  }
   if (has("inspect")) {
     tool(
       "weave_computers",
@@ -146,7 +211,8 @@ export function server(grant: ComputeGrant, execute: Execute) {
   if (has("run")) {
     tool(
       "weave_plan",
-      "Plan one fresh command without starting it. Inspect the actual placement, pinned revision and charges before weave_run. Use a new key only for new work.",
+      "Plan one fresh command without starting it. Inspect the actual placement, pinned revision and charges before weave_run. Use a new key only for new work." +
+        (canRead || canEdit ? " Pass the reviewed weave_tree head.revision as requirements.revision." : ""),
       z.strictObject({
         ...target,
         command: z.string().min(1).max(11000),
@@ -206,7 +272,8 @@ export function server(grant: ComputeGrant, execute: Execute) {
   if (has("terminal"))
     tool(
       "weave_terminal_open",
-      "Request a persistent Terminal. Always requires explicit approval. Repeat with the identical key and arguments to recover its status.",
+      "Request a persistent Terminal. Always requires explicit approval. Repeat with the identical key and arguments to recover its status." +
+        (canRead || canEdit ? " Pass the reviewed weave_tree head.revision as requirements.revision." : ""),
       z.strictObject({ ...target, shell: z.enum(["bash", "sh", "zsh"]) }),
       async (args) => {
         const plan = await execute({ ...args, kind: "plan" });
@@ -234,8 +301,8 @@ export function server(grant: ComputeGrant, execute: Execute) {
 
 // The official Web Standard entry supports per-request metadata and the
 // 2025 initialize handshake. No protocol session owns a Process.
-export async function serve(request: Request, grant: ComputeGrant, execute: Execute) {
-  const handler = createMcpHandler(() => server(grant, execute), {
+export async function serve(request: Request, grant: ComputeGrant, execute: Execute, files?: Files) {
+  const handler = createMcpHandler(() => server(grant, execute, files), {
     responseMode: "json",
     legacy: "stateless",
     maxRequestBodySize: 32768,

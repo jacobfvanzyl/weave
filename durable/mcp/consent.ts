@@ -70,7 +70,7 @@ Sessions sharing this connection will share the permissions and limits you choos
 The browser will return to <strong>${escape(detail.redirectHost)}</strong> on this computer.</p>
 <small><code>${escape(detail.redirectUri)}</code></small>
 <h2>Approve on your paired Mac</h2>
-<p>Use this request ID with <code>weave compute grants issue</code> and the <code>--connect</code> option. Choose the Project, Computers and permissions there.</p>
+<p>Use this request ID with <code>weave compute grants issue</code> and the <code>--connect</code> option. Choose the Project and permissions there. File tools can read or change published files without starting a Computer. Enable only the permissions you intend to share.</p>
 <code class="request">${requestId(handle)}</code>
 <p>After reviewing the grant in Weave, choose Connect. This request expires in ten minutes.</p>${form(handle)}`;
 }

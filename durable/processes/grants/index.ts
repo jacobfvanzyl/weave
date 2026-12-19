@@ -104,6 +104,26 @@ function matches(g: ComputeGrant, op: Operation, observing = false) {
 // The same database owns grant versions, quota, reviews and Processes.
 // No external call or alarm is required to expire or revoke authority.
 export class ComputeGrants extends Ledger {
+  // Status is per connection. Never reveal another caller's Process or
+  // claim that an offline checkout (including folder sync) is up to date.
+  publications(grant: ComputeGrant) {
+    if (!grant.policy.permissions.includes("inspect")) return undefined;
+    const jobs = this.db
+      .prepare(
+        "SELECT id FROM processes WHERE caller=? AND approved=1 AND " +
+          "(active=1 OR json_extract(data,'$.info.state') IN ('unknown','conflict','publishing')) ORDER BY seq DESC LIMIT 65",
+      )
+      .all(clientPrefix + grant.id);
+    const pending = [];
+    for (const row of jobs.slice(0, 64)) {
+      const job = this.jobs.read(String(row.id));
+      if (!matches(grant, job.op, true)) continue;
+      const { id, state, computer, revision, exitCode, published } = job.info;
+      pending.push({ id, state, computer, revision, exitCode, published });
+    }
+    return { pending, more: jobs.length > 64 };
+  }
+
   hooks(inventory: () => Inventory): Clients {
     return {
       active: (id) => this.read(id).state === "active",
@@ -163,6 +183,11 @@ export class ComputeGrants extends Ledger {
     const grant = this.active(id);
     if (
       !permits(grant, action) ||
+      // A file-capable agent must carry the selected position through
+      // placement. Never silently run on a newer save.
+      (action.kind === "plan" &&
+        grant.policy.permissions.some((p) => p === "readFiles" || p === "editFiles") &&
+        constraints?.revision === undefined) ||
       "project" in action ||
       "tree" in action ||
       (action.kind === "plan" &&

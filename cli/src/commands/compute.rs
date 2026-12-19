@@ -120,8 +120,8 @@ enum Grants {
         /// Cloud Project ID, or working for the original Working Tree.
         #[arg(long)]
         project: String,
-        /// Computer IDs to allow. Separate multiple values with commas.
-        #[arg(long, value_delimiter = ',', required = true)]
+        /// Computer IDs to allow, separated by commas. Omit for file-only permissions.
+        #[arg(long, value_delimiter = ',', required_unless_present = "permission")]
         computer: Vec<String>,
         /// Create a new private credential file here. Keep it outside all Working Trees.
         #[arg(long, required_unless_present = "connect", conflicts_with = "connect")]
@@ -168,10 +168,10 @@ enum Grants {
 
 #[derive(clap::Args)]
 struct Scope {
-    /// Comma-separated permissions. Issue defaults to inspect. Terminal input requires control.
-    #[arg(long, value_delimiter=',', value_parser=["inspect","logs","run","background","stop","terminal","control"])]
+    /// Comma-separated permissions. Direct file tools require readFiles or editFiles.
+    #[arg(long, value_delimiter=',', value_parser=["inspect","logs","run","background","stop","terminal","control","readFiles","editFiles"])]
     permission: Vec<String>,
-    /// Working Tree authority. Shell commands require write. Issue defaults to none.
+    /// Working Tree authority. Shells and editFiles require write. readFiles needs at least read.
     #[arg(long, value_parser=["none","read","write"])]
     tree_access: Option<String>,
     /// Seconds from now until access expires. Issue defaults to 3600.
@@ -224,7 +224,22 @@ impl Scope {
             p.budget_micros = n;
         }
         let shell = p.permissions.contains(&Permission::Run);
-        ensure!(!p.computers.is_empty(), "specify at least one --computer");
+        ensure!(
+            !p.computers.is_empty()
+                || (!p.permissions.is_empty()
+                    && p.permissions.iter().all(|permission| {
+                        matches!(permission, Permission::ReadFiles | Permission::EditFiles)
+                    })),
+            "specify at least one --computer for Process or Computer permissions"
+        );
+        ensure!(
+            !p.permissions.contains(&Permission::ReadFiles) || p.tree_access != TreeAccess::None,
+            "readFiles requires --tree-access read or write"
+        );
+        ensure!(
+            !p.permissions.contains(&Permission::EditFiles) || p.tree_access == TreeAccess::Write,
+            "editFiles requires --tree-access write"
+        );
         let terminal = p.permissions.contains(&Permission::Terminal);
         ensure!(
             !(shell || terminal) || p.tree_access == TreeAccess::Write,
@@ -393,6 +408,12 @@ fn display_grant(g: &ComputeGrant) {
         "  Runs {}/{}  Active {}/{}  Reserved {}/{} micros",
         g.admitted, p.max_runs, g.active, p.max_concurrent, g.reserved_micros, p.budget_micros
     );
+    if p.permissions.contains(&Permission::ReadFiles) {
+        println!("  Direct reads include earlier published revisions of this Project.");
+    }
+    if p.permissions.contains(&Permission::EditFiles) {
+        println!("  Direct file changes publish without per-save approval.");
+    }
     if p.permissions.contains(&Permission::Terminal) {
         println!("  Terminals require separate approval.");
         if p.permissions.contains(&Permission::Control) {

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { fixture, command, backgroundCommand, read, encoded } from "./fly-fixture.ts";
+import { fixture, command, backgroundCommand, edit as pairedEdit, read, encoded } from "./fly-fixture.ts";
 import { control } from "./process.ts";
 import { client } from "./paired-cli.ts";
 
@@ -340,7 +341,7 @@ test(
       "--computer",
       "fly-sprite",
       "--permission",
-      "inspect,run,background,logs,stop",
+      "inspect,run,background,logs,stop,readFiles",
       "--tree-access",
       "write",
       "--allow-metered",
@@ -361,6 +362,7 @@ test(
       expected: revision,
       background: true,
       command: backgroundCommand,
+      requirements: { revision: 2 },
     };
     const declined = await first.call("weave_plan", { ...args, key: "reject" });
     const denied = { id: String(declined?.id), approval: String(declined?.approval) };
@@ -373,12 +375,21 @@ test(
     assert.equal((await first.call("weave_run", { id, approval }))?.kind, "waiting");
     await cli(["compute", "approve", id, "--approval", approval]);
     await control(mac).until(id, (a) => a.state === "running");
+    const inFlight = (await first.call("weave_tree"))?.publications as {
+      pending: { id: string; published: number | null }[];
+    };
+    assert.deepEqual(
+      inFlight.pending.map((p) => p.id),
+      [id],
+    );
+    assert.equal(inFlight.pending[0].published, null);
     await first.sdk.close();
     const other = await begin(p.origin);
     await json(...issue, other.request);
     const secondCode = (await other.receive("approve")).get("code");
     assert.ok(secondCode);
     const separate = await session(t, p.origin, (await tokens(await other.token(secondCode))).access_token);
+    assert.deepEqual((await separate.call("weave_tree"))?.publications, { pending: [], more: false });
     await separate.call("weave_logs", { id }, true);
     await separate.call("weave_stop", { id, key: "interrupt" }, true);
     assert.deepEqual((await separate.call("weave_processes"))?.processes, []);
@@ -402,5 +413,354 @@ test(
     await next.call("weave_stop", stop);
     assert.equal(f.events.filter((e) => e === "signal").length, 1);
     assert.equal(f.launches, 1);
+  },
+);
+
+async function fileSession(
+  t: TestContext,
+  p: Awaited<ReturnType<typeof fixture>>["p"],
+  permissions = "readFiles,editFiles",
+  project = "working",
+  compute = false,
+) {
+  const cli = await client(t, p);
+  const auth = await begin(p.origin);
+  const { grant } = await cli.json(
+    "compute",
+    "--json",
+    "grants",
+    "issue",
+    "Files",
+    "--project",
+    project,
+    "--permission",
+    permissions,
+    "--tree-access",
+    permissions === "readFiles" ? "read" : "write",
+    ...(compute ? ["--computer", "fly-sprite", "--allow-metered", "--trust-shared"] : []),
+    "--connect",
+    auth.request,
+  );
+  const code = (await auth.receive("approve")).get("code");
+  assert.ok(code);
+  const creds = await tokens(await auth.token(code));
+  const resume = () => session(t, p.origin, creds.access_token);
+  return { ...(await resume()), ...cli, resume, grant, creds };
+}
+
+test(
+  "MCP file-only discovery, read, search and edits use pinned PandoFS revisions with no Computer",
+  withCli,
+  async (t) => {
+    const { p, f, ipad } = await fixture(t, true, false, true);
+    const { call, grant, sdk, json } = await fileSession(t, p);
+    assert.deepEqual(grant.policy.computers, []);
+    assert.deepEqual((await sdk.listTools()).tools.map((t) => t.name).sort(), [
+      "weave_edit",
+      "weave_list",
+      "weave_read",
+      "weave_remove",
+      "weave_rename",
+      "weave_search",
+      "weave_tree",
+      "weave_write",
+    ]);
+    const tree = await call("weave_tree");
+    assert.equal(tree?.tree, "working");
+    const base = tree?.head as { revision: number; revisionId: string };
+    assert.equal(base.revision, 2);
+    assert.equal((await call("weave_list", { base }))?.kind, "list");
+    const args = { base, path: "project" };
+    assert.equal((await call("weave_read", args))?.data, "original");
+    const items = (await call("weave_search", { base, query: "ginal" }))?.items as {
+      path: string;
+      offset: number;
+    }[];
+    assert.equal(items[0]?.path, "project");
+    assert.equal(items[0]?.offset, 3);
+    for (const path of [
+      "../project",
+      "/project",
+      "a/../../project",
+      ".env",
+      ".git/config",
+      "node_modules/secret",
+    ]) {
+      await call("weave_read", { base, path }, true);
+      await call("weave_write", { base, key: "other", path, data: "bad" }, true);
+    }
+    await call("weave_read", { ...args, tree: "another" }, true);
+    await call("weave_read", { ...args, base: { ...base, revision: 1 } }, true);
+    const edit = { ...args, key: "replace", oldText: "original", newText: "updated" };
+    const saved = await call("weave_edit", edit);
+    assert.equal(saved?.kind, "saved");
+    assert.deepEqual(await call("weave_edit", edit), saved);
+    await call("weave_edit", { ...edit, newText: "wrong" }, true);
+    await call("weave_edit", { ...edit, key: "new" }, true);
+    assert.equal((await call("weave_read", args))?.data, "original");
+    assert.equal((await call("weave_read", { ...args, base: saved?.head }))?.data, "updated");
+    const paired = await ipad.catalog(read);
+    assert.ok(
+      paired.kind === "tree" && paired.result.kind === "read" && paired.result.data === encoded("updated"),
+    );
+    assert.equal(paired.result.revision, (saved?.head as { revisionId: string }).revisionId);
+    const moved = await call("weave_rename", { ...args, base: saved?.head, key: "move", to: "src/new" });
+    assert.equal((await call("weave_read", { base: moved?.head, path: "src/new" }))?.data, "updated");
+    await call("weave_remove", { base: moved?.head, path: "src/new", key: "delete" });
+    assert.deepEqual(await call("weave_edit", edit), saved);
+    assert.deepEqual((await call("weave_tree", { revision: 2 }))?.base, base);
+    assert.deepEqual((await call("weave_tree", { revision: 3 }))?.base, saved?.head);
+    await call("weave_tree", { revision: 99 }, true);
+    await json(
+      "compute",
+      "--json",
+      "grants",
+      "narrow",
+      grant.id,
+      "--permission",
+      "readFiles",
+      "--tree-access",
+      "read",
+    );
+    assert.equal(
+      (await sdk.listTools()).tools.some((t) => t.name === "weave_edit"),
+      false,
+    );
+    await assert.rejects(call("weave_edit", edit), /Tool weave_edit not found/);
+    await call("weave_tree", { key: "replace" }, true);
+    assert.equal((await call("weave_read", args))?.data, "original");
+    assert.equal(f.launches, 0);
+    assert.deepEqual(f.events, []);
+  },
+);
+
+test(
+  "MCP file chunks resume after a restart, never expose partial data and refuse a competing paired save",
+  withCli,
+  async (t) => {
+    const { p, f, mac, confirmed } = await fixture(t, true, false, true);
+    const files = await fileSession(t, p);
+    const base = (await files.call("weave_tree"))?.head;
+    const bytes = Buffer.from("\ufeff" + "a".repeat(8188) + "🐈 tail");
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const part = (offset: number) => ({
+      base,
+      path: "project",
+      key: "batch",
+      encoding: "base64",
+      data: bytes.subarray(offset, offset + 8192).toString("base64"),
+      upload: { offset, size: bytes.length, sha256 },
+    });
+    await files.call("weave_write", part(8192), true);
+    const first = await files.call("weave_write", part(0));
+    assert.equal(first?.next, 8192);
+    assert.deepEqual((await files.call("weave_tree"))?.head, base);
+    assert.equal((await files.call("weave_read", { base, path: "project" }))?.data, "original");
+    await files.sdk.close();
+    await p.restart();
+    const { call } = await files.resume();
+    const status = await call("weave_tree", { key: "batch" });
+    assert.equal((status?.write as { next: number }).next, 8192);
+    assert.deepEqual(await call("weave_write", part(0)), first);
+    await call("weave_write", { ...part(0), data: Buffer.alloc(8192).toString("base64") }, true);
+    const complete = await call("weave_write", part(8192));
+    assert.equal(complete?.kind, "saved");
+    assert.deepEqual(await call("weave_write", part(8192)), complete);
+    const keyState = (await call("weave_tree", { key: "batch" }))?.write as { head: unknown };
+    assert.deepEqual(keyState.head, complete?.head);
+    const target = { path: "project", base: complete?.head };
+    const text = await call("weave_read", target);
+    assert.equal(text?.next, 8191);
+    const tail = await call("weave_read", { ...target, offset: text?.next });
+    assert.equal(tail?.next, null);
+    assert.equal(String(text?.data) + String(tail?.data), bytes.toString());
+    assert.equal((await call("weave_read", { ...target, encoding: "base64" }))?.data, part(0).data);
+    const head = complete?.head as { revisionId: string };
+    assert.notEqual(head.revisionId, confirmed);
+    const next = { ...target, key: "race" };
+    await call("weave_write", { ...part(0), ...next });
+    const saved = await mac.catalog(pairedEdit(head.revisionId, "paired"));
+    assert.ok(saved.kind === "tree" && saved.result.kind === "saved");
+    await call("weave_write", { ...part(8192), ...next }, true);
+    const now = await call("weave_tree", { key: "race" });
+    assert.equal((now?.write as { state: string }).state, "conflict");
+    assert.equal((await call("weave_read", { path: "project", base: now?.head }))?.data, "paired");
+    assert.deepEqual(await call("weave_write", part(8192)), complete);
+    assert.equal(f.launches, 0);
+  },
+);
+
+test(
+  "MCP file scopes cannot cross Projects or borrow another connection's permissions",
+  withCli,
+  async (t) => {
+    const { p, f, mac } = await fixture(t, true, false, true);
+    const project = await mac.catalog({ kind: "createProject", name: "separate", key: "separate" });
+    assert.ok(project.kind === "project");
+    const reader = await fileSession(t, p, "readFiles");
+    const editor = await fileSession(t, p, "editFiles", project.project.id);
+    const names = async (session: typeof editor) => (await session.sdk.listTools()).tools.map((t) => t.name);
+    assert.ok(!(await names(editor)).includes("weave_read"));
+    assert.ok(!(await names(reader)).includes("weave_write"));
+    const from = await reader.call("weave_tree");
+    const to = await editor.call("weave_tree");
+    assert.equal(to?.tree, project.project.id);
+    await reader.call("weave_list", { base: to?.head }, true);
+    const write = { path: "project", key: "create", data: "private", createOnly: true };
+    await editor.call("weave_write", { ...write, base: from?.head }, true);
+    const saved = await editor.call("weave_write", { ...write, base: to?.head });
+    await reader.call("weave_read", { path: "project", base: saved?.head }, true);
+    assert.equal((await reader.call("weave_read", { path: "project", base: from?.head }))?.data, "original");
+    const check = await mac.catalog({
+      kind: "projectTree",
+      project: project.project.id,
+      action: read.action,
+    });
+    assert.ok(
+      check.kind === "tree" && check.result.kind === "read" && check.result.data === encoded("private"),
+    );
+    await editor.json("compute", "--json", "grants", "revoke", editor.grant.id);
+    assert.equal(
+      (await fetch(p.origin + "/mcp", { headers: bearer(editor.creds.access_token) })).status,
+      401,
+    );
+    assert.equal(f.launches, 0);
+  },
+);
+
+test(
+  "MCP file-capable connections pin the reviewed plan and report exit separately from publication",
+  withCli,
+  async (t) => {
+    const { p, f, mac, confirmed } = await fixture(t, true, false, true);
+    const { call } = await fileSession(t, p, "readFiles,editFiles,inspect,run,logs", "working", true);
+    await p.operator("compute/authorize", f.grant);
+    const tree = await call("weave_tree");
+    const { revision } = tree?.head as { revision: number };
+    const raw = { key: "not-implicit", command };
+    await call("weave_plan", raw, true);
+    await call("weave_plan", { ...raw, requirements: { revision: revision - 1 } }, true);
+    const requirements = { computer: "fly-sprite", os: "linux", revision };
+    const plan = (await call("weave_plan", { key: "pinned", command, requirements })) as {
+      id: string;
+      approval: string;
+    };
+    assert.equal(f.launches, 0);
+    const { id, approval } = plan;
+    assert.equal((await call("weave_run", { id, approval }))?.kind, "waiting");
+    assert.equal(
+      (await mac.catalog({ kind: "compute", action: { kind: "decide", id, approval, allow: true } })).kind,
+      "compute",
+    );
+    const end = await control(mac).until(id, (r) => !!r.published);
+    assert.equal(end.exitCode, 7);
+    assert.equal(end.published, revision + 1);
+    const result = (await call("weave_inspect", { id }))?.process as {
+      revision: number;
+      published: number;
+      exitCode: number;
+    };
+    assert.equal(result.revision, revision);
+    assert.equal(result.exitCode, 7);
+    assert.equal(result.published, end.published);
+    const fresh = await call("weave_tree");
+    assert.deepEqual(fresh?.publications, { pending: [], more: false });
+    assert.equal((await call("weave_read", { base: fresh?.head, path: "project" }))?.data, "result\n");
+    assert.equal(
+      (await call("weave_read", { base: { revision, revisionId: confirmed }, path: "project" }))?.data,
+      "original",
+    );
+    await call("weave_plan", { ...raw, requirements }, true);
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
+  "MCP file transfers seal a multipart binary and search across immutable page boundaries",
+  { ...withCli, timeout: 240000 },
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await fileSession(t, p);
+    const base = (await call("weave_tree"))?.head;
+    const content = Buffer.alloc((4 << 20) + 83, 97);
+    content.write("boundary", (1 << 20) - 3);
+    content[content.length - 1] = 255;
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    const path = "binary";
+    let head: unknown;
+    for (let offset = 0; offset < content.length; offset += 8192) {
+      const chunk = content.subarray(offset, offset + 8192);
+      const saved = await call("weave_write", {
+        base,
+        path,
+        key: "large",
+        encoding: "base64",
+        data: chunk.toString("base64"),
+        createOnly: true,
+        upload: { offset, size: content.length, sha256 },
+      });
+      if (offset + chunk.length < content.length) assert.equal(saved?.next, offset + chunk.length);
+      else head = saved?.head;
+    }
+    assert.ok(head);
+    const last = { base: head, path, offset: 4 << 20 };
+    assert.equal(
+      (await call("weave_read", { ...last, encoding: "base64" }))?.data,
+      content.subarray(4 << 20).toString("base64"),
+    );
+    await call("weave_read", last, true);
+    const query = { base: head, query: "boundary" };
+    const page = await call("weave_search", query);
+    assert.deepEqual(page?.items, []);
+    assert.ok(page?.next);
+    await call("weave_search", { base, query: "boundary", cursor: page.next }, true);
+    const result = await call("weave_search", { ...query, cursor: page.next });
+    assert.deepEqual(result?.items, [{ path, id: sha256, offset: (1 << 20) - 3 }]);
+    assert.equal(f.launches, 0);
+  },
+);
+
+test(
+  "MCP file changes during paired approval cannot rebase or consume the pending launch",
+  withCli,
+  async (t) => {
+    const { p, f, mac, confirmed } = await fixture(t, true, false, true);
+    const { call, cli, json, grant } = await fileSession(t, p, "readFiles,inspect,run,logs", "working", true);
+    await p.operator("compute/authorize", f.grant);
+    const plan = await call("weave_plan", {
+      key: "first",
+      command,
+      requirements: { computer: "fly-sprite", revision: 2 },
+    });
+    const id = String(plan?.id),
+      approval = String(plan?.approval);
+    assert.equal((await call("weave_run", { id, approval }))?.kind, "waiting");
+    const saved = await mac.catalog(pairedEdit(confirmed, "new content"));
+    assert.ok(saved.kind === "tree" && saved.result.kind === "saved");
+    await cli(["compute", "approve", id, "--approval", approval], /unavailable/i);
+    assert.equal((await json("compute", "grants", "show", grant.id, "--json")).grant.admitted, 0);
+    assert.equal(f.launches, 0);
+    const head = (await call("weave_tree"))?.head;
+    assert.equal((await call("weave_read", { path: "project", base: head }))?.data, "new content");
+  },
+);
+
+test(
+  "MCP file writes with racing keys publish one head and keep the old revision readable",
+  withCli,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await fileSession(t, p);
+    const base = (await call("weave_tree"))?.head;
+    const request = { base, path: "project", oldText: "original" };
+    const race = await Promise.allSettled(
+      ["a", "b"].map((key) => call("weave_edit", { ...request, key, newText: key })),
+    );
+    assert.equal(race.filter((r) => r.status === "fulfilled").length, 1);
+    const winner = race[0].status === "fulfilled" ? "a" : "b";
+    const head = (await call("weave_tree"))?.head;
+    assert.equal((await call("weave_read", { base: head, path: "project" }))?.data, winner);
+    assert.equal((await call("weave_read", { base, path: "project" }))?.data, "original");
+    assert.equal(f.launches, 0);
   },
 );
