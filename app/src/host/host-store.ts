@@ -741,7 +741,11 @@ export class HostStore {
       }, async () => {
         const { threads } = await api().request('threads/placements', {});
         return threads.filter(({ authority }) => authority.runtimeVersion === 2).map(({ authority }) => authority.threadId);
-      }, triggers);
+      }, triggers, this.#routes.saveTreeFile && ((file, progress, signal) => {
+        api(); // Check this view still belongs to the active pairing.
+        const { dispatcherId, deviceId } = dispatcher.record;
+        return this.#routes.saveTreeFile!({ dispatcherId, deviceId }, file, progress, signal);
+      }));
     } else dispatcher.native.reconnected();
     dispatcher.connected = true;
     dispatcher.status = 'connected';

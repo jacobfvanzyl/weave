@@ -152,3 +152,23 @@ describe("the Mac's pairing", () => {
     expect(await macStorage(fakeCore({ pairing: () => null }).core).load()).toBeUndefined();
   });
 });
+
+it('passes the file and pairing IDs to the save picker and cancels only that transfer', async () => {
+  let finish = () => {};
+  const { core, calls, channels } = fakeCore({ save_tree_file: () => new Promise<void>(resolve => { finish = resolve; }) });
+  const controller = new AbortController();
+  const pairing = { dispatcherId: 'personal', deviceId: 'mac' };
+  const file = { path: 'work/packet.bin', revision: 'a'.repeat(64), size: 4500 };
+  const progress: number[] = [];
+  const result = macRoutes(core).saveTreeFile!(pairing, file, n => progress.push(n), controller.signal);
+  const id = (calls[0].args?.input as { id: string }).id;
+  expect(calls[0]).toEqual({ command: 'save_tree_file', args: { input: { ...pairing, ...file, id }, channel: channels[0] } });
+  const receive = channels[0].onmessage as unknown as (received: number) => void;
+  receive(5000);
+  receive(1500);
+  expect(progress).toEqual([1500]);
+  controller.abort();
+  expect(calls[1]).toEqual({ command: 'cancel_tree_download', args: { id } });
+  finish();
+  await result;
+});

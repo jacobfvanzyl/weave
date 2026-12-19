@@ -176,12 +176,12 @@ it('keeps service discovery separate from inventory and refreshes it across a Wo
   const changes: boolean[] = [];
   const stop = client.subscribeService(() => changes.push(client.service().tree));
   await client.supportsResourceChoices();
-  expect(client.service()).toEqual({tree:true, compute:false, blocked:true});
+  expect(client.service()).toEqual({tree:true, download:false, compute:false, blocked:true});
   live = false;
   client.reconnected();
   await client.supportsResourceChoices();
   stop();
   expect(changes).toEqual([true,false]);
-  expect(client.service()).toEqual({tree:false, compute:false, blocked:false});
+  expect(client.service()).toEqual({tree:false, download:false, compute:false, blocked:false});
   await expect(client.files.list()).rejects.toThrow('unavailable');
 });

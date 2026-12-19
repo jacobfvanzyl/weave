@@ -1,7 +1,7 @@
 // A carried channel switches to Thread v2 immediately after hosts/open.
 // The pairing and the proof stay in Routes, including on the Apple shells.
 import { PairedAgent, type Change, type Request } from '../../../durable/ag-ui/paired';
-import { WorkingTreeFiles } from './working-tree';
+import { WorkingTreeFiles, type TreeDownload } from './working-tree';
 import { agUIEnabled } from './interaction';
 import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
@@ -52,6 +52,7 @@ export class NativeThreads {
     private readonly route: (id: string) => Connector,
     private readonly placements: () => Promise<string[]>,
     readonly triggers = false,
+    readonly download?: TreeDownload,
   ) {}
 
   // Labels come from the paired directory or a conversation already read
@@ -119,7 +120,7 @@ export class NativeThreads {
     if (!await this.#supports('workingTreeV1')) throw Error('The Working Tree is unavailable.');
     return this.#request(input);
   });
-  #service = { tree: false, compute: false, blocked: false };
+  #service = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -143,11 +144,12 @@ export class NativeThreads {
       if (reply.kind !== 'features' || !Array.isArray(reply.features)) throw Error('Invalid directory features.');
       if (this.#features === active) {
         const tree = reply.features.includes('workingTreeV1');
+        const download = tree && !!this.download && reply.features.includes('workingTreeDownloadV1');
         const compute = reply.features.includes('processListV1');
         const blocked = reply.features.includes('inferenceBlocked');
         const before = this.#service;
-        if (tree !== before.tree || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, compute, blocked };
+        if (tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
+          this.#service = { tree, download, compute, blocked };
           this.#serviceListeners.forEach(notify => notify());
         }
       }

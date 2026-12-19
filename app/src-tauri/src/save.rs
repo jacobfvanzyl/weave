@@ -8,8 +8,14 @@ use weave_host_protocol::files::MAX_PREVIEW_BYTES;
 const FAILED: &str = "Could not save this copy";
 
 fn suggestion(encoded: &str) -> String {
-    if let Ok(name) = percent_decode_str(encoded).decode_utf8()
-        && !name.is_empty()
+    match percent_decode_str(encoded).decode_utf8() {
+        Ok(name) => safe_name(&name),
+        Err(_) => "Attachment".into(),
+    }
+}
+
+pub(crate) fn safe_name(name: &str) -> String {
+    if !name.is_empty()
         && name.len() <= 255
         && name.trim() == name
         && !name.starts_with('.')
@@ -19,7 +25,7 @@ fn suggestion(encoded: &str) -> String {
             ch.is_control() || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
     {
-        return name.into_owned();
+        return name.to_owned();
     }
     "Attachment".into()
 }
@@ -61,11 +67,12 @@ pub(crate) async fn offer(
 }
 
 #[cfg(target_os = "macos")]
-fn present(name: &str, bytes: Vec<u8>) -> Result<(), &'static str> {
+pub(crate) fn destination(
+    name: &str,
+) -> Result<Option<objc2::rc::Retained<objc2_foundation::NSURL>>, &'static str> {
     use objc2::MainThreadMarker;
     use objc2_app_kit::NSModalResponseOK;
     use objc2_app_kit::NSSavePanel;
-    use objc2_foundation::NSData;
     use objc2_foundation::NSString;
 
     let panel = NSSavePanel::savePanel(MainThreadMarker::new().ok_or(FAILED)?);
@@ -73,13 +80,20 @@ fn present(name: &str, bytes: Vec<u8>) -> Result<(), &'static str> {
     panel.setExtensionHidden(false);
     panel.setCanCreateDirectories(true);
     if panel.runModal() != NSModalResponseOK {
-        return Ok(());
+        return Ok(None);
     }
-    let url = panel.URL().ok_or(FAILED)?;
-    NSData::from_vec(bytes)
-        .writeToURL_atomically(&url, true)
-        .then_some(())
-        .ok_or(FAILED)
+    Ok(Some(panel.URL().ok_or(FAILED)?))
+}
+
+#[cfg(target_os = "macos")]
+fn present(name: &str, bytes: Vec<u8>) -> Result<(), &'static str> {
+    use objc2_foundation::NSData;
+    if let Some(url) = destination(name)?
+        && !NSData::from_vec(bytes).writeToURL_atomically(&url, true)
+    {
+        return Err(FAILED);
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "ios")]

@@ -49,7 +49,22 @@ export function nativeFixture(home = false) {
       const thread = threads.get(id);
       if (!thread) {
         const request: DirectoryRequest = JSON.parse(text);
-        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: ['resourceChoicesV1', 'overviewV1', 'processListV1', 'turnIntoBotV1'] }));
+        if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: [
+          'resourceChoicesV1', 'overviewV1', 'processListV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1'] : []),
+        ] }));
+        if (request.kind === 'tree' && home) {
+          const revision = 'f'.repeat(64);
+          const readme = 'A synthetic Working Tree for the offline layout check.';
+          const file = (path: string, size: number) => ({ kind: 'file', path, size, executable: false });
+          const result = request.action.kind === 'list'
+            ? { kind: 'list', revision, path: '', next: null, items: [
+                file('README.md', readme.length), file('archive.bin', 9437291), file('release-build-with-a-long-name.zip', 128 << 20),
+              ] }
+            : request.action.kind === 'read' && request.action.path === 'README.md'
+              ? { kind: 'read', path: 'README.md', revision, size: readme.length, offset: 0, data: btoa(readme), next: null }
+              : { kind: 'refused', reason: 'forbidden' };
+          return events.message(JSON.stringify({ kind: 'tree', result }));
+        }
         if (request.kind === 'overview') return events.message(JSON.stringify({
           kind: 'overview', before: null,
           threads: [...threads].reverse().map(([threadId, { items, state }], index) => ({
@@ -134,6 +149,10 @@ export function nativeFixture(home = false) {
       }
       emit(state);
     },
-  }), async () => [], true);
+  }), async () => [], true, async (file, progress, signal) => {
+    // Pause for the browser check. Never fetch or export mock bytes.
+    progress(Math.min(4 << 20, file.size));
+    if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+  });
   return client;
 }

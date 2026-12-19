@@ -569,6 +569,7 @@ function WorkspaceShell({ controller, push, pairingOffer, onOfferShown, searchRe
     <WorkspaceContext.Provider value={workspace}>
     <ResizableSidebarProvider keyboardShortcut={false} className='h-(--app-height) min-h-0' cookieName={false} data-layout={phone ? 'phone' : 'split'}>
       {filesFor && filesFor === pairedWith && model.native && <WorkingTreeDialog key={filesFor} files={model.native.files}
+        download={service?.download ? model.native.download : undefined}
         onClose={() => showFiles(undefined)} />}
       {processFor && processFor === pairedWith && model.native && <ProcessPicker key={processFor} client={model.native}
         onClose={() => showProcesses(undefined)} onPick={id => { showProcesses(undefined); select(processSelection(id)); }} />}

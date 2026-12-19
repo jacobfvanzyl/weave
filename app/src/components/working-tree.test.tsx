@@ -2,20 +2,20 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { TreeAction, TreeResult } from '../../../protocol/thread/v2';
-import { WorkingTreeFiles } from '@/host/working-tree';
+import { WorkingTreeFiles, type TreeDownload } from '@/host/working-tree';
 import { WorkingTreeDialog } from './working-tree';
 
 const base = 'a'.repeat(64),
   newer = 'b'.repeat(64),
   saved = 'c'.repeat(64);
 const button = (name: string) => screen.getByRole('button', { name });
-function setup(send: (action: TreeAction) => TreeResult) {
+function setup(send: (action: TreeAction) => TreeResult, download?: TreeDownload) {
   const close = vi.fn();
   const files = new WorkingTreeFiles(async (req) => {
     if (req.kind !== 'tree') throw Error();
     return { kind: 'tree', result: send(req.action) };
   });
-  render(<WorkingTreeDialog files={files} onClose={close} />);
+  render(<WorkingTreeDialog files={files} download={download} onClose={close} />);
   return { user: userEvent.setup(), close };
 }
 
@@ -197,4 +197,31 @@ it('offers a separate create-only copy on a newer revision and requires deletion
   expect(changes).toHaveLength(2);
   await user.click(button('Delete file'));
   await waitFor(() => expect(changes[2]).toMatchObject({ kind: 'remove', expected: saved, path: 'duplicate.md' }));
+});
+
+it('exports the listed revision and cancels without opening the editor or losing the page', async () => {
+  const size = 9 * 1024 * 1024;
+  const download = vi.fn<TreeDownload>(async (_, progress, signal) => {
+    progress(12345);
+    await new Promise<void>((_, reject) => signal.addEventListener('abort', () => reject(Error('Cancelled'))));
+  });
+  const send = vi.fn(() => ({
+    kind: 'list' as const, revision: base, path: '', next: null,
+    items: [{ kind: 'file' as const, path: 'large.bin', size, executable: false }],
+  }));
+  const { user } = setup(send, download);
+  const copy = await screen.findByRole('button', { name: 'Save a copy of large.bin' });
+  await user.click(copy);
+  expect(download.mock.calls[0][0]).toEqual({ path: 'large.bin', revision: base, size });
+  expect(copy).toHaveProperty('disabled', true);
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('12345');
+  await user.click(button('Cancel download'));
+  await waitFor(() => expect(copy).toHaveProperty('disabled', false));
+  expect(download.mock.calls[0][2].aborted).toBe(true);
+  expect(screen.queryByRole('alert')).toBeNull();
+  download.mockRejectedValueOnce(Error('Integrity check failed'));
+  await user.click(copy);
+  expect((await screen.findByRole('alert')).textContent).toContain('Integrity check failed');
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('progressbar')).toBeNull();
 });

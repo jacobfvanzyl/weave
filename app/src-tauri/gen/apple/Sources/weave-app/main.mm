@@ -11,6 +11,7 @@ int main(int argc, char * argv[]) {
     @autoreleasepool {
         installPush();
         weave_save_install(showSaveCopy);
+        weave_download_install(showDownload);
         weave_capture_install(weave_open_capture);
     }
     ffi::start_app();

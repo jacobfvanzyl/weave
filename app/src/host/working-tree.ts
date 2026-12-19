@@ -28,6 +28,11 @@ export type FileContents = {
   revision: string;
   size: number;
 };
+export type TreeDownload = (
+  file: { path: string; revision: string; size: number },
+  progress: (received: number) => void,
+  signal: AbortSignal,
+) => Promise<void>;
 export const editorLimit = 256 * 1024;
 const maxEntries = 262_144;
 const maxFileSize = 256 * 1024 * 1024;

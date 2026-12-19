@@ -5,6 +5,7 @@
 #import <objc/runtime.h>
 
 extern "C" void weave_save_install(bool (*show)(const char *, const uint8_t *, size_t));
+extern "C" void weave_download_install(bool (*show)(const char *, const char *));
 
 // Keep the temporary file alive for the picker, including while a provider copies it.
 @interface WeaveExport : NSObject
@@ -17,7 +18,7 @@ extern "C" void weave_save_install(bool (*show)(const char *, const uint8_t *, s
 }
 @end
 
-static bool showSaveCopy(const char *suggestion, const uint8_t *bytes, size_t length) {
+static bool presentCopy(const char *suggestion, const uint8_t *bytes, size_t length, const char *source) {
     UIViewController *presenter = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (scene.activationState != UISceneActivationStateForegroundActive ||
@@ -34,12 +35,29 @@ static bool showSaveCopy(const char *suggestion, const uint8_t *bytes, size_t le
     WeaveExport *exported = [WeaveExport new];
     exported.folder = folder;
     NSURL *item = [folder URLByAppendingPathComponent:name isDirectory:NO];
-    NSData *data = [NSData dataWithBytes:bytes length:length];
-    if (![data writeToURL:item options:NSDataWritingFileProtectionComplete | NSDataWritingWithoutOverwriting error:nil]) return false;
+    if (source) {
+        // Only the native downloader supplies this verified temporary file.
+        // Hand it to the picker in the same app temporary directory.
+        NSURL *from = [NSURL fileURLWithPath:[NSString stringWithUTF8String:source]];
+        if (![files moveItemAtURL:from toURL:item error:nil] ||
+            ![files setAttributes:@{NSFileProtectionKey: NSFileProtectionComplete}
+                      ofItemAtPath:item.path error:nil]) return false;
+    } else {
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        if (![data writeToURL:item options:NSDataWritingFileProtectionComplete | NSDataWritingWithoutOverwriting error:nil]) return false;
+    }
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForExportingURLs:@[item] asCopy:YES];
     static char exportKey;
     objc_setAssociatedObject(picker, &exportKey, exported, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [presenter presentViewController:picker animated:YES completion:nil];
     return true;
+}
+
+static bool showSaveCopy(const char *suggestion, const uint8_t *bytes, size_t length) {
+    return presentCopy(suggestion, bytes, length, nullptr);
+}
+
+static bool showDownload(const char *suggestion, const char *source) {
+    return presentCopy(suggestion, nullptr, 0, source);
 }

@@ -7,6 +7,8 @@
 
 mod check;
 pub mod core;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod download;
 #[cfg(target_os = "macos")]
 mod layers;
 #[cfg(desktop)]
@@ -331,6 +333,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .manage(core)
         .manage(check);
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    let builder = builder.manage(download::Downloads::default());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_notification::init());
     #[cfg(mobile)]
@@ -384,6 +388,10 @@ pub fn run() {
             clipboard_write,
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             save::save_copy,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            download::save_tree_file,
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            download::cancel_tree_download,
             terminal_check_poll,
             terminal_check_report,
             set_menu,

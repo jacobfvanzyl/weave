@@ -190,6 +190,24 @@ export const macRoutes = (core: Core = tauriCore, { layers = onMac() }: { layers
   };
   return {
     dispatcher: ({ client, onClosed, onNotification, signal }) => api((channel) => core.invoke('open_dispatcher', { channel }), { client, onClosed, onNotification, signal }),
+    async saveTreeFile(device, file, progress, signal) {
+      signal.throwIfAborted();
+      const id = crypto.randomUUID();
+      const channel = core.channel<number>();
+      const cancel = () => { void core.invoke('cancel_tree_download', { id }).catch(() => {}); };
+      channel.onmessage = (received) => {
+        if (signal.aborted) cancel();
+        else if (Number.isSafeInteger(received) && received >= 0 && received <= file.size) progress(received);
+      };
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        await core.invoke('save_tree_file', { input: { ...device, ...file, id }, channel });
+      } catch (e) {
+        throw new Error(typeof e === 'string' ? e : 'Could not download this file.');
+      } finally {
+        signal.removeEventListener('abort', cancel);
+      }
+    },
     pair: ({ url, code, name, client, onClosed, onNotification }) => api((channel) => core.invoke('pair_dispatcher', { url, code, name, channel }), { client, onClosed, onNotification }),
     host: ({ hostId }) => relayed(core, (channel) => core.invoke('open_host', { host: hostId, channel })),
     local: {

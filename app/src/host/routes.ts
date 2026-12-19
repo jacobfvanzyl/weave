@@ -6,11 +6,14 @@
 // (`src/mac/routes.ts`).
 import type { Connector, Credentials } from './connection';
 import type { DeviceKey } from './device-key';
+import type { TreeDownload } from './working-tree';
 import { DISPATCHER, DispatcherConnection, type DispatcherNotification, type DispatcherPairing, type SocketOpener, carriedConnector } from './dispatcher';
 import type { ClientInfo } from './protocol';
 import type { ScreenLayers } from '@/screen/layer';
 
 export type Routes = {
+  /** Only the native picker can choose a destination. The page never receives the bytes. */
+  saveTreeFile?(device: Pick<DispatcherPairing, 'dispatcherId' | 'deviceId'>, ...args: Parameters<TreeDownload>): Promise<void>;
   /** The Dispatcher's API as the paired device, said hello to. */
   dispatcher(options: {
     pairing: DispatcherPairing;

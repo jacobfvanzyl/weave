@@ -1,7 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, ArrowLeft01Icon, File01Icon, FileEditIcon, Folder01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import { editorLimit, encodeFile, FileRefusal, type FileContents, type Listing, type WorkingTreeFiles } from '@/host/working-tree';
+import {
+  Add01Icon,
+  ArrowLeft01Icon,
+  CloudDownloadIcon,
+  File01Icon,
+  FileEditIcon,
+  Folder01Icon,
+  RefreshIcon,
+} from '@hugeicons/core-free-icons';
+import {
+  editorLimit,
+  encodeFile,
+  FileRefusal,
+  type FileContents,
+  type Listing,
+  type TreeDownload,
+  type WorkingTreeFiles,
+} from '@/host/working-tree';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog';
 import { Input } from './ui/input';
@@ -41,12 +57,22 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : 'Could not o
 
 // Drafts live only in this pairing's open window. Never silently apply an
 // edit to a newer revision, even when a connection drops during a save.
-export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles; onClose(): void }) {
+export function WorkingTreeDialog({
+  files,
+  download,
+  onClose,
+}: {
+  files: WorkingTreeFiles;
+  download?: TreeDownload;
+  onClose(): void;
+}) {
   const [listing, show] = useState<Folder>();
   const [draft, edit] = useState<Draft>();
   const [confirm, ask] = useState<Confirmation>();
   const [target, name] = useState('');
   const [busy, setBusy] = useState(false);
+  const [transfer, track] = useState<{ path: string; size: number; received: number }>();
+  const pending = useRef<AbortController | null>(null);
   const [problem, report] = useState('');
   const [notice, notify] = useState('');
   const [retry, keep] = useState<Change>();
@@ -94,9 +120,31 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
     void browse('');
     return () => {
       ++ticket.current;
+      pending.current?.abort();
       lock.current = false;
     };
   }, [browse]);
+  const saveCopy = (path: string, size: number, revision: string) =>
+    run(async (valid) => {
+      if (!download) return;
+      const controller = new AbortController();
+      pending.current = controller;
+      notify('');
+      const progress = (received: number) => {
+        if (valid() && pending.current === controller) track({ path, received, size });
+      };
+      progress(0);
+      try {
+        await download({ path, revision, size }, progress, controller.signal);
+      } catch (error) {
+        if (!controller.signal.aborted) throw error;
+      } finally {
+        if (valid()) {
+          pending.current = null;
+          track(undefined);
+        }
+      }
+    });
   const open = (path: string, revision: string) =>
     run(async (valid) => {
       const file = await files.open(path, revision);
@@ -227,7 +275,7 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
           <h3 className='min-w-0 flex-1 truncate px-1 text-sm font-medium' title={heading}>
             {heading}
           </h3>
-          {busy && <Spinner aria-label='Working' />}
+          {busy && !transfer && <Spinner aria-label='Working' />}
           {!draft && (
             <>
               <Button
@@ -267,29 +315,42 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
             {listing?.items.map((item) => {
               const large = item.kind === 'file' && item.size > editorLimit;
               return (
-                <button
-                  key={item.path}
-                  disabled={busy || large}
-                  className='flex min-h-11 w-full items-center gap-3 rounded-lg px-2 text-left text-sm enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
-                  title={large ? 'Use weave tree read for the complete file.' : item.path}
-                  onClick={() =>
-                    item.kind === 'file'
-                      ? void open(item.path, listing.revision)
-                      : void browse(item.path, listing.revision, undefined, listing)
-                  }
-                >
-                  <HugeiconsIcon
-                    icon={item.kind === 'directory' ? Folder01Icon : large ? File01Icon : FileEditIcon}
-                    className='size-4 shrink-0 text-muted-foreground'
-                  />
-                  <span className='flex-1 truncate'>{label(item.path)}</span>
-                  {item.kind === 'file' && (
-                    <span className='shrink-0 text-right text-xs text-muted-foreground tabular-nums'>
-                      {bytes(item.size)}
-                      {large && <span className='block'>Too large to edit</span>}
-                    </span>
+                <div className='flex min-w-0 items-center gap-1' key={item.path}>
+                  <button
+                    disabled={busy || large}
+                    className='flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-lg px-2 text-left text-sm enabled:hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring'
+                    title={large && !download ? 'Use weave tree read for the complete file.' : item.path}
+                    onClick={() =>
+                      item.kind === 'file'
+                        ? void open(item.path, listing.revision)
+                        : void browse(item.path, listing.revision, undefined, listing)
+                    }
+                  >
+                    <HugeiconsIcon
+                      icon={item.kind === 'directory' ? Folder01Icon : large ? File01Icon : FileEditIcon}
+                      className='size-4 shrink-0 text-muted-foreground'
+                    />
+                    <span className='flex-1 truncate'>{label(item.path)}</span>
+                    {item.kind === 'file' && (
+                      <span className='shrink-0 text-right text-xs text-muted-foreground tabular-nums'>
+                        {bytes(item.size)}
+                        {large && <span className='block'>Too large to edit</span>}
+                      </span>
+                    )}
+                  </button>
+                  {item.kind === 'file' && download && (
+                    <Button
+                      variant='ghost'
+                      className={iconTap}
+                      aria-label={'Save a copy of ' + label(item.path)}
+                      title='Save a copy'
+                      disabled={busy}
+                      onClick={() => void saveCopy(item.path, item.size, listing.revision)}
+                    >
+                      <HugeiconsIcon icon={CloudDownloadIcon} />
+                    </Button>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -334,6 +395,42 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
           </div>
         )}
         <div className='space-y-2 border-t px-4 py-3'>
+          {transfer && (
+            <div className='space-y-2 text-sm'>
+              <div className='flex items-center gap-3'>
+                <Spinner aria-hidden />
+                <div className='min-w-0 flex-1'>
+                  <div className='truncate' role='status' title={transfer.path}>
+                    {transfer.received === transfer.size ? 'Preparing' : 'Downloading'} {label(transfer.path)}
+                  </div>
+                  <span className='text-xs text-muted-foreground tabular-nums'>
+                    {bytes(transfer.received)} / {bytes(transfer.size)}
+                  </span>
+                </div>
+                <Button
+                  variant='outline'
+                  aria-label='Cancel download'
+                  className={tap}
+                  onClick={() => pending.current?.abort()}
+                >
+                  Cancel
+                </Button>
+              </div>
+              <div
+                role='progressbar'
+                aria-label='Download progress'
+                aria-valuemin={0}
+                aria-valuenow={transfer.received}
+                aria-valuemax={transfer.size || 1}
+                className='h-1.5 overflow-hidden rounded-full bg-muted'
+              >
+                <div
+                  className='h-full rounded-full bg-primary'
+                  style={{ width: (100 * transfer.received) / (transfer.size || 1) + '%' }}
+                />
+              </div>
+            </div>
+          )}
           {problem && (
             <div role='alert' className='text-destructive'>
               {problem}
@@ -468,14 +565,16 @@ export function WorkingTreeDialog({ files, onClose }: { files: WorkingTreeFiles;
               )}
             </div>
           ) : (
-            <div className='flex justify-between gap-2 text-muted-foreground'>
-              <span role='status'>{notice || 'Edit UTF-8 text up to 256 KiB.'}</span>
-              {(listing?.path || problem) && (
-                <Button variant='link' onClick={() => void browse('')} disabled={busy}>
-                  All files
-                </Button>
-              )}
-            </div>
+            !transfer && (
+              <div className='flex justify-between gap-2 text-muted-foreground'>
+                <span role='status'>{notice || 'Edit UTF-8 text up to 256 KiB.'}</span>
+                {(listing?.path || problem) && (
+                  <Button variant='link' onClick={() => void browse('')} disabled={busy}>
+                    All files
+                  </Button>
+                )}
+              </div>
+            )
           )}
         </div>
       </DialogContent>

@@ -68,6 +68,26 @@ async function terminalDrawn(page: Page) {
   });
 }
 const flows: Record<string, Flow> = {
+  download: {
+    mock: 'home',
+    async run({ page, phone, role, button, capture }) {
+      if (phone) await role('tab', 'Home').click();
+      await button('Working Tree files').click();
+      const download = button('Save a copy of archive.bin');
+      await download.waitFor();
+      assert(await button(/archive.bin.*Too large to edit/).isDisabled());
+      await capture('download');
+      await download.click();
+      await role('progressbar', 'Download progress').waitFor();
+      assert(await download.isDisabled());
+      await page.getByText('4.0 MiB / 9.0 MiB').waitFor();
+      await capture('downloading');
+      await button('Cancel download').click();
+      await role('progressbar', 'Download progress').waitFor({ state: 'hidden' });
+      await button(/README.md.*B/).click();
+      await role('textbox', 'File contents').waitFor();
+    },
+  },
   findWork: {
     mock: 'home',
     async run({ page, mod, phone, role, button, capture }) {
