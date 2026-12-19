@@ -30,6 +30,20 @@ test(
               if (action.kind === "read" && action.path === "large.bin") throw Error("Stream required");
               return super.paired(action);
             }
+            // Every attempt to start the retained file at zero is cut short.
+            // Only a fresh, signed Range for that revision can finish it.
+            async stream(input) {
+              const file = await super.stream(input);
+              if (input.path !== "large.bin" || input.offset || file.size < (9 << 20)) return file;
+              const reader = file.body.getReader({ mode: "byob" });
+              try {
+                const n = (384 << 10) + 13;
+                const { value } = await reader.readAtLeast(n, new Uint8Array(n));
+                return { ...file, body: new Response(value).body };
+              } finally {
+                await reader.cancel();
+              }
+            }
           }`,
       };
     });

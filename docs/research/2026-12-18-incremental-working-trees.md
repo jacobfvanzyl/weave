@@ -75,6 +75,10 @@ matched the original edited file's SHA-256 when hashed together. The
 download took 50.47 seconds over the live connection. This check made
 no edits and required no Sprite or model request.
 
+The [19 December follow-up](2026-12-19-working-tree-downloads.md) timed
+the same file and revision after replacing paged reads with a verified
+binary stream. The installed Mac CLI took 3.46 seconds at the median.
+
 ## Checks away from live infrastructure
 
 The [cloud tests](../../durable/cloud/test/fly.test.ts) use workerd with
