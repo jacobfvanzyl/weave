@@ -84,8 +84,7 @@ enum Command {
     Rules(commands::ingress::Rules),
     /// Your Hosts the Dispatcher starts work on: list them, have one join it, or remove one.
     Hosts(hosts::HostsArgs),
-    /// Your Projects, which the Dispatcher keeps, each with a location on one or more of your
-    /// Hosts: list them, register a directory as one, rename one, or remove one.
+    /// List Projects, import files, work with Git and sync a folder. Use --host-locations for a separate Host catalog.
     Projects(commands::projects::ProjectsArgs),
     /// Manage encrypted Dispatcher credentials for Git and services.
     Credentials(commands::credentials::CredentialsArgs),

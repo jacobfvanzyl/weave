@@ -1,8 +1,7 @@
-//! The person's Projects (ADR 0031, WVE-189), which the Dispatcher keeps: asking it for them,
-//! keeping the last list it gave in this computer's state directory for when it doesn't answer,
-//! as while the homelab it runs on sleeps, and `--project`, which names a Project's location on
-//! the Host a command works on. `weave projects` manages them
-//! ([`crate::commands::projects`]).
+//! Select the same Dispatcher as native Threads for a paired device. Host
+//! locations (ADR 0031) can belong to another Dispatcher. Keep each
+//! catalog's last listing separate, including across changes of pairing.
+//! See [`crate::commands::projects`] for commands.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -11,7 +10,6 @@ use anyhow::Context as _;
 use anyhow::bail;
 use serde::Deserialize;
 use serde::Serialize;
-use weave_dispatcher::DispatcherPaths;
 use weave_dispatcher::client::DispatcherConnection;
 use weave_dispatcher::paths::DIR_VARIABLE;
 use weave_host_protocol::Timestamp;
@@ -104,25 +102,111 @@ impl Listed {
     }
 }
 
-/// The Projects, from the Dispatcher a command asks ([`dispatcher::reach`]), which this
-/// computer keeps; or, when it doesn't answer, the last it kept, saying so.
-pub(crate) async fn list(paths: &DispatcherPaths) -> anyhow::Result<Listed> {
-    let reached = match dispatcher::reach(paths).await {
-        Ok(reached) => reached,
-        Err(error) => {
-            return match kept() {
-                Some(mut kept) => {
-                    kept.offline = Some(format!("{error:#}"));
-                    Ok(kept)
-                }
-                None => Err(error),
-            };
+/// Keep a device's Project list separate from Host locations. IDs are data,
+/// never path components. A second pairing to the same service is a new scope.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Catalog {
+    Local,
+    Host {
+        dispatcher: String,
+        host: String,
+    },
+    Device {
+        dispatcher: String,
+        device: String,
+        paired_at: u64,
+    },
+}
+
+impl Catalog {
+    fn path(&self) -> anyhow::Result<Option<PathBuf>> {
+        if std::env::var_os(DIR_VARIABLE).is_some_and(|dir| !dir.is_empty()) {
+            return Ok(None);
         }
+        // The previous projects.json has no provenance. It could belong to
+        // any of these connections, so never consult it for a new request.
+        let name = match self {
+            Self::Local => "projects-local.json",
+            Self::Host { .. } => "projects-host.json",
+            Self::Device { .. } => "projects-device.json",
+        };
+        Ok(Some(paired::dir()?.join(name)))
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Option<Listed> {
+        let (scope, listed): (Self, Listed) = serde_json::from_slice(bytes).ok()?;
+        (scope == *self).then_some(listed)
+    }
+
+    fn offline(&self, error: anyhow::Error) -> anyhow::Result<Listed> {
+        let Some(mut listed) = self
+            .path()?
+            .and_then(|path| self.decode(&std::fs::read(path).ok()?))
+        else {
+            return Err(error);
+        };
+        listed.offline = Some(format!("{error:#}"));
+        Ok(listed)
+    }
+}
+
+/// Native commands prefer the local control socket and then the device
+/// pairing. A Host may still be joined to a different Dispatcher. Its key
+/// is only eligible when unpaired or explicitly listing Host locations.
+async fn reach(
+    host_locations: bool,
+) -> anyhow::Result<(Catalog, anyhow::Result<DispatcherConnection>)> {
+    let paths = dispatcher::paths()?;
+    let here_error = match dispatcher::connect_here(&paths).await {
+        Ok(connection) => return Ok((Catalog::Local, Ok(connection))),
+        Err(error) => error,
     };
-    let listed = from(&reached.connection).await;
-    reached.connection.shutdown().await;
+    if !host_locations && let Some(device) = dispatcher::remote_pairing()? {
+        let catalog = Catalog::Device {
+            dispatcher: device.dispatcher_id.clone(),
+            device: device.device_id.as_str().to_owned(),
+            paired_at: device.paired_at,
+        };
+        return Ok((catalog, paired::connect(&device).await));
+    }
+    if let Some((joined, url)) = dispatcher::joined_elsewhere()? {
+        let catalog = Catalog::Host {
+            dispatcher: joined.dispatcher_id.clone(),
+            host: joined.host_id.clone(),
+        };
+        return Ok((catalog, dispatcher::connect_as_host(&joined, &url).await));
+    }
+    Ok((
+        Catalog::Local,
+        Err(here_error
+            .context("No Project catalog is available here. Pair a device or join a Host.")),
+    ))
+}
+
+pub(crate) async fn locations(
+    host_locations: bool,
+) -> anyhow::Result<(DispatcherConnection, Catalog)> {
+    let (scope, reached) = reach(host_locations).await?;
+    let connection = reached?;
+    if connection.hello().offers("cloudProjectsV1") {
+        connection.shutdown().await;
+        bail!(
+            "This command manages Host locations. Use 'weave projects --host-locations' to see those, or 'weave projects create' for a cloud Project."
+        );
+    }
+    Ok((connection, scope))
+}
+
+pub(crate) async fn list(host_locations: bool) -> anyhow::Result<Listed> {
+    let (scope, reached) = reach(host_locations).await?;
+    let connection = match reached {
+        Ok(connection) => connection,
+        Err(error) => return scope.offline(error),
+    };
+    let listed = from(&connection).await;
+    connection.shutdown().await;
     let listed = listed?;
-    if let Err(error) = keep(&listed) {
+    if let Err(error) = keep(&scope, &listed) {
         tracing::warn!(error = %format!("{error:#}"), "keeping the Projects for when the Dispatcher is away");
     }
     Ok(listed)
@@ -162,36 +246,19 @@ pub(crate) fn offered(dispatcher: &DispatcherConnection) -> anyhow::Result<()> {
     )
 }
 
-/// Where this computer keeps the last Projects the Dispatcher listed: none for a Dispatcher
-/// directory named with `$WEAVE_DISPATCHER_DIR`, as a development one is, so it never mixes
-/// with the person's own.
-fn kept_at() -> anyhow::Result<Option<PathBuf>> {
-    if std::env::var_os(DIR_VARIABLE).is_some_and(|dir| !dir.is_empty()) {
-        return Ok(None);
-    }
-    Ok(Some(paired::dir()?.join("projects.json")))
-}
-
-/// The Projects kept from the last list, if there are any.
-pub(crate) fn kept() -> Option<Listed> {
-    let path = kept_at().ok()??;
-    let bytes = std::fs::read(&path).ok()?;
-    serde_json::from_slice(&bytes).ok()
-}
-
-/// Keep `listed` for when the Dispatcher doesn't answer.
-pub(crate) fn keep(listed: &Listed) -> anyhow::Result<()> {
-    let Some(path) = kept_at()? else {
+/// Keep this listing only for the authority that actually answered.
+pub(crate) fn keep(scope: &Catalog, listed: &Listed) -> anyhow::Result<()> {
+    let Some(path) = scope.path()? else {
         return Ok(());
     };
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
     }
-    let json = serde_json::to_vec_pretty(listed)?;
-    let temporary = path.with_extension("json.tmp");
+    let json = serde_json::to_vec_pretty(&(scope, listed))?;
+    let temporary = path.with_extension(format!("{}.tmp", weave_remote::pairing::random_id(12)));
     let written = (|| {
         let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt as _;

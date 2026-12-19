@@ -87,6 +87,18 @@ weave thread create --project "$project"
 weave process start --project "$project" --plan 'ls'
 ```
 
+When this Mac is paired with the cloud and its Host belongs to another
+Dispatcher, `weave projects` follows the device pairing, just like
+`weave thread create`. Use `weave projects --host-locations list` for the
+Host's catalog. Pass `--host-locations` before `add`, `clone`, `rename`,
+`update` or `remove` to manage those locations. The CLI never switches
+catalogs after a connection failure. Offline listings identify the last
+successful refresh and are specific to that pairing.
+
+A local Dispatcher socket takes precedence. With no local socket and no
+device pairing, the CLI lists the joined Host's Projects. A development
+`WEAVE_DISPATCHER_DIR` disables both remote choices and the personal cache.
+
 Omitting the ID keeps the original Working Tree. The original repository
 still uses the flat bucket keys. Each new repository uses a separate prefix
 under `weave-projects/`, with its own history and upload receipts.

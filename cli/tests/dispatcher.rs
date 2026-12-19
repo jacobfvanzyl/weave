@@ -1186,3 +1186,91 @@ fn a_webhook_rule_has_a_private_key_and_a_side_effect_free_preview() {
         true
     );
 }
+
+#[test]
+fn project_commands_follow_the_paired_device_when_the_host_joined_elsewhere() {
+    let mut mac = World::new();
+    mac.start_host();
+    let offer = json(&mac.weave_there(&["hosts", "add", "--code", "--json"]));
+    let joined = mac.weave(&[
+        "hosts",
+        "add",
+        offer["address"]["url"].as_str().expect("address"),
+        offer["code"].as_str().expect("code"),
+        "--name",
+        "laptop",
+    ]);
+    assert!(joined.status.success(), "{}", said(&joined));
+    mac.hosts_connected();
+    let dir = mac.home().join("on-this-host");
+    std::fs::create_dir_all(&dir).expect("local folder");
+    let old = json(&mac.weave(&["projects", "add", dir.to_str().expect("path"), "--json"]));
+    let id = old["id"].as_str().expect("Host Project");
+    let service = World::new();
+    let (url, code) = service.offer();
+    let paired = mac.weave(&[
+        "dispatcher",
+        "connect",
+        &url,
+        &code,
+        "--no-host",
+        "--name",
+        "Mac",
+    ]);
+    assert!(paired.status.success(), "{}", said(&paired));
+
+    let projects = || mac.weave(&["projects", "list", "--json"]);
+    let locations = || json(&mac.weave(&["projects", "--host-locations", "list", "--json"]));
+    assert_eq!(json(&projects()), serde_json::json!([]));
+    assert!(!mac.weave(&["projects", "show", id]).status.success());
+    assert!(!mac.weave(&["projects", "remove", id]).status.success());
+    assert_eq!(locations(), serde_json::json!([old]));
+    assert_eq!(
+        json(&mac.weave(&["projects", "--host-locations", "show", id, "--json"])),
+        old
+    );
+    assert!(
+        !mac.weave(&["projects", "--host-locations", "create", "Confused"])
+            .status
+            .success()
+    );
+
+    // The still-online Host must not substitute for the offline pairing,
+    // and its last successful listing must not replace the device's cache.
+    drop(service);
+    let offline = projects();
+    assert_eq!(json(&offline), serde_json::json!([]));
+    assert!(String::from_utf8_lossy(&offline.stderr).contains("didn't answer"));
+    assert_eq!(locations(), serde_json::json!([old]));
+
+    // No development command can use the personal device or its cache.
+    let dev = mac.dir.path().join("dev-dispatcher");
+    for args in [
+        &["projects", "list", "--json"][..],
+        &["projects", "sync", "p-00000000000000000000", "status"][..],
+    ] {
+        let command = mac
+            .command(args)
+            .env("WEAVE_DISPATCHER_DIR", &dev)
+            .output()
+            .expect("dev");
+        assert!(!command.status.success(), "{}", said(&command));
+    }
+
+    // Even a new pairing on this same Mac needs its own first listing.
+    let second = World::new();
+    let (url, code) = second.offer();
+    let connected = mac.weave(&[
+        "dispatcher",
+        "connect",
+        &url,
+        &code,
+        "--no-host",
+        "--name",
+        "Mac",
+    ]);
+    assert!(connected.status.success(), "{}", said(&connected));
+    drop(second);
+    assert!(!projects().status.success());
+    assert_eq!(locations(), serde_json::json!([old]));
+}

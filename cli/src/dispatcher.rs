@@ -129,7 +129,10 @@ pub(crate) fn joined_elsewhere() -> anyhow::Result<Option<(JoinedKey, String)>> 
 }
 
 /// The Dispatcher at `url`, said hello to proving `joined`'s key.
-async fn connect_as_host(joined: &JoinedKey, url: &str) -> anyhow::Result<DispatcherConnection> {
+pub(crate) async fn connect_as_host(
+    joined: &JoinedKey,
+    url: &str,
+) -> anyhow::Result<DispatcherConnection> {
     let credentials = Credentials::Host {
         host_id: joined.host_id.clone(),
         key: joined.key.clone(),

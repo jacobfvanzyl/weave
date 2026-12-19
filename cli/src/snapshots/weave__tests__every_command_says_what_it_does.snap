@@ -21,7 +21,7 @@ Commands:
   connections  Manage external event sources and inspect their health
   rules        Route signed events to a Bot, a thread or your inbox
   hosts        Your Hosts the Dispatcher starts work on: list them, have one join it, or remove one
-  projects     Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
+  projects     List Projects, import files, work with Git and sync a folder. Use --host-locations for a separate Host catalog
   credentials  Manage encrypted Dispatcher credentials for Git and services
   dotfiles     Your terminal dotfiles repository, which the Dispatcher pulls from git and syncs across your Hosts as file-level symlinks
   bots         Named long-lived Pi Threads for messages, schedules and webhook rules
@@ -1746,9 +1746,9 @@ Options:
           Print help
 
 $ weave projects --help
-Your Projects, which the Dispatcher keeps, each with a location on one or more of your Hosts: list them, register a directory as one, rename one, or remove one
+List Projects, import files, work with Git and sync a folder. Use --host-locations for a separate Host catalog
 
-Usage: weave projects [COMMAND]
+Usage: weave projects [OPTIONS] [COMMAND]
 
 Commands:
   create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
@@ -1756,16 +1756,19 @@ Commands:
   git     Inspect history and diffs, then review and approve local or remote Git changes
   sync    Attach a local folder to a cloud Project and manage bidirectional sync
   import  Preview a local folder, then repeat with --approve to import its reviewed contents
-  list    The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
+  list    List Projects (the default). Offline, only use a cached list from this same catalog
   add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
   clone   Clone a git Project onto a Host that doesn't have a location for it yet, and register it
-  show    A Project and where it is on your Hosts
+  show    Show a Project by ID or name, including Host locations when available
   rename  Rename a Project
   update  Change a Project: remove its location on one Host, or set or clear its git credential
   remove  Forget a Project and all its locations. What's in its directories stays
   help    Print this message or the help of the given subcommand(s)
 
 Options:
+      --host-locations
+          Use the local or joined Host's catalog even when this device is paired elsewhere
+
   -h, --help
           Print help
 
@@ -2150,7 +2153,7 @@ Options:
           Print help
 
 $ weave projects list --help
-The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't answer, the ones it listed last, saying how long ago
+List Projects (the default). Offline, only use a cached list from this same catalog
 
 Usage: weave projects list [OPTIONS]
 
@@ -2220,7 +2223,7 @@ Options:
           Print help
 
 $ weave projects show --help
-A Project and where it is on your Hosts
+Show a Project by ID or name, including Host locations when available
 
 Usage: weave projects show [OPTIONS] <PROJECT>
 

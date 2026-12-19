@@ -77,6 +77,14 @@ test(
       project: { id },
     } = await json("projects", "create", "Selection");
     const { project: other } = await json("projects", "create", "Independent");
+    const listing = await json("projects", "list", "--json");
+    assert.deepEqual(listing.map((entry: { id: string }) => entry.id).sort(), [id, other.id].sort());
+    assert.equal((await json("projects", "show", "Selection", "--json")).id, id);
+    assert.equal((await cli(["projects", "show", id])).toString().trim(), `Selection  ${id}  Working Tree`);
+    await cli(["projects", "remove", id], /--host-locations/);
+    await cli(["projects", "add", dir], /--host-locations/);
+    await cli(["projects", "--host-locations", "list"], /No Project catalog/);
+    assert.deepEqual(await json("projects", "list", "--json"), listing);
     const root = join(dir, "repo");
     await mkdir(root);
     const write = (name: string, contents: string | Buffer) => writeFile(join(root, name), contents);

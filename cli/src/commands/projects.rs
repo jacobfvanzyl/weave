@@ -1,15 +1,12 @@
-//! `weave projects`: the person's Projects, which the Dispatcher keeps (ADR 0031, WVE-189), each
-//! a named piece of their work with at most one location on each of their Hosts: listing them,
-//! registering a directory as one or as another Host's location of one, renaming one, removing
-//! one location, and forgetting one.
+//! `weave projects` lists the selected Dispatcher's Projects. The paired
+//! device can create a cloud Project, import files, use Git or sync a Mac
+//! folder. `--host-locations` explicitly selects the Host catalog (ADR 0031)
+//! when this computer's Host and device use different Dispatchers.
 //!
-//! `weave projects add` registers a directory on the Host it's on: this computer's, or with
-//! `--host` another of the person's, through the Dispatcher (WVE-195). It asks that Host where the
-//! directory lies in git (`worktrees/list`): a repository is registered by its primary worktree,
-//! with its remote, so all its worktrees are in the Project, and a directory outside one as it is.
-//! A clone whose remote a Project with no location on that Host has is offered to that Project at
-//! a terminal, and needs `--to` or `--name` without one. Listing works while the Dispatcher is
-//! away, from what it listed last ([`crate::projects`]).
+//! `weave projects add` registers a directory on its Host. With `--host`
+//! it asks another of the person's Hosts through the Dispatcher (WVE-195).
+//! A repository is registered by its primary worktree and remote. For a
+//! clone matching a known remote, use `--to` or `--name` outside a terminal.
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -58,6 +55,9 @@ const CLIENT: &str = "weave-cli";
 
 #[derive(Args)]
 pub struct ProjectsArgs {
+    /// Use the local or joined Host's catalog even when this device is paired elsewhere.
+    #[arg(long)]
+    host_locations: bool,
     #[command(subcommand)]
     command: Option<ProjectsCommand>,
 }
@@ -92,15 +92,14 @@ enum ProjectsCommand {
         #[arg(long)]
         approve: Option<String>,
     },
-    /// The Projects and where each is on your Hosts (the default). While the Dispatcher doesn't
-    /// answer, the ones it listed last, saying how long ago.
+    /// List Projects (the default). Offline, only use a cached list from this same catalog.
     List(JsonArgs),
     /// Register a directory as a Project, or as its location on another Host: a repository by
     /// its primary worktree, so all its worktrees are in it, or a directory outside one.
     Add(AddArgs),
     /// Clone a git Project onto a Host that doesn't have a location for it yet, and register it.
     Clone(CloneArgs),
-    /// A Project and where it is on your Hosts.
+    /// Show a Project by ID or name, including Host locations when available.
     Show(ProjectArgs),
     /// Rename a Project.
     Rename(RenameArgs),
@@ -236,10 +235,30 @@ struct UpdateArgs {
 }
 
 pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
-    let done = match args
+    let host_locations = args.host_locations;
+    let command = args
         .command
-        .unwrap_or_else(|| ProjectsCommand::List(JsonArgs::default()))
+        .unwrap_or_else(|| ProjectsCommand::List(JsonArgs::default()));
+    let uses_device = match &command {
+        ProjectsCommand::Github(_) | ProjectsCommand::Git(_) | ProjectsCommand::Create { .. } => {
+            true
+        }
+        #[cfg(unix)]
+        ProjectsCommand::Sync(_) | ProjectsCommand::Import { .. } => true,
+        _ => false,
+    };
+    if host_locations && uses_device {
+        bail!("Cloud Project commands cannot use --host-locations.");
+    }
+    #[cfg(unix)]
+    if matches!(
+        command,
+        ProjectsCommand::Import { .. } | ProjectsCommand::Sync(_)
+    ) && dispatcher::remote_pairing()?.is_none()
     {
+        bail!("A folder transfer requires a paired device outside a local Dispatcher override.");
+    }
+    let done = match command {
         #[cfg(unix)]
         ProjectsCommand::Sync(args) => return sync::command(args).await,
         ProjectsCommand::Github(args) => return super::api::git::github(args).await,
@@ -266,10 +285,10 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             println!("{}", serde_json::to_string_pretty(&report)?);
             return Ok(ExitCode::SUCCESS);
         }
-        ProjectsCommand::List(JsonArgs { json }) => list(json).await,
-        ProjectsCommand::Add(args) => add(args).await,
-        ProjectsCommand::Clone(args) => clone(args).await,
-        ProjectsCommand::Show(args) => show(args).await,
+        ProjectsCommand::List(JsonArgs { json }) => list(json, host_locations).await,
+        ProjectsCommand::Add(args) => add(args, host_locations).await,
+        ProjectsCommand::Clone(args) => clone(args, host_locations).await,
+        ProjectsCommand::Show(args) => show(args, host_locations).await,
         ProjectsCommand::Rename(RenameArgs {
             project,
             name,
@@ -282,7 +301,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
                 add: None,
                 git_credential: None,
             };
-            change(request, json, |renamed| {
+            change(host_locations, request, json, |renamed| {
                 format!("Renamed {project} to {}.", renamed.name)
             })
             .await
@@ -314,7 +333,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
                 add: None,
                 git_credential,
             };
-            change(request, json, |changed| {
+            change(host_locations, request, json, |changed| {
                 let mut parts = Vec::new();
                 if let Some(host) = &removed_host {
                     parts.push(match changed.locations.len() {
@@ -341,13 +360,13 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             })
             .await
         }
-        ProjectsCommand::Remove(args) => remove(args).await,
+        ProjectsCommand::Remove(args) => remove(args, host_locations).await,
     };
     done.map(|()| ExitCode::SUCCESS)
 }
 
-async fn list(json: bool) -> anyhow::Result<()> {
-    let listed = projects::list(&dispatcher::paths()?).await?;
+async fn list(json: bool, host_locations: bool) -> anyhow::Result<()> {
+    let listed = projects::list(host_locations).await?;
     if let Some(note) = listed.note(now_ms()) {
         eprintln!("{note}");
     }
@@ -359,8 +378,8 @@ async fn list(json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn show(args: ProjectArgs) -> anyhow::Result<()> {
-    let listed = projects::list(&dispatcher::paths()?).await?;
+async fn show(args: ProjectArgs, host_locations: bool) -> anyhow::Result<()> {
+    let listed = projects::list(host_locations).await?;
     if let Some(note) = listed.note(now_ms()) {
         eprintln!("{note}");
     }
@@ -369,22 +388,25 @@ async fn show(args: ProjectArgs) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(project)?);
     } else {
         print!("{}", describe_one(project, &listed));
-        println!("  {}", project.id);
+        if !listed.cloud {
+            println!("  {}", project.id);
+        }
     }
     Ok(())
 }
 
 /// `projects/update`, saying what it did with `said`.
 async fn change(
+    host_locations: bool,
     request: UpdateProjectRequest,
     json: bool,
     said: impl FnOnce(&Project) -> String,
 ) -> anyhow::Result<()> {
-    let dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
+    let (dispatcher, scope) = projects::locations(host_locations).await?;
     let changed = async {
         projects::offered(&dispatcher)?;
         let project = dispatcher.send(request).await?.project;
-        refresh(&dispatcher).await;
+        refresh(&dispatcher, &scope).await;
         anyhow::Ok(project)
     }
     .await;
@@ -398,8 +420,8 @@ async fn change(
     Ok(())
 }
 
-async fn remove(args: ProjectArgs) -> anyhow::Result<()> {
-    let dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
+async fn remove(args: ProjectArgs, host_locations: bool) -> anyhow::Result<()> {
+    let (dispatcher, scope) = projects::locations(host_locations).await?;
     let removed = async {
         projects::offered(&dispatcher)?;
         let removed = dispatcher
@@ -407,7 +429,7 @@ async fn remove(args: ProjectArgs) -> anyhow::Result<()> {
                 project: args.project.clone(),
             })
             .await?;
-        refresh(&dispatcher).await;
+        refresh(&dispatcher, &scope).await;
         anyhow::Ok(removed)
     }
     .await;
@@ -424,7 +446,8 @@ async fn remove(args: ProjectArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn clone(args: CloneArgs) -> anyhow::Result<()> {
+async fn clone(args: CloneArgs, host_locations: bool) -> anyhow::Result<()> {
+    let (mut dispatcher, scope) = projects::locations(host_locations).await?;
     let host_target = match args.host {
         Some(host) => host,
         None => {
@@ -440,7 +463,6 @@ async fn clone(args: CloneArgs) -> anyhow::Result<()> {
         }
     };
 
-    let mut dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
     let mut progress_rx = dispatcher.take_clone_progress();
     let clone_id = format!("cli-{}", now_ms());
 
@@ -514,7 +536,7 @@ async fn clone(args: CloneArgs) -> anyhow::Result<()> {
             eprintln!();
         }
         let cloned = result?;
-        refresh(&dispatcher).await;
+        refresh(&dispatcher, &scope).await;
         anyhow::Ok(cloned)
     }
     .await;
@@ -535,9 +557,9 @@ async fn clone(args: CloneArgs) -> anyhow::Result<()> {
 }
 
 /// Keep what the Dispatcher lists now, after a change, for when it's away.
-async fn refresh(dispatcher: &DispatcherConnection) {
+async fn refresh(dispatcher: &DispatcherConnection, scope: &projects::Catalog) {
     let kept = match projects::from(dispatcher).await {
-        Ok(listed) => projects::keep(&listed),
+        Ok(listed) => projects::keep(scope, &listed),
         Err(error) => Err(error),
     };
     if let Err(error) = kept {
@@ -545,7 +567,8 @@ async fn refresh(dispatcher: &DispatcherConnection) {
     }
 }
 
-async fn add(args: AddArgs) -> anyhow::Result<()> {
+async fn add(args: AddArgs, host_locations: bool) -> anyhow::Result<()> {
+    let (dispatcher, scope) = projects::locations(host_locations).await?;
     let AddArgs {
         dir,
         name,
@@ -578,10 +601,9 @@ async fn add(args: AddArgs) -> anyhow::Result<()> {
         kind,
         remote,
     };
-    let dispatcher = dispatcher::connect(&dispatcher::paths()?).await?;
     let registered = async {
         let registered = register(&dispatcher, location, name, to, git_credential, json).await?;
-        refresh(&dispatcher).await;
+        refresh(&dispatcher, &scope).await;
         anyhow::Ok(registered)
     }
     .await;
