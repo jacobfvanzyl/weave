@@ -315,8 +315,10 @@ const native: BlockType = {
 
 const processView: BlockType = {
   icon: ComputerTerminal01Icon,
-  title: (block) => 'Process ' + (processOf(block)?.slice(-7) ?? ''),
-  Body: ({ block, context }) => <ProcessPane id={processOf(block) ?? ''} client={context.controller.model.native} block />,
+  title: (block) => 'Command ' + (processOf(block)?.slice(-7) ?? ''),
+  Body: ({ block, context }) => (
+    <ProcessPane id={processOf(block) ?? ''} client={context.controller.model.native} block />
+  ),
 };
 
 const types = new Map<string, BlockType>([[NATIVE_BLOCK, native], [PROCESS_BLOCK, processView], [THREAD_BLOCK, thread], [REMOTE_THREAD_BLOCK, thread], [TERMINAL_BLOCK, terminal], [SCREEN_BLOCK, screenBlockType], [APP_BLOCK, appBlockType]]);

@@ -38,7 +38,7 @@ export function NativeThread(props: Props) {
 }
 
 function Conversation({ id, client, leading, block, controller, focused = true, focusRequest }: Props & { client: NativeThreads }) {
-  const { blocked } = useSyncExternalStore(client.subscribeService, client.service);
+  const { blocked, named } = useSyncExternalStore(client.subscribeService, client.service);
   const view = useMemo(() => client.view(id), [client, id]);
   const { state, entries, interrupt, online, error, sending, uncertain } = useSyncExternalStore(view.subscribe, view.snapshot);
   const project = useProjects(client)?.threads.get(id);
@@ -226,10 +226,10 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
           {copy ?? (name || 'Thread ' + id.slice(-7))}
         </button>
         {privateView && !locked && (menu || failed) &&
-          <Button variant='ghost' disabled={disabled} aria-label='Thread resources' title={choiceLabel(menu)}
+          <Button variant='ghost' disabled={disabled} aria-label='Thread resources' title={choiceLabel(menu,named)}
             className='min-w-7 max-w-[35%] text-muted-foreground' onClick={() => { refresh(); showResources(true); }}>
             <HugeiconsIcon icon={ComputerIcon} aria-hidden />
-            <span className='hidden truncate sm:inline'>{failed ? 'Resources unavailable' : choiceLabel(menu)}</span>
+            <span className='hidden truncate sm:inline'>{failed ? 'Resources unavailable' : choiceLabel(menu,named)}</span>
           </Button>}
         {privateView && !locked
           ? <Button variant='ghost' disabled={disabled} className='max-w-[42%] text-muted-foreground' aria-label='Change home Session'
@@ -286,7 +286,7 @@ function Conversation({ id, client, leading, block, controller, focused = true, 
           </ThreadAnnotations>
         </FileViewer>
       </PhotoDraft.Provider>
-      {choosing && privateView && !locked && <ThreadResources menu={menu} home={state.home} retry={refresh}
+      {choosing && privateView && !locked && <ThreadResources menu={menu} named={named} home={state.home} retry={refresh}
         disabled={disabled} pending={!!state.pending} close={() => showResources(false)}
         apply={(choice, expected) => { view.manage({ kind: 'useResources', choice, expected }); showResources(false); }} />}
       {related && openNative && <NativeRelations key={generation} view={view} client={client}

@@ -8,9 +8,9 @@ and keeps your Projects. A Bot is a named Thread.
 
 - Open **Home** to see what needs you, pin work or resume a conversation.
   Choose a question or approval to check the original request in its Thread.
-  A Thread can have no Session, and a Process can outlive its Thread.
-- Use **⌘K** to find Threads, Processes, Projects, Sessions and local note titles.
-  Try `type:thread is:waiting` or `type:process is:running`. Type `>wt` to start a
+  A Thread can have no Session, and a command can keep running when you close its view.
+- Use **⌘K** to find Threads, commands, Projects, Sessions and local note titles.
+  Try `type:thread is:waiting` or `type:command is:running`. Type `>wt` to start a
   worktree, `>ns` to start a Session or `>vd` to open a Virtual Desktop on a
   supported Mac. Press Return to choose.
 - Put threads, terminals and live Mac windows side by side in a Session. The optional
@@ -54,18 +54,26 @@ Thread…** in New Block to view that same conversation. Removing the Block
 or ending the viewing Session leaves the Thread running. **Close Thread**
 stops it everywhere and keeps history readable.
 
-Open **Thread resources** in the header to choose a Working Tree. Use
-**Files only** for file tools without execution. Otherwise pick an
-Environment and leave the Computer on **Automatic** or choose a specific
-one. **Pin to Thread** keeps the current defaults even after moving home.
-The choice follows this Thread to other devices. It starts no work.
-Pending approvals and running Processes keep their original targets.
-On a cloud installation, use [Computer registration](durable/cloud/registered.md)
-to make a Mac or Linux account available alongside a private Sprite.
-Host pairing and folder sync grant no execution rights.
+Open **Home → Computers** on either device. Choose the Computer by name.
+Leave **Computer only** selected for a command like `uname -sm`. Choose a
+Project's Working Tree to work on its files. **Run** attaches the tree on
+demand. **Interactive Terminal** gives the command a PTY. Open the same
+command under **Recent commands** to follow it from another device.
 
-Use **Processes → New Process** for a separate launch. Review the exact Computer,
-revision, Environment and cost before approving. See the [CLI examples](protocol/api/README.md#resource-selection).
+```sh
+weave compute list
+weave compute exec macbook -- uname -sm
+weave compute exec homelab --tree "$project" -- make test
+weave compute commands
+```
+
+Pi and Bots use `weave_computers` and `weave_exec`. In **Thread resources**,
+pin a Computer or choose **Pin files only** to disable commands. Each new
+launch names one Computer. A pending approval keeps the exact target
+you reviewed, even after the Thread moves. See [Compute](protocol/api/README.md#compute)
+for attachments, command IDs, output and stop. [Computer registration](durable/cloud/registered.md)
+makes a Mac or Linux account available alongside a private Sprite.
+Host pairing and folder sync grant no execution rights.
 
 For an interactive reply, try “Show the change from 12 minutes to 8 as a
 Visual with a button to switch units.” Then ask to revise the second value
@@ -186,7 +194,7 @@ The [two-device rehearsal](durable/cloud/README.md#rehearse-the-handoff-wve-344)
 runs the TypeScript Dispatcher and Pi Durable in workerd with no Hosts.
 Use the [rendered handoff](durable/cloud/README.md#rendered-handoff) to
 try the built app at MacBook and iPad sizes. It pairs two isolated clients
-and follows one Thread through naming, approval and a published Process.
+and follows one Thread through naming, approval and a published command result.
 
 The rehearsal uses synthetic files, local R2 storage and simulated model
 and Fly services. Keep personal data out of the unencrypted PandoFS

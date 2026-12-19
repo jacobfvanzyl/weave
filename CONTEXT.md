@@ -149,7 +149,7 @@ One arrangement of Blocks in a Session: docked side by side and one above anothe
 _Avoid_: window, workspace, page
 
 **Block**:
-What one place in a tab shows, docked or floating. Closing a view of a Thread or shared Process leaves the work running. Closing a Host terminal Block ends that terminal. Closing a Screen stops viewing it and closing an App Block returns its window to the Mac.
+What one place in a tab shows, docked or floating. Closing a view of a Thread or command leaves the work running. Closing a Host terminal Block ends that terminal. Closing a Screen stops viewing it and closing an App Block returns its window to the Mac.
 _Avoid_: pane, panel, widget
 
 **App Block**:
@@ -247,12 +247,15 @@ _Avoid_: Environment
 **Lease**:
 A reservation of a Computer for work. Releasing one leaves other leases intact.
 
-**Process**:
-One running or completed program on a Computer, with an identity that survives disconnection. A command runs in a fresh process by default.
+**Compute**:
+The shared way to run, observe and stop commands on a named Computer.
+
+**Command**:
+One execution on a Computer, with an optional Working Tree and a durable ID. Its status, output and stop controls survive disconnection. The implementation calls its private record a Process.
 
 **Terminal**:
-An interactive shell on a Computer that keeps its state between inputs and can outlive the clients and Threads that use it.
-_Avoid_: pane, console, PTY
+A command running with a pseudo-terminal. Its Terminal Block displays the screen and sends input while the command keeps its state between views.
+_Avoid_: separate Terminal resource
 
 **Holder**:
 The process that keeps one terminal alive, apart from the Host, and is the authority on what its screen holds.
@@ -270,7 +273,7 @@ _Avoid_: run, request, exchange
 
 **Run**:
 The part of a turn an Application follows until the work ends or needs an answer. A subsequent run can continue the same turn.
-_Avoid_: turn, Process
+_Avoid_: turn, command
 
 **Steer**:
 What a person sends an agent while its turn runs, which joins that turn instead of starting another.

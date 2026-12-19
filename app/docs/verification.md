@@ -16,10 +16,10 @@ Transcript rendering tests use static journals in `src/chat/fixtures/journals/`.
 Review changes to these fixtures with the snapshot diffs.
 
 Use `?mock=home` to exercise the paired directory, an approval, a question,
-a named Thread, Processes and a synthetic local note library with no network.
+a named Thread, command history and a synthetic local note library with no network.
 Run `bun run ui:check --flow findWork --browser webkit` after building.
 The work index joins local titles with owner summaries in memory. Keep
-queries local and never open a Thread or fetch a Process log to build it.
+queries local and never open a Thread or fetch a command log to build it.
 
 Use `?mock=native` to exercise an approval during a home move. After building,
 run `bun run ui:check --flow native` and repeat with `--browser webkit`.

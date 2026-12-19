@@ -165,7 +165,7 @@ function Access({ client, close }: { client: LinkedClients; close(): void }) {
             {link
               ? 'Only continue if you started this sign-in. The client supplied its name.'
               : unlink
-                ? 'Every session using this connection will lose access. Running Processes can finish and publish changes.'
+                ? 'Every session using this connection will lose access. Running commands can finish and publish changes.'
                 : 'Sign in to Weave from a client such as T3, then enter the code shown in your browser.'}
           </DialogDescription>
         </DialogHeader>
@@ -317,7 +317,7 @@ function Access({ client, close }: { client: LinkedClients; close(): void }) {
             </strong>
             <code>{unlink.id}</code>
             <p>{scope(unlink)}</p>
-            {unlink.active > 0 && <p>Active Processes · {unlink.active}</p>}
+            {unlink.active > 0 && <p>Active commands · {unlink.active}</p>}
           </div>
         )}
         {selection && (

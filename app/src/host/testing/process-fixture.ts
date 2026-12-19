@@ -1,11 +1,27 @@
 // Public receipts only. No machine or command execution in a browser fixture.
-import type { ComputeReview, ProcessAction, ProcessInfo, ProcessResult, ResourceChoices, ResourceOption } from '../native-threads';
+import type {
+  CommandAction,
+  CommandResult,
+  CommandInfo,
+  TreeAttachment,
+  ComputeReview,
+  ProcessAction,
+  ProcessInfo,
+  ProcessResult,
+  ResourceChoices,
+  ResourceOption,
+} from '../native-threads';
 
 export function fixtureChoices(process: boolean, pin?: string, home?: string | null): ResourceChoices {
   const options: ResourceOption[] = [];
   for (const tree of ['weave', 'reader']) {
-    const base = { tree, label: tree === 'weave' ? 'Weave' : 'Reader', directory: tree === 'weave' ? 'app' : '' };
-    if (!process) options.push({ ...base, id: tree, environment: null, version: null, profile: null, computer: null });
+    const base = {
+      tree,
+      label: tree === 'weave' ? 'Weave' : 'Reader',
+      directory: tree === 'weave' ? 'app' : '',
+    };
+    if (!process)
+      options.push({ ...base, id: tree, environment: null, version: null, profile: null, computer: null });
     for (const environment of tree === 'weave' ? ['web', 'build'] : ['web']) {
       for (const computer of environment === 'web' ? [null, 'Mac', 'Homelab'] : [null, 'Homelab']) {
         options.push({
@@ -34,12 +50,28 @@ export const sampleProcess = 'wp-TvBk8sLDbwaQh_8GAs2cMw';
 export function sampleReview(): ComputeReview {
   const createdAt = Date.now();
   return {
-    id: 'wp-' + 'x'.repeat(22), approval: 'a'.repeat(64), grant: 'cg-' + 's'.repeat(22),
-    version: 3, name: 'T3', projectName: 'Weave', project: 'p-12345678901234567890',
-    tree: 'p-12345678901234567890', directory: 'app', revision: 42, computer: 'fly-sprite',
-    profile: 'small', environment: 'linux@1', command: 'bun run check', background: false,
-    billing: 'metered', costMicros: 0, monthlyLimitMicros: 5_000_000, shared: true, limitMs: 300_000,
-    createdAt, expiresAt: createdAt + 600_000,
+    id: 'wp-' + 'x'.repeat(22),
+    approval: 'a'.repeat(64),
+    grant: 'cg-' + 's'.repeat(22),
+    version: 3,
+    name: 'T3',
+    projectName: 'Weave',
+    project: 'p-12345678901234567890',
+    tree: 'p-12345678901234567890',
+    directory: 'app',
+    revision: 42,
+    computer: 'fly-sprite',
+    profile: 'small',
+    environment: 'linux@1',
+    command: 'bun run check',
+    background: false,
+    billing: 'metered',
+    costMicros: 0,
+    monthlyLimitMicros: 5_000_000,
+    shared: true,
+    limitMs: 300_000,
+    createdAt,
+    expiresAt: createdAt + 600_000,
   };
 }
 
@@ -70,7 +102,7 @@ export function processFixture(threadId: string) {
     epoch: 0,
     columns: 80,
     rows: 24,
-    detail: 'Time limit approaching. Extend this Process to keep it running.',
+    detail: 'Time limit approaching. Extend this command to keep it running.',
   };
   const rows = new Map<string, ProcessInfo>();
   const output = new Map<string, string>();
@@ -182,5 +214,76 @@ export function processFixture(threadId: string) {
       p.columns = a.columns;
     }
     return { kind: 'status', process: p };
+  };
+}
+
+export function commandFixture(process: ReturnType<typeof processFixture>) {
+  const mounts = new Map<string, TreeAttachment>();
+  const commands = new Map<string, CommandInfo>();
+  const receipt = (p: ProcessInfo): CommandInfo => ({
+    ...p,
+    pty: p.mode === 'terminal',
+    tree: p.tree === 'computer-only' ? null : p.tree,
+  });
+  return (action: CommandAction): CommandResult => {
+    switch (action.kind) {
+      case 'inventory':
+        return {
+          kind: 'inventory',
+          computers: [
+            { id: 'Mac', os: 'macOS', arch: 'arm64', available: true, managed: false, limitCents: null },
+            { id: 'Homelab', os: 'Linux', arch: 'x86_64', available: true, managed: false, limitCents: null },
+            { id: 'Build', os: 'Linux', arch: 'x86_64', available: true, managed: true, limitCents: 500 },
+          ],
+        };
+      case 'attachments':
+        return { kind: 'attachments', attachments: [...mounts.values()] };
+      case 'attach': {
+        const { computer, tree } = action;
+        const attachment = { computer, tree, explicit: true, revision: 42, busy: false, name: tree };
+        mounts.set(computer + '/' + tree, attachment);
+        return { kind: 'attached', attachment };
+      }
+      case 'detach': {
+        const { computer, tree } = action;
+        mounts.delete(computer + '/' + tree);
+        return { kind: 'detached', computer, tree };
+      }
+      case 'commands': {
+        const list = process({ kind: 'list' });
+        if (list.kind === 'list')
+          return {
+            kind: 'commands',
+            commands: list.processes
+              .filter((p) => !action.computer || action.computer === p.computer)
+              .map(receipt),
+            before: null,
+          };
+        break;
+      }
+      case 'exec': {
+        const key = action.key!;
+        let info = commands.get(key);
+        if (!info) {
+          const plan = process({
+            kind: 'plan',
+            key,
+            name: action.command,
+            command: action.pty ? undefined : action.command,
+          });
+          if (plan.kind !== 'plan') break;
+          process({ kind: 'start', id: plan.id, approval: plan.approval });
+          const list = process({ kind: 'list' });
+          if (list.kind !== 'list') break;
+          const row = list.processes.find((p) => p.id === plan.id)!;
+          row.tree = action.tree ?? 'computer-only';
+          row.computer = action.computer;
+          info = receipt(row);
+          commands.set(key, info);
+        }
+        return { kind: 'execution', key, info, output: [], next: 0, gap: false, screen: null };
+      }
+    }
+    return { kind: 'refused', message: 'Unsupported fixture operation.' };
   };
 }

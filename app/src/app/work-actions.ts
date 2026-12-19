@@ -32,7 +32,7 @@ export function primaryAction(item: Destination) {
     case 'Link': return 'Open in browser';
     case 'Thread': return 'Open thread';
     case 'Note': return 'Open note';
-    case 'Process': return item.terminal ? 'Open Terminal' : 'Open Process';
+    case 'Process': return item.terminal ? 'Open Terminal' : 'Open command';
     case 'Terminal': return 'Go to terminal';
     case 'App': return 'Go to App Block';
     case 'Screen': return 'Go to Screen Block';
@@ -53,7 +53,7 @@ export function workActions(item: Destination, model: AppModel, sessions: readon
   const host = (id: string) => model.hosts.find((value) => value.id === id && value.status === 'connected');
   switch (item.kind) {
     case 'Process':
-      copy('process', 'Copy Process ID', item.process);
+      copy('process', 'Copy command ID', item.process);
       break;
     case 'Note':
       // The title and note ID are device-local. No share link or Host actions.

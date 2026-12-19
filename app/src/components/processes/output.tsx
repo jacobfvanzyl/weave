@@ -63,7 +63,7 @@ export function Output({ buffer }: { buffer: OutputBuffer }) {
   return (
     <pre
       ref={log}
-      aria-label='Process output'
+      aria-label='Command output'
       tabIndex={0}
       className='min-h-0 flex-1 overflow-auto bg-muted/30 p-4 font-mono text-xs/relaxed whitespace-pre-wrap wrap-anywhere select-text'
       onScroll={(e) => {

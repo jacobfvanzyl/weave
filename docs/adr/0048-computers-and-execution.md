@@ -16,6 +16,9 @@ and **Agent** for the AI assistant. A Host advertises the resources it can
 serve. A provider can also expose a Computer directly through its own API.
 Running a command never transfers Thread authority to that Computer.
 
+[ADR 0050](0050-named-computers.md) updates placement and the public
+command model for Compute v1.
+
 ## Decisions
 
 - A Session can bring these resources together. A Thread can also use

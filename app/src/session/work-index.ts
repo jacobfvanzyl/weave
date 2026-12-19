@@ -71,9 +71,20 @@ export function directoryWork(
     const status = p.state === 'conflict' ? 'Publication blocked' : p.state === 'unknown' ? 'Outcome unknown'
       : p.state[0].toUpperCase() + p.state.slice(1);
     result.push({
-      kind: 'Process', key, id: key, process: p.id, terminal, title: p.name || (terminal ? 'Terminal' : 'Process'),
-      at: p.createdAt, state: !processesOK ? 'away' : running ? 'working' : 'idle',
-      detail: join(terminal ? 'Terminal' : 'Process', processesOK ? status : 'Disconnected', p.computer, projects?.byId.get(p.tree)?.name??p.tree),
+      kind: 'Process',
+      key,
+      id: key,
+      process: p.id,
+      terminal,
+      title: p.name || (terminal ? 'Terminal' : 'Command'),
+      at: p.createdAt,
+      state: !processesOK ? 'away' : running ? 'working' : 'idle',
+      detail: join(
+        terminal ? 'Terminal' : 'Command',
+        processesOK ? status : 'Disconnected',
+        p.computer,
+        p.tree === 'computer-only' ? 'Computer only' : (projects?.byId.get(p.tree)?.name ?? p.tree),
+      ),
       keywords: join(p.id, p.mode, p.state, p.environment, p.directory),
     });
   }
@@ -235,13 +246,13 @@ export const searchTerms = (query: string) => query.trim().toLocaleLowerCase().s
 export const filters = {
   'is:waiting': 'Needs you', 'is:running': 'Running', 'is:unread': 'Unread', 'is:pinned': 'Pinned',
   'type:thread': 'Threads', 'type:session': 'Sessions', 'type:bot': 'Bots', 'type:project': 'Projects',
-  'type:process': 'Processes', 'type:note': 'Notes',
+  'type:command': 'Commands', 'type:note': 'Notes',
   'type:terminal': 'Terminals', 'type:app': 'Apps', 'type:screen': 'Screens', 'type:host': 'Hosts', 'type:link': 'Links',
 } as const;
 
 export type WorkFilter = keyof typeof filters;
 export function parseSearch(query: string) {
-  const terms = searchTerms(query);
+  const terms = searchTerms(query).map((term) => (term === 'type:process' ? 'type:command' : term));
   const selected = terms.filter((term): term is WorkFilter => Object.hasOwn(filters, term));
   return { words: terms.filter((term) => !Object.hasOwn(filters, term)), selected };
 }
@@ -260,6 +271,7 @@ export function filterWork(work: readonly Destination[], selected: WorkFilter[],
         case 'is:running': return item.state === 'working';
         case 'is:unread': return item.state === 'unread';
         case 'type:bot': return item.kind === 'Bot' || (item.kind === 'Thread' && !!item.native && item.named);
+        case 'type:command': return item.kind==='Process';
         case 'type:terminal': return item.kind === 'Terminal' || (item.kind === 'Process' && item.terminal);
         default: return term === `type:${item.kind.toLowerCase()}`;
       }

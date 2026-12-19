@@ -11,7 +11,7 @@ function toolKind(tool: string): TranscriptToolCall['toolKind'] {
     case 'weave_delete': return 'delete';
     case 'weave_rename': return 'move';
     case 'weave_search': case 'weave_glob': return 'search';
-    case 'weave_shell': case 'weave_terminal': return 'execute';
+    case 'weave_exec': case 'weave_shell': case 'weave_terminal': return 'execute';
     default: return 'other';
   }
 }
@@ -64,7 +64,7 @@ export function transcript(id: string, entries: Entry[], material: ReadonlyMap<n
       case 'toolStarted': {
         const tool = tools.get(item.callId);
         if (tool) tool.status = 'in_progress';
-        if (item.processId) mark('Process', 'info', item.processId);
+        if (item.processId) mark('Command', 'info', item.processId);
         break;
       }
       case 'toolEnded': {

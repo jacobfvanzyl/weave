@@ -87,7 +87,9 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
         kinds.length + Number(!!model.native && inline) === 4 ? 'grid-cols-2' : 'grid-cols-3')}>
         {kinds.map(kind => {
           const count = work.reduce((n, row) => n + Number(row.kind === kind), 0);
-          const filter = `type:${kind.toLowerCase()}` as keyof typeof filters;
+          const filter = (
+            kind === 'Process' ? 'type:command' : `type:${kind.toLowerCase()}`
+          ) as keyof typeof filters;
           return <Button key={kind} variant='secondary' size='sm' aria-label={`Browse ${filters[filter]}`}
             aria-description={`${count} results`}
             className='h-8 min-w-0 flex-1 gap-1.5 rounded-lg bg-muted/55 px-1.5 text-xs hover:bg-muted pointer-coarse:min-h-11'
@@ -104,7 +106,7 @@ function BrowseWork({ model, inline }: { model: AppModel; inline: boolean }) {
           onClick={()=>runCommand('projects.open')}><HugeiconsIcon icon={Folder01Icon}/>Projects &amp; files</Button> : service.tree && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
           onClick={() => runCommand('tree.open')}><HugeiconsIcon icon={Folder01Icon} />Working Tree files</Button>}
         {service.compute && <Button variant='outline' className='min-h-10 flex-1 gap-2 rounded-lg pointer-coarse:min-h-11'
-          onClick={() => runCommand('process.open')}><HugeiconsIcon icon={ComputerTerminal01Icon} />Open Process</Button>}
+          aria-label='Open Computers' onClick={() => runCommand('process.open')}><HugeiconsIcon icon={ComputerTerminal01Icon} />Computers</Button>}
         {service.links && model.native && <ClientLinks client={model.native.links} />}
       </div>}
       {service?.links && model.native && <ComputeReviews client={model.native} onDecision={() => refresh?.()} />}

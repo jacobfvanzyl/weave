@@ -19,7 +19,7 @@ export function ProcessPane(props: Props) {
   if (!props.client?.managed || !processId(props.id))
     return (
       <div className='flex items-center gap-2 p-4 text-sm text-muted-foreground'>
-        {props.leading}Process unavailable. Check the Dispatcher connection.
+        {props.leading}Command unavailable. Check the Dispatcher connection.
       </div>
     );
   return <Attached key={props.id} {...props} client={props.client} />;
@@ -104,18 +104,23 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
     </p>
   );
   return (
-    <section className='flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background' aria-label='Process'>
+    <section
+      className='flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background'
+      aria-label={p?.mode === 'terminal' ? 'Terminal' : 'Command'}
+    >
       <header
         {...(!block && dragsWindow())}
         className={
           'flex shrink-0 items-center gap-2 border-b px-2 ' +
-          (block ? 'h-10' : 'h-[calc(env(safe-area-inset-top)+var(--title-bar-height))] pt-[env(safe-area-inset-top)]')
+          (block
+            ? 'h-10'
+            : 'h-[calc(env(safe-area-inset-top)+var(--title-bar-height))] pt-[env(safe-area-inset-top)]')
         }
       >
         {leading}
         <HugeiconsIcon icon={ComputerTerminal01Icon} className='size-4 shrink-0 text-muted-foreground' />
         <h2 className='min-w-0 flex-1 truncate text-sm font-medium' title={id}>
-          {p?.name ?? 'Process'}
+          {p?.name ?? 'Command'}
         </h2>
         {p && (
           <>
@@ -138,10 +143,15 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
       {p && view ? (
         <>
           <div className='flex max-h-[32%] shrink-0 flex-wrap items-center gap-x-3 gap-y-1 overflow-y-auto border-b px-3 py-2 text-xs'>
-            <span className='min-w-0 flex-1 basis-36 truncate text-muted-foreground' title={p.computer + ' · ' + p.tree}>
-              <span className='font-medium text-foreground'>{p.computer}</span> · {p.tree}
+            <span className='min-w-0 flex-1 basis-36 truncate text-muted-foreground' title={p.computer}>
+              <span className='font-medium text-foreground'>{p.computer}</span> ·{' '}
+              {p.tree === 'computer-only'
+                ? 'Computer only'
+                : (client.projects?.get()?.byId.get(p.tree)?.name ?? p.tree)}
             </span>
-            {p.published !== null && <span className='text-muted-foreground'>Published revision {p.published}</span>}
+            {p.tree !== 'computer-only' && p.published !== null && (
+              <span className='text-muted-foreground'>Published revision {p.published}</span>
+            )}
             {p.deadline && p.state === 'running' && (
               <>
                 <span className={warning ? 'font-medium text-destructive' : 'text-muted-foreground'}>
@@ -159,7 +169,9 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                 {p.detail}
               </p>
             )}
-            {gap && <span className='basis-full text-muted-foreground'>Earlier output is no longer available.</span>}
+            {gap && (
+              <span className='basis-full text-muted-foreground'>Earlier output is no longer available.</span>
+            )}
           </div>
           <div className='relative flex min-h-0 min-w-0 flex-1 flex-col'>
             {p.mode === 'terminal' ? (
@@ -171,7 +183,8 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
           {active && (
             <div
               className={
-                'grid shrink-0 gap-2 border-t px-3 pt-2 ' + (block ? 'pb-2' : 'pb-[max(0.5rem,env(safe-area-inset-bottom))]')
+                'grid shrink-0 gap-2 border-t px-3 pt-2 ' +
+                (block ? 'pb-2' : 'pb-[max(0.5rem,env(safe-area-inset-bottom))]')
               }
             >
               {acceptsInput(p) && p.mode === 'background' && (
@@ -179,11 +192,17 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                   className='flex gap-2'
                   onSubmit={(e) => {
                     e.preventDefault();
-                    void send({ kind: 'input', id, key: crypto.randomUUID(), text: text + '\n', epoch: p.epoch });
+                    void send({
+                      kind: 'input',
+                      id,
+                      key: crypto.randomUUID(),
+                      text: text + '\n',
+                      epoch: p.epoch,
+                    });
                   }}
                 >
                   <Input
-                    aria-label='Process input'
+                    aria-label='Command input'
                     autoCapitalize='none'
                     autoComplete='off'
                     spellCheck={false}
@@ -218,7 +237,9 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                         variant='outline'
                         size='sm'
                         disabled={disabled}
-                        onClick={() => void send({ kind: 'handoff', key: crypto.randomUUID(), id, epoch: p.epoch })}
+                        onClick={() =>
+                          void send({ kind: 'handoff', key: crypto.randomUUID(), id, epoch: p.epoch })
+                        }
                       >
                         Take over
                       </Button>
@@ -269,9 +290,9 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                   <DialogTitle>
                     {
                       {
-                        details: 'Process details',
+                        details: 'Command details',
                         handoff: 'Give Pi input',
-                        stop: 'Stop this Process?',
+                        stop: 'Stop this command?',
                         extend: 'Manage time limit',
                       }[task]
                     }
@@ -298,7 +319,13 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                   <>
                     <label className='grid gap-2'>
                       Additional hours
-                      <Input type='number' min='1' max='720' value={hours} onChange={(e) => change(e.target.value)} />
+                      <Input
+                        type='number'
+                        min='1'
+                        max='720'
+                        value={hours}
+                        onChange={(e) => change(e.target.value)}
+                      />
                     </label>
                     <span>
                       Reserved {cost(p.costMicros)} · {cost(p.hourMicros ?? 0)} per hour
@@ -312,7 +339,9 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                     <Button
                       disabled={disabled || !active}
                       variant='outline'
-                      onClick={() => void send({ kind: 'extend', key: crypto.randomUUID(), id, keepAlive: !p.keepAlive })}
+                      onClick={() =>
+                        void send({ kind: 'extend', key: crypto.randomUUID(), id, keepAlive: !p.keepAlive })
+                      }
                     >
                       {p.keepAlive ? 'Disable automatic renewal' : 'Renew hourly within budget'}
                     </Button>
@@ -330,15 +359,23 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                       disabled={disabled || !active}
                       onClick={() => void send({ kind: 'stop', id, key: crypto.randomUUID() })}
                     >
-                      Stop Process
+                      Stop command
                     </Button>
                   )}
                   {task === 'handoff' && (
                     <Button
-                      disabled={disabled || !threadId(target) || !acceptsInput(p) || epoch.current !== p.epoch}
+                      disabled={
+                        disabled || !threadId(target) || !acceptsInput(p) || epoch.current !== p.epoch
+                      }
                       busy={busy}
                       onClick={() =>
-                        void send({ kind: 'handoff', id, key: crypto.randomUUID(), epoch: epoch.current, threadId: target })
+                        void send({
+                          kind: 'handoff',
+                          id,
+                          key: crypto.randomUUID(),
+                          epoch: epoch.current,
+                          threadId: target,
+                        })
                       }
                     >
                       Hand over
@@ -352,10 +389,13 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
                         !Number.isInteger(+hours) ||
                         +hours < 1 ||
                         +hours > 720 ||
-                        (p.maxCostMicros != null && p.costMicros + +hours * (p.hourMicros ?? 0) > p.maxCostMicros)
+                        (p.maxCostMicros != null &&
+                          p.costMicros + +hours * (p.hourMicros ?? 0) > p.maxCostMicros)
                       }
                       busy={busy}
-                      onClick={() => void send({ kind: 'extend', key: crypto.randomUUID(), id, hours: +hours })}
+                      onClick={() =>
+                        void send({ kind: 'extend', key: crypto.randomUUID(), id, hours: +hours })
+                      }
                     >
                       Extend once
                     </Button>
@@ -367,7 +407,7 @@ function Attached({ id, client, leading, block }: Props & { client: NativeThread
           {!block && finished(p) && <div className='h-[env(safe-area-inset-bottom)]' />}
         </>
       ) : (
-        !offline && <Spinner className='m-auto' aria-label='Attaching to Process' />
+        !offline && <Spinner className='m-auto' aria-label='Opening command' />
       )}
     </section>
   );
@@ -378,13 +418,15 @@ export function ProcessLink({ client, id }: { client: NativeThreads; id: string 
   return (
     <>
       <Button variant='outline' size='sm' onClick={() => show(true)} title={id}>
-        <HugeiconsIcon icon={ComputerTerminal01Icon} /> Open Process · {id.slice(-7)}
+        <HugeiconsIcon icon={ComputerTerminal01Icon} /> Open command · {id.slice(-7)}
       </Button>
       {open && (
         <Dialog open onOpenChange={show}>
           <DialogContent className='flex h-[80dvh] flex-col p-0 pt-2 sm:max-w-3xl'>
-            <DialogTitle className='sr-only'>Process view</DialogTitle>
-            <DialogDescription className='sr-only'>Closing this view leaves the Process running.</DialogDescription>
+            <DialogTitle className='sr-only'>Command view</DialogTitle>
+            <DialogDescription className='sr-only'>
+              Closing this view leaves the command running.
+            </DialogDescription>
             <div className='min-h-0 flex-1 [&_header]:pr-10'>
               <ProcessPane client={client} id={id} block />
             </div>

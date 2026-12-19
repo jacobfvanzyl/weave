@@ -59,7 +59,7 @@ export function useDirectoryWork(client: NativeThreads | undefined, online: bool
   const items = useMemo(() => directoryWork(ids, summaries, titles, bots, processes, threadsOK, processesOK, projects),
     [ids, summaries, titles, bots, processes, threadsOK, processesOK, projects]);
   const failures = [
-    current?.failed && 'Threads', current?.processFailure && 'Processes',
+    current?.failed && 'Threads', current?.processFailure && 'Commands',
   ].filter(Boolean).join(' and ');
   return { items, refresh, failure: online && failures ? failures : undefined,
     loading: !!client && online && ((!ids && !current?.failed) || (!current?.processes && !current?.processFailure)) };

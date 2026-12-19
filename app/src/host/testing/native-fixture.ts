@@ -2,7 +2,7 @@
 import type { Body, DirectoryRequest, Frame, Item } from '../../../../protocol/thread/v2';
 import { NativeThreads, type State } from '../native-threads';
 import { comparePrompt, richReply, richResource } from './rich-fixture';
-import { fixtureChoices, processFixture, sampleReview } from './process-fixture';
+import { commandFixture, fixtureChoices, processFixture, sampleReview } from './process-fixture';
 import { syncFixture } from './sync-fixture';
 
 const title = 'Fix the reconnect test';
@@ -14,6 +14,7 @@ const initial = (): State => ({
 
 export function nativeFixture(home = false, sync = false) {
   const process = processFixture(first);
+  const command = commandFixture(process);
   const proposals = [sampleReview()];
   const pins = new Map<string, string>();
   const items: (Item | undefined)[] = [
@@ -53,7 +54,7 @@ export function nativeFixture(home = false, sync = false) {
         const request: DirectoryRequest = JSON.parse(text);
         if (request.kind === 'features') return events.message(JSON.stringify({ kind: 'features', features: [
           ...(sync ? ['cloudProjectsV1', 'projectSyncV1'] : []),
-          'resourceChoicesV1', 'overviewV1', 'processListV1', 'computeGrantsV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1', 'personalLinksV1'] : []),
+          'resourceChoicesV1', 'overviewV1', 'processListV1', 'computeGrantsV1','computeV1', 'turnIntoBotV1', ...(home ? ['workingTreeV1', 'workingTreeDownloadV1', 'personalLinksV1'] : []),
         ] }));
         if (request.kind === 'compute') {
           const action = request.action;
@@ -96,6 +97,8 @@ export function nativeFixture(home = false, sync = false) {
               kind: items.at(-1)?.kind === 'question' ? 'question' : 'approval' } : null,
           })),
         }));
+        if (request.kind === 'command')
+          return events.message(JSON.stringify({ kind: 'command', result: command(request.action) }));
         if (request.kind === 'process') return events.message(JSON.stringify({ kind: 'process', result: process(request.action) }));
         if (request.kind === 'bots') return events.message(JSON.stringify({ kind: 'bots', bots: [...bots].map(([threadId, name]) => ({ threadId, name })) }));
         if (request.kind === 'list') return events.message(JSON.stringify({ kind: 'list', threadIds: [...threads.keys()] }));

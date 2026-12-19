@@ -1,26 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { HugeiconsIcon } from '@hugeicons/react';
-import { Add01Icon, ComputerTerminal01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
 import {
+  ArrowLeft01Icon,
+  ComputerTerminal01Icon,
+  RefreshIcon,
+  ArrowRight01Icon,
+  ComputerIcon,
+} from '@hugeicons/core-free-icons';
+import {
+  CommandRefusal,
   processSelection,
   selectedProcess,
   type NativeThreads,
-  type ProcessInfo,
-  type ProcessResult,
-  type ResourceChoices,
+  type CommandAction,
+  type CommandInfo,
+  type NamedComputer,
+  type TreeAttachment,
 } from '@/host/native-threads';
 import { Button } from '../ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../ui/dialog';
-import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { Spinner } from '../ui/spinner';
-import { StateMark } from './status';
+import { StateMark, time } from './status';
 import { ComputeReviews } from './reviews';
 import type { CloudProject } from '@/host/cloud-projects';
-import { ProjectField } from '../cloud-projects';
-import { ResourceFields } from '../resource-choices';
-
-type Props = { client: NativeThreads; project?:CloudProject; onPick(id: string): void; onClose(): void; visible?: Set<string> };
+import { useProjects } from '../cloud-projects';
+import { cn } from '@/lib/utils';
+type Props = {
+  client: NativeThreads;
+  project?: CloudProject;
+  onPick(id: string): void;
+  onClose(): void;
+  visible?: Set<string>;
+};
 
 export function ProcessLauncher({
   client,
@@ -39,7 +51,7 @@ export function ProcessLauncher({
         aria-current={selectedProcess(selected) ? 'page' : undefined}
         onClick={() => show(true)}
       >
-        <HugeiconsIcon icon={ComputerTerminal01Icon} className='size-4 text-muted-foreground' /> Processes
+        <HugeiconsIcon icon={ComputerTerminal01Icon} className='size-4 text-muted-foreground' /> Computers
       </button>
       {open && (
         <ProcessPicker
@@ -55,8 +67,80 @@ export function ProcessLauncher({
   );
 }
 
+function activity(c: CommandInfo) {
+  return ['queued', 'starting', 'running', 'publishing', 'stopping'].includes(c.state);
+}
+
 export function ProcessPicker({ client, visible, onPick, onClose, project }: Props) {
-  const [creating, create] = useState(!!project);
+  const [chosen, choose] = useState<string>();
+  const [machines, setMachines] = useState<NamedComputer[]>([]);
+  const [history, setHistory] = useState<CommandInfo[]>([]);
+  const [copies, setCopies] = useState<TreeAttachment[]>([]);
+  const [more, older] = useState<number | null>(null);
+  const [loading, load] = useState(true);
+  const [saving, save] = useState(false);
+  const [error, fail] = useState('');
+  const [version, refresh] = useState(0);
+  const [tree, setTree] = useState(project?.id ?? '');
+  const projects = useProjects(client);
+  const selected = machines.find((c) => c.id === chosen);
+  const generation = useRef(0);
+  const reload = () => refresh((n) => n + 1);
+
+  useEffect(() => {
+    const request = ++generation.current;
+    load(true);
+    fail('');
+    if (client.service().projects) void client.projects.refresh().catch(() => {});
+    void Promise.all([
+      client.command({ kind: 'inventory' }),
+      client.command({ kind: 'attachments' }),
+      client.command({ kind: 'commands', computer: chosen }),
+    ])
+      .then(([inventory, mounts, page]) => {
+        if (request !== generation.current) return;
+        if (inventory.kind !== 'inventory' || mounts.kind !== 'attachments' || page.kind !== 'commands')
+          throw Error('Invalid Computer inventory.');
+        setMachines(inventory.computers);
+        setCopies(mounts.attachments);
+        setHistory(page.commands);
+        older(page.before);
+      })
+      .catch((e) => {
+        if (request === generation.current) fail(String(e));
+      })
+      .finally(() => {
+        if (request === generation.current) load(false);
+      });
+    return () => {
+      generation.current++;
+    };
+  }, [client, chosen, version]);
+  async function next() {
+    if (!more || loading) return;
+    const request = generation.current;
+    load(true);
+    try {
+      const page = await client.command({ kind: 'commands', computer: chosen, before: more });
+      if (request !== generation.current || page.kind !== 'commands') return;
+      setHistory((old) => old.concat(page.commands));
+      older(page.before);
+    } catch (e) {
+      if (request === generation.current) fail(String(e));
+    } finally {
+      if (request === generation.current) load(false);
+    }
+  }
+  const rows = history.filter((p) => !chosen || p.computer === chosen);
+  const attached = copies.filter((a) => a.computer === chosen);
+  const label = (id: string | null) =>
+    !id
+      ? 'Computer only'
+      : id === 'working'
+        ? 'Original Working Tree'
+        : (projects?.byId.get(id)?.name ??
+          copies.find((c) => c.tree === id)?.name ??
+          (project?.id === id ? project.name : id));
   return (
     <Dialog
       open
@@ -64,292 +148,334 @@ export function ProcessPicker({ client, visible, onPick, onClose, project }: Pro
         if (!open) onClose();
       }}
     >
-      <DialogContent className='flex max-h-[85dvh] flex-col overflow-y-auto sm:max-w-lg'>
-        <DialogHeader>
-          <DialogTitle>{creating ? 'New Process' : 'Processes'}</DialogTitle>
-          <DialogDescription>
-            {creating
-              ? 'Check the Computer and Working Tree before starting.'
-              : 'Opening or closing a view leaves the work running.'}
+      <DialogContent className='flex max-h-[89dvh] min-w-0 flex-col gap-4 overflow-y-auto sm:max-w-lg'>
+        <DialogHeader className='gap-1.5'>
+          <div className='flex min-w-0 items-center gap-2 pr-7'>
+            {chosen && (
+              <Button
+                variant='ghost'
+                size='icon'
+                aria-label='All Computers'
+                disabled={saving}
+                onClick={() => choose(undefined)}
+              >
+                <HugeiconsIcon icon={ArrowLeft01Icon} />
+              </Button>
+            )}
+            <DialogTitle className='min-w-0 flex-1 truncate text-left'>{chosen ?? 'Computers'}</DialogTitle>
+            <Button
+              variant='ghost'
+              size='icon'
+              aria-label='Refresh Computers'
+              disabled={loading || saving}
+              onClick={reload}
+            >
+              {loading ? <Spinner aria-label='Loading Computers' /> : <HugeiconsIcon icon={RefreshIcon} />}
+            </Button>
+          </div>
+          <DialogDescription className='text-left text-xs/relaxed'>
+            {selected
+              ? description(selected)
+              : chosen
+                ? 'Computer unavailable. Return to the list to choose a different one.'
+                : project
+                  ? 'Choose where to work on ' + project.name + '.'
+                  : 'Choose a Computer to run a command or open a Terminal.'}
           </DialogDescription>
         </DialogHeader>
-        {creating ? (
-          <Launch client={client} initial={project} onPick={onPick} back={() => create(false)} />
+        {error && (
+          <p role='alert' className='text-sm text-destructive wrap-anywhere'>
+            {error}
+          </p>
+        )}
+        {!chosen ? (
+          <div className='divide-y rounded-xl border bg-card'>
+            {machines.map((c) => {
+              const count = copies.filter((a) => a.computer === c.id).length;
+              const running = rows.filter((p) => p.computer === c.id && activity(p)).length;
+              return (
+                <button
+                  key={c.id}
+                  className='flex w-full min-w-0 items-center gap-3 px-3 py-3 text-left first:rounded-t-xl last:rounded-b-xl hover:bg-muted/60'
+                  onClick={() => choose(c.id)}
+                >
+                  <span className='relative flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted'>
+                    <HugeiconsIcon icon={ComputerIcon} className='size-5' />
+                    <span
+                      className={cn(
+                        'absolute right-0 bottom-0 size-2.5 rounded-full ring-2 ring-card',
+                        c.available ? 'bg-emerald-500' : 'bg-muted-foreground',
+                      )}
+                    />
+                  </span>
+                  <span className='min-w-0 flex-1'>
+                    <span className='block truncate text-sm font-medium'>{c.id}</span>
+                    <span className='block truncate text-xs text-muted-foreground'>
+                      {c.os} · {c.arch} {count > 0 && ' · ' + count + ' attached'}
+                      {running > 0 && ' · ' + running + ' active'}
+                    </span>
+                  </span>
+                  <span className='text-xs text-muted-foreground'>
+                    {!c.available ? 'Offline' : c.managed ? 'On demand' : 'Online'}
+                  </span>
+                  <HugeiconsIcon icon={ArrowRight01Icon} className='size-4 text-muted-foreground' />
+                </button>
+              );
+            })}
+            {!machines.length && !loading && !error && (
+              <p className='p-4 text-sm text-muted-foreground'>No Computers registered.</p>
+            )}
+          </div>
         ) : (
-          <Inventory client={client} visible={visible} onPick={onPick} create={() => create(true)} />
+          selected && (
+            <Launch
+              key={selected.id}
+              machine={selected}
+              client={client}
+              onPick={onPick}
+              disabled={loading || !!error}
+              tree={tree}
+              setTree={setTree}
+              attached={attached}
+              choices={projects?.items ?? (project ? [project] : [])}
+              busy={saving}
+              save={save}
+              reload={reload}
+            />
+          )
+        )}
+        {!chosen && <ComputeReviews client={client} onDecision={reload} />}
+        {rows.length > 0 && (
+          <section aria-label='Command activity' className='grid min-w-0 gap-1'>
+            <h3 className='text-xs font-medium text-muted-foreground'>Recent commands</h3>
+            {rows.map((c) => (
+              <button
+                key={c.id}
+                disabled={visible?.has(c.id)}
+                title={c.id}
+                className='flex min-w-0 items-center gap-2.5 rounded-lg px-2 py-2 text-left hover:bg-muted/50 disabled:opacity-60'
+                onClick={() => onPick(c.id)}
+              >
+                <HugeiconsIcon
+                  icon={ComputerTerminal01Icon}
+                  className='size-4 shrink-0 text-muted-foreground'
+                />
+                <span className='min-w-0 flex-1'>
+                  <span className='block truncate text-sm font-medium'>{c.name}</span>
+                  <span className='block truncate text-xs text-muted-foreground'>
+                    {!chosen && c.computer + ' · '}
+                    {label(c.tree)} · {time(c.createdAt)}
+                  </span>
+                </span>
+                {visible?.has(c.id) ? <span className='text-xs'>In Session</span> : <StateMark info={c} />}
+              </button>
+            ))}
+          </section>
+        )}
+        {more && (
+          <Button variant='ghost' disabled={loading || saving} onClick={() => void next()}>
+            Older commands
+          </Button>
         )}
       </DialogContent>
     </Dialog>
   );
 }
 
-function Inventory({ client, visible, onPick, create }: Omit<Props, 'onClose'> & { create(): void }) {
-  const [rows, setRows] = useState<ProcessInfo[]>([]);
-  const [before, older] = useState<number | null>(null);
-  const [busy, setBusy] = useState(true);
-  const [error, fail] = useState<string>();
-  const [query, search] = useState('');
-  const generation = useRef(0);
-  async function list(cursor?: number) {
-    const request = ++generation.current;
-    setBusy(true);
-    fail(undefined);
-    try {
-      const reply = await client.process({ kind: 'list', before: cursor });
-      if (reply.kind !== 'list' || request !== generation.current) return;
-      setRows((previous) => (cursor ? previous.concat(reply.processes) : reply.processes));
-      older(reply.before);
-    } catch (e) {
-      if (request === generation.current) fail(String(e));
-    } finally {
-      if (request === generation.current) setBusy(false);
-    }
-  }
-  useEffect(() => {
-    void list();
-    return () => {
-      generation.current++;
-    };
-  }, [client]);
-  const shown = rows.filter((p) =>
-    [p.name, p.computer, p.tree, p.id, p.state].join(' ').toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  return (
-    <>
-      <div className='flex items-center gap-2'>
-        <Input
-          placeholder='Find a Process'
-          aria-label='Find a Process'
-          value={query}
-          onChange={(e) => search(e.target.value)}
-        />
-        <Button variant='ghost' size='icon' aria-label='Refresh Processes' onClick={() => void list()} disabled={busy}>
-          <HugeiconsIcon icon={RefreshIcon} />
-        </Button>
-        <Button onClick={create}>
-          <HugeiconsIcon icon={Add01Icon} /> New Process
-        </Button>
-      </div>
-      <ComputeReviews client={client} onDecision={() => void list()} />
-      {error && (
-        <p role='alert' className='text-destructive'>
-          {error}
-        </p>
-      )}
-      <div className='min-h-0 overflow-y-auto'>
-        {shown.map((p) => (
-          <button
-            key={p.id}
-            disabled={visible?.has(p.id)}
-            title={p.id}
-            className='flex w-full items-center gap-2 rounded-lg p-2 text-left hover:bg-accent disabled:opacity-50'
-            onClick={() => onPick(p.id)}
-          >
-            <span className='min-w-0 flex-1'>
-              <span className='block truncate text-sm font-medium'>{p.name}</span>
-              <span className='block truncate text-muted-foreground'>
-                {p.computer} · {p.tree} · {p.id.slice(-7)}
-              </span>
-            </span>
-            {visible?.has(p.id) ? 'In Session' : <StateMark info={p} />}
-          </button>
-        ))}
-        {!busy && !error && !shown.length && (
-          <p className='py-6 text-center text-muted-foreground'>
-            {rows.length ? 'No matches in these results' : 'No Processes yet'}
-          </p>
-        )}
-        {before && (
-          <Button variant='ghost' disabled={busy} onClick={() => void list(before)}>
-            Older Processes
-          </Button>
-        )}
-        {busy && <Spinner aria-label='Loading Processes' className='mx-auto my-3' />}
-      </div>
-    </>
-  );
+function description(c: NamedComputer) {
+  if (!c.available) return 'This Computer is offline. Saved output is still available.';
+  return c.managed
+    ? 'Wakes on demand and stops when idle. ' +
+        (c.limitCents != null
+          ? '$' + (c.limitCents / 100).toFixed(2) + ' monthly limit, plus storage and metering lag.'
+          : '')
+    : 'Commands run as your OS account and can access files outside the Working Tree.';
 }
-
-function Launch({ client, onPick, back,initial }: Pick<Props, 'client' | 'onPick'> & { initial?: CloudProject; back(): void }) {
-  const [project,setProject] = useState(initial);
-  const send = (action:Parameters<NativeThreads['process']>[0])=>project?client.process(action,project.id):client.process(action);
-  const [mode, change] = useState<ProcessInfo['mode']>('command');
-  const [program, edit] = useState('');
-  const [menu, setMenu] = useState<ResourceChoices>();
-  const [choice, select] = useState<string | null>();
-  const [attempt, retry] = useState(0);
-  const [unavailable, deny] = useState(false);
-  useEffect(() => {
-    let live = true;
-    deny(false);
-    void send({ kind: 'resources' })
-      .then((result) => {
-        if (live && result.kind === 'resources') {
-          setMenu(result.choices);
-          select(result.choices.selected);
-        }
-      })
-      .catch(() => {
-        if (live) deny(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [client, attempt,project]);
-  const [name, title] = useState('');
-  const [plan, preview] = useState<Extract<ProcessResult, { kind: 'plan' }>>();
-  const [busy, wait] = useState(false);
-  const [error, fail] = useState<string>();
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  async function submit() {
-    if (busy || (!plan && (!menu || !choice))) return;
-    fail(undefined);
-    wait(true);
+type LaunchProps = {
+  machine: NamedComputer;
+  client: NativeThreads;
+  tree: string;
+  setTree(t: string): void;
+  choices: CloudProject[];
+  attached: TreeAttachment[];
+  busy: boolean;
+  disabled: boolean;
+  save(x: boolean): void;
+  reload(): void;
+  onPick(id: string): void;
+};
+type Operation = Extract<CommandAction, { kind: 'exec' | 'attach' | 'detach' }>;
+function Launch({
+  machine,
+  client,
+  tree,
+  setTree,
+  choices,
+  attached,
+  busy,
+  disabled,
+  save,
+  reload,
+  onPick,
+}: LaunchProps) {
+  const [command, setCommand] = useState('');
+  const [pty, setPty] = useState(false);
+  const [pending, setPending] = useState<Operation>();
+  const [error, fail] = useState('');
+  const submitting = useRef(false);
+  const computer = machine.id;
+  const copy = attached.find((a) => a.tree === tree);
+  const ids = new Set(['working', ...choices.map((p) => p.id), ...attached.map((t) => t.tree)]);
+  if (tree) ids.add(tree);
+  const locked = busy || disabled || !!pending;
+  async function perform(action: Operation) {
+    if (submitting.current) return;
+    submitting.current = true;
+    save(true);
+    fail('');
+    setPending(action);
     try {
-      if (plan) {
-        const reply = await send({ kind: 'start', id: plan.id, approval: plan.approval });
-        if (mounted.current && reply.kind === 'status') onPick(reply.process.id);
-      } else {
-        const reply = await send({
-          kind: 'plan',
-          key: crypto.randomUUID(),
-          name: name.trim() || undefined,
-          choice,
-          expected: menu?.revision,
-          ...(mode === 'terminal'
-            ? { shell: program.trim() || undefined }
-            : { command: program, background: mode === 'background' }),
-        });
-        if (reply.kind === 'plan') preview(reply);
-      }
+      const r = await client.command(action);
+      setPending(undefined);
+      if (r.kind === 'execution') onPick(r.info.id);
+      else reload();
     } catch (e) {
-      fail(String(e) + (plan ? ' Check Processes or retry this same approval to avoid starting twice.' : ''));
+      if (e instanceof CommandRefusal) setPending(undefined);
+      fail(e instanceof Error ? e.message : String(e));
     } finally {
-      wait(false);
+      submitting.current = false;
+      save(false);
     }
   }
+  const shell = command.trim() ? command : pty ? 'bash -i' : '';
   return (
     <form
-      className='grid min-w-0 gap-4'
+      className='grid min-w-0 gap-3.5'
+      aria-label='Run command'
       onSubmit={(e) => {
         e.preventDefault();
-        void submit();
+        if (!shell || locked || !machine.available) return;
+        void perform({
+          kind: 'exec',
+          key: crypto.randomUUID(),
+          computer,
+          command: shell,
+          pty,
+          tree: tree || null,
+          waitMs: 0,
+        });
       }}
     >
-      {plan ? (
-        <div className='rounded-lg bg-muted p-3 text-sm/relaxed whitespace-pre-wrap wrap-anywhere'>{project&&<p className='mb-2 font-medium'>{project.name}</p>}{plan.summary}</div>
-      ) : (
-        <>
-          <div className='flex flex-wrap gap-1' role='group' aria-label='Process type'>
-            {(['command', 'background', 'terminal'] as const).map((id) => (
-              <Button
-                key={id}
-                type='button'
-                aria-pressed={mode === id}
-                variant={mode === id ? 'secondary' : 'ghost'}
-                disabled={busy}
-                onClick={() => {
-                  if ((mode === 'terminal') !== (id === 'terminal')) edit('');
-                  change(id);
-                }}
-              >
-                {{ command: 'Command', background: 'Background', terminal: 'Terminal' }[id]}
-              </Button>
-            ))}
-          </div>
-          {mode === 'terminal' ? (
-            <label className='grid gap-1.5'>
-              Shell
-              <Input
-                value={program}
-                placeholder='bash, sh or zsh'
-                onChange={(e) => edit(e.target.value)}
-                disabled={busy}
-              />
-            </label>
-          ) : (
-            <label className='grid gap-1.5'>
-              Command
-              <Textarea
-                autoCapitalize='none'
-                spellCheck={false}
-                className='font-mono'
-                value={program}
-                required
-                onChange={(e) => edit(e.target.value)}
-                disabled={busy}
-              />
-            </label>
-          )}
-          <label className='grid gap-1.5'>
-            Name
-            <Input
-              value={name}
-              maxLength={80}
-              placeholder='Optional'
-              onChange={(e) => title(e.target.value)}
-              disabled={busy}
-            />
-          </label>
-          <ProjectField client={client} project={project} disabled={busy} choose={p=>{
-            select(undefined);setMenu(undefined);fail(undefined);setProject(p);
-          }}/>
-          {menu ? (
-            <ResourceFields menu={menu} choice={choice} select={select} disabled={busy} />
-          ) : unavailable ? (
-            <p role='alert'>Resource choices unavailable. Check the Dispatcher and pilot version.</p>
-          ) : (
-            <Spinner aria-label='Loading resources' />
-          )}
-        </>
-      )}
-      {error && (
-        <p role='alert' className='text-destructive'>
-          {error}
-        </p>
-      )}
-      <div className='flex justify-end gap-2'>
-        {!plan && (unavailable || error || menu?.options.length === 0) && (
-          <Button
-            type='button'
-            variant='ghost'
-            disabled={busy}
-            onClick={() => {
-              setMenu(undefined);
-              select(undefined);
-              fail(undefined);
-              retry((n) => n + 1);
+      <div className='grid min-w-0 gap-1.5'>
+        <label htmlFor='compute-tree' className='text-xs font-medium'>
+          Working Tree
+        </label>
+        <div className='flex min-w-0 flex-wrap gap-1.5'>
+          <select
+            id='compute-tree'
+            className='h-9 min-w-24 flex-1 truncate rounded-lg border border-input bg-background px-2 text-sm pointer-coarse:h-11'
+            value={tree}
+            onChange={(e) => {
+              setTree(e.target.value);
+              fail('');
             }}
+            disabled={locked}
           >
-            Refresh choices
-          </Button>
-        )}
-        <Button
-          type='button'
-          variant='outline'
-          disabled={busy}
-          onClick={() => {
-            fail(undefined);
-            if (plan) preview(undefined);
-            else back();
+            <option value=''>Computer only</option>
+            {[...ids].map((id) => (
+              <option key={id} value={id}>
+                {id === 'working'
+                  ? 'Original Working Tree'
+                  : (choices.find((p) => p.id === id)?.name ??
+                    attached.find((a) => a.tree === id)?.name ??
+                    id)}
+              </option>
+            ))}
+          </select>
+          {tree && (
+            <Button
+              type='button'
+              variant='outline'
+              disabled={locked || !machine.available || copy?.busy}
+              className='pointer-coarse:h-11'
+              onClick={() => void perform({ kind: 'attach', computer, tree, key: crypto.randomUUID() })}
+            >
+              {copy?.explicit ? 'Sync' : 'Attach'}
+            </Button>
+          )}
+          {copy && (
+            <Button
+              type='button'
+              variant='outline'
+              disabled={locked || copy.busy}
+              className='pointer-coarse:h-11'
+              onClick={() => void perform({ kind: 'detach', computer, tree, key: crypto.randomUUID() })}
+            >
+              Detach
+            </Button>
+          )}
+        </div>
+        <p className='text-xs/relaxed text-muted-foreground'>
+          {!tree
+            ? 'Uses private storage here. No files sync to Weave.'
+            : copy
+              ? (copy.busy ? 'In use' : copy.explicit ? 'Attached' : 'Attached on demand') +
+                ' · Revision ' +
+                copy.revision +
+                ' · Changes sync when the command ends.'
+              : 'Run to attach automatically, or attach now without running a command.'}
+        </p>
+      </div>
+      <label className='grid min-w-0 gap-1.5 text-xs font-medium'>
+        Command
+        <Textarea
+          value={command}
+          disabled={locked}
+          onChange={(e) => {
+            setCommand(e.target.value);
+            fail('');
           }}
-        >
-          Back
-        </Button>
+          placeholder={pty ? 'bash -i' : 'uname -sm'}
+          spellCheck={false}
+          autoCapitalize='off'
+          autoCorrect='off'
+          className='min-h-20 resize-y font-mono text-sm font-normal'
+        />
+      </label>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <label className='flex items-center gap-2 py-1 text-sm'>
+          <input
+            type='checkbox'
+            className='size-4 accent-primary'
+            disabled={locked}
+            checked={pty}
+            onChange={(e) => setPty(e.target.checked)}
+          />
+          Interactive Terminal
+        </label>
         <Button
-          busy={busy}
           type='submit'
-          disabled={!plan && (!menu || !choice || (mode !== 'terminal' && !program.trim()))}
+          className='pointer-coarse:h-11'
+          disabled={locked || !machine.available || !shell}
+          busy={busy}
         >
-          {plan ? 'Approve and start' : 'Review placement'}
+          <HugeiconsIcon icon={ComputerTerminal01Icon} />
+          {pty ? 'Open Terminal' : 'Run'}
         </Button>
       </div>
+      {error && (
+        <div role='alert' className='text-sm text-destructive wrap-anywhere'>
+          {error}
+          {pending && (
+            <div className='mt-1 grid gap-2 text-foreground'>
+              No receipt yet. Retry checks the same request and prevents duplicate work.
+              <Button type='button' variant='outline' disabled={busy} onClick={() => void perform(pending)}>
+                Retry request
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
     </form>
   );
 }

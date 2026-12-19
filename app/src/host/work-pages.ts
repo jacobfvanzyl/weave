@@ -43,7 +43,7 @@ export function processSummary(p: ProcessInfo) {
   if (![name, computer, tree, directory, environment].every(v => typeof v === 'string') || !timestamp(createdAt) ||
       !['command', 'terminal', 'background'].includes(mode) ||
       !['queued', 'starting', 'running', 'stopping', 'publishing', 'conflict', 'succeeded', 'failed', 'cancelled', 'unknown'].includes(state)) {
-    throw Error('Invalid Process summary.');
+    throw Error('Invalid command summary.');
   }
   return { id, name, mode, state, computer, tree, directory, environment, createdAt };
 }

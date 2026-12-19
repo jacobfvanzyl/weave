@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { webkit, type Browser } from 'playwright-core';
 import { githubFixture } from '../../durable/cloud/test/git-fixture.ts';
-import { fixture, command, connection } from '../../durable/cloud/test/fly-fixture.ts';
+import { outbound } from '../../durable/cloud/test/outbound.ts';
+import { fixture, command, connection, read } from '../../durable/cloud/test/fly-fixture.ts';
 import { client } from '../../durable/cloud/test/paired-cli.ts';
 import { authorization, callback } from '../../durable/cloud/test/oauth.ts';
 import { control } from '../../durable/cloud/test/process.ts';
@@ -58,6 +59,8 @@ async function pair(browser: Browser, p: Pilot, device: 'MacBook' | 'iPad') {
     };
   }, url);
   const connections = new Set<WebSocket>();
+  let dropExecution = false;
+  const dropped: string[] = [];
   await page.context().routeWebSocket(/.*/, async route => {
     const protocol = new URL(route.url()).pathname.slice(1);
     if (!['weave-dispatcher', 'weave-dispatcher-carry'].includes(protocol)) {
@@ -73,7 +76,19 @@ async function pair(browser: Browser, p: Pilot, device: 'MacBook' | 'iPad') {
       else if (socket.readyState === WebSocket.OPEN) socket.send(data);
     });
     socket.onopen = () => { for (const data of queued.splice(0)) socket.send(data); };
-    socket.onmessage = e => { if (connections.has(socket)) route.send(e.data); };
+    socket.onmessage = (e) => {
+      if (!connections.has(socket)) return;
+      if (dropExecution && typeof e.data === 'string') {
+        const reply = JSON.parse(e.data);
+        if (reply.kind === 'command' && reply.result?.kind === 'execution') {
+          dropExecution = false;
+          dropped.push(reply.result.info.id);
+          socket.close();
+          return;
+        }
+      }
+      route.send(e.data);
+    };
     socket.onerror = () => failures.push('Loopback transport failed');
     socket.onclose = () => {
       if (connections.delete(socket)) void route.close();
@@ -101,7 +116,18 @@ async function pair(browser: Browser, p: Pilot, device: 'MacBook' | 'iPad') {
     const out = process.env.WEAVE_TEST_CLOUD_SCREENS;
     if (out) await page.screenshot({ path: join(out, device + '-' + step + '.png'), animations: 'disabled' });
   };
-  return { page, button, message, search, capture, failures };
+  return {
+    page,
+    button,
+    message,
+    search,
+    capture,
+    failures,
+    dropped,
+    loseReceipt() {
+      dropExecution = true;
+    },
+  };
 }
 
 test('the rendered app pairs two devices and turns a waiting Thread into a Bot with no Hosts', { timeout: 60_000 }, async t => {
@@ -162,8 +188,8 @@ test('the rendered app pairs two devices and turns a waiting Thread into a Bot w
     await mac.button('Allow').click();
     await pad.page.getByText('Build published.', { exact: true }).waitFor();
     await pad.capture('result');
-    await pad.button(/^Open Process/).click();
-    const process = pad.page.getByRole('dialog', { name: 'Process view' });
+    await pad.button(/^Open command/).click();
+    const process = pad.page.getByRole('dialog', { name: 'Command view' });
     await process.getByText('Published revision 3', { exact: true }).waitFor();
     await process.locator('pre').filter({ hasText: 'staged input' }).waitFor();
     await pad.capture('process');
@@ -389,6 +415,70 @@ test('two paired clients edit the same tree with no model, Thread or Computer', 
   }
 });
 
+test(
+  'an iPad runs commands through Computers, reopens on Mac and syncs a Working Tree without a Thread',
+  {
+    skip: process.env.WEAVE_TEST_PRIVATE !== '1' || !process.env.WEAVE_TEST_TREE_CLI,
+    timeout: 90_000,
+  },
+  async (t) => {
+    const project = await fixture(t, true);
+    const { p, mac: owner } = project;
+    const host = await outbound(t, project, 'workstation');
+    await host.manage({ kind: 'register', registration: host.registration });
+    host.start();
+    await host.ready();
+    const browser = await webkit.launch();
+    try {
+      const ipad = await pair(browser, p, 'iPad');
+      const mac = await pair(browser, p, 'MacBook');
+      await ipad.button('Open Computers').click();
+      await ipad.button(/^workstation /).click();
+      const directory = ipad.page.getByRole('combobox', { name: 'Working Tree' });
+      assert.equal(await directory.inputValue(), '');
+      await ipad.page.getByRole('textbox', { name: 'Command' }).fill('printf computer-only-output');
+      await ipad.capture('computer-only');
+      ipad.loseReceipt();
+      await ipad.button('Run').click();
+      await ipad.button('Retry request').click();
+      await ipad.page.locator('pre').filter({ hasText: 'computer-only-output' }).waitFor();
+      const commands = await owner.catalog({ kind: 'command', action: { kind: 'commands' } });
+      assert.ok(commands.kind === 'command' && commands.result.kind === 'commands');
+      assert.equal(ipad.dropped.length, 1);
+      assert.deepEqual(
+        commands.result.commands.map((c) => c.id),
+        ipad.dropped,
+      );
+      await mac.button('Open Computers').click();
+      await mac.button(/^workstation /).click();
+      await mac.page.getByRole('combobox', { name: 'Working Tree' }).selectOption('working');
+      await mac.button('Attach').click();
+      await mac.page.getByText(/Attached · Revision 2/).waitFor();
+      await mac.page
+        .getByRole('textbox', { name: 'Command' })
+        .fill('cat project && printf updated > project');
+      await mac.capture('attached');
+      await mac.button('Run').click();
+      await mac.page.getByText('Published revision 3', { exact: true }).waitFor();
+      await mac.page.locator('pre').filter({ hasText: 'original' }).waitFor();
+      const result = await owner.catalog(read);
+      assert.ok(
+        result.kind === 'tree' && result.result.kind === 'read' && atob(result.result.data) === 'updated',
+      );
+      await mac.capture('command');
+      await mac.button('Computers').click();
+      await mac.page
+        .getByRole('dialog')
+        .getByRole('button', { name: /Computer only.*Completed/ })
+        .click();
+      await mac.page.locator('pre').filter({ hasText: 'computer-only-output' }).waitFor();
+      assert.deepEqual([...mac.failures, ...ipad.failures], []);
+    } finally {
+      await browser.close();
+    }
+  },
+);
+
 test('a paired iPad reviews CLI-granted external commands with no Weave Thread', {
   skip: process.env.WEAVE_TEST_PRIVATE !== '1' || !process.env.WEAVE_TEST_TREE_CLI, timeout: 90_000,
 }, async t => {
@@ -412,7 +502,7 @@ test('a paired iPad reviews CLI-granted external commands with no Weave Thread',
   const browser = await webkit.launch();
   try {
     const pad = await pair(browser, p, 'iPad');
-    await pad.button('Open Process').click();
+    await pad.button('Open Computers').click();
     const review = pad.button(/Build client .*Working Tree.*Review/);
     await review.click();
     const dialog = pad.page.getByRole('dialog', { name: 'Review external command' });

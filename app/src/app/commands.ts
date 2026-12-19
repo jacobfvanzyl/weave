@@ -47,7 +47,7 @@ export const COMMANDS = [
   spec('terminal.new', 'New Terminal', 'Session', 'Mod+Shift+N'),
   spec('projects.open', 'Cloud Projects…', 'Session'),
   spec('tree.open', 'Working Tree files…', 'Session'),
-  spec('process.open', 'Open a Process…', 'Session'),
+  spec('process.open', 'Computers…', 'Session'),
   spec('block.add', 'New Block…', 'Session', 'Mod+O'),
   spec('session.new', 'New Session…', 'Session', undefined, 'ns'),
   spec('worktree.new', 'New Worktree…', 'Session', 'Mod+Alt+N', 'wt'),

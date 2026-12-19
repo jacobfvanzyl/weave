@@ -14,12 +14,28 @@ import { compile } from '@earendil-works/pi-schema';
 import schema from '../../../protocol/thread/thread.v2.schema.json';
 import type { Action, Body, Cursor, DirectoryReply, DirectoryRequest, Frame, Item, ResourceAction, ResourceResult } from '../../../protocol/thread/v2';
 import type { Connector, Transport } from './connection';
-import type { ProcessAction, ProcessResult, ThreadOverview } from '../../../protocol/thread/v2';
+import type {
+  CommandAction,
+  CommandResult,
+  ProcessAction,
+  ProcessResult,
+  ThreadOverview,
+} from '../../../protocol/thread/v2';
 import { collectPages, validOverview, processSummary, type ProcessSummary } from './work-pages';
 export type { ThreadOverview, DecisionRef } from '../../../protocol/thread/v2';
-export type { ProcessAction, ProcessInfo, ProcessResult } from '../../../protocol/thread/v2';
+export type {
+  CommandAction,
+  CommandResult,
+  CommandInfo,
+  NamedComputer,
+  TreeAttachment,
+  ProcessAction,
+  ProcessInfo,
+  ProcessResult,
+} from '../../../protocol/thread/v2';
 export type { ResourceChoices, ResourceOption } from '../../../protocol/thread/v2';
 
+export class CommandRefusal extends Error {}
 export const processId = (id: unknown): id is string => typeof id === 'string' && /^wp-[\w-]{22}$/.test(id);
 export const processSelection = (id: string) => 'process/' + id;
 export function selectedProcess(key?: string) {
@@ -137,7 +153,18 @@ export class NativeThreads {
     if (!await this.#supports('personalLinksV1')) throw Error('This Dispatcher does not support linked clients.');
     return this.#request({ kind: 'compute', action });
   });
-  #service: {tree:boolean;download:boolean;compute:boolean;blocked:boolean;projects?:boolean;folder?:boolean;git?:boolean;sync?:boolean;links?:boolean} = { tree: false, download: false, compute: false, blocked: false };
+  #service: {
+    tree: boolean;
+    download: boolean;
+    compute: boolean;
+    named?: boolean;
+    blocked: boolean;
+    projects?: boolean;
+    folder?: boolean;
+    git?: boolean;
+    sync?: boolean;
+    links?: boolean;
+  } = { tree: false, download: false, compute: false, blocked: false };
   service = () => this.#service;
   #serviceListeners = new Set<() => void>();
   subscribeService = (notify: () => void) => {
@@ -164,6 +191,7 @@ export class NativeThreads {
         const tree = reply.features.includes('workingTreeV1');
         const download = tree && !!this.download && reply.features.includes('workingTreeDownloadV1');
         const compute = reply.features.includes('processListV1');
+        const named = reply.features.includes('computeV1');
         const blocked = reply.features.includes('inferenceBlocked');
         const projects=tree && reply.features.includes('cloudProjectsV1');
         const before = this.#service;
@@ -171,9 +199,31 @@ export class NativeThreads {
         const folder = projects && !!this.projectFolder && reply.features.includes('projectFilesV1');
         const sync = projects && !!this.projectSync && reply.features.includes('projectSyncV1');
         const links = compute && reply.features.includes('personalLinksV1');
-        if (links !== !!before.links || sync !== !!before.sync || git !== !!before.git || folder !== !!before.folder || projects !== !!before.projects || tree !== before.tree || download !== before.download || compute !== before.compute || blocked !== before.blocked) {
-          this.#service = { tree, download, compute, blocked, ...(projects && { projects }), ...(folder && { folder }), ...(git && { git }), ...(sync && { sync }), ...(links && { links }) };
-          this.#serviceListeners.forEach(notify => notify());
+        if (
+          named !== !!before.named ||
+          links !== !!before.links ||
+          sync !== !!before.sync ||
+          git !== !!before.git ||
+          folder !== !!before.folder ||
+          projects !== !!before.projects ||
+          tree !== before.tree ||
+          download !== before.download ||
+          compute !== before.compute ||
+          blocked !== before.blocked
+        ) {
+          this.#service = {
+            tree,
+            download,
+            compute,
+            ...(named && { named }),
+            blocked,
+            ...(projects && { projects }),
+            ...(folder && { folder }),
+            ...(git && { git }),
+            ...(sync && { sync }),
+            ...(links && { links }),
+          };
+          this.#serviceListeners.forEach((notify) => notify());
         }
       }
       return reply.features;
@@ -229,7 +279,7 @@ export class NativeThreads {
     if (!await this.#supports('processListV1')) return [];
     return collectPages(async before => {
       const reply = await this.process({ kind: 'list', before });
-      if (reply.kind !== 'list' || reply.processes.length > 50) throw Error('Invalid Process list.');
+      if (reply.kind !== 'list' || reply.processes.length > 50) throw Error('Invalid command list.');
       return { before: reply.before, items: reply.processes.map(processSummary) };
     }, row => row.id);
   }
@@ -259,7 +309,12 @@ export class NativeThreads {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await new Promise<DirectoryReply>((resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('Thread directory timed out.')), request.kind === 'projectGit' ? 180_000 : timeout);
+        timer = setTimeout(
+          () => reject(new Error('Thread directory timed out.')),
+          request.kind === 'projectGit' || (request.kind === 'command' && request.action.kind === 'attach')
+            ? 180_000
+            : timeout,
+        );
         this.route(nativeDirectory)({
           closed: () => reject(new Error('Thread directory disconnected.')),
           message: (text) => {
@@ -307,8 +362,88 @@ export class NativeThreads {
       throw Error('Compute decision unconfirmed.');
   }
 
+  async command(action: CommandAction): Promise<CommandResult> {
+    if (!(await this.#supports('computeV1'))) throw Error('Connect to a Dispatcher with named Computers.');
+    const reply = await this.#request({ kind: 'command', action });
+    if (reply.kind === 'command') {
+      const r = reply.result;
+      if (r.kind === 'refused') throw new CommandRefusal(r.message);
+      if (
+        r.kind === 'inventory' &&
+        action.kind === 'inventory' &&
+        Array.isArray(r.computers) &&
+        new Set(r.computers.map((c) => c.id)).size === r.computers.length &&
+        r.computers.every(
+          (c) =>
+            typeof c.id === 'string' &&
+            !!c.id &&
+            typeof c.available === 'boolean' &&
+            typeof c.managed === 'boolean' &&
+            typeof c.os === 'string' &&
+            typeof c.arch === 'string',
+        )
+      )
+        return r;
+      if (
+        r.kind === 'commands' &&
+        action.kind === 'commands' &&
+        Array.isArray(r.commands) &&
+        r.commands.every(
+          (c) =>
+            processId(c.id) &&
+            typeof c.name === 'string' &&
+            typeof c.computer === 'string' &&
+            (!action.computer || action.computer === c.computer),
+        ) &&
+        (r.before === null ||
+          (Number.isSafeInteger(r.before) && r.before > 0 && r.before < (action.before ?? Infinity)))
+      )
+        return r;
+      if (
+        r.kind === 'attachments' &&
+        action.kind === 'attachments' &&
+        Array.isArray(r.attachments) &&
+        r.attachments.every(
+          (a) =>
+            typeof a.tree === 'string' &&
+            typeof a.name === 'string' &&
+            typeof a.computer === 'string' &&
+            Number.isSafeInteger(a.revision),
+        )
+      )
+        return r;
+      if (
+        r.kind === 'attached' &&
+        action.kind === 'attach' &&
+        r.attachment.computer === action.computer &&
+        r.attachment.tree === action.tree &&
+        Number.isSafeInteger(r.attachment.revision)
+      )
+        return r;
+      if (
+        r.kind === 'detached' &&
+        action.kind === 'detach' &&
+        r.computer === action.computer &&
+        r.tree === action.tree
+      )
+        return r;
+      if (
+        r.kind === 'execution' &&
+        processId(r.info.id) &&
+        (action.kind === 'exec'
+          ? r.key === action.key &&
+            r.info.computer === action.computer &&
+            r.info.tree === (action.tree ?? null) &&
+            r.info.pty === !!action.pty
+          : 'id' in action && r.info.id === action.id)
+      )
+        return r;
+    }
+    throw Error('Invalid command receipt.');
+  }
+
   async process(action: ProcessAction, project?:string): Promise<ProcessResult> {
-    if (!this.managed) throw new Error('Processes require a connected directory.');
+    if (!this.managed) throw new Error('Commands need a connected directory.');
     const reply = await this.#request(project === undefined ? { kind: 'process', action } : {kind:'projectProcess',action,project});
     if (reply.kind === 'process') {
       const r = reply.result;
@@ -324,7 +459,7 @@ export class NativeThreads {
         } else if (r.kind === 'status') return r;
       }
     }
-    throw new Error('Invalid Process receipt.');
+    throw new Error('Invalid command receipt.');
   }
 
   async #list() {

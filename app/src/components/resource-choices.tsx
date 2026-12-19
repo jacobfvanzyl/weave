@@ -16,9 +16,10 @@ const machine = (o: ResourceOption) => o.computer ?? 'Automatic';
 const distinct = (options: ResourceOption[], by: (o: ResourceOption) => string) =>
   options.filter((o, i) => options.findIndex((p) => by(o) === by(p)) === i);
 
-export function choiceLabel(menu?: ResourceChoices) {
+export function choiceLabel(menu?: ResourceChoices, named = false) {
   const o = menu?.options.find((row) => row.id === menu.selected);
   if (!o) return menu?.source === 'unavailable' ? 'Unavailable' : 'Resources';
+  if (named && !o.profile && menu?.source === 'default') return o.label + ' · Choose per command';
   return o.label + ' · ' + (o.profile ? o.environment + ' · ' + machine(o) : 'Files only');
 }
 
@@ -27,11 +28,13 @@ export function choiceLabel(menu?: ResourceChoices) {
 export function ResourceFields({
   menu,
   choice,
+  perCommand = false,
   select,
   disabled,
 }: {
   menu: ResourceChoices;
   choice?: string | null;
+  perCommand?: boolean;
   select(id: string): void;
   disabled: boolean;
 }) {
@@ -104,9 +107,11 @@ export function ResourceFields({
             environments,
             environmentKey(selected),
             (o) =>
-              environments.some((e) => e !== o && environment(e) === environment(o))
-                ? environment(o) + ' · ' + o.version?.slice(-8)
-                : environment(o),
+              perCommand && !o.profile
+                ? 'Choose per command'
+                : environments.some((e) => e !== o && environment(e) === environment(o))
+                  ? environment(o) + ' · ' + o.version?.slice(-8)
+                  : environment(o),
             environmentKey,
             (o) => select(prefer(tree.filter((t) => environmentKey(o) === environmentKey(t))).id),
           )}
@@ -123,10 +128,12 @@ export function ResourceFields({
           <div className='space-y-2 text-xs/relaxed text-muted-foreground'>
             <p>
               {!selected.profile
-                ? 'Read and edit files without starting a Computer. Shell commands are disabled.'
+                ? perCommand
+                  ? 'Pi asks to run each command on a named Computer. Pin files only to disable commands for this Thread.'
+                  : 'Read and edit files without starting a Computer. Shell commands are disabled.'
                 : !selected.computer
                   ? 'Weave chooses a compatible Computer when a command needs one. Review the target before it runs.'
-                  : 'Commands wait for this Computer if it’s busy or offline. Weave won’t switch targets.'}
+                  : 'Commands use this Computer only. An offline Computer stays selected.'}
             </p>
             <details>
               <summary className='w-fit cursor-pointer font-medium'>Resource details</summary>
@@ -203,6 +210,7 @@ export function useThreadResources(
 export function ThreadResources({
   menu,
   home,
+  named = false,
   pending,
   disabled,
   close,
@@ -210,6 +218,7 @@ export function ThreadResources({
   retry,
 }: {
   menu?: ResourceChoices;
+  named?: boolean;
   home?: string | null;
   pending: boolean;
   disabled: boolean;
@@ -222,8 +231,15 @@ export function ThreadResources({
   const reset = !stale && edit?.id === 'inherit';
   const choice = !edit || stale ? menu?.selected : reset ? menu?.inherited : edit.id;
   const defaults = home ? 'Session defaults' : 'Personal defaults';
-  const inherited = reset || ((!edit || stale) && menu?.source !== 'thread' && menu?.source !== 'unavailable');
+  const inherited =
+    reset || ((!edit || stale) && menu?.source !== 'thread' && menu?.source !== 'unavailable');
   const pin = !edit && inherited && choice;
+  const perCommand = !!(
+    named &&
+    inherited &&
+    !home &&
+    menu?.options.some((o) => !o.profile && o.id === choice)
+  );
   return (
     <Dialog
       open
@@ -235,7 +251,7 @@ export function ThreadResources({
         <DialogHeader>
           <DialogTitle>Thread resources</DialogTitle>
           <DialogDescription>
-            Changes apply on every device. Selecting a Computer doesn’t start it or move running Processes.
+            Changes apply on every device. Selecting a Computer doesn’t start it or move running commands.
           </DialogDescription>
         </DialogHeader>
         {pending && (
@@ -253,7 +269,11 @@ export function ThreadResources({
                   disabled={disabled}
                   onClick={() => choose({ revision: menu.revision, id: 'inherit' })}
                 >
-                  {menu.inherited ? (home ? 'Use Session defaults' : 'Use personal defaults') : 'Clear selection'}
+                  {menu.inherited
+                    ? home
+                      ? 'Use Session defaults'
+                      : 'Use personal defaults'
+                    : 'Clear selection'}
                 </Button>
               )}
             </div>
@@ -275,6 +295,7 @@ export function ThreadResources({
             <ResourceFields
               menu={menu}
               choice={choice}
+              perCommand={perCommand}
               disabled={disabled}
               select={(id) => choose({ revision: menu.revision, id })}
             />
@@ -298,7 +319,7 @@ export function ThreadResources({
               else if (pin && menu) apply(pin, menu.revision);
             }}
           >
-            {pin ? 'Pin to Thread' : 'Apply to Thread'}
+            {pin ? (perCommand ? 'Pin files only' : 'Pin to Thread') : 'Apply to Thread'}
           </Button>
         </div>
       </DialogContent>

@@ -131,15 +131,15 @@ const flows: Record<string, Flow> = {
       await capture('recent');
       await page.keyboard.press('Escape');
       await recent.waitFor({ state: 'hidden' });
-      await button('Browse Processes').click();
+      await button('Browse Commands').click();
       const search = role('combobox', 'Search work and commands');
-      assert.equal(await search.inputValue(), 'type:process ');
+      assert.equal(await search.inputValue(), 'type:command ');
       await role('option', /Check types/).waitFor();
       await capture('processes');
       await search.fill('type:process is:running');
       assert.equal(await role('option', /Preview server/).count(), 1);
       await search.press('Enter');
-      await role('region', 'Process').getByText('Preview server', { exact: true }).first().waitFor();
+      await role('region', 'Terminal').getByText('Preview server', { exact: true }).first().waitFor();
       await page.keyboard.press(mod + '+k');
       await search.fill('type:note');
       await role('option', /Release checklist/).waitFor();
@@ -178,22 +178,21 @@ const flows: Record<string, Flow> = {
       // accelerators stay suppressed until the dialog has unmounted.
       await page.locator('[role="dialog"], [role="alertdialog"]').first().waitFor({ state: 'detached' });
       await page.keyboard.press(mod + '+k');
-      await role('combobox', 'Search work and commands').fill('>open a process');
-      await role('option', /Open a Process/).click();
-      await button('New Process').click();
+      await role('combobox', 'Search work and commands').fill('>computers');
+      await role('option', /Computers/).click();
+      await button(/^Mac /).click();
       await role('textbox', 'Command').fill('bun run check');
-      await role('textbox', 'Name').fill('Project checks');
-      await button('Review placement').click();
-      await button('Approve and start').click();
-      await role('heading', 'Project checks').waitFor();
-      await button(/^Close Process /).click();
+      await button('Run').click();
+      await role('heading', 'bun run check').waitFor();
+      await page.getByText('Computer only', { exact: false }).first().waitFor();
+      await button(/^Close Command /).click();
       // Closing a split can focus the first Block in the fixture. The
       // phone shows only the selected Block, so return to the native one.
       if (phone) await role('tab', /^Thread /).click();
       await role('textbox', 'Message Thread').waitFor();
       const add = async () => {
         await button('New tab').click();
-        await role('menuitem', 'Open a Process…').click();
+        await role('menuitem', 'Computers…').click();
         await button(/^Preview server/).click();
         await role('group', 'Terminal Preview server').locator('canvas').waitFor();
         await button('Take over').waitFor();
@@ -201,7 +200,7 @@ const flows: Record<string, Flow> = {
       };
       await add();
       await capture('attached');
-      await button(/^Close Process /).click();
+      await button(/^Close Command /).click();
       await role('textbox', 'Message Thread').waitFor();
       await add();
       await button('Take over').click();
@@ -214,7 +213,7 @@ const flows: Record<string, Flow> = {
     mock: 'native',
     async run({ button, role, capture, page, mac, phone }) {
       if (!mac && !phone) await button(/^Show Sessions/).click();
-      await button('Processes').click();
+      await button('Computers').click();
       await button(/^Preview server/).waitFor();
       await button(/T3 · Weave.*Review/).waitFor();
       await capture('list');
@@ -224,19 +223,18 @@ const flows: Record<string, Flow> = {
       await capture('external-command');
       await button('Deny').click();
       await page.getByText('Command denied.').waitFor();
-      await button('New Process').click();
-      if (await button('Command').getAttribute('aria-pressed') !== 'true')
-        throw new Error('A new Process should default to a fresh command');
+      await button(/^Homelab /).click();
+      assert.equal(await role('checkbox', 'Interactive Terminal').isChecked(), false);
+      const tree = role('combobox', 'Working Tree');
+      assert.equal(await tree.inputValue(), '');
       await role('textbox', 'Command').fill('bun run check');
-      await role('textbox', 'Name').fill('Check the app');
-      await role('combobox', 'Computer').selectOption({ label: 'Homelab' });
+      await tree.selectOption('working');
+      await button('Attach').click();
+      await page.getByText(/Attached · Revision 42/).waitFor();
       await capture('resources');
-      await button('Review placement').click();
-      await page.getByText(/Check the app · Homelab · weave/).waitFor();
-      await button('Approve and start').waitFor();
-      await capture('plan');
-      await button('Back').click();
-      await button('Back').click();
+      await button('Detach').click();
+      await button('Attach').waitFor();
+      await button('All Computers').click();
       await button(/^Preview server/).click();
       const terminal = role('group', 'Terminal Preview server');
       await terminal.locator('canvas').waitFor();
@@ -255,7 +253,7 @@ const flows: Record<string, Flow> = {
       await page.getByText('0.042', { exact: true }).waitFor();
       await button('Close').first().click();
       await button('Stop').click();
-      await button('Stop Process').click();
+      await button('Stop command').click();
       await page.getByText('Published revision 43').waitFor();
       await terminalDrawn(page);
       await capture('stopped');

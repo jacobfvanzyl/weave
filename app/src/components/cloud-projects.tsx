@@ -160,7 +160,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
                   ? 'Import a copy from this Mac. The original folder stays on this Mac.'
                   : panel === 'git' || panel === 'github'
                     ? 'Review changes shared by this Project. Only an approved push changes GitHub.'
-                    : 'Threads and Processes in this Project share its Working Tree.'
+                    : 'Threads and commands in this Project share its Working Tree.'
               : adding
                 ? 'Each Project gets its own Working Tree. Review files before importing them.'
                 : 'Choose a Project to work on across your devices.'}
@@ -281,7 +281,7 @@ export function CloudProjectsDialog({ client, initial, onThread, onFiles, onProc
                   onClick={() => onProcess(project)}
                 >
                   <HugeiconsIcon icon={ComputerTerminal01Icon} />
-                  New Process
+                  Run command
                 </Button>
               )}
             </div>

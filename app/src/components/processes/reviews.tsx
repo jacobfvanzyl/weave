@@ -25,7 +25,7 @@ export function ComputeReviews({ client, onDecision }: Props) {
     announce('');
   }, [client]);
 
-  // Only poll on a visible Home or Processes view. Another device can answer the
+  // Only poll in Home or Computers. Another device can answer the
   // command, but a new arrival can never replace it under the approval button.
   useEffect(() => {
     let active = true;
@@ -72,7 +72,7 @@ export function ComputeReviews({ client, onDecision }: Props) {
       announce(allow ? 'Command approved.' : 'Command denied.');
       onDecision();
     } catch {
-      announce('Decision unconfirmed. Check Processes and pending commands before retrying.');
+      announce("Decision unconfirmed. Check Computers and pending commands before retrying.");
     } finally {
       show(undefined);
       change();
@@ -202,21 +202,25 @@ function Details({ review: r }: { review: ComputeReview }) {
         : 'Metered · USD ' + cost(r.costMicros) + ' reserved'
       : (r.billing === 'simulated' ? 'Test credit ' : 'Fixed charge ') + cost(r.costMicros);
   const rows = [
-    ['Connection', r.name + ' · ' + r.grant + ' · v' + r.version],
-    ['Project', r.projectName + ' · ' + r.project],
-    ['Working Tree', r.tree + ' · revision ' + r.revision],
-    ['Directory', r.directory || 'Project root'],
-    ['Computer', r.computer + ' · ' + r.profile],
-    ['Environment', r.environment],
+    ["Connection", r.name + " · " + r.grant + " · v" + r.version],
+    ...(r.tree === "computer-only"
+      ? [["Workspace", "Computer only · No files sync to Weave"]]
+      : [
+          ["Project", r.projectName + " · " + r.project],
+          ["Working Tree", r.tree + " · revision " + r.revision],
+          ["Directory", r.directory || "Project root"],
+        ]),
+    ["Computer", r.computer + " · " + r.profile],
+    ["Environment", r.environment],
     [
-      'Run',
-      (r.terminalControl != null ? 'Terminal' : r.background ? 'Background' : 'Command') +
-        ' · up to ' +
+      "Run",
+      (r.terminalControl != null ? "Terminal" : r.background ? "Background" : "Command") +
+        " · up to " +
         r.limitMs / 1000 +
-        's',
+        "s",
     ],
-    ['Cost', price],
-    ['Decide by', time(r.expiresAt)],
+    ["Cost", price],
+    ["Decide by", time(r.expiresAt)],
   ];
   return (
     <>

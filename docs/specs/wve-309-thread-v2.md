@@ -215,19 +215,20 @@ channel for resource management.
   `choice` and `expected` together on `plan` without `tree`. Preserve the
   original plan on an identical retry. See [examples](../../protocol/api/README.md#resource-selection).
 
-## Processes (WVE-325)
+## Commands (WVE-325, WVE-362)
 
-An optional `processId` on `toolStarted` links to a shared Process.
-The event grants no access. A paired client uses the authenticated
-directory's `process` request to inspect it and resume output. Its
-byte cursor is independent of Thread replay. Replaying the event
-never launches work or sends input.
+An optional `processId` on `toolStarted` identifies a command. The event
+grants no access. On a directory advertising `computeV1`, a paired client
+uses a `command` request for status, output and controls. Its byte cursor
+is independent of Thread replay. Replaying the event never launches work
+or sends input. Existing `process` requests can still address the same ID.
 
-A fresh Pi command follows the active turn until moved to the background.
-Background Processes and persistent Terminals can outlive their Thread,
-Session and every viewer. Opening a view is passive. The person's first
-input takes control. Handing input to Pi is an explicit owner action.
-See the [public operations](../../protocol/api/README.md#processes) and
+Pi calls `weave_exec` with a Computer ID, command, optional tree and
+optional PTY. A quick command returns a result. A longer one returns
+an ID and can outlive the turn. Opening or closing a view is passive.
+The person's first input takes control. Handing input to Pi is an
+explicit owner action.
+See the [public operations](../../protocol/api/README.md#compute) and
 [controller contract](../../durable/processes/README.md) for approval,
 input epochs, time limits and publication.
 
@@ -235,8 +236,8 @@ input epochs, time limits and publication.
 
 A paired directory advertising `computeGrantsV1` accepts owner-only
 `compute` actions for [grants and reviews](../../durable/processes/grants/README.md).
-The paired app polls pending reviews while Processes is open. The owner
-answers the displayed Process ID and exact reference. A stale decision
+The paired app polls pending reviews while Computers is open. The owner
+answers the displayed command ID and exact reference. A stale decision
 cannot be applied to a different request. A Process may carry an
 `external` label alongside a null originating Thread. The label names the
 requesting connection and grants no authority.

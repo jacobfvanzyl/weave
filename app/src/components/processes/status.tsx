@@ -13,7 +13,7 @@ const labels: Record<ProcessInfo['state'], string> = {
   queued: 'Queued',
 };
 
-export function StateMark({ info }: { info: ProcessInfo }) {
+export function StateMark({ info }: { info: Pick<ProcessInfo, 'state' | 'exitCode'> }) {
   const { state, exitCode } = info;
   const dot =
     state === 'running'
@@ -33,7 +33,12 @@ export function StateMark({ info }: { info: ProcessInfo }) {
 }
 
 export function time(millis: number) {
-  return new Date(millis).toLocaleString([], { hour: 'numeric', minute: '2-digit', month: 'short', day: 'numeric' });
+  return new Date(millis).toLocaleString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+    month: 'short',
+    day: 'numeric',
+  });
 }
 
 export function cost(micros: number) {
@@ -42,17 +47,24 @@ export function cost(micros: number) {
 
 export function Properties({ info: p }: { info: ProcessInfo }) {
   const rows = [
-    ['Process', p.id],
+    ['Command ID', p.id],
     ['Type', p.mode],
     ['Started', p.startedAt ? time(p.startedAt) : 'Pending'],
     ['Computer', p.computer],
     ['Environment', p.environment],
-    ['Working Tree', p.tree],
-    ['Directory', p.directory || '/'],
-    ['Approved revision', p.revision],
-    ['Published revision', p.published ?? 'Unconfirmed'],
-    ['Started by', p.external ? 'External · ' + p.external : p.threadId ?? 'You'],
-    ['Deadline', p.deadline ? time(p.deadline) : p.hourMicros == null ? 'No timeout' : 'One hour after start'],
+    ...(p.tree === 'computer-only'
+      ? [['Workspace', 'Computer only']]
+      : [
+          ['Working Tree', p.tree],
+          ['Directory', p.directory || '/'],
+          ['Approved revision', p.revision],
+          ['Published revision', p.published ?? 'Unconfirmed'],
+        ]),
+    ['Started by', p.external ? 'External · ' + p.external : (p.threadId ?? 'You')],
+    [
+      'Deadline',
+      p.deadline ? time(p.deadline) : p.hourMicros == null ? 'No timeout' : 'One hour after start',
+    ],
     ...(p.deadline != null ? [['Reserved cost', cost(p.costMicros)]] : []),
     ...(p.maxCostMicros != null ? [['Total limit', cost(p.maxCostMicros)]] : []),
     ...(p.hourMicros != null

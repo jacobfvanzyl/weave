@@ -39,7 +39,7 @@ check also captures connection health on all three layouts.
   device saved first. Which tab is in front, focus and zoom are the device's own
   (`src/session/view.ts`) and never written to it. A Block is docked in its tab's tree, alone in
   its place, or floats over it, where it can be minimized. Closing a native Thread
-  or Process Block removes the view. Closing a Host terminal Block ends that
+  or command Block removes the view. Closing a Host terminal Block ends that
   terminal. Offer unplaced Session resources in New Block under From this directory.
 - Nothing leaves a tab empty but a Session's last (WVE-228). A tab is made by its first Block: +
   and ⌘T open New Block aimed at a new one, and a Block alone in its tab isn't moved to another.
