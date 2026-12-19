@@ -11,9 +11,9 @@ sign-in if another paired device is available for approvals.
 1. In [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md),
    choose the intended project in **Settings → Tools**. Add a URL server
    named `weave` with `https://YOUR-WEAVE-ORIGIN/mcp` at project scope.
-   Omit headers and client secrets. Start a fresh session and choose
-   **Sign in** on the connection. A remote T3 environment needs a way to
-   return the browser to its loopback callback.
+   Omit headers and client secrets. Check that the selected project and
+   machine are correct. Under **Needs sign-in**, choose **Sign in to weave**
+   and **Open sign-in page**. Leave that dialog open.
 2. Check the HTTPS hostname, the name supplied by the client and the full
    loopback callback on the consent page. Only proceed for a sign-in you
    initiated. Copy the displayed `mc-…` request ID. Never paste the browser
@@ -25,8 +25,14 @@ sign-in if another paired device is available for approvals.
    IDs, all granted controls and the request-key namespace.
 4. Inspect the exact grant in the CLI. Choose **Connect** in the original
    browser within ten minutes. A different browser cannot finish it.
-   Start a fresh T3 session and ask it to list Computers. Discovery
-   needs no approval and leaves the Computer asleep.
+5. If T3 asks for the address your browser opened, the loopback page may
+   show a connection error. Check that the host, port and path match the
+   callback you reviewed. Paste the complete address only into the original
+   T3 sign-in dialog and choose **Finish sign-in**. The address contains a
+   one-use code. Keep it out of chat, logs and screenshots.
+6. Confirm **Signed in** under the intended project. Start a fresh T3
+   session and ask it to list Computers. Discovery needs no approval and
+   leaves the Computer asleep.
 
 For inspection only, substitute your Project ID (or `working`) and request ID.
 
@@ -111,8 +117,10 @@ is uncertain, inspect the Terminal before continuing.
 * To withdraw access, run `weave compute grants revoke "$grant"`. This
   blocks new calls and refresh, including existing sessions. A running
   Process can still finish and publish. Use `weave process stop "$id"`
-  separately if needed. Sign out and remove the project entry in T3 when
-  retiring the connection. Revoke unused grants after abandoned sign-ins.
+  separately if needed. T3 may still display **Signed in** after the server
+  rejects access. Choose **Sign out of weave** under that project to clear
+  the local sign-in. Keep the URL for a new grant or remove the project
+  entry to retire it. Revoke unused grants after abandoned sign-ins.
 * A 404 at `/mcp` can mean the installation lacks the optional binding or
   you chose the wrong origin. A 401 with resource metadata is expected
   before authentication. If a callback expires, start a new sign-in.
