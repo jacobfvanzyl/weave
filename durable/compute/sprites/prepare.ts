@@ -1,8 +1,16 @@
 import type { Identity } from "../receipts.ts";
 import type { Api } from "./api.ts";
 
-// A short-lived, non-TTY exec. No script in the URL, viewer, output journal,
-// retry loop or process handles. A lost exit can only lead to a new *check*.
+// A short-lived, non-TTY exec. No script in the URL, viewer, output journal
+// or process handles. A lost exit can only lead to a new check.
+export class InterruptedExchange extends Error {
+  readonly sent: boolean;
+  constructor(sent: boolean) {
+    super("Environment preparation failed");
+    this.sent = sent;
+  }
+}
+
 export async function prepare(api: Api, machine: Identity, script: string, signal: AbortSignal) {
   const proof = Buffer.from("weave-ready\n");
   const data = await exchange(api, machine, script, signal, proof.length);
@@ -26,12 +34,13 @@ export async function exchange(
     let started = false;
     let finished = false;
     const timer = setTimeout(fail, 120000);
-    function finish(ok: boolean) {
+    function finish(ok: boolean, interrupted = false) {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       signal.removeEventListener("abort", fail);
       if (ok) resolve(Buffer.concat(parts));
+      else if (interrupted) reject(new InterruptedExchange(started));
       else reject(Error("Environment preparation failed"));
       socket.terminate();
     }
@@ -39,8 +48,13 @@ export async function exchange(
       finish(false);
     }
     signal.addEventListener("abort", fail, { once: true });
-    socket.once("error", fail);
-    socket.once("close", fail);
+    const disconnected = () => finish(false, true);
+    socket.once("error", disconnected);
+    socket.once("close", disconnected);
+    socket.on("unexpected-response", (_, response) => {
+      finish(false, (response.statusCode ?? 0) >= 500);
+      response.destroy();
+    });
     socket.on("message", (data: Buffer, binary) => {
       if (finished) return;
       try {

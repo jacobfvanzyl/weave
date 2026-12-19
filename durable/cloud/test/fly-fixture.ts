@@ -83,6 +83,8 @@ export async function fixture(t: TestContext, reusable = false, external = false
     run: (_work: string) => {},
     beforeTransfer: async () => {},
     cleaned: [] as string[],
+    setupFault: "" as "" | "lost" | "missing" | "reject" | "disconnected" | "handshake",
+    setupScripts: [] as string[],
     loseClean: false,
     failClean: false,
     last: null as null | number,
@@ -279,6 +281,11 @@ export async function fixture(t: TestContext, reusable = false, external = false
               server.send(Buffer.from("weave $ "));
               return new Response(null, { status: 101, webSocket: client });
             }
+            if (argv.at(-1) === "-s" && f.setupFault === "handshake") {
+              f.setupFault = "";
+              server.close(1011);
+              return new Response(null, { status: 101, webSocket: client });
+            }
             const chunks: Buffer[] = [];
             const send = (s: string) => server.send(Buffer.concat([Buffer.from([1]), Buffer.from(s)]));
             server.addEventListener("message", (e) => {
@@ -323,6 +330,22 @@ export async function fixture(t: TestContext, reusable = false, external = false
                   } else {
                     assert.match(script, /weave-ready/);
                     f.events.push("setup");
+                    f.setupScripts.push(script);
+                    if (
+                      f.setupFault === "lost" ||
+                      f.setupFault === "missing" ||
+                      f.setupFault === "disconnected"
+                    ) {
+                      if (f.setupFault !== "disconnected")
+                        f.setupFault = f.setupFault === "missing" ? "reject" : "";
+                      server.close(1011);
+                      return;
+                    }
+                    if (f.setupFault === "reject") {
+                      f.setupFault = "";
+                      server.send(Buffer.from([3, 1]));
+                      return;
+                    }
                     send("weave-ready\n");
                   }
                   server.send(Buffer.from([3, 0]));

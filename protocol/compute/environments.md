@@ -102,8 +102,9 @@ and replacements. A failed check leaves the receipt intact. After a failed
 creation, deliberately provision a fresh binding with a new private database
 for a new attempt. Preserve the old database and any outstanding work. A
 [Sprite](../../durable/compute/sprites/prepare.ts) uses a private directory
-under `/var/tmp`. Only loopback HTTP and WebSocket fixtures have exercised
-this path. Keep the Host state and database outside any synchronized tree.
+under `/var/tmp`. The [reusable Sprite](README.md#flyio-sprites-wve-319)
+checks the original installation if its setup reply is lost. Keep the Host
+state and database outside any synchronized tree.
 
 Scripts have the authority of the execution account. Clearing inherited
 variables and moving the home directory do not sandbox a permanent Mac or

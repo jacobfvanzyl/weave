@@ -95,7 +95,7 @@ export abstract class LeasedProvider implements ComputeProvider {
   abstract resize(handle: ProcessHandle, size: Size): Promise<void>;
   abstract cancel(handle: ProcessHandle): Promise<void>;
   protected abstract provision(): Promise<void>;
-  protected abstract prepareEnvironment(step: Bootstrap): Promise<void>;
+  protected abstract prepareEnvironment(step: Bootstrap, recheck: () => Bootstrap): Promise<void>;
   protected async materialize(_entry: Reservation): Promise<void> {}
   protected abstract ready(): Promise<void>;
   protected abstract dispatch(entry: Reservation, current?: () => boolean): Promise<void>;
@@ -239,10 +239,15 @@ export abstract class LeasedProvider implements ComputeProvider {
     return this.store.preparation(false).directory;
   }
 
-  async #prepareEnvironment(allowCreate: boolean) {
+  async #prepareEnvironment(allowCreate: boolean, current?: () => boolean) {
     try {
       const intent = this.store.preparation(allowCreate);
-      await this.prepareEnvironment(bootstrap(this.#definition, intent));
+      await this.prepareEnvironment(bootstrap(this.#definition, intent), () => {
+        this.authorize(current);
+        const existing = this.store.preparation(false);
+        if (existing.directory !== intent.directory) throw new EnvironmentUnavailable();
+        return bootstrap(this.#definition, existing);
+      });
     } catch {
       throw new EnvironmentUnavailable();
     }
@@ -350,7 +355,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       this.authorize(current);
       await this.provision();
       this.authorize(current);
-      await this.#prepareEnvironment(r.state === "acquired");
+      await this.#prepareEnvironment(r.state === "acquired", current);
       r.state = "prepared";
       this.store.save(r);
     });
@@ -420,7 +425,7 @@ export abstract class LeasedProvider implements ComputeProvider {
       try {
         await this.ready();
         // A restart or disk change can occur even after a lease attached.
-        await this.#prepareEnvironment(false);
+        await this.#prepareEnvironment(false, current);
         await this.#check(r);
       } catch (error) {
         if (error instanceof EnvironmentUnavailable) throw error;

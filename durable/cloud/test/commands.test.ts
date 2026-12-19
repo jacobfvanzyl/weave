@@ -361,6 +361,42 @@ test(
   },
 );
 
+test("a Sprite setup disconnect never repeats setup or dispatches without proof", options, async (t) => {
+  const { f, mac, p } = await fixture(t, true);
+  await p.operator("compute/authorize", f.grant);
+  const call = device(mac);
+  for (const fault of ["lost", "missing", "reject", "disconnected", "handshake"] as const) {
+    const start = f.setupScripts.length;
+    const launches = f.launches;
+    f.setupFault = fault;
+    const action = {
+      kind: "exec",
+      command: "uname -sm",
+      computer: "fly-sprite",
+      key: fault,
+      waitMs: 8500,
+    } as const;
+    const result = execution(await call(action));
+    const ok = fault === "lost" || fault === "handshake";
+    assert.equal(result.info.state, ok ? "succeeded" : "failed", fault);
+    assert.equal(f.phase, "cold");
+    const scripts = f.setupScripts.slice(start);
+    const create = scripts[0].match(/^\/bin\/mkdir -m 700 (weave-env-[0-9a-f-]{36}) /);
+    assert.ok(create);
+    assert.equal(scripts.filter((s) => s.startsWith("/bin/mkdir ")).length, 1);
+    if (fault !== "handshake") {
+      assert.equal(scripts.length, ok ? 4 : fault === "reject" ? 1 : 2);
+      if (fault !== "reject") {
+        assert.ok(scripts[1].includes(create[1]));
+        assert.match(scripts[1], /-f \.ready/);
+        assert.doesNotMatch(scripts[1], /mkdir|chmod|> \.ready|python3/);
+      }
+    }
+    assert.equal(execution(await call(action)).info.id, result.info.id);
+    assert.equal(f.launches, launches + Number(ok));
+  }
+});
+
 test(
   "named Pi discovery, attachment and tree-free execution use the journal and explicit target",
   options,

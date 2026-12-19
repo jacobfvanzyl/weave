@@ -110,10 +110,10 @@ The [Node Computer pool](../../durable/compute/pool.ts) supplies the same
 with a private SQLite database shared across Threads. Give each logical
 Computer a separate provider and receipt database. In the native service
 factory use `compute: pool.service(caller, policy)` with the authenticated
-Thread ID. File and MCP calls bypass the pool. The agent supplies only
-the shell command. Use the opt-in [Process service](../../durable/processes/README.md)
-to expose background work, Terminals and shared observation to Pi, the
-[CLI](../api/README.md#compute) and the app.
+Thread ID. Direct file operations bypass the pool. On the personal cloud
+deployment, Pi and MCP callers of `weave_exec` name a Computer. The
+[Process service](../../durable/processes/README.md) keeps the execution
+records for Pi, the [CLI](../api/README.md#compute) and the app.
 
 ### Before approval
 
@@ -224,11 +224,19 @@ publication receipts remain readable after cleanup.
 
 The [loopback fixture](../../durable/test/local-sprites.ts) supplies HTTP,
 WebSocket and simulated revision acknowledgements. It never runs a shell.
-The provider prepares its Environment through a separate exec socket and
-assumes a replica at `/workspace`.
-Machine-side capability checks, filesystem containment including symlinks,
-and PandoFS synchronization still need a real attachment implementation.
-No app, CLI or default Thread path selects the live endpoint.
+That fixture assumes a replica at `/workspace`. The personal cloud
+[deployment](../../cloud/README.md) runs on an explicitly assigned private
+Sprite. It uses a separate directory per Working Tree and a different
+directory for Computer-only commands. The [replica transfer](../../durable/cloud/replica/transfer.ts)
+checks the approved revision before dispatch and verifies publication
+before releasing the checkout.
+
+The Environment uses a separate short-lived exec socket. If that connection
+drops during setup on the reusable Sprite, Weave rechecks the target, grant
+and spending limit. It may reconnect once within the preparation timeout.
+After sending any setup bytes, it can only verify the original directory,
+version marker and tool hashes. Missing proof blocks execution. This
+recovery path never resends a user command.
 
 Run from the repository root with the dependencies in durable installed.
 

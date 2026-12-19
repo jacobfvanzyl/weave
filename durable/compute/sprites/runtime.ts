@@ -6,7 +6,7 @@ import { type AssignedMachine, matches } from "./assigned.ts";
 import { cleanupGuard } from "./cleanup.ts";
 import { Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
-import { exchange, prepare } from "./prepare.ts";
+import { exchange, InterruptedExchange, prepare } from "./prepare.ts";
 import { stream, type ReplicaSession, type Talk } from "./stream.ts";
 export type { Replica } from "../leased.ts";
 
@@ -161,10 +161,22 @@ export class SpriteRuntime extends LeasedProvider {
   protected async ready() {
     await this.#api.ready(this.store.machine!, true);
   }
-  protected async prepareEnvironment(step: Bootstrap) {
+  protected async prepareEnvironment(step: Bootstrap, recheck: () => Bootstrap) {
     const claim = step.create ? "/bin/mkdir -m 700 " + step.directory + " || exit 1\n" : "";
     const machine = this.store.machine!;
-    await prepare(this.#api, machine, claim + step.script, this.#lifetime.signal);
+    const signal = AbortSignal.any([this.#lifetime.signal, AbortSignal.timeout(120000)]);
+    try {
+      await prepare(this.#api, machine, claim + step.script, signal);
+    } catch (error) {
+      if (!this.#assigned?.reusable || !(error instanceof InterruptedExchange) || signal.aborted) throw error;
+      // A cold Sprite can lose its private setup connection. Revalidate
+      // identity, spend and authority first. Only a handshake that never
+      // received stdin can still deliver setup. Otherwise check the exact
+      // recorded marker and pins once, without replaying any scripts.
+      await this.#api.ready(machine);
+      const check = recheck();
+      await prepare(this.#api, machine, error.sent ? check.script : claim + step.script, signal);
+    }
     // An exec URL addresses a name. Confirm the same owned, running Sprite
     // still has the expected limits after a potentially long setup.
     await this.#api.ready(machine);
