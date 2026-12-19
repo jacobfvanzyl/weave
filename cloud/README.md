@@ -98,15 +98,18 @@ lost. A conflict offers a separate copy or explicit reload.
 
 Use **Next** and **Previous** to browse up to 128 entries at a time.
 The pages stay on the same revision, including when another device saves.
-**Refresh files** opens the latest revision. Files over the editor limit
-remain visible with their sizes. Browsing does not download their contents.
+**Refresh files** opens the latest revision. Browsing reads only metadata.
+Use **Save a copy** beside a file to download the listed revision, including
+binary files up to 256 MiB. You can cancel while the download is in progress.
+The native app checks the size and SHA-256 before opening the system save
+picker. Keep enough space for the temporary file and the saved copy.
 
-`weave tree read` streams files up to 256 MiB in chunks of at most 256 KiB.
-It pins the first revision unless you specify `--revision`. Redirect binary
-data to a file. If the command fails, the output may contain a prefix, so
-check the exit status before using the download. `weave tree write` accepts
-up to 256 KiB. Use [project import](#import-a-project) or a Process to
-publish larger files.
+`weave tree read` selects the current revision unless you supply
+`--revision`. Redirect binary output to a file. The CLI verifies the entire
+stream before exiting successfully. A failed command may have emitted a
+prefix, so check its exit status before using the download.
+`weave tree write` accepts up to 256 KiB. Use
+[project import](#import-a-project) or a Process to publish larger files.
 
 ```sh
 weave tree ls
@@ -119,8 +122,17 @@ weave tree read assets/archive.bin --revision "$revision" > archive.bin.part &&
   mv archive.bin.part archive.bin
 ```
 
-Paired devices reach the single `working` tree through the signed directory.
-Pi tools use a separate scoped client. No Thread, running Computer or model
+The signed directory advertises `workingTreeDownloadV1` for the single
+`working` tree. A download uses one binary GET at `/tree/file` on the
+paired origin. Each request signs the path, revision, range and ETag with
+the paired device key. A proof works once and needs a device clock within
+one minute of the Worker. After an interruption the native clients can
+make two more attempts, pinning the original revision and resuming at the
+next byte. Closing the app or CLI ends the transfer. A new invocation
+starts at zero. Devices cannot retrieve bucket URLs or staged changes.
+The CLI uses paged reads with older Dispatchers that lack this feature.
+
+Pi tools keep their scoped client for bounded reads. No Thread, running Computer or model
 grant is needed to browse, create, rename or remove files. The bucket is
 private. Its administrators and the service can read the files. Removing a
 file retains its history. There is no PandoFS client-side encryption in this
@@ -324,15 +336,17 @@ disk space and execution time can impose lower limits. In particular the
 10 GiB Sprite needs room for the system, dependencies and temporary files.
 The app's 256 KiB text editor and CLI write limit still apply to individual
 direct edits. The owner importer and the Sprite transfer file bodies in
-pages of up to 4 MiB. Disposable test grants still use small snapshots.
+pages of up to 4 MiB. The Computer streams larger published files from
+one pinned revision and writes them in verified blocks. Disposable test
+grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/917c55a57cfa77fdbaea8dd16fc715f3b77e5451/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/aeb612dcac32b53859641df004f4c205435d6da2/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

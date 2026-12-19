@@ -90,6 +90,7 @@ export class Devices {
   readonly id: string;
   private sql: Sql;
   private atomic: Atomic;
+  private revocations = 0;
 
   constructor(sql: Sql, atomic: Atomic) {
     this.sql = sql;
@@ -99,6 +100,7 @@ export class Devices {
       "CREATE TABLE IF NOT EXISTS devices(id TEXT PRIMARY KEY,name TEXT,jwk TEXT UNIQUE,paired INTEGER,seen INTEGER)",
     );
     sql("CREATE TABLE IF NOT EXISTS offers(hash TEXT PRIMARY KEY,name TEXT,expires INTEGER)");
+    sql("CREATE TABLE IF NOT EXISTS download_proofs(nonce TEXT PRIMARY KEY, expires INTEGER)");
     const [record] = sql("SELECT id FROM dispatcher");
     this.id = record ? String(record.id) : "dispatcher-" + random(16);
     if (!record) sql("INSERT INTO dispatcher VALUES(?)", this.id);
@@ -157,26 +159,46 @@ export class Devices {
 
   async verify(input: unknown, challenge: Challenge) {
     const auth = proof.parse(input);
-    const [row] = this.sql("SELECT name,jwk FROM devices WHERE id=?", auth.deviceId);
-    if (!row || challenge.expiresAt <= Date.now()) throw Error("Unknown device");
+    const msg = ["weave-dispatcher-auth/1", this.id, auth.deviceId, challenge.nonce].join(" ");
+    return this.verifyDevice(auth.deviceId, msg, auth.signature, challenge.expiresAt);
+  }
+
+  private async verifyDevice(id: string, msg: string, signed: string, expires: number) {
+    const [row] = this.sql("SELECT name,jwk FROM devices WHERE id=?", id);
+    if (!row || expires <= Date.now()) throw Error("Unknown device");
     const jwk = JSON.parse(String(row.jwk));
     const pub = await crypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"]);
-    const msg = ["weave-dispatcher-auth/1", this.id, auth.deviceId, challenge.nonce].join(" ");
     const ok = await crypto.subtle.verify(
       { name: "ECDSA", hash: "SHA-256" },
       pub,
-      signature(auth.signature),
+      signature(signed),
       encoder.encode(msg),
     );
-    if (!ok || challenge.expiresAt <= Date.now() || !this.authorized(auth.deviceId))
-      throw Error("Proof refused");
-    this.sql(
-      "UPDATE devices SET seen=? WHERE id=? AND seen<?",
-      Date.now(),
-      auth.deviceId,
-      Date.now() - 60_000,
-    );
-    return { id: auth.deviceId, name: String(row.name) };
+    if (!ok || expires <= Date.now() || !this.authorized(id)) throw Error("Proof refused");
+    this.sql("UPDATE devices SET seen=? WHERE id=? AND seen<?", Date.now(), id, Date.now() - 60_000);
+    return { id, name: String(row.name) };
+  }
+
+  // A direct GET has no WebSocket challenge. Bind the device proof to this
+  // exact request and atomically consume its nonce, including across restarts.
+  async claimDownload(header: string, target: string) {
+    const match = /^WeaveFile (d-[\w-]{12})\.(\d{13})\.([\w-]{22})\.([\w-]{8,96})$/.exec(header);
+    if (!match) throw Error("Missing proof");
+    const [, id, time, nonce, signed] = match;
+    if (Number(time) > Date.now() + 60000) throw Error("Invalid proof time");
+    const expires = Number(time) + 60000;
+    const msg = ["weave-file/1", this.id, id, time, nonce, target].join(" ");
+    await this.verifyDevice(id, msg, signed, expires);
+    this.atomic(() => {
+      const now = Date.now();
+      if (expires <= now || !this.authorized(id)) throw Error("Proof refused");
+      this.sql("DELETE FROM download_proofs WHERE expires<=?", now);
+      this.sql("INSERT INTO download_proofs VALUES(?,?)", nonce, expires);
+    });
+    // A live response prevents hibernation. Avoid a SQL read for each
+    // transport fragment, but recheck after any device is revoked.
+    const epoch = this.revocations;
+    return () => this.revocations === epoch || this.authorized(id);
   }
 
   authorized(id: string) {
@@ -197,5 +219,6 @@ export class Devices {
 
   revoke(id: string) {
     this.sql("DELETE FROM devices WHERE id=?", id);
+    this.revocations++;
   }
 }

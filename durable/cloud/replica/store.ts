@@ -6,6 +6,7 @@ import { z } from "zod";
 import { allowed } from "../../../pandofs/cloud/path.ts";
 import { blockSize } from "../../compute/sprites/stream.ts";
 import type { Base, File, Outcome } from "../checkout.ts";
+import { fileBlocks, type OpenFile } from "../file-stream.ts";
 
 export const hash = z.string().regex(/^[a-f0-9]{64}$/);
 export const path = z.string().refine(allowed);
@@ -38,6 +39,7 @@ export interface Store {
     input: Selection & { cursor?: string | null; limit?: number },
   ): Promise<{ files: Entry[]; next: string | null }>;
   readFiles(input: Selection & { requests: Range[] }): Promise<Block[]>;
+  openFile?: OpenFile;
   stagePart(input: Part): Promise<{ part: string }>;
   stage(input: Page): Promise<{ token: string }>;
   commit(input: Pending): Promise<Outcome>;
@@ -108,10 +110,46 @@ export async function manifest(
   return { digest: summary.digest(), files: summary.files, bytes: summary.bytes };
 }
 
+// A split file travels alone. RPC stream fragments can end anywhere, but
+// the helper's durable prefix receipts are always on block boundaries.
+async function streamBlocks(
+  open: OpenFile,
+  base: Base,
+  file: Entry,
+  accept: (blocks: Block[]) => Promise<void>,
+  start: number,
+) {
+  const stream = await open({ revision: base.revisionId, path: file.path, offset: start });
+  if (typeof stream === "number") throw Error("Replica download unavailable");
+  if (
+    !same(base, stream.base) ||
+    stream.revision !== base.revisionId ||
+    stream.path !== file.path ||
+    stream.id !== file.id ||
+    stream.size !== file.size ||
+    stream.executable !== file.executable ||
+    stream.offset !== start ||
+    stream.length !== file.size - start
+  ) {
+    await stream.body.cancel().catch(() => {});
+    throw Error("Wrong replica stream");
+  }
+  // With a prior prefix the helper verifies the combined digest on disk.
+  const digest = start === 0 ? createHash("sha256") : null;
+  let offset = start;
+  for await (const bytes of fileBlocks(stream, blockSize)) {
+    digest?.update(bytes);
+    if (digest && offset + bytes.length === file.size && digest.digest("hex") !== file.id)
+      throw Error("Wrong replica digest");
+    await accept([{ ...file, offset, bytes }]);
+    offset += bytes.length;
+  }
+}
+
 // Stream verified ranges. Keep both the raw byte count and the number of
 // objects bounded, including empty files. Never retain the whole checkout.
 export async function readBlocks(
-  store: Pick<Store, "readFiles">,
+  store: Pick<Store, "readFiles" | "openFile">,
   selection: Selection,
   files: Entry[],
   accept: (blocks: Block[]) => Promise<void>,
@@ -168,6 +206,11 @@ export async function readBlocks(
     requested = [];
   }
   for (const file of files) {
+    if (store.openFile && !selection.staged && file.size > blockSize) {
+      await flush();
+      await streamBlocks(store.openFile, selection.base, file, accept, verifiedPrefix);
+      continue;
+    }
     let offset = verifiedPrefix;
     do {
       const length = Math.min(blockSize, file.size - offset);

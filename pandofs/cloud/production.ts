@@ -8,6 +8,7 @@ import { WorkingTree } from "../working-tree.ts";
 import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/entry.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
+import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/file-stream.ts";
 import type { Base, Copies, Publication } from "../../durable/cloud/checkout.ts";
 import type { Store, Page, Part, Pending } from "../../durable/cloud/replica/store.ts";
 import { filesOnly, selection } from "../../durable/native/selection.ts";
@@ -62,6 +63,7 @@ export class Compute extends DurableObject<Live> {
         publish: (data) => binding(env).publish(data),
         manifest: (input) => binding(env).manifest(input),
         readFiles: (input) => binding(env).readFiles(input),
+        openFile: (input) => binding(env).stream(input),
         stage: (input) => binding(env).stage(input),
         stagePart: (input) => binding(env).stagePart(input),
         commit: (input) => binding(env).commit(input),
@@ -123,6 +125,7 @@ export class Dispatcher extends Basic {
   protected override hasTree() {
     return configured(this.env);
   }
+  protected override openFile = (request: FileRequest) => binding(this.env).stream(request);
   protected override async tree(action: TreeAction) {
     return binding(this.env).paired(action);
   }
@@ -136,6 +139,7 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   private pages: Promise<void> = Promise.resolve();
   private earliest = 0;
   private opened?: PrivateRepository;
+  private streams = 0;
   private async open() {
     if (this.opened) return this.opened;
     const repo = privateRepository({
@@ -228,6 +232,41 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
   }
   current() {
     return this.order(false, (repo) => repo.head());
+  }
+  // The published revision is immutable. Hold the head queue only through
+  // selection, never while waiting for the remote reader. Each stream can
+  // have a verified block and a prefetched block resident in this isolate.
+  async stream(input: FileRequest): Promise<FileStream | FileFailure> {
+    if (!allowed(input.path)) return 403;
+    if (this.streams >= 2) return 429;
+    this.streams++;
+    try {
+      const file = await this.order(false, async (repo) => {
+        const revision = input.revision ?? (await repo.head()).revisionId;
+        return repo.openFile({
+          revision: revision as PrivateBase["revisionId"],
+          path: input.path,
+          offset: input.offset,
+        });
+      });
+      // A native byte stream carries backpressure and cancellation over
+      // RPC. Files larger than the RPC message size never cross as a value.
+      const { readable, writable } = new IdentityTransformStream();
+      void file.body
+        .pipeTo(writable)
+        .catch(() => {})
+        .finally(() => this.streams--);
+      return { ...file, body: readable };
+    } catch (error) {
+      this.streams--;
+      if (error instanceof TreeError) {
+        if (error.code === "range") return 416;
+        if (error.code === "missing" || error.code === "not_file") return 404;
+        if (error.code === "forbidden") return 403;
+        if (error.code === "invalid") return 400;
+      }
+      return 503;
+    }
   }
   // Limit transfer memory to one page. These calls use an exact retained
   // base and only write immutable objects. Release the head queue after

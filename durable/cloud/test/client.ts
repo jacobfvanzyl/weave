@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once, on } from "node:events";
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { WebSocket } from "ws";
 import { api, carry, directory, route } from "../transport.ts";
 import type { Pilot } from "./runtime.ts";
@@ -60,6 +60,38 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     const signature = sign("sha256", Buffer.from(data), keys.privateKey).toString("base64url");
     return hello({ method: "device", deviceId, signature });
   }
+  function downloadHeaders(
+    path: string,
+    revision?: string,
+    resume?: { offset: number; id: string },
+    time = Date.now(),
+  ) {
+    const nonce = randomBytes(16).toString("base64url");
+    const encoded = Buffer.from(path).toString("base64url");
+    const headers = new Headers({ "X-Weave-Path": encoded });
+    if (revision) headers.set("X-Weave-Revision", revision);
+    if (resume) {
+      headers.set("Range", "bytes=" + resume.offset + "-");
+      headers.set("If-Match", '"' + resume.id + '"');
+    }
+    const device = paired.device.id;
+    const text = [
+      "weave-file/1",
+      paired.id,
+      device,
+      time,
+      nonce,
+      "GET",
+      p.origin + "/tree/file",
+      encoded,
+      revision ?? "-",
+      headers.get("Range") ?? "-",
+      headers.get("If-Match") ?? "-",
+    ].join(" ");
+    const signature = sign("sha256", Buffer.from(text), keys.privateKey).toString("base64url");
+    headers.set("Authorization", "WeaveFile " + [device, time, nonce, signature].join("."));
+    return headers;
+  }
   async function connect(protocol = api) {
     const s = await socket(p, protocol);
     const active = await s.request<Hello>("dispatcher/hello", proof(await s.request("dispatcher/challenge")));
@@ -118,5 +150,5 @@ export async function pair(p: Pilot, offer?: Awaited<ReturnType<Pilot["offer"]>>
     };
     return { ...s, send, initial, until, log, generation, submit };
   }
-  return { ...paired, proof, connect, open, catalog, create, thread };
+  return { ...paired, proof, downloadHeaders, connect, open, catalog, create, thread };
 }

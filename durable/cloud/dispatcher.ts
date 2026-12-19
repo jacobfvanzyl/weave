@@ -11,6 +11,8 @@ import type {
 import type { Atomic, OverviewUpdate, Sql } from "../native/types.ts";
 import type { Allow } from "../native/templates.ts";
 import { Devices } from "./devices.ts";
+import { download, downloadRoute } from "./download.ts";
+import type { OpenFile } from "./file-stream.ts";
 import { api, carry, route, Refusal, Transport, type Delivery } from "./transport.ts";
 import type { CloudThread } from "./authority.ts";
 import { blocked, planHost, type ModelGrant } from "./model.ts";
@@ -51,6 +53,17 @@ export default {
     )
       return refuse();
     const origin = request.headers.get("origin");
+    if (url.pathname === downloadRoute) {
+      if (
+        request.method !== "GET" ||
+        request.body !== null ||
+        origin !== null ||
+        request.headers.has("Upgrade") ||
+        !request.headers.get("Authorization")?.startsWith("WeaveFile ")
+      )
+        return refuse();
+      return dispatcher(env).fetch(request);
+    }
     if (url.pathname === "/" && request.method === "GET") {
       const protocol = request.headers.get("Sec-WebSocket-Protocol");
       if (origin !== null && origin !== "capacitor://localhost") return refuse();
@@ -107,6 +120,8 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
   protected atomic: Atomic;
   protected catalog: ReturnType<typeof openDirectory>;
   private transport: Transport;
+  private devices: Devices;
+  protected openFile?: OpenFile;
   private triggers: ReturnType<typeof schedules>;
   private alarmWork: Promise<void> = Promise.resolve();
 
@@ -122,6 +137,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
       (job) => env.THREADS.getByName(job.thread).trigger(job),
     );
     const devices = new Devices(this.sql, this.atomic);
+    this.devices = devices;
     this.catalog = openDirectory(
       this.sql,
       this.atomic,
@@ -134,7 +150,14 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
       ctx,
       devices,
       {
-        features: () => ["carry", "projects", "nativeThreadsV2", "nativeDirectoryV1", ...this.features()],
+        features: () => [
+          "carry",
+          "projects",
+          "nativeThreadsV2",
+          "nativeDirectoryV1",
+          ...this.features(),
+          ...(this.hasTree() && this.openFile ? ["workingTreeDownloadV1"] : []),
+        ],
         owns: (id) => this.catalog.owns(id),
         request: (method, params) => this.request(method, params),
         owner: (method, params) => this.owner(method, params),
@@ -192,6 +215,7 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     const reply = this.catalog.handle(request, this.hasProcesses());
     if (reply.kind === "features") {
       if (this.hasTree()) reply.features.push("workingTreeV1");
+      if (this.hasTree() && this.openFile) reply.features.push("workingTreeDownloadV1");
       if (this.env.MODEL && (await blocked(this.env))) reply.features.push("inferenceBlocked");
     }
     return reply;
@@ -274,6 +298,10 @@ export abstract class CloudDispatcher extends DurableObject<Env> {
     return this.transport.owner(method, params);
   }
   fetch(request: Request) {
+    if (new URL(request.url).pathname === downloadRoute)
+      return this.openFile
+        ? download(request, this.devices, this.openFile)
+        : new Response(null, { status: 404 });
     return this.transport.upgrade(request.headers.get("Sec-WebSocket-Protocol")!);
   }
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {

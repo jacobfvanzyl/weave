@@ -15,7 +15,24 @@ test(
   { skip: !binary || process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 120000 },
   async (t) => {
     assert.ok(binary && isAbsolute(binary));
-    const p = await privateTree(t);
+    // Keep small reads available to the tablet. Fail if the CLI tries to
+    // reconstruct the large fixture through the paged directory protocol.
+    const p = await privateTree(t, (cfg) => {
+      const modules = cfg.manifest!.modules;
+      modules["production.mjs"] = modules["pilot.mjs"];
+      modules["pilot.mjs"] = {
+        type: "esm",
+        contents: `
+          import { Tree as PrivateTree } from "./production.mjs";
+          export { default, Authority, Compute, Dispatcher, ModelGrant } from "./production.mjs";
+          export class Tree extends PrivateTree {
+            paired(action) {
+              if (action.kind === "read" && action.path === "large.bin") throw Error("Stream required");
+              return super.paired(action);
+            }
+          }`,
+      };
+    });
     const dir = await mkdtemp(join(tmpdir(), "weave-cli-pair-"));
     t.after(() => rm(dir, { force: true, recursive: true }));
     const { url, code } = await p.offer("Development console");
@@ -84,7 +101,7 @@ test(
     const replacement = randomBytes(256 << 10);
     await cli(["tree", "write", "large.bin", "--expected", snapshot.revision], replacement);
     const streamed = await cli(["tree", "read", "large.bin", "--revision", snapshot.revision]);
-    assert.ok(streamed.equals(large), "all 37 chunks of the retained revision must match");
+    assert.ok(streamed.equals(large), "the full retained revision must match");
     assert.ok((await cli(["tree", "read", "large.bin"])).equals(replacement));
     assert.deepEqual(p.outbound, []);
   },
