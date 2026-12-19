@@ -363,6 +363,10 @@ export class NativeThreads {
   }
 
   async command(action: CommandAction): Promise<CommandResult> {
+    // A hibernating pairing can span a Worker upgrade. On opening or
+    // refreshing Computers, recheck a missing capability on the directory
+    // channel. The parallel activity and attachment reads share that probe.
+    if (action.kind === 'inventory' && !this.#service.named) this.#features = undefined;
     if (!(await this.#supports('computeV1'))) throw Error('Connect to a Dispatcher with named Computers.');
     const reply = await this.#request({ kind: 'command', action });
     if (reply.kind === 'command') {

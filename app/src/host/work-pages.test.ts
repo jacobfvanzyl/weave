@@ -167,6 +167,40 @@ it('renegotiates on reconnect and cannot reuse an old decision on an ID-only aut
   expect(client.ids()).toEqual([second]);
 });
 
+it('discovers Computers after an in-place Worker upgrade without reconnecting the pairing', async () => {
+  let upgraded = false;
+  const { client, requests } = directory((request) => {
+    if (request.kind === 'features')
+      return upgraded ? { kind: 'features', features: [...features.features, 'computeV1'] } : features;
+    if (request.kind === 'command') {
+      const kind = request.action.kind;
+      if (kind === 'inventory') return { kind: 'command', result: { kind, computers: [] } };
+      if (kind === 'attachments') return { kind: 'command', result: { kind, attachments: [] } };
+      if (kind === 'commands') return { kind: 'command', result: { kind, commands: [], before: null } };
+    }
+    throw Error('Unexpected directory method');
+  });
+
+  await client.supportsResourceChoices();
+  expect(client.service().named).toBeFalsy();
+  await expect(client.command({ kind: 'inventory' })).rejects.toThrow('named Computers');
+  expect(requests.every((r) => r.kind === 'features')).toBe(true);
+  const before = requests.length;
+  upgraded = true;
+  const refresh = () =>
+    Promise.all([
+      client.command({ kind: 'inventory' }),
+      client.command({ kind: 'attachments' }),
+      client.command({ kind: 'commands' }),
+    ]);
+  await refresh();
+  expect(client.service().named).toBe(true);
+  await refresh();
+  expect(requests.slice(before).map((r) => r.kind)).toEqual([
+    'features', 'command', 'command', 'command', 'command', 'command', 'command',
+  ]);
+});
+
 it('keeps service discovery separate from inventory and refreshes it across a Worker update', async () => {
   let live = true;
   const {client} = directory(request => {
