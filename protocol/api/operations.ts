@@ -4,6 +4,7 @@ import type {
   Cursor,
   CloudProject,
   ComputePolicy,
+  ComputerRegistration,
   ComputeResult,
   GitResult,
   ProjectThread,
@@ -52,13 +53,30 @@ const definition = {
   additionalProperties: false,
 } as const;
 const template = { ...string, description: "An exact Template revision, e.g. reviewer@2." };
+const registration = {
+  type: "object",
+  properties: {
+    id: string,
+    origin: string,
+    publicKey: string,
+    os: string,
+    arch: string,
+    tools: { type: "array", items: string, maxItems: 64, uniqueItems: true },
+    hardware: { type: "array", items: string, maxItems: 32, uniqueItems: true },
+  },
+  required: ["id", "origin", "publicKey", "os", "arch", "tools", "hardware"],
+  additionalProperties: false,
+} as const;
 const computePolicy = {
   type: "object",
   properties: {
     computers: { type: "array", items: string, minItems: 1, maxItems: 32, uniqueItems: true },
     permissions: {
       type: "array",
-      items: { type: "string", enum: ["inspect", "logs", "run", "background", "stop", "terminal", "control"] },
+      items: {
+        type: "string",
+        enum: ["inspect", "logs", "run", "background", "stop", "terminal", "control"],
+      },
       uniqueItems: true,
     },
     treeAccess: { type: "string", enum: ["none", "read", "write"] },
@@ -92,6 +110,7 @@ const computePolicy = {
   additionalProperties: false,
 } as const;
 type Field =
+  | typeof registration
   | typeof computePolicy
   | typeof string
   | typeof data
@@ -100,6 +119,7 @@ type Field =
   | typeof integer
   | typeof definition;
 type Outputs = {
+  computers: Extract<ComputeResult, { kind: "computers" }>;
   computeGrant: Extract<ComputeResult, { kind: "grant" }>;
   computeGrants: Extract<ComputeResult, { kind: "grants" }>;
   computeReviews: Extract<ComputeResult, { kind: "approvals" }>;
@@ -325,6 +345,30 @@ export const operations = {
     "tree",
     { project, path: string, expected: string, key },
     ["project"],
+  ),
+  "compute.register": operation(
+    "Register an opted-in Host's public identity and capabilities. A permanent shell runs with the Host account's permissions.",
+    "owner",
+    "computers",
+    { registration },
+  ),
+  "compute.computers": operation(
+    "List permanent Computers and their connection state.",
+    "owner",
+    "computers",
+    {},
+  ),
+  "compute.unregister": operation(
+    "Revoke the exact permanent Computer registration. Keep local files and its Host join.",
+    "owner",
+    "computers",
+    { id: string, publicKey: string },
+  ),
+  "compute.reconnect": operation(
+    "Ask an online Computer to reconnect without restarting running Processes.",
+    "owner",
+    "computers",
+    { id: string },
   ),
   "compute.issue": operation(
     "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",
@@ -567,17 +611,19 @@ export const operations = {
 export type Method = keyof typeof operations;
 /** A stream yields one result per event. */
 export type Output<M extends Method> = Outputs[(typeof operations)[M]["output"]];
-type ValueOf<F> = F extends typeof computePolicy
-  ? ComputePolicy
-  : F extends typeof definition
-    ? TemplateDefinition
-    : F extends typeof after
-      ? Cursor
-      : F extends typeof boolean
-        ? boolean
-        : F extends typeof integer
-          ? number
-          : string;
+type ValueOf<F> = F extends typeof registration
+  ? ComputerRegistration
+  : F extends typeof computePolicy
+    ? ComputePolicy
+    : F extends typeof definition
+      ? TemplateDefinition
+      : F extends typeof after
+        ? Cursor
+        : F extends typeof boolean
+          ? boolean
+          : F extends typeof integer
+            ? number
+            : string;
 type Input<M extends Method> = (typeof operations)[M]["input"];
 type Fields<M extends Method> = { [K in keyof Input<M>["properties"]]: ValueOf<Input<M>["properties"][K]> };
 export type Args<M extends Method> = Partial<Fields<M>> &

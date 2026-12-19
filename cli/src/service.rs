@@ -60,6 +60,25 @@ fn manager() -> anyhow::Result<Manager> {
     )
 }
 
+/// The outbound connector is independent of the existing Host and Dispatcher.
+/// Installing it must never stop or replace either service.
+pub fn computer(path: &Path, install: bool) -> anyhow::Result<()> {
+    match manager()? {
+        Manager::Launchd => launchd::computer(path, install),
+        Manager::Systemd => systemd::computer(path, install),
+    }
+}
+
+pub(super) fn write_service(path: &Path, contents: &str) -> anyhow::Result<()> {
+    use std::io::Write as _;
+    std::fs::create_dir_all(path.parent().context("missing service directory")?)?;
+    let mut file = std::fs::File::create_new(path)
+        .context("Computer service already installed or not writable")?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    Ok(())
+}
+
 /// The name of this computer's service manager.
 pub fn manager_name() -> &'static str {
     match Manager::here() {

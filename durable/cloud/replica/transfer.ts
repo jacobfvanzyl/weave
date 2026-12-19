@@ -79,7 +79,9 @@ async function installMissing(
         items,
         async (blocks) => {
           const slices = blocks.map((b) => [b.path, b.offset, b.bytes.byteLength]);
-          required(await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))));
+          required(
+            await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))),
+          );
           if (hashes) {
             const b = blocks[0];
             if (b.offset + b.bytes.byteLength < b.size) {
@@ -202,7 +204,14 @@ async function collectPage(
 // All durable data here is metadata. A stage token identifies immutable
 // objects in private storage. The stopped replica survives every uncertain
 // page and the exact same base and page are used after a lost response.
-export function replica(db: Database, store: Store, machine: string, source: string, requests = 512) {
+export function replica(
+  db: Database,
+  store: Store,
+  machine: string,
+  source: string,
+  requests = 512,
+  permanent = false,
+) {
   initializeReplica(db);
   db.prepare("INSERT OR IGNORE INTO replicas(machine,folder) VALUES(?,?)").run(
     machine,
@@ -227,7 +236,13 @@ export function replica(db: Database, store: Store, machine: string, source: str
       const prior = cache();
       const installed = await session(async (talk) => {
         const start = await open(talk, "install");
-        if (!prior.applying && prior.digest && start.files && prior.digest !== start.digest)
+        if (
+          permanent
+            ? prior.digest
+              ? prior.digest !== start.digest
+              : start.files > 0
+            : !prior.applying && prior.digest && start.files && prior.digest !== start.digest
+        )
           throw Error("Unexpected local changes on the idle Computer");
         let approved = start.digest;
         if (prior.applying || prior.revision !== base.revisionId || prior.digest !== approved) {
@@ -253,6 +268,15 @@ export function replica(db: Database, store: Store, machine: string, source: str
               // Finish the authenticated exchange before accepting a pause.
               if (error instanceof TransferPending) {
                 if (!loaded) required(await control(talk, { kind: "remember" }));
+                if (permanent) {
+                  // The next page must start from the same private checkout.
+                  // Never interpret a deletion while paused as a cold cache.
+                  const checkpoint = stats.parse(await control(talk, { kind: "snapshot" }));
+                  db.prepare("UPDATE replicas SET digest=? WHERE machine=?").run(
+                    checkpoint.digest,
+                    machine,
+                  );
+                }
                 return { pending: error, approved };
               }
               throw error;
@@ -314,11 +338,9 @@ export function replica(db: Database, store: Store, machine: string, source: str
       const base = { revision: at, revisionId: String(row.base) };
       if (!state.sealed) {
         const checkpoint = windowFor(requests);
-        db.prepare("INSERT OR IGNORE INTO collections(path,operation,remaining,ticket) VALUES(?,?,2,?)").run(
-          key,
-          operation,
-          crypto.randomUUID(),
-        );
+        db.prepare(
+          "INSERT OR IGNORE INTO collections(path,operation,remaining,ticket) VALUES(?,?,2,?)",
+        ).run(key, operation, crypto.randomUUID());
         const claimed = db
           .prepare(
             "UPDATE collections SET remaining=remaining-1 WHERE path=? AND operation=? AND remaining>0",

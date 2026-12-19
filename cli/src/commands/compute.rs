@@ -1,6 +1,7 @@
 //! Only a paired person can issue grants and authorize guest plans.
 //! A connection secret is never a command argument or a directory payload.
 use std::fs::OpenOptions;
+use std::io::Read as _;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
@@ -15,6 +16,7 @@ use anyhow::ensure;
 use clap::Subcommand;
 use sha2::Digest as _;
 use sha2::Sha256;
+use weave_host::compute::outbound;
 use weave_remote::pairing::random_id;
 use weave_thread_protocol::v2::ComputeAction as Action;
 use weave_thread_protocol::v2::ComputeBilling;
@@ -40,6 +42,37 @@ pub struct Args {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Prepare this Computer for one Dispatcher. Print only the public registration.
+    Prepare {
+        /// Stable lowercase Computer ID. Revoked IDs cannot be reused.
+        id: String,
+        /// HTTPS origin of your Weave Dispatcher.
+        #[arg(long)]
+        url: String,
+    },
+    /// Authorize a Computer on the paired Dispatcher from its public JSON on stdin.
+    Register {
+        /// Allow approved commands to run as the Computer's OS account.
+        #[arg(long, required = true)]
+        allow_local_account: bool,
+    },
+    /// List registered Computers, capabilities and connectivity from the paired Dispatcher.
+    Status,
+    /// Disconnect this Computer and permanently retire its identity. Running programs can continue locally.
+    Unregister {
+        id: String,
+        /// Public identity from compute status, to prevent removing a different Computer.
+        #[arg(long)]
+        public_key: String,
+    },
+    /// Ask a Computer to reconnect without restarting its programs.
+    Reconnect { id: String },
+    /// Install the outbound Computer service for this user, separate from the Host join.
+    Install,
+    /// Remove the local outbound service. Keep the key, permanent directories and Host join.
+    Disable,
+    /// Serve this Computer in the foreground until interrupted.
+    Serve,
     /// Manage one grant per authenticated connection. Sessions sharing it share all limits.
     #[command(subcommand)]
     Grants(Box<Grants>),
@@ -382,6 +415,30 @@ fn next(before: &Option<u64>) {
 }
 fn display(reply: &Reply) {
     match reply {
+        Reply::Computers { computers } => {
+            if computers.is_empty() {
+                println!("No registered Computers.")
+            }
+            for computer in computers {
+                let r = &computer.registration;
+                let state = if computer.revoked {
+                    "revoked"
+                } else if computer.online {
+                    "online"
+                } else {
+                    "offline"
+                };
+                println!("{}  {}  {} {}  {}", r.id, state, r.os, r.arch, r.origin);
+                println!("  Local OS account. Tools {}", r.tools.join(", "));
+                if !r.hardware.is_empty() {
+                    println!("  Hardware {}", r.hardware.join(", "));
+                }
+                if let Some(when) = computer.last_connected {
+                    println!("  Last connected {}", time(when));
+                }
+                println!("  --public-key {}", r.public_key);
+            }
+        }
         Reply::Grant { grant } => display_grant(grant),
         Reply::Grants { grants, before } => {
             if grants.is_empty() {
@@ -429,6 +486,11 @@ fn display(reply: &Reply) {
                     },
                     r.limit_ms / 1000
                 );
+                if r.profile == "personal" {
+                    println!(
+                        "  Runs as the local OS account. Its files and services are accessible."
+                    );
+                }
                 if r.shared {
                     println!("  Shared machine. This command may reach other Project directories.");
                 }
@@ -476,7 +538,48 @@ fn display(reply: &Reply) {
 }
 
 pub async fn command(args: Args) -> anyhow::Result<ExitCode> {
+    let dir =
+        || -> anyhow::Result<PathBuf> { Ok(crate::paired::dir()?.with_file_name("computer")) };
     let result = match args.command {
+        Command::Prepare { id, url } => {
+            let registration = outbound::prepare(&dir()?, id, url)?;
+            println!("{}", serde_json::to_string(&registration)?);
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Install => {
+            let path = dir()?;
+            outbound::check(&path)?;
+            crate::service::computer(&path, true)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Disable => {
+            let path = dir()?;
+            outbound::idle(&path)?;
+            crate::service::computer(&path, false)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Serve => {
+            outbound::serve(&dir()?).await?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Command::Status => send(Action::Computers {}).await?,
+        Command::Register {
+            allow_local_account,
+        } => {
+            ensure!(allow_local_account, "confirmation required");
+            let mut input = Vec::new();
+            std::io::stdin().lock().take(8193).read_to_end(&mut input)?;
+            ensure!(input.len() <= 8192, "registration too large");
+            let registration = serde_json::from_slice(&input)
+                .context("pipe the output of weave compute prepare")?;
+            send(Action::Register { registration })
+                .await
+                .context("check the origin, capabilities and registered identities")?
+        }
+        Command::Unregister { id, public_key } => {
+            send(Action::Unregister { id, public_key }).await?
+        }
+        Command::Reconnect { id } => send(Action::Reconnect { id }).await?,
         Command::Grants(cmd) => manage(*cmd).await?,
         Command::Approvals { before } => send(Action::Approvals { before }).await?,
         Command::Approve {

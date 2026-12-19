@@ -90,6 +90,8 @@ type MaybeAsync<T> = T | Promise<T>;
 export type Service = ComputeService<Operation, Receipt>;
 export type Services = {
   // Only explicit offers from the trusted service may be selected by the person.
+  /** Refresh an optional remote inventory before a person reads or changes it. */
+  refreshResources?(): Promise<void>;
   resources?(): readonly ResourceOption[];
   defaults?: Selection;
   session(id: string): Selection | null;

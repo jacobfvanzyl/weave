@@ -1,0 +1,161 @@
+// One permanent, private checkout per Computer and Project. No authority
+// over attached user folders, no Sprite dependency and no deletion on release.
+import { Buffer } from "node:buffer";
+import type { ComputerRegistration, RegisteredComputer } from "../../protocol/thread/v2.ts";
+import { MachineProvider } from "../compute/machine.ts";
+import type { Database } from "../compute/database.ts";
+import type { ComputerPool } from "../compute/pool.ts";
+import type { Reservation } from "../compute/receipts.ts";
+import { digest } from "../compute/proposal.ts";
+import { resolveEnvironment } from "../compute/environment.ts";
+import { execution, filesOnly } from "../compute/resources.ts";
+import type { ReplicaSession } from "../compute/sprites/stream.ts";
+import type { Computers } from "./machines.ts";
+import { replica, type Replica } from "./replica/transfer.ts";
+import type { Store } from "./replica/store.ts";
+import { initializeTransfers } from "./transfer.ts";
+
+export function installed(tree: string, info: ComputerRegistration) {
+  const { id, os, arch, tools, hardware } = info;
+  const plan = resolveEnvironment({
+    tree,
+    environment: { id: os, version: "1", setup: "test -x /bin/bash && test -x /usr/bin/python3" },
+  });
+  const profile = { id: "personal", trust: "local-account", requires: { os, tools: ["bash", "python3"] } };
+  const placement = {
+    computer: { id, lifetime: "permanent" as const, capabilities: { os, arch, tools, hardware } },
+    tree,
+    environment: plan.environment,
+    profile,
+  };
+  return { placement, plan, grant: "registered-" + digest(info) };
+}
+
+export function permanentOptions(
+  tree: string,
+  label: string,
+  computers: RegisteredComputer[],
+  showStatus = true,
+) {
+  return computers
+    .filter((r) => !r.revoked)
+    .map(({ registration: info, online }) => {
+      const { placement } = installed(tree, info);
+      const name =
+        label +
+        " · " +
+        info.id +
+        " (" +
+        info.os +
+        ", " +
+        info.arch +
+        (online || !showStatus ? "" : ", offline") +
+        ")";
+      // There is no automatic default for a permanent OS account.
+      return execution(filesOnly("files", tree, name), placement.environment, placement.profile.id, [
+        info.id,
+      ])[1];
+    });
+}
+
+// Receipts is a single-installation ledger. Prefix its private table and
+// trigger identifiers only. The pool, jobs, and staging tables stay shared.
+// These statements are static SQL from Receipts. Data only uses parameters.
+function receipts(db: Database, key: string): Database {
+  const prefix = "pc_" + digest(key).slice(0, 32) + "_";
+  const scope = (q: string) =>
+    q.replace(
+      /\b(host|preparation|computer|computer_source|forget_installation|leases|output|scrollback)\b/g,
+      prefix + "$1",
+    );
+  return {
+    exec: (q) => db.exec(scope(q)),
+    prepare: (q) => db.prepare(scope(q)),
+    transactionSync: db.transactionSync,
+  };
+}
+
+class Permanent extends MachineProvider {
+  readonly #connect;
+  readonly #replica: Replica;
+  constructor(db: Database, tree: string, store: Store, machines: Computers, info: ComputerRegistration) {
+    const { placement, plan, grant } = installed(tree, info);
+    const key = grant + "/" + tree;
+    const copy = replica(db, store, key, "", 512, true);
+    super(
+      {
+        placement,
+        plan,
+        db: receipts(db, key),
+        replica: {
+          exclusive: true,
+          revision: async (id) => (id === tree ? (await store.current()).revision : -1),
+          checkpoint: async (_tree, at, id, final) => {
+            if (!final) return at;
+            const entry = [...this.store.active.values()].find((e) => e.run?.handle.id === id);
+            if (!entry?.run?.exit || entry.run.lost) throw Error("Missing exit proof");
+            return copy.capture(entry.lease.id, at, id, this.#session);
+          },
+        },
+      },
+      grant,
+    );
+    this.#replica = copy;
+    const folder = copy.directory.slice("/var/tmp/".length);
+    this.#connect = () => machines.channel(info.id, folder);
+  }
+  override inventory() {
+    return { ...super.inventory(), terminals: true };
+  }
+  protected openChannel() {
+    return this.#connect();
+  }
+  readonly #session: ReplicaSession = async (use) => {
+    const link = await this.connect();
+    const value = await use(async (packet, bytes) => {
+      const result = await link.call<{ value: unknown; data: string }>("replica", "", {
+        packet,
+        ...(bytes ? { data: Buffer.from(bytes).toString("base64") } : {}),
+      });
+      if (typeof result.data !== "string") throw Error("Malformed Computer transfer");
+      return { value: result.value, body: Buffer.from(result.data, "base64") };
+    });
+    await link.call("closeReplica");
+    return value;
+  };
+  protected override materialize(entry: Reservation) {
+    return this.#replica.install(entry.lease.id, entry.request.revision, this.#session);
+  }
+}
+
+export function permanent(
+  db: Database,
+  tree: string,
+  store: Store,
+  pool: ComputerPool,
+  machines?: Computers,
+) {
+  const providers = new Map<string, Permanent>();
+  if (machines) initializeTransfers(db, true);
+  return {
+    refresh() {
+      if (!machines) return [];
+      const list = machines.list();
+      for (const { registration: info, revoked } of list) {
+        if (providers.has(info.id) || revoked) continue;
+        const provider = new Permanent(db, tree, store, machines, info);
+        pool.add({
+          provider,
+          price: { runMicros: 0, warmMinuteMicros: 0 },
+          online: () => machines.online(info.id),
+        });
+        providers.set(info.id, provider);
+      }
+      return list;
+    },
+    busy: () => Array.from(providers.values()).some((p) => p.inventory().busy),
+    close: async () => {
+      for (const p of providers.values()) await p.close();
+    },
+  };
+}

@@ -60,8 +60,9 @@ Environment and leave the Computer on **Automatic** or choose a specific
 one. **Pin to Thread** keeps the current defaults even after moving home.
 The choice follows this Thread to other devices. It starts no work.
 Pending approvals and running Processes keep their original targets.
-The installed development pilot offers a synthetic tree and one isolated
-Linux Computer. A paired Host alone supplies neither.
+On a cloud installation, use [Computer registration](durable/cloud/registered.md)
+to make a Mac or Linux account available alongside a private Sprite.
+Host pairing and folder sync grant no execution rights.
 
 Use **Processes → New Process** for a separate launch. Review the exact Computer,
 revision, Environment and cost before approving. See the [CLI examples](protocol/api/README.md#resource-selection).

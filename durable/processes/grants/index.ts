@@ -221,6 +221,7 @@ export class ComputeGrants extends Ledger {
         const options = result.choices.options.map((o) => ({
           ...o,
           capabilities: o.computer ? jobs.pool.capabilities(o.computer) : null,
+          online: !!o.computer && jobs.pool.online(o.computer),
         }));
         return { ...result, choices: { ...result.choices, options } };
       }

@@ -221,6 +221,7 @@ export class Processes implements Context, Access {
               return (
                 caps &&
                 supports(caps, constraints) &&
+                (!constraints.trust || caps.trust === constraints.trust) &&
                 (!constraints.computer || o.computer === constraints.computer) &&
                 (!constraints.environment || o.environment === constraints.environment) &&
                 (!constraints.profile || o.profile === constraints.profile)

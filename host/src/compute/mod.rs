@@ -1,6 +1,7 @@
 //! One trusted Unix account, one attached root. The private socket is available
 //! only to that account. No arbitrary command method on paired device connections.
 mod git;
+pub mod outbound;
 mod process;
 
 use std::collections::BTreeMap;

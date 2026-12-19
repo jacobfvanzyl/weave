@@ -298,6 +298,30 @@ fn escape(value: &str) -> String {
         .replace('>', "&gt;")
 }
 
+pub(super) fn computer(dir: &Path, install: bool) -> anyhow::Result<()> {
+    let label = "local.weave.computer";
+    let plist = agent_plist(label).context("missing LaunchAgents directory")?;
+    let domain = format!("gui/{}", owner_of(dir)?);
+    let target = format!("{domain}/{label}");
+    if !install {
+        if launchctl(&["print", &target]).is_ok() {
+            launchctl(&["bootout", &target])?;
+        }
+        std::fs::remove_file(plist)?;
+        return Ok(());
+    }
+    let program = startable(executable()?, "weave compute install")?;
+    let contents = render(
+        label,
+        &program,
+        &["compute", "serve"],
+        &dir.join("computer.log"),
+        &passed_on(),
+    );
+    super::write_service(&plist, &contents)?;
+    launchctl(&["bootstrap", &domain, &plist.display().to_string()])
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;

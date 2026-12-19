@@ -66,25 +66,30 @@ export class ComputerPool {
     this.#external = externalClock;
     this.#maxWarmMs = maxWarmMs;
     this.#queueMs = queueMs;
-    const owners = new Set<string>();
-    for (const offer of computers) {
-      const {
-        placement: {
-          computer: { id },
-        },
-        exclusive,
-        source,
-      } = offer.provider.inventory();
-      if (!id || this.#computers.has(id)) throw Error("Duplicate or missing Computer");
-      for (const resource of [source, ...exclusive]) {
-        if (owners.has(resource)) throw Error("Overlapping Computer ownership");
-        owners.add(resource);
-      }
-      this.#computers.set(id, offer);
-    }
+    for (const offer of computers) this.add(offer);
     this.database = db;
     this.#queue = new Queue(db, budgetMicros);
     this.#schedule();
+  }
+
+  // Registration is additive. Changing an existing binding in place would
+  // redirect leases and operations that were approved against that ID.
+  readonly #owners = new Set<string>();
+  add(offer: Offer) {
+    if (this.#closed) throw Error("Pool closed");
+    const {
+      placement: {
+        computer: { id },
+      },
+      exclusive,
+      source,
+    } = offer.provider.inventory();
+    if (!id || this.#computers.has(id)) throw Error("Duplicate or missing Computer");
+    const claims = [source, ...exclusive];
+    if (new Set(claims).size !== claims.length || claims.some((v) => this.#owners.has(v)))
+      throw Error("Overlapping Computer ownership");
+    for (const resource of claims) this.#owners.add(resource);
+    this.#computers.set(id, offer);
   }
 
   // Only query IDs already present in the caller's scoped inventory.
@@ -93,9 +98,20 @@ export class ComputerPool {
     const inventory = this.#computers.get(id)?.provider.inventory();
     if (!inventory) return null;
     const { os, arch, tools, hardware } = inventory.placement.computer.capabilities;
-    return { os, arch, tools, ...(hardware ? { hardware } : {}), terminals: inventory.terminals };
+    return {
+      os,
+      arch,
+      tools,
+      ...(hardware ? { hardware } : {}),
+      terminals: inventory.terminals,
+      trust: inventory.placement.profile.trust,
+    };
   }
 
+  online(id: string) {
+    const offer = this.#computers.get(id);
+    return !!offer && offer.online();
+  }
   get spentMicros() {
     return this.#queue.spent;
   }
@@ -199,7 +215,10 @@ export class ComputerPool {
       return !!((!processes && running) || queued || releasing);
     };
     const current = (op: Operation, offer?: Offer) =>
-      !!offer && !this.#closed && this.#queue.owns(offer.provider.inventory()) && approved(scope, offer, op);
+      !!offer &&
+      !this.#closed &&
+      this.#queue.owns(offer.provider.inventory()) &&
+      approved(scope, offer, op);
     const selected = (op: Operation) => this.#computers.get(op.target.placement?.computer ?? "");
     const apply =
       (phase: "start" | "reconcile" | "publish") =>
@@ -247,7 +266,8 @@ export class ComputerPool {
             phase === "publish",
             signal,
           );
-          if (op.target.decision?.shared && offer.provider.reservation(id)?.confirmed) this.#queue.share(id);
+          if (op.target.decision?.shared && offer.provider.reservation(id)?.confirmed)
+            this.#queue.share(id);
           return receipt;
         } finally {
           this.#working.delete(id);

@@ -12,7 +12,7 @@ Commands:
   thread       Work with native Threads by ID, through the Dispatcher
   template     Publish and inspect immutable Thread configurations
   tree         Browse and edit a Working Tree without starting a Computer
-  compute      Manage external Compute access and review proposed commands
+  compute      Register Computers, manage external Compute access and review proposed commands
   process      List and control shared Processes and persistent Terminals
   whoami       Show your Dispatcher and authenticated device
   run          Run one prompt on a native Thread
@@ -647,16 +647,141 @@ Options:
           Print help
 
 $ weave compute --help
-Manage external Compute access and review proposed commands
+Register Computers, manage external Compute access and review proposed commands
 
 Usage: weave compute [OPTIONS] <COMMAND>
 
 Commands:
-  grants     Manage one grant per authenticated connection. Sessions sharing it share all limits
-  approvals  List proposed commands, immutable targets, prices and approval references
-  approve    Approve the exact proposal and submit it for execution once
-  deny       Permanently reject this proposal
-  help       Print this message or the help of the given subcommand(s)
+  prepare     Prepare this Computer for one Dispatcher. Print only the public registration
+  register    Authorize a Computer on the paired Dispatcher from its public JSON on stdin
+  status      List registered Computers, capabilities and connectivity from the paired Dispatcher
+  unregister  Disconnect this Computer and permanently retire its identity. Running programs can continue locally
+  reconnect   Ask a Computer to reconnect without restarting its programs
+  install     Install the outbound Computer service for this user, separate from the Host join
+  disable     Remove the local outbound service. Keep the key, permanent directories and Host join
+  serve       Serve this Computer in the foreground until interrupted
+  grants      Manage one grant per authenticated connection. Sessions sharing it share all limits
+  approvals   List proposed commands, immutable targets, prices and approval references
+  approve     Approve the exact proposal and submit it for execution once
+  deny        Permanently reject this proposal
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute prepare --help
+Prepare this Computer for one Dispatcher. Print only the public registration
+
+Usage: weave compute prepare [OPTIONS] --url <URL> <ID>
+
+Arguments:
+  <ID>
+          Stable lowercase Computer ID. Revoked IDs cannot be reused
+
+Options:
+      --url <URL>
+          HTTPS origin of your Weave Dispatcher
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute register --help
+Authorize a Computer on the paired Dispatcher from its public JSON on stdin
+
+Usage: weave compute register [OPTIONS] --allow-local-account
+
+Options:
+      --allow-local-account
+          Allow approved commands to run as the Computer's OS account
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute status --help
+List registered Computers, capabilities and connectivity from the paired Dispatcher
+
+Usage: weave compute status [OPTIONS]
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute unregister --help
+Disconnect this Computer and permanently retire its identity. Running programs can continue locally
+
+Usage: weave compute unregister [OPTIONS] --public-key <PUBLIC_KEY> <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --public-key <PUBLIC_KEY>
+          Public identity from compute status, to prevent removing a different Computer
+
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute reconnect --help
+Ask a Computer to reconnect without restarting its programs
+
+Usage: weave compute reconnect [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute install --help
+Install the outbound Computer service for this user, separate from the Host join
+
+Usage: weave compute install [OPTIONS]
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute disable --help
+Remove the local outbound service. Keep the key, permanent directories and Host join
+
+Usage: weave compute disable [OPTIONS]
+
+Options:
+      --json
+          Print the typed receipt. No connection credential is returned
+
+  -h, --help
+          Print help
+
+$ weave compute serve --help
+Serve this Computer in the foreground until interrupted
+
+Usage: weave compute serve [OPTIONS]
 
 Options:
       --json
@@ -738,9 +863,6 @@ Options:
       --connect <CONNECT>
           Link a request ID from your Weave MCP consent page. Use only a sign-in you started
 
-      --json
-          Print the typed receipt. No connection credential is returned
-
       --permission <PERMISSION>
           Comma-separated permissions. Issue defaults to inspect. Terminal input requires control
 
@@ -771,6 +893,9 @@ Options:
 
       --allow-metered
           Permit metered charges. Grant reservations cannot cap the provider's invoice
+
+      --json
+          Print the typed receipt. No connection credential is returned
 
       --trust-shared
           Trust commands on a shared machine, including its other Project directories
@@ -807,9 +932,6 @@ Options:
       --expires-in <EXPIRES_IN>
           Seconds from now until access expires. Issue defaults to 3600
 
-      --json
-          Print the typed receipt. No connection credential is returned
-
       --max-concurrent <MAX_CONCURRENT>
           Concurrent admissions including queued and unpublished work. Issue defaults to 1
 
@@ -830,6 +952,9 @@ Options:
 
       --no-shared
           Disallow shared machines
+
+      --json
+          Print the typed receipt. No connection credential is returned
 
   -h, --help
           Print help

@@ -410,6 +410,27 @@ fn specifiers(value: &str) -> String {
     value.replace('%', "%%")
 }
 
+pub(super) fn computer(dir: &Path, install: bool) -> anyhow::Result<()> {
+    let name = "weave-computer.service";
+    let path = user_unit_path(name).context("missing systemd user directory")?;
+    if !install {
+        systemctl(&["disable", "--now", name])?;
+        std::fs::remove_file(path)?;
+        return systemctl(&["daemon-reload"]);
+    }
+    let contents = render(
+        "Weave outbound Computer",
+        &executable()?,
+        "compute serve",
+        &dir.join("computer.log"),
+        &passed_on(),
+        Duration::from_secs(30),
+    );
+    super::write_service(&path, &contents)?;
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", name])
+}
+
 #[cfg(test)]
 mod tests {
     use pretty_assertions::assert_eq;

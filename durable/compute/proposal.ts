@@ -79,7 +79,8 @@ export function propose(
 ): Target | null {
   const { tree, home, compute, directory = "", minimumRevision = 0 } = request;
   const launch = program(request);
-  if (!request.key || !tree || !compute || !launch || (!processes && launch.mode !== "command")) return null;
+  if (!request.key || !tree || !compute || !launch || (!processes && launch.mode !== "command"))
+    return null;
   const needs = policy.resolve(request);
   if (
     !needs ||
@@ -162,7 +163,9 @@ export function propose(
             version: client.version,
             billing: offer.price.metered ? "metered" : offer.price.simulated ? "simulated" : "fixed",
             shared: inventory.sharedMachine || shared,
-            ...(offer.price.monthlyLimitMicros ? { monthlyLimitMicros: offer.price.monthlyLimitMicros } : {}),
+            ...(offer.price.monthlyLimitMicros
+              ? { monthlyLimitMicros: offer.price.monthlyLimitMicros }
+              : {}),
           },
         }
       : {}),
@@ -262,6 +265,9 @@ export function describe(offer: Offer, op: Operation) {
       : reasons[availability],
     [os, arch, ...tools, ...hardware].join(", "),
     "Profile " + profile.id + " (" + profile.trust + ")",
+    computer.lifetime === "permanent"
+      ? "Runs as the local OS account with access to its files and services. Changes to the Project publish on exit."
+      : undefined,
     tree + "/" + directory + " at revision " + revision,
     environment.id + "@" + environment.version,
     offer.provider.permission?.description,

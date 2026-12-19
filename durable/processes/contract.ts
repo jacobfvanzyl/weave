@@ -10,6 +10,7 @@ const requirement = z.string().min(1).max(128);
 export const requirements = z.strictObject({
   computer: requirement.optional(),
   profile: requirement.optional(),
+  trust: requirement.optional(),
   environment: requirement.optional(),
   revision: z.int().nonnegative().optional(),
   os: requirement.optional(),

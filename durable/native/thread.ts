@@ -330,6 +330,7 @@ export class Thread {
           void view.send(this.#frame({ kind: "resourceResult", key, result }));
         if (this.scope || !transfers || generation !== this.#last?.head.generation) return reply(unavailable);
         if (action.kind === "resources") {
+          await this.services.refreshResources?.();
           const choices = await this.#edit((s) => threadChoices(s, this.services)).catch(() => null);
           return reply(choices ? { kind: "resources", choices } : unavailable);
         }
@@ -371,6 +372,8 @@ export class Thread {
       }
       await this.alarm(Date.now() + heartbeat);
       const hash = await digest(b);
+      if (view.owner && b.kind === "manage" && b.change.kind === "useResources")
+        await this.services.refreshResources?.();
       const version =
         view.owner && b.kind === "manage" && b.change.kind === "useTemplate"
           ? await this.resolveTemplate?.(b.change.template)

@@ -6,6 +6,13 @@ request, a paired device credential or a provider key. The owner still
 reviews requests in the paired app or CLI. The Mac can go offline after
 sign-in if another paired device is available for approvals.
 
+To use local accounts, first [register a permanent Computer](../cloud/registered.md).
+The grant needs the exact Computer ID and `--trust-shared`. A client can
+ask for a particular `computer` or constrain `os`, `arch`, `tools`,
+`hardware`, `trust`, `profile`, `environment` and the numeric `revision`.
+Use the strings from discovery. An ambiguous request needs an explicit
+choice. Plans and approvals do not follow changes to the catalog.
+
 ## Connect T3 Code
 
 1. In [T3 Code](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md),

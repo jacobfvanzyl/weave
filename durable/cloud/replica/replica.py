@@ -531,6 +531,11 @@ class Replica:
         elif kind == "part":
             path = op["path"]
             return True, file_range(self.root, path, self.current[path], op["offset"], op["length"])
+        elif kind == "snapshot":
+            require(self.install and self.writing is None and self.download is None)
+            actual = scan(self.root, self.rules)[0]
+            return dict(digest=digest(actual), files=len(actual),
+                        bytes=sum(item[1] for item in actual.values())), EMPTY
         elif kind == "confirm":
             require(not self.install and digest(scan(self.root, self.rules)[0]) == self.hash)
             return self.info(), EMPTY

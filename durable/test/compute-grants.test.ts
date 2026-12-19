@@ -29,7 +29,12 @@ const defaults: ComputePolicy = {
 const token = () => "Bearer weave_compute_" + randomBytes(32).toString("base64url");
 const command = { kind: "plan", key: "repeat", command: "printf result" } as const;
 const start = ({ id, approval }: Plan) => ({ kind: "start", id, approval }) as const;
-const decide = ({ id, approval }: Plan, allow = true): Decision => ({ kind: "decide", id, approval, allow });
+const decide = ({ id, approval }: Plan, allow = true): Decision => ({
+  kind: "decide",
+  id,
+  approval,
+  allow,
+});
 const grant = (response: ComputeResult) => {
   assert.equal(response.kind, "grant");
   return response.grant;
@@ -94,7 +99,9 @@ async function fixture(t: TestContext, price: Offer["price"] = { runMicros: 10, 
       call: async (raw: unknown) =>
         grants.request(jobs, grants.authenticate(verifier(authorization)).id, raw),
       narrow: (p: Partial<ComputePolicy>, version = 1) =>
-        grant(grants.manage({ kind: "narrow", policy: { ...issued.policy, ...p }, version, id: issued.id })),
+        grant(
+          grants.manage({ kind: "narrow", policy: { ...issued.policy, ...p }, version, id: issued.id }),
+        ),
       revoke: () => grant(grants.manage({ kind: "revoke", id: issued.id })),
     };
   }
@@ -258,7 +265,9 @@ test("a connection shares one durable subject, independent approvals and spendin
   for (const secret of [a.authorization.slice(7), a.action.fingerprint, "only-a-local-test-token"])
     assert.equal(visible.includes(secret), false);
   assert.equal(
-    JSON.stringify(f.db.db.prepare("SELECT * FROM compute_grants").all()).includes(a.authorization.slice(7)),
+    JSON.stringify(f.db.db.prepare("SELECT * FROM compute_grants").all()).includes(
+      a.authorization.slice(7),
+    ),
     false,
   );
   await again.call({ kind: "stop", key: "stop", id });
@@ -312,7 +321,10 @@ test("narrowing is monotonic and durable, invalidates old plans, and keeps usage
     { kind: "stop", id: next.id, key: "stop" },
   ])
     await assert.rejects(a.call(action), denied);
-  const limited = a.narrow({ ...changes, permissions: ["inspect"], treeAccess: "none", budgetMicros: 0 }, 2);
+  const limited = a.narrow(
+    { ...changes, permissions: ["inspect"], treeAccess: "none", budgetMicros: 0 },
+    2,
+  );
   assert.equal(limited.version, 3);
   assert.equal(limited.reservedMicros, 10);
   assert.equal(limited.admitted, 1);
@@ -556,8 +568,23 @@ test("owner-only methods and closed policy schemas never let Pi issue grants", a
   const a = f.issue();
   const { catalog } = await import("../../protocol/api/operations.ts");
   const owner = catalog("person").filter((x) => x.name.startsWith("compute."));
-  assert.equal(owner.length, 8);
-  assert.ok(owner.some((x) => x.name === "compute.connect"));
+  assert.deepEqual(
+    owner.map((x) => x.name).sort(),
+    [
+      "approvals",
+      "computers",
+      "connect",
+      "decide",
+      "grant",
+      "grants",
+      "issue",
+      "narrow",
+      "reconnect",
+      "register",
+      "revoke",
+      "unregister",
+    ].map((name) => "compute." + name),
+  );
   assert.ok(owner.every((x) => x.access === "owner"));
   for (const role of ["agent", "parent"] as const)
     assert.equal(
@@ -706,7 +733,10 @@ test("a Terminal without control cannot write and narrowing withdraws input befo
     await f.answer({ ...decide(p), allowControl: control });
     await f.settle(p.id, "running");
     if (control) a.narrow({ permissions: ["terminal", "inspect", "logs"] });
-    await assert.rejects(a.call({ kind: "input", key: "send", epoch: 0, id: p.id, text: "blocked" }), denied);
+    await assert.rejects(
+      a.call({ kind: "input", key: "send", epoch: 0, id: p.id, text: "blocked" }),
+      denied,
+    );
     await assert.rejects(
       a.call({ kind: "resize", key: "size", epoch: 0, id: p.id, columns: 35, rows: 23 }),
       denied,

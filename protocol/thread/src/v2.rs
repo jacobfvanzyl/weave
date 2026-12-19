@@ -1063,6 +1063,33 @@ pub struct ComputeReview {
     pub expires_at: u64,
 }
 
+/// Public enrollment from a Host. Only a paired owner can add it to this installation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ComputerRegistration {
+    pub id: String,
+    pub origin: String,
+    pub public_key: String,
+    pub os: String,
+    pub arch: String,
+    pub tools: Vec<String>,
+    pub hardware: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct RegisteredComputer {
+    pub registration: ComputerRegistration,
+    #[serde(deserialize_with = "safe_integer")]
+    #[cfg_attr(feature = "schema", schemars(range(max = MAX_SAFE)))]
+    pub registered_at: u64,
+    pub last_connected: Option<u64>,
+    pub online: bool,
+    pub revoked: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(
@@ -1072,6 +1099,17 @@ pub struct ComputeReview {
     deny_unknown_fields
 )]
 pub enum ComputeAction {
+    Register {
+        registration: ComputerRegistration,
+    },
+    Computers {},
+    Unregister {
+        id: String,
+        public_key: String,
+    },
+    Reconnect {
+        id: String,
+    },
     Issue {
         name: String,
         project: String,
@@ -1123,6 +1161,9 @@ pub enum ComputeAction {
     deny_unknown_fields
 )]
 pub enum ComputeResult {
+    Computers {
+        computers: Vec<RegisteredComputer>,
+    },
     Grants {
         grants: Vec<ComputeGrant>,
         before: Option<u64>,

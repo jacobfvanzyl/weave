@@ -5,6 +5,7 @@ import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction, ComputeAction, ComputeResult } from "../../protocol/thread/v2.ts";
 import { ComputeGrants } from "../processes/grants/index.ts";
 import { ownerAction } from "../processes/grants/ledger.ts";
+import type { Computers } from "./machines.ts";
 import { database } from "./database.ts";
 
 // A single Fly grant and scheduler cover all Projects. Each tree keeps a
@@ -17,7 +18,13 @@ export class ProjectCompute {
   private calls = 0;
   private changing = false;
 
-  constructor(storage: DurableObjectStorage, open: (scope: Scope, grants: ComputeGrants) => Fly) {
+  private machines?: Computers;
+  constructor(
+    storage: DurableObjectStorage,
+    open: (scope: Scope, grants: ComputeGrants) => Fly,
+    machines?: Computers,
+  ) {
+    this.machines = machines;
     this.storage = storage;
     this.grants = new ComputeGrants(database(storage));
     this.open = (scope) => open(scope, this.grants);
@@ -75,6 +82,18 @@ export class ProjectCompute {
   // handing over a Project, or waiting for a publication to finish.
   async manage(raw: ComputeAction, scope?: Scope): Promise<ComputeResult> {
     const action = ownerAction.parse(raw);
+    if (
+      action.kind === "computers" ||
+      action.kind === "register" ||
+      action.kind === "unregister" ||
+      action.kind === "reconnect"
+    ) {
+      if (!this.machines) throw Error("Registration unavailable");
+      if (action.kind === "register") await this.machines.register(action.registration);
+      if (action.kind === "unregister") this.machines.disconnect(action.id, action.publicKey);
+      if (action.kind === "reconnect") this.machines.disconnect(action.id);
+      return { kind: "computers", computers: this.machines.list() };
+    }
     // A browser request may only be bound by the paired Dispatcher.
     if (action.kind === "connect") throw Error("Unknown pending connection");
     if (action.kind === "approvals") return this.grants.approvals(action);

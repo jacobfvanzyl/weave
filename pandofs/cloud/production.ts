@@ -21,6 +21,8 @@ import { verifier } from "../../durable/processes/grants/index.ts";
 import { ownerAction } from "../../durable/processes/grants/ledger.ts";
 import type { ComputeAction } from "../../protocol/thread/v2.ts";
 import { linux } from "../../durable/cloud/linux.ts";
+import { Computers } from "../../durable/cloud/machines.ts";
+import { permanentOptions } from "../../durable/cloud/permanent.ts";
 import { ProjectCompute } from "../../durable/cloud/project-compute.ts";
 import { projects, original, projectId } from "../../durable/cloud/projects.ts";
 import { Git } from "../../durable/cloud/git/controller.ts";
@@ -51,9 +53,26 @@ export { ModelGrant } from "../../durable/cloud/entry.ts";
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === "/compute/host") {
+      const port = compute(env);
+      if (
+        !port ||
+        url.origin !== env.PUBLIC_URL ||
+        url.search ||
+        url.hash ||
+        (url.protocol !== "https:" && url.hostname !== "127.0.0.1")
+      )
+        return new Response(null, { status: 404 });
+      return port.fetch(request);
+    }
     if (!mcpPath(url.pathname)) return worker.fetch(request, env);
-    if (env.COMPUTE_MCP !== "enabled" || !compute(env) || url.origin !== env.PUBLIC_URL || url.hash ||
-        (url.protocol !== "https:" && url.hostname !== "127.0.0.1"))
+    if (
+      env.COMPUTE_MCP !== "enabled" ||
+      !compute(env) ||
+      url.origin !== env.PUBLIC_URL ||
+      url.hash ||
+      (url.protocol !== "https:" && url.hostname !== "127.0.0.1")
+    )
       return new Response(null, { status: 404 });
     return dispatcher(env).fetch(request);
   },
@@ -87,10 +106,31 @@ function compute(env: Env) {
 
 export class Compute extends DurableObject<Live> {
   private fly: ProjectCompute;
+  private machines: Computers;
+  async fetch(request: Request) {
+    try {
+      return await this.machines.accept(request);
+    } catch {
+      return new Response(null, { status: 403 });
+    }
+  }
+  webSocketMessage(socket: WebSocket, data: string | ArrayBuffer) {
+    this.machines.message(socket, data);
+  }
+  webSocketClose(socket: WebSocket) {
+    this.machines.close(socket);
+  }
+  webSocketError(socket: WebSocket) {
+    this.machines.close(socket);
+  }
+  registered() {
+    return this.machines.list();
+  }
   constructor(ctx: DurableObjectState, env: Live) {
     super(ctx, env);
     if (!env.COMPUTE || !env.MODEL_SEAL || !ctx.id.equals(env.COMPUTE.idFromName("personal")))
       throw Error("Unavailable");
+    this.machines = new Computers(ctx, env.PUBLIC_URL);
     this.fly = new ProjectCompute(
       ctx.storage,
       (scope, grants) =>
@@ -112,7 +152,9 @@ export class Compute extends DurableObject<Live> {
           env.MODEL_SEAL!,
           scope,
           grants,
+          this.machines,
         ),
+      this.machines,
     );
   }
   manage(action: ComputeAction, project?: { id: string; name: string }) {
@@ -235,9 +277,10 @@ export class Dispatcher extends Basic {
               : action.project === original
                 ? personal
                 : this.project(action.project);
-          const result = action.kind === "connect"
-            ? await this.mcp().store.link(action, issue => port.manage(issue, scope))
-            : await port.manage(action, scope);
+          const result =
+            action.kind === "connect"
+              ? await this.mcp().store.link(action, (issue) => port.manage(issue, scope))
+              : await port.manage(action, scope);
           return { kind: "compute", result };
         }
         case "projectProcess": {
@@ -589,6 +632,18 @@ export class Authority extends Plain {
     const direct = filesOnly("files", tree, label);
     const { offer: flyOffer } = linux(tree, label, "fly-sprite");
     const managed = !!compute(env);
+    let hosts: ReturnType<typeof permanentOptions> = [];
+    const refreshResources = async () => {
+      if (!managed) return;
+      try {
+        // Connectivity is transient. Keep the saved choice stable across
+        // reconnects. The Process plan always rechecks the live registration.
+        hosts = permanentOptions(tree, label, await compute(env)!.registered(), false);
+      } catch {
+        hosts = [];
+      }
+    };
+    await refreshResources();
     // The lazy Linux placement does not touch a Sprite for chat or file
     // tools. An explicit Files only selection still denies shell launches.
     const defaults = managed ? flyOffer.defaults : selection(direct);
@@ -607,7 +662,8 @@ export class Authority extends Plain {
         });
         return {
           defaults,
-          resources: () => (managed ? [direct, ...flyOffer.options] : [direct]),
+          refreshResources,
+          resources: () => (managed ? [direct, ...flyOffer.options, ...hosts] : [direct]),
           ...(managed
             ? {
                 processes: processTools(

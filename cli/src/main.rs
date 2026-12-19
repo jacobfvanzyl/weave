@@ -62,7 +62,7 @@ enum Command {
         #[command(subcommand)]
         action: commands::api::tree::Tree,
     },
-    /// Manage external Compute access and review proposed commands.
+    /// Register Computers, manage external Compute access and review proposed commands.
     Compute(commands::compute::Args),
     /// List and control shared Processes and persistent Terminals.
     Process(commands::process::Args),

@@ -3417,10 +3417,12 @@ dependencies = [
  "tokio-util",
  "toml",
  "tracing",
+ "url",
  "weave-host-client",
  "weave-host-protocol",
  "weave-remote",
  "weave-rpc",
+ "zeroize",
 ]
 
 [[package]]

@@ -48,7 +48,26 @@ const name = z
   .min(1)
   .max(80)
   .refine((s) => s === s.trim() && s.isWellFormed() && !/[\p{Cc}\p{Cf}]/u.test(s));
+const machine = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,47}$/)
+  .refine((id) => !["fly-sprite", "sprite"].includes(id));
+const publicKey = z.string().regex(/^[A-Za-z0-9_-]{86}$/);
+const feature = z.string().regex(/^[a-zA-Z0-9_.+-]{1,64}$/);
+export const registration = z.strictObject({
+  id: machine,
+  origin: z.string().min(1).max(512),
+  publicKey,
+  os: z.enum(["macos", "linux"]),
+  arch: feature,
+  tools: z.array(feature).max(64),
+  hardware: z.array(feature).max(32),
+});
 export const ownerAction = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("register"), registration }),
+  z.strictObject({ kind: z.literal("computers") }),
+  z.strictObject({ kind: z.literal("unregister"), id: machine, publicKey }),
+  z.strictObject({ kind: z.literal("reconnect"), id: machine }),
   z.strictObject({
     kind: z.literal("connect"),
     name,
@@ -77,7 +96,10 @@ export const ownerAction = z.discriminatedUnion("kind", [
   }),
 ]) satisfies z.ZodType<ComputeAction>;
 
-type Manage = Exclude<ComputeAction, { kind: "approvals" | "decide" | "connect" }>;
+type Manage = Exclude<
+  ComputeAction,
+  { kind: "approvals" | "decide" | "connect" | "register" | "computers" | "unregister" | "reconnect" }
+>;
 export type GrantScope = { id: string; name: string; tree: string };
 
 function subset(n: ComputePolicy, p: ComputePolicy) {

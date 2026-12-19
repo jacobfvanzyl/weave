@@ -905,6 +905,129 @@
     }
   },
   {
+    "name": "compute.register",
+    "description": "Register an opted-in Host's public identity and capabilities. A permanent shell runs with the Host account's permissions.",
+    "access": "owner",
+    "output": "computers",
+    "input": {
+      "type": "object",
+      "properties": {
+        "registration": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "origin": {
+              "type": "string",
+              "minLength": 1
+            },
+            "publicKey": {
+              "type": "string",
+              "minLength": 1
+            },
+            "os": {
+              "type": "string",
+              "minLength": 1
+            },
+            "arch": {
+              "type": "string",
+              "minLength": 1
+            },
+            "tools": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            "hardware": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "maxItems": 32,
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "id",
+            "origin",
+            "publicKey",
+            "os",
+            "arch",
+            "tools",
+            "hardware"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "registration"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.computers",
+    "description": "List permanent Computers and their connection state.",
+    "access": "owner",
+    "output": "computers",
+    "input": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.unregister",
+    "description": "Revoke the exact permanent Computer registration. Keep local files and its Host join.",
+    "access": "owner",
+    "output": "computers",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "publicKey": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id",
+        "publicKey"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "compute.reconnect",
+    "description": "Ask an online Computer to reconnect without restarting running Processes.",
+    "access": "owner",
+    "output": "computers",
+    "input": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "compute.issue",
     "description": "Bind one external connection to a Project. Supply only a SHA-256 credential fingerprint. Use weave compute grants issue to create a private credential file.",
     "access": "owner",

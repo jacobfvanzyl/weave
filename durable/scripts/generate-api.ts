@@ -19,7 +19,14 @@ const variants = methods.map(({ name, input }) => {
     const type = {
       string: "String",
       boolean: "bool",
-      object: field === "definition" ? "TemplateDefinition" : field === "policy" ? "ComputePolicy" : "Cursor",
+      object:
+        field === "definition"
+          ? "TemplateDefinition"
+          : field === "policy"
+            ? "ComputePolicy"
+            : field === "registration"
+              ? "ComputerRegistration"
+              : "Cursor",
       integer: "u64",
     }[schema.type];
     if (!type) throw Error("Unknown API field type");
@@ -54,6 +61,7 @@ const rust = execFileSync("rustfmt", ["--edition", "2024", "--emit", "stdout"], 
 use serde::Deserialize;
 use weave_thread_protocol::v2::ComputeAction;
 use weave_thread_protocol::v2::ComputePolicy;
+use weave_thread_protocol::v2::ComputerRegistration;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::GitAction;

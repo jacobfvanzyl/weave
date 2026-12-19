@@ -5,6 +5,8 @@ import { resolveEnvironment } from "../compute/environment.ts";
 import { NativeProcesses } from "../native/process-controller.ts";
 import { execution, filesOnly, selection } from "../compute/resources.ts";
 import type { ComputeGrants } from "../processes/grants/index.ts";
+import type { RegisteredComputer } from "../../protocol/thread/v2.ts";
+import { installed, permanentOptions } from "./permanent.ts";
 import type { Copies } from "./checkout.ts";
 
 export function linux(tree: string, label: string, computer: string) {
@@ -40,49 +42,72 @@ export function linux(tree: string, label: string, computer: string) {
     runMicros: number,
     valid: () => boolean = () => true,
     grants?: ComputeGrants,
+    hosts: () => RegisteredComputer[] = () => [],
+    permanentHead: Pick<Copies, "forLaunch"> = copies,
   ) {
-    const resources = () => (valid() ? offer : { options: [], defaults: offer.defaults });
+    const resources = () => ({
+      options: [...(valid() ? offer.options : []), ...permanentOptions(tree, label, hosts())],
+      defaults: offer.defaults,
+    });
+    // An automatic selection may only use the managed grant. A permanent
+    // Computer requires its own concrete option and local-account approval.
+    function route(id?: string) {
+      if (!id || id === computer) return valid() ? { placement, grant, cost: runMicros, copies } : null;
+      const info = hosts().find((h) => !h.revoked && h.registration.id === id);
+      if (!info) return null;
+      return { ...installed(tree, info.registration), cost: 0, copies: permanentHead };
+    }
     return new NativeProcesses({
       pool,
       pollMs: 0,
       resources,
       clients: grants?.hooks(resources),
       async select(_caller, r) {
+        const selected = route(r.computer);
         if (
-          !valid() ||
+          !selected ||
           r.home ||
           (r.tree && r.tree !== tree) ||
           r.directory ||
-          (r.computer && r.computer !== computer) ||
-          (r.environment && r.environment !== plan.environment.id) ||
-          (r.compute && r.compute !== profile.id) ||
+          (r.environment && r.environment !== selected.placement.environment.id) ||
+          (r.environmentVersion && r.environmentVersion !== selected.placement.environment.version) ||
+          (r.compute && r.compute !== selected.placement.profile.id) ||
           (r.tree && r.compute === null)
         )
           return null;
-        const base = await copies.forLaunch();
-        if (!base || !valid()) return null;
+        const base = await selected.copies.forLaunch();
+        if (!base || route(r.computer)?.grant !== selected.grant) return null;
+        const { environment, profile } = selected.placement;
         return {
-          ...offer.defaults,
-          ...(r.computer ? { computer } : {}),
+          tree,
+          directory: "",
+          environment: environment.id,
+          environmentVersion: environment.version,
+          compute: profile.id,
+          ...(r.computer ? { computer: r.computer } : {}),
           atRevision: base.revision,
         };
       },
       policy: (_caller, revision) => ({
-        resolve: () =>
-          revision === undefined
-            ? null
-            : {
-                tree,
-                grant,
-                revision,
-                profile,
-                environment: plan.environment,
-                maxCostMicros: runMicros,
-              },
-        current: (op) => valid() && op.target.grant === grant && op.target.tree === tree,
+        resolve(r) {
+          const selected = route(r.computer);
+          if (!selected || revision === undefined) return null;
+          const { profile, environment } = selected.placement;
+          return {
+            tree,
+            grant: selected.grant,
+            revision,
+            profile,
+            environment,
+            maxCostMicros: selected.cost,
+          };
+        },
+        current(op) {
+          const selected = route(op.target.placement?.computer);
+          return !!selected && op.target.grant === selected.grant && op.target.tree === tree;
+        },
       }),
     });
   }
-
   return { offer, placement, plan, processes };
 }

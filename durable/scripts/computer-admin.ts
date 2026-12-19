@@ -29,7 +29,7 @@ const identity = z.object({
 const base = { invoiceCap: z.literal(false), reservedCents: z.int().nonnegative() };
 const fingerprint = z.string().regex(/^[a-f0-9]{64}$/);
 const status = z.union([
-  z.strictObject({ ...base, state: z.literal("empty") }),
+  z.strictObject({ ...base, state: z.literal("empty"), pending: pending.optional() }),
   z.strictObject({
     ...base,
     ...identity.shape,
@@ -174,7 +174,9 @@ export async function computer(
   const current = status.parse(await call("compute/status"));
   if (command === "computer-status" && !arg) return current;
   const authorize = async (input: Assignment) => {
-    const assigned = status.parse(await call("compute/authorize", input).catch(() => call("compute/status")));
+    const assigned = status.parse(
+      await call("compute/authorize", input).catch(() => call("compute/status")),
+    );
     if (
       assigned.state === "empty" ||
       assigned.state === "retired" ||
@@ -254,7 +256,7 @@ export async function computer(
   }
   if (
     command === "computer-keep-both" &&
-    current.state === "pending" &&
+    (current.state === "pending" || current.state === "empty") &&
     current.pending &&
     arg === current.pending.digest
   ) {
@@ -267,7 +269,12 @@ export async function computer(
       throw Error("Mismatched confirmation");
     return result;
   }
-  if (command === "computer-rescue" && arg && current.state === "pending" && current.pending) {
+  if (
+    command === "computer-rescue" &&
+    arg &&
+    (current.state === "pending" || current.state === "empty") &&
+    current.pending
+  ) {
     const proof = current.pending;
     const result = rescue.parse(await call("compute/rescue", { digest: proof.digest }));
     if ("incremental" in result) {

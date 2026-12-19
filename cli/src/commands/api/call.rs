@@ -2,6 +2,7 @@
 use serde::Deserialize;
 use weave_thread_protocol::v2::ComputeAction;
 use weave_thread_protocol::v2::ComputePolicy;
+use weave_thread_protocol::v2::ComputerRegistration;
 use weave_thread_protocol::v2::Cursor;
 use weave_thread_protocol::v2::DirectoryRequest;
 use weave_thread_protocol::v2::GitAction;
@@ -154,6 +155,14 @@ pub enum Call {
         expected: String,
         key: String,
     },
+    #[serde(rename = "compute.register")]
+    ComputeRegister { registration: ComputerRegistration },
+    #[serde(rename = "compute.computers")]
+    ComputeComputers {},
+    #[serde(rename = "compute.unregister")]
+    ComputeUnregister { id: String, public_key: String },
+    #[serde(rename = "compute.reconnect")]
+    ComputeReconnect { id: String },
     #[serde(rename = "compute.issue")]
     ComputeIssue {
         name: String,
@@ -537,6 +546,30 @@ impl Call {
                 Some(match project {
                     Some(project) => DirectoryRequest::ProjectTree { project, action },
                     None => DirectoryRequest::Tree { action },
+                })
+            }
+            Self::ComputeRegister { registration } => {
+                let action = ComputeAction::Register { registration };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeComputers {} => {
+                let action = ComputeAction::Computers {};
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeUnregister { id, public_key } => {
+                let action = ComputeAction::Unregister { id, public_key };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
+                })
+            }
+            Self::ComputeReconnect { id } => {
+                let action = ComputeAction::Reconnect { id };
+                Some(DirectoryRequest::Compute {
+                    action: Box::new(action),
                 })
             }
             Self::ComputeIssue {

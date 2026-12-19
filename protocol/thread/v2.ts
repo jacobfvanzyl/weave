@@ -340,7 +340,28 @@ export type ComputeReview = {
   createdAt: number;
   expiresAt: number;
 };
+/** Public enrollment from a Host. Only a paired owner can add it to this installation. */
+export type ComputerRegistration = {
+  id: string;
+  origin: string;
+  publicKey: string;
+  os: string;
+  arch: string;
+  tools: string[];
+  hardware: string[];
+};
+export type RegisteredComputer = {
+  registration: ComputerRegistration;
+  registeredAt: number;
+  lastConnected: number | null;
+  online: boolean;
+  revoked: boolean;
+};
 export type ComputeAction =
+  | { kind: "register"; registration: ComputerRegistration }
+  | { kind: "computers" }
+  | { kind: "unregister"; id: string; publicKey: string }
+  | { kind: "reconnect"; id: string }
   | { kind: "issue"; name: string; project: string; fingerprint: string; policy: ComputePolicy }
   | { kind: "connect"; name: string; project: string; request: string; policy: ComputePolicy }
   | { kind: "grants"; before?: number | null }
@@ -350,6 +371,7 @@ export type ComputeAction =
   | { kind: "approvals"; before?: number | null }
   | { kind: "decide"; id: string; approval: string; allow: boolean; allowControl?: boolean | null };
 export type ComputeResult =
+  | { kind: "computers"; computers: RegisteredComputer[] }
   | { kind: "grants"; grants: ComputeGrant[]; before: number | null }
   | { kind: "grant"; grant: ComputeGrant }
   | { kind: "approvals"; approvals: ComputeReview[]; before: number | null }
