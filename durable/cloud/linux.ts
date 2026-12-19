@@ -2,8 +2,8 @@
 // Only the provisioner, access scope and spending authority differ.
 import type { ComputerPool } from "../compute/pool.ts";
 import { resolveEnvironment } from "../compute/environment.ts";
-import { Processes } from "../processes/index.ts";
-import { execution, filesOnly, selection } from "../native/selection.ts";
+import { NativeProcesses } from "../native/process-controller.ts";
+import { execution, filesOnly, selection } from "../compute/resources.ts";
 import type { Copies } from "./checkout.ts";
 
 export function linux(tree: string, label: string, computer: string) {
@@ -39,7 +39,7 @@ export function linux(tree: string, label: string, computer: string) {
     runMicros: number,
     valid: () => boolean = () => true,
   ) {
-    return new Processes({
+    return new NativeProcesses({
       pool,
       pollMs: 0,
       resources: () => (valid() ? offer : { options: [], defaults: offer.defaults }),

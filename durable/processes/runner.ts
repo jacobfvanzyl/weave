@@ -1,5 +1,5 @@
 import type { ProcessInfo } from "../../protocol/thread/v2.ts";
-import type { Receipt, Service } from "../native/types.ts";
+import type { Receipt, Service } from "../../protocol/compute/service.ts";
 import type { ComputerPool } from "../compute/pool.ts";
 import type { Job, ProcessStore } from "./store.ts";
 import { PublicationConflict } from "../../protocol/compute/index.ts";

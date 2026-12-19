@@ -7,6 +7,22 @@ the mapping to its native process IDs and transport. A caller must verify
 identity and permissions before passing a handle or request to a provider.
 Possession of a handle alone grants no access.
 
+## Execution service (WVE-356)
+
+[service.ts](service.ts) defines the runtime-independent selection, request,
+target, operation and receipt types shared by the pool and
+[Process controller](../../durable/processes/README.md#embedding).
+A request can have a null home. The controller obtains caller identity
+from the authenticated binding and records Thread attribution separately.
+The private operation carries the service, request key, name, arguments
+and pinned target. The native adapter owns tool call IDs, journal state,
+approval answers and turn cancellation.
+
+Keep the persisted names `weave_shell` and `weave_terminal` stable.
+Together with the original arguments they identify previously approved
+work. The [import check](../../durable/test/compute-boundary.test.ts)
+covers both type references and the executable dependency graph.
+
 ## One operation
 
 1. Resolve a logical Computer, versioned Environment, Compute Profile,
@@ -73,7 +89,7 @@ to expose background work, Terminals and shared observation to Pi, the
 ### Before approval
 
 The trusted policy resolves a versioned grant, acknowledged revision and
-[requirements](policy.ts) from the Session and operation. The grant must
+[requirements](policy.ts) from the caller's resource selection and operation. The grant must
 cover the requested profile, tools, access, permitted Computers and cost
 limits. Its synchronous `current(op)` checks that exact grant on the
 original target, independently of the Thread's current home. Keep
@@ -89,9 +105,9 @@ one, then a cold start. An offline Computer can queue if selected explicitly
 or if there is no online match. Break ties by the lowest total ceiling,
 then Computer ID.
 
-Pi shows the choice, reason, capabilities, directory, revision, Environment,
-trust, Git permission, maximum wait, idle policy, cost ceiling and command.
-It saves the exact decision with the call. Changing Sessions leaves that
+The plan shows the choice, reason, capabilities, directory, revision,
+Environment, trust, Git permission, maximum wait, idle policy, cost ceiling
+and command. Pi saves the exact decision with the call. Changing Sessions leaves that
 approval where it was. A different Computer, provider database, command,
 quote or grant requires a new approval. Never switch to a fallback.
 
@@ -123,8 +139,10 @@ Computer. A permanent Host keeps its directory.
 ### Recovery
 
 Only an approved start creates a [ticket](../../durable/compute/queue.ts).
-The pool keeps order, fingerprints, charges and lease deadlines. Pi owns
-the command and approval. The provider owns process and publication proof.
+The pool keeps order, fingerprints, charges and lease deadlines. The
+Process store preserves the plan and admission decision. For a Pi tool,
+Pi owns the original approval and turn. The provider owns process and
+publication proof.
 Each Computer admits one queued writer at a time in arrival order. A
 confirmed shared launch can admit another compatible Process on the same
 installation. Exclusive leases, brokered Git and unconfirmed writers

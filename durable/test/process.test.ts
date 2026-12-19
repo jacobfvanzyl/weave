@@ -3,18 +3,24 @@ import assert from "node:assert/strict";
 import { controller } from "./pool.ts";
 import { request, localSprites, until } from "./local-sprites.ts";
 import { info, logs, start } from "./process-fixture.ts";
-import { Processes } from "../processes/index.ts";
+import { agentAction, NativeProcesses } from "../native/process-controller.ts";
+import { serve } from "../native/process-binding.ts";
 import type { Operation } from "../native/types.ts";
 import type { ProcessAction } from "../../protocol/thread/v2.ts";
 import { processTools } from "../native/processes.ts";
 import { open } from "./native-client.ts";
 import { connectedFixtures } from "../native/fixture.ts";
-import { execution, filesOnly } from "../native/selection.ts";
-import { agentAction } from "../processes/contract.ts";
+import { execution, filesOnly } from "../compute/resources.ts";
 
 const hour = 3_600_000;
 const { tree, environment, profile } = request;
-async function managed(t: TestContext, budget = 30, maximum = 30, pollMs = 0) {
+async function managed(
+  t: TestContext,
+  budget = 30,
+  maximum = 30,
+  pollMs = 0,
+  clients?: ConstructorParameters<typeof NativeProcesses>[0]["clients"],
+) {
   const sprite = await localSprites(t, 8 * hour);
   const { state } = sprite;
   const flags = { online: true, current: true, now: Date.now(), offered: true };
@@ -22,8 +28,9 @@ async function managed(t: TestContext, budget = 30, maximum = 30, pollMs = 0) {
   const offer = { provider: sprite.provider, price, online: () => flags.online };
   const c = controller(t, [offer], budget);
   function make() {
-    return new Processes({
+    return new NativeProcesses({
       pool: c.pool,
+      clients,
       now: () => flags.now,
       pollMs,
       select: () => ({ tree, compute: "default" }),
@@ -385,4 +392,138 @@ test("an unconfirmed renewal cannot overrun its prior deadline or debit twice", 
   assert.equal((await info(f.service, id)).state, "stopping");
   assert.equal(f.state.signals.length, 1);
   await f.finish(id, "cancelled");
+});
+
+test("the private native binding rejects client identities and relays only the pinned Process operation", async (t) => {
+  const f = await managed(t);
+  const port = f.service;
+  const operation: Operation = {
+    key: "pi-key",
+    service: "processes",
+    name: "weave_shell",
+    args: { command: "first" },
+    task: 41 as Operation["task"],
+    callId: "journal-only-call",
+    target: { tree },
+  };
+  const preview = {
+    kind: "preview",
+    request: { key: operation.key, home: null, name: operation.name, args: operation.args },
+  } as const;
+  for (const threadId of ["person", "client:person", ""]) {
+    const denied = await serve(port, { role: "agent", threadId, request: preview });
+    assert.equal(denied.status, 403);
+  }
+  const untrusted = await serve(port, JSON.parse('{"role":"client","action":{"kind":"list"}}'));
+  assert.equal(untrusted.status, 403);
+  assert.throws(() => port.client("pi-key"), /permission unavailable/);
+  const tools = processTools(
+    {
+      person: () => assert.fail("agent must not call the owner port"),
+      agent(threadId, message) {
+        if (message.kind === "execute") {
+          assert.deepEqual(Object.keys(message.operation).sort(), [
+            "answer",
+            "args",
+            "key",
+            "name",
+            "service",
+            "target",
+          ]);
+          assert.deepEqual(Object.keys(message.operation.target), ["process"]);
+          assert.doesNotMatch(JSON.stringify(message), /journal-only/);
+        }
+        return port.agent(threadId, message);
+      },
+    },
+    "thread-one",
+  );
+  const pinned = await tools.preview(operation);
+  const proposal: Operation = {
+    ...operation,
+    target: { process: pinned, grant: "journal-only-grant" },
+    requestId: "journal-only-request",
+    answer: { kind: "decision", allow: true },
+  };
+  for (const bad of [
+    { ...proposal, answer: { kind: "decision" as const, allow: false } },
+    { ...proposal, args: { command: "replacement" } },
+    { ...proposal, key: "changed" },
+  ])
+    assert.equal((await tools.start(bad))?.state, "failed");
+  await port.tick();
+  assert.equal(f.state.creates, 0);
+  assert.equal((await tools.start(proposal))?.state, "retry");
+  await port.tick();
+  const id = pinned.id!;
+  assert.equal((await info(port, id)).threadId, "thread-one");
+  assert.equal(f.state.exec.length, 1);
+  assert.doesNotMatch(JSON.stringify(port.store.read(id)), /journal-only/);
+  await f.finish(id, "succeeded");
+  await f.restart();
+  const resumed = processTools(f.service, "thread-one");
+  assert.equal((await resumed.reconcile!(proposal))?.state, "succeeded");
+  assert.equal(f.state.exec.length, 1);
+});
+
+test("Pi, an owner and a standalone caller can reuse a key but share one spending limit", async (t) => {
+  const subject = "thread-one";
+  const approvals = new Map<string, string>();
+  const f = await managed(t, 10, 10, 0, {
+    active: (id) => id === subject,
+    resources: () => ({
+      options: execution(filesOnly("files", tree, "Work"), environment, "default", [request.computer]),
+      defaults: { tree, compute: "default", environment: environment.id },
+    }),
+    approved: (id, plan) => id === subject && approvals.get(plan.id) === plan.approval,
+  });
+  const { service, state, c } = f;
+  const client = service.client(subject);
+  const pi = processTools(service, subject);
+  const action = { kind: "plan", key: "same", command: "echo ok" } as const;
+  const op: Operation = {
+    task: 1 as Operation["task"],
+    callId: "call",
+    service: "processes",
+    key: action.key,
+    name: "weave_shell",
+    args: { command: action.command },
+    target: { tree },
+  };
+  const first = await client.request(action);
+  const owner = await service.person(action);
+  const thread = await pi.preview(op);
+  assert.equal(first.kind, "plan");
+  assert.equal(owner.kind, "plan");
+  assert.ok(thread.id);
+  const ids = [first.id, owner.id, thread.id];
+  assert.equal(new Set(ids).size, 3);
+  assert.equal(new Set([first.approval, owner.approval, thread.approval]).size, 3);
+  approvals.set(first.id, first.approval);
+  await Promise.all([
+    client.request({ kind: "start", id: first.id, approval: first.approval }),
+    service.person({ kind: "start", id: owner.id, approval: owner.approval }),
+    pi.start({ ...op, target: { process: thread }, answer: { kind: "decision", allow: true } }),
+  ]);
+  await service.tick();
+  const visible = await client.request({ kind: "list" });
+  assert.equal(visible.kind, "list");
+  assert.deepEqual(
+    visible.processes.map((p) => p.id),
+    [first.id],
+  );
+  assert.equal((await info(service, thread.id)).threadId, subject);
+  assert.equal((await info(service, first.id)).threadId, null);
+  const running = ids.filter((id) => service.store.read(id).info.state === "running");
+  assert.equal(running.length, 1);
+  c.advance(61000);
+  await f.finish(running[0]);
+  await until(async () => {
+    await service.tick();
+    return ids.every((id) => service.store.read(id).receipt);
+  });
+  assert.equal(state.exec.length, 1);
+  assert.equal(c.pool.spentMicros, 10);
+  assert.equal(state.publications, 1);
+  assert.equal(state.deletes, 1);
 });

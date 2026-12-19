@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Availability, Decision, Price, Requirements } from "../../protocol/compute/policy.ts";
 import { canonical } from "../canonical.ts";
-import type { Operation, Resolve, Target } from "../native/types.ts";
+import type { Operation, Resolve, Target } from "../../protocol/compute/service.ts";
 import type { LeasedProvider } from "./leased.ts";
 import { validate } from "./placement.ts";
 import { amount, choose, quote } from "./selection.ts";

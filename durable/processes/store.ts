@@ -1,7 +1,7 @@
 import type { Database } from "../compute/database.ts";
 import type { ProcessInfo } from "../../protocol/thread/v2.ts";
-import type { Operation, Receipt } from "../native/types.ts";
-import { inaccessible, type Plan } from "./contract.ts";
+import type { Operation, Receipt } from "../../protocol/compute/service.ts";
+import { inaccessible, type Plan, ProcessRequestError } from "./contract.ts";
 
 export const planLifetime = 24 * 60 * 60 * 1000;
 export const expired = "Process plan expired. Review a new plan with a new key.";
@@ -64,7 +64,7 @@ export class ProcessStore {
     const row = this.db
       .prepare("SELECT data FROM processes WHERE caller=? AND request=?")
       .get(caller, request);
-    if (row?.data === "") throw Error(expired);
+    if (row?.data === "") throw new ProcessRequestError(expired);
     if (row) return JSON.parse(String(row.data));
   }
 
@@ -112,7 +112,7 @@ export class ProcessStore {
       .prepare("SELECT hash,delivered FROM process_controls WHERE caller=? AND key=?")
       .get(caller, key);
     if (!row) return false;
-    if (row.hash !== hash) throw Error("Conflicting Process control key");
+    if (row.hash !== hash) throw new ProcessRequestError("Conflicting Process control key");
     if (!row.delivered) throw Error("Input delivery unknown. Inspect output before continuing.");
     return true;
   }

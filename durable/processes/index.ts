@@ -2,21 +2,37 @@
 // Model arguments never choose a provider, caller, grant or Working Tree.
 import { randomBytes } from "node:crypto";
 import type { ProcessAction, ProcessInfo, ProcessResult, ResourceOption } from "../../protocol/thread/v2.ts";
-import { processChoices, selection } from "../native/selection.ts";
-import type { Operation, Receipt, Resolve, Selection, Service } from "../native/types.ts";
+import { processChoices, selection } from "../compute/resources.ts";
+import type { Operation, Resolve, Selection, Service } from "../../protocol/compute/service.ts";
 import type { ComputerPool, Policy } from "../compute/pool.ts";
 import { program } from "../compute/commands.ts";
 import { digest } from "../compute/proposal.ts";
-import { agentAction, checked, inaccessible, validateLaunch } from "./contract.ts";
-import type { AgentRequest, Plan, Preview, ProcessPort } from "./contract.ts";
+import { checked, inaccessible, ProcessRequestError, validateLaunch } from "./contract.ts";
+import type { ClientAction, Plan, ProcessClient } from "./contract.ts";
 import { ProcessStore, expired, planLifetime, type Job } from "./store.ts";
 import { monitor, requestStop, type Context } from "./runner.ts";
 import { control, list, person, type Access } from "./controls.ts";
 
+type Inventory = { options: readonly ResourceOption[]; defaults?: Selection };
+type Origin = { caller: string; threadId: string | null; inputNotice?: string };
+type Identity = Pick<Operation, "key" | "name" | "args">;
+const clientPrefix = "client:";
+const owner: Origin = { caller: person, threadId: null };
+
+// These trusted hooks are optional and disabled on installed services.
+// Authentication takes place before binding a port. Only the trusted
+// embedding can confirm a particular plan, independently of its requester.
+type Clients = {
+  active(id: string): boolean;
+  resources(id: string): Inventory;
+  approved(id: string, plan: Readonly<Plan>): boolean;
+};
+
 type Options = {
   pool: ComputerPool;
   policy(caller: string, atRevision?: number): Policy;
-  resources?(): { options: readonly ResourceOption[]; defaults?: Selection };
+  resources?(): Inventory;
+  clients?: Clients;
   // Resolve personal defaults or a Thread's binding even without a home.
   select(caller: string, request: Resolve): Selected | null | Promise<Selected | null>;
   // Optional access for a different, explicitly chosen Thread.
@@ -28,7 +44,6 @@ type Options = {
 // Keep that observation local to one proposal, even with concurrent plans.
 type Selected = Selection & { atRevision?: number };
 type Launch = Extract<ProcessAction, { kind: "plan" }>;
-const failed = (text: string): Receipt => ({ state: "failed", text });
 function launch(request: Resolve): Launch {
   const { args, key, name } = request;
   if (
@@ -42,23 +57,8 @@ function launch(request: Resolve): Launch {
   validateLaunch(action);
   return action;
 }
-function summary(action: ProcessAction, info?: ProcessInfo) {
-  const description =
-    "process." + action.kind + (info ? " · " + info.name + " · " + info.id + " · " + info.computer : "");
-  if (action.kind === "extend")
-    return (
-      description +
-      " · " +
-      (action.hours ?? 0) +
-      " hours · " +
-      info?.hourMicros +
-      " millionths per hour" +
-      (action.keepAlive ? " · renew within the approved spending limit" : "")
-    );
-  return description;
-}
 
-function ownsPlan(job: Job, caller: string, approval: string, op?: Operation) {
+function ownsPlan(job: Job, caller: string, approval: string, op?: Identity) {
   return (
     job.caller === caller &&
     job.plan.approval === approval &&
@@ -66,7 +66,7 @@ function ownsPlan(job: Job, caller: string, approval: string, op?: Operation) {
   );
 }
 
-export class Processes implements Context, Access, ProcessPort {
+export class Processes implements Context, Access {
   readonly store: ProcessStore;
   readonly pool: ComputerPool;
   readonly now: () => number;
@@ -89,20 +89,45 @@ export class Processes implements Context, Access, ProcessPort {
     // and spending, while retaining a route to reconcile and publish.
     let policy: Policy;
     try {
-      policy = this.#options.policy(caller, atRevision);
+      const original = this.#options.policy(caller, atRevision);
+      policy = caller.startsWith(clientPrefix)
+        ? {
+            resolve: (request) => (this.#active(caller) ? original.resolve(request) : null),
+            current: (op) => this.#active(caller) && original.current(op),
+          }
+        : original;
     } catch {
       policy = { resolve: () => null, current: () => false };
     }
     return this.pool.service(caller, policy, true);
   }
 
+  #active(caller: string) {
+    try {
+      return this.#options.clients?.active(caller.slice(clientPrefix.length)) === true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Preserve the storage keys of existing Threads and the paired owner.
+  // The client namespace can never be used as a Thread or input recipient.
+  protected thread(threadId: string) {
+    if (typeof threadId !== "string" || !threadId || threadId === person || threadId.startsWith(clientPrefix))
+      throw Error(inaccessible);
+    return { caller: threadId, threadId };
+  }
+
   accept(threadId: string, job: Job) {
+    this.thread(threadId);
     if (threadId === job.caller) return this.service(job.caller).authorized(job.op) === true;
     return this.#options.canHandOff?.(threadId, job.info) === true;
   }
 
   allowed(caller: string, job: Job) {
     if (caller === person) return true;
+    if (caller.startsWith(clientPrefix))
+      return caller === job.caller && this.service(caller).authorized(job.op) === true;
     return (caller === job.caller || caller === job.info.controller) && this.accept(caller, job);
   }
 
@@ -150,28 +175,41 @@ export class Processes implements Context, Access, ProcessPort {
     await Promise.all(this.#locks.values());
   }
 
-  async #resources() {
-    const inventory = this.#options.resources?.();
+  async #resources(caller: string) {
+    const inventory = caller.startsWith(clientPrefix)
+      ? this.#options.clients?.resources(caller.slice(clientPrefix.length))
+      : this.#options.resources?.();
     if (!inventory) throw Error(inaccessible);
     return processChoices(inventory.options, inventory.defaults);
   }
 
-  async #plan(caller: string, request: Resolve, pick?: Pick<Launch, "choice" | "expected">): Promise<Job> {
+  protected async plan(
+    { caller, threadId, inputNotice }: Origin,
+    request: Resolve,
+    pick?: Pick<Launch, "choice" | "expected">,
+  ): Promise<Job> {
     const action = launch(request);
     const hash = digest(pick ? [request, pick] : request);
     return this.#serial("plan-" + digest([caller, request.key]), async () => {
       const existing = this.store.prior(caller, action.key);
       if (existing) {
-        if (!existing.approved && this.now() - existing.info.createdAt > planLifetime) throw Error(expired);
-        if (existing.hash !== hash) throw Error("Conflicting launch key");
+        if (!existing.approved && this.now() - existing.info.createdAt > planLifetime)
+          throw new ProcessRequestError(expired);
+        if (caller.startsWith(clientPrefix) && !this.allowed(caller, existing)) throw Error(inaccessible);
+        if (existing.hash !== hash) throw new ProcessRequestError("Conflicting launch key");
         return existing;
       }
       // Exact retries above recover the original plan even after a change.
-      if (pick) {
-        const menu = await this.#resources();
-        const option = menu.options.find((o) => o.id === pick.choice);
-        if (request.tree != null || !option || pick.expected !== menu.revision)
-          throw Error("Resource choice changed or unavailable. Review the current options.");
+      // A client without an explicit choice can use only its own offered
+      // default, never the paired owner's default or an arbitrary tree.
+      if (pick || caller.startsWith(clientPrefix)) {
+        const menu = await this.#resources(caller);
+        const selected = pick ? pick.choice : menu.selected;
+        const option = menu.options.find((o) => o.id === selected);
+        if (request.tree != null || !option || (pick && pick.expected !== menu.revision))
+          throw new ProcessRequestError(
+            "Resource choice changed or unavailable. Review the current options.",
+          );
         request = { ...request, ...selection(option) };
       }
       const resolved = await this.#options.select(caller, request);
@@ -188,12 +226,10 @@ export class Processes implements Context, Access, ProcessPort {
         throw Error(inaccessible);
       const op: Operation = {
         service: "compute",
-        callId: action.key,
         key: action.key,
         name: request.name,
         args: request.args,
         target,
-        task: 1 as Operation["task"],
       };
       const mode = program(op)!.mode;
       const id = "wp-" + randomBytes(16).toString("base64url");
@@ -208,9 +244,8 @@ export class Processes implements Context, Access, ProcessPort {
           " · " +
           service.describe(op) +
           (mode === "command" ? "" : " · Continues after closing the view, Session or Thread") +
-          (mode !== "command" && caller !== person ? " · Pi can send input until you take control" : ""),
+          (mode !== "command" && inputNotice ? " · " + inputNotice : ""),
       };
-      const threadId = caller === person ? null : caller;
       const job: Job = {
         caller,
         hash,
@@ -250,25 +285,31 @@ export class Processes implements Context, Access, ProcessPort {
     });
   }
 
-  async #start(
+  protected async start(
     caller: string,
     id: string,
     approval: string,
-    first: boolean,
-    cancel: boolean,
-    op?: Operation,
+    { first, cancellation, operation: op }: { first: boolean; cancellation?: string; operation?: Identity },
   ) {
-    if (cancel) {
+    if (cancellation) {
       const prior = this.store.read(id, true);
       if (prior.info.mode === "command" && ownsPlan(prior, caller, approval, op)) this.#jobs.get(id)?.abort();
     }
     return this.#serial(id, async () => {
       const job = this.store.read(id, true);
       if (!ownsPlan(job, caller, approval, op)) throw Error(inaccessible);
+      if (caller.startsWith(clientPrefix)) {
+        if (!this.allowed(caller, job)) throw Error(inaccessible);
+        if (
+          !job.approved &&
+          this.#options.clients?.approved(caller.slice(clientPrefix.length), { ...job.plan }) !== true
+        )
+          throw Error(inaccessible);
+      }
       if (!job.approved) {
         if (
           !first ||
-          cancel ||
+          cancellation ||
           this.now() - job.info.createdAt > planLifetime ||
           this.service(caller).authorized(job.op) !== true
         )
@@ -277,8 +318,8 @@ export class Processes implements Context, Access, ProcessPort {
         this.store.save(job);
         this.#schedule(0);
       }
-      if (cancel && job.info.mode === "command" && !job.receipt) {
-        requestStop(job, "Originating turn stopped");
+      if (cancellation && job.info.mode === "command" && !job.receipt) {
+        requestStop(job, cancellation);
         this.store.save(job);
         this.#schedule(0);
       }
@@ -286,7 +327,10 @@ export class Processes implements Context, Access, ProcessPort {
     });
   }
 
-  async #action(caller: string, action: Exclude<ProcessAction, { kind: "plan" | "start" | "resources" }>) {
+  protected async action(
+    caller: string,
+    action: Exclude<ProcessAction, { kind: "plan" | "start" | "resources" }>,
+  ) {
     if (action.kind === "list") return list(this, caller, action.before);
     if (!("key" in action)) {
       // The monitor persists starting and publishing before it waits for a
@@ -314,9 +358,47 @@ export class Processes implements Context, Access, ProcessPort {
     });
   }
 
-  async person(raw: ProcessAction): Promise<ProcessResult> {
+  // Called by the authenticated directory only.
+  person(raw: ProcessAction): Promise<ProcessResult> {
+    return this.#request(owner, raw);
+  }
+
+  // Bind once to the immutable, authenticated subject, never to an ID in
+  // tool arguments. No provider, connection, grant or approval method is
+  // reachable from the returned object.
+  client(id: string): ProcessClient {
+    if (typeof id !== "string" || !/^[A-Za-z0-9_.-]{1,128}$/.test(id)) throw Error(inaccessible);
+    const caller = clientPrefix + id;
+    if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
+    return {
+      request: async (raw: ClientAction) => {
+        if (this.#closed || !this.#active(caller)) throw Error(inaccessible);
+        try {
+          const result = await this.#request({ caller, threadId: null }, raw);
+          if (!this.#closed && this.#active(caller)) return result;
+        } catch (error) {
+          if (error instanceof ProcessRequestError && !this.#closed && this.#active(caller))
+            throw Error(error.message);
+        }
+        throw Error(inaccessible);
+      },
+    };
+  }
+
+  async #request(origin: Origin, raw: ProcessAction): Promise<ProcessResult> {
+    const { caller } = origin;
     const action = checked(raw);
-    if (action.kind === "resources") return { kind: "resources", choices: await this.#resources() };
+    if (caller !== person) {
+      // The internal client port only has command, observation and stop.
+      // No handoff, input, terminal, promotion or spending extension.
+      if (
+        !["resources", "plan", "start", "list", "inspect", "logs", "stop"].includes(action.kind) ||
+        (action.kind === "plan" && (action.command == null || action.tree != null)) ||
+        "project" in action
+      )
+        throw Error(inaccessible);
+    }
+    if (action.kind === "resources") return { kind: "resources", choices: await this.#resources(caller) };
     if (action.kind === "plan") {
       const { key, tree, choice, expected, kind: _, ...args } = action;
       const request = {
@@ -327,101 +409,12 @@ export class Processes implements Context, Access, ProcessPort {
         args,
       };
       const pick = choice != null || expected != null ? { choice, expected } : undefined;
-      return (await this.#plan(person, request, pick)).plan;
+      return (await this.plan(origin, request, pick)).plan;
     }
     if (action.kind === "start") {
-      const job = await this.#start(person, action.id, action.approval, true, false);
+      const job = await this.start(caller, action.id, action.approval, { first: true });
       return { kind: "status", process: job.info };
     }
-    return this.#action(person, action);
-  }
-
-  async #preview(threadId: string, request: Resolve): Promise<Preview> {
-    if (!request.key) throw Error(inaccessible);
-    if (request.name !== "weave_api") {
-      const { plan, info } = await this.#plan(threadId, request);
-      return {
-        id: plan.id,
-        approval: plan.approval,
-        summary: plan.summary,
-        confirm: true,
-        tree: info.tree,
-        revision: info.revision,
-      };
-    }
-    const action = agentAction(request);
-    const job = "id" in action ? this.store.read(action.id) : undefined;
-    if (job && !this.allowed(threadId, job)) throw Error(inaccessible);
-    const confirm = ["stop", "extend", "background"].includes(action.kind);
-    if (confirm && job?.caller !== threadId) throw Error(inaccessible);
-    if ("epoch" in action && (job?.info.controller !== threadId || action.epoch !== job.info.epoch))
-      throw Error("Person controls input. Wait for a handoff.");
-    const approval = digest([threadId, request.key, action, job?.plan.approval]);
-    return { ...(job ? { id: job.info.id } : {}), summary: summary(action, job?.info), confirm, approval };
-  }
-
-  async agent(threadId: string, message: AgentRequest): Promise<Preview | Receipt> {
-    if (!threadId || threadId === person) throw Error(inaccessible);
-    if (message.kind === "preview") return this.#preview(threadId, message.request);
-    const { operation: op, start, cancel } = message;
-    const pinned = op.target.process;
-    if (!pinned || op.service !== "processes") return failed(inaccessible);
-    const approved = op.answer?.kind === "decision" && op.answer.allow;
-    if (op.name === "weave_api") {
-      const action = agentAction(op);
-      const preview = await this.#preview(threadId, {
-        name: op.name,
-        args: op.args,
-        key: op.key,
-        home: null,
-      }).catch(() => null);
-      if (!preview) return failed("Process access or input control changed");
-      if (pinned.approval !== preview.approval || (preview.confirm && !approved) || cancel)
-        return failed(inaccessible);
-      if (
-        action.kind === "plan" ||
-        action.kind === "start" ||
-        action.kind === "handoff" ||
-        action.kind === "resources"
-      )
-        return failed(inaccessible);
-      try {
-        const result = await this.#action(threadId, action);
-        const value =
-          result.kind === "logs"
-            ? {
-                ...result,
-                output: result.output.map(({ stream, data }) => ({
-                  stream,
-                  text: Buffer.from(data, "base64").toString("utf8"),
-                })),
-              }
-            : result;
-        return { state: "succeeded", text: JSON.stringify(value) };
-      } catch (error) {
-        if (error instanceof Error && error.message.startsWith("Input delivery unknown."))
-          return { state: "unknown" };
-        return failed("Process control unavailable. Check state, input control and budget.");
-      }
-    }
-    if (!approved || !pinned.id) return failed(inaccessible);
-    let job: Job;
-    try {
-      job = await this.#start(threadId, pinned.id, pinned.approval, start, cancel, op);
-    } catch (error) {
-      if (!(error instanceof Error) || error.message !== inaccessible) throw error;
-      if (cancel) return { state: "cancelled" };
-      return start ? failed("Original Process approval unavailable") : { state: "unknown" };
-    }
-    if (job.info.state === "conflict") return { state: "unknown" };
-    if (job.info.mode !== "command") {
-      // Never report a launch when only an intent exists. A committed
-      // offline ticket is itself an observable, independently stoppable job.
-      if (!job.dispatched && !job.receipt) return { state: "retry" };
-      if (job.info.state === "starting") return { state: "retry" };
-      if (job.receipt && job.receipt.state !== "succeeded") return job.receipt;
-      return { state: "succeeded", text: JSON.stringify(job.info) };
-    }
-    return job.receipt ?? { state: "retry" };
+    return this.action(caller, action);
   }
 }

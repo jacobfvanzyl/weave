@@ -9,7 +9,7 @@ import { connectedFixtures, grant } from "../native/fixture.ts";
 import { filesOnly } from "../native/selection.ts";
 import bridge, { authenticate, forObject, upgrade } from "./bridge.ts";
 import { children } from "./children.ts";
-import { processPort } from "../processes/binding.ts";
+import { processPort } from "../native/process-binding.ts";
 import { processTools } from "../native/processes.ts";
 import { control, unavailable, type ChildOperation } from "../native/children.ts";
 import { directory, type NativeEnv, type Parent } from "./directory.ts";

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { Frame, DirectoryRequest, DirectoryReply } from "../../protocol/thread/v2.ts";
 import type { Grant, Options, View, Selection } from "../native/types.ts";
 import type { Applications, Scope } from "./applications.ts";
-import type { ProcessPort } from "../processes/contract.ts";
+import type { ProcessPort } from "../native/processes.ts";
 import type { Store } from "./store.ts";
 import { delegation } from "../native/delegation.ts";
 import { botOptions } from "../native/directory.ts";

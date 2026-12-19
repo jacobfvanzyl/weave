@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ComputerPool, type Offer, type Policy } from "../compute/pool.ts";
-import type { Operation, Service } from "../native/types.ts";
+import type { Operation, Service } from "../../protocol/compute/service.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
 
 const { tree, directory, environment, profile } = request;
@@ -31,8 +31,6 @@ export function operation(
   assert.ok(target);
   return {
     key,
-    callId: key,
-    task: 1 as Operation["task"],
     service: "compute",
     name: "weave_shell",
     args,

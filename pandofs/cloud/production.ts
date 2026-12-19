@@ -22,7 +22,7 @@ import { treeAction } from "../../durable/cloud/tree-action.ts";
 import { DirectoryError } from "../../durable/native/templates.ts";
 import { projectBucket, projectPrefix } from "./project-bucket.ts";
 import { processTools } from "../../durable/native/processes.ts";
-import type { AgentRequest } from "../../durable/processes/contract.ts";
+import type { AgentRequest } from "../../durable/native/processes.ts";
 import type {
   ProcessAction,
   TreeAction,

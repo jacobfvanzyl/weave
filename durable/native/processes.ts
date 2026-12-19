@@ -1,5 +1,31 @@
-import type { ProcessPort } from "../processes/contract.ts";
-import type { Operation, Receipt, Services } from "./types.ts";
+import type { ProcessAction, ProcessResult } from "../../protocol/thread/v2.ts";
+import type { Operation, Receipt, Resolve, Services } from "./types.ts";
+
+// Private native transport. Never forward an entire journal entry.
+export type Preview = {
+  summary: string;
+  approval: string;
+  id?: string;
+  tree?: string;
+  revision?: number;
+  confirm: boolean;
+};
+export type AgentRequest =
+  | { kind: "preview"; request: Resolve }
+  | {
+      kind: "execute";
+      operation: Pick<Operation, "name" | "key" | "args" | "service" | "answer"> & {
+        target: Pick<Operation["target"], "process">;
+      };
+      start: boolean;
+      cancel: boolean;
+    };
+export interface ProcessPort {
+  person(action: ProcessAction): Promise<ProcessResult>;
+  agent(threadId: string, request: AgentRequest): Promise<Preview | Receipt>;
+}
+export type Envelope =
+  { role: "person"; action: ProcessAction } | { role: "agent"; threadId: string; request: AgentRequest };
 
 // Only trusted runtime code supplies threadId. A tool call cannot select
 // the owner port or supply the pinned launch approval itself.
@@ -7,7 +33,21 @@ export function processTools(port: ProcessPort, threadId: string): NonNullable<S
   const run =
     (start: boolean) =>
     async (operation: Operation, signal?: AbortSignal): Promise<Receipt> => {
-      const send = (cancel: boolean) => port.agent(threadId, { kind: "execute", operation, start, cancel });
+      const {
+        name,
+        key,
+        args,
+        service,
+        answer,
+        target: { process },
+      } = operation;
+      const send = (cancel: boolean) =>
+        port.agent(threadId, {
+          kind: "execute",
+          operation: { name, key, args, service, answer, target: { process } },
+          start,
+          cancel,
+        });
       const abort = () => void send(true).catch(() => {});
       signal?.addEventListener("abort", abort, { once: true });
       try {

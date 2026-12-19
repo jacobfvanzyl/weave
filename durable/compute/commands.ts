@@ -1,19 +1,19 @@
-// Opt-in bridge for the existing Pi weave_shell service. The caller supplies
+// Opt-in bridge for single-Computer commands. The caller supplies
 // placement and grant checks. Only start can create a new process.
 import { EnvironmentUnavailable, PublicationConflict, SpawnRefused } from "../../protocol/compute/index.ts";
 import type { ComputeProvider, Lease, Output, Program } from "../../protocol/compute/index.ts";
 import { isDeepStrictEqual } from "node:util";
-import type { Operation, Receipt, Service, Target } from "../native/types.ts";
+import type { Operation, Receipt, Service, Target } from "../../protocol/compute/service.ts";
 import type { LeasedProvider } from "./leased.ts";
 import { TransferPending } from "./receipts.ts";
 
 // Bind an already resolved Computer to one grant. The caller owns policy,
 // including selecting the grant and rechecking it when approval arrives.
 // A new provider cannot substitute a different installation after restart.
-export function shellService(
+export function shellService<T extends Operation = Operation>(
   provider: LeasedProvider,
-  policy: Pick<Service, "resolve" | "describe" | "authorized">,
-): Service {
+  policy: Pick<Service<T>, "resolve" | "describe" | "authorized">,
+): Service<T> {
   const { tree, placement } = provider.binding();
   const { environment } = placement;
   const bridge = commands(provider);
@@ -158,8 +158,8 @@ export function commands(provider: ComputeProvider, controls: Controls = {}) {
       try {
         revision = run.published ?? (await provider.checkpoint(handle));
       } catch (error) {
-        // Keep the dirty replica and stop the turn. Transient errors still go
-        // through Pi's publication-only retry path.
+        // A conflict retains the dirty replica. A transient error retries
+        // publication alone, without repeating the command.
         if (error instanceof TransferPending) return { state: "retry" };
         if (error instanceof PublicationConflict) return { state: "unknown" };
         throw error;

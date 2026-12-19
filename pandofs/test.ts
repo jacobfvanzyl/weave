@@ -22,7 +22,7 @@ import { commands, HostProvider, nativeFiles, PandoReplica, TreeCatalog, Working
 import { processTools } from "../durable/native/processes.ts";
 import { PublicationConflict, SpawnRefused, type Execution } from "../protocol/compute/index.ts";
 import { ComputerPool } from "../durable/compute/pool.ts";
-import { Processes } from "../durable/processes/index.ts";
+import { NativeProcesses } from "../durable/native/process-controller.ts";
 import { start, info, logs } from "../durable/test/process-fixture.ts";
 import type { Operation } from "../durable/native/types.ts";
 
@@ -312,7 +312,7 @@ test("live Pi approval stays bound across a home move, direct edits and a second
   });
   const sessions: (string | null)[] = [];
   let revision = f.edit;
-  const service = new Processes({
+  const service = new NativeProcesses({
     pool,
     pollMs: 75,
     select: async (_, request) => {
@@ -387,7 +387,7 @@ test("shared live Terminal, scoped edits and exit 7 keep the same cwd through su
       db,
       computers: [{ provider: f.provider, online: () => true, price: { runMicros: 0, warmMinuteMicros: 0 } }],
     });
-    const service = new Processes({
+    const service = new NativeProcesses({
       pool,
       pollMs: 70,
       select: async () => {

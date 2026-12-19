@@ -7,7 +7,7 @@ import { Authority as Plain, Dispatcher as Basic } from "../../durable/cloud/ent
 import { processTools } from "../../durable/native/processes.ts";
 import { budgetReport, limits, type BudgetEnv } from "../../durable/cloud/budget.ts";
 import { fleet, offer } from "../../durable/cloud/computer.ts";
-import type { AgentRequest } from "../../durable/processes/contract.ts";
+import type { AgentRequest } from "../../durable/native/processes.ts";
 import type { ProcessAction, TreeAction } from "../../protocol/thread/v2.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import {

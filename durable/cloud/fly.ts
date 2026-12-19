@@ -16,9 +16,9 @@ import {
   type Assignment,
 } from "../compute/sprites/assigned.ts";
 import { SpriteRuntime } from "../compute/sprites/runtime.ts";
-import type { AgentRequest } from "../processes/contract.ts";
+import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction, ProcessResult } from "../../protocol/thread/v2.ts";
-import { processChoices } from "../native/selection.ts";
+import { processChoices } from "../compute/resources.ts";
 import { linux } from "./linux.ts";
 import { database } from "./database.ts";
 import { connect } from "./socket.ts";

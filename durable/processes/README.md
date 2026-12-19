@@ -19,7 +19,14 @@ turn cancellation for a fresh Pi command, or the program exiting ends work.
 
 ## Embedding
 
-Run one [Processes controller](index.ts) per
+[Processes](index.ts) handles authenticated requests, approval checks,
+placement and recovery without starting Pi. Import the
+[execution types](../../protocol/compute/service.ts) in the controller,
+pool and providers. Keep tool calls, journal entries and turn cancellation
+in the [native adapter](../native/process-controller.ts). The shared
+[Process schema](contract.ts) validates the existing operations catalog.
+
+Run one controller per
 [ComputerPool](../../protocol/compute/README.md#placement-and-lifetime-wve-324).
 It owns the Process directory and polls active work independently of the UI
 and the Pi alarm. Its SQLite tables share the pool's private database.
@@ -27,7 +34,8 @@ Provider databases remain separate. Keep all three outside the Working Tree.
 They can contain commands, names, output and placement information.
 
 ```ts
-const processes = new Processes({
+// For a placement that also serves Pi. Use Processes alone otherwise.
+const processes = new NativeProcesses({
   pool,
   select,      // (caller, pinned selection) => authorized Working Tree and compute binding
   resources,   // optional () => { options, defaults } for the paired launch picker
@@ -45,7 +53,7 @@ const processes = new Processes({
   [Node native service factory](../native/processes.ts). In workerd,
   give the directory and Thread objects the same private `PROCESSES`
   service binding. [The local Worker](../worker/runtime.ts) adapts the
-  port with [serve](binding.ts). The service trusts the two runtime
+  port with [serve](../native/process-binding.ts). The service trusts the two runtime
   callers. Never expose its envelope as an unauthenticated HTTP route.
   Only a device with access to the authenticated directory may use
   person operations. There is no Host fallback or automatic provisioning.
@@ -58,6 +66,43 @@ const processes = new Processes({
   databases. On restart reopen the same stores, placement and single
   controller. A viewer or Thread is unnecessary for recovery.
   `pollMs: 0` is for tests that drive `tick()` themselves.
+
+### Standalone clients (WVE-356)
+
+The [standalone fixture](../test/process-client.test.ts) authenticates a
+synthetic credential and binds `processes.client(subject)` on the trusted
+side. Only pass the resulting `request` port to the client. Never accept
+the subject from action arguments. The fixture supplies three synchronous
+checks under `clients`.
+
+* `active(subject)` checks the binding on every request and at admission.
+* `resources(subject)` offers complete selections. The caller can use its
+  own default or pin a choice and the menu revision. The existing
+  `select` and `policy` still check the exact tree, grant and placement.
+* `approved(subject, plan)` confirms an independent decision on the
+  original plan before first admission. Returning the plan ID and approval
+  reference alone gives no authority to launch.
+
+The port supports discovery, command plans, start, list, inspect, logs and
+stop. It sees only that subject's work. Private service exceptions stay
+inside the controller. The paired owner retains oversight.
+Commands can run in the background. Input, interactive Terminals, handoff,
+promotion and spending extensions stay outside this port. Installed
+services omit `clients`, which disables binding. The Worker envelope
+still accepts only the paired directory and native Thread adapter.
+External authentication and scoped grants belong to WVE-357.
+
+### Upgrades
+
+There is no database migration. The Process and pool keep the existing
+`person` and Thread caller keys, operation names, fingerprints and receipts.
+New subjects use `client:<subject>` with null Thread attribution. Preserve
+the subject across reconnects and never reuse it for another principal.
+Keep the same provider receipt database and pool identity. Old Process
+records may contain ignored tool task and call IDs. The
+[upgrade test](../test/process-client.test.ts) reopens a
+[queued approval](../test/fixtures/process-before-356.json) recorded by
+the previous controller on synthetic data.
 
 ## Approval and recovery
 
@@ -130,8 +175,15 @@ Its last writer owns final release. Managed fixtures simulate attachment.
 
 ## Verification
 
-With Node 22.19+, Python 3 for the PTY test and the pinned Rust toolchain,
-run from the repository root with the development dependencies installed.
+For an isolated client and dependency check, run the following with Node
+22.19+ and the development dependencies installed.
+
+```sh
+node --test durable/test/process-client.test.ts durable/test/compute-boundary.test.ts
+```
+
+For the wider checks also install Python 3 for the PTY test and the
+pinned Rust toolchain. Run from the repository root.
 
 ```sh
 cargo build --locked

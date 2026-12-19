@@ -11,9 +11,14 @@ import type {
   ApplicationRef,
   ThreadOverview,
 } from "../../protocol/thread/v2.ts";
-import type { Execution } from "../../protocol/compute/index.ts";
-import type { Decision } from "../../protocol/compute/policy.ts";
-import type { Preview } from "../processes/contract.ts";
+import type {
+  Receipt as ComputeReceipt,
+  Service as ComputeService,
+  Selection,
+  Target as ComputeTarget,
+  Resolve,
+} from "../../protocol/compute/service.ts";
+import type { Preview } from "./processes.ts";
 import type { ToolSpec, result, unknown } from "../waits.ts";
 
 export type Command = Extract<Body, { kind: "command" }>;
@@ -46,38 +51,15 @@ export type Grant = {
   blocked?: boolean | (() => Promise<boolean>);
   provider: Parameters<ReturnType<typeof createModels>["setProvider"]>[0];
 };
-export type Selection = {
-  tree?: string | null;
-  directory?: string;
-  environment?: string | null;
-  compute?: string | null;
-  computer?: string;
-  environmentVersion?: string;
-};
-export type Target = Selection & {
+export type { Selection, Resolve };
+export type Target = ComputeTarget & {
   template?: string;
   instance?: string;
   approval?: boolean;
   process?: Preview;
-  home?: string | null;
-  grant?: string;
-  revision?: number;
   revisionId?: string;
-  placement?: Pick<Execution, "computer" | "profile" | "environment" | "access">;
-  decision?: Decision;
 };
-export type Resolve = Selection & {
-  home: string | null;
-  // Pi's operation identity for binding a compute decision before approval.
-  key?: string;
-  name: string;
-  args: JsonObject;
-  minimumRevision?: number;
-};
-export type Receipt = {
-  state: "succeeded" | "failed" | "cancelled" | "unknown" | "retry" | "publish";
-  text?: string;
-  revision?: number;
+export type Receipt = ComputeReceipt & {
   notes?: string;
   page?: import("./publications.ts").Page;
   media?: import("./publications.ts").SavedMedia;
@@ -105,16 +87,7 @@ export type Operation = Call & Required<Pick<Call, "service" | "key" | "target">
 type MaybeAsync<T> = T | Promise<T>;
 // A service may still be waiting for capacity after Pi records toolStarted.
 // Withdraw the wait on cancellation. A launch receipt still has to settle.
-type Execute = (op: Operation, signal?: AbortSignal) => MaybeAsync<Receipt | null | undefined>;
-export type Service = {
-  caller?: string;
-  resolve(request: Resolve): Target | null;
-  describe(op: Operation): string;
-  authorized(op: Operation): MaybeAsync<boolean>;
-  start: Execute;
-  publish?: Execute;
-  reconcile?: Execute;
-};
+export type Service = ComputeService<Operation, Receipt>;
 export type Services = {
   // Only explicit offers from the trusted service may be selected by the person.
   resources?(): readonly ResourceOption[];

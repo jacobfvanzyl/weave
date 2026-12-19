@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ProcessAction, ProcessInfo } from "../../protocol/thread/v2.ts";
-import type { ProcessPort } from "../processes/contract.ts";
-import { Processes } from "../processes/index.ts";
+import type { ProcessPort } from "../native/processes.ts";
+import { NativeProcesses } from "../native/process-controller.ts";
 import { ComputerPool, type Policy } from "../compute/pool.ts";
 import { HostProvider } from "../compute/host.ts";
 import { permanent, type Cleanup } from "./permanent.ts";
 import { plain } from "./machine.ts";
 import { replica } from "./environment-machine.ts";
-import { execution, filesOnly } from "../native/selection.ts";
+import { execution, filesOnly } from "../compute/resources.ts";
 
 export async function machineProcesses(t: Cleanup, pollMs = 25) {
   const host = permanent(t);
@@ -29,7 +29,7 @@ export async function machineProcesses(t: Cleanup, pollMs = 25) {
       db,
       computers: [{ provider, price: { runMicros: 0, warmMinuteMicros: 0 }, online: () => flags.online }],
     });
-    const processes = new Processes({
+    const processes = new NativeProcesses({
       pool,
       pollMs,
       policy: () => policy,
@@ -73,7 +73,7 @@ export async function machineProcesses(t: Cleanup, pollMs = 25) {
 }
 
 export const second = "wt-" + "b".repeat(22);
-export async function start(port: ProcessPort, args: Omit<Extract<ProcessAction, { kind: "plan" }>, "kind">) {
+export async function start(port: Pick<ProcessPort, "person">, args: Omit<Extract<ProcessAction, { kind: "plan" }>, "kind">) {
   const plan = await port.person({ kind: "plan", ...args });
   assert.equal(plan.kind, "plan");
   const { id, approval } = plan;
@@ -81,12 +81,12 @@ export async function start(port: ProcessPort, args: Omit<Extract<ProcessAction,
   assert.equal(result.kind, "status");
   return id;
 }
-export async function info(port: ProcessPort, id: string): Promise<ProcessInfo> {
+export async function info(port: Pick<ProcessPort, "person">, id: string): Promise<ProcessInfo> {
   const result = await port.person({ kind: "inspect", id });
   assert.equal(result.kind, "status");
   return result.process;
 }
-export async function logs(port: ProcessPort, id: string, cursor = 0, screen = false) {
+export async function logs(port: Pick<ProcessPort, "person">, id: string, cursor = 0, screen = false) {
   const result = await port.person({ kind: "logs", id, cursor, screen });
   assert.equal(result.kind, "logs");
   return {

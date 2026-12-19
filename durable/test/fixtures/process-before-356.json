@@ -1,0 +1,102 @@
+{
+  "source": "911d4d11badd046683fefcc0bc01a15e5e2370ec",
+  "pool": "5e7898f5-65d2-4a0d-9634-3f5c417bd18b",
+  "job": {
+    "caller": "person",
+    "hash": "ee3db062515528949b998653668c38d3ace35cfce9b2eb608d38ad6ca9910f6d",
+    "plan": {
+      "kind": "plan",
+      "id": "wp-yh4Tsw5GOysk-9zyCZGwrw",
+      "approval": "dcca52eec930a433f3aef8880198b0bdd4b948d6313d9abc59b8bc67e3230ab7",
+      "summary": "Command · Computer linux · Wait for this Computer to come online · linux, amd64, bash · Profile small (private) · a/ at revision 3 · base@weave-env-v1:f84bb2d488027b6c7374f609deb9ad364844a6907953475dc11aac2a0beceb95 · Queue up to 1 min · Release when idle · Maximum 0.000010 in account currency · Shared working directory · Stops after 1 min · \"printf legacy\""
+    },
+    "op": {
+      "service": "compute",
+      "callId": "old-request",
+      "key": "old-request",
+      "name": "weave_shell",
+      "args": {
+        "command": "printf legacy"
+      },
+      "target": {
+        "home": null,
+        "tree": "a",
+        "directory": "",
+        "compute": "default",
+        "environment": "base",
+        "grant": "fixture",
+        "revision": 3,
+        "placement": {
+          "computer": "linux",
+          "environment": {
+            "id": "base",
+            "version": "weave-env-v1:f84bb2d488027b6c7374f609deb9ad364844a6907953475dc11aac2a0beceb95"
+          },
+          "profile": {
+            "id": "small",
+            "trust": "private",
+            "maxCpus": 2,
+            "maxMemoryMiB": 3072,
+            "requires": {
+              "os": "linux",
+              "tools": [
+                "bash"
+              ]
+            }
+          }
+        },
+        "decision": {
+          "availability": "offline",
+          "override": false,
+          "costMicros": 10,
+          "warmMs": 0,
+          "queueMs": 60000,
+          "shared": true,
+          "limitMs": 60000,
+          "maxCostMicros": 10,
+          "reference": "dcca52eec930a433f3aef8880198b0bdd4b948d6313d9abc59b8bc67e3230ab7"
+        }
+      },
+      "task": 1
+    },
+    "approved": true,
+    "info": {
+      "id": "wp-yh4Tsw5GOysk-9zyCZGwrw",
+      "name": "Command",
+      "threadId": null,
+      "mode": "command",
+      "state": "queued",
+      "createdAt": 1000,
+      "startedAt": null,
+      "published": null,
+      "input": false,
+      "computer": "linux",
+      "tree": "a",
+      "directory": "",
+      "environment": "base@weave-env-v1:f84bb2d488027b6c7374f609deb9ad364844a6907953475dc11aac2a0beceb95",
+      "revision": 3,
+      "exitCode": null,
+      "deadline": null,
+      "warningAt": null,
+      "keepAlive": false,
+      "costMicros": 0,
+      "hourMicros": null,
+      "maxCostMicros": 10,
+      "controller": null,
+      "epoch": 0,
+      "detail": ""
+    },
+    "dispatched": true
+  },
+  "ticket": {
+    "seq": 1,
+    "id": "070e0aaa22660d817284ff56f1304c0690693f9bb1f9dafd23fbf19301d3a376",
+    "digest": "6bcd3b505a4b43a1e4b8414200cfbf311d67f4a7d4a1d22dd51bc4a77ec50613",
+    "computer": "linux",
+    "source": "b4293d0b-3618-4b76-9fdb-303c897ec8dc",
+    "state": "queued",
+    "deadline": 61000,
+    "charge": 0,
+    "lease": null
+  }
+}

@@ -1,7 +1,7 @@
 // One controller and private database for a person's Computers. Services
 // share a queue and a spending limit across Threads and their Sessions.
 import type { Database } from "./database.ts";
-import type { Operation, Receipt, Service } from "../native/types.ts";
+import type { Operation, Receipt, Service } from "../../protocol/compute/service.ts";
 import { commands } from "./commands.ts";
 import { approved, describe, digest, propose, reachable, type Offer, type Policy } from "./proposal.ts";
 import { Queue, type Refusal, type Ticket } from "./queue.ts";
@@ -211,7 +211,7 @@ export class ComputerPool {
           const fingerprint = digest([op.name, op.args, op.target]);
           let item = this.#queue.find(id);
           if (!item) {
-            // Pi persists start before handing over control. Absence of a
+            // The caller persists the start intent first. Absence of a
             // ticket on recovery is never permission to execute.
             if (phase !== "start") return unknown;
             if (!offer || !current(op, offer)) return refusal("denied");

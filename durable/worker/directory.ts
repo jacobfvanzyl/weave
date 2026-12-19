@@ -3,7 +3,7 @@ import type { Cursor, DirectoryReply, DirectoryRequest } from "../../protocol/th
 import type { OverviewUpdate } from "../native/types.ts";
 import type { Env } from "./bridge.ts";
 import { authenticate, upgrade } from "./bridge.ts";
-import { processPort } from "../processes/binding.ts";
+import { processPort } from "../native/process-binding.ts";
 
 export type NativeEnv = Env & {
   DIRECTORY_ID?: string;

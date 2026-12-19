@@ -11,13 +11,4 @@ const reads = new Set([
 ]);
 export const fileRead = (name: string) => reads.has(name);
 
-export function relativePath(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    (value === "" ||
-      value === "." ||
-      value
-        .split("/")
-        .every((p) => p !== "" && p !== "." && p !== ".." && !/[\\\0]/.test(p) && !/^[a-z]:/i.test(p)))
-  );
-}
+export { relativePath } from "../paths.ts";

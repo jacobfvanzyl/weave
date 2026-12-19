@@ -1,5 +1,5 @@
 // One private SQLite database and one provider owner per logical Computer.
-// Output and its replay offset commit together, independently of Pi's journal.
+// Output and its replay offset commit together, independently of any client.
 import type { Database } from "./database.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { Execution, Lease, Output, ProcessStatus } from "../../protocol/compute/index.ts";

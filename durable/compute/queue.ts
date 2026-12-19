@@ -1,5 +1,5 @@
-// One private database per pool, shared by all of its callers. Pi keeps the
-// approved operation. The provider owns process and publication receipts.
+// One private database per pool, shared by all of its callers. The caller
+// keeps the approved operation. The provider owns launch and publication receipts.
 // This queue stores only routing evidence, FIFO order, charges and idle leases.
 import type { Database } from "./database.ts";
 import type { Lease } from "../../protocol/compute/index.ts";
@@ -134,7 +134,7 @@ export class Queue {
 
   retain(id: string, lease: Lease, until: number) {
     // Only the original publication starts the clock. Replays see that same
-    // deadline, even if Pi lost the publication acknowledgement.
+    // deadline, even if the caller lost the publication acknowledgement.
     this.#db
       .prepare(
         `UPDATE compute_queue SET state='retained',lease=?,deadline=?

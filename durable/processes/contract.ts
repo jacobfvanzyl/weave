@@ -1,44 +1,42 @@
-// Common to workerd, the local Pi authority and the Node Process service.
-// The directory supplies the person role. Pi can only use the Thread port.
-import { compile } from "@earendil-works/pi-schema";
-import { catalog } from "../../protocol/api/operations.ts";
+// One schema for all callers. Command arguments never select a role.
+import { z } from "zod";
+import { operations, type Method } from "../../protocol/api/operations.ts";
 import type { ProcessAction, ProcessResult } from "../../protocol/thread/v2.ts";
-import type { Operation, Receipt, Resolve } from "../native/types.ts";
 
 export type Plan = Extract<ProcessResult, { kind: "plan" }>;
-export type Preview = {
-  summary: string;
-  approval: string;
-  id?: string;
-  tree?: string;
-  revision?: number;
-  confirm: boolean;
-};
-export type AgentRequest =
-  | { kind: "preview"; request: Resolve }
-  | { kind: "execute"; operation: Operation; start: boolean; cancel: boolean };
-export interface ProcessPort {
-  person(action: ProcessAction): Promise<ProcessResult>;
-  agent(threadId: string, request: AgentRequest): Promise<Preview | Receipt>;
+// This port can only be bound by a trusted embedding. It is deliberately
+// absent from the private Worker envelope.
+export type ClientAction =
+  | Extract<ProcessAction, { kind: "resources" | "start" | "list" | "inspect" | "logs" | "stop" }>
+  | (Omit<Extract<ProcessAction, { kind: "plan" }>, "shell" | "tree"> & { command: string });
+export interface ProcessClient {
+  request(action: ClientAction): Promise<ProcessResult>;
 }
-export type Envelope =
-  { role: "person"; action: ProcessAction } | { role: "agent"; threadId: string; request: AgentRequest };
 
+// Only fixed, actionable messages from request handling may cross the
+// standalone port. Underlying services may include secrets in exceptions.
+export class ProcessRequestError extends Error {}
 export const inaccessible = "Process or permission unavailable";
 const schemas = new Map<string, { owner: boolean; optional: Set<string>; check(input: unknown): boolean }>();
-for (const { name, access, input } of catalog("person")) {
-  if (!name.startsWith("process.")) continue;
-  const validator = compile(input);
+const processMethod = (name: string): name is Extract<Method, `process.${string}`> =>
+  name.startsWith("process.");
+for (const name of Object.keys(operations).filter(processMethod)) {
+  const { input, access } = operations[name];
+  const validator = z.fromJSONSchema({ ...input, type: "object" });
   const required = new Set<string>(input.required);
   const optional = new Set(Object.keys(input.properties).filter((k) => !required.has(k)));
-  schemas.set(name.slice(8), { owner: access === "owner", optional, check: (args) => validator.check(args) });
+  schemas.set(name.slice(8), {
+    owner: access === "owner",
+    optional,
+    check: (args) => validator.safeParse(args).success,
+  });
 }
 
-export function checked(action: ProcessAction, agent = false): ProcessAction {
+export function checked(action: ProcessAction, limited = false): ProcessAction {
   if (!action || typeof action !== "object" || Array.isArray(action)) throw Error(inaccessible);
   const { kind, ...fields } = action;
   const schema = schemas.get(kind);
-  if (!schema || (agent && schema.owner)) throw Error(inaccessible);
+  if (!schema || (limited && schema.owner)) throw Error(inaccessible);
   // Rust may encode an absent option as null. Reject even null values for
   // unrecognised arguments, in particular any caller or authority field.
   const args = Object.fromEntries(
@@ -50,24 +48,10 @@ export function checked(action: ProcessAction, agent = false): ProcessAction {
     ("id" in args && !/^wp-[\w-]{22}$/.test(String(args.id))) ||
     new TextEncoder().encode(JSON.stringify(args)).length > 12000
   )
-    throw Error("Invalid Process arguments");
+    throw new ProcessRequestError("Invalid Process arguments");
   return { kind, ...args } as ProcessAction;
 }
 
-export function agentAction(op: Pick<Operation, "args" | "name">) {
-  const { method, args = {} } = op.args;
-  if (
-    op.name !== "weave_api" ||
-    typeof method !== "string" ||
-    !method.startsWith("process.") ||
-    !args ||
-    typeof args !== "object" ||
-    Array.isArray(args) ||
-    "kind" in args
-  )
-    throw Error(inaccessible);
-  return checked({ ...args, kind: method.slice(8) } as ProcessAction, true);
-}
 export function validateLaunch({
   command,
   shell,
@@ -79,7 +63,7 @@ export function validateLaunch({
       ? background != null || (shell != null && !/^(bash|sh|zsh)$/.test(shell))
       : shell != null || !command.trim() || command.includes("\0")
   )
-    throw Error("Specify a command or an interactive shell");
+    throw new ProcessRequestError("Specify a command or an interactive shell");
   if (name != null && (name.length > 80 || !name.trim() || /[\x00-\x1f\x7f]/.test(name)))
-    throw Error("Use a short Process name");
+    throw new ProcessRequestError("Use a short Process name");
 }

@@ -17,7 +17,7 @@ import { promisify } from "node:util";
 import { connect } from "node:net";
 import { createInterface } from "node:readline";
 import { runtimeFor } from "./runtime.ts";
-import type { ProcessPort } from "../processes/contract.ts";
+import type { ProcessPort } from "../native/processes.ts";
 import { machineProcesses } from "../test/process-fixture.ts";
 import { binary as machine } from "../test/permanent.ts";
 import { until } from "../test/machine.ts";

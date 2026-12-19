@@ -14,7 +14,7 @@ import {
   resolveEnvironment,
 } from "./index.ts";
 import { ComputerPool } from "../durable/compute/pool.ts";
-import { Processes } from "../durable/processes/index.ts";
+import { NativeProcesses } from "../durable/native/process-controller.ts";
 import { fileRead } from "../durable/native/file-policy.ts";
 import { filesOnly, execution } from "../durable/native/selection.ts";
 import type { ResourcesModule } from "../durable/platform/resources.ts";
@@ -176,7 +176,7 @@ export const open: ResourcesModule["open"] = async (path, bin, personal, initial
     cleanup.push(() => pool.close());
     const grant = "pilot/1/" + tree;
     const allowed = (caller: string) => caller === "person" || personal(caller);
-    const processes = new Processes({
+    const processes = new NativeProcesses({
       pool,
       resources: () => ({ options, defaults: selection }),
       pollMs: 500,

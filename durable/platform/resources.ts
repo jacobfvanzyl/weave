@@ -1,5 +1,5 @@
 import type { Selection, Services } from "../native/types.ts";
-import type { ProcessPort } from "../processes/contract.ts";
+import type { ProcessPort } from "../native/processes.ts";
 import type { Resources, Scope } from "./applications.ts";
 
 // Keep the optional preview storage engine out of the public Node/Worker build.

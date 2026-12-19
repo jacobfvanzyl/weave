@@ -1,6 +1,7 @@
 import { Fly, personal, type Scope } from "./fly.ts";
 import { projectId } from "./projects.ts";
-import { checked, type AgentRequest } from "../processes/contract.ts";
+import { checked } from "../processes/contract.ts";
+import type { AgentRequest } from "../native/processes.ts";
 import type { ProcessAction } from "../../protocol/thread/v2.ts";
 
 // A single Fly grant and scheduler cover all Projects. Each tree keeps a

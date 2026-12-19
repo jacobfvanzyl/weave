@@ -3,8 +3,8 @@ import type { MiniflareWorkerConfig } from "miniflare";
 import { join } from "node:path";
 import { build } from "esbuild";
 import { Miniflare, Response } from "miniflare";
-import { serve } from "../processes/binding.ts";
-import type { Envelope, ProcessPort } from "../processes/contract.ts";
+import { serve } from "../native/process-binding.ts";
+import type { Envelope, ProcessPort } from "../native/processes.ts";
 
 export async function runtimeFor(
   dir: string,
