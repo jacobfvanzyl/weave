@@ -648,11 +648,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/36ed6ec6faadbe82e6131794e7592f8502c362f5/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file
