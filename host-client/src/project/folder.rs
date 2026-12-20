@@ -10,7 +10,6 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use anyhow::Result;
-use anyhow::bail;
 use anyhow::ensure;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -29,6 +28,7 @@ use scan::Local;
 use scan::Scan;
 
 pub mod scan;
+pub mod worktree;
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -188,7 +188,7 @@ pub async fn capture(root: &Path, include: bool) -> Result<Scan> {
     tokio::task::spawn_blocking(move || scan::scan(&path, include)).await?
 }
 
-fn select<'a>(source: &'a Scan, remote: &'a BTreeMap<String, Entry>) -> Result<Vec<&'a Local>> {
+fn select<'a>(source: &'a Scan, remote: &BTreeMap<String, Entry>) -> Result<Vec<&'a Local>> {
     let mut layout = BTreeMap::new();
     let mut bytes = 0;
     for entry in remote.values().chain(source.files.iter().map(|f| &f.entry)) {
@@ -317,10 +317,18 @@ fn token(value: &Value, key: &str) -> Result<String> {
 
 struct Transfer<'a> {
     project: &'a Project,
-    review: &'a Review,
+    root: &'a Path,
+    base: &'a Base,
     progress: Progress,
     path: PathBuf,
     operation: String,
+}
+
+// PandoFS requires all individual deletions before the first write. Both
+// subsequences are byte-sorted and resume by the same durable page offset.
+enum Change<'a> {
+    Delete(&'a str),
+    Save(&'a Local),
 }
 
 impl Transfer<'_> {
@@ -339,7 +347,7 @@ impl Transfer<'_> {
     async fn proof(&self) -> Result<Option<Base>> {
         let reply = self
             .project
-            .call(json!({"kind":"proof","base":self.review.base,
+            .call(json!({"kind":"proof","base":self.base,
             "operation":self.operation,"token":self.progress.previous}))
             .await?;
         if reply.is_null() {
@@ -349,22 +357,42 @@ impl Transfer<'_> {
         }
     }
 
-    async fn stage(&mut self, queue: &[&Local], remote: &BTreeMap<String, Entry>) -> Result<()> {
-        let base = &self.review.base;
+    async fn commit(&mut self) -> Result<Option<Base>> {
+        self.progress.publishing = true;
+        self.save()?;
+        let outcome = self
+            .project
+            .call(json!({"kind":"publish","base":self.base,
+            "operation":self.operation,"token":self.progress.previous}))
+            .await;
+        match outcome {
+            Ok(value) if value["kind"] == "published" => {
+                Ok(Some(Base::checked(value["head"].clone())?))
+            }
+            Ok(value) if value["kind"] == "conflict" => Ok(None),
+            _ => self
+                .proof()
+                .await?
+                .map(Some)
+                .context("Publication is unconfirmed. Retry with the same approval or request."),
+        }
+    }
+
+    async fn stage(
+        &mut self,
+        queue: &[Change<'_>],
+        remote: &BTreeMap<String, Entry>,
+    ) -> Result<()> {
+        let base = self.base;
         while self.progress.at < queue.len() {
             let mut changes = Vec::new();
             let mut total = 0;
             let mut dirs = BTreeSet::from([""]);
-            for local in queue.iter().skip(self.progress.at).take(128) {
-                let f = &local.entry;
-                let chmod = remote.get(&f.path).is_some_and(|e| e.id == f.id);
-                if !chmod && !local.parts.is_empty() && !changes.is_empty() {
-                    break;
-                }
-                if !chmod && local.parts.is_empty() && total + f.size as usize > BLOCK {
-                    break;
-                }
-                let mut key = f.path.as_str();
+            for change in queue.iter().skip(self.progress.at).take(128) {
+                let mut key = match change {
+                    Change::Delete(path) => *path,
+                    Change::Save(file) => &file.entry.path,
+                };
                 while let Some((parent, _)) = key.rsplit_once('/') {
                     if !dirs.insert(parent) {
                         break;
@@ -374,10 +402,25 @@ impl Transfer<'_> {
                 if dirs.len() > 256 {
                     break;
                 }
+                let local = match change {
+                    Change::Delete(path) => {
+                        changes.push(json!({"kind":"delete","path":path}));
+                        continue;
+                    }
+                    Change::Save(local) => *local,
+                };
+                let f = &local.entry;
+                let chmod = remote.get(&f.path).is_some_and(|e| e.id == f.id);
+                if !chmod && !local.parts.is_empty() && !changes.is_empty() {
+                    break;
+                }
+                if !chmod && local.parts.is_empty() && total + f.size as usize > BLOCK {
+                    break;
+                }
                 if chmod {
                     changes.push(json!({"kind":"chmod","path":f.path,"executable":f.executable}));
                 } else if local.parts.is_empty() {
-                    let data = chunk(&self.review.root, local, 0)?;
+                    let data = chunk(self.root, local, 0)?;
                     total += f.size as usize;
                     changes.push(
                         json!({"kind":"put","path":f.path,"executable":f.executable,"data":data}),
@@ -388,7 +431,7 @@ impl Transfer<'_> {
                         "Invalid part receipt."
                     );
                     for index in self.progress.parts.len()..local.parts.len() {
-                        let data = chunk(&self.review.root, local, index)?;
+                        let data = chunk(self.root, local, index)?;
                         let receipt = self
                             .project
                             .call(json!({"kind":"part","operation":self.operation,
@@ -458,7 +501,8 @@ pub async fn approve(
     ensure!(progress.approval == approval, "Wrong import receipt.");
     let mut transfer = Transfer {
         project,
-        review: &review,
+        root: &review.root,
+        base: &review.base,
         progress,
         path,
         operation: format!("import-{approval}"),
@@ -491,26 +535,15 @@ pub async fn approve(
         transfer.progress.at <= queue.len(),
         "Invalid import checkpoint."
     );
-    transfer.stage(&queue, &remote).await?;
+    let changes: Vec<_> = queue.into_iter().map(Change::Save).collect();
+    transfer.stage(&changes, &remote).await?;
     ensure!(
         digest(&capture(&review.root, review.include).await?)? == review.source,
         "The source changed during upload. Review a new import."
     );
-    transfer.progress.publishing = true;
-    transfer.save()?;
-    let outcome = project
-        .call(json!({"kind":"publish","base":review.base,
-        "operation":transfer.operation,"token":transfer.progress.previous}))
-        .await;
-    let published = match outcome {
-        Ok(value) if value["kind"] == "published" => Base::checked(value["head"].clone())?,
-        Ok(value) if value["kind"] == "conflict" => {
-            bail!("The Project changed before publication. Review a new import.")
-        }
-        _ => transfer
-            .proof()
-            .await?
-            .context("Publication is unconfirmed. Retry with the same approval.")?,
-    };
+    let published = transfer
+        .commit()
+        .await?
+        .context("The Project changed before publication. Review a new import.")?;
     transfer.finish(published)
 }

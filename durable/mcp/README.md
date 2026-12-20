@@ -61,6 +61,18 @@ choose **Sign out of weave** in T3 and follow the sign-in steps above.
 Unlink the old grant in Weave once the new client works. Signing out of
 T3 alone does not revoke a connection on another device.
 
+## Build from a local checkout
+
+With a personal link, ask T3 to clone the desired branch on its own
+machine, [publish the worktree on demand](files.md#publish-a-local-git-worktree)
+and run the build on a named Computer. Install the Linux or Mac `weave`
+CLI beside Git. The client needs neither an owner pairing nor registration
+as a Computer. The hosted server cannot read the client's disk.
+
+For example, ask T3 to “Publish this Git worktree with Weave and test
+it on fly-sprite at the returned revision. Include my tracked edits.
+Leave Git alone and tell me the command ID, exit code and publication.”
+
 ## Scoped access
 
 In the browser, expand **Limit access to one Project instead**. Copy its
@@ -123,6 +135,7 @@ published revision from `weave_tree`. No invocation can extend its grant.
 
 | Tool | Use |
 | --- | --- |
+| `weave_publish` | Personal links can authorize the local helper's public upload request. The helper returns the Working Tree and revision. |
 | `weave_exec` | Run a command or set `pty: true` for a Terminal. Set `waitMs: 0` to return a handle immediately. A short command may return output and its exit status. |
 | `weave_commands` | Page through this connection's activity. Supply `computer` to filter and `before` to continue. |
 | `weave_status`, `weave_wait` | Check a command ID, including an approval that is still waiting. A wait timeout leaves work running. Check exit and publication independently. |

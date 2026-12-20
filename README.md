@@ -185,6 +185,8 @@ for project sizes, transfer times, recovery and costs, and the
 for the model grant and device pairings.
 
 To work from T3 Code, [connect Weave over MCP](durable/mcp/README.md).
+On a trusted link, [publish a Git worktree](durable/mcp/files.md#publish-a-local-git-worktree)
+from the machine with your clone and test that revision on a named Computer.
 A [Project grant](durable/mcp/files.md) can allow file access alone, or
 let the same client propose commands on a Sprite and a registered Mac.
 

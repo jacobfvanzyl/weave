@@ -56,7 +56,13 @@ export function connection(origin: string, secrets: string[]) {
   };
 }
 
-export async function fixture(t: TestContext, reusable = false, external = false, mcp = false) {
+export async function fixture(
+  t: TestContext,
+  reusable = false,
+  external = false,
+  mcp = false,
+  configure?: Parameters<typeof privateTree>[1],
+) {
   const disk = await mkdtemp(join(tmpdir(), "weave-fly-"));
   t.after(() => rm(disk, { recursive: true, force: true }));
   const account = simulatedAccount();
@@ -125,6 +131,7 @@ export async function fixture(t: TestContext, reusable = false, external = false
           };`,
       };
     }
+    configure?.(c, dev);
     account.configure(c, dev);
     const prior = dev.outboundService;
     if (prior?.type !== "fetcher") throw Error("Missing simulated model");

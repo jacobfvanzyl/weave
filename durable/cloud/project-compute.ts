@@ -14,6 +14,7 @@ import { ComputeGrants } from "../processes/grants/index.ts";
 import { clientPrefix } from "../processes/index.ts";
 import { ownerAction } from "../processes/grants/ledger.ts";
 import type { FileIdentity } from "../mcp/files.ts";
+import { mayPublish, type Permit } from "../mcp/worktree.ts";
 import type { Computers } from "./machines.ts";
 import { database } from "./database.ts";
 
@@ -130,6 +131,16 @@ export class ProjectCompute {
 
   access(verifier: string, redeemFor?: string) {
     return this.grants.authenticate(verifier, redeemFor);
+  }
+
+  canPublish(who: Permit) {
+    if (who.expiresAt <= Date.now()) return false;
+    try {
+      const grant = this.grants.active(who.id);
+      return grant.version === who.version && mayPublish(grant);
+    } catch {
+      return false;
+    }
   }
 
   // Deliberately outside run(). File access cannot switch the active

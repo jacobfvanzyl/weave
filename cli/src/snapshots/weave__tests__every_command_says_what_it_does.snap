@@ -2218,19 +2218,20 @@ List Projects, import files, work with Git and sync a folder. Use --host-locatio
 Usage: weave projects [OPTIONS] [COMMAND]
 
 Commands:
-  create  Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
-  github  Preview a GitHub repository and branch. The resulting review is applied with projects git
-  git     Inspect history and diffs, then review and approve local or remote Git changes
-  sync    Attach a local folder to a cloud Project and manage bidirectional sync
-  import  Preview a local folder, then repeat with --approve to import its reviewed contents
-  list    List Projects (the default). Offline, only use a cached list from this same catalog
-  add     Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
-  clone   Clone a git Project onto a Host that doesn't have a location for it yet, and register it
-  show    Show a Project by ID or name, including Host locations when available
-  rename  Rename a Project
-  update  Change a Project: remove its location on one Host, or set or clear its git credential
-  remove  Forget a Project and all its locations. What's in its directories stays
-  help    Print this message or the help of the given subcommand(s)
+  create   Create a cloud Project with its own private Working Tree. Prints its ID and retry key as JSON
+  github   Preview a GitHub repository and branch. The resulting review is applied with projects git
+  git      Inspect history and diffs, then review and approve local or remote Git changes
+  sync     Attach a local folder to a cloud Project and manage bidirectional sync
+  publish  Publish a Git worktree on demand through a trusted MCP link. No owner pairing is required
+  import   Preview a local folder, then repeat with --approve to import its reviewed contents
+  list     List Projects (the default). Offline, only use a cached list from this same catalog
+  add      Register a directory as a Project, or as its location on another Host: a repository by its primary worktree, so all its worktrees are in it, or a directory outside one
+  clone    Clone a git Project onto a Host that doesn't have a location for it yet, and register it
+  show     Show a Project by ID or name, including Host locations when available
+  rename   Rename a Project
+  update   Change a Project: remove its location on one Host, or set or clear its git credential
+  remove   Forget a Project and all its locations. What's in its directories stays
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
       --host-locations
@@ -2594,6 +2595,27 @@ Arguments:
 
 
 Options:
+  -h, --help
+          Print help
+
+$ weave projects publish --help
+Publish a Git worktree on demand through a trusted MCP link. No owner pairing is required
+
+Usage: weave projects publish [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          Root of the local Git checkout. Only tracked working files are selected
+
+          [default: .]
+
+Options:
+      --origin <ORIGIN>
+          Prepare a publication for this Weave HTTPS origin. Send its public request to weave_publish
+
+      --request <REQUEST>
+          Finish or recover an authorized publication. Returns tree and revision for weave_exec
+
   -h, --help
           Print help
 

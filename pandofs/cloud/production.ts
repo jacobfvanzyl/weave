@@ -17,6 +17,8 @@ import {
 } from "../../durable/mcp/files.ts";
 import { serveFiles, publishing } from "./mcp.ts";
 import { McpGate, mcpPath } from "../../durable/mcp/gate.ts";
+import type { Permit } from "../../durable/mcp/worktree.ts";
+import { worktreeRoute, worktrees } from "../../durable/cloud/worktree.ts";
 import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
 import type { ProjectStore } from "../../durable/cloud/project-files.ts";
@@ -76,10 +78,11 @@ export default {
         return new Response(null, { status: 404 });
       return port.fetch(request);
     }
-    if (!mcpPath(url.pathname)) return worker.fetch(request, env);
+    if (url.pathname !== worktreeRoute && !mcpPath(url.pathname)) return worker.fetch(request, env);
     if (
       env.COMPUTE_MCP !== "enabled" ||
       !compute(env) ||
+      (url.pathname === worktreeRoute && !!url.search) ||
       url.origin !== env.PUBLIC_URL ||
       url.hash ||
       (url.protocol !== "https:" && url.hostname !== "127.0.0.1")
@@ -177,6 +180,9 @@ export class Compute extends DurableObject<Live> {
   fileScope(who: FileIdentity, status: boolean) {
     return this.fly.fileScope(who, status);
   }
+  canPublish(who: Permit) {
+    return this.fly.canPublish(who);
+  }
   command(action:CommandAction,project?:Scope,fingerprint?:string){
     return this.fly.command(action,project,fingerprint);
   }
@@ -199,6 +205,24 @@ export class Compute extends DurableObject<Live> {
 
 export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
+  private uploads = worktrees(this.sql, this.registry, {
+    allowed: (who) => compute(this.env)!.canPublish(who),
+    initialize: async (project) => {
+      if (!this.registry.list().length) await binding(this.env).inspect("status");
+      await binding(this.env, project.id).inspect("initialize");
+    },
+    store: (id, who) => {
+      const tree = binding(this.env, id);
+      return {
+        current: () => tree.current(),
+        manifest: (input) => tree.manifest(input),
+        stagePart: (input) => tree.stagePart(input),
+        stage: (input) => tree.stage(input),
+        commit: (input) => tree.commit(input, who),
+        proof: (input) => tree.proof(input),
+      };
+    },
+  });
   private gate?: McpGate;
   private computeProject(id: string): Scope {
     return id === original ? personal : this.project(id);
@@ -213,6 +237,7 @@ export class Dispatcher extends Basic {
     if (this.env.COMPUTE_MCP !== "enabled" || !compute(this.env)) throw Error("MCP unavailable");
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
       access: (fingerprint, redeemFor) => compute(this.env)!.access(fingerprint, redeemFor),
+      publish: this.uploads.authorize,
       projects: () => [personal, ...this.registry.list().map(({ id, name }) => ({ id, name }))],
       command: (fingerprint, action) => this.command(action, fingerprint),
       execute: (fingerprint, action, project) =>
@@ -228,6 +253,8 @@ export class Dispatcher extends Basic {
     }));
   }
   override fetch(request: Request) {
+    if (new URL(request.url).pathname === worktreeRoute && this.env.COMPUTE_MCP === "enabled")
+      return this.uploads.handle(request);
     if (mcpPath(new URL(request.url).pathname)) return this.mcp().handle(request, this.ctx);
     return super.fetch(request);
   }
@@ -636,8 +663,12 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
       }),
     );
   }
-  commit(input: Pending) {
-    return this.order(true, (repo) => repo.commit({ ...input, base: input.base as PrivateBase }));
+  commit(input: Pending, who?: Permit) {
+    return this.order(true, async (repo) => {
+      // Access may change while the write waits in the Tree's publication queue.
+      if (who && !(await compute(this.env)!.canPublish(who))) throw Error("Forbidden");
+      return repo.commit({ ...input, base: input.base as PrivateBase });
+    });
   }
   proof(input: Pending) {
     return this.order(false, (repo) => repo.proof({ ...input, base: input.base as PrivateBase }));

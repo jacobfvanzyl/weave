@@ -1,5 +1,5 @@
-//! Authenticated file transfer for a named Project. Every page is independently
-//! bound to the paired service, device, Project and exact request bytes.
+//! Authenticated file transfer for a named Project. Paired devices sign each
+//! page. Worktree publications have a separate route and upload-only proof.
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -31,8 +31,13 @@ pub fn hash(data: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(data.as_ref()))
 }
 
+enum Authority {
+    Device(Box<Via>),
+    Worktree(HeaderValue),
+}
+
 pub struct Project {
-    via: Via,
+    authority: Authority,
     client: Client,
     url: Url,
     id: String,
@@ -76,6 +81,10 @@ impl Project {
             ])
             .to_string(),
         );
+        Self::connect(Authority::Device(Box::new(via.clone())), url, id, binding)
+    }
+
+    fn connect(authority: Authority, url: Url, id: &str, binding: String) -> Result<Self> {
         let client = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(Duration::from_secs(15))
@@ -84,7 +93,7 @@ impl Project {
             .build()?;
         Ok(Self {
             client,
-            via: via.clone(),
+            authority,
             url,
             id: id.to_owned(),
             binding,
@@ -92,9 +101,12 @@ impl Project {
     }
     /// A long transfer must not outlive the pairing which approved it.
     fn still_paired(&self) -> Result<()> {
+        let Authority::Device(via) = &self.authority else {
+            bail!("Sync requires a paired device.")
+        };
         let current = crate::paired::load()?.context("This Mac is no longer paired.")?;
         ensure!(
-            matches!(&self.via,Via::Paired{url,dispatcher_id,device_id,..}
+            matches!(via.as_ref(),Via::Paired{url,dispatcher_id,device_id,..}
             if url==&current.url && dispatcher_id==&current.dispatcher_id && device_id==&current.device_id),
             "The device pairing changed. Reopen the original Project."
         );
@@ -108,27 +120,25 @@ impl Project {
         &self.binding
     }
 
-    pub async fn call(&self, request: Value) -> Result<Value> {
+    fn authorization(&self, digest: &str) -> Result<HeaderValue> {
+        let via = match &self.authority {
+            Authority::Device(via) => via.as_ref(),
+            Authority::Worktree(proof) => return Ok(proof.clone()),
+        };
         let Via::Paired {
             dispatcher_id,
             device_id,
             key,
             ..
-        } = &self.via
+        } = via
         else {
             bail!("No paired Dispatcher.")
         };
-        let body = serde_json::to_vec(&json!({"project":self.id,"request":request}))?;
-        ensure!(
-            body.len() <= 6 << 20,
-            "This transfer page exceeds the limit."
-        );
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Unable to sign request."))?;
         let nonce = URL_SAFE_NO_PAD.encode(bytes);
         let time = now_ms();
         let device = device_id.as_str();
-        let digest = hash(&body);
         let message = format!(
             "weave-project/1 {dispatcher_id} {device} {time} {nonce} POST {} {digest}",
             self.url
@@ -136,8 +146,24 @@ impl Project {
         let signature = key
             .sign(&message)
             .map_err(|_| anyhow::anyhow!("Could not sign the request with this device."))?;
-        let mut auth =
-            HeaderValue::from_str(&format!("WeaveProject {device}.{time}.{nonce}.{signature}"))?;
+        Ok(HeaderValue::from_str(&format!(
+            "WeaveProject {device}.{time}.{nonce}.{signature}"
+        ))?)
+    }
+
+    pub async fn call(&self, request: Value) -> Result<Value> {
+        self.post(json!({"project":self.id,"request":request}))
+            .await
+    }
+
+    async fn post(&self, value: Value) -> Result<Value> {
+        let body = serde_json::to_vec(&value)?;
+        ensure!(
+            body.len() <= 6 << 20,
+            "This transfer page exceeds the limit."
+        );
+        let digest = hash(&body);
+        let mut auth = self.authorization(&digest)?;
         auth.set_sensitive(true);
         let mut response = self
             .client
@@ -149,10 +175,16 @@ impl Project {
             .body(body)
             .send()
             .await
-            .context("The paired Dispatcher is unavailable.")?;
+            .context("The Dispatcher is unavailable.")?;
         match response.status().as_u16() {
             200 => (),
+            403 if matches!(&self.authority, Authority::Worktree(_)) => bail!(
+                "Worktree upload denied. Use weave_publish with the same request on the original trusted link, then retry."
+            ),
             403 => bail!("File transfer denied. Check the device pairing and clock."),
+            409 => bail!(
+                "Working Tree conflict. Check the current revision before preparing another publication."
+            ),
             400 => bail!("Project page rejected. Check for unsupported files or paths."),
             404 => bail!("This Dispatcher does not support Project transfers."),
             _ => bail!(

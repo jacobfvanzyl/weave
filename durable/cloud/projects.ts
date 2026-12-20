@@ -40,10 +40,13 @@ export function projects(sql: Sql, atomic: Atomic) {
 
   // Persist the chosen ID before touching R2. A retry only finishes the
   // same genesis. A missing store for an accepted Project is never recreated.
-  async function add(value: unknown, initialize: (project: CloudProject) => Promise<void>) {
+  type Initialize = (project: CloudProject) => Promise<void>;
+  async function add(value: unknown, initialize: Initialize) {
     const input = create.safeParse(value);
     if (!input.success) throw new DirectoryError("Choose a Project name of up to 80 characters.");
-    const { name, key } = input.data;
+    return reserve(input.data.key, input.data.name, initialize);
+  }
+  async function reserve(key: string, name: string, initialize: Initialize) {
     const p = atomic(() => {
       const [prior] = sql("SELECT * FROM cloud_projects WHERE request=?", key);
       if (prior) {
@@ -68,6 +71,16 @@ export function projects(sql: Sql, atomic: Atomic) {
   return {
     get,
     add,
+    // commandKey excludes control characters. No paired create request can
+    // allocate a worktree's slot, even with the same name or public nonce.
+    async worktree(identity: string, label: string, create: boolean, initialize: Initialize) {
+      const key = "\x1fworktree/" + identity;
+      const [prior] = sql("SELECT * FROM cloud_projects WHERE request=?", key);
+      if (prior?.ready) return row(prior);
+      if (!create) return null;
+      const name = String(prior?.name ?? label + " · " + identity.slice(0, 12));
+      return reserve(key, name, initialize);
+    },
     list: () => sql("SELECT * FROM cloud_projects WHERE ready=1 ORDER BY created,id").map(row),
   };
 }

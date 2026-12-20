@@ -78,6 +78,19 @@ enum ProjectsCommand {
     /// Attach a local folder to a cloud Project and manage bidirectional sync.
     #[cfg(unix)]
     Sync(sync::Args),
+    /// Publish a Git worktree on demand through a trusted MCP link. No owner pairing is required.
+    #[cfg(unix)]
+    Publish {
+        /// Root of the local Git checkout. Only tracked working files are selected.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+        /// Prepare a publication for this Weave HTTPS origin. Send its public request to weave_publish.
+        #[arg(long, required_unless_present = "request", conflicts_with = "request")]
+        origin: Option<String>,
+        /// Finish or recover an authorized publication. Returns tree and revision for weave_exec.
+        #[arg(long)]
+        request: Option<String>,
+    },
     /// Preview a local folder, then repeat with --approve to import its reviewed contents.
     #[cfg(unix)]
     Import {
@@ -244,7 +257,9 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             true
         }
         #[cfg(unix)]
-        ProjectsCommand::Sync(_) | ProjectsCommand::Import { .. } => true,
+        ProjectsCommand::Sync(_)
+        | ProjectsCommand::Import { .. }
+        | ProjectsCommand::Publish { .. } => true,
         _ => false,
     };
     if host_locations && uses_device {
@@ -261,6 +276,21 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
     let done = match command {
         #[cfg(unix)]
         ProjectsCommand::Sync(args) => return sync::command(args).await,
+        #[cfg(unix)]
+        ProjectsCommand::Publish {
+            folder,
+            origin,
+            request,
+        } => {
+            use weave_host_client::project::folder::worktree;
+            let result = match (origin, request) {
+                (Some(origin), None) => worktree::prepare(&folder, &origin).await?,
+                (None, Some(request)) => worktree::publish(&folder, &request).await?,
+                _ => bail!("Choose --origin to prepare or --request to publish."),
+            };
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(ExitCode::SUCCESS);
+        }
         ProjectsCommand::Github(args) => return super::api::git::github(args).await,
         ProjectsCommand::Git(args) => return super::api::git::command(args).await,
         ProjectsCommand::Create { name, key } => {

@@ -41,8 +41,9 @@ export function importPage(store: Store, raw: unknown) {
 type ImportRequest = z.infer<typeof importRequest>;
 type Stage = Extract<ImportRequest, { kind: "stage" }>;
 type Deletion = { kind: "delete"; path: string };
+export type PageStore = Pick<Store, "manifest" | "stagePart" | "stage" | "commit" | "proof">;
 export function applyPage(
-  store: Store,
+  store: PageStore,
   message:
     | Exclude<ImportRequest, Stage>
     | (Omit<Stage, "changes"> & { changes: (Stage["changes"][number] | Deletion)[] }),

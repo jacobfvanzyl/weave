@@ -226,7 +226,7 @@ export async function readBlocks(
   await flush();
 }
 
-export async function publish(store: Store, pending: Pending) {
+export async function publish(store: Pick<Store, "commit" | "proof">, pending: Pending) {
   const outcome = await store.commit(pending);
   if (outcome.kind === "published") {
     const verified = await store.proof(pending);

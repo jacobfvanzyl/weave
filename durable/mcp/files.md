@@ -19,6 +19,62 @@ The caller's own checkout and a running shell do not receive live file
 updates through MCP. Check publication after the command exits, including
 on failure. Another Computer can then work from the published revision.
 
+## Publish a local Git worktree
+
+Use a personal link and the `weave` CLI on the machine with the checkout.
+Clone the branch there normally. Run the following in the Git worktree
+root. Use the HTTPS origin of your own Weave MCP link, without `/mcp`.
+
+```sh
+weave projects publish . --origin https://YOUR-WEAVE-ORIGIN
+```
+
+This first step is local. Check the counts in `selection`. The helper
+selects tracked working files, including local edits, executable bits
+and deletions. The working bytes win over the staged bytes. Add new files
+to Git first if you intend to share them. Untracked files, Git metadata,
+common private names and generated directories stay local. Review
+[the exclusion rules](../../pandofs/paths.json) before sharing. A secret
+in an ordinary tracked file can still be uploaded. Use a complete checkout
+with regular files. Resolve merge conflicts, sparse paths, submodules
+and selected links first.
+
+1. Call `weave_publish({request, name: "Example"})` on the trusted MCP link
+   with the **public** `request` from the local step. The name is optional
+   and labels a new Project on first publication. Keep credentials, Git
+   URLs, paths, private state and file contents out of the tool arguments.
+2. Run `weave projects publish . --request REQUEST` in the same checkout,
+   substituting that public ID. Wait for the receipt. The helper uploads
+   directly to Weave. The complete selection becomes visible at once.
+3. Pass the receipt's `tree` and `revision` to
+   `weave_exec({computer: "fly-sprite", tree, revision, command: "make test", key})`.
+   Choose an available Computer and a fresh key. Follow the command ID with
+   `weave_wait`. For direct file access, use the same `tree` as `project`.
+
+Each clone or linked Git worktree gets its own Project on that connection,
+even at the same commit. Switching branches **inside** a worktree keeps its
+Project. Subsequent publishes send changed files and remove only files the
+checkout previously supplied. New remote-only files such as build reports
+are preserved. An unchanged publish returns the existing revision.
+Builds start at the Working Tree root without `.git`. No watcher, stash,
+commit, push or automatic download to the clone is involved.
+
+### Retry and reconcile
+
+- After an interrupted upload, reuse the exact `--request`. After 15 minutes,
+  call `weave_publish` with that same ID on the original trusted link to
+  renew the transfer. Unlinking disables outstanding requests. Keep
+  `$XDG_STATE_HOME/weave/client/worktrees` (normally under `~/.local/state`)
+  private and intact. It holds the checkout identity, selected file hashes
+  and recovery information. Losing that state loses the association.
+- If the checkout changes before publication, prepare again. If confirmation
+  was lost, recover the original request first. It may return an earlier
+  receipt even after a newer save. Check the current head before executing.
+- If a tracked path changed remotely, compare both versions with
+  `weave_tree` and `weave_read`. Resolve the difference explicitly.
+  Prepare again when the two versions agree. A concurrent save can also
+  win during upload. In either case the helper leaves the clone untouched.
+
 ## Grant only the access you need
 
 For a scoped connection, choose one of the following grants **instead**
@@ -98,8 +154,8 @@ Keep the same key, path, base, encoding and options throughout. Resume at
 the reported `next` offset. For `unconfirmed` replay the final request.
 Only the complete file can be published. The file ceiling is 256 MiB.
 Uploads also consume staging space, request time and grant lifetime.
-Prefer [folder sync](../../cloud/README.md#sync-a-mac-folder) or Project
-import for bulk transfers. MCP does not sync unpublished local edits.
+For bulk transfers use [worktree publication](#publish-a-local-git-worktree),
+[folder sync](../../cloud/README.md#sync-a-mac-folder) or Project import.
 
 ## Edit once, test on Linux and build on the Mac
 

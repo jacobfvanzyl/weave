@@ -1,0 +1,429 @@
+//! One-way, on-demand publication from the checkout beside an MCP client.
+//! Only a public challenge crosses the model. The stable identity, transient
+//! proof and two manifests stay in private state outside the repository.
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::fs::Metadata;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::Path;
+use std::path::PathBuf;
+
+use anyhow::Context as _;
+use anyhow::Result;
+use anyhow::bail;
+use anyhow::ensure;
+use reqwest::Url;
+use reqwest::header::HeaderValue;
+use serde::Deserialize;
+use serde::Serialize;
+use serde_json::Value;
+use serde_json::json;
+
+use super::Base;
+use super::Change;
+use super::Entry;
+use super::Progress;
+use super::Transfer;
+use super::head;
+use super::manifest;
+use super::scan;
+use super::scan::Scan;
+use super::select;
+use crate::download::valid_project;
+use crate::project::Authority;
+use crate::project::Project;
+use crate::project::hash;
+use crate::project::ledger;
+
+type Files = BTreeMap<String, Entry>;
+
+#[derive(Serialize, Deserialize)]
+struct Record {
+    origin: String,
+    identity: String,
+    project: Option<String>,
+    previous: Files,
+    pending: Option<Pending>,
+    receipt: Option<Receipt>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    nonce: String,
+    files: Files,
+    base: Option<Base>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Receipt {
+    request: String,
+    tree: String,
+    revision: u64,
+    revision_id: String,
+    changes: usize,
+}
+
+impl Record {
+    fn proof(&self, nonce: &str) -> String {
+        format!("{}.{}", self.identity, nonce)
+    }
+
+    fn request(&self, nonce: &str) -> String {
+        hash(format!("{} {}", self.origin, self.proof(nonce)))
+    }
+}
+
+fn random() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| anyhow::anyhow!("Unable to prepare publication."))?;
+    Ok(hash(bytes))
+}
+
+fn endpoint(origin: &str) -> Result<Url> {
+    let mut url = Url::parse(origin).context("Invalid Weave origin.")?;
+    ensure!(
+        (url.scheme() == "https"
+            || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1")))
+            && origin.trim_end_matches('/') == url.origin().ascii_serialization()
+            && url.path() == "/",
+        "Use the HTTPS origin of your trusted Weave link, without a path, query or credentials."
+    );
+    url.set_path("/mcp/worktree");
+    Ok(url)
+}
+
+struct Checkout {
+    root: PathBuf,
+    id: String,
+    state: PathBuf,
+    progress: PathBuf,
+    _guard: File,
+}
+
+fn identity(meta: Metadata) -> (u64, u64, Option<std::time::SystemTime>) {
+    (meta.dev(), meta.ino(), meta.created().ok())
+}
+
+impl Checkout {
+    fn id(root: &Path) -> Result<String> {
+        let git = root
+            .join(".git")
+            .symlink_metadata()
+            .context("Select the root of a Git worktree.")?;
+        ensure!(
+            git.is_dir() || git.is_file(),
+            "Select a Git worktree with local Git metadata."
+        );
+        Ok(hash(serde_json::to_vec(&(
+            root,
+            identity(root.metadata()?),
+            identity(git),
+        ))?))
+    }
+
+    fn lock(folder: &Path) -> Result<Self> {
+        let root = scan::canonical(folder)?;
+        let id = Self::id(&root)?;
+        let dir = ledger::directory("worktrees")?;
+        Ok(Self {
+            root,
+            state: dir.join(format!("{id}.json")),
+            progress: dir.join(format!("{id}.transfer")),
+            _guard: ledger::lock(&dir, &id)?,
+            id,
+        })
+    }
+
+    fn progress(&self, request: &str) -> Result<Progress> {
+        if self.progress.try_exists()? {
+            let prior: Progress = ledger::read(&self.progress)?;
+            if prior.approval == request {
+                return Ok(prior);
+            }
+        }
+        Ok(Progress {
+            approval: request.to_owned(),
+            ..Progress::default()
+        })
+    }
+
+    async fn scan(&self) -> Result<Scan> {
+        let root = self.root.clone();
+        let result = tokio::task::spawn_blocking(move || Self::tracked(&root)).await??;
+        ensure!(
+            Self::id(&self.root)? == self.id,
+            "The Git worktree changed during publication."
+        );
+        Ok(result)
+    }
+
+    fn tracked(root: &Path) -> Result<Scan> {
+        let result = scan::scan(root, false)?;
+        ensure!(result.git, "Choose the root of a Git worktree.");
+        // Sparse paths are not deletions. Never publish an incomplete view.
+        let listing = scan::git_command(root)
+            .args(["ls-files", "-t", "-z"])
+            .output()?;
+        ensure!(
+            listing.status.success()
+                && !listing
+                    .stdout
+                    .split(|b| *b == 0)
+                    .any(|row| row.starts_with(b"S ")),
+            "Choose a complete Git checkout without skip-worktree entries."
+        );
+        Ok(result)
+    }
+}
+
+fn matches(files: &Files, scan: &Scan) -> bool {
+    files.len() == scan.files.len() && files.values().eq(scan.files.iter().map(|f| &f.entry))
+}
+
+pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
+    let origin = endpoint(origin)?.origin().ascii_serialization();
+    let local = Checkout::lock(folder)?;
+    let mut record: Record = if local.state.try_exists()? {
+        ledger::read(&local.state)?
+    } else {
+        Record {
+            origin: origin.clone(),
+            identity: random()?,
+            project: None,
+            previous: Files::new(),
+            pending: None,
+            receipt: None,
+        }
+    };
+    ensure!(
+        origin == record.origin,
+        "This checkout already belongs to another Weave origin."
+    );
+    if let Some(pending) = &record.pending {
+        let request = record.request(&pending.nonce);
+        ensure!(
+            !local.progress(&request)?.publishing,
+            "Recover the earlier publication with --request {request} before preparing another."
+        );
+    }
+    let scan = local.scan().await?;
+    let preview = json!({
+        "files":scan.files.len(),"bytes":scan.bytes,"untracked":scan.untracked.len(),
+        "ignored":scan.ignored.len(),"missing":scan.missing.len()
+    });
+    let nonce = if let Some(pending) = &record.pending
+        && pending.base.is_none()
+        && matches(&pending.files, &scan)
+    {
+        pending.nonce.clone()
+    } else {
+        let nonce = random()?;
+        let files = scan
+            .files
+            .into_iter()
+            .map(|f| (f.entry.path.clone(), f.entry))
+            .collect();
+        record.pending = Some(Pending {
+            nonce: nonce.clone(),
+            files,
+            base: None,
+        });
+        ledger::save(&local.state, &record)?;
+        nonce
+    };
+    Ok(
+        json!({"kind":"prepared","origin":origin,"request":record.request(&nonce),"tree":record.project,
+        "selection":preview,"next":"Call weave_publish with this public request, then run weave projects publish . --request REQUEST in the same checkout."}),
+    )
+}
+
+// Only delete files this checkout previously supplied. Keep unrelated outputs
+// from a build. A changed or removed tracked path must agree with the local
+// bytes before we can advance. Never adopt a remote edit by overwriting it.
+fn changes<'a>(
+    previous: &'a Files,
+    source: &'a Scan,
+    remote: &mut Files,
+) -> Result<Vec<Change<'a>>> {
+    let mut queue = Vec::new();
+    for (path, old) in previous {
+        if source
+            .files
+            .binary_search_by(|f| f.entry.path.cmp(path))
+            .is_ok()
+        {
+            continue;
+        }
+        if let Some(current) = remote.remove(path) {
+            ensure!(
+                current == *old,
+                "Working Tree conflict at {path:?}. Review the remote edit before deleting."
+            );
+            queue.push(Change::Delete(path));
+        }
+    }
+    for file in &source.files {
+        let path = &file.entry.path;
+        let current = remote.get(path);
+        ensure!(
+            current == previous.get(path) || current == Some(&file.entry),
+            "Working Tree conflict at {path:?}. Reconcile the remote version locally before publishing."
+        );
+    }
+    queue.extend(select(source, remote)?.into_iter().map(Change::Save));
+    Ok(queue)
+}
+
+#[derive(Deserialize)]
+struct Opened {
+    project: String,
+    base: Base,
+}
+
+async fn open(record: &Record, pending: &Pending, request: &str) -> Result<(Project, Base)> {
+    let url = endpoint(&record.origin)?;
+    let mut proof =
+        HeaderValue::from_str(&format!("WeaveWorktree {}", record.proof(&pending.nonce)))?;
+    proof.set_sensitive(true);
+    let mut project = Project::connect(Authority::Worktree(proof), url, "", request.to_owned())?;
+    let opened: Opened = serde_json::from_value(
+        project
+            .post(json!({"kind":"open","project":record.project}))
+            .await?,
+    )?;
+    ensure!(
+        valid_project(&opened.project)
+            && record
+                .project
+                .as_ref()
+                .is_none_or(|id| *id == opened.project)
+            && opened.base.revision > 0
+            && ledger::valid(&opened.base.revision_id),
+        "Invalid worktree destination."
+    );
+    project.id = opened.project;
+    Ok((project, opened.base))
+}
+
+pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
+    ensure!(
+        ledger::valid(request),
+        "Use the public request from weave projects publish."
+    );
+    let local = Checkout::lock(folder)?;
+    let mut record: Record =
+        ledger::read(&local.state).context("Prepare this Git worktree first.")?;
+    if let Some(receipt) = &record.receipt
+        && receipt.request == request
+    {
+        return Ok(serde_json::to_value(receipt)?);
+    }
+    let pending = record
+        .pending
+        .as_ref()
+        .context("Prepare the checkout with --origin first.")?;
+    ensure!(
+        record.request(&pending.nonce) == request,
+        "Use the latest request for this Git worktree."
+    );
+    let progress = local.progress(request)?;
+    // Recover a lost reply even when the caller has since edited the source.
+    let scan = if progress.publishing {
+        None
+    } else {
+        let scan = local.scan().await?;
+        ensure!(
+            matches(&pending.files, &scan),
+            "The checkout changed. Prepare another publication."
+        );
+        Some(scan)
+    };
+    let (project, current) = open(&record, pending, request).await?;
+    let base = pending.base.clone().unwrap_or_else(|| current.clone());
+    record.project = Some(project.id().to_string());
+    record
+        .pending
+        .as_mut()
+        .context("Missing publication.")?
+        .base = Some(base.clone());
+    ledger::save(&local.state, &record)?;
+    let pending = record.pending.take().context("Missing publication.")?;
+    let mut transfer = Transfer {
+        project: &project,
+        root: &local.root,
+        base: &base,
+        progress,
+        path: local.progress.clone(),
+        operation: format!("sync-{request}"),
+    };
+    let result = finish(
+        &local,
+        &record.previous,
+        &pending.files,
+        scan,
+        current,
+        &mut transfer,
+    )
+    .await?;
+    record.previous = pending.files;
+    let receipt = Receipt {
+        request: request.to_owned(),
+        tree: project.id().to_owned(),
+        revision: result.revision,
+        revision_id: result.revision_id,
+        changes: transfer.progress.at,
+    };
+    let reply = serde_json::to_value(&receipt)?;
+    record.receipt = Some(receipt);
+    ledger::save(&local.state, &record)?;
+    Ok(reply)
+}
+
+async fn finish(
+    local: &Checkout,
+    previous: &Files,
+    selected: &Files,
+    source: Option<Scan>,
+    current: Base,
+    transfer: &mut Transfer<'_>,
+) -> Result<Base> {
+    if transfer.progress.publishing
+        && let Some(confirmed) = transfer.proof().await?
+    {
+        return Ok(confirmed);
+    }
+    if current != *transfer.base {
+        return conflict(transfer);
+    }
+    if let Some(scan) = source {
+        let mut remote = manifest(transfer.project, transfer.base).await?;
+        let queue = changes(previous, &scan, &mut remote)?;
+        ensure!(
+            transfer.progress.at <= queue.len(),
+            "Invalid worktree checkpoint."
+        );
+        transfer.stage(&queue, &remote).await?;
+        ensure!(
+            matches(selected, &local.scan().await?),
+            "The checkout changed during transfer. Prepare another publication."
+        );
+    }
+    if transfer.progress.previous.is_none() {
+        ensure!(
+            head(transfer.project).await? == *transfer.base,
+            "Working Tree conflict. Prepare another publication."
+        );
+        return Ok(transfer.base.clone());
+    }
+    match transfer.commit().await? {
+        Some(confirmed) => Ok(confirmed),
+        None => conflict(transfer),
+    }
+}
+
+fn conflict(transfer: &mut Transfer<'_>) -> Result<Base> {
+    transfer.progress.publishing = false;
+    transfer.save()?;
+    bail!("Working Tree conflict. Review the newer revision and prepare another publication.")
+}

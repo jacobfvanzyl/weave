@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { gitWorktree, loseReplies } from "./worktree.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -481,6 +484,8 @@ test(
   async (t) => {
     const { p, f, ipad } = await fixture(t, true, false, true);
     const { call, grant, sdk, json } = await fileSession(t, p);
+    assert.ok(!(await sdk.listTools()).tools.some(({ name }) => name === "weave_publish"));
+    await assert.rejects(call("weave_publish", { request: "1".repeat(64) }), /Tool weave_publish not found/);
     assert.deepEqual(grant.policy.computers, []);
     const { instructions, catalog } = await discovery(sdk);
     assert.match(instructions, /PandoFS/);
@@ -831,6 +836,250 @@ async function personalSession(t: TestContext, p: Awaited<ReturnType<typeof fixt
   const creds = await tokens(await auth.token(code));
   return { ...owner, auth, grant, creds, ...(await session(t, p.origin, creds.access_token)) };
 }
+
+test("a worktree request only authorizes its own upload under a live personal link", withCli, async (t) => {
+  const { p, f } = await fixture(t, true, false, true);
+  const { sdk, call, json, grant, auth, creds } = await personalSession(t, p);
+  const { instructions, descriptions } = await discovery(sdk);
+  assert.match(instructions, /weave_publish/);
+  assert.match(descriptions.get("weave_publish")!, /weave projects publish/);
+  assert.ok(descriptions.get("weave_publish")!.includes(p.origin));
+  assert.match(descriptions.get("weave_exec")!, /weave_publish/);
+  assert.match(String((await call("weave_computers"))?.guidance), /weave_publish/);
+  const proof = "1".repeat(64) + "." + "2".repeat(64);
+  const request = createHash("sha256")
+    .update(p.origin + " " + proof)
+    .digest("hex");
+  const post = (value: object, credential = proof, headers: Record<string, string> = {}) =>
+    fetch(p.origin + "/mcp/worktree", {
+      method: "POST",
+      headers: {
+        authorization: "WeaveWorktree " + credential,
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(value),
+    });
+  const open = { kind: "open", project: null };
+  assert.equal((await post(open)).status, 403);
+  await call("weave_publish", { request, project: "working" }, true);
+  await call("weave_publish", { request, path: "/tmp/git" }, true);
+  const authorized = await call("weave_publish", { request });
+  assert.equal(authorized?.kind, "authorized");
+  assert.ok(!JSON.stringify(authorized).includes(proof));
+  assert.match(String(authorized?.next), /--request/);
+  assert.equal((await post(open, request)).status, 403);
+  assert.equal((await post(open, proof, { Origin: p.origin })).status, 404);
+  assert.equal((await post(open, proof.replace(/^1/, "2"))).status, 403);
+  assert.equal((await post({ ...open, project: "p-" + "a".repeat(20) })).status, 403);
+  assert.deepEqual((await call("weave_projects"))?.projects, [{ id: "working", name: "Working Tree" }]);
+  const opened = async () => {
+    const r = await post(open);
+    assert.equal(r.status, 200);
+    return (
+      (await r.json()) as { value: { project: string; base: { revision: number; revisionId: string } } }
+    ).value;
+  };
+  const { project, base } = await opened();
+  assert.match(project, /^p-[0-9a-f]{20}$/);
+  assert.equal(base.revision, 1);
+  assert.deepEqual(await opened(), { project, base });
+  assert.equal((await post({ project, request: { kind: "readFiles", base, requests: [] } })).status, 400);
+  assert.equal(
+    (
+      await post({
+        project,
+        request: {
+          kind: "stage",
+          base,
+          operation: "sync-" + "3".repeat(64),
+          previous: null,
+          changes: [{ kind: "delete", path: "foo" }],
+        },
+      })
+    ).status,
+    403,
+  );
+  assert.equal((await post({ project: "p-" + "f".repeat(20), request: { kind: "head" } })).status, 403);
+  await p.restart(3600_000);
+  assert.equal((await post(open)).status, 403);
+  const fresh = await tokens(await auth.refresh(creds.refresh_token));
+  const again = await session(t, p.origin, fresh.access_token);
+  await again.call("weave_publish", { request });
+  assert.deepEqual(await opened(), { project, base });
+  await json("compute", "unlink", grant.id, "--json");
+  assert.equal((await post(open)).status, 403);
+  assert.deepEqual(f.events, []);
+});
+
+test(
+  "an unpaired Git clone publishes tracked edits and a separate linked worktree for named Compute",
+  withCli,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p, f } = installation;
+    const { call } = await personalSession(t, p);
+    const { root, other, prepare, publish, snapshot, privateState, git } = await gitWorktree(t, p.origin);
+    const before = await snapshot();
+    const preview = await prepare();
+    assert.equal(preview.selection.files, 3);
+    assert.equal(preview.selection.missing, 1);
+    assert.equal(preview.selection.untracked, 1);
+    assert.deepEqual(await prepare(), preview);
+    const { request } = preview;
+    await assert.rejects(publish(request), /upload denied/);
+    const authorize = async (id: string) => call("weave_publish", { request: id, name: "Same branch" });
+    await authorize(request);
+    const first = await publish(request);
+    assert.equal(first.revision, 2);
+    assert.equal(first.changes, 3);
+    assert.deepEqual(await publish(request), first);
+    assert.deepEqual(await snapshot(), before);
+    await privateState();
+    const second = await prepare(other);
+    await authorize(second.request);
+    await assert.rejects(publish(second.request, root), /latest request|Prepare the checkout/);
+    const linked = await publish(second.request, other);
+    assert.notEqual(first.tree, linked.tree);
+    const readAt = async (project: string, revision: number, path: string) => {
+      const view = await call("weave_tree", { project, revision });
+      return (await call("weave_read", { project, base: view?.base, path }))?.data;
+    };
+    assert.equal(await readAt(linked.tree, linked.revision, "input"), "feature");
+    assert.equal(await readAt(first.tree, first.revision, "input"), "dirty");
+    assert.deepEqual(f.events, []);
+    const host = await outbound(t, installation, "builder");
+    await host.manage({ kind: "register", registration: host.registration });
+    host.start();
+    await host.ready();
+    const result = await call("weave_exec", {
+      tree: first.tree,
+      revision: first.revision,
+      computer: "builder",
+      command: "./build.sh",
+      key: "build",
+      waitMs: 10000,
+    });
+    const info = result?.info as { exitCode: number; published: number };
+    assert.equal(info.exitCode, 0, JSON.stringify(result));
+    assert.equal(await readAt(first.tree, info.published, "report"), "dirty");
+    assert.deepEqual(await snapshot(), before);
+    await rm(join(root, "input"));
+    await chmod(join(root, "build.sh"), 0o644);
+    await writeFile(join(root, "large"), Buffer.alloc((4 << 20) + 1, 65));
+    await git(root, "add", "large");
+    const changed = await prepare();
+    await authorize(changed.request);
+    const receipt = await publish(changed.request);
+    assert.equal(receipt.tree, first.tree);
+    assert.equal(receipt.changes, 3);
+    assert.equal(await readAt(first.tree, receipt.revision, "report"), "dirty");
+    const head = await call("weave_tree", { project: first.tree });
+    const page = await call("weave_list", { project: first.tree, base: head?.head });
+    const files = page?.items as { path: string; executable: boolean; size: number }[];
+    assert.equal(
+      files.some((e) => e.path === "input"),
+      false,
+    );
+    assert.equal(files.find((e) => e.path === "build.sh")?.executable, false);
+    assert.equal(files.find((e) => e.path === "large")?.size, (4 << 20) + 1);
+    const same = await prepare();
+    await authorize(same.request);
+    assert.deepEqual(await publish(same.request), { ...receipt, request: same.request, changes: 0 });
+    const remote = await call("weave_write", {
+      project: first.tree,
+      base: head?.head,
+      key: "remote",
+      path: "build.sh",
+      data: "remote",
+    });
+    assert.equal(remote?.kind, "saved");
+    await writeFile(join(root, "build.sh"), "local");
+    const conflict = await prepare();
+    await authorize(conflict.request);
+    await assert.rejects(publish(conflict.request), /Working Tree conflict/);
+    assert.equal(await readFile(join(root, "build.sh"), "utf8"), "local");
+    assert.equal(
+      await readAt(first.tree, (remote.head as { revision: number }).revision, "build.sh"),
+      "remote",
+    );
+    await writeFile(join(root, "build.sh"), "remote");
+    const reconciled = await prepare();
+    await authorize(reconciled.request);
+    assert.equal((await publish(reconciled.request)).changes, 0);
+    await privateState();
+  },
+);
+
+test(
+  "a worktree request does not follow local changes, redirects to another origin or links",
+  withCli,
+  async (t) => {
+    const { p } = await fixture(t, true, false, true);
+    const { call } = await personalSession(t, p);
+    const { root, home, prepare, publish, helper, git } = await gitWorktree(t, p.origin);
+    for (const bad of [
+      "http://example.org",
+      p.origin + "/path",
+      p.origin + "?query",
+      p.origin.replace("://", "://someone@"),
+    ])
+      await assert.rejects(helper(root, "--origin", bad), /HTTPS origin/);
+    await assert.rejects(prepare(home), /root of a Git worktree/);
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    await assert.rejects(helper(root, "--origin", "https://example.invalid"), /another Weave origin/);
+    await writeFile(join(root, "input"), "changed");
+    await assert.rejects(publish(request), /checkout changed/);
+    assert.equal(((await call("weave_projects"))?.projects as unknown[]).length, 1);
+    await rm(join(root, "input"));
+    await symlink(join(root, ".env"), join(root, "input"));
+    await assert.rejects(prepare(), /regular|link|file/);
+    await rm(join(root, "input"));
+    await git(root, "update-index", "--skip-worktree", "input");
+    await assert.rejects(prepare(), /skip-worktree/);
+  },
+);
+
+test(
+  "a lost stage, commit and proof recover the exact published revision across edits and restart",
+  withCli,
+  async (t) => {
+    const { p } = await fixture(t, true, false, true, loseReplies);
+    const { call } = await personalSession(t, p);
+    const { root, prepare, publish } = await gitWorktree(t, p.origin);
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    await assert.rejects(publish(request), /Could not confirm/);
+    const projects = (await call("weave_projects"))?.projects as { id: string }[];
+    assert.equal(projects.length, 2);
+    const project = projects[1].id;
+    const tree = async () => (await call("weave_tree", { project }))?.head as { revision: number };
+    assert.equal((await tree()).revision, 1);
+    await assert.rejects(publish(request), /Could not confirm/);
+    const published = await tree();
+    assert.equal(published.revision, 2);
+    await call("weave_write", {
+      project,
+      base: published,
+      key: "unrelated",
+      path: "remote",
+      data: "retained",
+    });
+    await writeFile(join(root, "input"), "new local edits");
+    await assert.rejects(prepare(), /Recover the earlier publication/);
+    await p.restart();
+    const recovered = await publish(request);
+    assert.equal(recovered.revision, 2);
+    assert.equal(recovered.tree, project);
+    assert.deepEqual(await publish(request), recovered);
+    const head = await tree();
+    assert.equal(head.revision, 3);
+    assert.equal((await call("weave_read", { project, base: head, path: "input" }))?.data, "dirty");
+    assert.equal((await call("weave_read", { project, base: head, path: "remote" }))?.data, "retained");
+    assert.equal(await readFile(join(root, "input"), "utf8"), "new local edits");
+  },
+);
 
 test("personal link lasts through idle months, rotation and restart until unlinked", withCli, async (t) => {
   const { p, f } = await fixture(t, true, false, true);

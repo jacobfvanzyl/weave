@@ -6,9 +6,11 @@ import type { CommandAction, CommandResult, ComputeGrant, ProcessResult } from "
 import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
 import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { guidance } from "./guidance.ts";
+import { mayPublish, publication, publishGuide, type Authorize } from "./worktree.ts";
 import { requirements } from "../processes/contract.ts";
 
 export type Commands = (action: CommandAction) => Promise<CommandResult>;
+type Publishing = { origin: string; authorize: Authorize };
 export type Execute = (action: ExternalAction, project?: string) => Promise<ExternalResult>;
 export type Projects = () => { id: string; name: string }[];
 const project = z
@@ -89,9 +91,13 @@ export function server(
   files?: Files,
   projects?: Projects,
   commands?: Commands,
+  publishing?: Publishing,
 ) {
   const has = (p: ComputeGrant["policy"]["permissions"][number]) => grant.policy.permissions.includes(p);
   const { read: canRead, edit: canEdit } = fileAccess(grant);
+  const publisher = commands && has("run") && publishing && mayPublish(grant) ? publishing : undefined;
+  const local = publisher ? publishGuide(publisher.origin) : "";
+  const fromGit = publisher ? " For local Git worktrees use weave_publish before running the command." : "";
   const guide = guidance(grant, {
     projects: !!grant.personal && !!projects,
     read: !!files && canRead,
@@ -105,7 +111,8 @@ export function server(
         untrusted +
         " Keep the command ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
         " " +
-        guide.instructions,
+        guide.instructions +
+        (local ? " " + local : ""),
       maxToolInputElements: 96,
       logger: {},
     },
@@ -161,6 +168,15 @@ export function server(
       readOnly,
     );
   }
+  if (publisher) {
+    tool(
+      "weave_publish",
+      "Authorize a single worktree upload for 15 minutes through this personal link. The server cannot read the local checkout. " +
+        local,
+      publication,
+      publisher.authorize,
+    );
+  }
   if (grant.personal && projects) {
     tool(
       "weave_projects",
@@ -174,7 +190,7 @@ export function server(
         const page = all.slice(offset, offset + 100);
         return {
           kind: "projects",
-          guidance: guide.projects,
+          guidance: guide.projects + (local ? " " + local : ""),
           projects: page,
           next: offset + page.length < all.length ? offset + page.length : null,
         };
@@ -300,7 +316,7 @@ export function server(
         z.strictObject({}),
         async () => ({
           ...(await run({ kind: "inventory" })),
-          guidance: guide.computers,
+          guidance: guide.computers + fromGit,
           tree: grant.personal ? null : grant.tree,
           permissions: grant.policy.permissions,
           automaticCommands: grant.policy.automatic,
@@ -341,6 +357,7 @@ export function server(
         "weave_exec",
         "Run a shell command on one named Computer. Keep its ID. Supply a unique key for safe retries. " +
           guide.exec +
+          fromGit +
           " " +
           untrusted,
         z.strictObject({
@@ -560,6 +577,7 @@ export async function serve(
   files?: Files,
   projects?: Projects,
   commands?: Commands,
+  publishing?: Publishing,
 ) {
   // A client may still hold an approved plan or an old tool catalog. Accept
   // its original methods through the original strict schemas, but expose
@@ -588,7 +606,7 @@ export async function serve(
     )
       commands = undefined;
   }
-  const handler = createMcpHandler(() => server(grant, execute, files, projects, commands), {
+  const handler = createMcpHandler(() => server(grant, execute, files, projects, commands, publishing), {
     responseMode: "json",
     legacy: "stateless",
     maxRequestBodySize: 32768,

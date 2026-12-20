@@ -24,6 +24,10 @@ const paired = z.strictObject({ project: projectId, request: z.unknown() });
 const invalid = (status: number) =>
   new Response(null, { status, headers: { "Cache-Control": "private, no-store" } });
 export function isProjectPost(request: Request) {
+  return transferPost(request, "WeaveProject");
+}
+
+export function transferPost(request: Request, scheme: "WeaveProject" | "WeaveWorktree") {
   const h = request.headers;
   const n = Number(h.get("Content-Length"));
   return (
@@ -32,7 +36,7 @@ export function isProjectPost(request: Request) {
     !h.has("Upgrade") &&
     !h.has("Content-Encoding") &&
     h.get("Content-Type") === "application/json" &&
-    h.get("Authorization")?.startsWith("WeaveProject ") &&
+    h.get("Authorization")?.startsWith(scheme + " ") &&
     Number.isSafeInteger(n) &&
     n > 0 &&
     n <= limit
@@ -81,7 +85,7 @@ const browse = z.strictObject({
   path: z.union([z.literal(""), path]),
   cursor: z.string().min(1).max(8192).nullable(),
 });
-const proof = z.strictObject({
+export const proof = z.strictObject({
   kind: z.literal("proof"),
   base,
   operation: z.string().regex(/^(?:sync|import)-[a-f0-9]{64}$/),
@@ -108,7 +112,7 @@ const reads = z.strictObject({
 });
 const sync = z.string().regex(/^sync-[0-9a-f]{64}$/);
 const [, part, stage, commit] = importRequest.options;
-const syncRequest = z.discriminatedUnion("kind", [
+export const syncRequest = z.discriminatedUnion("kind", [
   part.extend({ operation: sync }),
   stage.extend({
     operation: sync,
