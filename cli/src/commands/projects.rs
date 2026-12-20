@@ -46,6 +46,8 @@ use crate::projects;
 use crate::projects::Listed;
 
 #[cfg(unix)]
+mod progress;
+#[cfg(unix)]
 mod sync;
 
 pub const LOG: &str = "warn";
@@ -90,6 +92,9 @@ enum ProjectsCommand {
         /// Run or recover the exact authorized command, then sync its published edits back.
         #[arg(long)]
         request: Option<String>,
+        /// Show phases and acknowledged transfer counts on stderr. The final JSON stays on stdout.
+        #[arg(long, value_enum, default_value_t = progress::Mode::Human)]
+        progress: progress::Mode,
         /// Drop an unused request. Refuses if Compute has accepted a command. Keeps files and sync state.
         #[arg(long, requires = "request", conflicts_with_all = ["resolve","take"])]
         discard: bool,
@@ -112,6 +117,9 @@ enum ProjectsCommand {
         /// Finish or recover an authorized publication. Returns tree and revision for weave_exec.
         #[arg(long)]
         request: Option<String>,
+        /// Show phases and acknowledged transfer counts on stderr. The final JSON stays on stdout.
+        #[arg(long, value_enum, default_value_t = progress::Mode::Human)]
+        progress: progress::Mode,
     },
     /// Preview a local folder, then repeat with --approve to import its reviewed contents.
     #[cfg(unix)]
@@ -304,6 +312,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             folder,
             origin,
             request,
+            progress,
             discard,
             resolve,
             take,
@@ -318,6 +327,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
                         &request,
                         resolve.as_deref().zip(take.as_deref()),
                         discard,
+                        progress.sink(),
                     )
                     .await?
                 }
@@ -344,11 +354,14 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
             folder,
             origin,
             request,
+            progress,
         } => {
             use weave_host_client::project::folder::worktree;
             let result = match (origin, request) {
                 (Some(origin), None) => worktree::prepare(&folder, &origin).await?,
-                (None, Some(request)) => worktree::publish(&folder, &request).await?,
+                (None, Some(request)) => {
+                    worktree::publish(&folder, &request, progress.sink()).await?
+                }
                 _ => bail!("Choose --origin to prepare or --request to publish."),
             };
             println!("{}", serde_json::to_string_pretty(&result)?);

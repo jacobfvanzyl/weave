@@ -21,6 +21,7 @@ import type { Permit } from "../../durable/mcp/worktree.ts";
 import { worktreeRoute, worktrees, type WorktreeCommand } from "../../durable/cloud/worktree.ts";
 import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
+import type { PackedStore } from "../../durable/cloud/replica/packed.ts";
 import type { ProjectStore } from "../../durable/cloud/project-files.ts";
 import type { Env } from "../../durable/cloud/dispatcher.ts";
 import type { FileFailure, FileRequest, FileStream } from "../../durable/cloud/file-stream.ts";
@@ -157,6 +158,7 @@ export class Compute extends DurableObject<Live> {
             publish: (data) => binding(env, tree).publish(data),
             manifest: (input) => binding(env, tree).manifest(input),
             readFiles: (input) => binding(env, tree).readFiles(input),
+            readPack: (input) => binding(env, tree).readPack(input),
             openFile: (input) => binding(env, tree).stream(input),
             stage: (input) => binding(env, tree).stage(input),
             stagePart: (input) => binding(env, tree).stagePart(input),
@@ -224,6 +226,10 @@ export class Dispatcher extends Basic {
         browsePage: (input) => tree.browsePage(input),
         stagePart: (input) => tree.stagePart(input),
         stage: (input) => tree.stage(input),
+        stagePack: (input) => tree.stagePack(input),
+        probePack: (input) => tree.probePack(input),
+        sealPacks: (input) => tree.sealPacks(input),
+        readPack: (input) => tree.readPack(input),
         commit: (input) => tree.commit(input, who),
         proof: (input) => tree.proof(input),
       };
@@ -244,6 +250,7 @@ export class Dispatcher extends Basic {
     return (this.gate ??= new McpGate(this.env.PUBLIC_URL, new OAuthStore(this.sql), {
       access: (fingerprint, redeemFor) => compute(this.env)!.access(fingerprint, redeemFor),
       publish: this.uploads.authorize,
+      status: this.uploads.status,
       projects: () => [personal, ...this.registry.list().map(({ id, name }) => ({ id, name }))],
       command: (fingerprint, action) => this.command(action, fingerprint),
       execute: (fingerprint, action, project) =>
@@ -453,7 +460,7 @@ export class Dispatcher extends Basic {
 // R2 holds every revision and operation receipt. The object orders head
 // changes from devices, Pi tools and publication from a Computer.
 // An in-flight operation can be interrupted and must be retried unchanged.
-export class Tree extends DurableObject<Live> implements Copies, Store {
+export class Tree extends DurableObject<Live> implements Copies, Store, PackedStore {
   private control?: Git;
   private gitControl() {
     const project = projectId.parse(this.tree);
@@ -466,7 +473,8 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
     return this.gitControl().owner(method, data);
   }
   private tail: Promise<void> = Promise.resolve();
-  private pages: Promise<void> = Promise.resolve();
+  private pages = [Promise.resolve(), Promise.resolve()];
+  private lane = 0;
   private earliest = 0;
   private opened?: PrivateRepository;
   private streams = 0;
@@ -629,16 +637,17 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
       return 503;
     }
   }
-  // Limit transfer memory to one page. These calls use an exact retained
+  // Only independent packs can use a second lane. Calls use an exact retained
   // base and only write immutable objects. Release the head queue after
   // opening the repository so devices can read and save during a transfer.
   // Only commit can advance the head and it must still match the base.
-  private page<T>(fn: (repo: PrivateRepository) => Promise<T>) {
-    const task = this.pages.then(async () => {
+  private page<T>(fn: (repo: PrivateRepository) => Promise<T>, parallel = false) {
+    const lane = parallel ? this.lane++ % 2 : 0;
+    const task = this.pages[lane].then(async () => {
       const repo = await this.order(false, async (repo) => repo);
       return fn(repo);
     });
-    this.pages = task.then(
+    this.pages[lane] = task.then(
       () => {},
       () => {},
     );
@@ -668,6 +677,18 @@ export class Tree extends DurableObject<Live> implements Copies, Store {
         ),
       }),
     );
+  }
+  stagePack(input: Parameters<PackedStore["stagePack"]>[0]) {
+    return this.page((repo) => repo.stagePack({ ...input, base: input.base as PrivateBase }), true);
+  }
+  probePack(input: Parameters<PackedStore["probePack"]>[0]) {
+    return this.page((repo) => repo.probePack({ ...input, base: input.base as PrivateBase }));
+  }
+  sealPacks(input: Parameters<PackedStore["sealPacks"]>[0]) {
+    return this.page((repo) => repo.sealPacks({ ...input, base: input.base as PrivateBase }));
+  }
+  readPack(input: Parameters<PackedStore["readPack"]>[0]) {
+    return this.page((repo) => repo.readPack({ ...input, base: input.base as PrivateBase }), true);
   }
   commit(input: Pending, who?: Permit) {
     return this.order(true, async (repo) => {

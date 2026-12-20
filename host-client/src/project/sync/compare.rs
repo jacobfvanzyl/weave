@@ -49,7 +49,7 @@ pub(super) fn read(project: &Project, attachment: &str, version: &str) -> Result
         .context(STALE)?;
     let base: folder::Base = serde_json::from_value(status["head"].clone())?;
     let rt = tokio::runtime::Handle::current();
-    let gate = Gate::new(project, &review, attachment)?;
+    let mut gate = Gate::new(project, &review, attachment)?;
     let mut detail = json!({"kind":"comparison","attachment":attachment,"project":project.id(),"conflict":current,
         "macText":null,"projectText":null,"base":base});
     if let Some(local) = serde_json::from_value::<Option<Entry>>(current["local"].clone())?

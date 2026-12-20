@@ -28,7 +28,7 @@ export const importRequest = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("publish"), operation, base, token }),
 ]);
 
-function decode(data: string) {
+export function decode(data: string) {
   const bytes = Buffer.from(data, "base64");
   if (bytes.length > blockSize || bytes.toString("base64") !== data) throw Error("Invalid import bytes");
   return bytes;

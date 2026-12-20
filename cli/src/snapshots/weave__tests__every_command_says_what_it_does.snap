@@ -2617,6 +2617,12 @@ Options:
       --request <REQUEST>
           Run or recover the exact authorized command, then sync its published edits back
 
+      --progress <PROGRESS>
+          Show phases and acknowledged transfer counts on stderr. The final JSON stays on stdout
+
+          [default: human]
+          [possible values: human, json, quiet]
+
       --discard
           Drop an unused request. Refuses if Compute has accepted a command. Keeps files and sync state
 
@@ -2648,6 +2654,12 @@ Options:
 
       --request <REQUEST>
           Finish or recover an authorized publication. Returns tree and revision for weave_exec
+
+      --progress <PROGRESS>
+          Show phases and acknowledged transfer counts on stderr. The final JSON stays on stdout
+
+          [default: human]
+          [possible values: human, json, quiet]
 
   -h, --help
           Print help

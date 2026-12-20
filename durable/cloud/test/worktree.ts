@@ -57,6 +57,49 @@ export const loseReplies: NonNullable<Parameters<typeof privateTree>[1]> = (conf
   };
 };
 
+// Each side is a fresh process on retry. The first two packs were
+// acknowledged. The third reached storage, but its response was lost.
+export const losePack: NonNullable<Parameters<typeof privateTree>[1]> = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker from "./production.mjs";
+      export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      export default { async fetch(req, env, ctx) {
+        if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
+        const action = (await req.clone().json()).request;
+        const response = await worker.fetch(req,env,ctx);
+        if (response.ok && action?.kind === "pack" && action.index === 2) return new Response(null,{status:503});
+        return response;
+      }};
+    `,
+  };
+};
+
+// The first request did not reach storage, while the second succeeded.
+// Make a blind retransmission of that second pack fail the test.
+export const packGap: typeof losePack = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker from "./production.mjs";
+      export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      let retry = false;
+      export default { async fetch(req, env, ctx) {
+        if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
+        const a = (await req.clone().json()).request;
+        if (a?.kind === "probePack") retry = true;
+        if (a?.kind === "pack" && a.index === (retry ? 1 : 0)) return new Response(null,{status:503});
+        return worker.fetch(req,env,ctx);
+      }};
+    `,
+  };
+};
+
 export async function gitWorktree(t: TestContext, origin: string) {
   const home = await mkdtemp(join(tmpdir(), "weave-worktree-"));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -120,13 +163,27 @@ export async function gitWorktree(t: TestContext, origin: string) {
   };
   const prepare = (cwd = root) => helper(cwd, "--origin", origin);
   const publish = (request: string, cwd = root) => helper(cwd, "--request", request);
+  const observations: { elapsed: number; value: Record<string, unknown> }[] = [];
   async function roundTrip(args: string[], code = 0, cwd = root) {
-    const { stdout } = await run(process.env.WEAVE_TEST_TREE_CLI!, ["projects", "run", ".", ...args], {
+    const started = performance.now();
+    const proc = run(process.env.WEAVE_TEST_TREE_CLI!, ["projects", "run", ".", ...args], {
       cwd,
       env,
-      timeout: 75_000,
+      timeout: process.env.WEAVE_TEST_PACKED ? 480_000 : 75_000,
       maxBuffer: 4 << 20,
-    }).then(
+    });
+    observations.length = 0;
+    let data = "";
+    if (args.includes("--progress") && args.includes("json"))
+      proc.child.stderr!.on("data", (chunk) => {
+        data += chunk;
+        const lines = data.split("\n");
+        data = lines.pop()!;
+        for (const line of lines)
+          if (line.startsWith("{"))
+            observations.push({ elapsed: Math.round(performance.now() - started), value: JSON.parse(line) });
+      });
+    const { stdout } = await proc.then(
       (result) => {
         assert.equal(code, 0, result.stdout);
         return result;
@@ -150,6 +207,7 @@ export async function gitWorktree(t: TestContext, origin: string) {
   }
   return {
     home,
+    observations,
     root,
     other,
     prepare,

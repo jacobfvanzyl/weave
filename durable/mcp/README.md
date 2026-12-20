@@ -137,6 +137,7 @@ published revision from `weave_tree`. No invocation can extend its grant.
 | Tool | Use |
 | --- | --- |
 | `weave_worktree_run` | Authorize one named command through a personal link. The local helper syncs in both directions and recovers by the same request ID. |
+| `weave_worktree_status` | [Follow the same request](files.md#follow-a-transfer) on its personal link. Read the phase, counters, estimates and idle deadline without renewing, launching or changing anything. |
 | `weave_publish` | Personal links can authorize the local helper's public upload request. The helper returns the Working Tree and revision. |
 | `weave_exec` | Run a command or set `pty: true` for a Terminal. Set `waitMs: 0` to return a handle immediately. A short command may return output and its exit status. |
 | `weave_commands` | Page through this connection's activity. Supply `computer` to filter and `before` to continue. |

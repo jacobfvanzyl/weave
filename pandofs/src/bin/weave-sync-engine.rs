@@ -46,11 +46,21 @@ fn main() -> Result<()> {
     let Start {
         root,
         state,
-        request,
+        mut request,
     } = serde_json::from_value(receive(&mut input, 32 << 20)?)?;
+    // Old supervisors and offline status stay on the original protocol.
+    // An old engine ignores this optional argument and continues using v1.
+    if std::env::args_os().nth(2).as_deref() == Some(std::ffi::OsStr::new("--packed-v1"))
+        && matches!(
+            request["kind"].as_str(),
+            Some("sync" | "attach" | "resolve")
+        )
+    {
+        request["packed"] = json!(true);
+    }
     let result = pandofs::private_replica::run(&root, &state, request, |ask| {
         reply(&mut output, &json!({"ask":ask}))?;
-        receive(&mut input, 8 << 20)?
+        receive(&mut input, 16 << 20)?
             .as_object_mut()
             .and_then(|obj| obj.remove("reply"))
             .context("The supervisor disconnected.")

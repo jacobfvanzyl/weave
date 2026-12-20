@@ -6,6 +6,7 @@ import type { Database } from "../../compute/database.ts";
 import { TransferPending } from "../../compute/receipts.ts";
 import { blockSize, type ReplicaSession, type Talk } from "../../compute/sprites/stream.ts";
 import type { Base } from "../checkout.ts";
+import { watchCopy } from "./progress.ts";
 import { entry, hash, path, sha, manifest, publish, readBlocks, type Change, type Store } from "./store.ts";
 
 const stats = z.strictObject({
@@ -36,6 +37,8 @@ export function initializeReplica(db: Database) {
     lease TEXT PRIMARY KEY, path TEXT, id TEXT, receipts TEXT);
     CREATE TABLE IF NOT EXISTS replica_plans (
     machine TEXT PRIMARY KEY, revision TEXT, digest TEXT);
+    CREATE TABLE IF NOT EXISTS replica_progress (
+      lease TEXT PRIMARY KEY, phase TEXT, counters TEXT);
     CREATE TABLE IF NOT EXISTS replica_downloads (
     machine TEXT PRIMARY KEY, revision TEXT, path TEXT, id TEXT, hashes TEXT);`);
 }
@@ -57,6 +60,7 @@ async function sendIndex(store: Store, base: Base, talk: Talk) {
 
 async function installMissing(
   db: Database,
+  key: string,
   machine: string,
   store: Store,
   base: Base,
@@ -65,6 +69,8 @@ async function installMissing(
   checkpoint: ReturnType<typeof windowFor>,
 ) {
   const missing = count.parse(await control(talk, { kind: "prepare", digest }));
+  const report = watchCopy(db, key, "install", missing);
+  report(0, 0);
   let remaining = missing;
   for (let offset = 0; offset < missing;) {
     const files = z
@@ -79,9 +85,7 @@ async function installMissing(
         items,
         async (blocks) => {
           const slices = blocks.map((b) => [b.path, b.offset, b.bytes.byteLength]);
-          required(
-            await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))),
-          );
+          required(await control(talk, { kind: "write", slices }, Buffer.concat(blocks.map((b) => b.bytes))));
           if (hashes) {
             const b = blocks[0];
             if (b.offset + b.bytes.byteLength < b.size) {
@@ -99,10 +103,13 @@ async function installMissing(
           // A split file always travels alone. Intermediate ranges have
           // their own receipts, but still hold an open file on the helper.
           const last = blocks.at(-1)!;
-          if (last.offset + last.bytes.length === last.size) {
-            remaining -= blocks.length;
-            if (pause) throw new TransferPending(remaining);
-          }
+          const complete = last.offset + last.bytes.length === last.size;
+          if (complete) remaining -= blocks.length;
+          report(
+            missing - remaining,
+            blocks.reduce((n, b) => n + b.bytes.byteLength, 0),
+          );
+          if (complete && pause) throw new TransferPending(remaining);
         },
         offset,
       );
@@ -265,7 +272,7 @@ export function replica(
             // resume from a fresh scan even when the request is interrupted.
             db.prepare("UPDATE replicas SET applying=1 WHERE machine=?").run(machine);
             try {
-              await installMissing(db, machine, store, base, talk, approved, checkpoint);
+              await installMissing(db, key, machine, store, base, talk, approved, checkpoint);
             } catch (error) {
               // Finish the authenticated exchange before accepting a pause.
               if (error instanceof TransferPending) {
@@ -311,6 +318,7 @@ export function replica(
         );
         db.prepare("DELETE FROM replica_downloads WHERE machine=?").run(machine);
         db.prepare("DELETE FROM replica_plans WHERE machine=?").run(machine);
+        db.prepare("DELETE FROM replica_progress WHERE lease=?").run(key);
         if (preload) return;
         applied?.(at);
         if (previous) return;
@@ -366,6 +374,7 @@ export function replica(
               }
               const total = count.parse(await control(talk, { kind: "diff", digest: state.initial }));
               let cursor = Number(state.cursor);
+              const report = watchCopy(db, key, "capture", total, cursor);
               let previous = state.token == null ? null : String(state.token);
               if (!total || cursor > total || (cursor === 0) !== (previous === null))
                 throw Error("Unverified delta");
@@ -385,6 +394,13 @@ export function replica(
                     db.prepare("DELETE FROM replica_parts WHERE lease=?").run(key);
                 });
                 const cost = 1 + (changes[0].kind === "parts" ? changes[0].parts.length : 0);
+                report(
+                  cursor,
+                  changes.reduce(
+                    (n, c) => n + (c.kind === "put" ? c.bytes.byteLength : c.kind === "parts" ? c.size : 0),
+                    0,
+                  ),
+                );
                 if (checkpoint(cost)) return new TransferPending(total - cursor);
               }
             }
@@ -424,6 +440,7 @@ export function replica(
           machine,
         );
         db.prepare("UPDATE staged SET published=? WHERE path=?").run(head.revision, key);
+        db.prepare("DELETE FROM replica_progress WHERE lease=?").run(key);
         applied?.(head.revision);
       });
       return head.revision;

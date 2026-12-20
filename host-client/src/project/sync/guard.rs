@@ -26,6 +26,8 @@ use super::super::ledger;
 use super::registry;
 use super::selection::Review;
 
+mod packed;
+
 fn checkout(root: &Path, identity: (u64, u64), required: bool) -> Result<bool> {
     let meta = scan::root_file(root)?.metadata()?;
     ensure!(
@@ -129,6 +131,7 @@ pub(super) struct Gate<'a> {
     uploads: Option<&'a BTreeSet<String>>,
     log: PathBuf,
     id: &'a str,
+    selection: packed::Selection,
 }
 impl<'a> Gate<'a> {
     pub fn new(project: &'a Project, review: &'a Review, id: &'a str) -> Result<Self> {
@@ -138,6 +141,7 @@ impl<'a> Gate<'a> {
             identity: review.identity,
             git: review.git,
             uploads: None,
+            selection: packed::Selection::default(),
             id,
             log: registry::dir()?.join(format!("{id}.staged")),
         })
@@ -159,6 +163,7 @@ impl<'a> Gate<'a> {
             identity,
             git: true,
             uploads: Some(uploads),
+            selection: packed::Selection::default(),
             id,
             log: registry::dir()?.join(format!("{id}.staged")),
         })
@@ -183,9 +188,11 @@ impl<'a> Gate<'a> {
     fn check<'s>(&self, paths: impl Iterator<Item = &'s str>) -> Result<()> {
         let git = checkout(self.root, self.identity, self.git)?;
         let mut parents = BTreeSet::new();
+        let policy = scan::rules()?;
         let paths = paths.collect::<Vec<_>>();
         for path in &paths {
             scan::validate_path(path)?;
+            ensure!(policy.allows_file(path), "Local-only path in a sync page.");
             for parent in Path::new(*path).ancestors().skip(1) {
                 if parent.as_os_str().is_empty() || !parents.insert(parent) {
                     break;
@@ -229,7 +236,12 @@ impl<'a> Gate<'a> {
         }
         Ok(())
     }
-    fn publish(&self, call: &Value) -> Result<()> {
+    fn publish(&mut self, call: &Value) -> Result<()> {
+        if let Some(paths) = self.selection.take(call)? {
+            return self.check(paths.iter().map(String::as_str));
+        }
+        // Older pending operations predate engine replay. Require their
+        // original on-disk chain of path receipts until they are settled.
         let file = File::options()
             .read(true)
             .custom_flags(OFlags::NOFOLLOW.bits() as i32)
@@ -256,7 +268,11 @@ impl<'a> Gate<'a> {
         self.check(paths.iter().map(String::as_str))
     }
 
-    pub async fn call(&self, request: Value) -> Result<Value> {
+    pub fn packed(&self) -> bool {
+        self.project.packed
+    }
+
+    pub async fn call(&mut self, mut request: Value) -> Result<Value> {
         self.active()?;
         ensure!(
             !registry::stopping(self.id)?,
@@ -266,6 +282,22 @@ impl<'a> Gate<'a> {
         let mut staged = vec![];
         match kind.as_str() {
             "head" | "proof" | "manifest" | "browsePage" => {}
+            "batch" if self.packed() => return self.batch(request).await,
+            "probePack" | "seal" if self.packed() => {}
+            "progress" | "guard" if self.packed() => {
+                request
+                    .as_object_mut()
+                    .context("Invalid callback.")?
+                    .remove("kind");
+                if kind == "progress" {
+                    self.project
+                        .tracker
+                        .sample(serde_json::from_value(request)?)?;
+                } else {
+                    self.guard(request)?;
+                }
+                return Ok(Value::Bool(true));
+            }
             "readFiles" | "stage" => {
                 let key = if kind == "stage" {
                     "changes"
@@ -309,6 +341,9 @@ impl<'a> Gate<'a> {
         );
         let result = self.project.call(request).await?;
         self.active()?;
+        if kind == "publish" && result["kind"] == "published" {
+            self.project.tracker.phase("published");
+        }
         if let Some(pin) = pin {
             self.remember(&pin, staged, &result)?;
         }

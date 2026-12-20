@@ -227,6 +227,21 @@ export class ProjectCompute {
     }
   }
 
+  private async withProgress(result: CommandResult): Promise<WorktreeResult> {
+    if (
+      result.kind === "execution" &&
+      (result.info.state === "starting" || result.info.state === "publishing")
+    ) {
+      // A missing lease or a failure in observation must not drop a
+      // command receipt. The next status can refresh these counters.
+      const copy = await this.fly
+        .copyProgress(result.info.id, result.info.state === "starting" ? "install" : "capture")
+        .catch(() => undefined);
+      if (copy) return { ...result, copy };
+    }
+    return result;
+  }
+
   // Only the Dispatcher can construct this request. Resolve the saved
   // caller and launch key here so a retry can observe a finished command
   // without reattaching a Computer or depending on its availability.
@@ -258,7 +273,7 @@ export class ProjectCompute {
     if (prior?.approved || (prior && observe && !this.grants.active(who.id).policy.automatic)) {
       const result = await this.command({ kind: "wait", id: prior.info.id, waitMs: 5000 }, undefined, who);
       if (result.kind === "attachmentProgress") throw Error();
-      return result;
+      return this.withProgress(result);
     }
     if (this.submitting.has(key)) return refused("Launch in progress. Resume the same request.");
     if (observe) return { kind: "absent" };
@@ -279,7 +294,7 @@ export class ProjectCompute {
         who,
       );
       if (result.kind === "attachmentProgress") throw Error();
-      return result;
+      return this.withProgress(result);
     } finally {
       this.submitting.delete(key);
     }

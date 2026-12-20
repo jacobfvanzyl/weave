@@ -39,6 +39,7 @@ export interface Store {
     input: Selection & { cursor?: string | null; limit?: number },
   ): Promise<{ files: Entry[]; next: string | null }>;
   readFiles(input: Selection & { requests: Range[] }): Promise<Block[]>;
+  readPack?(input: { base: Base; requests: Range[] }): Promise<Block[]>;
   openFile?: OpenFile;
   stagePart(input: Part): Promise<{ part: string }>;
   stage(input: Page): Promise<{ token: string }>;
@@ -149,7 +150,7 @@ async function streamBlocks(
 // Stream verified ranges. Keep both the raw byte count and the number of
 // objects bounded, including empty files. Never retain the whole checkout.
 export async function readBlocks(
-  store: Pick<Store, "readFiles" | "openFile">,
+  store: Pick<Store, "readFiles" | "readPack" | "openFile">,
   selection: Selection,
   files: Entry[],
   accept: (blocks: Block[]) => Promise<void>,
@@ -166,18 +167,21 @@ export async function readBlocks(
   let requested: Array<{ file: Entry; offset: number; length: number }> = [];
   let directories = new DirectoryPage("read");
   let pageSize = 0;
+  let pathBytes = 0;
+  const packed = !selection.staged && !!store.readPack;
   let digest = createHash("sha256");
   async function flush() {
     if (!requested.length) return;
-    const blocks = await store.readFiles({
-      ...selection,
-      requests: requested.map(({ file, offset, length }) => ({
-        path: file.path,
-        id: file.id,
-        offset,
-        length,
-      })),
-    });
+    const requests = requested.map(({ file, offset, length }) => ({
+      path: file.path,
+      id: file.id,
+      offset,
+      length,
+    }));
+    const blocks =
+      packed && store.readPack
+        ? await store.readPack({ base: selection.base, requests })
+        : await store.readFiles({ ...selection, requests });
     if (blocks.length !== requested.length) throw Error("Truncated replica transfer");
     for (let i = 0; i < blocks.length; i++) {
       const { file, offset, length } = requested[i];
@@ -203,6 +207,7 @@ export async function readBlocks(
     await accept(blocks);
     directories = new DirectoryPage("read");
     pageSize = 0;
+    pathBytes = 0;
     requested = [];
   }
   for (const file of files) {
@@ -214,12 +219,19 @@ export async function readBlocks(
     let offset = verifiedPrefix;
     do {
       const length = Math.min(blockSize, file.size - offset);
-      if (requested.length === 64 || pageSize + length > blockSize || !directories.accept(file.path)) {
+      const size = Buffer.byteLength(file.path);
+      if (
+        requested.length === (packed ? 512 : 64) ||
+        pageSize + length > blockSize ||
+        (packed && pathBytes + size > 128 << 10) ||
+        !directories.accept(file.path)
+      ) {
         await flush();
         if (!directories.accept(file.path)) throw Error("Invalid replica path");
       }
       requested.push({ file, offset, length });
       pageSize += length;
+      pathBytes += size;
       offset += length;
     } while (offset < file.size);
   }

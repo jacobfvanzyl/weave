@@ -119,6 +119,7 @@ pub async fn run(
     request: &str,
     choice: Option<(&str, &str)>,
     discard: bool,
+    report: fn(&Value),
 ) -> Result<Value> {
     ensure!(
         ledger::valid(request),
@@ -156,7 +157,8 @@ pub async fn run(
     let mut proof = HeaderValue::from_str(&format!("WeaveRun {}", record.proof(&attempt.nonce)))?;
     proof.set_sensitive(true);
     let url = endpoint(&record.origin)?;
-    let (project, current) = connect(&record, request, Authority::Run(proof), url).await?;
+    let (mut project, current) = connect(&record, request, Authority::Run(proof), url).await?;
+    project.tracker.begin(report);
     if discard {
         // The first launch response could have been lost. Only the job
         // authority can retire this key and fence any delayed submission.
@@ -185,7 +187,17 @@ pub async fn run(
             request,
             rt: tokio::runtime::Handle::current(),
         };
-        context.execute(current, choice)
+        let result = context.execute(current, choice);
+        match result
+            .as_ref()
+            .ok()
+            .and_then(|value| value["kind"].as_str())
+        {
+            Some("completed") => context.rt.block_on(context.project.report("applied")),
+            Some("blocked") | None => context.rt.block_on(context.project.report("blocked")),
+            _ => (),
+        }
+        result
     })
     .await?
 }
@@ -233,6 +245,10 @@ impl Context {
             (input, false)
         };
         let end = Instant::now() + Duration::from_secs(300);
+        self.project
+            .tracker
+            .phase(if observe { "recovering" } else { "launch" });
+        let mut last = String::new();
         loop {
             if !observe {
                 self.verify()?;
@@ -288,6 +304,31 @@ impl Context {
                             Some(id.to_owned());
                         self.save()?;
                     }
+                    let state = if waiting {
+                        "review"
+                    } else {
+                        info["state"].as_str().context("Missing command state.")?
+                    };
+                    if state != last
+                        && matches!(
+                            state,
+                            "queued"
+                                | "starting"
+                                | "running"
+                                | "stopping"
+                                | "publishing"
+                                | "review"
+                                | "failed"
+                                | "succeeded"
+                                | "cancelled"
+                                | "unknown"
+                                | "conflict"
+                        )
+                    {
+                        self.project.tracker.phase(state);
+                        last = state.to_string();
+                    }
+                    self.project.tracker.computer(&result["copy"]);
                     if waiting || Instant::now() >= end {
                         result["request"] = json!(self.request);
                         result["sync"] = json!("pending");
@@ -305,6 +346,7 @@ impl Context {
                         return Ok(self.blocked("publication", &Value::Null, Some(&result)));
                     };
                     self.verify()?;
+                    self.project.tracker.phase("reconcile");
                     let head = self.rt.block_on(super::head(&self.project))?;
                     ensure!(
                         published >= base.revision && head.revision >= published,

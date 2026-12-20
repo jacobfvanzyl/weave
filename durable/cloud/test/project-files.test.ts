@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { privateTree, bootstrap } from "./private.ts";
 import { pair } from "./client.ts";
 import { sha } from "../replica/store.ts";
+import { verifyArchive } from "../../scripts/tree-backup.ts";
 
 const options = { skip: process.env.WEAVE_TEST_PRIVATE !== "1", timeout: 60000 };
 test(
@@ -93,5 +94,60 @@ test(
     await p.operator("devices/revoke", { deviceId: a.device.id });
     assert.equal((await send(bytes, revoked)).status, 403);
     assert.equal((await rpc(head, red, b)).revision, 3);
+    const current = await rpc(head, red, b);
+    const pack = {
+      kind: "pack",
+      base: current,
+      operation: "sync-" + sha("packed"),
+      index: 0,
+      changes: [put],
+    };
+    const reject = async (req: object, project = red) => {
+      const body = encode(req, project);
+      return (await send(body, b.projectHeaders(body))).status;
+    };
+    for (const invalid of [
+      { ...pack, index: 128 },
+      { ...pack, operation },
+      { ...pack, changes: [{ ...put, path: ".git/config" }] },
+      { ...pack, changes: [{ ...put, path: "src/.env" }] },
+      { ...pack, changes: [{ ...put, kind: "copy" }] },
+      { ...pack, changes: Array.from({ length: 513 }, () => put) },
+      { kind: "batch", calls: [pack] },
+      { kind: "guard", paths: [path] },
+      { kind: "progress", completedFiles: 1 },
+    ])
+      assert.equal(await reject(invalid), 400);
+    const received = await rpc(pack, red, b);
+    assert.match(received.pack, /^[0-9a-f]{64}$/);
+    const digest = sha(JSON.stringify([["put", path, sha(text), text.length, false]]));
+    const probe = { kind: "probePack", operation: pack.operation, base: current, index: 0, digest };
+    assert.deepEqual(await rpc(probe, red, b), received);
+    assert.equal((await rpc({ ...probe, digest: sha("other") }, red, b)).pack, null);
+    const seal = { kind: "seal", operation: pack.operation, base: current, packs: [received.pack] };
+    assert.notEqual(await reject({ ...seal, base: await rpc(head, blue, b) }, blue), 200);
+    assert.notEqual(await reject({ ...seal, operation: "sync-" + sha("other") }), 200);
+    const sealed = await rpc(seal, red, b);
+    assert.match(sealed.root, /^[0-9a-f]{64}$/);
+    assert.deepEqual(await rpc(head, red, b), current);
+    const commit = { kind: "publish", operation: pack.operation, base: current, token: sealed.token };
+    const accepted = await rpc(commit, red, b);
+    assert.equal(accepted.kind, "published");
+    await p.restart();
+    assert.deepEqual(await rpc(commit, red, b), accepted);
+    assert.deepEqual(await rpc({ ...commit, kind: "proof" }, red, b), accepted.head);
+    const verified = { ...read, base: accepted.head };
+    assert.deepEqual(await rpc({ ...verified, kind: "readPack" }, red, b), files);
+    assert.deepEqual(await rpc(verified, red, b), files);
+    assert.deepEqual(await rpc(read, red, b), files);
+    assert.deepEqual(
+      await verifyArchive((method, data) => p.operator(method, { ...data, project: red })),
+      { tree: red, ...accepted.head },
+    );
+    assert.notEqual(await reject({ ...verified, kind: "readPack", base: current }), 200);
+    assert.equal(
+      await reject({ ...verified, kind: "readPack", requests: [{ ...read.requests[0], path: ".env" }] }),
+      400,
+    );
   },
 );

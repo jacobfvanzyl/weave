@@ -18,7 +18,11 @@ import {
 import { requirements } from "../processes/contract.ts";
 
 export type Commands = (action: CommandAction) => Promise<CommandResult>;
-type Publishing = { origin: string; authorize: Authorize };
+type Publishing = {
+  origin: string;
+  authorize: Authorize;
+  status?: (request: string) => Promise<Record<string, unknown>>;
+};
 export type Execute = (action: ExternalAction, project?: string) => Promise<ExternalResult>;
 export type Projects = () => { id: string; name: string }[];
 const project = z
@@ -182,10 +186,20 @@ export function server(
     );
   }
   if (publisher) {
+    if (publisher.status)
+      tool(
+        "weave_worktree_status",
+        "Read the last sync progress for this link's public request. File and byte counts include resumed work. " +
+          "Rates and estimates come from the helper. Check updatedAt. This never starts or renews work. " +
+          "Local counters are helper reports. Confirm application from its final receipt. If expired, renew the identical authorization and resume the same request.",
+        z.strictObject({ request: z.string().regex(/^[0-9a-f]{64}$/) }),
+        ({ request }) => publisher.status!(request),
+        true,
+      );
     if (roundTrip)
       tool(
         "weave_worktree_run",
-        "Authorize one command with bidirectional Git worktree sync for 15 minutes. Only the local helper can start it. " +
+        "Authorize one command with bidirectional Git worktree sync. Expires after 15 idle minutes. Only the local helper can start it. " +
           roundTrip +
           " Keep the command ID. Inspect exit and local sync separately. " +
           untrusted,
@@ -194,7 +208,7 @@ export function server(
       );
     tool(
       "weave_publish",
-      "Authorize a single worktree upload for 15 minutes through this personal link. The server cannot read the local checkout. " +
+      "Authorize a single worktree upload through this personal link. Expires after 15 idle minutes. The server cannot read the local checkout. " +
         local,
       publication,
       publisher.authorize,

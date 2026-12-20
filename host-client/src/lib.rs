@@ -12,7 +12,7 @@ pub mod download;
 mod enclave;
 mod key_file;
 pub mod paired;
-#[cfg(all(unix,not(target_os="ios")))]
+#[cfg(all(unix, not(target_os = "ios")))]
 pub mod project;
 pub mod remote;
 

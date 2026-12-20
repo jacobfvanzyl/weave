@@ -25,6 +25,7 @@ use crate::paired::now_ms;
 #[cfg(all(unix, not(target_os = "ios")))]
 pub mod folder;
 pub mod ledger;
+mod progress;
 pub mod sync;
 
 pub fn hash(data: impl AsRef<[u8]>) -> String {
@@ -43,6 +44,8 @@ pub struct Project {
     url: Url,
     id: String,
     binding: String,
+    packed: bool,
+    tracker: progress::Tracker,
 }
 
 impl Project {
@@ -98,6 +101,8 @@ impl Project {
             url,
             id: id.to_owned(),
             binding,
+            packed: false,
+            tracker: progress::Tracker::default(),
         })
     }
     /// A long transfer must not outlive the pairing which approved it.
@@ -153,8 +158,16 @@ impl Project {
     }
 
     pub async fn call(&self, request: Value) -> Result<Value> {
-        self.post(json!({"project":self.id,"request":request}))
-            .await
+        let mut page = json!({"project": self.id});
+        page["request"] = request;
+        if let Some(snapshot) = self.tracker.snapshot() {
+            page["progress"] = snapshot;
+        }
+        self.post(page)
+            .await?
+            .get_mut("value")
+            .map(Value::take)
+            .context("Invalid Project reply.")
     }
 
     async fn post(&self, value: Value) -> Result<Value> {
@@ -204,10 +217,6 @@ impl Project {
             );
             data.extend_from_slice(&chunk);
         }
-        let mut value = serde_json::from_slice::<Value>(&data)?;
-        value
-            .get_mut("value")
-            .map(Value::take)
-            .context("Invalid Project reply.")
+        Ok(serde_json::from_slice(&data)?)
     }
 }

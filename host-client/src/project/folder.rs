@@ -1,7 +1,6 @@
 //! Review a complete local source against a fixed destination. Transfer only
 //! changed files. PandoFS keeps staged pages invisible until publication.
 use std::collections::BTreeMap;
-use std::collections::BTreeSet;
 use std::io::Read as _;
 use std::io::Seek as _;
 use std::io::SeekFrom;
@@ -27,6 +26,7 @@ use scan::BLOCK;
 use scan::Local;
 use scan::Scan;
 
+mod pages;
 pub mod scan;
 pub mod worktree;
 
@@ -128,6 +128,10 @@ struct Progress {
     at: usize,
     previous: Option<String>,
     parts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    packs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outstanding: Vec<String>,
     publishing: bool,
     published: Option<Base>,
 }
@@ -376,84 +380,6 @@ impl Transfer<'_> {
                 .map(Some)
                 .context("Publication is unconfirmed. Retry with the same approval or request."),
         }
-    }
-
-    async fn stage(
-        &mut self,
-        queue: &[Change<'_>],
-        remote: &BTreeMap<String, Entry>,
-    ) -> Result<()> {
-        let base = self.base;
-        while self.progress.at < queue.len() {
-            let mut changes = Vec::new();
-            let mut total = 0;
-            let mut dirs = BTreeSet::from([""]);
-            for change in queue.iter().skip(self.progress.at).take(128) {
-                let mut key = match change {
-                    Change::Delete(path) => *path,
-                    Change::Save(file) => &file.entry.path,
-                };
-                while let Some((parent, _)) = key.rsplit_once('/') {
-                    if !dirs.insert(parent) {
-                        break;
-                    }
-                    key = parent;
-                }
-                if dirs.len() > 256 {
-                    break;
-                }
-                let local = match change {
-                    Change::Delete(path) => {
-                        changes.push(json!({"kind":"delete","path":path}));
-                        continue;
-                    }
-                    Change::Save(local) => *local,
-                };
-                let f = &local.entry;
-                let chmod = remote.get(&f.path).is_some_and(|e| e.id == f.id);
-                if !chmod && !local.parts.is_empty() && !changes.is_empty() {
-                    break;
-                }
-                if !chmod && local.parts.is_empty() && total + f.size as usize > BLOCK {
-                    break;
-                }
-                if chmod {
-                    changes.push(json!({"kind":"chmod","path":f.path,"executable":f.executable}));
-                } else if local.parts.is_empty() {
-                    let data = chunk(self.root, local, 0)?;
-                    total += f.size as usize;
-                    changes.push(
-                        json!({"kind":"put","path":f.path,"executable":f.executable,"data":data}),
-                    );
-                } else {
-                    ensure!(
-                        self.progress.parts.len() <= local.parts.len(),
-                        "Invalid part receipt."
-                    );
-                    for index in self.progress.parts.len()..local.parts.len() {
-                        let data = chunk(self.root, local, index)?;
-                        let receipt = self
-                            .project
-                            .call(json!({"kind":"part","operation":self.operation,
-                            "path":f.path,"index":index,"base":base,"data":data}))
-                            .await?;
-                        self.progress.parts.push(token(&receipt, "part")?);
-                        self.save()?;
-                    }
-                    changes.push(json!({"kind":"parts","path":f.path,"id":f.id,"size":f.size,
-                        "executable":f.executable,"parts":self.progress.parts}));
-                    break;
-                }
-            }
-            ensure!(!changes.is_empty(), "Could not stage a page.");
-            let receipt=self.project.call(json!({"kind":"stage","operation":self.operation,"previous":self.progress.previous,
-                "changes":changes,"base":base})).await?;
-            self.progress.at += changes.len();
-            self.progress.previous = Some(token(&receipt, "token")?);
-            self.progress.parts.clear();
-            self.save()?;
-        }
-        Ok(())
     }
 }
 

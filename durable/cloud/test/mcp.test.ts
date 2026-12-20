@@ -3,7 +3,8 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { chmod, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gitWorktree, loseLaunch, loseReplies } from "./worktree.ts";
+import { gitWorktree, loseLaunch, loseReplies, losePack, packGap } from "./worktree.ts";
+import { generate, fileCount, byteCount } from "./worktree-fixture.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -487,7 +488,7 @@ test(
     const { call, grant, sdk, json } = await fileSession(t, p);
     assert.ok(
       !(await sdk.listTools()).tools.some(({ name }) =>
-        ["weave_publish", "weave_worktree_run"].includes(name),
+        ["weave_publish", "weave_worktree_run", "weave_worktree_status"].includes(name),
       ),
     );
     await assert.rejects(call("weave_publish", { request: "1".repeat(64) }), /Tool weave_publish not found/);
@@ -883,6 +884,16 @@ test(
     await call("weave_worktree_run", { ...auth, computer: "fly-sprite" }, true);
     const first = await resume(request, 1);
     assert.equal(first.kind, "completed", JSON.stringify(first));
+    const progress = await call("weave_worktree_status", { request });
+    assert.equal(progress?.phase, "applied");
+    assert.deepEqual(progress?.command, {
+      id: first.id,
+      state: "failed",
+      revision: 2,
+      published: 3,
+      exitCode: 7,
+    });
+    assert.doesNotMatch(JSON.stringify(progress), /build.sh|dirty|report|input|private-name/);
     assert.equal(first.info.exitCode, 7);
     assert.equal(first.output.map((line: { text: string }) => line.text).join(""), "dirty");
     assert.equal(first.info.revision, 2);
@@ -1136,6 +1147,126 @@ test(
     const file = await call("weave_read", { project: imported.tree, base: receipt.applied, path: "input" });
     assert.equal(file?.data, "after publication");
     assert.deepEqual((await snapshot()).index, before.index);
+  },
+);
+
+test("a packed worktree recovers a lost pack across both process restarts", withSync, async (t) => {
+  const { p, f } = await fixture(t, true, false, true, losePack);
+  const { call, auth, creds, sdk } = await personalSession(t, p);
+  const status = (await sdk.listTools()).tools.find((tool) => tool.name === "weave_worktree_status");
+  assert.equal(status?.annotations?.readOnlyHint, true);
+  const { root, git, prepareRun, resume, observations } = await gitWorktree(t, p.origin);
+  for (let n = 0; n < 2100; n++) writeFileSync(join(root, "entry-" + n), "entry " + n);
+  await git(root, "add", "--", "entry-*");
+  const { request } = await prepareRun();
+  const spec = { request, computer: "offline", command };
+  await call("weave_worktree_status", { request }, true);
+  await call("weave_worktree_run", spec);
+  await assert.rejects(resume(request, 1, "--progress", "json"), /confirm the transfer/);
+  assert.ok(observations.some((p) => p.value.completedFiles === 1024));
+  const before = await call("weave_worktree_status", { request });
+  assert.equal(before?.phase, "blocked");
+  await p.restart(3600_000);
+  const fresh = await tokens(await auth.refresh(creds.refresh_token));
+  const again = await session(t, p.origin, fresh.access_token);
+  const expired = await again.call("weave_worktree_status", { request });
+  assert.equal(expired?.expired, true);
+  assert.equal(expired?.expiresAt, before?.expiresAt);
+  await again.call("weave_worktree_run", spec);
+  const result = await resume(request, 1, "--progress", "json");
+  assert.equal(result.phase, "launch");
+  const upload = observations.filter((p) => p.value.phase === "upload").map((p) => p.value);
+  assert.ok(Number(upload[0]?.resumedFiles) >= 1536, JSON.stringify(upload));
+  assert.equal(upload.at(-1)?.completedFiles, 2103);
+  assert.ok(!JSON.stringify(observations).includes("entry-"));
+  const progress = await again.call("weave_worktree_status", { request });
+  assert.equal(progress?.phase, "blocked");
+  assert.equal(f.launches, 0);
+});
+
+test(
+  "one-way publication resumes after a lost packed reply without an engine or a second revision",
+  withCli,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, losePack);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepare, publish, helper, snapshot } = await gitWorktree(t, p.origin);
+    for (let n = 0; n < 1800; n++) writeFileSync(join(root, "entry-" + n), "file " + n);
+    await writeFile(join(root, "large"), Buffer.alloc((4 << 20) + 37, 0x42));
+    await git(root, "add", "--", "entry-*", "large");
+    const before = await snapshot();
+    const { request } = await prepare();
+    await call("weave_publish", { request });
+    await assert.rejects(publish(request), /confirm the transfer/);
+    const paused = await call("weave_worktree_status", { request });
+    assert.equal(paused?.phase, "blocked");
+    const result = await helper(root, "--request", request, "--progress", "json");
+    assert.equal(result.revision, 2);
+    assert.deepEqual(await publish(request), result);
+    const finished = await call("weave_worktree_status", { request });
+    assert.equal(finished?.phase, "published");
+    assert.equal(finished?.mode, "publish");
+    const counts = finished?.transfer as Record<string, number>;
+    assert.equal(counts.completedFiles, 1804);
+    assert.ok(counts.resumedFiles >= 1536);
+    assert.equal(counts.completedBytes, counts.totalBytes);
+    assert.equal(counts.completedBytes > 4 << 20, true);
+    assert.deepEqual(await snapshot(), before);
+    assert.equal(f.launches, 0);
+  },
+);
+
+test("one-way recovery fills only the missing first pack of a concurrent pair", withCli, async (t) => {
+  const { p, f } = await fixture(t, true, false, true, packGap);
+  const { call } = await personalSession(t, p);
+  const { root, git, prepare, publish } = await gitWorktree(t, p.origin);
+  for (let n = 0; n < 1024; n++) writeFileSync(join(root, "entry-" + n), "file " + n);
+  await git(root, "add", "--", "entry-*");
+  const { request } = await prepare();
+  await call("weave_publish", { request });
+  await assert.rejects(publish(request), /confirm the transfer/);
+  assert.equal((await publish(request)).revision, 2);
+  const status = await call("weave_worktree_status", { request });
+  const counts = status?.transfer as Record<string, number>;
+  assert.equal(counts.completedFiles, 1027);
+  assert.equal(counts.resumedFiles, 512);
+  assert.equal(f.launches, 0);
+});
+
+test(
+  "packed synthetic initial worktree benchmark",
+  {
+    skip: withSync.skip || process.env.WEAVE_TEST_PACKED !== "1",
+    timeout: 550000,
+  },
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepareRun, resume, observations } = await gitWorktree(t, p.origin);
+    await git(root, "rm", "-fq", "--", ".gitignore", "input", "obsolete", "build.sh");
+    generate(join(root, "fixture"));
+    await git(root, "add", "--", "fixture");
+    const { request, selection } = await prepareRun();
+    assert.equal(selection.tracked, fileCount);
+    await call("weave_worktree_run", { request, computer: "offline", command });
+    const result = await resume(request, 1, "--progress", "json");
+    const milestones = observations.filter((o, i) => o.value.phase !== observations[i - 1]?.value.phase);
+    t.diagnostic(JSON.stringify(milestones));
+    const last = observations.filter((o) => o.value.phase === "upload").at(-1);
+    assert.equal(last?.value.completedFiles, fileCount);
+    assert.equal(last?.value.completedBytes, byteCount);
+    assert.equal(result.phase, "launch");
+    await resume(request, 0, "--discard");
+    await writeFile(join(root, "fixture/area-000/group-000/module-00000.bin"), "one local edit");
+    const next = await prepareRun();
+    await call("weave_worktree_run", { request: next.request, computer: "offline", command });
+    const edited = await resume(next.request, 1, "--progress", "json");
+    assert.equal(edited.phase, "launch");
+    const delta = observations.filter((o) => o.value.phase === "upload").at(-1);
+    assert.equal(delta?.value.completedFiles, 1);
+    assert.equal(delta?.value.completedBytes, 14);
+    t.diagnostic(JSON.stringify({ incremental: observations }));
+    assert.equal(f.launches, 0);
   },
 );
 

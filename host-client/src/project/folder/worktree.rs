@@ -321,10 +321,16 @@ async fn connect(
     url: Url,
 ) -> Result<(Project, Base)> {
     let mut project = Project::connect(authority, url, "", request.to_owned())?;
+    let mut response = project
+        .post(json!({"kind":"open","project":record.project}))
+        .await?;
+    project.packed = response["features"]["packed"] == true;
+    project.tracker.share = response["features"]["progress"] == true;
     let opened: Opened = serde_json::from_value(
-        project
-            .post(json!({"kind":"open","project":record.project}))
-            .await?,
+        response
+            .get_mut("value")
+            .context("Missing worktree destination.")?
+            .take(),
     )?;
     ensure!(
         valid_project(&opened.project)
@@ -340,7 +346,7 @@ async fn connect(
     Ok((project, opened.base))
 }
 
-pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
+pub async fn publish(folder: &Path, request: &str, report: fn(&Value)) -> Result<Value> {
     ensure!(
         ledger::valid(request),
         "Use the public request from weave projects publish."
@@ -374,7 +380,8 @@ pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
         );
         Some(scan)
     };
-    let (project, current) = open(&record, pending, request).await?;
+    let (mut project, current) = open(&record, pending, request).await?;
+    project.tracker.begin(report);
     let base = pending.base.clone().unwrap_or_else(|| current.clone());
     record.project = Some(project.id().to_string());
     record
@@ -400,7 +407,11 @@ pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
         current,
         &mut transfer,
     )
-    .await?;
+    .await;
+    if result.is_err() {
+        project.report("blocked").await;
+    }
+    let result = result?;
     record.previous = pending.files;
     let receipt = Receipt {
         request: request.to_owned(),
@@ -412,6 +423,7 @@ pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
     let reply = serde_json::to_value(&receipt)?;
     record.receipt = Some(receipt);
     ledger::save(&local.state, &record)?;
+    project.report("published").await;
     Ok(reply)
 }
 

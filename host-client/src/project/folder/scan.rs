@@ -71,6 +71,16 @@ pub fn fold(value: &str) -> String {
 }
 
 impl Rules {
+    pub(in crate::project) fn allows_file(&self, path: &str) -> bool {
+        let mut components = path.split('/').peekable();
+        while let Some(part) = components.next() {
+            if self.skip(part, components.peek().is_some()) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn skip(&self, name: &str, directory: bool) -> bool {
         let name = fold(name);
         self.names.contains(&name)

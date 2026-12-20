@@ -79,15 +79,19 @@ impl Worktree<'_> {
 }
 
 fn invoke(
-    gate: guard::Gate<'_>,
+    mut gate: guard::Gate<'_>,
     start: Value,
     verify: impl Fn() -> Result<()>,
     mut downloaded: impl FnMut(&Value) -> Result<()>,
 ) -> Result<Value> {
-    let mut child = Command::new(schedule::engine()?)
+    let mut command = Command::new(schedule::engine()?);
+    command.arg("--project-v1");
+    if gate.packed() {
+        command.arg("--packed-v1");
+    }
+    let mut child = command
         .env_clear()
         .current_dir("/")
-        .arg("--project-v1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -113,18 +117,30 @@ fn invoke(
                 .filter(|f| f.len() == 1)
                 .context("Invalid sync reply.")?;
             if let Some(ask) = fields.remove("ask") {
-                ensure!(bytes.len() <= 8 << 20, "Oversized sync page.");
+                ensure!(bytes.len() <= 16 << 20, "Oversized sync page.");
                 let kind = ask["kind"].as_str().context("Missing transfer kind.")?;
                 let read = kind == "readFiles";
-                if read || matches!(kind, "part" | "stage" | "publish") {
+                let reads = kind == "batch" && ask["calls"][0]["kind"] == "readPack";
+                if read
+                    || matches!(
+                        kind,
+                        "part" | "stage" | "publish" | "batch" | "guard" | "seal" | "probePack"
+                    )
+                {
                     verify()?;
                 }
                 let reply = runtime.block_on(gate.call(ask))?;
-                if read {
+                if read || reads {
                     verify()?;
-                    downloaded(&reply)?;
+                    if reads {
+                        for page in reply.as_array().context("Invalid batch response.")? {
+                            downloaded(page)?;
+                        }
+                    } else {
+                        downloaded(&reply)?;
+                    }
                 }
-                send(&mut stdin, &json!({"reply":reply}), 8 << 20)?;
+                send(&mut stdin, &json!({"reply":reply}), 16 << 20)?;
             } else if let Some(value) = fields.remove("result") {
                 return Ok(value);
             } else if let Some(err) = fields

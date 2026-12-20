@@ -1,7 +1,7 @@
 # PandoFS Working Trees (WVE-293 and WVE-322)
 
 The Rust adapter and TypeScript client resolve the same
-[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/82566312dacdecbb443db1ed2b649a6b28b50f94).
+[PandoFS commit](https://github.com/jacobfvanzyl/pandofs/tree/d5524aaf67fa337eec83078d26b5b4289662a672).
 The [personal deployment](../cloud/README.md) uses PandoFS's private
 service with a dedicated R2 binding. The service can read every version.
 Client-side encryption and key recovery remain separate in WVE-328.
@@ -25,6 +25,33 @@ format before the first new publication.
 verifier](cloud/audit.ts) against this same pin. The protected archive
 endpoint serves conditional ranges, so the verifier can check the whole
 history across many Worker requests. The R2 binding stays on Cloudflare.
+
+## Packed worktree transfers
+
+Install the matching Worker and recovery tools first. The new Worker
+can serve existing clients and retained revisions. After a packed commit,
+older Workers and offline readers cannot open the upgraded repository.
+Include `private-v3-pack-*`, `private-v3-index-*` and `private-v3-receipt-*`
+in backups alongside all earlier keys, including interrupted uploads.
+The archive endpoint checks exact key formats and an 8 MiB object bound.
+
+On a [worktree run](../durable/mcp/files.md#run-from-a-local-git-worktree)
+the helper negotiates support at open. Each transfer sends up to two
+independent requests at once. Each carries at most 512 changes, 4 MiB of
+file data and 128 KiB of UTF-8 paths. A seal combines up to 128 receipts.
+A large initial checkout can use this path for up to 16,384 files and
+8,192 directories subject to the [other packing bounds](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/storage/private-packed.md#limits-and-recovery).
+Small edits and selections outside those bounds use incremental staging.
+Only the conditional commit advances the public revision.
+
+The native engine saves receipts in the private sibling. Upload-only
+publication uses the local worktree journal without an engine. After
+interruption both check uncertain packs against their original base,
+operation, page index and content before sending missing bytes. Keep the
+same helper state and resume the same request. The supervisor checks
+selection and Git exclusions before sending, then checks the complete
+selection again before publication. An uncertain older commit uses the
+original stage chain and publication proof.
 
 The local Rust attachment and S3 development endpoint below still require
 `--unencrypted-dev` and synthetic files. They have no credentials for
@@ -473,7 +500,7 @@ files have no shared backup. Never use real credentials in this preview.
   initial attachment reply leaves a `creating` record for inspection.
   `discard(id)` only clears that record when neither path exists.
 
-A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/storage/replicas.md#keeping-selected-entries-local)
+A [filtered install](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/storage/replicas.md#keeping-selected-entries-local)
 keeps common directories in place and moves changed entries atomically,
 one at a time. A reader can observe a partial update before verification.
 After a crash, PandoFS checks both sides of every move before continuing.
@@ -560,7 +587,7 @@ provider. Disposable and brokered Git jobs keep exclusive access.
    local-only collision, displaced edit or unsupported path change blocks
    progress. Preserve the working directory, private sibling and journal.
    Reopen the original reservation and verify its receipts before capture
-   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/storage/live.md).
+   or retry. See the [live recovery contract](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/storage/live.md).
 4. A non-final exit publishes a checkpoint. After every writer stops,
    the final exit releases the live reservation, reconciles the queue and
    checks publication. A lost reply reuses that receipt. A retained

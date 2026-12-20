@@ -33,6 +33,7 @@ import { checked, type Constraints } from "../processes/contract.ts";
 import type { ComputeGrants, Decision, ExternalAction } from "../processes/grants/index.ts";
 import type { Copies } from "./checkout.ts";
 import { replica } from "./replica/transfer.ts";
+import { progressOf } from "./replica/progress.ts";
 import type { Store } from "./replica/store.ts";
 import source from "./replica/replica.py";
 
@@ -331,6 +332,15 @@ export class Fly {
   }
   async plannedTree(id: string) {
     return (await this.service())?.jobs.store.read(id, true).info.tree;
+  }
+  async copyProgress(id: string, phase: "install" | "capture") {
+    const current = await this.service();
+    if (!current) return;
+    const job = current.jobs.store.read(id, true);
+    const route = current.pool.process(job.caller, job.op);
+    const reservation = route?.provider.reservation(route.key);
+    if (!reservation || reservation.state === "released") return;
+    return progressOf(current.db, reservation.lease.id, phase);
   }
 
   // The owning Compute object fences concurrent dispatch and persists the

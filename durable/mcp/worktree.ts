@@ -56,7 +56,8 @@ export function runGuide(origin: string) {
     "` at the checkout root (or use $HOME/.local/bin/weave). Call weave_worktree_run with its public request, computer and command. " +
     "Then run `weave projects run . --request REQUEST` there. This syncs the worktree, runs once and syncs published edits back, even on failure. " +
     "Tracked working bytes and previous outputs sync. Other untracked files, .git and private paths stay local. Review git status and git diff. " +
-    "Never also call weave_exec. Resume with the same request after interruption. Renew only the original command. " +
+    "Never also call weave_exec. Check weave_worktree_status with that request while the helper runs. Active transfers renew automatically. " +
+    "Resume with the same request after interruption. If expired, renew only the original command. " +
     "On conflict, retain both versions and ask before choosing a side."
   );
 }
@@ -67,6 +68,7 @@ export function publishGuide(origin: string) {
     origin +
     "` at its root. If needed use $HOME/.local/bin/weave. This selects tracked files including local changes. Untracked files stay local. " +
     "Pass the public request to weave_publish, then run `weave projects publish . --request REQUEST` there. " +
+    "Check weave_worktree_status with that request. Active transfers renew automatically. Resume with the same request. " +
     "Use the returned tree and revision in weave_exec. Repeat after local edits. This is one-way, on demand."
   );
 }

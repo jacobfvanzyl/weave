@@ -55,13 +55,41 @@ tracked files for secrets. Choose a complete checkout without submodules,
 selected links, sparse paths or unresolved merges. The Computer works at
 the Working Tree root without `.git`. There is no background watcher.
 
+### Follow a transfer
+
+Both `weave projects run` and `weave projects publish` keep the final
+receipt on stdout. Use `--progress json` for a stream of JSON objects on
+stderr, or `--progress quiet` to suppress progress. The default is human
+readable. For example, from the original Git root after authorization,
+
+```sh
+weave projects run . --request "$request" --progress json
+```
+
+From any session on the **same trusted link**, call
+`weave_worktree_status({request})` with the public request ID. This is a
+snapshot. It does not start work, renew access or fetch logs. Check
+`updatedAt` for a stalled or interrupted helper. The authorization's
+current idle deadline is `expiresAt`. Both timestamps are Unix milliseconds.
+
+Follow `phase` separately from `command.state`. The upload is followed by
+publication, installation on the Computer, execution, capture of remote
+edits and local reconciliation. Some phases may finish between observations.
+`transfer` carries the most recent counters for that transfer. Counts include
+acknowledged work recovered on restart. Speed and ETA exclude recovered
+bytes. A null value means the total or estimate is unavailable. These
+observations can lag and the local helper may disconnect before reporting
+application. Use the final local receipt to confirm success.
+
 ### Resume the same command
 
 - Keep the private `.weave-sync-…` sibling and the worktree receipts under
   `$XDG_STATE_HOME/weave/client` (normally `~/.local/state/weave/client`).
   Preserve the original branch and commit until completion. Use the same
-  `--request` after interruption, waiting or a timeout. After 15 minutes
-  authorize that same ID, Computer and command again on the original link.
+  `--request` after interruption, waiting or a timeout. New transfer receipts
+  and observations of active execution extend the 15-minute idle deadline.
+  If it expires, authorize that same ID, Computer and command again on the
+  original link. The helper checks any uncertain batches before resending.
   This recovers the job and never grants a replacement launch.
 - A failed command can still sync successfully. The CLI returns 1 for a
   failure or blocked sync, 5 for cancellation, 7 for pending review and
@@ -125,8 +153,9 @@ commit, push or automatic download to the clone is involved.
 
 ### Retry and reconcile
 
-- After an interrupted upload, reuse the exact `--request`. After 15 minutes,
-  call `weave_publish` with that same ID on the original trusted link to
+- After an interrupted upload, reuse the exact `--request`. Check
+  [transfer progress](#follow-a-transfer) on the original link. After 15
+  idle minutes, call `weave_publish` with that same ID on that link to
   renew the transfer. Unlinking disables outstanding requests. Keep
   `$XDG_STATE_HOME/weave/client/worktrees` (normally under `~/.local/state`)
   private and intact. It holds the checkout identity, selected file hashes

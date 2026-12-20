@@ -7,7 +7,7 @@ export const marker = "pandofs.private";
 export const archiveKey = z
   .string()
   .regex(
-    /^(?:pandofs\.private|(?:private-v1-(?:blob|directory|history|intent)|private-v2-(?:stage|part|upload|file))-[0-9a-f]{64})$/,
+    /^(?:pandofs\.private|(?:private-v1-(?:blob|directory|history|intent)|private-v2-(?:stage|part|upload|file)|private-v3-(?:pack|index|receipt))-[0-9a-f]{64})$/,
   );
 const part = 512 * 1024;
 const version = z.string().min(1).max(256);

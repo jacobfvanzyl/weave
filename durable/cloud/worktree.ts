@@ -6,13 +6,17 @@ import type { CloudProject, CommandResult } from "../../protocol/thread/v2.ts";
 import type { Sql } from "../native/types.ts";
 import { publication, worktreeRun, type Publisher, type Permit } from "../mcp/worktree.ts";
 import { importRequest, applyPage, importBase } from "./replica/import.ts";
+import { applyPacked } from "./replica/packed.ts";
 import { sha, same } from "./replica/store.ts";
 import { projectId, type projects } from "./projects.ts";
 import { transferPost, proof, syncRequest, filePage, type ProjectStore } from "./project-files.ts";
+import { idleMs, inFlightMs, progress, tracking } from "./worktree-progress.ts";
+import type { ReplicaProgress } from "./replica/progress.ts";
 
 export const worktreeRoute = "/mcp/worktree";
 const open = z.strictObject({ kind: z.literal("open"), project: projectId.nullable() });
-const runPage = z.strictObject({ project: projectId, request: z.unknown() });
+const runPage = z.strictObject({ project: projectId, request: z.unknown(), progress: progress.optional() });
+const report = z.strictObject({ kind: z.literal("report") });
 const step = z
   .strictObject({
     kind: z.literal("command"),
@@ -30,10 +34,9 @@ const transfer = z.strictObject({
     ...syncRequest.options,
   ]),
 });
-const lifetime = 15 * 60_000;
 const headers = { "Cache-Control": "private, no-store" };
 const refused = (status: number) => new Response(null, { status, headers });
-const reply = (value: unknown) => Response.json({ value }, { headers });
+const reply = (value: unknown, features?: object) => Response.json({ value, features }, { headers });
 
 export type WorktreeCommand = {
   who: Permit;
@@ -44,7 +47,8 @@ export type WorktreeCommand = {
   observe: boolean;
   discard?: true;
 };
-export type WorktreeResult = CommandResult | { kind: "absent" } | { kind: "discarded" };
+export type WorktreeResult =
+  (CommandResult & { copy?: ReplicaProgress }) | { kind: "absent" } | { kind: "discarded" };
 type Port = {
   allowed(who: Permit): Promise<boolean>;
   initialize(project: CloudProject): Promise<void>;
@@ -61,13 +65,22 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
   sql(
     "CREATE TABLE IF NOT EXISTS worktree_runs (request TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, label TEXT NOT NULL, expires INTEGER NOT NULL, digest TEXT NOT NULL, computer TEXT NOT NULL, script TEXT, pin TEXT)",
   );
+  const tracker = tracking(sql);
+  async function status(who: Publisher, request: string) {
+    if (!(await port.allowed({ ...who, expiresAt: Date.now() + idleMs }))) throw Error("Forbidden");
+    return tracker.read(who, request);
+  }
   async function authorize(who: Publisher, raw: unknown) {
     const input = z.union([worktreeRun, publication]).parse(raw);
     const { request, name } = input;
-    const expiresAt = Date.now() + lifetime;
+    const expiresAt = Date.now() + idleMs;
     if (!(await port.allowed({ ...who, expiresAt }))) throw Error("Forbidden");
-    sql("DELETE FROM worktree_requests WHERE expires<=?", Date.now());
-    sql("UPDATE worktree_runs SET script=NULL WHERE expires<=? AND script IS NOT NULL", Date.now());
+    tracker.cleanup();
+    sql("DELETE FROM worktree_requests WHERE expires<=?", Date.now() - 86_400_000);
+    sql(
+      "UPDATE worktree_runs SET script=NULL WHERE expires<=? AND script IS NOT NULL",
+      Date.now() - inFlightMs,
+    );
     if ("command" in input) {
       const { command, computer } = input;
       const digest = sha(JSON.stringify([computer, command]));
@@ -75,7 +88,12 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       if (row) {
         if (row.owner !== who.id || row.version !== who.version || row.digest !== digest)
           throw Error("Forbidden");
-        sql("UPDATE worktree_runs SET expires=?, script=? WHERE request=?", expiresAt, command, request);
+        sql(
+          "UPDATE worktree_runs SET expires=max(expires,?), script=? WHERE request=?",
+          expiresAt,
+          command,
+          request,
+        );
       } else {
         sql(
           "INSERT INTO worktree_runs VALUES(?,?,?,?,?,?,?,?,NULL)",
@@ -100,7 +118,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
     const [prior] = sql("SELECT * FROM worktree_requests WHERE request=?", request);
     if (prior) {
       if (prior.owner !== who.id || prior.version !== who.version) throw Error("Forbidden");
-      sql("UPDATE worktree_requests SET expires=? WHERE request=?", expiresAt, request);
+      sql("UPDATE worktree_requests SET expires=max(expires,?) WHERE request=?", expiresAt, request);
     } else {
       sql(
         "INSERT INTO worktree_requests(request,owner,version,label,expires) VALUES(?,?,?,?,?)",
@@ -123,7 +141,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
   }
 
   async function handle(req: Request) {
-    const run = transferPost(req, "WeaveRun");
+    const run = !!transferPost(req, "WeaveRun");
     if (!run && !transferPost(req, "WeaveWorktree")) return refused(404);
     const auth = req.headers.get("Authorization")!.slice(run ? "WeaveRun ".length : "WeaveWorktree ".length);
     if (!/^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(auth)) return refused(403);
@@ -153,6 +171,10 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       if (!(await port.allowed(who))) return refused(403);
       const opening = open.safeParse(input);
       const page = opening.success ? null : runPage.parse(input);
+      // Only an admitted operation gets time to finish. The grant/version
+      // checks still run before commit and reply. Persist an extension only
+      // for an actual new transfer receipt or an accepted, active job.
+      if (page) who.expiresAt = Math.max(who.expiresAt, Date.now() + inFlightMs);
       const expected = page?.project ?? opening.data?.project;
       const project = await registry.worktree(
         identity,
@@ -163,6 +185,15 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       if (!project || (expected !== null && project.id !== expected)) return refused(403);
       const store = port.store(project.id, who);
       if (!(await port.allowed(who))) return refused(403);
+      const ctx = { who, request, run };
+      if (page?.progress) {
+        const action = (page.request as { kind?: unknown } | null)?.kind;
+        if (
+          typeof action === "string" &&
+          ["pack", "stage", "seal", "publish", "part", "readPack", "readFiles"].includes(action)
+        )
+          tracker.receiving(ctx, project.id, page.progress);
+      }
       let value: unknown;
       if (!page) {
         const base = await store.current();
@@ -173,6 +204,9 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
             request,
           );
         value = { project: project.id, base, ...(run ? { computer: row.computer } : {}) };
+      } else if (report.safeParse(page.request).success) {
+        if (!page.progress) return refused(400);
+        value = true;
       } else if (run) {
         if ((page.request as { kind?: unknown } | null)?.kind === "command") {
           const { base, observe, discard } = step.parse(page.request);
@@ -197,7 +231,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
           value = await filePage(store, page.request, true);
         }
       } else {
-        const action = transfer.parse(page).request;
+        const action = transfer.parse({ project: page.project, request: page.request }).request;
         if (!row.base || ("operation" in action && action.operation !== "sync-" + request))
           return refused(403);
         // After a lost acknowledgement the caller can prove the old
@@ -209,14 +243,18 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
           value = await store.current();
         } else {
           if (row.base !== action.base.revisionId) return refused(409);
-          value = await applyPage(store, action);
+          value =
+            action.kind === "pack" || action.kind === "probePack" || action.kind === "seal"
+              ? await applyPacked(store, action)
+              : await applyPage(store, action);
         }
       }
       if (!(await port.allowed(who))) return refused(403);
-      return reply(value);
+      if (page) tracker.record(ctx, project.id, page.request, value, page.progress);
+      return reply(value, page ? undefined : { progress: true, packed: !!store.stagePack });
     } catch (e) {
       return refused(e instanceof z.ZodError || e instanceof SyntaxError ? 400 : 503);
     }
   }
-  return { authorize, handle };
+  return { authorize, status, handle };
 }

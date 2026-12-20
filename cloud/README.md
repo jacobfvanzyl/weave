@@ -510,6 +510,18 @@ and first reconciled revision. Compute keeps the command handle. Renewing
 the transfer on the same link does not allocate another command. An
 upload-only proof cannot authorize a download or a launch.
 
+Use [transfer progress](../durable/mcp/files.md#follow-a-transfer) to
+distinguish file transfer from waiting on a Computer. A new acknowledged
+batch or a check of an accepted active command extends the 15-minute idle
+deadline. Reading progress, reporting local counters and repeating a
+receipt do not. After an interruption keep the checkout, private sibling
+directory and helper state together. Resume the same request.
+
+Upgrade the Worker and [archive reader](../pandofs/README.md) before
+installing the matching sync engine and CLI. Existing clients can read
+published packs through the new Worker. A pre-pack Worker or offline
+reader cannot open a repository after the first packed publication.
+
 ### Owner setup and renewal
 
 Run these commands from `cloud/` with the personal `flyctl` sign-in.
@@ -607,11 +619,11 @@ grants still use small snapshots.
 
 For Pi, narrow searches to a subtree with at most 4,096 files and 32 MiB
 of input. Globs and subtree moves can examine up to 16,384 descendants.
-These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/service/private.md).
+These are [per-operation limits](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/service/private.md).
 For a broader search you can approve a shell on the Computer.
 
 Budget for retained history as well as the current tree. This [storage
-format](https://github.com/jacobfvanzyl/pandofs/blob/82566312dacdecbb443db1ed2b649a6b28b50f94/docs/service/private.md)
+format](https://github.com/jacobfvanzyl/pandofs/blob/d5524aaf67fa337eec83078d26b5b4289662a672/docs/service/private.md)
 retains at most 16,384 revisions including genesis. Plan a verified export
 and migration before reaching that limit. The online audit has its own
 bounds including 9,000 verification reads and 512 MiB of distinct file

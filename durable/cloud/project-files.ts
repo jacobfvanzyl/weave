@@ -6,19 +6,20 @@ import type { Devices } from "./devices.ts";
 import { projectId } from "./projects.ts";
 import { sha, hash, path, type Store } from "./replica/store.ts";
 import { importRequest, applyPage, importBase } from "./replica/import.ts";
-import { blockSize } from "../compute/sprites/stream.ts";
+import { packedRead, packedWrites, applyPacked, ranges, type PackedStore } from "./replica/packed.ts";
 export const projectRoute = "/project/files";
 const limit = 6 * 1024 * 1024;
 
 // Browsing is scoped to this paired adapter. Compute can only read its
 // approved manifest and file ranges.
-export type ProjectStore = Store & {
-  browsePage(input: {
-    base: z.infer<typeof importBase>;
-    path: string;
-    cursor: string | null;
-  }): Promise<unknown>;
-};
+export type ProjectStore = Store &
+  Partial<PackedStore> & {
+    browsePage(input: {
+      base: z.infer<typeof importBase>;
+      path: string;
+      cursor: string | null;
+    }): Promise<unknown>;
+  };
 
 const paired = z.strictObject({ project: projectId, request: z.unknown() });
 const invalid = (status: number) =>
@@ -94,21 +95,7 @@ export const proof = z.strictObject({
 const reads = z.strictObject({
   kind: z.literal("readFiles"),
   base,
-  requests: z
-    .array(
-      z.strictObject({
-        path,
-        id: hash,
-        offset: z
-          .int()
-          .min(0)
-          .max(256 << 20),
-        length: z.int().min(0).max(blockSize),
-      }),
-    )
-    .min(1)
-    .max(64)
-    .refine((items) => items.reduce((sum, r) => sum + r.length, 0) <= blockSize),
+  requests: ranges(64),
 });
 const sync = z.string().regex(/^sync-[0-9a-f]{64}$/);
 const [, part, stage, commit] = importRequest.options;
@@ -122,6 +109,7 @@ export const syncRequest = z.discriminatedUnion("kind", [
       .max(128),
   }),
   commit.extend({ operation: sync }),
+  ...packedWrites,
 ]);
 
 // A worktree run admits only sync operations. Never accept paired imports.
@@ -140,9 +128,12 @@ export async function filePage(store: ProjectStore, raw: unknown, syncOnly = fal
     if (syncOnly && !operation.startsWith("sync-")) throw Error("Not a sync operation");
     return store.proof({ base, operation, token });
   }
-  if (kind === "readFiles") {
-    const { base, requests } = reads.parse(raw);
-    const blocks = await store.readFiles({ base, requests });
+  if (kind === "readFiles" || kind === "readPack") {
+    const { base, requests } = (kind === "readPack" ? packedRead : reads).parse(raw);
+    const blocks =
+      kind === "readPack"
+        ? await store.readPack!({ base, requests })
+        : await store.readFiles({ base, requests });
     return blocks.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
   }
   const request =
@@ -151,5 +142,7 @@ export async function filePage(store: ProjectStore, raw: unknown, syncOnly = fal
       (raw as { operation: string }).operation.startsWith("sync-"))
       ? syncRequest.parse(raw)
       : importRequest.parse(raw);
+  if (request.kind === "pack" || request.kind === "probePack" || request.kind === "seal")
+    return applyPacked(store, request);
   return applyPage(store, request);
 }
