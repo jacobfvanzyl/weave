@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { chmod, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gitWorktree, loseLaunch, loseReplies, losePack, packGap } from "./worktree.ts";
+import { gitWorktree, loseLaunch, loseReplies, losePack, loseDeleteReplies, packGap } from "./worktree.ts";
 import { generate, fileCount, byteCount } from "./worktree-fixture.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
@@ -1183,6 +1183,40 @@ test("a packed worktree recovers a lost pack across both process restarts", with
   assert.equal(progress?.phase, "blocked");
   assert.equal(f.launches, 0);
 });
+
+test(
+  "packed deletions recover lost batch and publication replies on the same request",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, loseDeleteReplies);
+    const { call } = await personalSession(t, p);
+    const { root, git, prepareRun, resume, observations, snapshot } = await gitWorktree(t, p.origin);
+    const dir = join(root, "remove");
+    await mkdir(dir);
+    for (let i = 0; i < 2100; i++) writeFileSync(join(dir, "file-" + i), "data " + i);
+    await git(root, "add", "--", "remove");
+    const first = await prepareRun();
+    const spec = { computer: "offline", command };
+    await call("weave_worktree_run", { ...spec, request: first.request });
+    assert.equal((await resume(first.request, 1)).phase, "launch");
+    await resume(first.request, 0, "--discard");
+    await rm(dir, { recursive: true });
+    const before = await snapshot();
+    const { request } = await prepareRun();
+    await call("weave_worktree_run", { ...spec, request });
+    await assert.rejects(resume(request, 1, "--progress", "json"), /confirm the transfer/);
+    assert.equal((await prepareRun()).request, request);
+    await assert.rejects(resume(request, 1, "--progress", "json"), /confirm the transfer/);
+    const uploads = observations.filter((o) => o.value.phase === "upload");
+    assert.equal(uploads[0]?.value.resumedFiles, 2048);
+    assert.equal(uploads.at(-1)?.value.completedFiles, 2100);
+    assert.equal(uploads.at(-1)?.value.completedBytes, 0);
+    assert.equal((await resume(request, 1, "--progress", "json")).phase, "launch");
+    assert.ok(!observations.some((o) => o.value.phase === "upload"));
+    assert.deepEqual((await snapshot()).index, before.index);
+    assert.equal(f.launches, 0);
+  },
+);
 
 test(
   "one-way publication resumes after a lost packed reply without an engine or a second revision",

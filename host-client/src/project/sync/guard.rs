@@ -28,6 +28,34 @@ use super::selection::Review;
 
 mod packed;
 
+// check-ignore searches the index once per input path, including tracked
+// paths which Git never ignores. Intersect a large worktree page with one
+// fresh stage listing instead. Only exact stage-zero regular files qualify.
+// Keep all other paths (including returned, untracked outputs) on Git's
+// normal ignore check. Never reuse this result across pages or retries.
+fn check_worktree(root: &Path, paths: &[&str]) -> Result<()> {
+    if paths.len() < 64 {
+        return check_git(root, paths.iter().copied());
+    }
+    let listing = scan::git_command(root)
+        .args(["ls-files", "--cached", "--stage", "-z"])
+        .output()?;
+    ensure!(
+        listing.status.success() && listing.stdout.len() <= 128 << 20,
+        "Unable to check the worktree index."
+    );
+    let mut remaining: BTreeSet<_> = paths.iter().copied().collect();
+    for row in listing.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()) {
+        let (meta, path) = std::str::from_utf8(row)?
+            .split_once('\t')
+            .context("Invalid Git index entry.")?;
+        if (meta.starts_with("100644 ") || meta.starts_with("100755 ")) && meta.ends_with(" 0") {
+            remaining.remove(path);
+        }
+    }
+    check_git(root, remaining.into_iter())
+}
+
 fn checkout(root: &Path, identity: (u64, u64), required: bool) -> Result<bool> {
     let meta = scan::root_file(root)?.metadata()?;
     ensure!(
@@ -206,7 +234,9 @@ impl<'a> Gate<'a> {
                 }
             }
         }
-        if git {
+        if self.uploads.is_some() {
+            check_worktree(self.root, &paths)?;
+        } else if git {
             check_git(self.root, paths.into_iter())?;
         }
         Ok(())
@@ -361,5 +391,46 @@ impl<'a> Gate<'a> {
             )?;
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn large_pages_follow_the_current_git_index_and_ignore_rules() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path();
+        let git = |args: &[&str]| -> Result<()> {
+            let output = scan::git_command(root).args(args).output()?;
+            ensure!(output.status.success(), "Git fixture failed");
+            Ok(())
+        };
+        git(&["init", "-q"])?;
+        std::fs::write(root.join(".gitignore"), "*.bin\n")?;
+        let files = (0..100)
+            .map(|n| format!("path {n}.bin"))
+            .collect::<Vec<_>>();
+        for path in &files {
+            std::fs::write(root.join(path), "tracked")?;
+        }
+        git(&["add", "-f", "--", "."])?;
+        git(&["update-index", "--chmod=+x", "--", "path 1.bin"])?;
+        let mut paths = files.iter().map(String::as_str).collect::<Vec<_>>();
+        let compare = |paths: &[&str], allowed: bool| {
+            assert_eq!(check_git(root, paths.iter().copied()).is_ok(), allowed);
+            assert_eq!(check_worktree(root, paths).is_ok(), allowed);
+        };
+        compare(&paths, true);
+        paths.push("new output");
+        compare(&paths, true);
+        std::fs::write(root.join(".gitignore"), "*.bin\nnew output\n")?;
+        compare(&paths, false);
+        paths.pop();
+        compare(&paths, true);
+        git(&["rm", "-q", "--cached", "--", "path 91.bin"])?;
+        compare(&paths, false);
+        Ok(())
     }
 }

@@ -57,26 +57,43 @@ export const loseReplies: NonNullable<Parameters<typeof privateTree>[1]> = (conf
   };
 };
 
-// Each side is a fresh process on retry. The first two packs were
-// acknowledged. The third reached storage, but its response was lost.
-export const losePack: NonNullable<Parameters<typeof privateTree>[1]> = (config) => {
-  const modules = config.manifest!.modules;
-  modules["production.mjs"] = modules["pilot.mjs"];
-  modules["pilot.mjs"] = {
-    type: "esm",
-    contents: `
+// The third pack reached storage but its response was lost. In the
+// deletion case, also interrupt the publication after it was accepted.
+type Fault = NonNullable<Parameters<typeof privateTree>[1]>;
+function interruptedPack(deletions: boolean): Fault {
+  return (config) => {
+    const modules = config.manifest!.modules;
+    modules["production.mjs"] = modules["pilot.mjs"];
+    modules["pilot.mjs"] = {
+      type: "esm",
+      contents: `
       import worker from "./production.mjs";
       export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      const deletions = ${deletions};
+      const seen = new Set();
+      let removing;
       export default { async fetch(req, env, ctx) {
         if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
         const action = (await req.clone().json()).request;
+        const pack = action?.kind === "pack";
+        if (deletions && pack && action.changes.every(c => c.kind === "delete")) removing = action.operation;
+        const targeted = !deletions || (removing && action?.operation === removing);
+        if (targeted && pack) {
+          const key = action.operation + "-" + action.index;
+          if (seen.has(key)) return new Response(null,{status:400});
+          seen.add(key);
+        }
         const response = await worker.fetch(req,env,ctx);
-        if (response.ok && action?.kind === "pack" && action.index === 2) return new Response(null,{status:503});
+        if (targeted && response.ok && ((pack && action.index === 2) || (deletions && action?.kind === "publish")))
+          return new Response(null,{status:503});
         return response;
       }};
     `,
+    };
   };
-};
+}
+export const losePack = interruptedPack(false);
+export const loseDeleteReplies = interruptedPack(true);
 
 // The first request did not reach storage, while the second succeeded.
 // Make a blind retransmission of that second pack fail the test.

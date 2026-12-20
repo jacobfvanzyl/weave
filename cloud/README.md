@@ -522,6 +522,35 @@ installing the matching sync engine and CLI. Existing clients can read
 published packs through the new Worker. A pre-pack Worker or offline
 reader cannot open a repository after the first packed publication.
 
+### Measure Git worktree sync locally
+
+The [generated checkout](../durable/cloud/test/worktree-fixture.ts) has
+10,957 files and 137,698,154 bytes, including two files larger than one
+pack. The test publishes it, changes one file and checks that the next
+upload contains just 14 bytes. It uses local Git, the MCP client, workerd
+and an isolated bucket. Its Computer is offline. No command starts.
+
+After installing the build dependencies, run from the repository root.
+Use optimized binaries when comparing times.
+
+```sh
+npm run check --prefix cloud
+cargo build --locked --release -p weave-cli
+cargo build --locked --release --manifest-path pandofs/Cargo.toml --bin weave-sync-engine
+bin=$(mktemp -d)
+install -m 700 target/release/weave pandofs/target/release/weave-sync-engine "$bin/"
+WEAVE_TEST_PRIVATE=1 WEAVE_TEST_SYNC=1 WEAVE_TEST_PACKED=1 \
+  WEAVE_TEST_TREE_CLI="$bin/weave" \
+  node --test --test-name-pattern 'packed synthetic initial worktree benchmark' durable/cloud/test/mcp.test.ts
+rm "$bin/weave" "$bin/weave-sync-engine" && rmdir "$bin"
+```
+
+Each timer starts with the authorized `--request` invocation. Compare the
+first `upload` event with `seal` for packed transfer time. Use `published`
+for the acknowledged revision and `launch` for readiness after verification.
+The initial Git preview, authorization, remote installation and execution
+are outside those timers. Live R2 latency can differ substantially.
+
 ### Owner setup and renewal
 
 Run these commands from `cloud/` with the personal `flyctl` sign-in.
