@@ -1,4 +1,4 @@
-//! One-way, on-demand publication from the checkout beside an MCP client.
+//! On-demand publication and round trips from the checkout beside an MCP client.
 //! Only a public challenge crosses the model. The stable identity, transient
 //! proof and two manifests stay in private state outside the repository.
 use std::collections::BTreeMap;
@@ -37,6 +37,10 @@ use crate::project::ledger;
 
 type Files = BTreeMap<String, Entry>;
 
+mod run;
+pub use run::prepare_run;
+pub use run::run;
+
 #[derive(Serialize, Deserialize)]
 struct Record {
     origin: String,
@@ -45,6 +49,12 @@ struct Record {
     previous: Files,
     pending: Option<Pending>,
     receipt: Option<Receipt>,
+    #[serde(default)]
+    replica: Option<run::Replica>,
+    #[serde(default)]
+    running: Option<run::Run>,
+    #[serde(default)]
+    completed: Option<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -161,19 +171,24 @@ impl Checkout {
     fn tracked(root: &Path) -> Result<Scan> {
         let result = scan::scan(root, false)?;
         ensure!(result.git, "Choose the root of a Git worktree.");
+        Self::index_id(root)?;
+        Ok(result)
+    }
+
+    fn index_id(root: &Path) -> Result<String> {
         // Sparse paths are not deletions. Never publish an incomplete view.
         let listing = scan::git_command(root)
-            .args(["ls-files", "-t", "-z"])
+            .args(["ls-files", "-t", "--stage", "-z"])
             .output()?;
         ensure!(
             listing.status.success()
                 && !listing
                     .stdout
                     .split(|b| *b == 0)
-                    .any(|row| row.starts_with(b"S ")),
-            "Choose a complete Git checkout without skip-worktree entries."
+                    .any(|row| row.starts_with(b"S ") || row.get(2..9) == Some(b"160000 ")),
+            "Choose a complete Git checkout without submodules or skip-worktree entries."
         );
-        Ok(result)
+        Ok(hash(listing.stdout))
     }
 }
 
@@ -181,10 +196,10 @@ fn matches(files: &Files, scan: &Scan) -> bool {
     files.len() == scan.files.len() && files.values().eq(scan.files.iter().map(|f| &f.entry))
 }
 
-pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
+fn load(folder: &Path, origin: &str) -> Result<(Checkout, Record)> {
     let origin = endpoint(origin)?.origin().ascii_serialization();
     let local = Checkout::lock(folder)?;
-    let mut record: Record = if local.state.try_exists()? {
+    let record: Record = if local.state.try_exists()? {
         ledger::read(&local.state)?
     } else {
         Record {
@@ -194,6 +209,9 @@ pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
             previous: Files::new(),
             pending: None,
             receipt: None,
+            replica: None,
+            running: None,
+            completed: None,
         }
     };
     ensure!(
@@ -207,6 +225,13 @@ pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
             "Recover the earlier publication with --request {request} before preparing another."
         );
     }
+    Ok((local, record))
+}
+
+pub async fn prepare(folder: &Path, origin: &str) -> Result<Value> {
+    let (local, mut record) = load(folder, origin)?;
+    record.idle()?;
+    let origin = &record.origin;
     let scan = local.scan().await?;
     let preview = json!({
         "files":scan.files.len(),"bytes":scan.bytes,"untracked":scan.untracked.len(),
@@ -286,7 +311,16 @@ async fn open(record: &Record, pending: &Pending, request: &str) -> Result<(Proj
     let mut proof =
         HeaderValue::from_str(&format!("WeaveWorktree {}", record.proof(&pending.nonce)))?;
     proof.set_sensitive(true);
-    let mut project = Project::connect(Authority::Worktree(proof), url, "", request.to_owned())?;
+    connect(record, request, Authority::Worktree(proof), url).await
+}
+
+async fn connect(
+    record: &Record,
+    request: &str,
+    authority: Authority,
+    url: Url,
+) -> Result<(Project, Base)> {
+    let mut project = Project::connect(authority, url, "", request.to_owned())?;
     let opened: Opened = serde_json::from_value(
         project
             .post(json!({"kind":"open","project":record.project}))
@@ -314,6 +348,7 @@ pub async fn publish(folder: &Path, request: &str) -> Result<Value> {
     let local = Checkout::lock(folder)?;
     let mut record: Record =
         ledger::read(&local.state).context("Prepare this Git worktree first.")?;
+    record.idle()?;
     if let Some(receipt) = &record.receipt
         && receipt.request == request
     {
@@ -420,6 +455,70 @@ async fn finish(
         Some(confirmed) => Ok(confirmed),
         None => conflict(transfer),
     }
+}
+
+// Upgrade an upload-only checkout once. Prefer the exact receipt so the
+// first reconciliation pulls all later changes, including deletions. If
+// only the checkout changed, finish a guarded upload to establish a real
+// matching revision. Never invent an ancestor if both sides have moved.
+async fn upgrade(
+    local: &Checkout,
+    record: &Record,
+    project: &Project,
+    current: &Base,
+) -> Result<Base> {
+    let Some(receipt) = &record.receipt else {
+        ensure!(
+            current.revision == 1,
+            "Missing the original import receipt. Keep both copies and verify the worktree."
+        );
+        return Ok(current.clone());
+    };
+    let scan = local.scan().await?;
+    if matches(&record.previous, &scan) {
+        return Ok(Base {
+            revision: receipt.revision,
+            revision_id: receipt.revision_id.clone(),
+        });
+    }
+    let remote = manifest(project, current).await?;
+    // Also covers loss of the acknowledgement for the upgrade upload.
+    if matches(&remote, &scan) {
+        return Ok(current.clone());
+    }
+    ensure!(
+        remote == record.previous,
+        "Both copies changed since the last upload. Preserve local edits and restore the last uploaded selection before the first sync. No command has run."
+    );
+    drop(remote);
+    let selected: Files = scan
+        .files
+        .iter()
+        .map(|f| (f.entry.path.clone(), f.entry.clone()))
+        .collect();
+    let id = hash(serde_json::to_vec(&(
+        "upgrade",
+        project.id(),
+        current,
+        &selected,
+    ))?);
+    let mut transfer = Transfer {
+        project,
+        root: &local.root,
+        base: current,
+        progress: local.progress(&id)?,
+        path: local.progress.clone(),
+        operation: format!("sync-{id}"),
+    };
+    finish(
+        local,
+        &record.previous,
+        &selected,
+        Some(scan),
+        current.clone(),
+        &mut transfer,
+    )
+    .await
 }
 
 fn conflict(transfer: &mut Transfer<'_>) -> Result<Base> {

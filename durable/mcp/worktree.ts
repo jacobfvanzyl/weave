@@ -19,7 +19,22 @@ export const publication = z.strictObject({
     .optional()
     .describe("Optional Project label on first publish. No paths or Git URLs."),
 });
-export type Publication = z.infer<typeof publication>;
+export const worktreeRun = publication.extend({
+  request: publication.shape.request.describe("Public request from weave projects run . --origin ORIGIN."),
+  computer: z
+    .string()
+    .regex(/^[a-zA-Z0-9_.-]{1,128}$/)
+    .describe("Exact Computer from weave_computers."),
+  command: z
+    .string()
+    .min(1)
+    .max(11000)
+    .refine((s) => !!s.trim() && s.isWellFormed() && !s.includes("\0"))
+    .refine((s) => new TextEncoder().encode(JSON.stringify(s)).length <= 11002)
+    .describe("Non-interactive shell command at the Working Tree root. No file contents or credentials."),
+});
+export type WorktreeRun = z.infer<typeof worktreeRun>;
+export type Publication = z.infer<typeof publication> | WorktreeRun;
 export type Publisher = Pick<ComputeGrant, "id" | "version">;
 export type Permit = Publisher & { expiresAt: number };
 export type Authorize = (input: Publication) => Promise<Record<string, unknown>>;
@@ -27,6 +42,23 @@ export type Authorize = (input: Publication) => Promise<Record<string, unknown>>
 export function mayPublish(grant: ComputeGrant) {
   const { read, edit } = fileAccess(grant);
   return grant.state === "active" && !!grant.personal && read && edit;
+}
+
+export function mayRun(grant: ComputeGrant) {
+  const permissions = grant.policy.permissions;
+  return mayPublish(grant) && permissions.includes("run") && permissions.includes("inspect");
+}
+
+export function runGuide(origin: string) {
+  return (
+    "For a local Git checkout prefer weave_worktree_run. Select only an available Computer from weave_computers. Run `weave projects run . --origin " +
+    origin +
+    "` at the checkout root (or use $HOME/.local/bin/weave). Call weave_worktree_run with its public request, computer and command. " +
+    "Then run `weave projects run . --request REQUEST` there. This syncs the worktree, runs once and syncs published edits back, even on failure. " +
+    "Tracked working bytes and previous outputs sync. Other untracked files, .git and private paths stay local. Review git status and git diff. " +
+    "Never also call weave_exec. Resume with the same request after interruption. Renew only the original command. " +
+    "On conflict, retain both versions and ask before choosing a side."
+  );
 }
 
 export function publishGuide(origin: string) {

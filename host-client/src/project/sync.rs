@@ -23,7 +23,14 @@ mod rescue;
 mod schedule;
 mod selection;
 
+pub(super) use engine::Worktree;
 pub use selection::preview;
+
+pub(super) fn check_worktree(project: &Project, root: &std::path::Path) -> Result<()> {
+    schedule::available(false)?;
+    selection::protect(root)?;
+    registry::admit(project, root)
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]

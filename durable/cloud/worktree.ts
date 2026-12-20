@@ -1,16 +1,26 @@
 // The Dispatcher admits one private worktree per link and helper identity.
-// A transfer is a short-lived file operation, never a second MCP session.
+// Upload and round-trip proofs use separate domains. Only the personal
+// MCP link can choose a command. The local helper never gets an OAuth key.
 import { z } from "zod";
-import type { CloudProject } from "../../protocol/thread/v2.ts";
+import type { CloudProject, CommandResult } from "../../protocol/thread/v2.ts";
 import type { Sql } from "../native/types.ts";
-import { publication, type Publisher, type Permit } from "../mcp/worktree.ts";
-import { importRequest, applyPage, type PageStore } from "./replica/import.ts";
-import { sha, type Store } from "./replica/store.ts";
+import { publication, worktreeRun, type Publisher, type Permit } from "../mcp/worktree.ts";
+import { importRequest, applyPage, importBase } from "./replica/import.ts";
+import { sha, same } from "./replica/store.ts";
 import { projectId, type projects } from "./projects.ts";
-import { transferPost, proof, syncRequest } from "./project-files.ts";
+import { transferPost, proof, syncRequest, filePage, type ProjectStore } from "./project-files.ts";
 
 export const worktreeRoute = "/mcp/worktree";
 const open = z.strictObject({ kind: z.literal("open"), project: projectId.nullable() });
+const runPage = z.strictObject({ project: projectId, request: z.unknown() });
+const step = z
+  .strictObject({
+    kind: z.literal("command"),
+    base: importBase,
+    observe: z.boolean(),
+    discard: z.literal(true).optional(),
+  })
+  .refine((s) => !s.discard || s.observe);
 const transfer = z.strictObject({
   project: projectId,
   request: z.discriminatedUnion("kind", [
@@ -25,21 +35,68 @@ const headers = { "Cache-Control": "private, no-store" };
 const refused = (status: number) => new Response(null, { status, headers });
 const reply = (value: unknown) => Response.json({ value }, { headers });
 
+export type WorktreeCommand = {
+  who: Permit;
+  computer: string;
+  command: string;
+  key: string;
+  revision: number;
+  observe: boolean;
+  discard?: true;
+};
+export type WorktreeResult = CommandResult | { kind: "absent" } | { kind: "discarded" };
 type Port = {
   allowed(who: Permit): Promise<boolean>;
   initialize(project: CloudProject): Promise<void>;
-  store(tree: string, who: Permit): PageStore & Pick<Store, "current">;
+  store(tree: string, who: Permit): ProjectStore;
+  command(project: CloudProject, run: WorktreeCommand): Promise<WorktreeResult>;
 };
 
 export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port: Port) {
   sql(
     "CREATE TABLE IF NOT EXISTS worktree_requests (request TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, label TEXT NOT NULL, expires INTEGER NOT NULL, base TEXT)",
   );
+  // Retain a small tombstone across expiry. A renewal cannot change the
+  // command, link or input revision, even after losing the launch reply.
+  sql(
+    "CREATE TABLE IF NOT EXISTS worktree_runs (request TEXT PRIMARY KEY, owner TEXT NOT NULL, version INTEGER NOT NULL, label TEXT NOT NULL, expires INTEGER NOT NULL, digest TEXT NOT NULL, computer TEXT NOT NULL, script TEXT, pin TEXT)",
+  );
   async function authorize(who: Publisher, raw: unknown) {
-    const { request, name } = publication.parse(raw);
+    const input = z.union([worktreeRun, publication]).parse(raw);
+    const { request, name } = input;
     const expiresAt = Date.now() + lifetime;
     if (!(await port.allowed({ ...who, expiresAt }))) throw Error("Forbidden");
     sql("DELETE FROM worktree_requests WHERE expires<=?", Date.now());
+    sql("UPDATE worktree_runs SET script=NULL WHERE expires<=? AND script IS NOT NULL", Date.now());
+    if ("command" in input) {
+      const { command, computer } = input;
+      const digest = sha(JSON.stringify([computer, command]));
+      const [row] = sql("SELECT * FROM worktree_runs WHERE request=?", request);
+      if (row) {
+        if (row.owner !== who.id || row.version !== who.version || row.digest !== digest)
+          throw Error("Forbidden");
+        sql("UPDATE worktree_runs SET expires=?, script=? WHERE request=?", expiresAt, command, request);
+      } else {
+        sql(
+          "INSERT INTO worktree_runs VALUES(?,?,?,?,?,?,?,?,NULL)",
+          request,
+          who.id,
+          who.version,
+          name ?? "Worktree",
+          expiresAt,
+          digest,
+          computer,
+          command,
+        );
+      }
+      return {
+        kind: "authorized",
+        request,
+        computer,
+        expiresAt,
+        next: `Run \`weave projects run . --request ${request}\` at the original checkout root. It runs this command once and brings published changes back. Resume the same request after interruption. Never submit a second command via weave_exec.`,
+      };
+    }
     const [prior] = sql("SELECT * FROM worktree_requests WHERE request=?", request);
     if (prior) {
       if (prior.owner !== who.id || prior.version !== who.version) throw Error("Forbidden");
@@ -66,11 +123,18 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
   }
 
   async function handle(req: Request) {
-    if (!transferPost(req, "WeaveWorktree")) return refused(404);
-    const auth = req.headers.get("Authorization")!.slice("WeaveWorktree ".length);
+    const run = transferPost(req, "WeaveRun");
+    if (!run && !transferPost(req, "WeaveWorktree")) return refused(404);
+    const auth = req.headers.get("Authorization")!.slice(run ? "WeaveRun ".length : "WeaveWorktree ".length);
     if (!/^[0-9a-f]{64}\.[0-9a-f]{64}$/.test(auth)) return refused(403);
-    const request = sha(new URL(req.url).origin + " " + auth);
-    const [row] = sql("SELECT * FROM worktree_requests WHERE request=? AND expires>?", request, Date.now());
+    const request = sha((run ? "run " : "") + new URL(req.url).origin + " " + auth);
+    const [row] = sql(
+      run
+        ? "SELECT * FROM worktree_runs WHERE request=? AND expires>?"
+        : "SELECT * FROM worktree_requests WHERE request=? AND expires>?",
+      request,
+      Date.now(),
+    );
     if (!row) return refused(403);
     const who: Permit = {
       id: String(row.owner),
@@ -88,7 +152,7 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       );
       if (!(await port.allowed(who))) return refused(403);
       const opening = open.safeParse(input);
-      const page = opening.success ? null : transfer.parse(input);
+      const page = opening.success ? null : runPage.parse(input);
       const expected = page?.project ?? opening.data?.project;
       const project = await registry.worktree(
         identity,
@@ -102,10 +166,38 @@ export function worktrees(sql: Sql, registry: ReturnType<typeof projects>, port:
       let value: unknown;
       if (!page) {
         const base = await store.current();
-        sql("UPDATE worktree_requests SET base=? WHERE request=? AND base IS NULL", base.revisionId, request);
-        value = { project: project.id, base };
+        if (!run)
+          sql(
+            "UPDATE worktree_requests SET base=? WHERE request=? AND base IS NULL",
+            base.revisionId,
+            request,
+          );
+        value = { project: project.id, base, ...(run ? { computer: row.computer } : {}) };
+      } else if (run) {
+        if ((page.request as { kind?: unknown } | null)?.kind === "command") {
+          const { base, observe, discard } = step.parse(page.request);
+          const pin = JSON.stringify(base);
+          if (row.pin === null && !observe) {
+            if (!same(await store.current(), base)) return refused(409);
+            sql("UPDATE worktree_runs SET pin=? WHERE request=? AND pin IS NULL", pin, request);
+          }
+          const [current] = sql("SELECT pin FROM worktree_runs WHERE request=?", request);
+          if (!current?.pin && observe && !discard) return reply({ kind: "absent" });
+          if ((!discard && current?.pin !== pin) || typeof row.script !== "string") return refused(409);
+          value = await port.command(project, {
+            who,
+            computer: String(row.computer),
+            command: row.script,
+            revision: base.revision,
+            key: "worktree-" + sha("command " + auth),
+            observe,
+            ...(discard ? { discard } : {}),
+          });
+        } else {
+          value = await filePage(store, page.request, true);
+        }
       } else {
-        const action = page.request;
+        const action = transfer.parse(page).request;
         if (!row.base || ("operation" in action && action.operation !== "sync-" + request))
           return refused(403);
         // After a lost acknowledgement the caller can prove the old

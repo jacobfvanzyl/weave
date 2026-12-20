@@ -9,6 +9,27 @@ import type { TestContext } from "node:test";
 import { promisify } from "node:util";
 import type { privateTree } from "./private.ts";
 
+// Lose the original command result after Compute has accepted the launch.
+// A renewed transfer after a Worker restart must observe the same job.
+export const loseLaunch: NonNullable<Parameters<typeof privateTree>[1]> = (config) => {
+  const modules = config.manifest!.modules;
+  modules["production.mjs"] = modules["pilot.mjs"];
+  modules["pilot.mjs"] = {
+    type: "esm",
+    contents: `
+      import worker from "./production.mjs";
+      export { Authority, Compute, Dispatcher, Tree, ModelGrant } from "./production.mjs";
+      export default { async fetch(req, env, ctx) {
+        if (new URL(req.url).pathname !== "/mcp/worktree") return worker.fetch(req,env,ctx);
+        const step = (await req.clone().json()).request;
+        const response = await worker.fetch(req,env,ctx);
+        if (response.ok && step?.kind==="command" && !step.observe) return new Response(null,{status:503});
+        return response;
+      }};
+    `,
+  };
+};
+
 // Simulate an acknowledged stage whose response was lost, then an outage
 // from the commit response all the way through the first proof lookup.
 export const loseReplies: NonNullable<Parameters<typeof privateTree>[1]> = (config) => {
@@ -99,11 +120,46 @@ export async function gitWorktree(t: TestContext, origin: string) {
   };
   const prepare = (cwd = root) => helper(cwd, "--origin", origin);
   const publish = (request: string, cwd = root) => helper(cwd, "--request", request);
+  async function roundTrip(args: string[], code = 0, cwd = root) {
+    const { stdout } = await run(process.env.WEAVE_TEST_TREE_CLI!, ["projects", "run", ".", ...args], {
+      cwd,
+      env,
+      timeout: 75_000,
+      maxBuffer: 4 << 20,
+    }).then(
+      (result) => {
+        assert.equal(code, 0, result.stdout);
+        return result;
+      },
+      (error) => {
+        if (!code || error.code !== code || !error.stdout) throw error;
+        return error as { stdout: string };
+      },
+    );
+    assert.ok(!stdout.includes(home) && !stdout.includes("SYNTHETIC_PRIVATE"));
+    return JSON.parse(stdout);
+  }
+  const prepareRun = (cwd = root) => roundTrip(["--origin", origin], 0, cwd);
+  const resume = (request: string, code = 0, ...flags: string[]) =>
+    roundTrip(["--request", request, ...flags], code);
   async function privateState() {
     assert.deepEqual(await readdir(state), ["worktrees"]);
     const dir = join(state, "worktrees");
     assert.equal((await stat(dir)).mode & 0o077, 0);
     for (const name of await readdir(dir)) assert.equal((await stat(join(dir, name))).mode & 0o077, 0);
   }
-  return { home, root, other, prepare, publish, git, helper, snapshot, privateState };
+  return {
+    home,
+    root,
+    other,
+    prepare,
+    publish,
+    git,
+    helper,
+    snapshot,
+    privateState,
+    prepareRun,
+    resume,
+    roundTrip,
+  };
 }

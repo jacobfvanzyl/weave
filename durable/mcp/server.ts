@@ -6,7 +6,15 @@ import type { CommandAction, CommandResult, ComputeGrant, ProcessResult } from "
 import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
 import { fileAccess, fileInputs, type Files } from "./files.ts";
 import { guidance } from "./guidance.ts";
-import { mayPublish, publication, publishGuide, type Authorize } from "./worktree.ts";
+import {
+  mayPublish,
+  mayRun,
+  publication,
+  publishGuide,
+  runGuide,
+  worktreeRun,
+  type Authorize,
+} from "./worktree.ts";
 import { requirements } from "../processes/contract.ts";
 
 export type Commands = (action: CommandAction) => Promise<CommandResult>;
@@ -97,8 +105,10 @@ export function server(
   const { read: canRead, edit: canEdit } = fileAccess(grant);
   const publisher = commands && has("run") && publishing && mayPublish(grant) ? publishing : undefined;
   const local = publisher ? publishGuide(publisher.origin) : "";
+  const roundTrip = publisher && mayRun(grant) ? runGuide(publisher.origin) : "";
   const fromGit = publisher
-    ? " For local Git worktrees use weave_publish, then run a short command with the returned tree and revision. Keep file contents out of command arguments."
+    ? (roundTrip ? " For a local Git checkout prefer weave_worktree_run for automatic sync both ways." : "") +
+      " For upload only use weave_publish, then weave_exec with the returned tree and revision. Keep file contents out of command arguments."
     : "";
   const guide = guidance(grant, {
     projects: !!grant.personal && !!projects,
@@ -114,7 +124,8 @@ export function server(
         " Keep the command ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
         " " +
         guide.instructions +
-        (local ? " " + local : ""),
+        (roundTrip ? " " + roundTrip : "") +
+        (local ? " Upload only. " + local : ""),
       maxToolInputElements: 96,
       logger: {},
     },
@@ -171,6 +182,16 @@ export function server(
     );
   }
   if (publisher) {
+    if (roundTrip)
+      tool(
+        "weave_worktree_run",
+        "Authorize one command with bidirectional Git worktree sync for 15 minutes. Only the local helper can start it. " +
+          roundTrip +
+          " Keep the command ID. Inspect exit and local sync separately. " +
+          untrusted,
+        worktreeRun,
+        publisher.authorize,
+      );
     tool(
       "weave_publish",
       "Authorize a single worktree upload for 15 minutes through this personal link. The server cannot read the local checkout. " +

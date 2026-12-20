@@ -27,7 +27,7 @@ export function isProjectPost(request: Request) {
   return transferPost(request, "WeaveProject");
 }
 
-export function transferPost(request: Request, scheme: "WeaveProject" | "WeaveWorktree") {
+export function transferPost(request: Request, scheme: "WeaveProject" | "WeaveWorktree" | "WeaveRun") {
   const h = request.headers;
   const n = Number(h.get("Content-Length"));
   return (
@@ -124,7 +124,8 @@ export const syncRequest = z.discriminatedUnion("kind", [
   commit.extend({ operation: sync }),
 ]);
 
-async function filePage(store: ProjectStore, raw: unknown) {
+// A worktree run admits only sync operations. Never accept paired imports.
+export async function filePage(store: ProjectStore, raw: unknown, syncOnly = false) {
   const kind = (raw as { kind?: unknown })?.kind;
   if (kind === "head") {
     selection.parse(raw);
@@ -136,6 +137,7 @@ async function filePage(store: ProjectStore, raw: unknown) {
   }
   if (kind === "proof") {
     const { base, operation, token } = proof.parse(raw);
+    if (syncOnly && !operation.startsWith("sync-")) throw Error("Not a sync operation");
     return store.proof({ base, operation, token });
   }
   if (kind === "readFiles") {
@@ -144,8 +146,9 @@ async function filePage(store: ProjectStore, raw: unknown) {
     return blocks.map(({ bytes, ...file }) => ({ ...file, data: Buffer.from(bytes).toString("base64") }));
   }
   const request =
-    typeof (raw as { operation?: unknown })?.operation === "string" &&
-    (raw as { operation: string }).operation.startsWith("sync-")
+    (syncOnly && kind !== "manifest") ||
+    (typeof (raw as { operation?: unknown })?.operation === "string" &&
+      (raw as { operation: string }).operation.startsWith("sync-"))
       ? syncRequest.parse(raw)
       : importRequest.parse(raw);
   return applyPage(store, request);

@@ -26,17 +26,17 @@ use super::super::ledger;
 use super::registry;
 use super::selection::Review;
 
-fn checkout(review: &Review) -> Result<bool> {
-    let meta = scan::root_file(&review.root)?.metadata()?;
+fn checkout(root: &Path, identity: (u64, u64), required: bool) -> Result<bool> {
+    let meta = scan::root_file(root)?.metadata()?;
     ensure!(
-        (meta.dev(), meta.ino()) == review.identity,
+        (meta.dev(), meta.ino()) == identity,
         "The approved folder was moved or replaced."
     );
-    let git = review.root.join(".git");
+    let git = root.join(".git");
     ensure!(!git.is_symlink(), "Git metadata cannot be a symlink.");
     let present = git.try_exists()?;
     ensure!(
-        !review.git || present,
+        !required || present,
         "Restore the checkout's .git directory before syncing."
     );
     Ok(present)
@@ -44,11 +44,15 @@ fn checkout(review: &Review) -> Result<bool> {
 
 /// Git selects paths, never contents. Weave also checks the same Git rules
 /// before each transfer since a scan is not an atomic filesystem snapshot.
-pub(super) fn local_paths(review: &Review) -> Result<BTreeSet<String>> {
-    if !checkout(review)? {
+pub(super) fn local_paths(
+    root: &Path,
+    identity: (u64, u64),
+    git: bool,
+) -> Result<BTreeSet<String>> {
+    if !checkout(root, identity, git)? {
         return Ok(BTreeSet::new());
     }
-    let output = scan::git_command(&review.root)
+    let output = scan::git_command(root)
         .args([
             "ls-files",
             "--others",
@@ -119,7 +123,10 @@ struct Staged {
 
 pub(super) struct Gate<'a> {
     project: &'a Project,
-    review: &'a Review,
+    root: &'a Path,
+    identity: (u64, u64),
+    git: bool,
+    uploads: Option<&'a BTreeSet<String>>,
     log: PathBuf,
     id: &'a str,
 }
@@ -127,13 +134,54 @@ impl<'a> Gate<'a> {
     pub fn new(project: &'a Project, review: &'a Review, id: &'a str) -> Result<Self> {
         Ok(Self {
             project,
-            review,
+            root: &review.root,
+            identity: review.identity,
+            git: review.git,
+            uploads: None,
             id,
             log: registry::dir()?.join(format!("{id}.staged")),
         })
     }
+    pub fn worktree(
+        project: &'a Project,
+        root: &'a Path,
+        identity: (u64, u64),
+        id: &'a str,
+        uploads: &'a BTreeSet<String>,
+    ) -> Result<Self> {
+        ensure!(
+            matches!(project.authority, super::super::Authority::Run(_)),
+            "Expected a worktree run."
+        );
+        Ok(Self {
+            project,
+            root,
+            identity,
+            git: true,
+            uploads: Some(uploads),
+            id,
+            log: registry::dir()?.join(format!("{id}.staged")),
+        })
+    }
+    fn active(&self) -> Result<()> {
+        if self.uploads.is_some() {
+            // The Dispatcher revalidates the original, expiring personal
+            // grant on every request, including a queued publication.
+            checkout(self.root, self.identity, true)?;
+            Ok(())
+        } else {
+            self.project.still_paired()
+        }
+    }
+    fn selected(&self, path: &str) -> Result<()> {
+        ensure!(
+            self.uploads.is_none_or(|paths| paths.contains(path)),
+            "An unselected file appeared during sync. Retry with the same request."
+        );
+        Ok(())
+    }
     fn check<'s>(&self, paths: impl Iterator<Item = &'s str>) -> Result<()> {
-        let git = checkout(self.review)?;
+        let git = checkout(self.root, self.identity, self.git)?;
         let mut parents = BTreeSet::new();
         let paths = paths.collect::<Vec<_>>();
         for path in &paths {
@@ -142,7 +190,7 @@ impl<'a> Gate<'a> {
                 if parent.as_os_str().is_empty() || !parents.insert(parent) {
                     break;
                 }
-                let full = self.review.root.join(parent);
+                let full = self.root.join(parent);
                 if full.try_exists()? {
                     ensure!(
                         !full.is_symlink() && !full.join(".git").try_exists()?,
@@ -152,7 +200,7 @@ impl<'a> Gate<'a> {
             }
         }
         if git {
-            check_git(&self.review.root, paths.into_iter())?;
+            check_git(self.root, paths.into_iter())?;
         }
         Ok(())
     }
@@ -209,7 +257,7 @@ impl<'a> Gate<'a> {
     }
 
     pub async fn call(&self, request: Value) -> Result<Value> {
-        self.project.still_paired()?;
+        self.active()?;
         ensure!(
             !registry::stopping(self.id)?,
             "Sync paused. The current operation is retained."
@@ -232,10 +280,19 @@ impl<'a> Gate<'a> {
                     .collect::<Result<Vec<_>>>()?;
                 self.check(paths.iter().copied())?;
                 if kind == "stage" {
+                    for change in request[key].as_array().context("Missing changes.")? {
+                        if change["kind"] != "delete" {
+                            self.selected(field(change, "path")?)?;
+                        }
+                    }
                     staged = paths.into_iter().map(str::to_owned).collect();
                 }
             }
-            "part" => self.check(std::iter::once(field(&request, "path")?))?,
+            "part" => {
+                let path = field(&request, "path")?;
+                self.selected(path)?;
+                self.check(std::iter::once(path))?;
+            }
             "publish" => self.publish(&request)?,
             _ => bail!("Unsupported sync operation."),
         };
@@ -251,7 +308,7 @@ impl<'a> Gate<'a> {
             "Sync paused. The current operation is retained."
         );
         let result = self.project.call(request).await?;
-        self.project.still_paired()?;
+        self.active()?;
         if let Some(pin) = pin {
             self.remember(&pin, staged, &result)?;
         }

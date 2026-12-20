@@ -64,14 +64,15 @@ T3 alone does not revoke a connection on another device.
 ## Build from a local checkout
 
 With a personal link, ask T3 to clone the desired branch on its own
-machine, [publish the worktree on demand](files.md#publish-a-local-git-worktree)
-and run the build on a named Computer. Install the Linux or Mac `weave`
-CLI beside Git. The client needs neither an owner pairing nor registration
-as a Computer. The hosted server cannot read the client's disk.
+machine and [sync around a command](files.md#run-from-a-local-git-worktree).
+Install the Linux or Mac `weave` CLI and `weave-sync-engine` beside each
+other on the machine with Git. The helper needs neither an owner pairing
+nor registration as a Computer. The hosted server cannot read its disk.
 
-For example, ask T3 to “Publish this Git worktree with Weave and test
-it on fly-sprite at the returned revision. Include my tracked edits.
-Leave Git alone and tell me the command ID, exit code and publication.”
+> Run `make test` on fly-sprite with weave_worktree_run. Include my tracked
+> edits, bring changes back here and show me the exit code and Git diff.
+
+For [upload only](files.md#publish-a-local-git-worktree), use `weave_publish`.
 
 ## Scoped access
 
@@ -135,6 +136,7 @@ published revision from `weave_tree`. No invocation can extend its grant.
 
 | Tool | Use |
 | --- | --- |
+| `weave_worktree_run` | Authorize one named command through a personal link. The local helper syncs in both directions and recovers by the same request ID. |
 | `weave_publish` | Personal links can authorize the local helper's public upload request. The helper returns the Working Tree and revision. |
 | `weave_exec` | Run a command or set `pty: true` for a Terminal. Set `waitMs: 0` to return a handle immediately. A short command may return output and its exit status. |
 | `weave_commands` | Page through this connection's activity. Supply `computer` to filter and `before` to continue. |
@@ -228,8 +230,10 @@ From the repository root with the [build prerequisites](../../cloud/README.md#bu
 run the loopback Worker, CLI and SDK checks. They intercept provider traffic.
 
 ```sh
-cargo build -p weave-cli -p weave-holder
+cargo build -p weave-cli -p weave-holder -p weave-host
+cargo build --locked --manifest-path pandofs/Cargo.toml --bin weave-sync-engine
+install -m 700 pandofs/target/debug/weave-sync-engine target/debug/weave-sync-engine
 npm run check --prefix cloud
-WEAVE_TEST_PRIVATE=1 WEAVE_TEST_TREE_CLI="$PWD/target/debug/weave" \
+WEAVE_TEST_PRIVATE=1 WEAVE_TEST_SYNC=1 WEAVE_TEST_TREE_CLI="$PWD/target/debug/weave" \
   node --test durable/cloud/test/mcp.test.ts
 ```

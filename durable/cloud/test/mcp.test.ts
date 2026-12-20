@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { chmod, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { gitWorktree, loseReplies } from "./worktree.ts";
+import { gitWorktree, loseLaunch, loseReplies } from "./worktree.ts";
 import { authorization, callback, register } from "./oauth.ts";
 import { test, type TestContext } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -484,7 +485,11 @@ test(
   async (t) => {
     const { p, f, ipad } = await fixture(t, true, false, true);
     const { call, grant, sdk, json } = await fileSession(t, p);
-    assert.ok(!(await sdk.listTools()).tools.some(({ name }) => name === "weave_publish"));
+    assert.ok(
+      !(await sdk.listTools()).tools.some(({ name }) =>
+        ["weave_publish", "weave_worktree_run"].includes(name),
+      ),
+    );
     await assert.rejects(call("weave_publish", { request: "1".repeat(64) }), /Tool weave_publish not found/);
     assert.deepEqual(grant.policy.computers, []);
     const { instructions, catalog } = await discovery(sdk);
@@ -836,6 +841,303 @@ async function personalSession(t: TestContext, p: Awaited<ReturnType<typeof fixt
   const creds = await tokens(await auth.token(code));
   return { ...owner, auth, grant, creds, ...(await session(t, p.origin, creds.access_token)) };
 }
+
+const withSync = { ...withCli, skip: withCli.skip || process.env.WEAVE_TEST_SYNC !== "1", timeout: 150_000 };
+
+test(
+  "a Git round trip returns a failed command's edits, preserves staging and reuses returned files",
+  withSync,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p } = installation;
+    const { call, sdk } = await personalSession(t, p);
+    const { instructions, descriptions } = await discovery(sdk);
+    assert.match(instructions, /weave_worktree_run/);
+    assert.match(descriptions.get("weave_worktree_run")!, /weave projects run/);
+    const tool = (await sdk.listTools()).tools.find((entry) => entry.name === "weave_worktree_run")!;
+    assert.match(JSON.stringify(tool.inputSchema.properties?.request), /weave projects run/);
+    const { root, other, git, prepareRun, resume, roundTrip, snapshot, prepare } = await gitWorktree(
+      t,
+      p.origin,
+    );
+    const before = await snapshot();
+    const host = await outbound(t, installation, "builder");
+    await host.manage({ kind: "register", registration: host.registration });
+    host.start();
+    await host.ready();
+    const { request } = await prepareRun();
+    assert.equal((await prepareRun()).request, request);
+    await assert.rejects(prepare(), /existing worktree run/);
+    await assert.rejects(resume(request), /denied/);
+    await call("weave_publish", { request });
+    await assert.rejects(resume(request), /denied/);
+    await assert.rejects(roundTrip(["--request", request], 0, other), /Prepare this Git worktree/);
+    const auth = {
+      request,
+      computer: "builder",
+      command: "./build.sh && printf changed >input && chmod +x report && rm build.sh && exit 7",
+    };
+    await call("weave_worktree_run", { ...auth, tree: "working" }, true);
+    await call("weave_worktree_run", auth);
+    await call("weave_worktree_run", { ...auth, command: "echo other" }, true);
+    await call("weave_worktree_run", { ...auth, computer: "fly-sprite" }, true);
+    const first = await resume(request, 1);
+    assert.equal(first.kind, "completed", JSON.stringify(first));
+    assert.equal(first.info.exitCode, 7);
+    assert.equal(first.output.map((line: { text: string }) => line.text).join(""), "dirty");
+    assert.equal(first.info.revision, 2);
+    assert.equal(first.applied.revision, first.info.published);
+    assert.equal(first.applied.revision, 3);
+    assert.equal(await readFile(join(root, "input"), "utf8"), "changed");
+    assert.equal(await readFile(join(root, "report"), "utf8"), "dirty");
+    assert.match(await git(root, "status", "--porcelain"), / D build.sh/);
+    assert.match(await git(root, "status", "--porcelain"), /\?\? report/);
+    const after = await snapshot();
+    assert.deepEqual(after.index, before.index);
+    assert.equal(after.head, before.head);
+    assert.deepEqual(await resume(request, 1), first);
+    await assert.rejects(resume(request, 0, "--discard"), /already completed/);
+    assert.equal((await call("weave_commands"))?.commands instanceof Array, true);
+    const second = await prepareRun();
+    assert.notEqual(second.request, request);
+    await writeFile(join(root, "report"), "revised");
+    await writeFile(join(root, "unrelated"), "never send");
+    await call("weave_worktree_run", {
+      request: second.request,
+      computer: "builder",
+      command:
+        'test ! -e unrelated && test -x report && test "$(cat report)" = revised && printf final >>report',
+    });
+    const last = await resume(second.request);
+    assert.equal(last.tree, first.tree);
+    assert.equal(last.input.revision, 4);
+    assert.equal(await readFile(join(root, "report"), "utf8"), "revisedfinal");
+    assert.deepEqual((await snapshot()).index, before.index);
+    assert.equal(((await call("weave_commands"))?.commands as unknown[]).length, 2);
+  },
+);
+
+async function gitSprite(t: TestContext, dropReply = false) {
+  const { p, f } = await fixture(t, true, false, true, dropReply ? loseLaunch : undefined);
+  const link = await personalSession(t, p);
+  const local = await gitWorktree(t, p.origin);
+  await writeFile(join(local.root, "project"), "original");
+  await local.git(local.root, "add", "project");
+  await p.operator("compute/authorize", f.grant);
+  const { request } = await local.prepareRun();
+  const spec = { request, command, computer: "fly-sprite" };
+  await link.call("weave_worktree_run", spec);
+  return { p, f, link, local, spec };
+}
+
+test(
+  "a Git round trip isolates overlapping Sprite and local saves until an exact resolution",
+  withSync,
+  async (t) => {
+    const { f, local, spec } = await gitSprite(t);
+    const { root, snapshot, resume } = local;
+    const before = await snapshot();
+    f.run = () => writeFileSync(join(root, "project"), "local save");
+    const conflict = await resume(spec.request, 1);
+    assert.equal(conflict.phase, "after", JSON.stringify(conflict));
+    assert.equal(conflict.info.exitCode, 7);
+    assert.equal(conflict.sync, "conflict");
+    assert.equal(conflict.conflicts[0].path, "project");
+    assert.equal(await readFile(join(root, "project"), "utf8"), "local save");
+    const id = conflict.conflicts[0].id;
+    await writeFile(join(root, "project"), "even newer save");
+    await assert.rejects(resume(spec.request, 1, "--resolve", id, "--take", "remote"), /stale or unknown/);
+    const newer = await resume(spec.request, 1);
+    assert.notEqual(newer.conflicts[0].id, id);
+    const receipt = await resume(spec.request, 1, "--resolve", newer.conflicts[0].id, "--take", "local");
+    assert.equal(receipt.sync, "clean");
+    assert.equal(receipt.info.published, 3);
+    assert.equal(receipt.applied.revision, 4);
+    assert.equal(await readFile(join(root, "project"), "utf8"), "even newer save");
+    assert.deepEqual((await snapshot()).index, before.index);
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
+  "a Git round trip recovers a lost Sprite reply after restart, preserving independent local edits",
+  withSync,
+  async (t) => {
+    const { p, f, local, spec, link } = await gitSprite(t, true);
+    const { root, resume, prepareRun, git } = local;
+    await assert.rejects(resume(spec.request), /Could not confirm/);
+    assert.equal(f.launches, 1);
+    assert.equal((await prepareRun()).request, spec.request);
+    await assert.rejects(resume(spec.request, 0, "--discard"), /Cannot rule out/);
+    assert.equal(await readFile(join(root, "project"), "utf8"), "original");
+    await p.restart(3600_000);
+    await assert.rejects(resume(spec.request), /denied or expired/);
+    const creds = await tokens(await link.auth.refresh(link.creds.refresh_token));
+    const again = await session(t, p.origin, creds.access_token);
+    await again.call("weave_worktree_run", { ...spec, command: "whoami" }, true);
+    await again.call("weave_worktree_run", spec);
+    await git(root, "switch", "-c", "different");
+    await assert.rejects(resume(spec.request), /original branch/);
+    await git(root, "switch", "feature");
+    await writeFile(join(root, "input"), "my concurrent edit");
+    const recovered = await resume(spec.request, 1);
+    assert.equal(recovered.kind, "completed", JSON.stringify(recovered));
+    assert.equal(recovered.applied.revision, 4);
+    assert.equal(await readFile(join(root, "project"), "utf8"), "result\n");
+    assert.equal(await readFile(join(root, "input"), "utf8"), "my concurrent edit");
+    assert.equal(f.launches, 1);
+  },
+);
+
+test("a Git round trip stops before launch on revocation", withSync, async (t) => {
+  const { f, local, link, spec } = await gitSprite(t);
+  await link.json("compute", "unlink", link.grant.id, "--json");
+  await assert.rejects(local.resume(spec.request), /denied or expired/);
+  assert.equal(f.launches, 0);
+});
+
+test(
+  "a Git round trip preserves an untracked collision and resumes the published result",
+  withSync,
+  async (t) => {
+    const { f, local, spec } = await gitSprite(t);
+    const { root, resume } = local;
+    f.run = (work) => writeFileSync(join(work, "extra"), "remote");
+    await assert.rejects(resume(spec.request, 1), /remote path is local-only: "extra"/);
+    assert.equal(await readFile(join(root, "extra"), "utf8"), "untracked");
+    assert.equal(f.launches, 1);
+    await rename(join(root, "extra"), join(root, "saved"));
+    const result = await resume(spec.request, 1);
+    assert.equal(result.kind, "completed");
+    assert.equal(await readFile(join(root, "extra"), "utf8"), "remote");
+    assert.equal(await readFile(join(root, "saved"), "utf8"), "untracked");
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
+  "a Git round trip recovers a lost upload, blocks competing edits before launch and returns multi-part bytes",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true, loseReplies);
+    const { call } = await personalSession(t, p);
+    const { prepareRun, resume, root, git } = await gitWorktree(t, p.origin);
+    await p.operator("compute/authorize", f.grant);
+    await writeFile(join(root, "project"), "original");
+    await git(root, "add", "project");
+    const { request } = await prepareRun();
+    await call("weave_worktree_run", { request, computer: "fly-sprite", command });
+    await assert.rejects(resume(request), /Could not confirm/);
+    await assert.rejects(resume(request), /Could not confirm/);
+    assert.equal(f.launches, 0);
+    const projects = (await call("weave_projects"))?.projects as { id: string }[];
+    const project = projects[1].id;
+    const base = (await call("weave_tree", { project }))?.head as { revision: number };
+    assert.equal(base.revision, 2);
+    await call("weave_write", { base, key: "overlap", project, path: "input", data: "new remote" });
+    await writeFile(join(root, "input"), "new local");
+    await p.restart();
+    const conflict = await resume(request, 1);
+    assert.equal(conflict.phase, "before", JSON.stringify(conflict));
+    assert.equal(conflict.conflicts[0].path, "input");
+    assert.equal(f.launches, 0);
+    const bytes = Buffer.alloc((4 << 20) + 17, 0xf8);
+    f.run = (work) => writeFileSync(join(work, "binary"), bytes);
+    const result = await resume(request, 1, "--resolve", conflict.conflicts[0].id, "--take", "remote");
+    assert.equal(result.kind, "completed", JSON.stringify(result));
+    assert.equal(await readFile(join(root, "input"), "utf8"), "new remote");
+    assert.deepEqual(await readFile(join(root, "binary")), bytes);
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
+  "a Git round trip can discard a preparation or retire a key on an unavailable Computer",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await personalSession(t, p);
+    const { prepareRun, resume, snapshot } = await gitWorktree(t, p.origin);
+    const before = await snapshot();
+    const unused = await prepareRun();
+    assert.equal((await resume(unused.request, 0, "--discard")).kind, "discarded");
+    const { request } = await prepareRun();
+    assert.notEqual(unused.request, request);
+    await call("weave_worktree_run", { request, computer: "offline", command });
+    assert.equal((await resume(request, 1)).phase, "launch");
+    assert.equal((await resume(request, 0, "--discard")).kind, "discarded");
+    assert.notEqual((await prepareRun()).request, request);
+    await assert.rejects(resume(request), /original worktree/);
+    assert.deepEqual(await snapshot(), before);
+    assert.equal(f.launches, 0);
+  },
+);
+
+test(
+  "a Git round trip uses the original upload receipt to pull newer files before launch",
+  withSync,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p } = installation;
+    const { call } = await personalSession(t, p);
+    const { prepare, publish, prepareRun, resume, snapshot, root } = await gitWorktree(t, p.origin);
+    const host = await outbound(t, installation, "builder");
+    await host.manage({ kind: "register", registration: host.registration });
+    host.start();
+    await host.ready();
+    const first = await prepare();
+    await call("weave_publish", { request: first.request });
+    const imported = await publish(first.request);
+    const project = imported.tree;
+    const before = await snapshot();
+    const file = await call("weave_write", {
+      project,
+      base: (await call("weave_tree", { project }))?.head,
+      key: "prior",
+      path: "prior",
+      data: "remote edit",
+    });
+    assert.equal(file?.kind, "saved");
+    const { request } = await prepareRun();
+    await call("weave_worktree_run", {
+      request,
+      computer: "builder",
+      command: "test \"$(cat prior)\" = 'remote edit' && printf changed >>prior",
+    });
+    const receipt = await resume(request);
+    assert.equal(receipt.tree, project);
+    assert.equal(receipt.input.revision, 3);
+    assert.equal(await readFile(join(root, "prior"), "utf8"), "remote editchanged");
+    assert.deepEqual((await snapshot()).index, before.index);
+  },
+);
+
+test(
+  "a Git round trip upgrades local edits after an upload without changing the Project",
+  withSync,
+  async (t) => {
+    const { p, f } = await fixture(t, true, false, true);
+    const { call } = await personalSession(t, p);
+    const { prepare, publish, prepareRun, resume, snapshot, root, git } = await gitWorktree(t, p.origin);
+    await writeFile(join(root, "project"), "original");
+    await git(root, "add", "project");
+    await p.operator("compute/authorize", f.grant);
+    const first = await prepare();
+    await call("weave_publish", { request: first.request });
+    const imported = await publish(first.request);
+    await writeFile(join(root, "input"), "after publication");
+    const before = await snapshot();
+    const { request } = await prepareRun();
+    await call("weave_worktree_run", { request, computer: "fly-sprite", command });
+    const receipt = await resume(request, 1);
+    assert.equal(receipt.tree, imported.tree);
+    assert.equal(receipt.input.revision, 3);
+    assert.equal(await readFile(join(root, "project"), "utf8"), "result\n");
+    const file = await call("weave_read", { project: imported.tree, base: receipt.applied, path: "input" });
+    assert.equal(file?.data, "after publication");
+    assert.deepEqual((await snapshot()).index, before.index);
+  },
+);
 
 test("a worktree request only authorizes its own upload under a live personal link", withCli, async (t) => {
   const { p, f } = await fixture(t, true, false, true);

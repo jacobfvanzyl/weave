@@ -19,6 +19,70 @@ The caller's own checkout and a running shell do not receive live file
 updates through MCP. Check publication after the command exits, including
 on failure. Another Computer can then work from the published revision.
 
+## Run from a local Git worktree
+
+Use this for a build or test on a named Computer when the branch is
+checked out beside T3. The local machine needs Git, `weave` and the matching
+`weave-sync-engine` in the same bin directory. Use the existing personal
+MCP link. Each checkout has its own Project. A linked Git worktree with a
+separate root also gets its own Project.
+
+1. At the Git root, run `weave projects run . --origin https://YOUR-WEAVE-ORIGIN`
+   using the trusted server origin without `/mcp`. If needed, use
+   `$HOME/.local/bin/weave`. Check the selection counts. If the result is
+   `pending`, resume the existing request first.
+2. Choose an available ID from `weave_computers({})`. Call
+   `weave_worktree_run({request, computer: "fly-sprite", command: "make test", name: "Example"})`
+   using the **public** request ID. The optional name labels a new Project.
+   Keep secrets, URLs with credentials and file contents out of the command.
+3. Run `weave projects run . --request REQUEST` at that same Git root.
+   This syncs in both directions, runs the authorized command at the exact
+   agreed revision and waits for publication. It syncs again even if the
+   command exits nonzero. Never submit the command separately to `weave_exec`.
+4. Check `info.exitCode`, `info.published` and `applied.revision` separately.
+   A `completed` receipt with `sync: "clean"` confirms local application.
+   The applied revision can also include later independent edits. Inspect
+   `git status --short` and `git diff`. New files appear as untracked.
+   Logs include original base64 bytes in `data` and a UTF-8 `text` preview.
+   Use the command ID and cursor for more output.
+
+The helper selects the tracked **working bytes**, executable bits and
+deletions. It leaves the index, commits, branches and remotes alone. A file
+returned by sync participates in later runs even before staging. Other new
+untracked files stay private until added to Git. Git exclusions and
+[Weave's local-only paths](../../pandofs/paths.json) still apply. Check
+tracked files for secrets. Choose a complete checkout without submodules,
+selected links, sparse paths or unresolved merges. The Computer works at
+the Working Tree root without `.git`. There is no background watcher.
+
+### Resume the same command
+
+- Keep the private `.weave-sync-…` sibling and the worktree receipts under
+  `$XDG_STATE_HOME/weave/client` (normally `~/.local/state/weave/client`).
+  Preserve the original branch and commit until completion. Use the same
+  `--request` after interruption, waiting or a timeout. After 15 minutes
+  authorize that same ID, Computer and command again on the original link.
+  This recovers the job and never grants a replacement launch.
+- A failed command can still sync successfully. The CLI returns 1 for a
+  failure or blocked sync, 5 for cancellation, 7 for pending review and
+  8 for a wait timeout. An unknown outcome or missing publication is
+  unresolved. Retain the checkout and inspect the command before retrying.
+- On conflict, compare the local path and the reported head with
+  `weave_read({project: tree, base: head, path})`. Preserve both versions.
+  Once the choice is confirmed, run
+  `weave projects run . --request REQUEST --resolve ID --take local`
+  or use `--take remote`. Choosing a missing version deletes the file.
+  An edit invalidates the old choice. A collision with a private file
+  requires moving that file somewhere safe first.
+- To drop an unused preparation, add `--discard` to the original
+  `--request`. If a launch may have reached Compute, the helper requires
+  confirmation that no job exists and retires the key there. It keeps
+  sync state and all files. It cannot discard or cancel accepted work.
+- An older upload-only checkout starts from its last matching receipt.
+  If both sides changed before the first attachment, preserve the edits,
+  restore the original uploaded selection and resume. Once attached, the
+  helper merges independent edits and reports conflicts per path.
+
 ## Publish a local Git worktree
 
 Use a personal link and the `weave` CLI on the machine with the checkout.

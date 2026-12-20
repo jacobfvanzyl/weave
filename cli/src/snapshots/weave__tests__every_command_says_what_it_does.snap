@@ -2222,6 +2222,7 @@ Commands:
   github   Preview a GitHub repository and branch. The resulting review is applied with projects git
   git      Inspect history and diffs, then review and approve local or remote Git changes
   sync     Attach a local folder to a cloud Project and manage bidirectional sync
+  run      Sync a Git worktree both ways around one command authorized through weave_worktree_run
   publish  Publish a Git worktree on demand through a trusted MCP link. No owner pairing is required
   import   Preview a local folder, then repeat with --approve to import its reviewed contents
   list     List Projects (the default). Offline, only use a cached list from this same catalog
@@ -2595,6 +2596,38 @@ Arguments:
 
 
 Options:
+  -h, --help
+          Print help
+
+$ weave projects run --help
+Sync a Git worktree both ways around one command authorized through weave_worktree_run
+
+Usage: weave projects run [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+          The Git worktree root. The index and branch stay local
+
+          [default: .]
+
+Options:
+      --origin <ORIGIN>
+          Prepare a public request for the HTTPS origin of the trusted MCP link
+
+      --request <REQUEST>
+          Run or recover the exact authorized command, then sync its published edits back
+
+      --discard
+          Drop an unused request. Refuses if Compute has accepted a command. Keeps files and sync state
+
+      --resolve <RESOLVE>
+          Resolve one exact conflict reported by this request. Review both versions first
+
+      --take <TAKE>
+          Keep this version. Choosing a missing file confirms deletion
+
+          [possible values: local, remote]
+
   -h, --help
           Print help
 

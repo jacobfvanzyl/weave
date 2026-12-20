@@ -1,9 +1,11 @@
 //! The private PandoFS crate is a separately installed, versioned helper.
 //! The parent process alone can sign Project requests. Each engine process
 //! handles one operation over two private pipes and is reaped on all paths.
+use std::collections::BTreeSet;
 use std::io::BufRead as _;
 use std::io::BufReader;
 use std::io::Read as _;
+use std::path::Path;
 use std::process::Command;
 use std::process::Stdio;
 
@@ -38,10 +40,50 @@ pub(super) fn run(
     mut request: Value,
 ) -> Result<Value> {
     let gate = guard::Gate::new(project, review, id)?;
-    let local = guard::local_paths(review)?;
+    let local = guard::local_paths(&review.root, review.identity, review.git)?;
     request["binding"] = json!(id);
     request["localPaths"] = json!(local);
     let start = json!({"root":review.root,"state":review.state,"request":request});
+    invoke(gate, start, || Ok(()), |_| Ok(()))
+}
+
+pub(in crate::project) struct Worktree<'a> {
+    pub id: &'a str,
+    pub root: &'a Path,
+    pub state: &'a Path,
+    pub identity: (u64, u64),
+    pub uploads: BTreeSet<String>,
+    pub private: BTreeSet<String>,
+}
+impl Worktree<'_> {
+    pub fn run(
+        &self,
+        project: &Project,
+        mut request: Value,
+        verify: impl Fn() -> Result<()>,
+        downloaded: impl FnMut(&Value) -> Result<()>,
+    ) -> Result<Value> {
+        let gate =
+            guard::Gate::worktree(project, self.root, self.identity, self.id, &self.uploads)?;
+        let mut local = guard::local_paths(self.root, self.identity, true)?;
+        local.extend(self.private.iter().cloned());
+        request["binding"] = json!(self.id);
+        request["localPaths"] = json!(local);
+        invoke(
+            gate,
+            json!({"root":self.root,"state":self.state,"request":request}),
+            verify,
+            downloaded,
+        )
+    }
+}
+
+fn invoke(
+    gate: guard::Gate<'_>,
+    start: Value,
+    verify: impl Fn() -> Result<()>,
+    mut downloaded: impl FnMut(&Value) -> Result<()>,
+) -> Result<Value> {
     let mut child = Command::new(schedule::engine()?)
         .env_clear()
         .current_dir("/")
@@ -72,7 +114,16 @@ pub(super) fn run(
                 .context("Invalid sync reply.")?;
             if let Some(ask) = fields.remove("ask") {
                 ensure!(bytes.len() <= 8 << 20, "Oversized sync page.");
+                let kind = ask["kind"].as_str().context("Missing transfer kind.")?;
+                let read = kind == "readFiles";
+                if read || matches!(kind, "part" | "stage" | "publish") {
+                    verify()?;
+                }
                 let reply = runtime.block_on(gate.call(ask))?;
+                if read {
+                    verify()?;
+                    downloaded(&reply)?;
+                }
                 send(&mut stdin, &json!({"reply":reply}), 8 << 20)?;
             } else if let Some(value) = fields.remove("result") {
                 return Ok(value);

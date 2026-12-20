@@ -18,7 +18,7 @@ import {
 import { serveFiles, publishing } from "./mcp.ts";
 import { McpGate, mcpPath } from "../../durable/mcp/gate.ts";
 import type { Permit } from "../../durable/mcp/worktree.ts";
-import { worktreeRoute, worktrees } from "../../durable/cloud/worktree.ts";
+import { worktreeRoute, worktrees, type WorktreeCommand } from "../../durable/cloud/worktree.ts";
 import { OAuthStore } from "../../durable/mcp/storage.ts";
 import type { Placement } from "../../durable/cloud/authority.ts";
 import type { ProjectStore } from "../../durable/cloud/project-files.ts";
@@ -183,6 +183,9 @@ export class Compute extends DurableObject<Live> {
   canPublish(who: Permit) {
     return this.fly.canPublish(who);
   }
+  worktreeCommand(scope: Scope, run: WorktreeCommand) {
+    return this.fly.worktreeCommand(scope, run);
+  }
   command(action:CommandAction,project?:Scope,fingerprint?:string){
     return this.fly.command(action,project,fingerprint);
   }
@@ -207,6 +210,7 @@ export class Dispatcher extends Basic {
   private registry = projects(this.sql, this.atomic);
   private uploads = worktrees(this.sql, this.registry, {
     allowed: (who) => compute(this.env)!.canPublish(who),
+    command: ({id, name}, run) => compute(this.env)!.worktreeCommand({id, name}, run),
     initialize: async (project) => {
       if (!this.registry.list().length) await binding(this.env).inspect("status");
       await binding(this.env, project.id).inspect("initialize");
@@ -216,6 +220,8 @@ export class Dispatcher extends Basic {
       return {
         current: () => tree.current(),
         manifest: (input) => tree.manifest(input),
+        readFiles: (input) => tree.readFiles(input),
+        browsePage: (input) => tree.browsePage(input),
         stagePart: (input) => tree.stagePart(input),
         stage: (input) => tree.stage(input),
         commit: (input) => tree.commit(input, who),

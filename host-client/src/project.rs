@@ -1,5 +1,5 @@
 //! Authenticated file transfer for a named Project. Paired devices sign each
-//! page. Worktree publications have a separate route and upload-only proof.
+//! page. The local worktree helper uses separate upload and run proofs.
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -34,6 +34,7 @@ pub fn hash(data: impl AsRef<[u8]>) -> String {
 enum Authority {
     Device(Box<Via>),
     Worktree(HeaderValue),
+    Run(HeaderValue),
 }
 
 pub struct Project {
@@ -123,7 +124,7 @@ impl Project {
     fn authorization(&self, digest: &str) -> Result<HeaderValue> {
         let via = match &self.authority {
             Authority::Device(via) => via.as_ref(),
-            Authority::Worktree(proof) => return Ok(proof.clone()),
+            Authority::Worktree(proof) | Authority::Run(proof) => return Ok(proof.clone()),
         };
         let Via::Paired {
             dispatcher_id,
@@ -178,6 +179,10 @@ impl Project {
             .context("The Dispatcher is unavailable.")?;
         match response.status().as_u16() {
             200 => (),
+            403 if matches!(&self.authority, Authority::Run(_)) => bail!(
+                "Worktree run denied or expired. Renew the identical weave_worktree_run request on the original trusted link, then resume --request {}.",
+                self.binding
+            ),
             403 if matches!(&self.authority, Authority::Worktree(_)) => bail!(
                 "Worktree upload denied. Use weave_publish with the same request on the original trusted link, then retry."
             ),

@@ -78,6 +78,28 @@ enum ProjectsCommand {
     /// Attach a local folder to a cloud Project and manage bidirectional sync.
     #[cfg(unix)]
     Sync(sync::Args),
+    /// Sync a Git worktree both ways around one command authorized through weave_worktree_run.
+    #[cfg(unix)]
+    Run {
+        /// The Git worktree root. The index and branch stay local.
+        #[arg(default_value = ".")]
+        folder: PathBuf,
+        /// Prepare a public request for the HTTPS origin of the trusted MCP link.
+        #[arg(long, required_unless_present = "request", conflicts_with = "request")]
+        origin: Option<String>,
+        /// Run or recover the exact authorized command, then sync its published edits back.
+        #[arg(long)]
+        request: Option<String>,
+        /// Drop an unused request. Refuses if Compute has accepted a command. Keeps files and sync state.
+        #[arg(long, requires = "request", conflicts_with_all = ["resolve","take"])]
+        discard: bool,
+        /// Resolve one exact conflict reported by this request. Review both versions first.
+        #[arg(long, requires_all=["request","take"])]
+        resolve: Option<String>,
+        /// Keep this version. Choosing a missing file confirms deletion.
+        #[arg(long, requires="resolve",value_parser=["local","remote"])]
+        take: Option<String>,
+    },
     /// Publish a Git worktree on demand through a trusted MCP link. No owner pairing is required.
     #[cfg(unix)]
     Publish {
@@ -258,6 +280,7 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
         }
         #[cfg(unix)]
         ProjectsCommand::Sync(_)
+        | ProjectsCommand::Run { .. }
         | ProjectsCommand::Import { .. }
         | ProjectsCommand::Publish { .. } => true,
         _ => false,
@@ -276,6 +299,46 @@ pub async fn command(args: ProjectsArgs) -> anyhow::Result<ExitCode> {
     let done = match command {
         #[cfg(unix)]
         ProjectsCommand::Sync(args) => return sync::command(args).await,
+        #[cfg(unix)]
+        ProjectsCommand::Run {
+            folder,
+            origin,
+            request,
+            discard,
+            resolve,
+            take,
+        } => {
+            use crate::exit::Status;
+            use weave_host_client::project::folder::worktree;
+            let result = match (origin, request) {
+                (Some(origin), None) => worktree::prepare_run(&folder, &origin).await?,
+                (None, Some(request)) => {
+                    worktree::run(
+                        &folder,
+                        &request,
+                        resolve.as_deref().zip(take.as_deref()),
+                        discard,
+                    )
+                    .await?
+                }
+                _ => bail!("Choose --origin to prepare or --request to resume."),
+            };
+            println!("{}", serde_json::to_string_pretty(&result)?);
+            return Ok(match result["kind"].as_str() {
+                Some("prepared" | "pending" | "discarded") => Status::Success,
+                Some("completed")
+                    if result["info"]["exitCode"] == 0
+                        && result["info"]["state"] == "succeeded" =>
+                {
+                    Status::Success
+                }
+                Some("completed") if result["info"]["state"] == "cancelled" => Status::Cancelled,
+                Some("waiting") => Status::Waiting,
+                Some("execution") => Status::TimedOut,
+                _ => Status::Error,
+            }
+            .into());
+        }
         #[cfg(unix)]
         ProjectsCommand::Publish {
             folder,

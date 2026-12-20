@@ -181,6 +181,13 @@ struct Index {
     commit: Option<String>,
 }
 
+// Recheck the index between transfers without hashing the entire tree.
+// PandoFS verifies working bytes and executable bits during reconciliation.
+pub(super) fn worktree_paths(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let git = index(root)?.context("Select a complete Git worktree.")?;
+    Ok((git.tracked, git.extra))
+}
+
 pub(in crate::project) fn git_command(root: &Path) -> Command {
     let mut command = Command::new("/usr/bin/git");
     command

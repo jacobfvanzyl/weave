@@ -32,7 +32,10 @@ From the Weave root, use the two package lockfiles and run the isolated tests.
 ```sh
 npm ci --prefix durable
 npm ci --prefix cloud
-cargo build -p weave-cli
+cargo build -p weave-cli -p weave-holder -p weave-host
+cargo build --locked --manifest-path pandofs/Cargo.toml --bin weave-sync-engine
+install -m 700 pandofs/target/debug/weave-sync-engine target/debug/weave-sync-engine
+export WEAVE_TEST_SYNC=1
 export WEAVE_TEST_TREE_CLI="$PWD/target/debug/weave"
 cd cloud
 npm test
@@ -497,6 +500,15 @@ Existing connections retain their grants. Find pending requests on Home.
 Review or unlink a client without waking a Computer. The private
 Dispatcher and Process bindings stay internal. Omit `COMPUTE_MCP` to
 disable the HTTP adapter.
+
+For a Git checkout on another machine, install matching `weave` and
+`weave-sync-engine` binaries there. A personal client can authorize
+[one command with sync before and after](../durable/mcp/files.md#run-from-a-local-git-worktree)
+using `weave_worktree_run`. The checkout holds the private request proof.
+The Dispatcher binds that request to the original link, command, Computer
+and first reconciled revision. Compute keeps the command handle. Renewing
+the transfer on the same link does not allocate another command. An
+upload-only proof cannot authorize a download or a launch.
 
 ### Owner setup and renewal
 

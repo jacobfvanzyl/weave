@@ -14,7 +14,8 @@ import { ComputeGrants } from "../processes/grants/index.ts";
 import { clientPrefix } from "../processes/index.ts";
 import { ownerAction } from "../processes/grants/ledger.ts";
 import type { FileIdentity } from "../mcp/files.ts";
-import { mayPublish, type Permit } from "../mcp/worktree.ts";
+import { mayPublish, mayRun, type Permit } from "../mcp/worktree.ts";
+import type { WorktreeCommand, WorktreeResult } from "./worktree.ts";
 import type { Computers } from "./machines.ts";
 import { database } from "./database.ts";
 
@@ -27,6 +28,7 @@ export class ProjectCompute {
   private open: (scope: Scope) => Fly;
   private calls = 0;
   private changing = false;
+  private submitting = new Set<string>();
 
   private machines?: Computers;
   constructor(
@@ -41,6 +43,7 @@ export class ProjectCompute {
     storage.sql.exec(
       "CREATE TABLE IF NOT EXISTS fly_scopes (id TEXT PRIMARY KEY, name TEXT NOT NULL, selected INTEGER NOT NULL)",
     );
+    storage.sql.exec("CREATE TABLE IF NOT EXISTS discarded_worktree_keys (key TEXT PRIMARY KEY)");
     const [record] = storage.sql
       .exec<{ id: string; name: string }>("SELECT id,name FROM fly_scopes WHERE selected=1")
       .toArray();
@@ -224,16 +227,83 @@ export class ProjectCompute {
     }
   }
 
+  // Only the Dispatcher can construct this request. Resolve the saved
+  // caller and launch key here so a retry can observe a finished command
+  // without reattaching a Computer or depending on its availability.
+  async worktreeCommand(scope: Scope, run: WorktreeCommand): Promise<WorktreeResult> {
+    const { who, computer, command, key, revision, observe } = run;
+    if (!this.canPublish(who) || !mayRun(this.grants.active(who.id))) throw Error("Forbidden");
+    const prior = this.grants.jobs.prior(clientPrefix + who.id, key);
+    if (
+      prior &&
+      (prior.info.tree !== scope.id ||
+        prior.info.computer !== computer ||
+        prior.info.revision !== revision ||
+        prior.op.args.command !== command)
+    )
+      throw Error("Wrong launch");
+    // Serialize the no-job decision with admission at the job authority.
+    // A delayed RPC must never start after a successful discard, including
+    // across an eviction. An accepted job always keeps its original key.
+    if (run.discard) {
+      if (prior || this.submitting.has(key))
+        return refused(
+          "Compute already accepted this request or is processing it. Resume the original request.",
+        );
+      this.storage.sql.exec("INSERT OR IGNORE INTO discarded_worktree_keys VALUES(?)", key);
+      return { kind: "discarded" };
+    }
+    if (this.storage.sql.exec("SELECT 1 FROM discarded_worktree_keys WHERE key=?", key).toArray().length)
+      return { kind: "discarded" };
+    if (prior?.approved || (prior && observe && !this.grants.active(who.id).policy.automatic)) {
+      const result = await this.command({ kind: "wait", id: prior.info.id, waitMs: 5000 }, undefined, who);
+      if (result.kind === "attachmentProgress") throw Error();
+      return result;
+    }
+    if (this.submitting.has(key)) return refused("Launch in progress. Resume the same request.");
+    if (observe) return { kind: "absent" };
+    this.submitting.add(key);
+    try {
+      const result = await this.command(
+        {
+          kind: "exec",
+          computer,
+          command,
+          key,
+          tree: scope.id,
+          revision,
+          pty: false,
+          waitMs: 5000,
+        },
+        scope,
+        who,
+      );
+      if (result.kind === "attachmentProgress") throw Error();
+      return result;
+    } finally {
+      this.submitting.delete(key);
+    }
+  }
+
   async command(
     raw: CommandAction,
     selected?: Scope,
-    verifier?: string,
+    verifier?: string | Permit,
   ): Promise<CommandResult | Checkpoint> {
     let submitted = false;
     try {
       const action = parseCommand(raw);
-      const g = verifier !== undefined ? this.grants.authenticate(verifier) : undefined;
-      const current = () => !g || this.grants.active(g.id).version === g.version;
+      const g =
+        typeof verifier === "object"
+          ? this.grants.active(verifier.id)
+          : verifier !== undefined
+            ? this.grants.authenticate(verifier)
+            : undefined;
+      const current = () =>
+        typeof verifier === "object"
+          ? this.canPublish(verifier)
+          : !g || this.grants.active(g.id).version === g.version;
+      if (!current()) throw Error();
       const canSee = (computer: string) => !g || g.personal || g.policy.computers.includes(computer);
       const restricted = g && !g.personal;
       if (action.kind === "inventory") {

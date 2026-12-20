@@ -63,7 +63,7 @@ export function guidance(
       files && "Call weave_tree for the published head. File tools work without starting a Computer.",
       edit && "File saves publish directly to the shared tree.",
       inspect && "Call weave_computers({}) for the permitted IDs and limits.",
-      launch && "Use weave_exec on the requested Computer only. Commands run as its OS user.",
+      launch && "Use only the requested Computer. Commands run as its OS user.",
       launch && sync,
       launch && personal && "weave_attach is optional and sets no default.",
       launch && revision,
