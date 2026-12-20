@@ -21,12 +21,12 @@ const change = { base, key, path };
 export const chunkSize = 8 << 10;
 export const fileInputs = {
   tree: z.strictObject({
-    key: key.optional().describe("Inspect the progress of this connection's write key."),
+    key: key.optional().describe("With edit permission, inspect this connection's write progress."),
     revision: z
       .int()
       .positive()
       .optional()
-      .describe("Resolve a Process input or publication number to its exact historical base."),
+      .describe("With read permission, resolve a command's info.published to its exact historical base."),
   }),
   list: z.strictObject({ base, path: path.optional(), cursor }),
   read: z.strictObject({

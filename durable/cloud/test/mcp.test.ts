@@ -69,6 +69,19 @@ async function session(t: TestContext, origin: string, access: string) {
   return { sdk, call };
 }
 
+// T3 can show just the descriptions or expose the entire handshake. Check
+// both, including the input schemas that are supplied to the model.
+async function discovery(sdk: Client) {
+  const instructions = sdk.getInstructions() ?? "";
+  const { tools } = await sdk.listTools();
+  const descriptions = new Map(tools.map(({ name, description }) => [name, description ?? ""]));
+  const catalog = JSON.stringify([instructions, tools]);
+  for (const name of new Set(catalog.match(/weave_[a-z_]+/g))) {
+    assert.ok(descriptions.has(name), "Discovery references a hidden tool " + name);
+  }
+  return { instructions, descriptions, catalog };
+}
+
 test("without the MCP binding existing devices still work and no OAuth routes exist", options, async (t) => {
   const { p, mac, f } = await fixture(t, true);
   const reply = await mac.catalog({ kind: "features" });
@@ -205,6 +218,9 @@ test(
     await cli(grantArgs, /unavailable/);
     const creds = await tokens(await auth.token(code));
     const first = await session(t, p.origin, creds.access_token);
+    const { instructions, catalog } = await discovery(first.sdk);
+    assert.match(instructions, /granted Working Tree/);
+    assert.doesNotMatch(catalog, /weave_tree|weave_projects|weave_attach/);
     const names = (await first.sdk.listTools()).tools.map((t) => t.name).sort();
     assert.deepEqual(names, [
       "weave_commands",
@@ -219,6 +235,8 @@ test(
     const calls = f.events.length;
     const menu = await first.call("weave_computers");
     assert.equal(menu?.kind, "inventory");
+    assert.match(String(menu.guidance), /owner approval/);
+    assert.doesNotMatch(String(menu.guidance), /weave_tree|weave_projects|weave_attach/);
     const input = { key: "once", command };
     await first.call("weave_plan", { ...input, kind: "decide", allow: true }, true);
     await first.call("weave_plan", { ...input, requirements: { computer: "other" } }, true);
@@ -371,7 +389,7 @@ test(
       key: "job",
       background: true,
       command: backgroundCommand,
-      requirements: { revision: 2, computer:"fly-sprite" },
+      requirements: { revision: 2, computer: "fly-sprite" },
     };
     const declined = await first.call("weave_plan", { ...args, key: "reject" });
     const denied = { id: String(declined?.id), approval: String(declined?.approval) };
@@ -464,6 +482,9 @@ test(
     const { p, f, ipad } = await fixture(t, true, false, true);
     const { call, grant, sdk, json } = await fileSession(t, p);
     assert.deepEqual(grant.policy.computers, []);
+    const { instructions, catalog } = await discovery(sdk);
+    assert.match(instructions, /PandoFS/);
+    assert.doesNotMatch(catalog, /weave_exec|weave_computers|weave_projects/);
     assert.deepEqual((await sdk.listTools()).tools.map((t) => t.name).sort(), [
       "weave_edit",
       "weave_list",
@@ -476,6 +497,9 @@ test(
     ]);
     const tree = await call("weave_tree");
     assert.equal(tree?.tree, "working");
+    assert.match(String(tree.guidance), /weave_read/);
+    assert.match(String(tree.guidance), /weave_write/);
+    assert.doesNotMatch(String(tree.guidance), /weave_exec/);
     const base = tree?.head as { revision: number; revisionId: string };
     assert.equal(base.revision, 2);
     assert.equal((await call("weave_list", { base }))?.kind, "list");
@@ -613,6 +637,11 @@ test(
     assert.ok(!(await names(reader)).includes("weave_write"));
     const from = await reader.call("weave_tree");
     const to = await editor.call("weave_tree");
+    await discovery(reader.sdk);
+    await discovery(editor.sdk);
+    assert.doesNotMatch(String(from?.guidance), /weave_write|weave_edit|weave_exec/);
+    assert.doesNotMatch(String(to?.guidance), /weave_read|weave_edit|weave_exec/);
+    assert.match(String(to?.guidance), /weave_write/);
     assert.equal(to?.tree, project.project.id);
     await reader.call("weave_list", { base: to?.head }, true);
     const write = { path: "project", key: "create", data: "private", createOnly: true };
@@ -993,6 +1022,97 @@ test(
 );
 
 test(
+  "MCP discovery takes one PandoFS edit through two Computers and back without an explicit attach",
+  withCli,
+  async (t) => {
+    const installation = await fixture(t, true, false, true);
+    const { p, f } = installation;
+    const { call, sdk } = await personalSession(t, p);
+    const { instructions, descriptions } = await discovery(sdk);
+    assert.match(instructions, /PandoFS/);
+    assert.match(instructions, /local.*(VPS|caller|client)|VPS.*local/i);
+    assert.match(instructions, /fly-sprite.*macbook/s);
+    assert.match(instructions, /info\.published/);
+    assert.match(instructions, /conflict/i);
+    const exec = descriptions.get("weave_exec")!;
+    assert.match(exec, /working directory/i);
+    assert.match(exec, /automatic|automatically/i);
+    assert.match(exec, /private/);
+    assert.match(descriptions.get("weave_attach")!, /optional/i);
+    assert.match(descriptions.get("weave_wait")!, /info\.published/);
+    const menu = await call("weave_projects");
+    assert.match(String(menu?.guidance), /project.*tree/);
+    const project = (menu?.projects as { id: string }[])[0].id;
+    const initial = await call("weave_tree", { project });
+    assert.match(String(initial?.guidance), /weave_exec/);
+    const saved = await call("weave_edit", {
+      project,
+      base: initial?.head,
+      key: "source",
+      path: "project",
+      oldText: "original",
+      newText: "edited",
+    });
+    assert.equal(saved?.kind, "saved");
+    assert.deepEqual(f.events, []);
+    f.source = "edited";
+    const host = await outbound(t, installation, "macbook");
+    await host.manage({ kind: "register", registration: host.registration });
+    host.start();
+    await host.ready();
+    await p.operator("compute/authorize", f.grant);
+    const inventory = await call("weave_computers");
+    assert.equal(inventory?.automaticCommands, true);
+    assert.match(String(inventory.guidance), /weave_projects/);
+    assert.match(String(inventory.guidance), /private/);
+    assert.equal(f.launches, 0);
+    const first = await call("weave_exec", {
+      tree: project,
+      revision: (saved.head as { revision: number }).revision,
+      computer: "fly-sprite",
+      command,
+      key: "test",
+      waitMs: 0,
+    });
+    assert.equal(first?.kind, "execution");
+    // This fixture exits 7 after writing a diagnostic. It still publishes.
+    const done = await call("weave_wait", { id: first.id, waitMs: 10000 });
+    const info = done?.info as { exitCode: number; published: number };
+    assert.equal(info.exitCode, 7);
+    assert.equal(info.published, 4);
+    const snapshot = await call("weave_tree", { project, revision: info.published });
+    assert.equal((snapshot?.head as { revision: number }).revision, info.published);
+    const second = await call("weave_exec", {
+      tree: project,
+      revision: info.published,
+      computer: "macbook",
+      command: "cat project && printf verified > report",
+      key: "inspect",
+      waitMs: 10000,
+    });
+    assert.equal((second?.output as { text: string }[])[0]?.text, "result\n");
+    const after = second?.info as { exitCode: number; published: number };
+    assert.equal(after.exitCode, 0);
+    const files = await call("weave_tree", { project, revision: after.published });
+    assert.equal(
+      (await call("weave_read", { project, base: files?.base, path: "report" }))?.data,
+      "verified",
+    );
+    const historical = await call("weave_tree", { project, revision: info.published });
+    assert.deepEqual(historical?.base, snapshot?.head);
+    assert.deepEqual(historical?.head, files?.head);
+    assert.match(String(historical?.guidance), /base/);
+    const copies = await call("weave_attachments");
+    assert.match(String(copies?.guidance), /weave_exec/);
+    assert.deepEqual((copies?.attachments as { computer: string }[]).map((a) => a.computer).sort(), [
+      "fly-sprite",
+      "macbook",
+    ]);
+    assert.equal(f.launches, 1);
+  },
+);
+
+test(
   "Compute v1 uses the OAuth identity for a tree-free command, exact replay, PTY review and revocation",
   withCli,
   async (t) => {
@@ -1062,6 +1182,17 @@ test(
     );
     await p.operator("compute/authorize", f.grant);
     const args = { command, computer: "fly-sprite", key: "scoped" };
+    const { instructions, catalog, descriptions } = await discovery(sdk);
+    assert.doesNotMatch(catalog, /weave_projects|weave_attach/);
+    assert.match(instructions, /granted Working Tree/);
+    assert.match(descriptions.get("weave_exec")!, /head.revision/);
+    const fixed = await call("weave_computers");
+    assert.equal(fixed?.automaticCommands, false);
+    assert.match(String(fixed.guidance), /owner approval/);
+    assert.match(String(fixed.guidance), /head.revision/);
+    const details = await call("weave_tree");
+    assert.match(String(details?.guidance), /weave_exec/);
+    assert.doesNotMatch(String(details?.guidance), /weave_projects|weave_attach/);
     const names = (await sdk.listTools()).tools.map((t) => t.name);
     assert.ok(
       names.includes("weave_exec") && !names.includes("weave_attach") && !names.includes("weave_input"),

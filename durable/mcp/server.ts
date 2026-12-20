@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { CommandAction, CommandResult, ComputeGrant, ProcessResult } from "../../protocol/thread/v2.ts";
 import type { ExternalAction, ExternalResult } from "../processes/grants/index.ts";
 import { fileAccess, fileInputs, type Files } from "./files.ts";
+import { guidance } from "./guidance.ts";
 import { requirements } from "../processes/contract.ts";
 
 export type Commands = (action: CommandAction) => Promise<CommandResult>;
@@ -53,13 +54,16 @@ const untrusted =
 const failure =
   "Unavailable or not permitted. Check the grant and original target. Recover a launch by its original key. For uncertain input inspect output before issuing more input.";
 
-function result(value: Record<string, unknown>): CallToolResult {
+function result(value: Record<string, unknown>, inspect: boolean): CallToolResult {
   const structuredContent = {
     ...value,
     ...(value.kind === "waiting"
       ? {
           review:
-            "In Weave on your paired Mac or iPad, open Home → Awaiting your approval. You can also run weave compute approvals on the paired Mac. Use weave_status with the command ID, or retry the original request with the same key.",
+            "In Weave on your paired Mac or iPad, open Home → Awaiting your approval. You can also run weave compute approvals on the paired Mac. " +
+            (inspect
+              ? "Use weave_status with the command ID, or retry the original request with the same key."
+              : "Retry only the original request with the same key."),
         }
       : {}),
     untrusted: true,
@@ -86,20 +90,26 @@ export function server(
   projects?: Projects,
   commands?: Commands,
 ) {
+  const has = (p: ComputeGrant["policy"]["permissions"][number]) => grant.policy.permissions.includes(p);
+  const { read: canRead, edit: canEdit } = fileAccess(grant);
+  const guide = guidance(grant, {
+    projects: !!grant.personal && !!projects,
+    read: !!files && canRead,
+    edit: !!files && canEdit,
+    commands: !!commands,
+  });
   const s = new McpServer(
     { name: "weave-compute", version: "1.0.0" },
     {
       instructions:
         untrusted +
         " Keep the command ID and log cursor across reconnects. A pending request needs the paired owner. A timeout never authorizes another launch." +
-        (grant.personal
-          ? " Use weave_computers for commands. Files use a Project ID from weave_projects. Use the same ID as tree when executing there. Commands run as the OS user without review. Do not push to GitHub without explicit owner approval."
-          : ""),
+        " " +
+        guide.instructions,
       maxToolInputElements: 96,
       logger: {},
     },
   );
-  const has = (p: ComputeGrant["policy"]["permissions"][number]) => grant.policy.permissions.includes(p);
   function tool<S extends z.ZodObject>(
     name: string,
     description: string,
@@ -122,7 +132,7 @@ export function server(
       async (raw: unknown): Promise<CallToolResult> => {
         try {
           const value = await handle(inputSchema.parse(raw));
-          return { ...result(value), ...(value.kind === "refused" ? { isError: true } : {}) };
+          return { ...result(value, has("inspect")), ...(value.kind === "refused" ? { isError: true } : {}) };
         } catch {
           return { isError: true, content: [{ type: "text", text: failure }] };
         }
@@ -154,13 +164,17 @@ export function server(
   if (grant.personal && projects) {
     tool(
       "weave_projects",
-      "List your current Projects without opening a Computer. Use the ID, never a display name. " + untrusted,
+      "List Projects with PandoFS Working Trees without starting a Computer. Use the ID, never a display name. " +
+        guide.projects +
+        " " +
+        untrusted,
       z.strictObject({ offset: z.int().nonnegative().optional() }),
       async ({ offset = 0 }) => {
         const all = projects();
         const page = all.slice(offset, offset + 100);
         return {
           kind: "projects",
+          guidance: guide.projects,
           projects: page,
           next: offset + page.length < all.length ? offset + page.length : null,
         };
@@ -168,13 +182,24 @@ export function server(
       true,
     );
   }
-  const { read: canRead, edit: canEdit } = fileAccess(grant);
   if (files && (canRead || canEdit)) {
     projectTool(
       "weave_tree",
-      "Read the granted Project and current published head without starting Compute. Supply a write key to recover progress. Supply a command's published revision to inspect its exact result. Repeat while indexing. Use the reviewed base.revision when running a command.",
+      "Read the PandoFS Working Tree without starting a Computer. head is current. " +
+        (canRead ? "Pass a published revision to read its exact base. Repeat while indexing. " : "") +
+        (canEdit ? "Supply a write key to recover progress. " : "") +
+        guide.files,
       fileInputs.tree,
-      (args, project) => files({ kind: "tree", ...args }, project),
+      async (args, project) => {
+        const result = await files({ kind: "tree", ...args }, project);
+        if (result.kind !== "tree") return result;
+        const guidance = result.indexing
+          ? "Repeat this weave_tree request until base is available."
+          : args.revision != null
+            ? "Use base for reads at the requested revision. Check head for newer changes before continuing."
+            : guide.files;
+        return { ...result, guidance };
+      },
       true,
     );
     if (canRead) {
@@ -206,14 +231,14 @@ export function server(
     if (canEdit) {
       projectTool(
         "weave_write",
-        "Create or replace one file at base. Publishes only after the final chunk. Use weave_tree with the same key after interruption. On conflict inspect the new head before editing again.",
+        "Create or replace one file in PandoFS at base. The final chunk publishes a new head without Compute. Use weave_tree with the same key after interruption. On conflict inspect the new head before editing again.",
         fileInputs.write,
         (args, project) => files({ kind: "write", ...args }, project),
       );
       if (canRead)
         projectTool(
           "weave_edit",
-          "Replace exactly one unique occurrence of oldText in a UTF-8 file up to 4 MiB at base. Preserve executable mode. A stale base or ambiguous match is refused.",
+          "Replace exactly one unique occurrence of oldText in a UTF-8 file up to 4 MiB at base. Publishes a new head and preserves executable mode. A stale base or ambiguous match is refused.",
           fileInputs.edit,
           (args, project) => files({ kind: "edit", ...args }, project),
         );
@@ -236,7 +261,11 @@ export function server(
       .string()
       .min(1)
       .max(128)
-      .describe("Exact named Computer from weave_computers. No fallback.");
+      .describe(
+        has("inspect")
+          ? "Exact named Computer from weave_computers. No fallback."
+          : "Exact authorized Computer ID. No fallback.",
+      );
     const revision = z
       .int()
       .positive()
@@ -264,10 +293,14 @@ export function server(
     if (has("inspect")) {
       tool(
         "weave_computers",
-        "List named Computers and availability without starting them. " + untrusted,
+        "List named Computers, availability and limits without starting them. Takes no Project argument. " +
+          guide.computers +
+          " " +
+          untrusted,
         z.strictObject({}),
         async () => ({
           ...(await run({ kind: "inventory" })),
+          guidance: guide.computers,
           tree: grant.personal ? null : grant.tree,
           permissions: grant.policy.permissions,
           automaticCommands: grant.policy.automatic,
@@ -287,14 +320,17 @@ export function server(
       );
       tool(
         "weave_status",
-        "Read state, input epoch, exit and publication by command ID. Never resubmit an unknown command.",
+        "Read state, input epoch, exit and publication by command ID. " + guide.outcome,
         z.strictObject({ id }),
         (args) => run({ ...args, kind: "status" }),
         true,
       );
       tool(
         "weave_wait",
-        "Wait for a result or return the same handle. Does not cancel on timeout. " + untrusted,
+        "Wait for a result or return the same handle. Does not cancel on timeout. " +
+          guide.outcome +
+          " " +
+          untrusted,
         z.strictObject({ id, waitMs }),
         (args) => run({ ...args, kind: "wait" }),
         true,
@@ -303,14 +339,8 @@ export function server(
     if (has("run") || has("terminal")) {
       tool(
         "weave_exec",
-        "Run a shell command on one named Computer. Keep the ID for output, wait and stop. Supply a unique key for safe retries. " +
-          (grant.personal
-            ? "Omit tree for private machine storage. For files pass tree from weave_projects."
-            : "This connection always runs on its granted Working Tree." +
-              (canRead || canEdit ? " Pass weave_tree head.revision as revision." : "")) +
-          (has("terminal")
-            ? " pty requests an interactive Terminal and requires explicit owner approval."
-            : "") +
+        "Run a shell command on one named Computer. Keep its ID. Supply a unique key for safe retries. " +
+          guide.exec +
           " " +
           untrusted,
         z.strictObject({
@@ -318,7 +348,10 @@ export function server(
           key: key.optional(),
           command: z.string().min(1).max(11000),
           ...(has("terminal") ? { pty: has("run") ? z.boolean().optional() : z.literal(true) } : {}),
-          tree: project.optional(),
+          tree: (grant.personal
+            ? project
+            : project.describe("Omit to use the granted Working Tree. No other tree is allowed.")
+          ).optional(),
           revision,
           waitMs,
         }),
@@ -367,20 +400,21 @@ export function server(
     if (grant.personal) {
       tool(
         "weave_attachments",
-        "List verified Working Tree attachments without starting a Computer.",
+        "List verified Working Tree attachments without starting a Computer. " + guide.attachments,
         z.strictObject({ computer: computer.optional() }),
-        (args) => run({ ...args, kind: "attachments" }),
+        async (args) => ({ ...(await run({ ...args, kind: "attachments" })), guidance: guide.attachments }),
         true,
       );
       tool(
         "weave_attach",
-        "Synchronize the selected tree without executing project code. Uses this Computer’s normal limits.",
+        "Optional. Synchronize the selected Working Tree without executing project code. Uses this Computer’s normal limits. " +
+          guide.attachments,
         z.strictObject({ computer, tree: project, revision, key }),
         (args) => run({ ...args, kind: "attach" }),
       );
       tool(
         "weave_detach",
-        "Disconnect an idle Working Tree. It stays in Weave.",
+        "Disconnect an idle replica. The shared Working Tree and its history stay in Weave. Local caches can remain.",
         z.strictObject({ computer, tree: project, key }),
         (args) => run({ ...args, kind: "detach" }),
       );

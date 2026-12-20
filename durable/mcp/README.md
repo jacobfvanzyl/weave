@@ -101,7 +101,10 @@ for expiry, narrowing and spending semantics.
 
 ## Run and recover
 
-Call `weave_computers` to see the permitted IDs, availability and grant
+The server instructions, tool descriptions and discovery replies explain
+how to [share a PandoFS Working Tree across Computers](files.md) with
+the current connection's permissions. Call `weave_computers({})`
+without a Project to see the permitted IDs, availability and grant
 limits. Use `weave_exec` with a Computer and command. Save a unique key
 with your arguments before sending it. An example for a personal link follows.
 
@@ -110,7 +113,9 @@ with your arguments before sending it. An example for a personal link follows.
 ```
 
 For Project work on a personal link, call `weave_projects` and pass the
-chosen ID as `project` to file tools and as `tree` to Compute. `working`
+chosen ID as `project` to file tools and as `tree` on each `weave_exec`.
+Pin `revision` to the saved `head.revision`. Weave automatically prepares
+the command's working directory before launch. `working`
 is the original Working Tree. Omitting the tree on a personal link uses
 the Computer's private directory. Scoped connections always use their
 granted tree. A scoped client with file permissions must also pass the

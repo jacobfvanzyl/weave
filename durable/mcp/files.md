@@ -2,11 +2,22 @@
 
 [Link your client](README.md#connect-t3-code) once. On a personal link,
 call `weave_projects({})`, choose a Project ID, then call
-`weave_tree({project})`. Include the same `project` on every file call and
-when discovering Computers or planning work. For example, call
+`weave_tree({project})`. Include the same `project` on every file call.
+For example, call
 `weave_read({project, base: head, path: "README.md"})` with the head you
 just read. A second session's selection never changes yours. Conflicts
 require a fresh read. File operations do not allocate a Computer.
+
+Call `weave_computers({})` without arguments. On every `weave_exec`, pass
+the Project ID as `tree` and the reviewed `head.revision` as `revision`.
+Weave brings that revision to the Computer before starting the command
+in the Working Tree root. Use relative paths. A personal link without
+`tree` runs on private Computer storage. `weave_attach` can prepare a
+replica in advance but never sets a default for later commands.
+
+The caller's own checkout and a running shell do not receive live file
+updates through MCP. Check publication after the command exits, including
+on failure. Another Computer can then work from the published revision.
 
 ## Grant only the access you need
 
@@ -92,7 +103,7 @@ import for bulk transfers. MCP does not sync unpublished local edits.
 
 ## Edit once, test on Linux and build on the Mac
 
-1. Call `weave_computers`. Check that `fly-sprite` and the intended Mac
+1. Call `weave_computers({})`. Check that `fly-sprite` and the intended Mac
    are available on this connection. Use the actual IDs and check the
    connection's time and spending limits.
 2. Edit on the reviewed base and save the publication receipt. Use the
@@ -101,10 +112,11 @@ import for bulk transfers. MCP does not sync unpublished local edits.
    as `tree`. A scoped connection already fixes the tree.
 3. For `waiting`, review the exact target and command in Weave. Check
    `weave_status` or `weave_wait` using the original ID. Read `weave_output`
-   and verify the exit code and published revision. Resolve unknown
+   and verify `info.exitCode` and `info.published` separately. Resolve unknown
    outcomes on the original Computer before continuing.
-4. Use `weave_tree({revision: published})` to read the result. Repeat
-   while `indexing` is true. Check any newer head before building.
+4. Use `weave_tree({project, revision: info.published})` to read the result
+   at its exact `base`. Omit `project` on a scoped connection. Repeat while
+   `indexing` is true. Check any newer head before building.
 5. Run `weave_exec` with the Mac ID, the reviewed revision, a new key
    and the build command. Verify the artifact at its published revision.
 
