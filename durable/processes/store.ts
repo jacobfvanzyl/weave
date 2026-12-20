@@ -18,6 +18,8 @@ export type Job = {
   dispatched?: boolean;
   stop?: boolean;
   receipt?: Receipt;
+  // Private owner evidence. The command outcome stays unknown forever.
+  coldRelease?: { machine: string; lease: string; home: string; at: number };
   renew?: number;
 };
 export class ProcessStore {

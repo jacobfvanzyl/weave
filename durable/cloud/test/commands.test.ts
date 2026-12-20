@@ -41,6 +41,103 @@ async function setup(
   return { host, mac, tablet, run };
 }
 
+test("large standalone scripts cross workerd without an oversized Sprite URL", options, async (t) => {
+  const { p, f, mac, status } = await fixture(t, true);
+  await p.operator("compute/authorize", f.grant);
+  f.streamCommand = "set -eu\n# " + "A".repeat(9700) + "\nprintf 'ok\\n'";
+  const run = {
+    kind: "exec",
+    computer: "fly-sprite",
+    key: "long",
+    command: f.streamCommand,
+    waitMs: 9000,
+  } as const;
+  const result = execution(await device(mac)(run));
+  assert.equal(result.info.state, "succeeded");
+  assert.equal(output(result), "streamed\n");
+  assert.equal(execution(await device(mac)(run)).info.id, result.info.id);
+  assert.equal(f.launches, 1);
+  assert.equal((await status()).state, "ready");
+  assert.deepEqual(f.bad, []);
+});
+
+test(
+  "a failed owner release rolls back the queue, provider caches and durable reservation",
+  options,
+  async (t) => {
+    const { p, f, mac, status } = await fixture(t, true, false, false, (config) => {
+      const modules = config.manifest!.modules;
+      modules["original.mjs"] = modules["pilot.mjs"];
+      modules["pilot.mjs"] = {
+        type: "esm",
+        contents: `
+      import { Compute as Live } from "./original.mjs";
+      export { default, Authority, Dispatcher, Tree, ModelGrant } from "./original.mjs";
+      export class Compute extends Live {
+        async owner(method, data) {
+          if (method !== "compute/release-unknown" || await this.ctx.storage.get("injected"))
+            return super.owner(method, data);
+          const { sql } = this.ctx.storage;
+          await this.ctx.storage.put("injected", true);
+          sql.exec("CREATE TRIGGER break_release BEFORE UPDATE ON processes WHEN json_extract(NEW.data,'$.coldRelease.at') IS NOT NULL BEGIN SELECT RAISE(ABORT,'test failure'); END");
+          try { return await super.owner(method, data); }
+          finally { sql.exec("DROP TRIGGER break_release"); }
+        }
+      }`,
+      };
+    });
+    await p.operator("compute/authorize", f.grant);
+    f.refuseLaunch = true;
+    const run = {
+      kind: "exec",
+      computer: "fly-sprite",
+      key: "fault",
+      command: "uname -sm",
+      waitMs: 9000,
+    } as const;
+    const { info } = execution(await device(mac)(run));
+    const proof = { id: info.id, machine: f.grant.machine.id, grant: (await status()).grantId };
+    f.phase = "cold";
+    assert.equal((await p.post("compute/release-unknown", proof)).status, 400);
+    for (const restart of [false, true]) {
+      if (restart) await p.restart();
+      assert.deepEqual(await p.operator("compute/check-unknown", proof), {
+        id: info.id,
+        reservation: "held",
+      });
+      assert.equal((await status()).state, "active");
+    }
+    await p.operator("compute/release-unknown", proof);
+    assert.equal((await status()).state, "ready");
+    assert.equal(f.launches, 0);
+  },
+);
+
+test("an unknown Sprite launch with a Working Tree retains its lease even when cold", options, async (t) => {
+  const { p, f, mac, status } = await fixture(t, true);
+  await p.operator("compute/authorize", f.grant);
+  f.refuseLaunch = true;
+  const run = {
+    kind: "exec",
+    computer: "fly-sprite",
+    key: "tree",
+    command: "uname -sm",
+    tree,
+    revision: 2,
+    waitMs: 9000,
+  } as const;
+  const { info } = execution(await device(mac)(run));
+  assert.equal(info.state, "unknown");
+  f.phase = "cold";
+  const proof = { id: info.id, machine: f.grant.machine.id, grant: (await status()).grantId };
+  for (const action of ["check", "release"])
+    assert.equal((await p.post("compute/" + action + "-unknown", proof)).status, 400);
+  assert.equal((await status()).state, "active");
+  assert.equal(f.launches, 0);
+  assert.deepEqual(f.cleaned, []);
+  assert.deepEqual(f.bad, []);
+});
+
 test(
   "named exec on an empty installation never needs an initialized tree, plan, Thread or Session",
   options,

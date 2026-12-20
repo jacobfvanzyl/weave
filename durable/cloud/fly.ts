@@ -185,6 +185,81 @@ function available(current: Machine) {
   return current.valid() && current.pool.spentMicros < current.slot.budget && !busy(current);
 }
 
+// This is a queue release, never a synthetic exit. Pin both the command
+// and the installed grant. An owner can read back the original decision
+// even after a restart, a lost response or a switch to another Project.
+async function lostCommand(current: Machine, scope: Scope, data: unknown, release: boolean) {
+  const { slot, jobs, pool, provider, db } = current;
+  const { id, machine, grant } = z
+    .strictObject({
+      id: z.string().regex(/^wp-[\w-]{22}$/),
+      machine: z.string(),
+      grant: z.string(),
+    })
+    .parse(data);
+  if (!slot.machine.reusable || slot.machine.id !== machine || (await grantId(slot.token)) !== grant)
+    throw Error("Computer assignment changed");
+  const job = jobs.store.read(id);
+  if (
+    !job.approved ||
+    !job.dispatched ||
+    job.receipt?.state !== "unknown" ||
+    job.info.id !== id ||
+    job.info.computer !== "fly-sprite" ||
+    job.info.tree !== local.id ||
+    job.info.state !== "unknown" ||
+    job.info.revision !== 0 ||
+    job.info.exitCode !== null ||
+    job.info.published !== null
+  )
+    throw Error("No lost standalone command");
+  if (job.coldRelease) {
+    if (job.coldRelease.machine !== machine) throw Error("Computer assignment changed");
+    return { id, reservation: "released", at: job.coldRelease.at };
+  }
+  const route = pool.process(job.caller, job.op);
+  const queue = pool.status("fly-sprite");
+  if (
+    scope.id !== local.id ||
+    !current.valid() ||
+    !route ||
+    route.provider !== provider ||
+    route.ticket.computer !== "fly-sprite" ||
+    route.ticket.state !== "running" ||
+    queue.running !== 1 ||
+    queue.queued ||
+    queue.retained ||
+    queue.releasing ||
+    staged(db) ||
+    blockedCapture(db) ||
+    db
+      .prepare(
+        "SELECT 1 FROM processes WHERE active=1 AND json_extract(data,'$.info.computer')='fly-sprite' LIMIT 1",
+      )
+      .get()
+  )
+    throw Error("No exclusive lost reservation");
+  if (!release) {
+    await provider.recoverScratch(route.key);
+    return { id, reservation: "held" };
+  }
+  await provider.recoverScratch(route.key, (proof) => {
+    // Inside the lease transaction. Keep the original queue charge, key,
+    // unknown receipt, output and private paths for subsequent inspection.
+    const result = db
+      .prepare(
+        "UPDATE compute_queue SET state='done' WHERE id=? AND source=? AND state='running' AND computer='fly-sprite'",
+      )
+      .run(route.key, route.ticket.source);
+    if (Number(result.changes) !== 1) throw Error("Reservation changed");
+    job.coldRelease = { ...proof, machine, at: Date.now() };
+    job.info.detail =
+      "Outcome unknown. Owner released the reservation after a verified cold stop. Disk preserved. Do not repeat.";
+    jobs.store.save(job);
+  });
+  return { id, reservation: "released", at: job.coldRelease!.at };
+}
+
 export class Fly {
   private storage: DurableObjectStorage;
   private grants: ComputeGrants;
@@ -438,7 +513,12 @@ export class Fly {
   }
   async owner(method: string, data: unknown) {
     if (method === "compute/authorize") await this.install(data);
-    else if (method === "compute/retry-cleanup") {
+    else if (method === "compute/check-unknown" || method === "compute/release-unknown") {
+      const current = await this.manager();
+      if (!current || this.changing || this.pending || this.preserving || current.retired)
+        throw Error("Computer unavailable");
+      return lostCommand(current, this.scope, data, method === "compute/release-unknown");
+    } else if (method === "compute/retry-cleanup") {
       const { ticket } = z.strictObject({ ticket: z.uuid() }).parse(data);
       const current = await this.manager();
       if (
@@ -572,7 +652,7 @@ export class Fly {
         os: "linux",
         arch: "amd64",
         managed: true,
-        available: state.valid() && !state.provider.cleanupAttempts?.blocked(),
+        available: state.valid() && !state.provider.lost && !state.provider.cleanupAttempts?.blocked(),
         limitCents: state.slot.machine.spendCents,
       });
     return computers;

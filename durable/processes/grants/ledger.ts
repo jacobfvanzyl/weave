@@ -234,7 +234,8 @@ export class Ledger {
     return Number(
       this.db
         .prepare(
-          "SELECT count(*) AS n FROM processes WHERE caller=? AND approved=1 AND (active=1 OR json_extract(data,'$.info.state')='unknown')",
+          "SELECT count(*) AS n FROM processes WHERE caller=? AND approved=1 AND " +
+            "(active=1 OR (json_extract(data,'$.info.state')='unknown' AND json_extract(data,'$.coldRelease.at') IS NULL))",
         )
         .get(clientPrefix + id)!.n,
     );

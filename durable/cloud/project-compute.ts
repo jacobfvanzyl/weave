@@ -299,7 +299,18 @@ export class ProjectCompute {
     }
   }
 
-  owner(method: string, data: unknown) {
+  async owner(method: string, data: unknown) {
+    // Hold the current Project binding across the provider's cold-state
+    // lookup. Reject overlapping dispatch, sync, alarms and reassignment.
+    if (method === "compute/release-unknown") {
+      if (this.changing || this.calls || this.mounting) throw Error("Computer busy");
+      this.changing = true;
+      try {
+        return await this.fly.owner(method, data);
+      } finally {
+        this.changing = false;
+      }
+    }
     return this.run(undefined, (fly) => fly.owner(method, data));
   }
   alarm() {

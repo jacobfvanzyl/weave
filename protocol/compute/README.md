@@ -222,6 +222,17 @@ known disconnect beyond 30 seconds leaves the outcome unknown. The writer
 and its disk stay reserved for recovery. Confirmed exits and final
 publication receipts remain readable after cleanup.
 
+For a long noninteractive script the provider sends one NUL-terminated
+stdin frame after persisting the session ID. A short fixed launcher reads
+the complete argument before starting Bash. Reattachment never sends the
+script. Oversized PTY scripts are rejected before lease acquisition. Put
+project files in a Working Tree and invoke them by relative path.
+
+On a reusable Sprite with no Working Tree, the
+[owner recovery action](../../cloud/README.md#lost-standalone-sprite-launch)
+can release an unacknowledged standalone command after a verified cold
+stop. No exit or publication is inferred from the stop.
+
 The [loopback fixture](../../durable/test/local-sprites.ts) supplies HTTP,
 WebSocket and simulated revision acknowledgements. It never runs a shell.
 That fixture assumes a replica at `/workspace`. The personal cloud

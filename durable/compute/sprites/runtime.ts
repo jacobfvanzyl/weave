@@ -1,10 +1,15 @@
-import type { ProcessHandle, Size } from "../../../protocol/compute/index.ts";
+import {
+  SpawnRefused,
+  type Execution,
+  type ProcessHandle,
+  type Size,
+} from "../../../protocol/compute/index.ts";
 import { LeasedProvider, type ComputerOptions } from "../leased.ts";
 import type { Reservation } from "../receipts.ts";
 import { Api, ApiError, type Access, type Connector, type Spend } from "./api.ts";
 import { type AssignedMachine, matches } from "./assigned.ts";
 import { cleanupGuard } from "./cleanup.ts";
-import { Session } from "./session.ts";
+import { largeScript, Session } from "./session.ts";
 import type { Bootstrap } from "../bootstrap.ts";
 import { exchange, InterruptedExchange, prepare } from "./prepare.ts";
 import { stream, type ReplicaSession, type Talk } from "./stream.ts";
@@ -113,6 +118,13 @@ export class SpriteRuntime extends LeasedProvider {
       : current;
   }
 
+  override async acquire(execution: Execution) {
+    // Never inject bootstrap bytes through an interactive terminal.
+    if (execution.program.mode === "terminal" && largeScript(execution.program))
+      throw new SpawnRefused("Use a non-interactive command or a script in a Working Tree");
+    return super.acquire(execution);
+  }
+
   #track(entry: Reservation) {
     const session = new Session(this.#api, this.store, entry);
     this.#sessions.set(entry.lease.id, session);
@@ -125,6 +137,55 @@ export class SpriteRuntime extends LeasedProvider {
   }
   protected forget(r: Reservation) {
     this.#sessions.delete(r.lease.id);
+  }
+
+  get lost() {
+    return [...this.store.active.values()].some((r) => r.run?.lost && !r.run.exit);
+  }
+
+  // Recovery is deliberately narrower than normal release. There must be
+  // no checkout, confirmed session, terminal, writer or exit to reconcile.
+  private lostScratch(key: string) {
+    const [entry] = this.store.active.values();
+    const machine = this.store.machine;
+    const home = this.store.preparedDirectory();
+    if (
+      this.closed ||
+      !this.#scratch ||
+      !this.#assigned?.reusable ||
+      !machine ||
+      machine.deleting ||
+      !matches(this.#assigned, machine) ||
+      this.store.active.size !== 1 ||
+      entry?.request.key !== key ||
+      entry.state !== "attached" ||
+      entry.request.revision !== 0 ||
+      entry.request.program.mode !== "command" ||
+      !entry.run?.lost ||
+      entry.run.session ||
+      entry.run.reservation ||
+      entry.run.exit ||
+      entry.run.published !== null ||
+      typeof home !== "string" ||
+      !/^weave-env-[a-f0-9-]{36}$/.test(home) ||
+      this.cleanupAttempts?.blocked()
+    )
+      throw Error("No lost standalone launch");
+    return { entry, machine, home };
+  }
+
+  async recoverScratch(key: string, commit?: (proof: { lease: string; home: string }) => void) {
+    return this.serial(async () => {
+      const { entry, machine, home } = this.lostScratch(key);
+      if (!commit) return;
+      // Read only. This operation may never stop, wake or clean a Sprite.
+      await this.#api.assignedCold(machine);
+      const next = this.lostScratch(key);
+      if (next.entry !== entry || next.machine !== machine || next.home !== home)
+        throw Error("Computer changed");
+      this.store.releaseLost(entry, () => commit({ lease: entry.lease.id, home }));
+      this.forget(entry);
+    });
   }
 
   async inspect(id: string) {

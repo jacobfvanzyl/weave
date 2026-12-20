@@ -1,8 +1,19 @@
 import type { Socket } from "./api.ts";
-import type { Size } from "../../../protocol/compute/index.ts";
+import type { Program, Size } from "../../../protocol/compute/index.ts";
 import { checkSize } from "../placement.ts";
 import type { Api } from "./api.ts";
 import type { Receipts, Reservation, Run } from "../receipts.ts";
+
+// The exec API puts argv into the WebSocket request target. Leave room for
+// the isolation wrapper and Environment under an 8 KiB HTTP request line.
+export function largeScript(program: Program) {
+  return !!program.command && new URLSearchParams({ cmd: program.command }).toString().length > 4096;
+}
+
+// A shell script is one argv element, never a series of lines on stdin.
+// Require its NUL delimiter before execution. A truncated frame runs nothing.
+const receive = `IFS= read -r -d '' weave_script || exit 125
+exec /bin/bash -c "$weave_script"`;
 
 function timer(action: () => void, ms: number) {
   const handle = setTimeout(action, ms);
@@ -105,7 +116,7 @@ export class Session {
     this.close();
   }
 
-  #frame(data: Buffer, binary: boolean) {
+  #frame(data: Buffer, binary: boolean, input?: Buffer) {
     const { program } = this.#entry.request;
     const tty = program.mode === "terminal";
     const run = this.#run;
@@ -125,6 +136,9 @@ export class Session {
       this.#connected = true;
       this.#delay = 100;
       this.#arm();
+      // The session ID is durable before sending the single launch frame.
+      // A reconnect can repeat EOF, but can never submit the script again.
+      if (input) this.#send(input);
       if (program.mode === "command") this.#send(Buffer.from([4]));
       return;
     }
@@ -167,8 +181,13 @@ export class Session {
       }
     }
     if (this.#closed) return;
+    const program = this.#entry.request.program;
+    const input =
+      launch && program.mode !== "terminal" && largeScript(program)
+        ? Buffer.concat([Buffer.from([0]), Buffer.from(program.command), Buffer.from([0])])
+        : undefined;
     const request = launch
-      ? { ...launch, program: this.#entry.request.program }
+      ? { ...launch, program: input ? { ...program, command: receive } : program }
       : { session: run.session!, offset: this.#store.offset(run.handle.id) };
     let ws: Socket;
     try {
@@ -199,7 +218,7 @@ export class Session {
       ws.on("message", (data: Buffer, binary) => {
         if (this.#closed || this.#invalid) return;
         try {
-          this.#frame(data, binary);
+          this.#frame(data, binary, input);
           resolve();
         } catch {
           this.#invalid = true;

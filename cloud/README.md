@@ -660,6 +660,34 @@ npm run --silent owner -- computer-retry-cleanup "$cleanup_ticket"
 npm run --silent owner -- computer-revoke "$retired_name"
 ```
 
+#### Lost standalone Sprite launch
+
+When the provider never acknowledged a noninteractive, Computer-only
+launch, Weave keeps the command outcome unknown. The reservation counts
+against the connection and the Sprite appears unavailable. The owner can
+release that one reservation after independently stopping the machine.
+This path refuses attached files, Terminals, known sessions and pending
+publication or cleanup.
+
+1. From `cloud/`, run `npm run --silent owner -- computer-check-unknown "$command_id"`.
+   A `released` response is final. Continue only for `held`. Check
+   `computer-status`, the local installation receipt, the Fly ID, owner
+   label, personal organization and spending limit. Check
+   `flyctl sprites sessions list --org personal --sprite "$name" --json`.
+2. Confirm there is no other work and the owner accepts losing suspended
+   memory. If still suspended with no sessions, run
+   `flyctl sprites stop --cold --org personal "$name"` once. Check the
+   current state independently after any interruption. Keep the disk.
+3. Once Fly reports `cold`, run
+   `npm run --silent owner -- computer-release-unknown "$command_id"`.
+   The service verifies the exact assignment, grant, configuration, limit
+   and cold state before releasing the lease and queue slot together.
+   Recheck with `computer-check-unknown` after any lost response.
+
+This neither wakes the machine nor deletes the command's private home or
+working directory. The old command keeps its ID, original key, output and
+unknown outcome. Never repeat it to recover a missing exit.
+
 ## Administer devices
 
 Run `npm run owner -- pair "My iPad"` or `npm run owner -- pair "My Mac"`.

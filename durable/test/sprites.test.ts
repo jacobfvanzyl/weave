@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { SpawnRefused, type ComputeProvider } from "../../protocol/compute/index.ts";
 import { commands } from "../compute/commands.ts";
 import { localSprites, request, until } from "./local-sprites.ts";
@@ -114,6 +115,51 @@ test("a replacement between a successful check and launch receives no command", 
   await provider.detach(lease);
   await assert.rejects(provider.release(lease), /ownership/);
   assert.equal(state.deletes, 0);
+});
+
+test("long Sprite argv uses one delimited input frame, never a partial script or a reconnect replay", async (t) => {
+  const { provider, state, restart } = await localSprites(t);
+  const command = "printf '✓\\n'\n# " + " +&漢".repeat(800) + "\nexit 7\n";
+  const lease = await attached(provider, { ...request, program: { mode: "command", command } });
+  await provider.spawn(lease);
+  await until(() => state.input.length === 2);
+  const url = state.exec[0];
+  assert.ok(url.href.length < 4096);
+  const argv = url.searchParams.getAll("cmd").slice(-3);
+  assert.deepEqual(argv.slice(0, 2), ["/bin/bash", "-c"]);
+  assert.ok(!argv[2].includes("✓"));
+  const body = Buffer.from(command + "\0");
+  assert.deepEqual(state.input, [Buffer.concat([Buffer.from([0]), body]), Buffer.from([4])]);
+  for (const complete of [false, true]) {
+    const result = spawnSync(argv[0], argv.slice(1), {
+      input: complete ? body : body.subarray(0, -1),
+      env: { PATH: "/bin:/usr/bin" },
+      timeout: 5000,
+    });
+    assert.equal(result.status, complete ? 7 : 125);
+    assert.equal(result.stdout.toString(), complete ? "✓\n" : "");
+  }
+  const next = await restart();
+  await until(() => state.resume.length === 1 && state.input.length >= 3);
+  assert.deepEqual(state.input.slice(2), [Buffer.from([4])]);
+  state.socket!.send(Buffer.from([3, 7]));
+  await until(async () => (await commands(next).reconcile(op)).state === "publish");
+  assert.equal((await commands(next).publish(op)).state, "failed");
+  assert.equal(state.exec.length, 1);
+});
+
+test("oversized Sprite PTY scripts cannot claim a lease or inject input", async (t) => {
+  const { provider, state, db } = await localSprites(t);
+  const program = {
+    mode: "terminal" as const,
+    size: { columns: 80, rows: 24 },
+    shell: "/bin/bash",
+    command: "é".repeat(2000),
+  };
+  await assert.rejects(provider.acquire({ ...request, program }), SpawnRefused);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM leases").get()?.n, 0);
+  assert.equal(state.creates, 0);
+  assert.deepEqual(state.input, []);
 });
 
 test("shell uses a bounded private Computer, reattaches at a byte offset and publishes exactly once", async (t) => {

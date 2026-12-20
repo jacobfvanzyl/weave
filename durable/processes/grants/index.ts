@@ -114,7 +114,8 @@ export class ComputeGrants extends Ledger {
     const jobs = this.db
       .prepare(
         "SELECT id FROM processes WHERE caller=? AND approved=1 AND " +
-          "(active=1 OR json_extract(data,'$.info.state') IN ('unknown','conflict','publishing')) ORDER BY seq DESC LIMIT 65",
+          "(active=1 OR (json_extract(data,'$.info.state') IN ('unknown','conflict','publishing') " +
+          "AND json_extract(data,'$.coldRelease.at') IS NULL)) ORDER BY seq DESC LIMIT 65",
       )
       .all(clientPrefix + grant.id);
     const pending = [];

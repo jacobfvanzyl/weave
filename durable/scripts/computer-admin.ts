@@ -173,6 +173,38 @@ export async function computer(
 ) {
   const current = status.parse(await call("compute/status"));
   if (command === "computer-status" && !arg) return current;
+  if (
+    (command === "computer-check-unknown" || command === "computer-release-unknown") &&
+    current.state !== "empty" &&
+    current.reusable &&
+    current.grantId &&
+    arg &&
+    /^wp-[\w-]{22}$/.test(arg)
+  ) {
+    const local = records(root).get(current.name, current.grantId);
+    if (
+      local.id !== current.id ||
+      local.name !== current.name ||
+      local.organization !== current.organization ||
+      local.grantId !== current.grantId
+    )
+      throw Error("Computer installation changed");
+    const release = command === "computer-release-unknown";
+    const result = await call(release ? "compute/release-unknown" : "compute/check-unknown", {
+      id: arg,
+      machine: current.id,
+      grant: current.grantId,
+    });
+    const released = z.strictObject({
+      id: z.literal(arg),
+      reservation: z.literal("released"),
+      at: z.int().positive(),
+    });
+    if (release) return released.parse(result);
+    return z
+      .union([released, z.strictObject({ id: z.literal(arg), reservation: z.literal("held") })])
+      .parse(result);
+  }
   const authorize = async (input: Assignment) => {
     const assigned = status.parse(
       await call("compute/authorize", input).catch(() => call("compute/status")),

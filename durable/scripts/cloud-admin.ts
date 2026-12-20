@@ -57,7 +57,7 @@ const devices = z.strictObject({
   ),
 });
 const usage =
-  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
+  "Prefix Project commands with --project ID, including github-status, github-authorize OWNER/NAME read|write (token on stdin), github-revoke OWNER/NAME. Expected status, tree-status, tree-verify, tree-backup DIRECTORY, tree-preview DIRECTORY, tree-import DIRECTORY APPROVAL, computer-status, computer-install PERSONAL_ORG, computer-renew NAME, computer-provision PERSONAL_ORG, computer-revoke NAME, computer-rescue DIRECTORY, computer-keep-both DIGEST, computer-retry-capture TICKET, computer-retry-cleanup TICKET, computer-check-unknown ID, computer-release-unknown ID, tree-initialize initialize-empty, pair [name], login, check-subscription, revoke-device ID, revoke-grant or init https://worker.example";
 const fail = (reason: string): never => {
   console.error(reason);
   process.exit(1);
@@ -102,6 +102,8 @@ async function run(input: string[]) {
         "computer-keep-both",
         "computer-retry-capture",
         "computer-retry-cleanup",
+        "computer-check-unknown",
+        "computer-release-unknown",
         "computer-revoke",
       ].includes(command))
   )
@@ -142,6 +144,8 @@ async function run(input: string[]) {
       "computer-keep-both",
       "computer-retry-capture",
       "computer-retry-cleanup",
+      "computer-check-unknown",
+      "computer-release-unknown",
       "computer-revoke",
       "computer-status",
     ].includes(command)

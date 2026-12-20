@@ -105,6 +105,41 @@ export class Receipts {
     this.machine = machine;
   }
 
+  // Called only after the assigned provider has independently confirmed a
+  // cold stop. Keep the lost run, output and request key. The queue and
+  // Process must commit with this receipt, before changing either cache.
+  releaseLost(entry: Reservation, commit: () => void) {
+    if (
+      !this.#db.transactionSync ||
+      this.active.size !== 1 ||
+      this.active.get(entry.lease.id) !== entry ||
+      !entry.run?.lost ||
+      entry.run.exit ||
+      !this.machine
+    )
+      throw Error("Unconfirmed lost reservation");
+    this.#db.transactionSync(() => {
+      const released = this.#db
+        .prepare(
+          "UPDATE leases SET active=0,receipt=? WHERE id=? AND request_key=? AND active=1 AND receipt=?",
+        )
+        .run(
+          JSON.stringify({ ...entry, state: "released" }),
+          entry.lease.id,
+          entry.request.key,
+          JSON.stringify(entry),
+        );
+      const unbound = this.#db
+        .prepare("UPDATE computer SET machine=NULL WHERE id=1 AND machine=?")
+        .run(JSON.stringify(this.machine));
+      if (Number(released.changes) !== 1 || Number(unbound.changes) !== 1)
+        throw Error("Computer reservation changed");
+      commit();
+    });
+    this.active.delete(entry.lease.id);
+    this.machine = null;
+  }
+
   preparedDirectory() {
     return this.#db.prepare("SELECT directory FROM preparation WHERE id=1").get()?.directory;
   }

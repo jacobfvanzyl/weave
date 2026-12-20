@@ -97,7 +97,9 @@ export function server(
   const { read: canRead, edit: canEdit } = fileAccess(grant);
   const publisher = commands && has("run") && publishing && mayPublish(grant) ? publishing : undefined;
   const local = publisher ? publishGuide(publisher.origin) : "";
-  const fromGit = publisher ? " For local Git worktrees use weave_publish before running the command." : "";
+  const fromGit = publisher
+    ? " For local Git worktrees use weave_publish, then run a short command with the returned tree and revision. Keep file contents out of command arguments."
+    : "";
   const guide = guidance(grant, {
     projects: !!grant.personal && !!projects,
     read: !!files && canRead,

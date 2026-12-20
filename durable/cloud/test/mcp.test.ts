@@ -1362,6 +1362,96 @@ test(
 );
 
 test(
+  "only the owner can release a lost standalone Sprite launch after a verified cold stop",
+  withCli,
+  async (t) => {
+    const { p, f, status } = await fixture(t, true, false, true);
+    const { call, json, creds, sdk } = await personalSession(t, p);
+    await p.operator("compute/authorize", f.grant);
+    const computer = "fly-sprite";
+    f.refuseLaunch = true;
+    const request = { key: "unknown", command: "uname -sm", computer, waitMs: 9000 };
+    const result = await call("weave_exec", request);
+    const { id, info } = result as { id: string; info: { state: string; tree: string | null } };
+    assert.equal(info.state, "unknown");
+    assert.equal(info.tree, null);
+    assert.equal(f.phase, "running");
+    assert.equal((await status()).state, "active");
+    const proof = { id, machine: f.grant.machine.id, grant: (await status()).grantId };
+    const check = "compute/check-unknown";
+    const release = "compute/release-unknown";
+    const held = { id, reservation: "held" };
+    const ledger = async () => (await json("compute", "grants", "list", "--json")).grants[0];
+    const before = await ledger();
+    assert.equal(before.active, 1);
+    assert.equal(
+      ((await call("weave_computers"))?.computers as { available: boolean }[])[0].available,
+      false,
+    );
+    assert.deepEqual(await p.operator(check, proof), held);
+    const prior = [...f.events];
+    assert.equal((await p.post(release, proof, creds.access_token)).status, 404);
+    for (const stale of [
+      { id: "wp-" + "a".repeat(22) },
+      { machine: "other" },
+      { grant: "0".repeat(64) },
+      { force: true },
+    ])
+      assert.equal((await p.post(release, { ...proof, ...stale })).status, 400);
+    for (const phase of ["running", "suspended", "warm", "gone"]) {
+      f.phase = phase;
+      assert.equal((await p.post(release, proof)).status, 400);
+      assert.deepEqual(await p.operator(check, proof), held);
+    }
+    f.phase = "cold";
+    f.missingLimit = true;
+    assert.equal((await p.post(release, proof)).status, 400);
+    f.missingLimit = false;
+    await sdk.close();
+    await p.restart();
+    assert.deepEqual(await p.operator(check, proof), held);
+    // Lose the response. Another owner read and identical submission must
+    // recover the same evidence without stopping or cleaning any directory.
+    assert.equal((await p.post(release, proof)).status, 200);
+    await p.restart();
+    const receipt = await p.operator<{ id: string; reservation: string; at: number }>(check, proof);
+    assert.equal(receipt.id, id);
+    assert.equal(receipt.reservation, "released");
+    assert.ok(receipt.at > 0);
+    assert.deepEqual(await p.operator(release, proof), receipt);
+    assert.deepEqual(f.events, prior);
+    assert.deepEqual(f.cleaned, []);
+    assert.equal((await status()).state, "ready");
+    const after = await ledger();
+    assert.equal(after.active, 0);
+    assert.equal(after.admitted, before.admitted);
+    assert.equal(after.reservedMicros, before.reservedMicros);
+    const other = await session(t, p.origin, creds.access_token);
+    const original = await other.call("weave_exec", request);
+    assert.equal(original?.id, id);
+    assert.equal((original.info as typeof info).state, "unknown");
+    assert.match((original.info as { detail: string }).detail, /cold stop.*Do not repeat/);
+    assert.doesNotMatch(JSON.stringify(original), /weave-env-|coldRelease|weave-work-/);
+    assert.equal(f.events.filter((e) => e === "refused").length, 1);
+    assert.equal(f.launches, 0);
+    f.refuseLaunch = false;
+    const fresh = await other.call("weave_exec", {
+      computer,
+      command,
+      tree: "working",
+      revision: 2,
+      key: "build",
+      waitMs: 10000,
+    });
+    assert.equal((fresh?.info as { published: number }).published, 3);
+    assert.equal(f.launches, 1);
+    assert.deepEqual(await p.operator(check, proof), receipt);
+    assert.equal((await p.post(release, { ...proof, id: fresh?.id })).status, 400);
+    assert.deepEqual(f.bad, []);
+  },
+);
+
+test(
   "Compute v1 uses the OAuth identity for a tree-free command, exact replay, PTY review and revocation",
   withCli,
   async (t) => {

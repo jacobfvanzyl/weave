@@ -95,6 +95,8 @@ export async function fixture(
     failClean: false,
     last: null as null | number,
     launches: 0,
+    refuseLaunch: false,
+    streamCommand: "",
     terminal: [] as string[],
     events: [] as string[],
     bad: [] as string[],
@@ -233,6 +235,10 @@ export async function fixture(
               assert.ok(argv.includes(opt));
             assert.equal(url.searchParams.get("dir"), "/var/tmp");
             assert.equal(url.searchParams.get("path"), "/usr/bin/sudo");
+            if (f.refuseLaunch && argv.at(-1) !== "-s" && argv.at(-1) !== bootstrapReplica) {
+              f.events.push("refused");
+              return new Response(null, { status: 431 });
+            }
             const [client, server] = Object.values(new WebSocketPair());
             server.accept();
             if (argv.at(-1) === bootstrapReplica) {
@@ -355,6 +361,14 @@ export async function fixture(
                     }
                     send("weave-ready\n");
                   }
+                  server.send(Buffer.from([3, 0]));
+                } else if (f.streamCommand) {
+                  assert.ok(req.url.length < 4096);
+                  assert.match(argv.at(-1)!, /read -r -d/);
+                  assert.deepEqual(chunks, [Buffer.from(f.streamCommand + "\0")]);
+                  f.events.push("launch");
+                  f.launches++;
+                  send("streamed\n");
                   server.send(Buffer.from([3, 0]));
                 } else if (argv.at(-1) === "uname -sm") {
                   assert.match(argv[argv.indexOf("-C") + 1], /^\/var\/tmp\/weave-work-[a-f0-9-]{36}$/);
